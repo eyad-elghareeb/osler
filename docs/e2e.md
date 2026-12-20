@@ -226,3 +226,28 @@ differently: a different default tab, a panel that stays folded, a feature
 quietly off. Those flows pass while testing something other than what they
 claim, which is worse than a failure. When a flow asserts a screen, check that
 the world puts the app in the state where that screen is the one on show.
+
+## Stub from the declared types, not from what the page asks for
+
+Three routes failed one afternoon with a console TypeError each - `reading
+'ok'` on /admin/health, `reading 'length'` on /admin/analytics, `reading
+'tokens'` in the settings AI section. All three were the harness: the stub
+answered a shape the page happened to need, and the page read a field its own
+declared type carries.
+
+The rule that follows: when you add a stub response, take the shape from the
+type the client declares (`AdminInstanceHealth`, `AiUsage`, the analytics row
+types in `admin-api.ts`), not from the fields the page touches today. A fixture
+that matches only what the page reads is a fixture that breaks the next time
+the page reads one more field, and it breaks as a crash inside the app, which
+reads like an app bug for as long as it takes someone to open the type.
+
+Two corollaries, both learned the hard way:
+
+- A console error on a route that still draws is the most expensive kind of
+  red, because the screen looks right in a screenshot. Assert `role="alert"`
+  elements and stored records rather than searching page text for words the
+  app might phrase differently.
+- If a fixture cannot be built from a declared type because the app has none,
+  say so in the flow and assert the stored record instead. A guessed payload
+  proves the guess.

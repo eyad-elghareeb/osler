@@ -67,19 +67,28 @@ export const authSpec = {
         await page.goto(`${BASE}/login/`, { waitUntil: "domcontentloaded" });
         await waitForLoginReady(page);
         await signIn(page, "student", "wrong password");
-        const error = page.getByText(/(no match|invalid|incorrect|wrong|failed|غير صحيح|خطأ)/i).first();
-        await error.waitFor({ timeout: 20_000 }).catch(() => {});
-        const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
-        if (!/(no match|invalid|incorrect|wrong|failed|غير صحيح|خطأ)/i.test(text)) {
-          throw new Error(`no error message after a refused sign-in: ${text.slice(0, 200)}`);
+        // Assert the ELEMENT, not guessed words. The form's notice is a
+        // FormNotice with tone="error", which renders role="alert" and
+        // aria-live="assertive" (ui-primitives/states.tsx). The old check
+        // searched the page for "no match|invalid|incorrect|wrong|failed" and
+        // the app says "No account matches that username/email and password" -
+        // so a screen that worked exactly as designed failed a word list, and
+        // the report read as "a refused sign-in shows nothing".
+        const alert = page.getByRole("alert").first();
+        const appeared = await alert.waitFor({ timeout: 20_000 }).then(() => true).catch(() => false);
+        if (!appeared) {
+          const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+          throw new Error(`a refused sign-in showed no role="alert" notice anywhere on the form: ${text.slice(0, 300)}`);
         }
+        const message = (await alert.innerText()).replace(/\s+/g, " ").trim();
+        if (!message) throw new Error("the alert appeared with no text");
         // The form has to stay: an error that dismisses the form looks like a
         // sign-in that worked and then went nowhere.
         const field = page.locator("#username");
         if (!(await field.count()) || !(await field.isVisible())) throw new Error("the login form was dismissed after a refused sign-in");
         const session = await page.evaluate((key) => sessionStorage.getItem(key), SESSION_KEY);
         if (session) throw new Error("a session was stored for a refused sign-in");
-        return "error shown, form kept, no session";
+        return `error shown ("${message.slice(0, 60)}"), form kept, no session`;
       },
     },
     {
