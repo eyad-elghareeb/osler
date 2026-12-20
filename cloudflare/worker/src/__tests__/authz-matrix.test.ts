@@ -16,6 +16,7 @@ import { ACCESS_OPEN } from "../access";
 import { EMPTY_BILLING } from "../entitlements";
 import { ensureExamSchema } from "../exams";
 import worker from "../index";
+import { ROLES } from "../roles";
 import { withCohort } from "../tenant";
 
 const enc = new TextEncoder();
@@ -74,9 +75,13 @@ function makeContent() {
 const principals: Record<string, { id: string; role: string; cohort: string }> = {
   admin: { id: `u-admin-${suffix}`, role: "admin", cohort: "default" },
   contentAdmin: { id: `u-ca-${suffix}`, role: "content_admin", cohort: "default" },
-  studentA: { id: `u-sa-${suffix}`, role: "user", cohort: "default" },
-  studentB: { id: `u-sb-${suffix}`, role: "user", cohort: "2027" },
-  studentC: { id: `u-sc-${suffix}`, role: "user", cohort: "default" },
+  // Students are seeded with the role the schema actually stores. These three
+  // used to say `role: "user"`, a word no users row ever holds, so a gate that
+  // ever branched on `role === "student"` would have behaved differently here
+  // than in production and no cell would have said so.
+  studentA: { id: `u-sa-${suffix}`, role: "student", cohort: "default" },
+  studentB: { id: `u-sb-${suffix}`, role: "student", cohort: "2027" },
+  studentC: { id: `u-sc-${suffix}`, role: "student", cohort: "default" },
 };
 
 const tokens: Record<string, string> = {};
@@ -290,9 +295,49 @@ const probes: Array<{ name: string; method: string; path: string; body?: unknown
     path: "/v1/sync",
     cells: [{ who: null, expect: [401, 403], note: "anonymous" }],
   },
+  // The admin's own refusal. Not every rule is "you are not allowed near this":
+  // this one is the instance owner's protection against locking themselves out,
+  // and it is the cell that says what the admin role may NOT do to itself.
+  {
+    name: "an admin cannot demote themselves",
+    method: "PATCH",
+    path: `/v1/admin/users/${principals.admin.id}`,
+    body: { role: "student" },
+    cells: [{ who: "admin", expect: [400], note: "admin demoting their own account" }],
+  },
 ];
 
 describe("authorization matrix, first slice", () => {
+  // Adding a role and forgetting to say what it may reach should break the
+  // build, not ship silently. These two checks are what makes that true: the
+  // role list is the Worker's own (../roles), so a role added there without a
+  // principal here, or a principal without a single cell, fails before any
+  // route is called.
+  it("seeds a principal for every role the Worker recognises", () => {
+    const seeded = new Set(Object.values(principals).map((p) => p.role));
+    const missing = ROLES.filter((role) => !seeded.has(role));
+    expect(missing, `no principal is seeded with the role: ${missing.join(", ")}`).toEqual([]);
+  });
+
+  it("gives every role at least one cell", () => {
+    const unknown = new Set<string>();
+    const covered = new Set<string>();
+    for (const probe of probes) {
+      for (const cell of probe.cells) {
+        if (!cell.who) continue;
+        const principal = principals[cell.who];
+        if (!principal) {
+          unknown.add(cell.who);
+          continue;
+        }
+        covered.add(principal.role);
+      }
+    }
+    expect([...unknown], `cells name principals that do not exist: ${[...unknown].join(", ")}`).toEqual([]);
+    const missing = ROLES.filter((role) => !covered.has(role));
+    expect(missing, `no cell says what this role may reach: ${missing.join(", ")}`).toEqual([]);
+  });
+
   for (const probe of probes) {
     it(`${probe.method} ${probe.path}`, async () => {
       const results: string[] = [];
