@@ -19,6 +19,7 @@
     "/admin/settings",
     "/admin/tickets",
     "/admin/users",
+    "/cram",
     "/flashcards",
     "/library",
     "/mcp-authorize",

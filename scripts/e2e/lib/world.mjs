@@ -181,6 +181,57 @@ export function makeWorld() {
   return world;
 }
 
+/**
+ * A pack built for the layout rules, not for content: six short choices (the
+ * two-column threshold is six), one long-choice question that must stay a
+ * single column, and a plain stem. The shipped packs do not happen to contain
+ * that shape, and a layout flow that cannot control the shape cannot test the
+ * rule.
+ */
+export const UI_FIXTURE_PACK = {
+  uid: "quiz-ui-fixture",
+  manifestItem: {
+    uid: "quiz-ui-fixture",
+    title: "UI Fixture",
+    type: "quiz",
+    path: "ui-fixture/",
+    files: ["questions.json"],
+    images: [],
+    items: [],
+    packCount: 1,
+    questionCount: 2,
+    itemCount: 2,
+    tags: [],
+  },
+  questions: {
+    type: "quiz",
+    title: "UI Fixture",
+    questions: [
+      {
+        id: "q-six",
+        question: "Which artery supplies the anterior wall of the heart?",
+        choices: ["LAD", "RCA", "LCx", "Left main", "PDA", "Marginal"],
+        correct: 0,
+        explanation: "The left anterior descending artery supplies the anterior wall.",
+      },
+      {
+        id: "q-long",
+        question: "Which single option below is the longest and therefore has to sit in one column?",
+        choices: [
+          "A short one",
+          "A deliberately much longer option that will not fit half a column on any reasonable screen without wrapping twice over",
+          "Another short one",
+          "Third short one",
+          "Fourth short one",
+          "Fifth short one",
+        ],
+        correct: 0,
+        explanation: "A long choice keeps the group in one column.",
+      },
+    ],
+  },
+};
+
 function jsonBody(route, status, body, contentType = "application/json") {
   return route.fulfill({ status, body, contentType });
 }
@@ -227,7 +278,17 @@ export function answer(route, url, world, role, overrides = {}) {
     const rest = path.replace("/v1/content-manifests/", "");
     const file = contentFile(rest);
     if (!file) return jsonBody(route, 404, JSON.stringify({ error: "no such manifest" }));
+    // The layout flows need a pack whose shape they control, so the qbank
+    // manifest gains one fixture pack on top of the real ones.
+    if (rest === "qbank/manifest.json") {
+      const manifest = JSON.parse(readFileSync(file, "utf8"));
+      if (!manifest.items?.some((i) => i.uid === UI_FIXTURE_PACK.uid)) manifest.items = [UI_FIXTURE_PACK.manifestItem, ...(manifest.items || [])];
+      return jsonBody(route, 200, JSON.stringify(manifest));
+    }
     return route.fulfill({ status: 200, body: readFileSync(file), contentType: mimeFor(file) });
+  }
+  if (path === "/v1/content/qbank/ui-fixture/questions.json") {
+    return jsonBody(route, 200, JSON.stringify(UI_FIXTURE_PACK.questions));
   }
   if (path.startsWith("/v1/content/")) {
     const rest = path.replace("/v1/content/", "");
