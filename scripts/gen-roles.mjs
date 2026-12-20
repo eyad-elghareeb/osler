@@ -27,7 +27,7 @@ export const TS_OUT = join(root, "src/lib/osler/roles.generated.ts");
 export const RS_OUT = join(root, "crates/osler-core/src/roles_generated.rs");
 
 /** Pull one `export const NAME = [...] as const;` list out of the source. */
-function listFrom(source, name) {
+export function listFrom(source, name) {
   const m = source.match(new RegExp(`export const ${name} = \\[([^\\]]*)\\] as const;`));
   if (!m) throw new Error(`roles.ts: no \`export const ${name} = [...] as const;\``);
   const ids = [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]);

@@ -10,23 +10,20 @@
  *   2. A module hand-wrote the set again — a `new Set([...])` or an array
  *      literal naming two or more roles. That is the shape that produced five
  *      copies in the Worker and a sixth in the desktop crate.
- *   4. Every declared role has a label key. `roleLabelKey` is the one place the
- *      client names a role id (a name is a dictionary key, and keys cannot be
- *      derived), and its default branch returns the id, so a role added without
- *      a case renders `content_admin` in the UI instead of a sentence — visible
- *      rather than wrong, which is why it survived review twice.
- *
  *   3. The role values a request may carry are not all assignable: every role
  *      has to be one the `users.role` CHECK constraint accepts. Checked by
  *      reading the migration that last wrote that constraint.
  *
- * Check 3 is reported, not enforced. It fails today for a real reason — the
- * baseline schema allows only `student` and `admin`, so `content_admin` cannot
- * be stored at all — and a rebuild of `users` is not a decision this script
- * gets to make: ten tables cascade from it, including content_objects and
- * progress_documents, so a naive rebuild deletes every content object and every
- * student's progress. Until that migration exists, the gap is printed on every
- * build rather than hidden.
+ * Check 3 used to be reported rather than enforced, because the baseline
+ * schema allows only `student` and `admin` and a rebuild of `users` cascades
+ * from ten tables. Migration 0042 makes the extra tiers storable in
+ * `user_scopes` instead, so the check is now a build failure: a role that is
+ * neither in the CHECK constraint nor a scope can never be held by anyone.
+ *
+ *   4. Every declared role has a label key. `roleLabelKey` is the one place the
+ *      client names a role id (a name is a dictionary key, and keys cannot be
+ *      derived), and its default branch returns the id, so a role added without
+ *      a case renders `content_admin` in the UI instead of a sentence.
  *
  * Wired into `npm run prebuild` and therefore into CI, so a branch that adds a
  * role and forgets a surface fails before it builds.
@@ -34,11 +31,10 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readRoles, renderRs, renderTs, RS_OUT, SOURCE, TS_OUT } from "./gen-roles.mjs";
+import { listFrom, readRoles, renderRs, renderTs, RS_OUT, SOURCE, TS_OUT } from "./gen-roles.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url)).replace(/[\\/]$/, "");
 const failures = [];
-const gaps = [];
 
 /** 1. Generated copies match the source. */
 const data = readRoles();
@@ -132,31 +128,47 @@ if (labelCases) {
   }
 }
 
-/** 3. Every role is one the users table accepts. */
+/** 3. Every role is reachable, and every role the column stores is accepted by
+ *  it. Two ways to be reachable: the CHECK constraint accepts the value, or a
+ *  scope row grants the tier. Before migration 0042 only the first existed, and
+ *  `content_admin` - which the Worker, the panel and MCP all offer - could not be
+ *  stored at all. That is now a build failure rather than a note in a log. */
 const MIGRATIONS = join(root, "cloudflare/worker/migrations");
 let checkConstraint = null;
+let scopeTable = false;
 for (const name of readdirSync(MIGRATIONS).sort()) {
   const sql = readFileSync(join(MIGRATIONS, name), "utf8");
+  if (/CREATE TABLE IF NOT EXISTS user_scopes/i.test(sql)) scopeTable = true;
   for (const m of sql.matchAll(/role\s+TEXT[^,]*CHECK\s*\(\s*role\s+IN\s*\(([^)]*)\)/gi)) {
     checkConstraint = { file: name, values: [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]) };
   }
 }
-if (checkConstraint) {
-  const missing = data.roles.filter((id) => !checkConstraint.values.includes(id));
-  if (missing.length) {
-    gaps.push(
-      `cloudflare/worker/migrations/${checkConstraint.file} allows only ${checkConstraint.values.join(", ")}, ` +
-        `so ${missing.join(", ")} cannot be stored in users.role. The Worker accepts it and the admin UI offers it; ` +
-        `the database refuses it. Widening it means rebuilding users, and ten tables cascade from that table ` +
-        `(content_objects, progress_documents, sessions, ...), so it is a migration decision, not a one-line edit.`,
-    );
-  }
-}
 
-if (gaps.length) {
-  console.warn("audit:roles - KNOWN GAP (not fixed in this branch)\n");
-  for (const g of gaps) console.warn(`  ! ${g}`);
-  console.warn("");
+const rolesSrc = readFileSync(SOURCE, "utf8");
+const stored = listFrom(rolesSrc, "STORED_ROLES");
+const scopes = listFrom(rolesSrc, "SCOPES");
+
+if (!checkConstraint) {
+  failures.push("no migration declares the users.role CHECK constraint — this audit cannot tell what the column stores");
+} else {
+  for (const role of stored) {
+    if (!checkConstraint.values.includes(role)) {
+      failures.push(`${role} is in STORED_ROLES but migrations/${checkConstraint.file} does not accept it (allows ${checkConstraint.values.join(", ")})`);
+    }
+  }
+  for (const role of data.roles) {
+    if (stored.includes(role)) continue;
+    if (!scopes.includes(role)) {
+      failures.push(`${role} is neither storable in users.role (${stored.join(", ")}) nor a scope (${scopes.join(", ")}): no user could ever hold it`);
+    }
+  }
+  for (const scope of scopes) {
+    if (!data.roles.includes(scope)) failures.push(`SCOPES names "${scope}", which is not a role in ROLES`);
+    if (stored.includes(scope)) failures.push(`"${scope}" is in both STORED_ROLES and SCOPES: it would be stored twice and could disagree with itself`);
+  }
+  if (scopes.length && !scopeTable) {
+    failures.push("SCOPES is non-empty but no migration creates user_scopes");
+  }
 }
 
 if (failures.length) {
@@ -165,7 +177,6 @@ if (failures.length) {
   process.exit(1);
 }
 console.log(
-  gaps.length
-    ? `OK  - ${data.roles.length} roles, declared once (${data.roles.join(", ")}), copies in step`
-    : `OK  - ${data.roles.length} roles, declared once (${data.roles.join(", ")}), copies in step, users.role accepts every one`,
+  `OK  - ${data.roles.length} roles, declared once (${data.roles.join(", ")}): ${stored.join(", ")} in users.role, ` +
+    `${scopes.length ? scopes.join(", ") + " by scope" : "no scope tiers"}, copies in step`,
 );
