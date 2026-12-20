@@ -147,28 +147,16 @@ export function makeWorld() {
         published_r2_key: "content-files/library/cardiology/overview.json",
       }),
     ],
-    /** The editor body for obj-draft; the save endpoint records into `saves`. */
-    draftBody: JSON.stringify(
-      {
-        title: "Acute coronary syndrome",
-        questions: [
-          {
-            id: "q1",
-            stem: "A 58-year-old man has crushing chest pain. What is the most likely diagnosis?",
-            options: [
-              { id: "a", text: "Acute myocardial infarction" },
-              { id: "b", text: "Pericarditis" },
-              { id: "c", text: "Pneumothorax" },
-              { id: "d", text: "Aortic dissection" },
-            ],
-            answer: "a",
-            explanation: "Crushing pain with diaphoresis points to acute coronary syndrome.",
-          },
-        ],
-      },
-      null,
-      2,
-    ),
+    /**
+     * The editor's body is a real pack, not a fixture: the quiz schema the
+     * editor parses is the app's own, and a hand-written object with the wrong
+     * field names renders an empty form (which is what a wrong fixture looks
+     * like - no fields at all, and a test that blames the editor).
+     */
+    draftBody: (() => {
+      const file = contentFile("qbank/cardiology/acute-coronary/questions.json");
+      return file ? readFileSync(file, "utf8") : JSON.stringify({ title: "Acute coronary syndrome", questions: [] }, null, 2);
+    })(),
     users: [USERS.admin, USERS.content_admin, USERS.student],
     batches: [],
     stats: {

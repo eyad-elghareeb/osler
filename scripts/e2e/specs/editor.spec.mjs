@@ -97,13 +97,18 @@ async function openDraft(page, { timeout = 60_000 } = {}) {
  * the change reaches the Worker without pressing Save.
  */
 async function typeIntoBody(page, marker) {
-  // The editor is a rich form: a ProseMirror surface and shadcn inputs rather
-  // than a plain textarea, so the editable is found by role first and by the
-  // editor's own class second.
+  // A question is collapsed when the editor opens: its fields are not in the
+  // DOM at all until the row is expanded, which is a deliberate step rather
+  // than a read-only screen. Expand the first one and edit its stem.
+  const expand = page.getByRole("button", { name: /^expand$/i }).first();
+  if (await expand.count()) {
+    await expand.click();
+    await page.waitForTimeout(1_200);
+  }
   const field = page
-    .locator('[role="textbox"], .ProseMirror, [contenteditable="true"], [contenteditable=""], textarea, input[type="text"], input:not([type])')
+    .locator('textarea, [role="textbox"], .ProseMirror, [contenteditable="true"], input[type="text"], input:not([type]):not([type="file"])')
     .first();
-  if (!(await field.count())) throw new Error("the editor exposes no editable field (no textbox role, ProseMirror or input)");
+  if (!(await field.count())) throw new Error("the editor exposes no editable field even after expanding a question");
   await field.click();
   await field.press("End");
   await page.keyboard.type(` ${marker}`);
