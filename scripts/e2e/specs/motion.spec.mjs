@@ -20,8 +20,15 @@ import { BASE } from "../lib/harness.mjs";
 import { assertPaused, assertResumed } from "../lib/motion.mjs";
 import { seedContent } from "../lib/fixtures.mjs";
 
-/** Surfaces that animate at rest, in the order they are tried. */
-const SURFACES = ["/qbank", "/library", "/"];
+/**
+ * Surfaces that animate at rest, in the order they are tried.
+ *
+ * /profile is in the list because its achievement icons run a framer loop
+ * (`repeat: Infinity` in profile.tsx:1269) once one is unlocked, and the
+ * content fixture seeds an attempt. It is the only candidate that animates
+ * persistently rather than during a load, which is what "at rest" needs.
+ */
+const SURFACES = ["/qbank", "/library", "/", "/profile"];
 
 /**
  * Every animation whose target sits inside `.osler-page`, with a stable id so

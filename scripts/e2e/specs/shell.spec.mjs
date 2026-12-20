@@ -91,12 +91,20 @@ export const shellSpec = {
         // nothing matched, so a search that rendered an empty state echoing
         // the query passed without opening anything - a conditional around an
         // assertion is a check that has already decided to pass.
-        const panel = page.getByRole("dialog").first();
-        const option = panel.getByRole("option").first();
-        const linkish = panel.getByRole("link").first();
-        const result = (await option.count()) ? option : linkish;
+        // The results are BUTTONS with data-idx (global-search-panel.tsx:417),
+        // inside a Radix popover - not role="option" and not a link. Searching
+        // for the wrong element here made a working search look broken, which
+        // is the same mistake as the login word list one screen over.
+        const panel = page.locator('[data-radix-popper-content-wrapper], [role="dialog"]').first();
+        if (!(await panel.count())) throw new Error("the search opened no panel");
+        const rows = panel.locator("button[data-idx]");
+        const optionRows = panel.getByRole("option");
+        const result = (await rows.count()) ? rows.first() : optionRows.first();
         if (!(await result.count())) {
-          throw new Error(`the search listed nothing for "cardio", a query the shipped packs answer: ${text.slice(0, 240)}`);
+          const shown = await panel.evaluate((root) =>
+            [...root.querySelectorAll("button")].map((b) => (b.textContent || "").replace(/\s+/g, " ").trim().slice(0, 30)).filter(Boolean).slice(0, 12),
+          );
+          throw new Error(`the search listed nothing for "cardio", a query the shipped packs answer; the panel shows: ${shown.join(" | ") || "(no buttons)"}`);
         }
         await result.click();
         await page.waitForTimeout(800);
