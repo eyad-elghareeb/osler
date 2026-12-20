@@ -898,13 +898,27 @@ export async function confirmEmailVerify(token: string): Promise<{ ok: boolean; 
 }
 
 export async function logoutCloudAccount(session: CloudSession | null): Promise<void> {
+  // The local session goes FIRST, synchronously, and the server call follows.
+  //
+  // The caller does not await this: `logout()` in session-context clears the
+  // React state and pushes /login straight away, so anything this function
+  // does after its first await lands on a page the user is already looking at.
+  // With the clear in a `finally` after the request, the bearer stayed in
+  // sessionStorage for the whole round trip — a reload or a second tab in that
+  // window restored a signed-in session the user had just ended, and an offline
+  // logout left it there until the tab closed.
+  //
+  // The refresh token is read before the clear because the clear removes it,
+  // and it still travels to the server so a sibling tab cannot re-authenticate
+  // behind an explicit logout. A failed revoke is not a reason to keep the
+  // local session: the user asked to be signed out.
+  const refreshToken = readRefreshToken();
+  clearCloudSession();
+  if (!session) return;
   try {
-    // Send this device's refresh token so the server revokes it as well —
-    // otherwise a sibling tab could silently re-authenticate behind an
-    // explicit user logout.
-    if (session) await request("/v1/auth/logout", { method: "POST", body: JSON.stringify({ refreshToken: readRefreshToken() }) }, session.token);
-  } finally {
-    clearCloudSession();
+    await request("/v1/auth/logout", { method: "POST", body: JSON.stringify({ refreshToken }) }, session.token);
+  } catch {
+    // Revoking is best effort; the session is already gone locally.
   }
 }
 
