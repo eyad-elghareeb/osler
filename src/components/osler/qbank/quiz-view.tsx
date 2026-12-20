@@ -2253,7 +2253,20 @@ export function QuizView({
                           persistSplit(0.55);
                         }
                       }}
-                      className="group/split relative w-2 -mx-1 shrink-0 cursor-col-resize outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-sm"
+                      // z-10 is the fix, not decoration. The box overlaps each
+                      // neighbour by 4px (-mx-1) and the visible 1px line is
+                      // drawn at this box's own centre (left-1/2), which is
+                      // exactly the pixel the explanation column paints over:
+                      // it comes later in DOM order, so it won the hit test and
+                      // the drawn line was never grabbable - only the left 4px
+                      // of this box was. Lifting the separator above its
+                      // neighbours makes the drawn line the line the pointer
+                      // hits. It paints nothing of its own, so nothing moves.
+                      // The ::before is a transparent hit extension: the box
+                      // stays 8px wide (geometry untouched) while the pointer
+                      // gets 16px centred on the line, which is the touch
+                      // target a drag handle needs.
+                      className="group/split relative z-10 w-2 -mx-1 shrink-0 cursor-col-resize outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-sm before:absolute before:inset-y-0 before:-inset-x-1 before:content-['']"
                       style={{ touchAction: "none" }}
                     >
                       <div
