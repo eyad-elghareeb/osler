@@ -17,6 +17,7 @@
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { PDF_SAMPLE_BASE64, PDF_SAMPLE_UID } from "../fixtures/pdf-sample.mjs";
 
 const CONTENT_ROOT = join(import.meta.dirname, "../../../public/osler-content");
 
