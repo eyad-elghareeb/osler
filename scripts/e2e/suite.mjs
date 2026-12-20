@@ -21,7 +21,7 @@
  * Coverage is enforced, not claimed: `npm run test:ui:coverage` fails when a
  * route under src/app has no flow that covers it.
  */
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import {
   BASE,
@@ -58,6 +58,26 @@ const noServer = flag("--no-server") || Boolean(process.env.E2E_BASE_URL);
 const strict = flag("--strict");
 const reportPath = value("--report") || "/tmp/e2e-ui-report.json";
 const logPath = value("--log");
+/**
+ * How many flows run at once.
+ *
+ * The isolation is what makes this safe: every flow gets its own browser
+ * context and its own `world`, so cookies, storage, session and the stub's
+ * recorded calls are per-flow by construction rather than by discipline.
+ * What is shared is the server, which is read-only - a static export in prod
+ * mode - so N flows only compete for CPU.
+ *
+ * Prod mode therefore defaults to 4. Dev mode stays at 1 on purpose: `next
+ * dev` compiles a route on first request, one compiler serves every request,
+ * and four browsers waiting on the same compile is slower than one, not
+ * faster. `--concurrency N` or `E2E_CONCURRENCY` overrides either way.
+ */
+const concurrencyFlag = value("--concurrency") || process.env.E2E_CONCURRENCY;
+const concurrency = concurrencyFlag
+  ? Math.max(1, Math.min(16, Number(concurrencyFlag) || 1))
+  : SERVER_MODE === "prod"
+    ? 4
+    : 1;
 /**
  * Progress goes to a file as well as stdout: a detached run's stdout can be
  * lost, and a suite that cannot say which flow it is on is unusable on a box
@@ -114,6 +134,79 @@ const ctx = {
   },
 };
 
+let server = null;
+let browser = null;
+
+/** Every flow this run means to execute, in order. */
+const planned = [];
+for (const spec of selected) {
+  for (const flow of spec.flows) planned.push({ spec, flow, label: `${spec.name} › ${flow.name}` });
+}
+
+/** Index-aligned with `planned`; a hole means the flow never finished. */
+const results = [];
+const running = new Set();
+let gone = false;
+let complete = false;
+let stopReason = null;
+const startedAt = new Date().toISOString();
+
+const count = (status) => results.filter((r) => r && r.status === status).length;
+
+/**
+ * The report, as it stands right now.
+ *
+ * `running` and `notRun` are the fields that make a cancelled run readable: a
+ * timeout used to destroy the only evidence of why the run was needed, because
+ * the file was written once at the end and the end never came. Now the file
+ * says which flows passed, which failed, which were in flight and which never
+ * started.
+ */
+function snapshot() {
+  const done = results.filter(Boolean);
+  return {
+    base: BASE,
+    mode: SERVER_MODE,
+    startedAt,
+    updatedAt: new Date().toISOString(),
+    complete,
+    stopReason,
+    concurrency,
+    planned: planned.length,
+    total: done.length,
+    passed: count("ok"),
+    failed: count("FAIL"),
+    unverified: count("UNVERIFIED"),
+    running: [...running],
+    notRun: planned.filter((p, i) => !results[i] && !running.has(p.label)).map((p) => p.label),
+    results: done,
+  };
+}
+
+/**
+ * Write the report atomically. The temp file plus rename means a process
+ * killed mid-write leaves the previous complete report rather than half a JSON
+ * document, which is the same failure as no report at all.
+ */
+function flush() {
+  const body = JSON.stringify(snapshot(), null, 2);
+  mkdirSync(dirname(reportPath), { recursive: true });
+  const tmp = `${reportPath}.tmp`;
+  writeFileSync(tmp, body);
+  renameSync(tmp, reportPath);
+}
+
+// The plan reaches disk before anything can hang: a run cancelled during the
+// build still says what it was going to do.
+flush();
+for (const sig of ["SIGINT", "SIGTERM"]) {
+  process.on(sig, () => {
+    stopReason = `the run was stopped (${sig})`;
+    flush();
+    process.exit(130);
+  });
+}
+
 async function serverAlive() {
   // A dev server mid-compile can take a minute to answer, and a 4s probe would
   // read that as dead and retire the rest of the run. Three long tries is the
@@ -128,11 +221,62 @@ async function serverAlive() {
   return false;
 }
 
-let server = null;
-let browser = null;
-const results = [];
-let failed = 0;
-let unverified = 0;
+const retire = (index, label, ms, detail) => {
+  results[index] = { label, status: "UNVERIFIED", ms, detail };
+};
+
+async function runFlow(index) {
+  const { spec, flow, label } = planned[index];
+  if (logPath) appendFileSync(logPath, `> ${label}\n`);
+  if (gone) return retire(index, label, 0, "the server stopped answering before this flow started");
+  if (!(await serverAlive())) {
+    gone = true;
+    say(`  UNVERIFIED  ${label}  dev server stopped answering`);
+    return retire(index, label, 0, "the server stopped answering before this flow started");
+  }
+  // Each flow gets a fresh world so one flow's saves cannot make another green.
+  const world = flow.world ? flow.world(makeWorld()) : makeWorld();
+  let session = null;
+  const started = Date.now();
+  running.add(label);
+  flush();
+  try {
+    session = await openSession(browser, {
+      role: flow.role || spec.role || "admin",
+      signedOut: Boolean(flow.signedOut),
+      viewport: flow.viewport || spec.viewport,
+      world,
+      overrides: flow.overrides || {},
+    });
+    if (flow.route) await warmRoute(flow.route, { timeout: 180_000 });
+    const detail = await flow.run({ ...ctx, ...session, world, base: BASE });
+    const ms = Date.now() - started;
+    results[index] = { label, status: "ok", ms, detail: detail || "" };
+    say(`  ok    ${label}  (${ms}ms)  ${detail || ""}`);
+  } catch (e) {
+    const ms = Date.now() - started;
+    const message = String(e?.message || e);
+    const machine = /ERR_CONNECTION_REFUSED|ERR_EMPTY_RESPONSE|Target page, context or browser has been closed|Timeout .*exceeded/i.test(message) && !(await serverAlive());
+    if (machine) {
+      gone = true;
+      retire(index, label, ms, "the server stopped answering");
+      say(`  UNVERIFIED  ${label}  (${ms}ms)  dev server stopped answering`);
+    } else {
+      results[index] = { label, status: "FAIL", ms, detail: message.split("\n")[0], message };
+      say(`  FAIL  ${label}  (${ms}ms)  ${message.split("\n")[0]}`);
+      if (session) {
+        const png = await shot(session.page, label);
+        say(`        screen shot: ${png}`);
+        const text = await bodyText(session.page).catch(() => "");
+        say(`        screen: ${text.slice(0, 300)}`);
+      }
+    }
+  } finally {
+    await session?.close().catch(() => {});
+    running.delete(label);
+    flush();
+  }
+}
 
 try {
   server = await ensureServer({ reuse: noServer });
@@ -171,89 +315,44 @@ try {
       await session.close();
     }
     await browser.close();
+    complete = true;
+    stopReason = "--dump: an inventory run, no flows executed";
+    flush();
     process.exit(0);
   }
 
   browser = await launchBrowser();
   // A long run on a small box accumulates compiled routes in the server's
   // heap until it dies. Restarting it every N flows bounds that; the compile
-  // cache on disk makes the restart cheap. 0 means never.
-  const restartEvery = Number(process.env.E2E_RESTART_EVERY || 0);
+  // cache on disk makes the restart cheap. 0 means never, and a concurrent run
+  // never restarts the server under the flows that are still using it.
+  const restartEvery = concurrency > 1 ? 0 : Number(process.env.E2E_RESTART_EVERY || 0);
   let sinceStart = 0;
-  let gone = false;
-  for (const spec of selected) {
-    const role = spec.role || "admin";
-    for (const flow of spec.flows) {
-      const label = `${spec.name} › ${flow.name}`;
-      if (logPath) appendFileSync(logPath, `> ${label}\n`);
-      if (gone) {
-        unverified += 1;
-        results.push({ label, status: "UNVERIFIED", ms: 0, detail: "dev server stopped answering" });
-        continue;
-      }
-      if (!(await serverAlive())) {
-        gone = true;
-        unverified += 1;
-        results.push({ label, status: "UNVERIFIED", ms: 0, detail: "dev server stopped answering" });
-        continue;
-      }
-      // Each flow gets a fresh world so one flow's saves cannot make another green.
-      const world = flow.world ? flow.world(makeWorld()) : makeWorld();
-      let session = null;
-      const started = Date.now();
-      try {
-        session = await openSession(browser, {
-          role: flow.role || role,
-          signedOut: Boolean(flow.signedOut),
-          viewport: flow.viewport || spec.viewport,
-          world,
-          overrides: flow.overrides || {},
-        });
-        if (flow.route) await warmRoute(flow.route, { timeout: 180_000 });
-        const detail = await flow.run({ ...ctx, ...session, world, base: BASE });
-        const ms = Date.now() - started;
-        results.push({ label, status: "ok", ms, detail: detail || "" });
-        say(`  ok    ${label}  (${ms}ms)  ${detail || ""}`);
-      } catch (e) {
-        const ms = Date.now() - started;
-        const message = String(e?.message || e);
-        const machine = /ERR_CONNECTION_REFUSED|ERR_EMPTY_RESPONSE|Target page, context or browser has been closed|Timeout .*exceeded/i.test(message) && !(await serverAlive());
-        if (machine) {
-          gone = true;
-          unverified += 1;
-          results.push({ label, status: "UNVERIFIED", ms, detail: "dev server stopped answering" });
-          say(`  UNVERIFIED  ${label}  (${ms}ms)  dev server stopped answering`);
-        } else {
-          failed += 1;
-          results.push({ label, status: "FAIL", ms, detail: message.split("\n")[0], message });
-          say(`  FAIL  ${label}  (${ms}ms)  ${message.split("\n")[0]}`);
-          if (session) {
-            const png = await shot(session.page, label);
-            say(`        screen shot: ${png}`);
-            const text = await bodyText(session.page).catch(() => "");
-            say(`        screen: ${text.slice(0, 300)}`);
-          }
-        }
-      } finally {
-        await session?.close().catch(() => {});
-        sinceStart += 1;
-        if (!noServer && restartEvery && sinceStart >= restartEvery) {
-          await server?.stop?.();
-          await new Promise((r) => setTimeout(r, 1_500));
-          server = await ensureServer();
-          sinceStart = 0;
-        }
+
+  // The pool. `next` is the only shared counter, and the increment is
+  // synchronous, so no two workers take the same flow.
+  let next = 0;
+  const worker = async () => {
+    while (next < planned.length) {
+      const index = next++;
+      await runFlow(index);
+      sinceStart += 1;
+      if (!noServer && restartEvery && sinceStart >= restartEvery) {
+        await server?.stop?.();
+        await new Promise((r) => setTimeout(r, 1_500));
+        server = await ensureServer();
+        sinceStart = 0;
       }
     }
-  }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, planned.length) }, worker));
 } finally {
   await browser?.close().catch(() => {});
   await server?.stop?.();
 }
 
-const total = results.length;
-const passed = results.filter((r) => r.status === "ok").length;
-mkdirSync(dirname(reportPath), { recursive: true });
-writeFileSync(reportPath, JSON.stringify({ base: BASE, total, passed, failed, unverified, results }, null, 2));
-say(`\n${total} flows: ${passed} passed, ${failed} failed, ${unverified} unverified. Report: ${reportPath}`);
-if (failed || (strict && unverified)) process.exit(1);
+complete = true;
+flush();
+const total = results.filter(Boolean).length;
+say(`\n${total}/${planned.length} flows: ${count("ok")} passed, ${count("FAIL")} failed, ${count("UNVERIFIED")} unverified${concurrency > 1 ? ` (${concurrency} at a time)` : ""}. Report: ${reportPath}`);
+if (count("FAIL") || (strict && count("UNVERIFIED"))) process.exit(1);
