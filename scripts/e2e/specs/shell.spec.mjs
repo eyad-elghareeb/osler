@@ -81,17 +81,23 @@ export const shellSpec = {
           await page.waitForTimeout(400);
         }
         if (!/cardio/i.test(text)) throw new Error(`no search results for "cardio": ${text.slice(0, 240)}`);
-        const result = page.getByRole("option").first();
-        if (await result.count()) {
-          await result.click();
-          await page.waitForTimeout(800);
-          if (!/cardio/i.test(page.url() + (await page.locator("body").innerText()))) {
-            throw new Error("opening a search result went nowhere");
-          }
-          return `opened ${new URL(page.url()).pathname}`;
+        // A result has to exist. The old shape returned "results listed" when
+        // nothing matched, so a search that rendered an empty state echoing
+        // the query passed without opening anything - a conditional around an
+        // assertion is a check that has already decided to pass.
+        const panel = page.getByRole("dialog").first();
+        const option = panel.getByRole("option").first();
+        const linkish = panel.getByRole("link").first();
+        const result = (await option.count()) ? option : linkish;
+        if (!(await result.count())) {
+          throw new Error(`the search listed nothing for "cardio", a query the shipped packs answer: ${text.slice(0, 240)}`);
         }
-        await page.keyboard.press("Escape");
-        return "results listed";
+        await result.click();
+        await page.waitForTimeout(800);
+        if (!/cardio/i.test(page.url() + (await page.locator("body").innerText()))) {
+          throw new Error("opening a search result went nowhere");
+        }
+        return `opened ${new URL(page.url()).pathname}`;
       },
     },
     {
