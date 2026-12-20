@@ -88,6 +88,13 @@ const SWIPEABLE_SHEET_CLASSES = cn(
 /** Dismiss commits past this drag distance (px) or downward velocity (px/s). */
 const SHEET_DISMISS_DISTANCE = 96;
 const SHEET_DISMISS_VELOCITY = 500;
+/**
+ * Projection horizon, in seconds: the drag is judged where the surface would
+ * come to rest under its release velocity, not where the finger left the glass.
+ * A slow drag to just under the distance threshold still snaps back; the same
+ * drag with real momentum commits, which is what a flick is.
+ */
+const SHEET_PROJECTION_S = 0.15;
 
 type SwipeableSheetContentProps = SheetContentProps & {
   /** Called when the user drags or flicks far enough to close the sheet. */
@@ -314,20 +321,29 @@ export function SwipeableSheetContent({ onClose, className, children, ...props }
 
   const endGesture = (e: React.PointerEvent) => {
     const g = gesture.current;
+    // Read the velocity BEFORE clearing the gesture: releaseVelocity() reads
+    // gesture.current, so computing it after the reset always returned 0 and
+    // the velocity half of the dismiss rule never fired. A fast flick only
+    // dismissed if it had also travelled past the distance threshold, which is
+    // why a short hard flick felt stuck.
+    const velocity = releaseVelocity();
     gesture.current = null;
     if (!g) return;
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {}
     const offset = g.current;
-    const velocity = releaseVelocity();
     const el = contentRef.current;
     const overlay = findScrim();
     // Sync motion values for the restore guard (stale check uses y.get()).
     const progress = g.height > 0 ? Math.max(0, Math.min(offset / g.height, 1)) : 0;
     y.jump(offset);
     scrim.jump(1 - progress * 0.7);
-    if (offset > SHEET_DISMISS_DISTANCE || velocity > SHEET_DISMISS_VELOCITY) {
+    // Judge the resting point, not the release point: a drag that is heading
+    // for dismissal should not snap back just because it had not arrived yet.
+    const rest = offset + velocity * SHEET_PROJECTION_S;
+    const committed = rest > SHEET_DISMISS_DISTANCE || velocity > SHEET_DISMISS_VELOCITY;
+    if (committed) {
       haptic("light");
       dismissLock.current = true;
       // vaul/21st.dev use a single 0.22-0.3s cubic-bezier(.32,.72,0,1)
