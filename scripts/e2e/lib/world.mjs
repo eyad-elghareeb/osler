@@ -435,6 +435,23 @@ export function answer(route, url, world, role, overrides = {}) {
     }));
   }
   if (path.endsWith("/admin/export")) return jsonBody(route, 200, JSON.stringify({ exports: [], total: 0 }));
+  // The AI settings section reads AiUsage (admin-api.ts): today.tokens,
+  // allowance, caps, spend, resetsAt. The generic {} fallback left `today`
+  // undefined and the section threw "reading 'tokens'" on a route that still
+  // drew - a fixture gap wearing an app bug's clothes.
+  if (path.endsWith("/v1/ai/usage")) {
+    return jsonBody(route, 200, JSON.stringify({
+      today: { instanceTokens: 0, ownTokens: 0, tokens: 0, instanceCostUsd: 0, instanceCalls: 0, ownCalls: 0 },
+      allowance: null,
+      caps: { instanceUsdPerDay: null, instanceUsdPerMonth: null, studentUsdPerDay: null },
+      spend: { studentUsdToday: 0, instanceUsdToday: 0, instanceUsdThisMonth: 0 },
+      day: new Date(NOW).toISOString().slice(0, 10),
+      monthStart: new Date(NOW).toISOString().slice(0, 8) + "01",
+      resetsAt: new Date(NOW + 86_400_000).toISOString(),
+      monthResetsAt: new Date(NOW + 30 * 86_400_000).toISOString(),
+    }));
+  }
+  if (path.endsWith("/v1/ai/keys")) return jsonBody(route, 200, JSON.stringify({ providers: [], instanceProviders: [] }));
   // Four different shapes behind one prefix: a single empty object satisfies
   // none of them and the page reports a failed load.
   if (path.includes("/admin/analytics/")) {

@@ -127,22 +127,30 @@ export const qbankSpec = {
       covers: ["/qbank"],
       route: "/qbank",
       async run({ page }) {
-        // The tab row belongs to an open pack, not to the hub: on the hub there
-        // is nothing to track yet. Open the pack first, then walk the tabs.
-        await page.goto(`${BASE}/qbank/?uid=${PACK}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-        await page.waitForTimeout(1_500);
-        for (const name of [/tracker/i, /exams/i]) {
-          const asTab = page.getByRole("tab", { name }).first();
-          const asButton = page.getByRole("button", { name }).first();
-          const asLink = page.getByRole("link", { name }).first();
-          const target = (await asTab.count()) ? asTab : (await asButton.count()) ? asButton : asLink;
-          if (!(await target.count())) throw new Error(`the open pack has no ${name} control`);
-          await target.click();
-          await page.waitForTimeout(900);
+        // The tab row belongs to the HUB, not to an open pack. Opening a pack
+        // replaces the hub with the player, which is why "the open pack has no
+        // /tracker/i control" was true and meant nothing: the flow was looking
+        // for a control on a screen that does not have it.
+        await page.goto(`${BASE}/qbank/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        const trackerTab = page.getByRole("button", { name: /^tracker$/i }).first();
+        await trackerTab.waitFor({ timeout: 60_000 });
+        await trackerTab.click();
+        await page.waitForTimeout(900);
+        const trackerPane = page.locator('[data-walkthrough="qbank-tracker"]');
+        if (!(await trackerPane.count())) throw new Error("the tracker tab did not open the tracker pane");
+
+        const examsTab = page.getByRole("button", { name: /^exams$/i }).first();
+        if (!(await examsTab.count())) {
+          // Exams is gated behind a flag; without it the row is Content, Create
+          // and Tracker, and asserting a fourth tab would be asserting a build
+          // option rather than the app.
+          return "tracker tab opened; exams tab not offered on this build";
         }
+        await examsTab.click();
+        await page.waitForTimeout(900);
         const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
         if (!/exam/i.test(text)) throw new Error("the exams tab rendered nothing about exams");
-        return "tracker and exams tabs opened on an open pack";
+        return "tracker and exams tabs opened on the hub";
       },
     },
     {

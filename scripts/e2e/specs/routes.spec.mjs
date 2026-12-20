@@ -13,8 +13,18 @@ import { PUBLIC_ROUTES, ROUTES } from "../lib/routes.mjs";
 /** Text that means the app itself gave up, not that a screen is empty. */
 const CRASH = /application error|unhandled runtime error|something went wrong|client-side exception/i;
 
+/**
+ * Routes that deliberately own the whole window.
+ *
+ * /nbme is the opt-in NBME skin: `src/app/nbme/page.tsx` says in its own header
+ * that it sits outside the (app) group on purpose, because the original owns the
+ * window and the app's header must not sit behind it. Asserting the shell's tabs
+ * there was asserting the opposite of the design.
+ */
+const SHELL_LESS = ["/nbme"];
+
 /** Routes that live inside the student shell, which carries the four tabs. */
-const SHELL_ROUTES = ROUTES.filter((r) => !r.startsWith("/admin") && !PUBLIC_ROUTES.includes(r));
+const SHELL_ROUTES = ROUTES.filter((r) => !r.startsWith("/admin") && !PUBLIC_ROUTES.includes(r) && !SHELL_LESS.includes(r));
 
 async function settle(page, { timeout = 60_000 } = {}) {
   const deadline = Date.now() + timeout;
@@ -43,6 +53,12 @@ export const routesSpec = {
       // A screen is inside the shell or it is not a screen: the app renders its
       // nav on every signed-in route, and a page that lost it is a layout
       // regression the text length cannot see.
+      if (SHELL_LESS.includes(route)) {
+        // Instead of the shell, assert what that skin is: a question stem and
+        // lettered options, which is what makes it an NBME item screen.
+        const letters = await page.getByText(/^[A-H]$/).count();
+        if (letters < 4) throw new Error(`${route} rendered without its lettered answer options (${letters} found)`);
+      }
       if (SHELL_ROUTES.includes(route)) {
         const tabs = await page.getByRole("link", { name: /^(dashboard|q-bank|cram|learn)$/i }).count();
         if (tabs < 2) throw new Error(`${route} rendered without the app shell's tabs`);
