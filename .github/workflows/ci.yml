@@ -111,9 +111,14 @@ jobs:
     name: "UI: every screen"
     runs-on: ubuntu-latest
     # A suite that hangs blocks every merge behind it exactly as a red one
-    # does. The cap is evidence-based: the same flows against a built export
-    # take a few minutes, and the build itself is the long pole.
-    timeout-minutes: 20
+    # does, so there are two caps: the job gets 35 minutes and the suite step
+    # itself 30, which leaves the report step time to run after a kill. The
+    # numbers are measured, not estimated: on 02c3fbab, 59 flows against a
+    # built export ran 19m42s sequentially and were killed by the old 20-minute
+    # job cap. That is about 20 seconds per flow, and the suite only grows, so
+    # this cap is a backstop rather than the shape of the answer - the answer is
+    # fewer flows on the push path or several at once.
+    timeout-minutes: 35
     env:
       NEXT_PUBLIC_SITE_URL: http://localhost:3000
     steps:
@@ -138,6 +143,7 @@ jobs:
       # drives Chrome. --strict makes a flow the runner could not execute a
       # failure: a runner that cannot compile /qbank is not a pass.
       - name: Every screen and control
+        timeout-minutes: 30
         env:
           E2E_SERVER: prod
         run: npm run test:ui -- --strict
