@@ -19,7 +19,7 @@ export { formatBytes };
  *              publish time (see cloudflare/worker/src/index.ts).
  *        · Raw mode (rawR2Key = "content-files/videos/<dir>/videos.json"):
  *            → `<dir>/media/<name>` via upload-file as a data URI
- *              (subject to the worker's ~30 MB JSON body cap — large files
+ *              (subject to the worker's 27 MB gzip body cap — large files
  *              should use a managed content object instead).
  *   4. We return the pack-relative reference (`media/<name>`) stored as the
  *      video's `source: { type: "r2", key }` — the student app resolves it
@@ -110,7 +110,7 @@ export interface UploadVideoResult {
  *  Managed mode streams the raw File through the asset endpoint with
  *  progress callbacks (no base64, no size cap beyond R2/Worker limits).
  *  Raw mode falls back to a data-URI upload-file write, which is subject
- *  to the worker's JSON body cap — callers should warn on files > 24 MB.
+ *  to the worker's 27 MB gzip body cap — callers should warn on files > 24 MB.
  *  With neither context the file is NOT uploaded and only the `media/`
  *  reference is returned. */
 export async function uploadVideoForEditor(
