@@ -20,9 +20,11 @@ interface DailyGoalDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   currentTarget: number;
+  /** The control that opened this dialog, so it can grow out of it. */
+  anchorRef?: React.RefObject<HTMLElement | null>;
 }
 
-export function DailyGoalDialog({ open, onOpenChange, currentTarget }: DailyGoalDialogProps) {
+export function DailyGoalDialog({ open, onOpenChange, currentTarget, anchorRef }: DailyGoalDialogProps) {
   const { t } = useI18n();
   const [target, setTarget] = React.useState<number>(currentTarget);
   const [isCustom, setIsCustom] = React.useState<boolean>(() => !GOAL_PRESETS.some((p) => p.value === currentTarget));
@@ -63,7 +65,7 @@ export function DailyGoalDialog({ open, onOpenChange, currentTarget }: DailyGoal
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md" anchorRef={anchorRef}>
         <DialogHeader>
           <div className="flex items-center gap-2.5 mb-1">
             <div className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">

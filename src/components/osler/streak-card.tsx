@@ -113,6 +113,10 @@ export const StreakCard = React.memo(function StreakCard() {
   const [goalSettings, setGoalSettings] = React.useState(() => dailyGoal.getSync());
   const [todayCounts, setTodayCounts] = React.useState(() => streak.todayCount());
   const [dialogOpen, setDialogOpen] = React.useState(false);
+  // The dialog grows out of the control that opened it (apple-design §7). The
+  // ref is passed explicitly rather than looked up in the DOM, which breaks as
+  // soon as two surfaces are open at once.
+  const goalTriggerRef = React.useRef<HTMLButtonElement>(null);
 
   React.useEffect(() => {
     const refresh = () => {
@@ -232,6 +236,7 @@ export const StreakCard = React.memo(function StreakCard() {
               </span>
               <span>·</span>
               <button
+                ref={goalTriggerRef}
                 type="button"
                 onClick={openGoal}
                 className="text-xs font-medium text-muted-foreground hover:text-foreground underline underline-offset-4 active:scale-[0.97] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-sm"
@@ -302,6 +307,7 @@ export const StreakCard = React.memo(function StreakCard() {
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         currentTarget={goalSettings.target}
+        anchorRef={goalTriggerRef}
       />
     </OslerCard>
   );
