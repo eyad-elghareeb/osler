@@ -42,12 +42,13 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      # Advisory until `typescript.ignoreBuildErrors` is turned off in
-      # next.config.ts. There is a known backlog of type errors; this step
-      # reports them without blocking a merge. Delete `continue-on-error` once
-      # `npx tsc --noEmit` is clean on main.
+      # Blocking. This step was advisory while there was a type-error backlog,
+      # waiting on `typescript.ignoreBuildErrors` in next.config.ts; neither is
+      # true any more. next.config.ts has no ignoreBuildErrors at all, and
+      # `npx tsc --noEmit` is clean on main (acfdc616) and on dev (88875a52),
+      # checked on both before this was changed. A step that cannot fail is a
+      # step nobody reads, so a type error here now fails the build.
       - name: Typecheck
-        continue-on-error: true
         run: npx tsc --noEmit
 
       # Runs the repo's own gates first (route readiness, i18n parity, admin
