@@ -30,10 +30,20 @@ The exams database is separate and has its own five files - see the last section
 | # | File | What it does | Touches existing data |
 | --- | --- | --- | --- |
 | 0040 | `content_edit_events_cohort.sql` | `content_edit_events.cohort_id`, and an index on `(cohort_id, id)` | No. Additive column with a default, so it applies before or after the Worker without a backfill |
+| 0041 | `account_deletion_detail.sql` | `account_deletion_intents.detail`, the JSON record of who deleted an account, what it was, what was removed and what was deliberately left behind | No. Additive nullable column; a missing column costs the record, never the deletion |
 
-**0040 is not part of the sixteen above.** It landed after that release, and the
-count in the first paragraph still describes 0024-0039. Apply it with the same
+**0040 and 0041 are not part of the sixteen above.** It landed after that release, and the
+count in the first paragraph still describes 0024-0039. Apply them with the same
 `npm run db:migrate` path, after 0039.
+
+**0041** carries the deletion record that `admin_audit` cannot: that table is
+keyed on the actor with `ON DELETE CASCADE`, so a self-deletion removed its own
+audit row in the same batch that removed the account. The intent row survives,
+so the record lives there. It is written in two halves — a snapshot before
+anything is removed, and the per-table removal counts after the batch — and it
+names what was **not** removed (content-bucket objects behind deleted
+`content_objects` rows, scrubbed support threads, cohort-level grants) because a
+record that lists only deletions reads as a complete one.
 
 Without it the edit-events feed returns every cohort's publish feed to every
 reader, and with the current Worker a missing column makes the route answer 503
