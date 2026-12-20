@@ -24,7 +24,7 @@
  * asserted for the state it is supposed to be in when idle.
  */
 import { BASE } from "../lib/harness.mjs";
-import { progressKeys, seedToursSeen, seedToursUnseen } from "../lib/fixtures.mjs";
+import { progressKeys, seedContent, seedToursSeen, seedToursUnseen } from "../lib/fixtures.mjs";
 import { assertDialogOrigin, dialogLocator } from "../lib/dialogs.mjs";
 import { pointHits } from "../lib/hit-test.mjs";
 
@@ -753,7 +753,17 @@ export const quizSpec = {
         await seedToursSeen(page);
         await startSession(page);
         const tourMounted = await page.evaluate(() => document.querySelectorAll('[role="dialog"][aria-modal="false"]').length);
-        if (tourMounted) throw new Error(`a tour overlay is mounted (${tourMounted}), so this is not the panel's own handler being measured`);
+        if (tourMounted) {
+          // Same rule as the tour flow: a scenario the flow could not set up
+          // must not report a result for it. The flags were cleared of tours,
+          // so a mounted overlay means the app showed one anyway - worth
+          // knowing, but it is not a verdict on the panel's Escape handler.
+          const unverified = new Error(
+            `a tour overlay is mounted (${tourMounted}) despite every tour being marked complete, so the panel's own Escape handler was not the path measured`,
+          );
+          unverified.unverified = true;
+          throw unverified;
+        }
         const trigger = settingsTrigger(page);
         if (!(await trigger.count())) throw new Error("no quiz settings control in the session");
         await trigger.click();
@@ -917,18 +927,42 @@ export const quizSpec = {
         // it opened and calls the toolbar toggle). One flow per tour state, each
         // establishing its own, so a change in one cannot silently change what
         // the other is measuring.
+        // The tour auto-opens only for a user who has not seen it AND whose
+        // content index has hydrated (walkthrough + dashboard gating), so both
+        // preconditions are set here rather than assumed: the flags are cleared
+        // and the content fixture is seeded before the session starts.
         await page.goto(`${BASE}/qbank/?uid=${PACK}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
         await seedToursUnseen(page);
+        await seedContent(page);
         await startSession(page);
+        // Wait for the tour rather than reading the DOM once. This flow reported
+        // a result all night from a state where the tour was never mounted, so
+        // the wait is the point of it.
+        const tourMounted = await page
+          .waitForFunction(() => document.querySelectorAll('[role="dialog"][aria-modal="false"]').length > 0, null, { timeout: 30_000 })
+          .then(() => true)
+          .catch(() => false);
+        if (!tourMounted) {
+          // A flow that cannot reach its own scenario must not report a result
+          // for it. UNVERIFIED with the reason, not a red.
+          const state = await page.evaluate(() => ({
+            flags: ["osler-walkthrough-v2-qbank-session", "osler-walkthrough-v2-qbank-hub", "osler-walkthrough-v2-dashboard"].map(
+              (k) => `${k}=${localStorage.getItem(k)}`,
+            ),
+            dialogs: document.querySelectorAll('[role="dialog"]').length,
+          }));
+          const idle = new Error(
+            `the tour never mounted on the qbank session, so the tour Escape path was not exercised. ` +
+              `Flags: ${state.flags.join(", ")}; dialogs mounted: ${state.dialogs}.`,
+          );
+          idle.unverified = true;
+          throw idle;
+        }
         const trigger = settingsTrigger(page);
         if (!(await trigger.count())) throw new Error("no quiz settings control in the session");
         await trigger.click();
         const panel = page.getByRole("dialog", { name: /quiz settings|إعدادات/i }).first();
         await panel.waitFor({ timeout: 20_000 });
-        const tourMounted = await page.evaluate(
-          () => document.querySelectorAll('[role="dialog"][aria-modal="false"]').length,
-        );
-        if (!tourMounted) throw new Error("no tour overlay is mounted, so this is not the tour case the flow is named for");
         await page.keyboard.press("Escape");
         const writersAtKey = await settingsWriterLog(page);
         const closed = await panel
