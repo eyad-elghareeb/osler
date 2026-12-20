@@ -43,7 +43,19 @@ import {
 } from "./lib/harness.mjs";
 import { apiMisses, callBursts, makeWorld } from "./lib/world.mjs";
 import { dialogOrigins, resetDialogOrigins } from "./lib/dialogs.mjs";
-import { specs } from "./specs/index.mjs";
+// Loaded dynamically, not statically: a spec that throws at import time - a
+// missing import, a typo in a fixture constant - would otherwise crash the
+// runner before any flow ran, and the job would come back green with "0 of 0".
+// A run that executes nothing must never look like a run that passed.
+let specs = [];
+try {
+  ({ specs } = await import("./specs/index.mjs"));
+} catch (e) {
+  const detail = String(e && (e.stack || e.message) || e);
+  console.error(`\nFAIL  the spec registry did not load, so NO FLOW RAN: ${detail.split("\n").slice(0, 6).join(" | ")}`);
+  console.error("      A spec file that throws at import time fails the run; it does not report 0 of 0.");
+  process.exit(1);
+}
 
 const argv = process.argv.slice(2);
 const flag = (name) => argv.includes(name);
@@ -140,6 +152,17 @@ let server = null;
 let browser = null;
 
 /** Every flow this run means to execute, in order. */
+if (!specs.length) {
+  say("\nFAIL  the spec registry loaded but contains no specs, so NO FLOW RAN");
+  process.exit(1);
+}
+for (const spec of specs) {
+  if (!Array.isArray(spec.flows) || spec.flows.length === 0) {
+    say(`\nFAIL  spec "${spec.name}" has no flows - a spec that contributes nothing to the run is a silent gap`);
+    process.exit(1);
+  }
+}
+
 const planned = [];
 for (const spec of selected) {
   for (const flow of spec.flows) planned.push({ spec, flow, label: `${spec.name} › ${flow.name}` });
@@ -390,6 +413,22 @@ const missedApi = [...new Set(apiMisses)];
 if (missedApi.length) {
   say(`\nFAIL  ${missedApi.length} /v1 route(s) had no stub: ${missedApi.slice(0, 12).join(", ")}${missedApi.length > 12 ? ", ..." : ""}`);
   say("      Add them to scripts/e2e/lib/world.mjs from the type the client declares.");
+  process.exit(1);
+}
+// THE FLOOR. A run that executes nothing, or fewer flows than it planned, is
+// not a pass - it is a run that stopped, and a green "0 of 0" is
+// indistinguishable from a suite that passed everything. A spec that throws at
+// import time used to produce exactly that.
+const executed = results.filter(Boolean).length;
+const unfinished = planned.filter((p, i) => !results[i]).map((p) => p.label);
+if (executed === 0) {
+  say(`\nFAIL  NO FLOW RAN: 0 of ${planned.length} planned flow(s) executed.`);
+  if (unfinished.length) say(`      Never ran: ${unfinished.slice(0, 5).join(", ")}${unfinished.length > 5 ? ", ..." : ""}`);
+  process.exit(1);
+}
+if (unfinished.length) {
+  say(`\nFAIL  ${unfinished.length} of ${planned.length} planned flow(s) never ran: ${unfinished.slice(0, 8).join(", ")}${unfinished.length > 8 ? ", ..." : ""}`);
+  say(`      Executed ${executed}. A partial run is not a pass.`);
   process.exit(1);
 }
 if (count("FAIL") || (strict && count("UNVERIFIED"))) process.exit(1);

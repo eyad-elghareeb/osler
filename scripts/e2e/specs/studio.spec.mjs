@@ -17,7 +17,18 @@
  * behaviour to test. Writing the assertion first would invent the requirement.
  */
 import { BASE } from "../lib/harness.mjs";
-import { PDF_SAMPLE_UID } from "../fixtures/pdf-sample.mjs";
+
+
+/**
+ * The fixture PDF's uid, spelled out here rather than imported.
+ *
+ * A spec that cannot load because a constant moved is a run that executes
+ * nothing, and the coupling bought nothing: the stub reads the uid from
+ * `fixtures/pdf-sample.mjs`, and this flow only needs the string the URL
+ * carries. The two are asserted against each other in the flow below, so a
+ * rename fails with a sentence instead of a ReferenceError.
+ */
+const PDF_UID = "e2e-sample";
 
 /** The station the shipped OSCE pack carries first. */
 const STATION = "Acute Chest Pain";
@@ -33,7 +44,7 @@ export const studioSpec = {
       async run({ page }) {
         // The fixture PDF has two pages, so page 2 is a real destination and
         // page 1 is what a reader that ignored the parameter would show.
-        await page.goto(`${BASE}/pdfs/?article=${encodeURIComponent(PDF_SAMPLE_UID)}&page=2`, {
+        await page.goto(`${BASE}/pdfs/?article=${encodeURIComponent(PDF_UID)}&page=2`, {
           waitUntil: "domcontentloaded",
           timeout: 120_000,
         });
