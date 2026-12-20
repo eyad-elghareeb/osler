@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { EmptyState } from "@/components/osler/ui-primitives";
 import { loadContentForTypes } from "@/lib/osler/content";
+import { contentToQuestions } from "@/lib/osler/qbank-pool";
 import { storage } from "@/lib/osler/storage";
 import { cn } from "@/lib/utils";
 import {
@@ -16,7 +17,6 @@ import {
   toCramItem,
   type CramGroupMode,
   type CramItem,
-  type CramSourceQuestion,
 } from "@/lib/osler/cram";
 
 /**
@@ -36,19 +36,6 @@ interface CramLoad {
   items: CramItem[];
   packs: number;
   failedPacks: number;
-}
-
-/** Questions out of whatever shape a pack carries. Only the `questions` array
- *  is read: that is what a qbank pack holds, and a shape this does not
- *  recognise contributes nothing rather than a broken row. */
-function questionsFrom(content: unknown): CramSourceQuestion[] {
-  if (!content || typeof content !== "object") return [];
-  const questions = (content as { questions?: unknown }).questions;
-  if (!Array.isArray(questions)) return [];
-  return questions.filter((q): q is CramSourceQuestion => {
-    const candidate = q as Partial<CramSourceQuestion>;
-    return Boolean(candidate && typeof candidate.id === "string" && typeof candidate.stem === "string" && Array.isArray(candidate.choices));
-  });
 }
 
 export function CramView() {
@@ -80,13 +67,23 @@ export function CramView() {
             if (entry.node?.uid) failedPacks += 1;
             continue;
           }
-          const questions = questionsFrom(entry.content);
+          const uid = entry.node?.uid ?? "";
+          // The pool is the app's one normalizer for a published pack: it maps
+          // `question` to `stem`, `options` to `choices`, and an array
+          // `correct` onto `correctOptions`. Reading pack JSON directly here is
+          // what left this list empty on every real pack — content has never
+          // carried the field names this file was filtering on.
+          const questions = contentToQuestions(entry.content, uid, entry.node?.title).filter(
+            // Written prompts come through the pool with no choices and no
+            // answer; cram mode shows questions with an answer and nothing else.
+            (question) => question.choices.length > 0 && question.correct >= 0,
+          );
           if (!questions.length) continue;
           packs += 1;
           const topic = entry.node?.title ?? null;
-          const uid = entry.node?.uid ?? "";
           for (const question of questions) {
-            built.push(toCramItem(question, { topic, missed: missed.has(`${uid}:${question.id}`) }));
+            const sourceUid = question.sourceUid || uid;
+            built.push(toCramItem(question, { topic, missed: missed.has(`${sourceUid}:${question.id}`) }));
           }
         }
         if (cancelled) return;

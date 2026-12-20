@@ -5,6 +5,12 @@
  * The list is read at speed, so the things that make it readable are rules, not
  * pixels: which option counts as the answer, how long a one-line why may be,
  * and how the list is grouped and stepped through.
+ *
+ * It also covers the SEAM, not only the rules: a real pack file is run through
+ * the pool and then through `toCramItem`, because every check here once fed the
+ * module hand-made `{ stem, choices }` fixtures while the app fed it pack JSON
+ * that says `{ question, options }`. The module was green and the page was
+ * empty on every real pack.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -13,14 +19,24 @@ const require = createRequire(import.meta.url);
 const esbuild = (await import("esbuild")).default ?? (await import("esbuild"));
 const DIR = ".cram-build";
 let mod = null;
+let poolMod = null;
 try {
-  await esbuild.build({ entryPoints: ["src/lib/osler/cram.ts"], bundle: true, format: "cjs", platform: "node", outdir: DIR, logLevel: "silent" });
+  await esbuild.build({
+    entryPoints: ["src/lib/osler/cram.ts", "src/lib/osler/qbank-pool.ts"],
+    bundle: true,
+    format: "cjs",
+    platform: "node",
+    outdir: DIR,
+    logLevel: "silent",
+  });
   mod = require(path.resolve(DIR, "cram.js"));
+  poolMod = require(path.resolve(DIR, "qbank-pool.js"));
 } catch (e) {
   console.log("  FAIL cram module missing or unbuildable:", String(e.message).split("\n")[0]);
 } finally { fs.rmSync(DIR, { recursive: true, force: true }); }
-if (!mod) process.exit(1);
+if (!mod || !poolMod) process.exit(1);
 const { CRAM_WHY_MAX_CHARS, cramCounts, cramStem, correctIndices, flattenCramGroups, groupCramItems, normalizeTopic, oneLineWhy, optionLetter, stepCramIndex, toCramItem } = mod;
+const { contentToQuestions } = poolMod;
 
 let failures = 0;
 const check = (n, c, d) => { if (c) console.log(`  ok   ${n}`); else { failures++; console.log(`  FAIL ${n}${d ? " :: " + d : ""}`); } };
@@ -31,6 +47,11 @@ check("a negative index has no letter", optionLetter(-1) === "?");
 
 check("a single answer uses `correct`", JSON.stringify(correctIndices(q())) === "[0]");
 check("a multi-select uses correctOptions", JSON.stringify(correctIndices(q({ multiple: true, correctOptions: [2, 0] }))) === "[0,2]");
+check(
+  "a multi-select that only carries an array answer keeps it",
+  JSON.stringify(correctIndices(q({ correct: [0, 2] }))) === "[0,2]",
+  JSON.stringify(correctIndices(q({ correct: [0, 2] }))),
+);
 check("an out-of-range index is dropped", JSON.stringify(correctIndices(q({ correct: 9 }))) === "[]");
 
 check("the why is the first sentence", oneLineWhy("First sentence here. Second one.") === "First sentence here.");
@@ -70,6 +91,24 @@ check("an empty list has no cursor", stepCramIndex(0, 1, 0) === 0);
 
 const counts = cramCounts(items);
 check("counts report total, missed and how many have a why", counts.total === 3 && counts.missed === 1 && counts.withWhy === 3);
+
+/* ── the seam: a real pack file, through the pool, into an item ────────
+ * A pack on disk says `question` / `options`. Anything that reads it has to
+ * go through the pool; a loader that expects `stem` / `choices` keeps nothing
+ * and the page shows its empty state on every real pack. */
+const FIXTURE = "public/osler-content/qbank/cardiology/acute-coronary/questions.json";
+const fixture = JSON.parse(fs.readFileSync(FIXTURE, "utf8"));
+const pooled = contentToQuestions(fixture, "quiz-cardiology-acute-coronary", "Acute Coronary");
+check("a real pack file yields questions through the pool", pooled.length > 0, `kept ${pooled.length}`);
+const realItems = pooled
+  .filter((question) => question.choices.length > 0 && question.correct >= 0)
+  .map((question) => toCramItem(question, { topic: "Acute Coronary" }));
+check("every real question arrives with its answer", realItems.length > 0 && realItems.every((i) => i.correctLabels.length > 0 && i.correctText.length > 0));
+check("every real question arrives with a stem", realItems.every((i) => i.stem.length > 0));
+check(
+  "a raw pack question does not carry the field names this file used to require",
+  fixture.questions.length > 0 && typeof fixture.questions[0].stem === "undefined" && typeof fixture.questions[0].question === "string",
+);
 
 if (failures) { console.log(`\n${failures} check(s) failed`); process.exit(1); }
 console.log("\nall checks passed");

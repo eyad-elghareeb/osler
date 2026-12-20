@@ -18,7 +18,11 @@ export interface CramSourceQuestion {
   id: string;
   stem: string;
   choices: string[];
-  correct: number;
+  /** A single answer index, or the correct indices for a multi-select item.
+   *  Content stores both shapes (`QuizQuestion.correct` is `number | number[]`),
+   *  and the pool normalizes the array form onto `correctOptions` — but a
+   *  caller reading raw pack JSON hands over the array itself. */
+  correct: number | number[];
   correctOptions?: number[];
   multiple?: boolean;
   explanation?: string;
@@ -77,14 +81,20 @@ export function optionLetter(index: number): string {
  * The indices that count as correct.
  *
  * A multi-select question carries `correctOptions`; a single-answer question
- * carries `correct`. An out-of-range index is dropped rather than shown as a
- * letter that does not exist, and an empty result is honest: the caller renders
- * "no answer recorded" instead of inventing option A.
+ * carries `correct`. Both are read, because content stores a multi-select's
+ * answer as `correct: [0, 2]` and only the pool normalizes it — a caller on
+ * raw pack JSON would otherwise show "no answer recorded" for every
+ * multi-select item, which is a missing answer pretending to be a missing key.
+ * An out-of-range index is dropped rather than shown as a letter that does not
+ * exist, and an empty result is honest: the caller renders "no answer recorded"
+ * instead of inventing option A.
  */
 export function correctIndices(question: CramSourceQuestion): number[] {
   const candidates = Array.isArray(question.correctOptions) && question.correctOptions.length > 0
     ? question.correctOptions
-    : [question.correct];
+    : Array.isArray(question.correct)
+      ? question.correct
+      : [question.correct];
   const valid = candidates.filter((i) => Number.isInteger(i) && i >= 0 && i < question.choices.length);
   return [...new Set(valid)].sort((a, b) => a - b);
 }

@@ -92,3 +92,6 @@ lite/.verify/
 public/vendor/mermaid.min.js
 .wipe-cache-build/
 .local-store-build/
+
+# test script build dirs (test-cram.mjs bundles here; out/ covers the rest)
+.cram-build/
