@@ -87,6 +87,18 @@ export interface ContentTreeNode {
    * that does have one. See config `contentOrder`.
    */
   order?: number;
+  /**
+   * Admin review weight for this pack, 0-100, copied by the manifest
+   * generators from the pack's own data file (`reviewWeight` at its top level
+   * or in its `meta` block). Absent means the file is not exam material and
+   * contributes nothing to the review list's weighted tier.
+   *
+   * It rides the file rather than an instance setting on purpose: a weight in
+   * the config is a second channel that can go stale against the content it
+   * describes, and the config's own admin route rejects unknown top-level
+   * sections anyway.
+   */
+  reviewWeight?: number;
   /** Pack-level topic tags, generated from the underlying content. */
   tags?: string[];
   /** Child nodes — empty array for leaf (content-having) nodes. */

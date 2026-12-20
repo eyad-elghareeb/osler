@@ -177,6 +177,12 @@ function getPackMetadata(dirPath, fileNames) {
     itemCount: 0,
     description: undefined,
     lang: undefined,
+    /** Admin review weight for this pack, 0-100. Read from the data file's own
+     *  top level (or its `meta` block) so it travels WITH the content; the
+     *  client reads it off the manifest node, which is the only surface that
+     *  reaches every question without a second fetch. Highest wins when a pack
+     *  ships several data files. */
+    reviewWeight: 0,
     tags: new Set(),
     stationSummary: [],
     stationSpecialties: new Set(),
@@ -191,6 +197,10 @@ function getPackMetadata(dirPath, fileNames) {
       const meta = data.meta && typeof data.meta === "object" ? data.meta : {};
       if (!metadata.description && typeof meta.description === "string") metadata.description = meta.description;
       if (!metadata.lang && (meta.lang === "en" || meta.lang === "ar")) metadata.lang = meta.lang;
+      const weight = typeof data.reviewWeight === "number" ? data.reviewWeight : meta.reviewWeight;
+      if (typeof weight === "number" && Number.isFinite(weight) && weight > metadata.reviewWeight) {
+        metadata.reviewWeight = weight;
+      }
 
       for (const { key } of DATA_TYPE_KEYS) {
         const entries = Array.isArray(data[key]) ? data[key] : [];
@@ -281,6 +291,9 @@ function getPackMetadata(dirPath, fileNames) {
   const result = {
     questionCount: metadata.questionCount,
     itemCount: metadata.itemCount,
+    // Only a real weight ships: an absent field is what "this file is not exam
+    // material" looks like on the node, and the review gate counts them.
+    ...(metadata.reviewWeight > 0 ? { reviewWeight: metadata.reviewWeight } : {}),
     ...(metadata.description ? { description: metadata.description } : {}),
     ...(metadata.lang ? { lang: metadata.lang } : {}),
     ...(metadata.tags.size > 0 ? { tags: Array.from(metadata.tags).sort() } : {}),

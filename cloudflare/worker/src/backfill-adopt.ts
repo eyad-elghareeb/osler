@@ -63,6 +63,12 @@ export interface FileMeta {
   itemCount: number;
   description?: string;
   lang?: "en" | "ar";
+  /** Admin review weight for this file, 0-100, read from the file's own top
+   *  level (or its `meta` block). It rides the file so the manifest never
+   *  disagrees with the content, and the per-file cache below is keyed by the
+   *  R2 size/etag — so changing a weight invalidates that file's entry and the
+   *  next regeneration re-reads it. No extra pass needed. */
+  reviewWeight?: number;
   tags: string[];
   stationSummary: Array<{ id?: string; title?: string; specialty?: string; difficulty?: string; type?: string; time?: number }>;
   stationSpecialties: string[];
@@ -116,6 +122,8 @@ export function metadataForDataFile(fileName: string, text: string | null): File
   const meta = data.meta && typeof data.meta === "object" ? data.meta : {};
   if (typeof meta.description === "string") description = meta.description;
   if (meta.lang === "en" || meta.lang === "ar") lang = meta.lang;
+  const rawWeight = typeof data.reviewWeight === "number" ? data.reviewWeight : meta.reviewWeight;
+  const reviewWeight = typeof rawWeight === "number" && Number.isFinite(rawWeight) && rawWeight > 0 ? rawWeight : undefined;
   for (const key of FILE_KEYS) {
     const entries = Array.isArray((data as any)[key]) ? (data as any)[key] : [];
     itemCount += entries.length;
@@ -162,6 +170,7 @@ export function metadataForDataFile(fileName: string, text: string | null): File
   return {
     questionCount,
     itemCount,
+    ...(reviewWeight !== undefined ? { reviewWeight } : {}),
     ...(description ? { description } : {}),
     ...(lang ? { lang } : {}),
     tags: [...tags].sort(),
@@ -189,9 +198,13 @@ export function mergeFileMetas(parts: FileMeta[]): Record<string, any> {
   const stationDifficulties = new Set<string>();
   const stationTypes = new Set<string>();
   let stationTimeMax = 0;
+  let reviewWeight: number | undefined;
   for (const p of parts) {
     questionCount += p.questionCount;
     itemCount += p.itemCount;
+    // Highest wins when a pack ships several data files, so the weight is
+    // deterministic whichever file order the listing returns.
+    if (typeof p.reviewWeight === "number" && p.reviewWeight > (reviewWeight ?? 0)) reviewWeight = p.reviewWeight;
     if (!description && p.description) description = p.description;
     if (!lang && p.lang) lang = p.lang;
     for (const t of p.tags) tags.add(t);
@@ -214,6 +227,7 @@ export function mergeFileMetas(parts: FileMeta[]): Record<string, any> {
   const result: Record<string, any> = {
     questionCount,
     itemCount,
+    ...(reviewWeight !== undefined ? { reviewWeight } : {}),
     ...(description ? { description } : {}),
     ...(lang ? { lang } : {}),
     ...(tags.size ? { tags: [...tags].sort() } : {}),
