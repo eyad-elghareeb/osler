@@ -25,6 +25,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import {
   BASE,
+  SERVER_MODE,
   assertNoErrors,
   bodyText,
   button,
@@ -135,6 +136,7 @@ let unverified = 0;
 
 try {
   server = await ensureServer({ reuse: noServer });
+  if (!noServer) say(`server mode: ${SERVER_MODE}${server.buildMs ? ` (built in ${Math.round(server.buildMs / 1000)}s)` : ""}`);
   if (dump) {
     browser = await launchBrowser();
     const world = makeWorld();

@@ -12,6 +12,9 @@
  * in-process, so the run needs no credentials and no production data.
  */
 import { spawn } from "node:child_process";
+import { createReadStream, existsSync as exists, statSync as stat } from "node:fs";
+import { createServer } from "node:http";
+import { extname, join, normalize } from "node:path";
 import { existsSync } from "node:fs";
 import { chromium } from "playwright-core";
 import { installStub, makeWorld } from "./world.mjs";
@@ -19,6 +22,17 @@ import { installStub, makeWorld } from "./world.mjs";
 export const CHROME = process.env.CHROME_PATH || "/usr/bin/google-chrome";
 export const PORT = Number(process.env.E2E_PORT || 3100);
 export const BASE = process.env.E2E_BASE_URL || `http://localhost:${PORT}`;
+
+/**
+ * Which server the suite drives.
+ *
+ * `dev` boots `next dev`, which compiles each route on first request - the
+ * right trade while writing a flow, the wrong one on CI, where every flow pays
+ * a compile and the first pays for the whole graph. `prod` builds once
+ * (`next build`, a static export) and serves `out/` from a tiny static server,
+ * so every route is already compiled when the run starts.
+ */
+export const SERVER_MODE = process.env.E2E_SERVER === "prod" ? "prod" : "dev";
 
 /** Where `useOslerSession` keeps a cloud session; every signed-in spec seeds it. */
 export const SESSION_KEY = "osler-cloud-session-v1";
@@ -62,6 +76,73 @@ export async function serverAnswers(path = "/login/") {
  * occupied port is an error unless the caller asked for it with --no-server
  * (or E2E_BASE_URL). Same rule as the two harnesses beside this one.
  */
+/** `next build` once, into the suite's own build directory. */
+function buildProduction() {
+  return new Promise((resolve, reject) => {
+    const started = Date.now();
+    const child = spawn("npx", ["next", "build"], {
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        OSLER_DIST_DIR: ".next-e2e",
+        NEXT_PUBLIC_SITE_URL: BASE,
+        NODE_OPTIONS: process.env.NODE_OPTIONS || "--max-old-space-size=2048",
+      },
+    });
+    let log = "";
+    child.stdout.on("data", (d) => { log += String(d); });
+    child.stderr.on("data", (d) => { log += String(d); });
+    child.on("exit", (code) => {
+      if (code === 0) resolve(Date.now() - started);
+      else reject(new Error(`next build failed (${code}):\n${log.slice(-1200)}`));
+    });
+  });
+}
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
+  ".md": "text/markdown; charset=utf-8",
+  ".pdf": "application/pdf",
+  ".txt": "text/plain; charset=utf-8",
+  ".map": "application/json",
+};
+
+/** Serve the static export the way a static host does: /path/ -> index.html. */
+function startStaticServer(root) {
+  const server = createServer((req, res) => {
+    const url = new URL(req.url || "/", BASE);
+    const path = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, "");
+    let file = join(root, path);
+    try {
+      if (exists(file) && stat(file).isDirectory()) file = join(file, "index.html");
+      if (!exists(file)) file = join(root, "404.html");
+      if (!exists(file)) {
+        res.writeHead(404, { "content-type": "text/plain" });
+        res.end("not found");
+        return;
+      }
+      res.writeHead(200, { "content-type": MIME[extname(file)] || "application/octet-stream" });
+      createReadStream(file).pipe(res);
+    } catch {
+      res.writeHead(500, { "content-type": "text/plain" });
+      res.end("error");
+    }
+  });
+  return new Promise((resolve) => server.listen(PORT, () => resolve(server)));
+}
+
 export async function ensureServer({ reuse = false } = {}) {
   if (await serverAnswers()) {
     if (!reuse) {
@@ -78,6 +159,22 @@ export async function ensureServer({ reuse = false } = {}) {
       if (await serverAnswers()) return { base: BASE, stop: async () => {} };
     }
     throw new Error(`--no-server was passed but nothing answers on ${BASE}`);
+  }
+  if (SERVER_MODE === "prod") {
+    const buildMs = await buildProduction();
+    const staticServer = await startStaticServer("out");
+    if (!(await serverAnswers())) {
+      staticServer.close();
+      throw new Error(`the static export did not answer on ${BASE} (built in ${buildMs}ms)`);
+    }
+    return {
+      base: BASE,
+      mode: "prod",
+      buildMs,
+      stop: async () => {
+        await new Promise((r) => staticServer.close(r));
+      },
+    };
   }
   const child = spawn("npx", ["next", "dev", "-p", String(PORT)], {
     stdio: ["ignore", "pipe", "pipe"],

@@ -110,6 +110,10 @@ jobs:
   ui:
     name: "UI: every screen"
     runs-on: ubuntu-latest
+    # A suite that hangs blocks every merge behind it exactly as a red one
+    # does. The cap is evidence-based: the same flows against a built export
+    # take a few minutes, and the build itself is the long pole.
+    timeout-minutes: 20
     env:
       NEXT_PUBLIC_SITE_URL: http://localhost:3000
     steps:
@@ -134,6 +138,8 @@ jobs:
       # drives Chrome. --strict makes a flow the runner could not execute a
       # failure: a runner that cannot compile /qbank is not a pass.
       - name: Every screen and control
+        env:
+          E2E_SERVER: prod
         run: npm run test:ui -- --strict
 
   worker:
