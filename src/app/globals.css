@@ -1833,6 +1833,48 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
  * scroller's own bottom edge, which sits at the viewport bottom behind the bar.
  * A longer fade dims content that is not actually under the chrome. */
 @media (max-width: 767.98px) {
+  /* Top scroll edge. The phone header floats over the page now, so content
+   * passing beneath it fades out at the top instead of meeting a hard edge —
+   * this is what makes floating worth doing. 56px = the header's 53px plus a
+   * short lead-in. */
+  .osler-page--fade-top {
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 56px);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 56px);
+  }
+  /* Both edges at once: ONE mask, so the two never fight over mask-image. */
+  .osler-page--fade-top.osler-page--fade-bottom {
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      transparent 0,
+      #000 56px,
+      #000 calc(100% - 82px),
+      transparent 100%
+    );
+    mask-image: linear-gradient(
+      to bottom,
+      transparent 0,
+      #000 56px,
+      #000 calc(100% - 82px),
+      transparent 100%
+    );
+  }
+  /* The header floats, so the scroller runs the full height of the screen and
+   * its content starts below the bar instead of beside it. */
+  .osler-vt-content .osler-page {
+    padding-top: var(--osler-mobile-header-h, 53px);
+  }
+  /* The floating header has to let the page show through it, or floating it
+   * buys nothing: with blur off (the default) the chrome material is opaque, so
+   * the header gets a slightly translucent card instead. No backdrop-filter —
+   * that stays the user's opt-in — just enough see-through for content to read
+   * as passing beneath the bar rather than stopping at it. */
+  [data-blur="off"] .osler-vt-mobile-topbar {
+    background-color: color-mix(in oklch, var(--card) 88%, transparent);
+  }
+  /* Immersive sessions hide the header, so nothing floats over them. */
+  [data-immersive] .osler-vt-content .osler-page {
+    padding-top: 0;
+  }
   .osler-page--fade-bottom {
     -webkit-mask-image: linear-gradient(
       to bottom,
@@ -1854,6 +1896,9 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
  * surface needs a different value it is a different material, not a tweak of
  * this one. */
 :root {
+  /* Phone header height: h-13 (52px) + its hairline. One value, used by the
+   * floating header and by the scroller padding beneath it. */
+  --osler-mobile-header-h: 53px;
   --osler-chrome-bg: color-mix(in oklch, var(--card) 78%, transparent);
   --osler-chrome-blur: blur(20px) saturate(1.8);
   --osler-chrome-edge: 1px solid color-mix(in oklch, var(--border) 65%, transparent);

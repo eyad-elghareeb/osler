@@ -6,7 +6,7 @@ import dynamic from "next/dynamic";
 import { resilientImport } from "@/lib/osler/dynamic-import";
 import { m as Motion } from "framer-motion";
 import {
-  LayoutDashboard,
+  House,
   ListChecks,
   Sun,
   Moon,
@@ -528,7 +528,10 @@ export function AppShell({ children }: AppShellProps) {
   // so keystrokes never re-render the nav bars or the mounted view.
 
   return (
-    <div className="osler-shell-height h-screen supports-[height:100dvh]:h-[100dvh] flex flex-col bg-background overflow-hidden">
+    <div
+      className="osler-shell-height h-screen supports-[height:100dvh]:h-[100dvh] flex flex-col bg-background overflow-hidden relative"
+      data-immersive={immersive ? "" : undefined}
+    >
       {/* Keyboard users otherwise tab through the whole header (search,
           notifications, install, theme, avatar, nav) on every screen before
           reaching content. */}
@@ -596,7 +599,7 @@ export function AppShell({ children }: AppShellProps) {
                 href={routeFor("dashboard")}
                 onClick={() => handleViewChange("dashboard")}
                 onPrefetch={() => prefetch("dashboard")}
-                icon={LayoutDashboard}
+                icon={House}
                 label={t("nav.dashboard")}
                 layoutId="nav-active"
               />
@@ -1037,7 +1040,12 @@ function MobileScrollAwayBar({
       }}
       transition={MOTION_TRANSITION.collapseBar}
       className={cn(
-        "osler-vt-mobile-topbar osler-chrome-surface md:hidden shrink-0 overflow-hidden",
+        // Floating, not in-flow: the page scrolls the full height of the screen
+        // and its content passes UNDER this bar (the scroller's top padding
+        // keeps the first row below it), which is what makes the top scroll
+        // edge fade mean something. Absolute rather than fixed so it stays
+        // inside the shell and cannot escape the view-transition snapshot.
+        "osler-vt-mobile-topbar osler-chrome-surface md:hidden absolute inset-x-0 top-0 z-40 overflow-hidden",
         // contain scopes the per-frame layout invalidation of the height
         // tween to this subtree; pointer-events-none keeps the collapsed
         // (invisible) content out of hit-testing.

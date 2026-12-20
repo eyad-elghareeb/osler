@@ -3,7 +3,7 @@
 import * as React from "react";
 import { m as Motion, useReducedMotion } from "framer-motion";
 import {
-  LayoutDashboard,
+  House,
   ListChecks,
   GraduationCap,
   User as UserIcon,
@@ -38,7 +38,7 @@ interface TabItem {
 }
 
 const TABS: TabItem[] = [
-  { id: "dashboard", labelKey: "nav.dashboard", icon: LayoutDashboard },
+  { id: "dashboard", labelKey: "nav.dashboard", icon: House },
   // The exams route lives inside the QBank hub (4th tab) — QBank stays
   // highlighted there so the grouping reads on mobile too.
   { id: "qbank", labelKey: "nav.qbank", icon: ListChecks, isActive: (v) => v === "qbank" },
@@ -108,6 +108,9 @@ export function MobileTabBar({ view: propView, onViewChange }: MobileTabBarProps
     const syncFade = (el: HTMLElement) => {
       const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 12;
       el.classList.toggle("osler-page--fade-bottom", !atBottom);
+      // The phone header floats over the page, so content passing beneath it
+      // fades at the top edge too — but only once something is under it.
+      el.classList.toggle("osler-page--fade-top", el.scrollTop > 4);
     };
     const onScroll = (e: Event) => {
       const el = e.target;
@@ -127,7 +130,9 @@ export function MobileTabBar({ view: propView, onViewChange }: MobileTabBarProps
     if (initial) syncFade(initial);
     return () => {
       document.removeEventListener("scroll", onScroll, true);
-      document.querySelector(".osler-page")?.classList.remove("osler-page--fade-bottom");
+      const page = document.querySelector(".osler-page");
+      page?.classList.remove("osler-page--fade-bottom");
+      page?.classList.remove("osler-page--fade-top");
     };
   }, []);
 
