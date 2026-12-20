@@ -71,6 +71,7 @@ import {
 } from "./idb-cache";
 import type { BookmarkEntry } from "./article-bookmarks";
 import { folderContains } from "./folder-tree";
+import { localCacheRegistry } from "./local-store";
 
 
 /** Local account namespace for data that must never cross account boundaries. */
@@ -552,11 +553,9 @@ async function deleteEntireDatabase(): Promise<void> {
   // Wipe every in-memory cache entry so a re-opening session starts clean.
   resetMemoryCache();
   trackerDirty.clear();
-  notesCache = null;
-  if (cachedQuizSettings) cachedQuizSettings = null;
-  quizSettingsHydrated = false;
-  if (cachedDailyGoal) cachedDailyGoal = null;
-  dailyGoalHydrated = false;
+  // One call, not a list: every store registers its own reset, so a store
+  // added later cannot be forgotten the way folders and flashcard settings were.
+  localCacheRegistry.resetAll();
 }
 
 
@@ -1058,11 +1057,7 @@ export const storage = {
     //    connection in another tab).
     resetMemoryCache();
     trackerDirty.clear();
-    notesCache = null;
-    cachedQuizSettings = null;
-    quizSettingsHydrated = false;
-    cachedDailyGoal = null;
-    dailyGoalHydrated = false;
+    localCacheRegistry.resetAll();
     // 4. Notify listeners so every store can re-render empty.
     notifyAllStoresChanged();
   },
@@ -2611,6 +2606,9 @@ async function idbPutFolder(folder: NoteFolderRecord): Promise<void> {
 // In-memory cache for synchronous reads
 let foldersCache: NoteFolderRecord[] | null = null;
 const folderSubscribers = new Set<() => void>();
+// Registered so a wipe clears it: it was missing from both hand-written reset
+// lists, which left folder names readable after "delete all local data".
+localCacheRegistry.register({ reset: () => { foldersCache = null; } });
 
 function notifyFoldersChanged() {
   if (typeof window === "undefined") return;
@@ -2792,6 +2790,7 @@ async function idbDeleteNoteOnce(id: string): Promise<void> {
 // In-memory cache for synchronous reads
 let notesCache: NoteRecord[] | null = null;
 const notesSubscribers = new Set<() => void>();
+localCacheRegistry.register({ reset: () => { notesCache = null; } });
 
 function notifyNotesChanged() {
   if (typeof window === "undefined") return;
@@ -2996,6 +2995,7 @@ const quizSettingsSubscribers = new Set<() => void>();
 
 let cachedQuizSettings: QuizSettings | null = null;
 let quizSettingsHydrated = false;
+localCacheRegistry.register({ reset: () => { cachedQuizSettings = null; quizSettingsHydrated = false; } });
 
 async function hydrateQuizSettings(): Promise<void> {
   if (quizSettingsHydrated) return;
@@ -3154,6 +3154,8 @@ const flashcardSettingsSubscribers = new Set<() => void>();
 
 let cachedFlashcardSettings: FlashcardSettings | null = null;
 let flashcardSettingsHydrated = false;
+// Missing from both reset lists too: flashcard settings survived a full wipe.
+localCacheRegistry.register({ reset: () => { cachedFlashcardSettings = null; flashcardSettingsHydrated = false; } });
 
 /**
  * Clamp every field back into range and re-merge the nested scheduler against
@@ -3271,6 +3273,7 @@ export const dailyGoalSubscribers = new Set<() => void>();
 
 let cachedDailyGoal: DailyGoalSettings | null = null;
 let dailyGoalHydrated = false;
+localCacheRegistry.register({ reset: () => { cachedDailyGoal = null; dailyGoalHydrated = false; } });
 
 // Fast initial synchronous read from localStorage if present
 if (typeof window !== "undefined") {
