@@ -48,6 +48,7 @@
     "report:chunks": "node scripts/report-chunks.mjs",
     "audit:modal-a11y": "node scripts/audit-modal-a11y.mjs",
     "test:modal-focus": "node scripts/test-modal-focus.mjs",
+    "test:realtime-reconnect": "node scripts/test-realtime-reconnect.mjs",
     "test:ai-cloud-sync": "node scripts/test-ai-cloud-sync.mjs",
     "test:menu-nav": "node scripts/test-menu-nav.mjs",
     "test:editor-autosave-single-change": "node scripts/test-editor-autosave-single-change.mjs",

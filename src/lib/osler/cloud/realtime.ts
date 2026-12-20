@@ -63,6 +63,9 @@ let intentionalClose = false;
 let lastPongAt = 0;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+/** A ticket mint is in flight. `ws` cannot stand in for this: it stays null
+ *  until the fetch resolves, so concurrent calls would each mint a ticket. */
+let connecting = false;
 let unsubNetwork: (() => void) | null = null;
 let unsubLowPower: (() => void) | null = null;
 let bound = false;
@@ -167,10 +170,11 @@ function closeSocket(deliberate: boolean): void {
 
 async function connect(): Promise<void> {
   const o = opts;
-  if (!o || ws) return;
+  if (!o || ws || connecting) return;
   const apiUrl = o.getApiUrl()?.replace(/\/$/, "");
   const token = o.getAccessToken();
   if (!apiUrl || !token) return;
+  connecting = true;
   setState("connecting");
   let ticket: string;
   try {
@@ -187,12 +191,15 @@ async function connect(): Promise<void> {
     ticket = body.ticket;
   } catch {
     // Mint failed (offline, rate-limited, dead session). Back off — the sync
-    // loop owns auth expiry; we just stop hammering the endpoint.
-    attempts += 1;
+    // loop owns auth expiry; we just stop hammering the endpoint. The attempt
+    // count is advanced by scheduleReconnect alone: incrementing here too made
+    // one failure advance the backoff twice.
+    connecting = false;
     setState("backoff");
     scheduleReconnect();
     return;
   }
+  connecting = false;
   // The tab may have been hidden / disabled while the ticket was in flight.
   if (!opts || !shouldConnect()) {
     setState("off");
@@ -240,6 +247,7 @@ async function connect(): Promise<void> {
     };
     sock.onerror = () => { /* onclose always follows */ };
   } catch {
+    connecting = false;
     ws = null;
     setState("backoff");
     scheduleReconnect();
@@ -249,10 +257,11 @@ async function connect(): Promise<void> {
 function evaluate(): void {
   if (shouldConnect()) {
     if (!ws && (state === "off" || state === "backoff")) {
-      if (reconnectTimer) {
-        clearTimeout(reconnectTimer);
-        reconnectTimer = null;
-      }
+      // A scheduled reconnect owns the wait. Cancelling it here turned every
+      // connectivity event - a visibilitychange, an online event, a network
+      // callback, or a listener reacting to the "backoff" state event - into an
+      // immediate retry, which is how one 429 became a mint loop.
+      if (reconnectTimer) return;
       void connect();
     }
   } else if (ws || state !== "off") {
