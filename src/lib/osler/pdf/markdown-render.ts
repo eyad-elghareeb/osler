@@ -297,11 +297,35 @@ const ROW_PAD = 1.1;
 /** Extra air under the tinted header band, so its rows are not flush with it. */
 const HEADER_EXTRA = 0.4;
 
+// This is the markdown-callout table: the written model answer inside a box.
+// The article and notes PDF has a second, unrelated table drawer in
+// generators/article.ts with equal-width columns (fw / colCount, so 50/50 for
+// two columns). Nothing here changes it, and nothing there changes this.
+
 type TableBlock = Extract<MdBlock, { kind: "table" }>;
 type TableGeom = { columns: number; widths: number[]; headerRows: number; rowLines: number[] };
 
 /** Narrowest a column may be drawn: an empty column still needs a hairline. */
 const MIN_COL = 6;
+
+/**
+ * The x of every internal column divider, in mm.
+ *
+ * A divider is the left edge of the column to its right, in whichever direction
+ * the table reads: an Arabic table puts its first authored column at the right
+ * edge, so its line is measured from the right. Drawing them all from the left
+ * put an Arabic table's only divider in the middle of the detail column as soon
+ * as the label column was wide enough to read.
+ */
+export function tableDividers(widths: number[], x: number, maxW: number, rtl: boolean): number[] {
+  const dividers: number[] = [];
+  let left = x;
+  for (let c = 0; c < widths.length - 1; c++) {
+    left += widths[c];
+    dividers.push(rtl ? x + maxW - (left - x) : left);
+  }
+  return dividers;
+}
 
 /**
  * One column geometry for wrapping and drawing.
@@ -594,10 +618,7 @@ function drawTable(
 
   d.setDrawColor(...edge(C.SLATE, C.WHITE));
   d.setLineWidth(0.2);
-  // The divider between two columns is the left edge of the right-hand one, in
-  // whichever direction the table reads.
-  for (let c = 0; c < geom.columns - 1; c++) {
-    const divider = rtlTable ? columnLeft(c) : columnLeft(c) + geom.widths[c];
+  for (const divider of tableDividers(geom.widths, x, maxW, rtlTable)) {
     d.line(divider, y, divider, y + tableH);
   }
   for (let i = 1; i <= geom.headerRows; i++) {

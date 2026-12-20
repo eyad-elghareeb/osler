@@ -17,7 +17,7 @@ import { runNpx } from "./lib/npx.mjs";
 // `resolveFonts` a different copy of the map than the one `fontFor` reads.
 mkdirSync("out", { recursive: true });
 writeFileSync("out/.pdf-markdown-render-entry.mjs", [
-  'export { fontFor, joinArabicLine, tableGeom } from "../src/lib/osler/pdf/markdown-render";',
+  'export { fontFor, joinArabicLine, tableGeom, tableDividers } from "../src/lib/osler/pdf/markdown-render";',
   'export { F, resolveFonts } from "../src/lib/osler/pdf/fonts";',
   "",
 ].join("\n"));
@@ -28,7 +28,7 @@ runNpx([
 ]);
 
 const requireBundle = createRequire(import.meta.url);
-const { fontFor, joinArabicLine, tableGeom, F, resolveFonts } = requireBundle("../out/.pdf-markdown-render.cjs");
+const { fontFor, joinArabicLine, tableGeom, tableDividers, F, resolveFonts } = requireBundle("../out/.pdf-markdown-render.cjs");
 
 const failures = [];
 const eq = (actual, expected, label) => {
@@ -124,6 +124,28 @@ ok(cramped.widths.every((w) => w > 0), "and every column keeps a share of it");
 const even = geometry({ kind: "table", header: ["A", "B"], rows: [[DETAIL, DETAIL]] }, 120);
 ok(Math.abs(even.widths[0] - even.widths[1]) < 1e-6, "two equally long columns come out equal");
 ok(close(sumOf(even.widths), 120), "and fill the table");
+
+// --- column dividers -------------------------------------------------------
+// A divider is the left edge of the column to its right. Drawn from the left in
+// an Arabic table it lands in the middle of the detail column, which is what
+// happened as soon as the label column was wide enough to read.
+const WIDTHS = [26, 120, 30];
+const X = 40;
+const MAX_W = 186;
+eq(tableDividers(WIDTHS, X, MAX_W, false), [66, 186],
+  "a left-to-right table divides where each column ends, measured from the left");
+eq(tableDividers(WIDTHS, X, MAX_W, true), [200, 80],
+  "a right-to-left table divides where each column ends, measured from the right edge");
+ok(tableDividers(WIDTHS, X, MAX_W, true)[0] !== X + WIDTHS[0],
+  "a right-to-left table does not put its first divider at x + widths[0]");
+eq(tableDividers([MAX_W], X, MAX_W, true), [], "a single column has no divider");
+eq(tableDividers(WIDTHS, X, MAX_W, false).length, WIDTHS.length - 1,
+  "there is one divider fewer than there are columns");
+// The last divider in either direction is the far edge of the last column.
+eq(tableDividers([90, 96], X, MAX_W, false).at(-1), X + 90,
+  "a left-to-right table's last divider is the edge of its last column");
+eq(tableDividers([90, 96], X, MAX_W, true).at(-1), X + MAX_W - 90,
+  "a right-to-left table's last divider is the edge of its last column too");
 
 if (failures.length) {
   console.error(`test:pdf-markdown-render - ${failures.length} failure(s)`);
