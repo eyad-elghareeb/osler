@@ -139,6 +139,21 @@ jobs:
       - name: Coverage guard
         run: npm run test:ui:coverage
 
+      # The assertion helpers now have their own tests, fed the inputs that must
+      # fail: no element, an unreadable element, no attribute, a centred origin,
+      # an unexpected value. A helper that cannot fail reports green for a week
+      # before anyone notices, so the check checks itself here first.
+      - name: Assertion helpers
+        run: npm run test:ui:helpers
+
+      # A report, not a gate: a conditional around an action is legitimate and
+      # no linter can tell it from a conditional around an assertion. It prints
+      # every conditional whose block contains an assertion or a return, so the
+      # list is visible on every run instead of living in a script nobody calls.
+      - name: Conditional assertions (report)
+        if: always()
+        run: npm run test:ui:audit-assertions
+
       # The suite boots its own `next dev`, stubs the Worker in-process and
       # drives Chrome. --strict makes a flow the runner could not execute a
       # failure: a runner that cannot compile /qbank is not a pass.
