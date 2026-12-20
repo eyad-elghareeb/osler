@@ -143,6 +143,15 @@ describe("POST /v1/ai/voice/session", () => {
     expect(h.upstream[0].legacyKey).toBeUndefined();
   });
 
+  it("runs the admin's model, not the student's local pick", async () => {
+    const h = harness({ config: { voice: { model: "google/gemini-4-live" } } });
+    const response = await handleVoiceRoutes(
+      withBody(h.ctx, "/v1/ai/voice/session", { model: "google/gemini-2.5-flash-native-audio-preview-12-2025" }),
+    );
+    expect(response!.status).toBe(200);
+    expect(h.upstream[0].model).toBe("google/gemini-4-live");
+  });
+
   it("refuses when the admin turned voice off", async () => {
     const h = harness({ config: { voice: { enabled: false } } });
     const response = await handleVoiceRoutes(withBody(h.ctx, "/v1/ai/voice/session", {}));

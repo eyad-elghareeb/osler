@@ -33,6 +33,7 @@ import {
 import { useI18n } from "@/components/osler/i18n-provider";
 import { FormField } from "@/components/osler/ui-primitives";
 import { aiApi, type AiCapsState } from "@/components/osler/admin/admin-api";
+import { budgetSentence, formatUsd, voiceBudgetView, type VoiceModelRow } from "@/lib/osler/voice-budget";
 import { AiUsageChart, type UsageDay } from "@/components/osler/admin/ai-usage-chart";
 import { resetInstanceAiAvailability } from "@/lib/osler/ai-instance";
 import { toast } from "@/hooks/use-toast";
@@ -63,6 +64,17 @@ type AiConfig = {
   studentKeyProviders?: string[];
   studentKeyRateLimitPerMin?: number;
   logPayloads?: boolean;
+  voice?: VoiceConfig;
+};
+
+type VoiceConfig = {
+  enabled?: boolean;
+  model?: string;
+  maxSecondsPerSession?: number;
+  minutesPerDayPerStudent?: number | null;
+  usdPerDayPerStudent?: number | null;
+  usdPerDay?: number | null;
+  priceMicrosPerMin?: number;
 };
 
 function aiSection(config: InstanceConfig): AiConfig {
@@ -106,20 +118,33 @@ export function AiProviderSettingsSection() {
   const [keyDraft, setKeyDraft] = React.useState("");
   const [keyBusy, setKeyBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [voiceModels, setVoiceModels] = React.useState<VoiceModelRow[]>([]);
+  const [voiceModelsFailed, setVoiceModelsFailed] = React.useState(false);
 
   React.useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const [cfg, keys, capsState, daily] = await Promise.all([
+        const [cfg, keys, capsState, daily, voiceCatalog] = await Promise.all([
           aiApi.getConfig(),
           aiApi.instanceKeys().then((value) => ({ ok: true as const, value })).catch(() => ({ ok: false as const })),
           aiApi.caps().catch(() => null),
           aiApi.usageDaily(14).then((value) => ({ ok: true as const, value })).catch(() => ({ ok: false as const })),
+          aiApi.voice().then((value) => ({ ok: true as const, value })).catch(() => ({ ok: false as const })),
         ]);
         if (cancelled) return;
         setConfig(cfg);
-        setAi(aiSection(cfg));
+        const section = aiSection(cfg);
+        // Show the values that will actually be used: a config with no voice
+        // section runs on the server's defaults, and a screen of empty boxes
+        // would describe a different instance than the one that bills.
+        setAi(
+          section.voice || !voiceCatalog.ok
+            ? section
+            : { ...section, voice: { ...voiceCatalog.value.settings } },
+        );
+        if (voiceCatalog.ok) setVoiceModels(voiceCatalog.value.models ?? []);
+        setVoiceModelsFailed(!voiceCatalog.ok);
         setInstanceKeysFailed(!keys.ok);
         if (keys.ok) setInstanceProviders(keys.value.providers ?? []);
         setCapState(capsState);
@@ -365,6 +390,162 @@ export function AiProviderSettingsSection() {
         </div>
         <p className="text-xs text-muted-foreground">{t("admin.ai.caps.studentKeyNote")}</p>
         <p className="text-xs text-muted-foreground">{t("admin.ai.caps.resetNote")}</p>
+      </Card>
+
+      <Card className="p-6 space-y-4">
+        <h3 className="text-sm font-semibold">{t("admin.ai.voice.title")}</h3>
+        <p className="text-xs text-muted-foreground">{t("admin.ai.voice.desc")}</p>
+        {voiceModelsFailed ? (
+          <p className="text-xs text-destructive">{t("admin.ai.voice.loadFailed")}</p>
+        ) : (
+          (() => {
+            const voice = ai.voice ?? {};
+            const selected = voiceModels.find((m) => m.id === (voice.model ?? "")) ?? null;
+            // The rate is the number the instance will meter at. Picking a model
+            // writes it from the catalog, so the two cannot drift by accident;
+            // if they are made to differ, the screen says what that costs.
+            const metered = voice.priceMicrosPerMin ?? selected?.priceMicrosPerMin ?? 0;
+            const view = voiceBudgetView({
+              priceMicrosPerMin: metered,
+              catalogPriceMicrosPerMin: selected?.priceMicrosPerMin ?? null,
+              maxSecondsPerSession: voice.maxSecondsPerSession ?? 600,
+              minutesPerDayPerStudent: voice.minutesPerDayPerStudent ?? null,
+              usdPerDayPerStudent: voice.usdPerDayPerStudent ?? null,
+              usdPerDay: voice.usdPerDay ?? null,
+            });
+            const setVoice = (patch: VoiceConfig) =>
+              setAi((prev) => ({ ...prev, voice: { ...(prev.voice ?? {}), ...patch } }));
+            const numberOrNull = (raw: string): number | null => (raw.trim() === "" ? null : Number(raw));
+            return (
+              <>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <FormField label={t("admin.ai.voice.model")}>
+                    <Select
+                      value={voice.model ?? ""}
+                      onValueChange={(id) => {
+                        const model = voiceModels.find((m) => m.id === id) ?? null;
+                        setVoice({
+                          model: id,
+                          ...(model?.priceMicrosPerMin != null ? { priceMicrosPerMin: model.priceMicrosPerMin } : {}),
+                        });
+                      }}
+                    >
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {voiceModels.map((model) => (
+                          <SelectItem key={model.id} value={model.id}>{model.label}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </FormField>
+                  <FormField label={t("admin.ai.voice.rate")} hint={t("admin.ai.voice.rateHint")}>
+                    <Input
+                      type="number"
+                      min={0}
+                      step="1000"
+                      value={String(metered)}
+                      onChange={(event) => setVoice({ priceMicrosPerMin: Number(event.target.value) || 0 })}
+                    />
+                  </FormField>
+                </div>
+
+                <p className="text-xs font-medium tabular-nums">
+                  {t("admin.ai.voice.station", {
+                    minutes: view.stationMinutes,
+                    cost: formatUsd(view.stationCostUsd),
+                  })}
+                </p>
+
+                {view.rateOverridden && selected ? (
+                  <p className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning">
+                    {t("admin.ai.voice.override", {
+                      metered: formatUsd(metered / 1_000_000),
+                      catalog: formatUsd((selected.priceMicrosPerMin ?? 0) / 1_000_000),
+                      model: selected.label,
+                      meteredStation: formatUsd(view.stationCostUsd),
+                      catalogStation: formatUsd(view.catalogStationCostUsd ?? 0),
+                    })}
+                  </p>
+                ) : null}
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <FormField label={t("admin.ai.voice.ceiling")}>
+                    <Input
+                      type="number"
+                      min={30}
+                      step="30"
+                      value={String(voice.maxSecondsPerSession ?? 600)}
+                      onChange={(event) => setVoice({ maxSecondsPerSession: Number(event.target.value) || 600 })}
+                    />
+                  </FormField>
+                  <FormField label={t("admin.ai.voice.enabled")}>
+                    <Select
+                      value={voice.enabled === false ? "off" : "on"}
+                      onValueChange={(value) => setVoice({ enabled: value === "on" })}
+                    >
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="on">{t("admin.ai.voice.on")}</SelectItem>
+                        <SelectItem value="off">{t("admin.ai.voice.off")}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </FormField>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <FormField label={t("admin.ai.voice.minutes")}>
+                    <Input
+                      type="number"
+                      min={0}
+                      placeholder={t("admin.ai.voice.noCap")}
+                      value={voice.minutesPerDayPerStudent === null || voice.minutesPerDayPerStudent === undefined ? "" : String(voice.minutesPerDayPerStudent)}
+                      onChange={(event) => setVoice({ minutesPerDayPerStudent: numberOrNull(event.target.value) })}
+                    />
+                  </FormField>
+                  <FormField label={t("admin.ai.voice.studentUsd")}>
+                    <Input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      placeholder={t("admin.ai.voice.noCap")}
+                      value={voice.usdPerDayPerStudent === null || voice.usdPerDayPerStudent === undefined ? "" : String(voice.usdPerDayPerStudent)}
+                      onChange={(event) => setVoice({ usdPerDayPerStudent: numberOrNull(event.target.value) })}
+                    />
+                  </FormField>
+                  <FormField label={t("admin.ai.voice.instanceUsd")}>
+                    <Input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      placeholder={t("admin.ai.voice.noCap")}
+                      value={voice.usdPerDay === null || voice.usdPerDay === undefined ? "" : String(voice.usdPerDay)}
+                      onChange={(event) => setVoice({ usdPerDay: numberOrNull(event.target.value) })}
+                    />
+                  </FormField>
+                </div>
+
+                <div className="space-y-1">
+                  <p className="text-xs font-medium">{budgetSentence(view)}</p>
+                  <p className="text-[11px] tabular-nums text-muted-foreground">
+                    {[
+                      view.stationsByMinutes === null ? null : t("admin.ai.voice.byMinutes", { count: view.stationsByMinutes }),
+                      view.stationsByStudentMoney === null ? null : t("admin.ai.voice.byStudent", { count: view.stationsByStudentMoney }),
+                      view.stationsByInstanceMoney === null ? null : t("admin.ai.voice.byInstance", { count: view.stationsByInstanceMoney }),
+                    ]
+                      .filter(Boolean)
+                      .join("  ·  ")}
+                  </p>
+                  {view.cannotStart ? (
+                    <p className="rounded-lg border border-destructive/40 bg-destructive-soft px-3 py-2 text-xs text-destructive">
+                      {t("admin.ai.voice.cannotStart")}
+                    </p>
+                  ) : null}
+                </div>
+                <p className="text-[11px] text-muted-foreground">{t("admin.ai.voice.offNote")}</p>
+              </>
+            );
+          })()
+        )}
       </Card>
 
       <Card className="p-6 space-y-4">

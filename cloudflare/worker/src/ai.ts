@@ -46,6 +46,7 @@ import { createMcpCtx, type McpHost } from "./mcp";
 import { billingSettings } from "./worker-plan";
 import { allowanceForPlan, readEntitlementsForUser, resolveAccess, type ResolvedAccess } from "./entitlements";
 import {
+  DEFAULT_VOICE,
   allowanceFor,
   capWindows,
   cachePolicyFor,
@@ -875,6 +876,21 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
     if (!response?.ok) return json({ error: "The AI worker did not answer", models: [] }, 502, origin, log);
     const body = (await response.json().catch(() => null)) as { models?: unknown[] } | null;
     return json({ models: body?.models ?? [] }, 200, origin, log);
+  }
+
+  if (request.method === "GET" && url.pathname === "/v1/admin/ai/voice") {
+    // The catalog and the settings in one answer: the screen cannot show what a
+    // cap buys without both, and asking twice invites them to disagree.
+    const settings = readAiSettings(await ctx.readConfig().catch(() => null));
+    let models: unknown[] = [];
+    if (aiBinding(env)) {
+      const response = await callAiWorker(env, "/voice/models");
+      if (response?.ok) {
+        const body = (await response.json().catch(() => null)) as { models?: unknown[] } | null;
+        models = body?.models ?? [];
+      }
+    }
+    return json({ models, settings: settings.voice ?? DEFAULT_VOICE }, 200, origin, log);
   }
 
   if (request.method === "GET" && url.pathname === "/v1/admin/ai/caps") {

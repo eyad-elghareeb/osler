@@ -1290,6 +1290,32 @@ export const aiApi = {
   studentPlan: () => authedFetch<StudentPlan>("/v1/me/plan"),
   /** Caps plus what has been spent against them: the panel needs both. */
   caps: () => authedFetch<AiCapsState>("/v1/admin/ai/caps"),
+  /** The live-model catalog and the voice settings, so the panel can turn a
+   *  dollar cap into stations without keeping a second price list. */
+  voice: () =>
+    authedFetch<{
+      models: Array<{
+        id: string;
+        provider: string;
+        model: string;
+        label: string;
+        inputRate: number;
+        outputRate: number;
+        voices: string[];
+        transcripts: "always" | "opt-in";
+        priceMicrosPerMin: number | null;
+        transport: string;
+      }>;
+      settings: {
+        enabled: boolean;
+        model: string;
+        maxSecondsPerSession: number;
+        minutesPerDayPerStudent: number | null;
+        usdPerDayPerStudent: number | null;
+        usdPerDay: number | null;
+        priceMicrosPerMin: number;
+      };
+    }>("/v1/admin/ai/voice"),
   /** One assistant turn. Reads run; a write comes back as a proposal. */
   assistant: (messages: Array<{ role: string; content: string }>) =>
     authedFetch<AiAssistantReply>("/v1/admin/ai/assistant", "POST", { messages }),

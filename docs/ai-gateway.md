@@ -173,6 +173,16 @@ their own counters (`ai_voice_micros_*`, `ai_voice_ms_*`, `ai_voice_calls_*`). A
 station costs minutes; an explanation costs tokens; one shared budget would make
 each feature ration the other.
 
+**The admin screen.** The panel (`settings/ai-provider-section.tsx`) reads
+`GET /v1/admin/ai/voice`, which returns the live-model catalog and the settings
+together, so it never carries a second copy of the prices. The model and the
+rate are one control: picking a model writes that model's rate from the catalog,
+and a rate that has been made to differ says so in money - what a station is
+billed as against what the model costs. The ceilings are shown as what they buy
+(`src/lib/osler/voice-budget.ts`): "four stations a day, because the per-student
+budget is reached first", and a configuration in which no station fits says
+exactly that rather than showing a save button over a refused feature.
+
 **The legacy route.** `POST /v1/account/gemini/live-token` still answers in its
 old shape, and is now a shim over the same seam: student-funded only, because a
 client that never reports a duration must not spend the instance's money.

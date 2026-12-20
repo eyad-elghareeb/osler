@@ -125,7 +125,7 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
   if (!voice.enabled) return ctx.json({ error: "Voice is turned off on this instance", code: "voice_off" }, 403, origin, log);
 
   const body = await ctx.readJson(request);
-  const requestedModel = typeof body?.model === "string" && body.model.trim() ? body.model.trim() : voice.model;
+  const requestedModel = typeof body?.model === "string" ? body.model.trim() : "";
 
   // ── Who pays ──
   // Instance first: the instance's own key is what the owner configured, and it
@@ -144,6 +144,12 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
       log,
     );
   }
+
+  // Which model runs is the admin's decision whenever the instance pays: a
+  // student's local pick must not move the instance's bill onto a different
+  // model. It still applies when the student funds the session with their own
+  // key, because then it is their bill.
+  const model = funding === "student" && requestedModel ? requestedModel : voice.model;
 
   if (!(await ctx.rateLimitUser(userId, "ai:voice"))) {
     return ctx.json({ error: "Too many voice sessions" }, 429, origin, log);
@@ -225,7 +231,7 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
        (id, user_id, provider, model, funding, started_at, max_seconds, price_micros_per_min)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   )
-    .bind(id, userId, "google", requestedModel, funding, startedAt, voice.maxSecondsPerSession, priceMicrosPerMin)
+    .bind(id, userId, "google", model, funding, startedAt, voice.maxSecondsPerSession, priceMicrosPerMin)
     .run();
 
   const upstream = await callAiWorker(env, "/voice/session", {
@@ -235,7 +241,7 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
       userId,
       funding,
       feature: "voice",
-      model: requestedModel,
+      model,
       maxSeconds: voice.maxSecondsPerSession,
       // Migration only: the student's Gemini key still lives here, not in the
       // router's store. Never logged, never echoed back.

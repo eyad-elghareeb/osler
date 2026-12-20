@@ -26,6 +26,7 @@ import {
   DEFAULT_VOICE_MODEL,
   findVoiceModel,
   planVoiceSession,
+  VOICE_CATALOG,
   VoiceUnavailable,
   type VoiceSessionRequest,
 } from "./voice.ts";
@@ -72,6 +73,26 @@ export default {
           maxOutputTokens: entry.maxOutputTokens,
           supportsVision: entry.supportsVision,
           peak: entry.peak ?? null,
+        })),
+      });
+    }
+
+    // The live-model catalog, for the admin screen that picks one. Same rule as
+    // /models: read-only, no key material, so the panel never carries a second
+    // copy of the rates.
+    if (request.method === "GET" && url.pathname === "/voice/models") {
+      return json({
+        models: VOICE_CATALOG.map((entry) => ({
+          id: entry.id,
+          provider: entry.provider,
+          model: entry.model,
+          label: entry.label,
+          inputRate: entry.inputRate,
+          outputRate: entry.outputRate,
+          voices: entry.voices,
+          transcripts: entry.transcripts,
+          priceMicrosPerMin: entry.priceMicrosPerMin,
+          transport: entry.transport,
         })),
       });
     }

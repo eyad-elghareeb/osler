@@ -478,8 +478,18 @@ Then step 2, the transport:
 - The app speaks `osler-voice/1` on the relay and keeps the provider's own
   frames only for the device-key offline path.
 
-Deliberately not yet: the admin screen for the new fields (config file only for
-now), and the `kind: chat | live` unification of the two catalogs.
+Then the admin screen:
+
+- `GET /v1/admin/ai/voice` (catalog + settings in one answer) and
+  `GET /voice/models` on the AI worker, so the panel has no second price list.
+- The model and the rate are one control: picking a model writes its rate, and
+  a rate that differs from the catalog says what that means per station.
+- `src/lib/osler/voice-budget.ts` turns the ceilings into stations and names the
+  one that binds first, with `scripts/test-voice-budget.mjs` in the build chain.
+- The admin's model wins over a student's local pick whenever the instance pays.
+
+Deliberately not yet: the `kind: chat | live` unification of the two catalogs,
+and a rendered look at the new panel (no app runtime in this environment).
 
 ### The check this branch cannot close: a person has to hear it
 
