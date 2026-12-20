@@ -347,13 +347,39 @@ export function answer(route, url, world, role, overrides = {}) {
   if (path.endsWith("/admin/audit")) return jsonBody(route, 200, JSON.stringify({ entries: [], total: 0 }));
   if (path.endsWith("/admin/curriculum")) return jsonBody(route, 200, JSON.stringify({ items: [], total: 0 }));
   if (path.endsWith("/admin/access/requests")) return jsonBody(route, 200, JSON.stringify({ requests: [], total: 0 }));
+  // The access page reads its preview separately; answering only the request
+  // list left the preview on the 404 path and the page logged the failure.
+  if (path.endsWith("/admin/access/preview")) {
+    return jsonBody(route, 200, JSON.stringify({
+      settings: { mode: "invite", guestsAllowed: true, requestsOpen: true, emailRequired: false, guestRenewalDays: null },
+      mode: "invite",
+      warnings: [],
+      counts: { activeInvites: 1, pendingRequests: 0, registeredUsers: world.users.length },
+    }));
+  }
   if (path.endsWith("/admin/invites")) return jsonBody(route, 200, JSON.stringify({ invites: [], total: 0 }));
   if (path.endsWith("/admin/cards")) return jsonBody(route, 200, JSON.stringify({ cards: [], total: 0 }));
   if (path.endsWith("/admin/billing/plans")) return jsonBody(route, 200, JSON.stringify({ plans: [] }));
   if (path.endsWith("/admin/email")) return jsonBody(route, 200, JSON.stringify({ ok: true, configured: false }));
   if (path.endsWith("/admin/health")) return jsonBody(route, 200, JSON.stringify({ ok: true, database: { ok: true }, examsSchema: { ok: true, checked: true, divergences: [] } }));
   if (path.endsWith("/admin/export")) return jsonBody(route, 200, JSON.stringify({ exports: [], total: 0 }));
-  if (path.includes("/admin/analytics/")) return jsonBody(route, 200, JSON.stringify({ points: [], series: [] }));
+  // Four different shapes behind one prefix: a single empty object satisfies
+  // none of them and the page reports a failed load.
+  if (path.includes("/admin/analytics/")) {
+    const range = url.searchParams.get("range") || "24h";
+    if (path.endsWith("/overview")) {
+      return jsonBody(route, 200, JSON.stringify({
+        range, totalEvents: 0, allTimeEvents: 0, totalSessions: 0, pageViews: 0, jsErrors: 0,
+        webVitals: 0, apiCalls: 0, routeChanges: 0, lastEventAt: null,
+      }));
+    }
+    if (path.endsWith("/web-vitals")) return jsonBody(route, 200, JSON.stringify({ range, metrics: [], clsRoutes: [], topShiftSources: [] }));
+    if (path.endsWith("/timeseries") && url.searchParams.get("live") === "1") {
+      return jsonBody(route, 200, JSON.stringify({ range, visitorsNow: 0, at: Date.now() }));
+    }
+    if (path.endsWith("/timeseries")) return jsonBody(route, 200, JSON.stringify({ range, bucketMs: 3_600_000, visitorsNow: 0, series: [] }));
+    return jsonBody(route, 200, JSON.stringify({ range, series: [], metrics: [], totals: {} }));
+  }
   if (path.endsWith("/admin/config")) return jsonBody(route, 200, JSON.stringify({ ok: true }));
   if (path.endsWith("/admin/instance/version")) return jsonBody(route, 200, JSON.stringify({ version: "0.3.0", codeVersion: "dev", schemaVersion: "0025" }));
   if (path.endsWith("/admin/entitlements")) return jsonBody(route, 200, JSON.stringify({ entitlements: [], total: 0 }));

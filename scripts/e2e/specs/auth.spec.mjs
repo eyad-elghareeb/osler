@@ -104,6 +104,32 @@ export const authSpec = {
       },
     },
     {
+      name: "signing out clears the session even when the revoke never answers",
+      covers: ["/settings", "/login"],
+      role: "admin",
+      route: "/",
+      overrides: {
+        // A stalled revoke is the offline and captive-portal case: the request
+        // is held open and never answered.
+        "/auth/logout": () => new Promise(() => {}),
+      },
+      async run({ page }) {
+        await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded" });
+        const profile = page.getByRole("button", { name: new RegExp(`(${escapeRe("profile")}|EY)`, "i") }).first();
+        await profile.waitFor({ timeout: 45_000 });
+        await profile.click();
+        const signOut = page.getByRole("menuitem", { name: /sign out|تسجيل الخروج/i }).first();
+        const fallback = page.getByRole("button", { name: /sign out|تسجيل الخروج/i }).first();
+        const target = (await signOut.count()) ? signOut : fallback;
+        await target.waitFor({ timeout: 10_000 });
+        await target.click();
+        await page.waitForFunction(() => location.pathname.includes("/login"), null, { timeout: 15_000 }).catch(() => {});
+        const session = await page.evaluate((key) => sessionStorage.getItem(key), SESSION_KEY);
+        if (session) throw new Error("a stalled revoke left the bearer in storage: the tab stays signed in until it closes");
+        return "session cleared without waiting for the revoke";
+      },
+    },
+    {
       name: "a signed-out visitor asking for a screen is sent to the login page",
       covers: ["/qbank", "/login"],
       signedOut: true,
@@ -137,14 +163,11 @@ export const authSpec = {
         await target.click();
         await page.waitForFunction(() => location.pathname.includes("/login"), null, { timeout: 30_000 }).catch(() => {});
         if (!page.url().includes("/login")) throw new Error(`still on ${page.url()} after signing out`);
-        // Sign-out revokes the token on the Worker asynchronously, so the
-        // stored session goes a moment after the redirect. Wait for the state
-        // this flow is about rather than sampling it once.
-        const cleared = await page
-          .waitForFunction((key) => !sessionStorage.getItem(key), SESSION_KEY, { timeout: 15_000 })
-          .then(() => true)
-          .catch(() => false);
-        if (!cleared) throw new Error("the cloud session survived signing out");
+        // No polling: at the moment the login page is showing, the stored
+        // session must already be gone. Waiting would pass on code where a
+        // reload in that window signs the user straight back in.
+        const session = await page.evaluate((key) => sessionStorage.getItem(key), SESSION_KEY);
+        if (session) throw new Error("the cloud session survived signing out: the login page is showing while the bearer is still in storage");
         return "session cleared, back on the login screen";
       },
     },
