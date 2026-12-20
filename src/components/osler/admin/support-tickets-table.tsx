@@ -44,7 +44,13 @@ import { choiceLetter, dateLocale, type StringKey, type UiLang } from "@/lib/osl
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
-import { adminApi, AdminApiError, errText, type AdminSupportTicket, type TicketStatusFilter } from "@/components/osler/admin/admin-api";
+import {
+  adminApi,
+  errText,
+  type AdminSupportTicket,
+  type TicketStatusFilter,
+} from "@/components/osler/admin/admin-api";
+import { AdminApiError } from "@/components/osler/admin/admin-api/transport";
 import { useAdminSettings } from "@/components/osler/admin/admin-settings-context";
 import { OptInBlock, useAutoPrime } from "@/components/osler/admin/opt-in-data";
 import { TICKET_CATEGORY_I18N, TICKET_STATUS_I18N } from "@/lib/osler/support";

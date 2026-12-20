@@ -32,10 +32,8 @@ import {
 import { useI18n } from "@/components/osler/i18n-provider";
 import {
   adminApi,
-  cohortSelectionFromSearch,
-  onCohortEcho,
-  type CohortEcho,
 } from "@/components/osler/admin/admin-api";
+import { cohortSelectionFromSearch, onCohortEcho, type CohortEcho } from "@/components/osler/admin/admin-api/cohort";
 
 const ALL = "all";
 

@@ -19,6 +19,8 @@ import { readFileSync } from "node:fs";
 
 const CONTROL = "src/components/osler/admin/cohort-control.tsx";
 const API = "src/components/osler/admin/admin-api.ts";
+const TRANSPORT = "src/components/osler/admin/admin-api/transport.ts";
+const COHORT = "src/components/osler/admin/admin-api/cohort.ts";
 const WORKER = "cloudflare/worker/src/index.ts";
 const HTTP = "cloudflare/worker/src/http.ts";
 const CLASSIFICATION = "cloudflare/worker/src/admin-cohort.ts";
@@ -26,6 +28,8 @@ const CLASSIFICATION = "cloudflare/worker/src/admin-cohort.ts";
 const read = (p) => readFileSync(p, "utf8");
 const control = read(CONTROL);
 const api = read(API);
+const transport = read(TRANSPORT);
+const cohortModule = read(COHORT);
 const failures = [];
 const check = (ok, message) => { if (!ok) failures.push(message); };
 
@@ -60,13 +64,13 @@ check(control.includes('answered === ALL') && control.includes('answered === "in
   "the echo values must be interpreted, not shown raw");
 
 /* ── 4. The selection only reaches the reads that honour it ───────────────── */
-check(api.includes("COHORT_SCOPED_READS = /^\\/v1\\/admin\\/(question-banks|qbank-analysis|content|users|invites|exams)"),
+check(cohortModule.includes("COHORT_SCOPED_READS = /^\\/v1\\/admin\\/(question-banks|qbank-analysis|content|users|invites|exams)"),
   "only the reads that honour the parameter may receive the cohort selection");
-check(!/\|stats\||\|audit\||\|health\|/.test(api),
+check(!/\|stats\||\|audit\||\|health\|/.test(cohortModule),
   "a read that ignores the parameter must not be given the selection");
-check(/const requested = withCohortSelection\(path\);/.test(api),
+check(/const requested = withCohortSelection\(path, selection\);/.test(transport),
   "the selection must be applied to the request path, once");
-check(/recordCohortEcho\(path, res\.headers\.get\("x-osler-cohort"\)\)/.test(api),
+check(/recordCohortEcho\(path, res\.headers\.get\("x-osler-cohort"\)\)/.test(transport),
   "every admin response's echo must be recorded");
 
 /* ── 5. The Worker echoes it, once, and the browser can read it ───────────── */

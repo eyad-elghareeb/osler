@@ -22,10 +22,10 @@ import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import {
   adminApi,
-  AdminApiError,
   errText,
   type AdminCapabilities,
 } from "@/components/osler/admin/admin-api";
+import { AdminApiError } from "@/components/osler/admin/admin-api/transport";
 import { r2KeyToWorkerUrl } from "@/components/osler/admin/editors/image-upload";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
 import { clearContentCache } from "@/lib/osler/content";

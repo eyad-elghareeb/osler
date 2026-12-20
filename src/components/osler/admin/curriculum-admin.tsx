@@ -53,7 +53,11 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { randomId } from "@/lib/osler/random";
-import { adminApi, AdminApiError, errText } from "@/components/osler/admin/admin-api";
+import {
+  adminApi,
+  errText,
+} from "@/components/osler/admin/admin-api";
+import { AdminApiError } from "@/components/osler/admin/admin-api/transport";
 import type {
   CurriculumConfig, CurriculumLecture, CurriculumLink, CurriculumNode, CurriculumTodo,
 } from "@/lib/osler/config";

@@ -4,6 +4,14 @@ import { readCloudSession, cloudEnabled } from "@/lib/osler/cloud";
 import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import { getConfig } from "@/lib/osler/config";
 import type { TicketContext, TicketSource } from "@/lib/osler/support";
+import { AdminApiError, getApiBase, req, reqBinary } from "@/components/osler/admin/admin-api/transport";
+import {
+  cohortSelectionFromSearch,
+  lastCohortAnswer,
+  onCohortEcho,
+  type CohortEcho,
+} from "@/components/osler/admin/admin-api/cohort";
+
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -321,13 +329,6 @@ export interface BundleImportResult {
   results: BundleImportItemResult[];
 }
 
-export class AdminApiError extends Error {
-  constructor(public readonly status: number, message: string) {
-    super(message);
-    this.name = "AdminApiError";
-  }
-}
-
 /**
  * Readable text for a caught request error, for a toast description or an
  * `{ error }` placeholder.
@@ -410,142 +411,6 @@ function putBinaryWithProgress<T>(
   });
 }
 
-
-// ── Internal fetch helper ────────────────────────────────────────────────────
-
-async function getApiBase(): Promise<string> {
-  if (typeof process !== "undefined" && process.env.NEXT_PUBLIC_CLOUD_API_URL) {
-    return process.env.NEXT_PUBLIC_CLOUD_API_URL.replace(/\/$/, "");
-  }
-  try {
-    const config = getConfig();
-    const url = config.cloud?.apiUrl;
-    if (url) return url.replace(/\/$/, "");
-  } catch {}
-  throw new AdminApiError(503, "Cloud backend is not configured");
-}
-
-/** In-flight GET dedupe: concurrent identical reads share one fetch so a
- *  re-mount storm (analytics sections, studio trees) never hits D1 twice for
- *  the same URL. Mutations and bodied requests bypass it. */
-const inflightGets = new Map<string, Promise<unknown>>();
-
-/* ── Cohort: the panel's selection, and what the worker says it answered for ──
- *
- * Two separate facts, deliberately not merged:
- *
- *   the selection  what the admin asked for, carried in the URL (`?cohort=`)
- *                  so a link keeps its filter and a refresh does not widen it;
- *   the echo       `x-osler-cohort` on the response: the cohort that read
- *                  actually answered for. It is "all" for the cross-cohort
- *                  lists, "instance" for a read with no cohort dimension, and
- *                  absent when the Worker predates the header.
- *
- * The panel renders the echo. Anything else would let a control claim a scope
- * the server never applied.
- */
-export type CohortEcho = { path: string; cohort: string; at: number };
-let lastCohortEcho: CohortEcho | null = null;
-const cohortEchoListeners = new Set<(echo: CohortEcho | null) => void>();
-
-/** The last read's echo, or null when no read has reported one yet. */
-export function lastCohortAnswer(): CohortEcho | null {
-  return lastCohortEcho;
-}
-
-export function onCohortEcho(listener: (echo: CohortEcho | null) => void): () => void {
-  cohortEchoListeners.add(listener);
-  listener(lastCohortEcho);
-  return () => cohortEchoListeners.delete(listener);
-}
-
-function recordCohortEcho(path: string, value: string | null): void {
-  // No header means the Worker does not report one: clearing the echo is what
-  // makes the panel say "unknown" instead of showing a stale answer.
-  const next = value ? { path, cohort: value, at: Date.now() } : null;
-  lastCohortEcho = next;
-  for (const listener of cohortEchoListeners) listener(next);
-}
-
-/** Reads that honour `?cohort=`. Nothing else is given the selection, so the
- *  control can never look like it filtered a screen that ignores the parameter.
- *
- *  The lists carry it now too (content, pending review, users, invites, exams):
- *  each returns every cohort's rows when the parameter is absent, so sending
- *  the selection cannot change a default - it only narrows. */
-const COHORT_SCOPED_READS = /^\/v1\/admin\/(question-banks|qbank-analysis|content|users|invites|exams)(\/|$|\?)/;
-
-/** The cohort the URL asks for, or null when it asks for none. */
-export function cohortSelectionFromSearch(search: string): string | null {
-  const value = new URLSearchParams(search).get("cohort");
-  const trimmed = (value ?? "").trim();
-  return trimmed ? trimmed : null;
-}
-
-function withCohortSelection(path: string): string {
-  if (!COHORT_SCOPED_READS.test(path)) return path;
-  if (typeof window === "undefined") return path;
-  const selected = cohortSelectionFromSearch(window.location.search);
-  if (!selected) return path;
-  const [base, query] = path.split("?");
-  const params = new URLSearchParams(query ?? "");
-  if (params.has("cohort")) return path;
-  params.set("cohort", selected);
-  return `${base}?${params.toString()}`;
-}
-
-async function req<T>(path: string, method: string = "GET", body?: unknown, contentType?: string): Promise<T> {
-  const enabled = await cloudEnabled();
-  if (!enabled) throw new AdminApiError(503, "Cloud features are disabled");
-
-  if (method === "GET" && body === undefined) {
-    const pending = inflightGets.get(path);
-    if (pending) return pending as Promise<T>;
-    const run = reqInner<T>(path, method, body, contentType).finally(() => {
-      if (inflightGets.get(path) === run) inflightGets.delete(path);
-    });
-    inflightGets.set(path, run);
-    return run;
-  }
-  return reqInner<T>(path, method, body, contentType);
-}
-
-async function reqInner<T>(path: string, method: string = "GET", body?: unknown, contentType?: string): Promise<T> {
-  const base = await getApiBase();
-  const session = readCloudSession();
-  const headers: Record<string, string> = { "content-type": contentType ?? "application/json" };
-  if (session?.token) headers["authorization"] = `Bearer ${session.token}`;
-
-  const init: RequestInit = { method, headers };
-  if (body !== undefined) {
-    init.body = typeof body === "string" ? body : JSON.stringify(body);
-  }
-
-  const requested = withCohortSelection(path);
-  const res = await fetch(`${base}${requested}`, init);
-  // Every admin response carries this; record it before the status check so a
-  // refused read also stops the panel showing the previous answer.
-  recordCohortEcho(path, res.headers.get("x-osler-cohort"));
-  const data = await res.json().catch(() => ({})) as T & { error?: string };
-  if (!res.ok) throw new AdminApiError(res.status, data.error ?? "Request failed");
-  return data;
-}
-
-/** Like `req`, but returns the raw response as a Blob (binary bodies). */
-async function reqBinary(path: string): Promise<Blob> {
-  const enabled = await cloudEnabled();
-  if (!enabled) throw new AdminApiError(503, "Cloud features are disabled");
-  const base = await getApiBase();
-  const session = readCloudSession();
-  const headers: Record<string, string> = {};
-  if (session?.token) headers["authorization"] = `Bearer ${session.token}`;
-  const res = await fetch(`${base}${path}`, { method: "GET", headers });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { error?: string };
-    throw new AdminApiError(res.status, data.error ?? "Request failed");
-  }
-  return res.blob();
-}
 
 /** Fetch every content_object matching a status. The first page reveals the
  *  total; remaining pages fan out 4-at-a-time instead of walking sequentially,

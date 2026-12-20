@@ -1,0 +1,87 @@
+/**
+ * The panel's cohort selection, and what the worker says it answered for.
+ *
+ * Two separate facts, deliberately not merged:
+ *
+ *   the selection  what the admin asked for, carried in the URL (`?cohort=`)
+ *                  so a link keeps its filter and a refresh does not widen it;
+ *   the echo       `x-osler-cohort` on the response: the cohort that read
+ *                  actually answered for. It is "all" for the cross-cohort
+ *                  lists, "instance" for a read with no cohort dimension, and
+ *                  absent when the Worker predates the header.
+ *
+ * The panel renders the echo. Anything else would let a control claim a scope
+ * the server never applied.
+ *
+ * Both the store and the selection helper live here and only here: a second
+ * copy would leave the control reading an echo nobody writes (it would look
+ * like an old Worker, not a bug), and a second selection rule would send a
+ * different cohort than the one the panel shows.
+ *
+ * Two separate facts, deliberately not merged:
+ *
+ *   the selection  what the admin asked for, carried in the URL (`?cohort=`)
+ *                  so a link keeps its filter and a refresh does not widen it;
+ *   the echo       `x-osler-cohort` on the response: the cohort that read
+ *                  actually answered for. It is "all" for the cross-cohort
+ *                  lists, "instance" for a read with no cohort dimension, and
+ *                  absent when the Worker predates the header.
+ *
+ * The panel renders the echo. Anything else would let a control claim a scope
+ * the server never applied.
+ */
+export type CohortEcho = { path: string; cohort: string; at: number };
+let lastCohortEcho: CohortEcho | null = null;
+const cohortEchoListeners = new Set<(echo: CohortEcho | null) => void>();
+
+/** The last read's echo, or null when no read has reported one yet. */
+export function lastCohortAnswer(): CohortEcho | null {
+  return lastCohortEcho;
+}
+
+export function onCohortEcho(listener: (echo: CohortEcho | null) => void): () => void {
+  cohortEchoListeners.add(listener);
+  listener(lastCohortEcho);
+  return () => cohortEchoListeners.delete(listener);
+}
+
+export function recordCohortEcho(path: string, value: string | null): void {
+  // No header means the Worker does not report one: clearing the echo is what
+  // makes the panel say "unknown" instead of showing a stale answer.
+  const next = value ? { path, cohort: value, at: Date.now() } : null;
+  lastCohortEcho = next;
+  for (const listener of cohortEchoListeners) listener(next);
+}
+
+/** Reads that honour `?cohort=`. Nothing else is given the selection, so the
+ *  control can never look like it filtered a screen that ignores the parameter.
+ *
+ *  The lists carry it now too (content, pending review, users, invites, exams):
+ *  each returns every cohort's rows when the parameter is absent, so sending
+ *  the selection cannot change a default - it only narrows. */
+const COHORT_SCOPED_READS = /^\/v1\/admin\/(question-banks|qbank-analysis|content|users|invites|exams)(\/|$|\?)/;
+
+/** The cohort the URL asks for, or null when it asks for none. */
+export function cohortSelectionFromSearch(search: string): string | null {
+  const value = new URLSearchParams(search).get("cohort");
+  const trimmed = (value ?? "").trim();
+  return trimmed ? trimmed : null;
+}
+
+/**
+ * The path a read is actually sent to, with the panel's selection applied.
+ *
+ * Takes the selection rather than reading the URL itself: the request's dedupe
+ * key is built from this path (see transport.ts), and a key that ignored the
+ * selection would let a request for one cohort join an in-flight request for
+ * another and hand back the wrong rows with no error.
+ */
+export function withCohortSelection(path: string, selected: string | null): string {
+  if (!COHORT_SCOPED_READS.test(path)) return path;
+  if (!selected) return path;
+  const [base, query] = path.split("?");
+  const params = new URLSearchParams(query ?? "");
+  if (params.has("cohort")) return path;
+  params.set("cohort", selected);
+  return `${base}?${params.toString()}`;
+}

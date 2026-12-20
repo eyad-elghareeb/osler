@@ -33,12 +33,12 @@ import { invalidateContentVersion } from "@/lib/osler/content-version";
 import {
   adminApi,
   errText,
-  AdminApiError,
   type ContentObject,
   type AdminCapabilities,
   type ContentType,
   type AdminSupportTicket,
 } from "@/components/osler/admin/admin-api";
+import { AdminApiError } from "@/components/osler/admin/admin-api/transport";
 import {
   ARTIFACT_REPLACE_MAX_BYTES,
   DRAFT_PREVIEW_MAX_BYTES,

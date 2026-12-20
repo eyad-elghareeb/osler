@@ -32,7 +32,6 @@ import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import {
-  AdminApiError,
   analyticsApi,
   questionStatsApi,
   type AnalyticsAi,
@@ -47,6 +46,7 @@ import {
   type CloudflareLimitsData,
   type QuestionStatsPack,
 } from "@/components/osler/admin/admin-api";
+import { AdminApiError } from "@/components/osler/admin/admin-api/transport";
 import { SegmentedControl, SectionHeading, StatTile } from "@/components/osler/ui-primitives";
 import { AnalyticsFilters } from "./analytics-filters";
 import { AnalyticsOverviewTiles } from "./analytics-overview-tiles";
