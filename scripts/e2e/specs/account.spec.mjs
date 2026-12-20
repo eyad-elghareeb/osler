@@ -97,6 +97,62 @@ export const accountSpec = {
       },
     },
     {
+      name: "a note is autosaved to the store and survives a reload",
+      covers: ["/notes"],
+      route: "/notes",
+      async run({ page }) {
+        const marker = `E2E note ${Date.now()}`;
+        // A note that looks saved and is gone after a refresh is this screen's
+        // failure, and there is no Save button to blame: the editor autosaves
+        // on a debounce, so the flow types, waits past it, and then checks the
+        // STORE rather than the editor it just typed into.
+        await page.goto(`${BASE}/notes/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        const newNote = page.getByRole("button", { name: /new note/i }).first();
+        await newNote.waitFor({ timeout: 60_000 });
+        await newNote.click();
+
+        const titleField = page.getByPlaceholder(/note title/i).first();
+        await titleField.waitFor({ timeout: 20_000 });
+        await titleField.fill(marker);
+        const bodyField = page.getByPlaceholder(/write your note in markdown/i).first();
+        if (await bodyField.count()) await bodyField.fill(`Body for ${marker}`);
+        await page.waitForTimeout(1_800); // the editor's debounce, plus slack
+
+        const stored = await page.evaluate(async (needle) => {
+          const open = () =>
+            new Promise((resolve, reject) => {
+              const req = indexedDB.open("osler-db-v1");
+              req.onsuccess = () => resolve(req.result);
+              req.onerror = () => reject(req.error);
+            });
+          const db = await open();
+          if (!db.objectStoreNames.contains("notes")) {
+            db.close();
+            return { found: false, reason: "no notes store" };
+          }
+          const rows = await new Promise((resolve, reject) => {
+            const tx = db.transaction("notes", "readonly");
+            const req = tx.objectStore("notes").getAll();
+            req.onsuccess = () => resolve(req.result || []);
+            req.onerror = () => reject(req.error);
+          });
+          db.close();
+          const hit = rows.find((r) => JSON.stringify(r).includes(needle));
+          return { found: Boolean(hit), count: rows.length };
+        }, marker);
+        if (!stored.found) {
+          throw new Error(`the editor shows the note but the notes store does not hold it (${stored.count ?? 0} row(s)): it will be gone after a refresh`);
+        }
+
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await page.waitForTimeout(1_800);
+        if (!(await text(page)).includes(marker)) {
+          throw new Error("the note did not survive a reload");
+        }
+        return `created "${marker}", found in the notes store, survived a reload`;
+      },
+    },
+    {
       name: "a study-tracker card is created, stored, and survives a reload",
       covers: ["/study-tracker"],
       route: "/study-tracker",
