@@ -15,6 +15,7 @@ import { test } from "node:test";
 import { MODAL_DIALOG_SELECTOR, assertDialogOrigin, dialogLocator, dialogOrigins, resetDialogOrigins } from "./dialogs.mjs";
 import { assertPointsClear, samplePoints } from "./hit-test.mjs";
 import { assertPaused, assertResumed } from "./motion.mjs";
+import { callBursts, recordCall } from "./world.mjs";
 
 /** A locator stand-in: what the helper is allowed to call. */
 function fakeDialog({ count = 1, attribute = null, throwOnRead = false, attributes = {}, describe = null } = {}) {
@@ -181,4 +182,28 @@ test("an animation that was replaced rather than resumed is a failure", () => {
 test("resuming forward passes, and nothing running beforehand is a failure", () => {
   assert.equal(assertResumed([anim(1, "running", 900)], [anim(1, "running", 1400)], "the resume"), 1);
   assert.throws(() => assertResumed([], [anim(1, "running", 10)], "the resume"), /nothing was running before the modal opened/);
+});
+
+/* ── call bursts: a retry loop and a concurrent burst are different bugs ──── */
+
+test("a burst of simultaneous arrivals is not the same finding as a retry loop", () => {
+  // Sequential retries: the minimum gap is the loop's own delay, and only one
+  // request is ever inside the window.
+  for (let i = 0; i < 12; i += 1) recordCall("POST", "/v1/retry-loop", 1_000 + i * 100);
+  // Simultaneous: twelve arrivals in the same millisecond.
+  for (let i = 0; i < 12; i += 1) recordCall("POST", "/v1/concurrent", 2_000);
+
+  const bursts = callBursts();
+  const loop = bursts.find((b) => b.route === "POST /v1/retry-loop");
+  const concurrent = bursts.find((b) => b.route === "POST /v1/concurrent");
+  assert.equal(loop.count, 12);
+  assert.equal(loop.minGapMs, 100);
+  assert.equal(loop.maxInWindow, 1);
+  assert.equal(concurrent.count, 12);
+  assert.equal(concurrent.maxInWindow, 12);
+});
+
+test("a route called a handful of times is not reported as a burst", () => {
+  for (let i = 0; i < 9; i += 1) recordCall("GET", "/v1/rare", 3_000 + i);
+  assert.equal(callBursts().some((b) => b.route === "GET /v1/rare"), false);
 });

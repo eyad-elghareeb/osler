@@ -31,6 +31,51 @@ const CONTENT_ROOT = join(import.meta.dirname, "../../../public/osler-content");
  */
 export const apiMisses = [];
 
+/**
+ * How hard the app hammered a route, per route.
+ *
+ * A retry loop and a genuine burst of concurrent calls look the same in a
+ * count, and they are different bugs: one needs a backoff, the other needs a
+ * guard. The stub answers in the same tick, so "in flight at once" cannot be
+ * observed here - but simultaneous ARRIVALS can, and that is the question that
+ * separates the two. For every route called more than BURST_FLOOR times this
+ * records the count, the smallest gap between two arrivals and the busiest
+ * 5ms window.
+ */
+const BURST_FLOOR = 10;
+const BURST_WINDOW_MS = 5;
+const callTally = new Map();
+
+export function recordCall(method, path, at) {
+  const key = `${method} ${path}`;
+  const row = callTally.get(key) ?? { count: 0, firstAt: at, lastAt: at, minGapMs: null, maxInWindow: 0, recent: [] };
+  if (row.count > 0) {
+    const gap = at - row.lastAt;
+    if (row.minGapMs === null || gap < row.minGapMs) row.minGapMs = gap;
+  }
+  row.count += 1;
+  row.lastAt = at;
+  row.recent.push(at);
+  while (row.recent.length && at - row.recent[0] > BURST_WINDOW_MS) row.recent.shift();
+  if (row.recent.length > row.maxInWindow) row.maxInWindow = row.recent.length;
+  callTally.set(key, row);
+}
+
+/** Routes called more than BURST_FLOOR times, busiest first. */
+export function callBursts() {
+  return [...callTally.entries()]
+    .filter(([, r]) => r.count > BURST_FLOOR)
+    .map(([key, r]) => ({
+      route: key,
+      count: r.count,
+      minGapMs: r.minGapMs,
+      maxInWindow: r.maxInWindow,
+      windowMs: BURST_WINDOW_MS,
+      spanMs: r.lastAt - r.firstAt,
+    }))
+    .sort((a, b) => b.count - a.count);
+}
+
 /** Fixed clock so fixtures do not drift between runs. */
 export const NOW = Date.UTC(2026, 11, 20, 9, 0, 0);
 
@@ -273,7 +318,9 @@ function mimeFor(path) {
 export function answer(route, url, world, role, overrides = {}) {
   const path = url.pathname;
   const method = route.request().method();
-  world.calls.push({ method, path, search: url.search, at: Date.now() });
+  const at = Date.now();
+  world.calls.push({ method, path, search: url.search, at });
+  recordCall(method, path, at);
   for (const [suffix, handler] of Object.entries(overrides)) {
     if (path.endsWith(suffix)) return handler(route, url, world);
   }
