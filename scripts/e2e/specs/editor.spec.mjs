@@ -4,86 +4,135 @@
  * `src/components/osler/admin/content-editor.tsx` is the file a separate
  * branch is splitting, and the hooks that split has to keep are exactly the
  * ones nothing rendered before this spec: the debounced autosave, the flush
- * when the editor unmounts, the dialogs, and the capability gates. Each flow
- * here drives the real editor against the stubbed Worker and asserts on what
- * the Worker received, because an editor that shows "Draft saved" without
- * POSTing is the failure a screenshot cannot see.
+ * when the editor unmounts, the dialogs, and the capability gates.
+ *
+ * Every flow asserts on what the app sent, not on what it said. A "Draft
+ * saved" label with no POST behind it, or a content admin whose screen merely
+ * hides a button while the request would still go through, is the failure a
+ * screenshot cannot see.
  */
 import { BASE } from "../lib/harness.mjs";
 
 const DRAFT_TITLE = "Acute coronary syndrome";
+const PENDING_TITLE = "Nephrology: acid-base";
+const PUBLISHED_TITLE = "Cardiology overview";
 
-async function openStudio(page, { timeout = 90_000 } = {}) {
+/**
+ * The studio does not fetch on arrival: an idle visit costs the database
+ * nothing and the page asks before it reads (admin/opt-in-data.tsx). The
+ * button is in the server-rendered HTML before React attaches, so a click in
+ * that window loads nothing - click, wait, click again.
+ */
+async function loadStudio(page, { timeout = 90_000 } = {}) {
   await page.goto(`${BASE}/admin/content/`, { waitUntil: "domcontentloaded", timeout });
-  // The studio does not fetch on arrival: an idle visit costs the database
-  // nothing, and the page asks before it reads (admin/opt-in-data.tsx). A flow
-  // that skipped this would assert against a screen that never loaded.
   const load = page.getByRole("button", { name: /load data|تحميل البيانات/i }).first();
-  // The button is in the server-rendered HTML before React attaches to it, so
-  // a click in that window loads nothing and reads as an empty studio. Click,
-  // give it a moment, and click again if the list did not arrive.
-  for (let attempt = 0; attempt < 3; attempt++) {
-    // A real click, not a forced one: if the admin top bar covers this button,
-    // a student hits the same wall and the flow must say so rather than click
-    // through it. Playwright's actionability check is that user's-eye view.
-    if (await load.count()) {
-      const clicked = await load.click({ timeout: 5_000 }).then(() => true).catch(() => false);
-      if (!clicked) {
-        throw new Error("the studio's Load data button could not be clicked: it is covered by the admin top bar (a usability defect, not a test bug)");
-      }
-    }
-    const listed = await page.getByText(DRAFT_TITLE).first().waitFor({ timeout: attempt === 2 ? timeout : 6_000 }).then(() => true).catch(() => false);
-    if (listed) return;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    // A click that does not land is not fatal: the studio may already be
+    // loaded from an earlier step, and the readiness check below is the real
+    // gate.
+    if (await load.count()) await load.click({ timeout: 5_000 }).catch(() => {});
+    const ready = await page.getByText(/q-bank/i).first().waitFor({ timeout: attempt === 3 ? timeout : 6_000 }).then(() => true).catch(() => false);
+    if (ready) return;
   }
-  await page.getByText(DRAFT_TITLE).first().waitFor({ timeout });
+  throw new Error("the studio never loaded its categories after Load data");
+}
+
+/** The studio browses by category first; a content object lives one level in. */
+async function openCategory(page, name) {
+  const rail = page.getByRole("button", { name: new RegExp(name, "i") }).first();
+  const card = page.getByText(new RegExp(`^${name}$`, "i")).first();
+  const target = (await rail.count()) ? rail : card;
+  if (!(await target.count())) throw new Error(`no ${name} category in the studio`);
+  await target.click();
+  await page.waitForTimeout(900);
+}
+
+/**
+ * A category holds folders, and a folder holds the objects: clicking Q-Bank
+ * shows a "Q-Bank · drafts" card with its item count, and the files are one
+ * level below that. Descend until an object title is on screen.
+ */
+async function descend(page, { attempts = 3 } = {}) {
+  for (let i = 0; i < attempts; i++) {
+    if (await page.getByText(DRAFT_TITLE).count()) return;
+    const asButton = page.getByRole("button", { name: /drafts|published|pending|review/i }).first();
+    const asText = page.getByText(/drafts|published|pending|review/i).first();
+    const folder = (await asButton.count()) ? asButton : asText;
+    if (!(await folder.count())) return;
+    // A single click only selects the folder (the studio then offers "Move to
+    // folder… / Delete selected"); opening it takes the double-click the
+    // preview pane advertises.
+    await folder.dblclick({ timeout: 5_000 }).catch(() => {});
+    await page.waitForTimeout(1_200);
+  }
 }
 
 /** Open the fixture draft and wait for the editor to hold its body. */
 async function openDraft(page, { timeout = 60_000 } = {}) {
-  await openStudio(page, { timeout });
-  await page.getByText(DRAFT_TITLE).first().click();
-  const editor = page.locator("textarea").first();
+  await loadStudio(page, { timeout });
+  // Search is the honest way in: the category browser nests folders one level
+  // deeper (Q-Bank -> "Q-Bank · drafts"), and the studio's own search box
+  // reaches the object in one step, which is what an author does.
+  // The search field is a command-palette: the button opens it, the textbox
+  // arrives with it.
+  const openSearch = page.getByRole("button", { name: /search content/i }).first();
+  if (!(await openSearch.count())) throw new Error("the studio has no search control");
+  await openSearch.click();
+  const search = page.getByRole("textbox").first();
+  await search.waitFor({ timeout: 10_000 });
+  await search.fill("Acute coronary");
+  await page.waitForTimeout(1_200);
+  const row = page.getByText(DRAFT_TITLE).first();
+  await row.waitFor({ timeout });
+  await row.dblclick();
   const save = page.getByRole("button", { name: /save draft|حفظ المسودة/i }).first();
-  await Promise.race([
-    editor.waitFor({ timeout }).catch(() => {}),
-    save.waitFor({ timeout }).catch(() => {}),
-  ]);
-  if (!(await save.count())) throw new Error("the editor never showed its save control");
-  return { editor, save };
+  await save.waitFor({ timeout });
+  return { save };
 }
 
-/** Type a marker into whatever the editor exposes for the raw body. */
+/**
+ * Change the editor's own content. The editor is form-first: there is no raw
+ * textarea unless a raw file is open, so the edit lands in the first field it
+ * exposes (the title for a managed pack). What matters for these flows is that
+ * the change reaches the Worker without pressing Save.
+ */
 async function typeIntoBody(page, marker) {
-  // The editor's code mode is the honest way to change the body: form mode
-  // serializes on a debounce of its own, which would hide whether the save
-  // path works or the form just re-rendered.
-  const codeToggle = page.getByRole("button", { name: /code|json|raw/i }).first();
-  if (await codeToggle.count()) await codeToggle.click().catch(() => {});
-  const area = page.locator("textarea").first();
-  if (!(await area.count())) throw new Error("no textarea in the editor");
-  await area.click();
-  await area.press("End");
-  await page.keyboard.type(`\n/* ${marker} */`);
-  return area;
+  // The editor is a rich form: a ProseMirror surface and shadcn inputs rather
+  // than a plain textarea, so the editable is found by role first and by the
+  // editor's own class second.
+  const field = page
+    .locator('[role="textbox"], .ProseMirror, [contenteditable="true"], [contenteditable=""], textarea, input[type="text"], input:not([type])')
+    .first();
+  if (!(await field.count())) throw new Error("the editor exposes no editable field (no textbox role, ProseMirror or input)");
+  await field.click();
+  await field.press("End");
+  await page.keyboard.type(` ${marker}`);
 }
 
-const savedBodies = (world) => world.saves.map((s) => s.body).join("\n");
+const sent = (world, path) => world.calls.filter((c) => c.path.includes(path));
 
 export const editorSpec = {
   name: "editor",
   role: "admin",
   flows: [
     {
-      name: "the studio lists drafts, pending and published content",
+      name: "the studio lists the fixture objects under their categories",
       covers: ["/admin/content"],
       route: "/admin/content",
-      async run({ page, waitForText }) {
-        await openStudio(page);
-        const text = await waitForText(page, DRAFT_TITLE, { timeout: 30_000 });
-        for (const title of ["Nephrology: acid-base", "Cardiology overview"]) {
-          if (!text.includes(title)) throw new Error(`the list is missing ${title}: ${text.slice(0, 240)}`);
-        }
-        return "three content objects listed";
+      async run({ page }) {
+        await loadStudio(page);
+        const deadline = Date.now() + 20_000;
+        while (Date.now() < deadline && !/Q-Bank\s+2\b/.test(await page.locator("body").innerText())) await page.waitForTimeout(400);
+        // The counts come from the fixtures the stub serves (two qbank objects,
+        // one library object), so a browser that read them shows them.
+        const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+        if (!/Q-Bank\s+2\b/.test(text)) throw new Error(`the Q-Bank category does not show 2 items: ${text.slice(0, 240)}`);
+        if (!/Library\s+1\b/.test(text)) throw new Error("the Library category does not show 1 item");
+        await openCategory(page, "Q-Bank");
+        const opened = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+        if (!/2 items/i.test(opened)) throw new Error(`the Q-Bank folder does not report 2 items: ${opened.slice(0, 240)}`);
+        if (opened.includes(PUBLISHED_TITLE)) throw new Error("the Q-Bank folder listed the library object");
+        return "Q-Bank 2, Library 1, and the Q-Bank folder reports 2";
       },
     },
     {
@@ -93,9 +142,7 @@ export const editorSpec = {
       async run({ page }) {
         await openDraft(page);
         const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
-        if (!text.includes("58-year-old")) {
-          throw new Error(`the editor did not load the draft body: ${text.slice(0, 300)}`);
-        }
+        if (!text.includes("58-year-old")) throw new Error(`the editor did not load the draft body: ${text.slice(0, 300)}`);
         return "draft body loaded";
       },
     },
@@ -107,14 +154,13 @@ export const editorSpec = {
         await openDraft(page);
         const marker = `autosave-${Date.now()}`;
         await typeIntoBody(page, marker);
-        // The editor debounces the body for 2.5s; give the request room to
-        // leave the browser and land in the stub.
+        // The body is debounced for 2.5s before the POST leaves.
         const deadline = Date.now() + 20_000;
         while (Date.now() < deadline) {
-          if (savedBodies(world).includes(marker)) return "autosave POSTed the edit";
+          if (world.saves.some((s) => s.body.includes(marker))) return "autosave POSTed the edit";
           await page.waitForTimeout(500);
         }
-        throw new Error(`no autosave carried the edit (${world.saves.length} save(s), last ${world.saves.at(-1)?.body?.slice(-60) ?? "none"})`);
+        throw new Error(`no autosave carried the edit (${world.saves.length} save(s))`);
       },
     },
     {
@@ -132,44 +178,59 @@ export const editorSpec = {
         else await page.goto(`${BASE}/admin/dashboard/`, { waitUntil: "domcontentloaded" });
         const deadline = Date.now() + 20_000;
         while (Date.now() < deadline) {
-          if (savedBodies(world).includes(marker)) return "pending edit flushed on unmount";
+          if (world.saves.some((s) => s.body.includes(marker))) return "pending edit flushed on unmount";
           await page.waitForTimeout(500);
         }
         throw new Error(`the pending edit was dropped on navigation (${world.saves.length} save(s))`);
       },
     },
     {
-      name: "a content admin cannot publish directly",
+      name: "a content admin can save but never publishes",
       covers: ["/admin/content"],
       role: "content_admin",
       route: "/admin/content",
-      async run({ page }) {
-        await openDraft(page);
-        const publish = page.getByRole("button", { name: /publish directly|نشر مباشر/i });
-        if (await publish.count()) throw new Error("a content admin was offered direct publishing");
-        const save = page.getByRole("button", { name: /save draft|حفظ المسودة/i });
-        if (!(await save.count())) throw new Error("a content admin cannot even save a draft");
-        return "no publish control, save kept";
+      async run({ page, world }) {
+        const { save } = await openDraft(page);
+        if (await page.getByRole("button", { name: /publish directly|نشر مباشر/i }).count()) {
+          throw new Error("a content admin was offered direct publishing");
+        }
+        // The gate has to hold at the request level too, not only in the DOM.
+        const marker = `cap-${Date.now()}`;
+        await typeIntoBody(page, marker);
+        await save.click();
+        const deadline = Date.now() + 15_000;
+        while (Date.now() < deadline && !world.saves.length) await page.waitForTimeout(400);
+        if (!world.saves.length) throw new Error("a content admin could not save a draft at all");
+        if (sent(world, "/publish").length) throw new Error("a content admin's editor published");
+        return "saved as a content admin, sent no publish request";
       },
     },
     {
-      name: "a super admin is offered direct publishing",
+      name: "a super admin publishing sends the publish request",
       covers: ["/admin/content"],
       role: "admin",
       route: "/admin/content",
-      async run({ page }) {
+      async run({ page, world }) {
         await openDraft(page);
         const publish = page.getByRole("button", { name: /publish directly|نشر مباشر/i }).first();
-        await publish.waitFor({ timeout: 15_000 }).catch(() => {});
-        if (!(await publish.count())) {
-          const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
-          throw new Error(`a super admin has no publish control: ${text.slice(0, 300)}`);
+        await publish.waitFor({ timeout: 15_000 });
+        await publish.click();
+        // Publishing asks first; the confirmation is part of the flow.
+        const dialog = page.getByRole("dialog").first();
+        if (await dialog.count()) {
+          const confirm = dialog.getByRole("button", { name: /publish|نشر/i }).last();
+          if (await confirm.count()) await confirm.click();
         }
-        return "publish control present";
+        const deadline = Date.now() + 20_000;
+        while (Date.now() < deadline) {
+          if (world.publishes.length) return `published ${world.publishes[0].id}`;
+          await page.waitForTimeout(400);
+        }
+        throw new Error("the publish control never sent a publish request");
       },
     },
     {
-      name: "the delete confirmation can be opened and dismissed without deleting",
+      name: "the delete confirmation dismisses without deleting",
       covers: ["/admin/content"],
       route: "/admin/content",
       async run({ page, world }) {
