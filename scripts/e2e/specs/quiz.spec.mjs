@@ -471,7 +471,15 @@ export const quizSpec = {
         if (!Number.isFinite(draggedValue) || draggedValue === startValue) {
           throw new Error(`dragging the divider left it at ${draggedValue}, was ${startValue}`);
         }
-        await page.reload({ waitUntil: "domcontentloaded" });
+        // Reload the way the app expects to be re-entered mid-session. A pack
+        // uid in the URL suppresses the mount restore by the app's own rule
+        // (qbank-studio: restore only when no pack is selected), and ?resume=1
+        // is that rule's documented override - the same URL the app's own
+        // Resume action produces. Reloading the bare ?uid= URL tests a state
+        // the app deliberately does not restore from, which is why this flow
+        // kept reporting a missing divider that the app was right not to draw.
+        const resumeUrl = `${new URL(page.url()).pathname}?uid=${PACK}&resume=1`;
+        await page.goto(resumeUrl, { waitUntil: "domcontentloaded" });
         await page.waitForTimeout(1_500);
         const again = await quizDivider(page).first().getAttribute("aria-valuenow").catch(() => null);
         if (again === null) {
@@ -511,7 +519,13 @@ export const quizSpec = {
                     const tx = db.transaction("sessions", "readonly");
                     const get = tx.objectStore("sessions").get(out.activeKey);
                     get.onsuccess = () => {
-                      const v = get.result;
+                      // idbPut stores `{ key, value }` (idb-cache.ts:234), so
+                      // the record is the wrapper's `value`. Reading the
+                      // wrapper reports every field as null, which is a
+                      // measurement bug that reads exactly like an empty
+                      // record - it did, once.
+                      const stored = get.result;
+                      const v = stored && typeof stored === "object" && "value" in stored ? stored.value : stored;
                       resolve(
                         v && typeof v === "object"
                           ? {
