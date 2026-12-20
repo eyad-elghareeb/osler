@@ -89,8 +89,22 @@ pub struct Configure {
     /// The setup strip's button asks for the wizard; the window owns the route.
     open_wizard: bool,
     /// The GitHub release lookup, on its own thread for the same reason.
-    update: Option<Receiver<UpdateOutcome>>,
+    update: Option<
+        Receiver<(
+            UpdateOutcome,
+            Option<Result<osler_core::desktop_update::Check, String>>,
+        )>,
+    >,
     update_result: Option<UpdateOutcome>,
+    /// The release that carries a manifest and a signature this build can
+    /// verify, or the sentence saying why nothing will be offered.
+    update_offer: Option<osler_core::desktop_update::Offer>,
+    update_refusal: Option<String>,
+    /// The verified download, on its own thread: fetch, check the signature,
+    /// check the bytes, keep the file.
+    update_job: Option<Receiver<Result<std::path::PathBuf, String>>>,
+    /// What the last download did, in the window's language.
+    update_note: Option<String>,
 }
 
 /// The config editor: the file, the tab, and the fields of every tab built so
@@ -433,7 +447,11 @@ impl LinkRow {
         let map = value.as_object().cloned().unwrap_or_default();
         let kind = {
             let kind = json_text(&map, "kind");
-            if kind.is_empty() { "qbank".to_string() } else { kind }
+            if kind.is_empty() {
+                "qbank".to_string()
+            } else {
+                kind
+            }
         };
         let uid = json_text(&map, "uid");
         let url = json_text(&map, "url");
@@ -656,6 +674,10 @@ impl Default for Configure {
             diagnostics_result: None,
             update: None,
             update_result: None,
+            update_offer: None,
+            update_refusal: None,
+            update_job: None,
+            update_note: None,
         }
     }
 }
@@ -695,12 +717,18 @@ impl Configure {
     }
 
     /// App settings: the three cards this cut builds, in the Tauri order.
-    fn settings_tab(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: &Arc<osler_core::Ctx>) {
+    fn settings_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        lang: Lang,
+        theme: Theme,
+        ctx: &Arc<osler_core::Ctx>,
+    ) {
         // Both pieces of work finish on their own thread, and egui only draws
         // when something asks it to: without this the answer would sit in the
         // channel until the next mouse move, and the card would say "asking
         // GitHub" for ever.
-        if self.diagnostics.is_some() || self.update.is_some() {
+        if self.diagnostics.is_some() || self.update.is_some() || self.update_job.is_some() {
             ui.ctx().request_repaint();
         }
 
@@ -710,18 +738,67 @@ impl Configure {
             if let Ok(result) = rx.try_recv() {
                 self.diagnostics = None;
                 if let Err(message) = &result {
-                    self.toast = Some((
-                        i18n::t_args(lang, "toast.error", &[("msg", message)]),
-                        true,
-                    ));
+                    self.toast =
+                        Some((i18n::t_args(lang, "toast.error", &[("msg", message)]), true));
                 }
                 self.diagnostics_result = Some(result);
             }
         }
         if let Some(rx) = &self.update {
-            if let Ok(outcome) = rx.try_recv() {
+            if let Ok((outcome, check)) = rx.try_recv() {
                 self.update = None;
                 self.update_result = Some(outcome);
+                self.update_offer = None;
+                self.update_refusal = None;
+                match check {
+                    Some(Ok(osler_core::desktop_update::Check::Available(offer))) => {
+                        self.update_offer = Some(offer);
+                    }
+                    Some(Ok(osler_core::desktop_update::Check::Unsigned { version, .. })) => {
+                        self.update_refusal = Some(i18n::t_args(
+                            lang,
+                            "settings.about.unsigned",
+                            &[("version", &version)],
+                        ));
+                    }
+                    Some(Ok(_)) => {}
+                    Some(Err(error)) => {
+                        self.update_refusal = Some(i18n::t_args(
+                            lang,
+                            "settings.about.cannotVerify",
+                            &[("msg", &error)],
+                        ));
+                    }
+                    None => {}
+                }
+            }
+        }
+        if let Some(rx) = &self.update_job {
+            if let Ok(result) = rx.try_recv() {
+                self.update_job = None;
+                match result {
+                    Ok(path) => {
+                        self.update_note =
+                            Some(i18n::t(lang, "settings.about.verified").to_string());
+                        if let Err(error) = ctx
+                            .platform()
+                            .open_path(&path, osler_core::OpenMode::RunVerified)
+                        {
+                            self.update_note = Some(i18n::t_args(
+                                lang,
+                                "settings.about.cannotRun",
+                                &[("msg", &error)],
+                            ));
+                        }
+                    }
+                    Err(error) => {
+                        self.update_note = Some(i18n::t_args(
+                            lang,
+                            "settings.about.refused",
+                            &[("msg", &error)],
+                        ));
+                    }
+                }
             }
         }
 
@@ -730,7 +807,12 @@ impl Configure {
 
         card(ui, lang, theme, |ui| {
             section_label(ui, lang, theme, "settings.section.language");
-            body(ui, lang, theme, i18n::t(lang, "settings.language.uiLangDesc"));
+            body(
+                ui,
+                lang,
+                theme,
+                i18n::t(lang, "settings.language.uiLangDesc"),
+            );
             ui.add_space(rhythm::BODY_TO_CONTROLS);
             if let Some(change) = language_grid(ui, lang, theme) {
                 self.change = Some(change);
@@ -776,10 +858,8 @@ impl Configure {
             // the path holds the start of the line and the button sits at the
             // far end of it.
             let row_height = 36.0;
-            let (row_rect, _) = ui.allocate_exact_size(
-                Vec2::new(ui.available_width(), row_height),
-                Sense::hover(),
-            );
+            let (row_rect, _) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), row_height), Sense::hover());
             let label = i18n::t(lang, "settings.project.change");
             let button_galley = crate::text::galley(
                 ui,
@@ -834,7 +914,10 @@ impl Configure {
             };
             let path = mono(ui, text, 13.0, theme.text());
             let pos = if lang.rtl() {
-                pos2(row_rect.right() - path.size().x, row_rect.center().y - path.size().y / 2.0)
+                pos2(
+                    row_rect.right() - path.size().x,
+                    row_rect.center().y - path.size().y / 2.0,
+                )
             } else {
                 pos2(row_rect.left(), row_rect.center().y - path.size().y / 2.0)
             };
@@ -866,7 +949,11 @@ impl Configure {
     ) {
         let busy = self.diagnostics.is_some();
         let saved = match &self.diagnostics_result {
-            Some(Ok(path)) => Some(i18n::t_args(lang, "settings.diagnostics.saved", &[("path", path)])),
+            Some(Ok(path)) => Some(i18n::t_args(
+                lang,
+                "settings.diagnostics.saved",
+                &[("path", path)],
+            )),
             _ => None,
         };
         card(ui, lang, theme, |ui| {
@@ -968,12 +1055,26 @@ impl Configure {
             _ => None,
         };
 
+        let offer = self.update_offer.clone();
+        let mut verify = false;
         card(ui, lang, theme, |ui| {
             section_label(ui, lang, theme, "settings.section.about");
             ui.add(Label::new(running).text_size(14.0).color(theme.text()));
             if let Some(line) = &result_line {
                 ui.add_space(6.0);
                 ui.add(Label::new(line).text_size(13.0).color(theme.muted()));
+            }
+            if let Some(line) = &self.update_refusal {
+                ui.add_space(6.0);
+                ui.add(
+                    Label::new(line.clone())
+                        .text_size(13.0)
+                        .color(theme.muted()),
+                );
+            }
+            if let Some(line) = &self.update_note {
+                ui.add_space(6.0);
+                ui.add(Label::new(line.clone()).text_size(13.0).color(theme.text()));
             }
             ui.add_space(rhythm::BODY_TO_CONTROLS);
             row_ui(ui, lang, 32.0, |ui| {
@@ -985,6 +1086,15 @@ impl Configure {
                 ) && !busy
                 {
                     asked = true;
+                }
+                if offer.is_some() && self.update_job.is_none() {
+                    if crate::screens::content::button_for(
+                        ui,
+                        theme,
+                        i18n::t(lang, "settings.about.download"),
+                    ) {
+                        verify = true;
+                    }
                 }
                 if let Some(url) = &release_url {
                     let label = format!("{} ↗", i18n::t(lang, "settings.about.open"));
@@ -1004,6 +1114,9 @@ impl Configure {
         if asked {
             self.start_update_check();
         }
+        if verify {
+            self.start_verified_download();
+        }
         if let Some(url) = open_url {
             let _ = ctx.platform().open_url(&url);
         }
@@ -1013,11 +1126,60 @@ impl Configure {
         if self.update.is_some() {
             return;
         }
+        self.update_note = None;
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(check_release());
+            let outcome = check_release();
+            // The release page link and the offer come from the same lookup,
+            // but only the second one decides whether anything may be run.
+            let check = osler_core::desktop_update::check(
+                crate::DESKTOP_VERSION,
+                osler_core::desktop_update::Platform::WindowsX64,
+            )
+            .map_err(|error| update_error_text(error));
+            let _ = tx.send((outcome, Some(check)));
         });
         self.update = Some(rx);
+    }
+
+    /// Download and verify the offered release on its own thread. Nothing is
+    /// opened unless the manifest signature and the asset digest both hold.
+    fn start_verified_download(&mut self) {
+        let Some(offer) = self.update_offer.clone() else {
+            return;
+        };
+        if self.update_job.is_some() {
+            return;
+        }
+        self.update_note = Some(i18n::t(Lang::En, "settings.about.downloading").to_string());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let result = osler_core::desktop_update::prepare(&offer, &std::env::temp_dir())
+                .map(|stage| stage.keep())
+                .map_err(|error| update_error_text(error));
+            let _ = tx.send(result);
+        });
+        self.update_job = Some(rx);
+    }
+}
+
+/// What a refused update says. A missing signature is a refusal with a reason,
+/// not a silent "nothing happened".
+fn update_error_text(error: osler_core::desktop_update::Error) -> String {
+    use osler_core::desktop_update::Error as E;
+    match error {
+        E::NoTrustAnchor => "this build has no update key, so it cannot check an update. Open the release page and install it yourself.".to_string(),
+        E::Signature => "the release's signature does not match this build's key. Nothing was downloaded or run.".to_string(),
+        E::Manifest => "the release's manifest is missing, malformed or too large. Nothing was downloaded or run.".to_string(),
+        E::Mismatch => "the signed manifest describes a different file than the one published. Nothing was downloaded or run.".to_string(),
+        E::Unsigned => "the release carries no signature. Nothing was downloaded or run.".to_string(),
+        E::DigestMismatch => "the downloaded file is not the one the manifest names. It was deleted, and nothing was run.".to_string(),
+        E::SizeMismatch => "the download was cut short or too long, so it was deleted and nothing was run.".to_string(),
+        E::InvalidDigest => "the release publishes no usable digest, so nothing was offered.".to_string(),
+        E::InvalidSize => "the release asset has no usable size, so nothing was offered.".to_string(),
+        E::Transfer => "GitHub could not be reached. Nothing was downloaded or run.".to_string(),
+        E::Staging => "the verified download could not be stored on this computer. Nothing was run.".to_string(),
+        E::Metadata => "GitHub's answer was not the shape this app expects. Nothing was downloaded or run.".to_string(),
     }
 }
 
@@ -1078,7 +1240,10 @@ fn check_release() -> UpdateOutcome {
     };
     let mut best: Option<(Vec<u64>, UpdateOutcome)> = None;
     for release in list {
-        if release.get("draft").and_then(serde_json::Value::as_bool).unwrap_or(false)
+        if release
+            .get("draft")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
             || release
                 .get("prerelease")
                 .and_then(serde_json::Value::as_bool)
@@ -1086,12 +1251,18 @@ fn check_release() -> UpdateOutcome {
         {
             continue;
         }
-        let tag = release.get("tag_name").and_then(|v| v.as_str()).unwrap_or("");
+        let tag = release
+            .get("tag_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
         let Some(version) = version_from_tag(tag) else {
             continue;
         };
         let parts = version_parts(&version);
-        if best.as_ref().is_some_and(|(best_parts, _)| *best_parts >= parts) {
+        if best
+            .as_ref()
+            .is_some_and(|(best_parts, _)| *best_parts >= parts)
+        {
             continue;
         }
         let date = release
@@ -1235,7 +1406,11 @@ fn tabbar(ui: &mut egui::Ui, lang: Lang, theme: Theme, active: Tab, picked: &mut
             ),
             Vec2::new(*item_width, item_height),
         );
-        let response = ui.interact(rect, ui.scope_id().with(("configure-tab", index)), Sense::click());
+        let response = ui.interact(
+            rect,
+            ui.scope_id().with(("configure-tab", index)),
+            Sense::click(),
+        );
         let is_active = Tab::ORDER[index] == active;
         let color = if is_active {
             palette.primary_foreground
@@ -1253,7 +1428,8 @@ fn tabbar(ui: &mut egui::Ui, lang: Lang, theme: Theme, active: Tab, picked: &mut
                 StrokeKind::Inside,
             );
         } else if response.hovered() {
-            ui.painter().rect_filled(rect, metrics::RADIUS_SM, theme.surface());
+            ui.painter()
+                .rect_filled(rect, metrics::RADIUS_SM, theme.surface());
         }
         let galley = crate::text::galley(ui, (*text).to_string(), font.clone(), color);
         ui.painter()
@@ -1357,7 +1533,11 @@ impl Configure {
                     ui.painter().circle_filled(
                         dot.center(),
                         4.0,
-                        if done { palette.success } else { palette.accent },
+                        if done {
+                            palette.success
+                        } else {
+                            palette.accent
+                        },
                     );
                     ui.add_space(8.0);
                     ui.add(
@@ -1487,10 +1667,7 @@ impl Configure {
                 {
                     let engines = &mut self.config.engines;
                     card(ui, lang, theme, |ui| {
-                        ui.add(
-                            Label::new(i18n::t(lang, "config.tab.engines"))
-                                .text_size(18.0),
-                        );
+                        ui.add(Label::new(i18n::t(lang, "config.tab.engines")).text_size(18.0));
                         ui.add_space(8.0);
                         ui.add(
                             Label::new(i18n::t(lang, "config.engines.desc"))
@@ -1515,10 +1692,7 @@ impl Configure {
                 {
                     let cloud = &mut self.config.cloud;
                     card(ui, lang, theme, |ui| {
-                        ui.add(
-                            Label::new(i18n::t(lang, "config.tab.cloud"))
-                                .text_size(18.0),
-                        );
+                        ui.add(Label::new(i18n::t(lang, "config.tab.cloud")).text_size(18.0));
                         ui.add_space(8.0);
                         ui.add(
                             Label::new(i18n::t(lang, "config.cloud.desc"))
@@ -1592,10 +1766,7 @@ impl Configure {
                 {
                     let email = &mut self.config.email;
                     card(ui, lang, theme, |ui| {
-                        ui.add(
-                            Label::new(i18n::t(lang, "config.tab.email"))
-                                .text_size(18.0),
-                        );
+                        ui.add(Label::new(i18n::t(lang, "config.tab.email")).text_size(18.0));
                         ui.add_space(8.0);
                         ui.add(
                             Label::new(i18n::t(lang, "config.email.desc"))
@@ -1621,10 +1792,7 @@ impl Configure {
                 {
                     let palette = theme.palette();
                     card(ui, lang, theme, |ui| {
-                        ui.add(
-                            Label::new(i18n::t(lang, "config.tab.raw"))
-                                .text_size(18.0),
-                        );
+                        ui.add(Label::new(i18n::t(lang, "config.tab.raw")).text_size(18.0));
                         ui.add_space(8.0);
                         ui.add(
                             Label::new(i18n::t(lang, "config.raw.desc"))
@@ -1632,8 +1800,8 @@ impl Configure {
                                 .color(theme.muted()),
                         );
                         ui.add_space(12.0);
-                        let invalid = serde_json::from_str::<serde_json::Value>(&self.config.raw)
-                            .is_err();
+                        let invalid =
+                            serde_json::from_str::<serde_json::Value>(&self.config.raw).is_err();
                         let border = if invalid {
                             palette.danger
                         } else {
@@ -1687,10 +1855,7 @@ impl Configure {
                     let c = &mut self.config.curriculum;
                     let has_tree = c.has_tree;
                     card(ui, lang, theme, |ui| {
-                        ui.add(
-                            Label::new(i18n::t(lang, "config.tab.curriculum"))
-                                .text_size(18.0),
-                        );
+                        ui.add(Label::new(i18n::t(lang, "config.tab.curriculum")).text_size(18.0));
                         ui.add_space(8.0);
                         ui.add(
                             Label::new(i18n::t(lang, "config.curriculum.desc"))
@@ -1705,14 +1870,24 @@ impl Configure {
                         );
                         ui.add_space(12.0);
                         if has_tree {
-                            note(ui, lang, theme, i18n::t(lang, "config.curriculum.treeNotice"));
+                            note(
+                                ui,
+                                lang,
+                                theme,
+                                i18n::t(lang, "config.curriculum.treeNotice"),
+                            );
                             ui.add_space(12.0);
                         }
                         let visible: Vec<usize> = (0..c.courses.len())
                             .filter(|index| !c.courses[*index].deleted)
                             .collect();
                         if visible.is_empty() {
-                            note(ui, lang, theme, i18n::t(lang, "config.curriculum.noCourses"));
+                            note(
+                                ui,
+                                lang,
+                                theme,
+                                i18n::t(lang, "config.curriculum.noCourses"),
+                            );
                         }
                         for (position, index) in visible.iter().enumerate() {
                             if position > 0 {
@@ -1793,10 +1968,7 @@ impl Configure {
                 {
                     let t = &mut self.config.themes;
                     card(ui, lang, theme, |ui| {
-                        ui.add(
-                            Label::new(i18n::t(lang, "config.tab.themes"))
-                                .text_size(18.0),
-                        );
+                        ui.add(Label::new(i18n::t(lang, "config.tab.themes")).text_size(18.0));
                         ui.add_space(12.0);
 
                         cell_label(ui, lang, theme, "config.themes.default");
@@ -1817,7 +1989,15 @@ impl Configure {
                             .iter()
                             .map(|(value, label)| (value.as_str(), label.as_str()))
                             .collect();
-                        select(ui, lang, theme, "default", &mut open, &mut t.default, &borrowed);
+                        select(
+                            ui,
+                            lang,
+                            theme,
+                            "default",
+                            &mut open,
+                            &mut t.default,
+                            &borrowed,
+                        );
 
                         ui.add_space(16.0);
                         section_label(ui, lang, theme, "config.themes.custom");
@@ -1838,14 +2018,7 @@ impl Configure {
                             if position > 0 {
                                 ui.add_space(12.0);
                             }
-                            if theme_tile(
-                                ui,
-                                lang,
-                                theme,
-                                &mut t.rows[*index],
-                                *index,
-                                &mut open,
-                            ) {
+                            if theme_tile(ui, lang, theme, &mut t.rows[*index], *index, &mut open) {
                                 remove = Some(*index);
                             }
                         }
@@ -1874,16 +2047,20 @@ impl Configure {
                 {
                     let d = &mut self.config.defaults;
                     card(ui, lang, theme, |ui| {
-                        ui.add(
-                            Label::new(i18n::t(lang, "config.tab.defaults"))
-                                .text_size(18.0),
-                        );
+                        ui.add(Label::new(i18n::t(lang, "config.tab.defaults")).text_size(18.0));
                         ui.add_space(12.0);
 
                         cell_label(ui, lang, theme, "config.defaults.view");
                         let views: Vec<(&'static str, &'static str)> = [
-                            "dashboard", "learn", "library", "qbank", "flashcards", "osce",
-                            "videos", "profile", "settings",
+                            "dashboard",
+                            "learn",
+                            "library",
+                            "qbank",
+                            "flashcards",
+                            "osce",
+                            "videos",
+                            "profile",
+                            "settings",
                         ]
                         .iter()
                         .map(|v| (*v, *v))
@@ -1895,157 +2072,112 @@ impl Configure {
                         let cell = ((ui.available_width() - gap) / 2.0).max(80.0);
                         row_ui(ui, lang, 58.0, |ui| {
                             ui.spacing_mut().item_spacing.x = gap;
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(cell, 58.0),
-                                column(lang),
-                                |ui| {
-                                    ui.set_min_width(cell);
-                                    cell_label(ui, lang, theme, "config.defaults.uiLang");
-                                    select(
-                                        ui,
-                                        lang,
-                                        theme,
-                                        "ui",
-                                        &mut open,
-                                        &mut d.ui,
-                                        &[("en", "English"), ("ar", "العربية")],
-                                    );
-                                },
-                            );
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(cell, 58.0),
-                                column(lang),
-                                |ui| {
-                                    ui.set_min_width(cell);
-                                    cell_label(ui, lang, theme, "config.defaults.contentFilter");
-                                    select(
-                                        ui,
-                                        lang,
-                                        theme,
-                                        "content",
-                                        &mut open,
-                                        &mut d.content,
-                                        &[("all", "all"), ("en", "en"), ("ar", "ar")],
-                                    );
-                                },
-                            );
+                            ui.allocate_ui_with_layout(Vec2::new(cell, 58.0), column(lang), |ui| {
+                                ui.set_min_width(cell);
+                                cell_label(ui, lang, theme, "config.defaults.uiLang");
+                                select(
+                                    ui,
+                                    lang,
+                                    theme,
+                                    "ui",
+                                    &mut open,
+                                    &mut d.ui,
+                                    &[("en", "English"), ("ar", "العربية")],
+                                );
+                            });
+                            ui.allocate_ui_with_layout(Vec2::new(cell, 58.0), column(lang), |ui| {
+                                ui.set_min_width(cell);
+                                cell_label(ui, lang, theme, "config.defaults.contentFilter");
+                                select(
+                                    ui,
+                                    lang,
+                                    theme,
+                                    "content",
+                                    &mut open,
+                                    &mut d.content,
+                                    &[("all", "all"), ("en", "en"), ("ar", "ar")],
+                                );
+                            });
                         });
 
                         ui.add_space(16.0);
                         section_label(ui, lang, theme, "config.defaults.quiz");
                         row_ui(ui, lang, 58.0, |ui| {
                             ui.spacing_mut().item_spacing.x = gap;
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(cell, 58.0),
-                                column(lang),
-                                |ui| {
-                                    ui.set_min_width(cell);
-                                    cell_label(ui, lang, theme, "config.defaults.quizCount");
-                                    input_box(ui, theme, &mut d.quiz_count, cell);
-                                },
-                            );
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(cell, 58.0),
-                                column(lang),
-                                |ui| {
-                                    ui.set_min_width(cell);
-                                    cell_label(ui, lang, theme, "config.defaults.quizSecPerQ");
-                                    input_box(ui, theme, &mut d.quiz_secs, cell);
-                                },
-                            );
+                            ui.allocate_ui_with_layout(Vec2::new(cell, 58.0), column(lang), |ui| {
+                                ui.set_min_width(cell);
+                                cell_label(ui, lang, theme, "config.defaults.quizCount");
+                                input_box(ui, theme, &mut d.quiz_count, cell);
+                            });
+                            ui.allocate_ui_with_layout(Vec2::new(cell, 58.0), column(lang), |ui| {
+                                ui.set_min_width(cell);
+                                cell_label(ui, lang, theme, "config.defaults.quizSecPerQ");
+                                input_box(ui, theme, &mut d.quiz_secs, cell);
+                            });
                         });
                         ui.add_space(12.0);
                         row_ui(ui, lang, 54.0, |ui| {
                             ui.spacing_mut().item_spacing.x = gap;
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(cell, 54.0),
-                                column(lang),
-                                |ui| {
-                                    ui.set_min_width(cell);
-                                    cell_label(ui, lang, theme, "config.defaults.quizTutor");
-                                    switch(ui, theme, &mut d.quiz_tutor);
-                                },
-                            );
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(cell, 54.0),
-                                column(lang),
-                                |ui| {
-                                    ui.set_min_width(cell);
-                                    cell_label(ui, lang, theme, "config.defaults.quizShuffle");
-                                    switch(ui, theme, &mut d.quiz_shuffle);
-                                },
-                            );
+                            ui.allocate_ui_with_layout(Vec2::new(cell, 54.0), column(lang), |ui| {
+                                ui.set_min_width(cell);
+                                cell_label(ui, lang, theme, "config.defaults.quizTutor");
+                                switch(ui, theme, &mut d.quiz_tutor);
+                            });
+                            ui.allocate_ui_with_layout(Vec2::new(cell, 54.0), column(lang), |ui| {
+                                ui.set_min_width(cell);
+                                cell_label(ui, lang, theme, "config.defaults.quizShuffle");
+                                switch(ui, theme, &mut d.quiz_shuffle);
+                            });
                         });
 
                         ui.add_space(16.0);
                         section_label(ui, lang, theme, "config.defaults.ai");
                         row_ui(ui, lang, 58.0, |ui| {
                             ui.spacing_mut().item_spacing.x = gap;
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(cell, 58.0),
-                                column(lang),
-                                |ui| {
-                                    ui.set_min_width(cell);
-                                    cell_label(ui, lang, theme, "config.defaults.aiModel");
-                                    input_box(ui, theme, &mut d.ai_model, cell);
-                                },
-                            );
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(cell, 58.0),
-                                column(lang),
-                                |ui| {
-                                    ui.set_min_width(cell);
-                                    cell_label(ui, lang, theme, "config.defaults.aiTemp");
-                                    input_box(ui, theme, &mut d.ai_temp, cell);
-                                },
-                            );
+                            ui.allocate_ui_with_layout(Vec2::new(cell, 58.0), column(lang), |ui| {
+                                ui.set_min_width(cell);
+                                cell_label(ui, lang, theme, "config.defaults.aiModel");
+                                input_box(ui, theme, &mut d.ai_model, cell);
+                            });
+                            ui.allocate_ui_with_layout(Vec2::new(cell, 58.0), column(lang), |ui| {
+                                ui.set_min_width(cell);
+                                cell_label(ui, lang, theme, "config.defaults.aiTemp");
+                                input_box(ui, theme, &mut d.ai_temp, cell);
+                            });
                         });
                         ui.add_space(12.0);
                         row_ui(ui, lang, 54.0, |ui| {
                             ui.spacing_mut().item_spacing.x = gap;
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(cell, 54.0),
-                                column(lang),
-                                |ui| {
-                                    ui.set_min_width(cell);
-                                    cell_label(ui, lang, theme, "config.defaults.aiEnabled");
-                                    switch(ui, theme, &mut d.ai_enabled);
-                                },
-                            );
+                            ui.allocate_ui_with_layout(Vec2::new(cell, 54.0), column(lang), |ui| {
+                                ui.set_min_width(cell);
+                                cell_label(ui, lang, theme, "config.defaults.aiEnabled");
+                                switch(ui, theme, &mut d.ai_enabled);
+                            });
                         });
 
                         ui.add_space(16.0);
                         section_label(ui, lang, theme, "config.defaults.sync");
                         row_ui(ui, lang, 58.0, |ui| {
                             ui.spacing_mut().item_spacing.x = gap;
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(cell, 58.0),
-                                column(lang),
-                                |ui| {
-                                    ui.set_min_width(cell);
-                                    cell_label(ui, lang, theme, "config.defaults.syncMethod");
-                                    select(
-                                        ui,
-                                        lang,
-                                        theme,
-                                        "method",
-                                        &mut open,
-                                        &mut d.sync_method,
-                                        &[("network", "network"), ("qr", "qr"), ("file", "file")],
-                                    );
-                                },
-                            );
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(cell, 58.0),
-                                column(lang),
-                                |ui| {
-                                    ui.set_min_width(cell);
-                                    cell_label(ui, lang, theme, "config.defaults.syncRoom");
-                                    input_box(ui, theme, &mut d.sync_room, cell);
-                                },
-                            );
+                            ui.allocate_ui_with_layout(Vec2::new(cell, 58.0), column(lang), |ui| {
+                                ui.set_min_width(cell);
+                                cell_label(ui, lang, theme, "config.defaults.syncMethod");
+                                select(
+                                    ui,
+                                    lang,
+                                    theme,
+                                    "method",
+                                    &mut open,
+                                    &mut d.sync_method,
+                                    &[("network", "network"), ("qr", "qr"), ("file", "file")],
+                                );
+                            });
+                            ui.allocate_ui_with_layout(Vec2::new(cell, 58.0), column(lang), |ui| {
+                                ui.set_min_width(cell);
+                                cell_label(ui, lang, theme, "config.defaults.syncRoom");
+                                input_box(ui, theme, &mut d.sync_room, cell);
+                            });
                         });
-
                     });
                 }
                 self.config.open_select = open;
@@ -2117,11 +2249,7 @@ fn save_bar(
     let save_width = 96.0;
     let save_rect = Rect::from_min_size(
         pos2(
-            if rtl {
-                cursor
-            } else {
-                cursor - save_width
-            },
+            if rtl { cursor } else { cursor - save_width },
             bar.top() + 17.0,
         ),
         Vec2::new(save_width, 34.0),
@@ -2129,9 +2257,17 @@ fn save_bar(
     let response = ui.interact(
         save_rect,
         ui.scope_id().with("config-save"),
-        if dirty { Sense::click() } else { Sense::hover() },
+        if dirty {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
     );
-    let fill = if dirty { palette.primary } else { palette.surface_2 };
+    let fill = if dirty {
+        palette.primary
+    } else {
+        palette.surface_2
+    };
     let text_color = if dirty {
         palette.primary_foreground
     } else {
@@ -2141,20 +2277,19 @@ fn save_bar(
         save_rect,
         metrics::RADIUS_SM,
         fill,
-        Stroke::new(1.0, if dirty { palette.primary } else { palette.border }),
+        Stroke::new(
+            1.0,
+            if dirty {
+                palette.primary
+            } else {
+                palette.border
+            },
+        ),
         StrokeKind::Inside,
     );
-    let galley = crate::text::galley(
-        ui,
-        save_label,
-        egui::FontId::proportional(13.0),
-        text_color,
-    );
-    ui.painter().galley(
-        save_rect.center() - galley.size() / 2.0,
-        galley,
-        text_color,
-    );
+    let galley = crate::text::galley(ui, save_label, egui::FontId::proportional(13.0), text_color);
+    ui.painter()
+        .galley(save_rect.center() - galley.size() / 2.0, galley, text_color);
     if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
         let ppp = ui.ctx().pixels_per_point();
         eprintln!(
@@ -2181,30 +2316,19 @@ fn save_bar(
     let undo_width = galley.size().x + 24.0;
     let undo_rect = Rect::from_min_size(
         pos2(
-            if rtl {
-                cursor
-            } else {
-                cursor - undo_width
-            },
+            if rtl { cursor } else { cursor - undo_width },
             bar.top() + 17.0,
         ),
         Vec2::new(undo_width, 34.0),
     );
-    let response = ui.interact(
-        undo_rect,
-        ui.scope_id().with("config-undo"),
-        Sense::click(),
-    );
+    let response = ui.interact(undo_rect, ui.scope_id().with("config-undo"), Sense::click());
     let color = if response.hovered() {
         theme.text()
     } else {
         theme.muted()
     };
-    ui.painter().galley(
-        undo_rect.center() - galley.size() / 2.0,
-        galley,
-        color,
-    );
+    ui.painter()
+        .galley(undo_rect.center() - galley.size() / 2.0, galley, color);
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -2230,7 +2354,12 @@ impl ConfigEditor {
         if !self.file.is_object() {
             return Err(i18n::t(lang, "config.title").to_string());
         }
-        if !self.file.get("engines").map(|e| e.is_object()).unwrap_or(false) {
+        if !self
+            .file
+            .get("engines")
+            .map(|e| e.is_object())
+            .unwrap_or(false)
+        {
             self.file["engines"] = serde_json::json!({});
         }
         let Some(engines) = self.file["engines"].as_object_mut() else {
@@ -2250,10 +2379,7 @@ impl ConfigEditor {
                 continue;
             };
             if row.enabled != row.was_enabled {
-                map.insert(
-                    "enabled".to_string(),
-                    serde_json::Value::Bool(row.enabled),
-                );
+                map.insert("enabled".to_string(), serde_json::Value::Bool(row.enabled));
             }
             for (index, field) in ["label", "singular", "color", "icon"].iter().enumerate() {
                 let now = row.overrides[index].trim();
@@ -2277,7 +2403,12 @@ impl ConfigEditor {
         if !self.file.is_object() {
             return Err(i18n::t(lang, "config.title").to_string());
         }
-        if !self.file.get("cloud").map(|c| c.is_object()).unwrap_or(false) {
+        if !self
+            .file
+            .get("cloud")
+            .map(|c| c.is_object())
+            .unwrap_or(false)
+        {
             // The reference fills the section from the schema when a file
             // predates it, and then saves it, so this window does the same.
             self.file["cloud"] = serde_json::json!({});
@@ -2308,7 +2439,10 @@ impl ConfigEditor {
                 serde_json::Value::String(now.to_string()),
             );
         }
-        for (index, field) in ["syncQbank", "syncFlashcards", "syncContent"].iter().enumerate() {
+        for (index, field) in ["syncQbank", "syncFlashcards", "syncContent"]
+            .iter()
+            .enumerate()
+        {
             if self.cloud.sync[index] != self.cloud.was_sync[index] {
                 map.insert(
                     (*field).to_string(),
@@ -2326,7 +2460,12 @@ impl ConfigEditor {
         if !self.file.is_object() {
             return Err(i18n::t(lang, "config.title").to_string());
         }
-        if !self.file.get("defaults").map(|d| d.is_object()).unwrap_or(false) {
+        if !self
+            .file
+            .get("defaults")
+            .map(|d| d.is_object())
+            .unwrap_or(false)
+        {
             self.file["defaults"] = serde_json::json!({});
         }
         let now = &self.defaults;
@@ -2384,7 +2523,12 @@ impl ConfigEditor {
         if !self.file.is_object() {
             return Err(i18n::t(lang, "config.title").to_string());
         }
-        if !self.file.get("themes").map(|t| t.is_object()).unwrap_or(false) {
+        if !self
+            .file
+            .get("themes")
+            .map(|t| t.is_object())
+            .unwrap_or(false)
+        {
             self.file["themes"] = serde_json::json!({});
         }
         let now = &self.themes;
@@ -2433,10 +2577,7 @@ impl ConfigEditor {
         }
         if let Some(themes) = self.file["themes"].as_object_mut() {
             if was_default.as_deref() != Some(default.as_str()) {
-                themes.insert(
-                    "default".to_string(),
-                    serde_json::Value::String(default),
-                );
+                themes.insert("default".to_string(), serde_json::Value::String(default));
             }
             themes.insert("custom".to_string(), serde_json::Value::Array(custom));
         }
@@ -2528,7 +2669,11 @@ impl ConfigEditor {
                             "kind".to_string(),
                             serde_json::Value::String(link.kind.clone()),
                         );
-                        let key = if link.kind == "external" { "url" } else { "uid" };
+                        let key = if link.kind == "external" {
+                            "url"
+                        } else {
+                            "uid"
+                        };
                         let value = if link.kind == "external" {
                             link.url.clone()
                         } else {
@@ -2775,11 +2920,17 @@ impl ConfigEditor {
     fn load_themes(&mut self) {
         let themes = self.file.get("themes");
         let mut state = ThemesState::default();
-        if let Some(default) = themes.and_then(|t| t.get("default")).and_then(|v| v.as_str()) {
+        if let Some(default) = themes
+            .and_then(|t| t.get("default"))
+            .and_then(|v| v.as_str())
+        {
             state.default = default.to_string();
             state.was_default = Some(default.to_string());
         }
-        if let Some(custom) = themes.and_then(|t| t.get("custom")).and_then(|v| v.as_array()) {
+        if let Some(custom) = themes
+            .and_then(|t| t.get("custom"))
+            .and_then(|v| v.as_array())
+        {
             state.rows = custom.iter().map(ThemeRow::from_value).collect();
         }
         self.themes = state;
@@ -2864,9 +3015,10 @@ impl ConfigEditor {
             let entry = engines.and_then(|engines| engines.get(row.id));
             row.enabled = match entry {
                 Some(serde_json::Value::Bool(on)) => *on,
-                Some(serde_json::Value::Object(map)) => {
-                    map.get("enabled").and_then(|on| on.as_bool()).unwrap_or(true)
-                }
+                Some(serde_json::Value::Object(map)) => map
+                    .get("enabled")
+                    .and_then(|on| on.as_bool())
+                    .unwrap_or(true),
                 _ => true,
             };
             row.was_enabled = row.enabled;
@@ -2944,7 +3096,12 @@ impl ConfigEditor {
         if !self.file.is_object() {
             return Err(i18n::t(lang, "config.title").to_string());
         }
-        if !self.file.get("site").map(|site| site.is_object()).unwrap_or(false) {
+        if !self
+            .file
+            .get("site")
+            .map(|site| site.is_object())
+            .unwrap_or(false)
+        {
             self.file["site"] = serde_json::json!({});
         }
         if let Some(map) = self.file["site"].as_object_mut() {
@@ -3386,11 +3543,7 @@ fn theme_tile(
                 let (bar, _) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::hover());
                 let swatch = Rect::from_min_size(
                     pos2(
-                        if rtl {
-                            bar.right() - 16.0
-                        } else {
-                            bar.left()
-                        },
+                        if rtl { bar.right() - 16.0 } else { bar.left() },
                         bar.center().y - 8.0,
                     ),
                     Vec2::splat(16.0),
@@ -3538,15 +3691,11 @@ fn theme_tile(
                         ui.spacing_mut().item_spacing.x = gap;
                         for (offset, key) in keys.iter().enumerate() {
                             let index_in_colors = base + offset;
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(cell, 52.0),
-                                column(lang),
-                                |ui| {
-                                    ui.set_min_width(cell);
-                                    cell_label(ui, lang, theme, key);
-                                    input_box(ui, theme, &mut row.colors[index_in_colors], cell);
-                                },
-                            );
+                            ui.allocate_ui_with_layout(Vec2::new(cell, 52.0), column(lang), |ui| {
+                                ui.set_min_width(cell);
+                                cell_label(ui, lang, theme, key);
+                                input_box(ui, theme, &mut row.colors[index_in_colors], cell);
+                            });
                         }
                     });
                 }
@@ -3578,11 +3727,8 @@ fn small_delete(ui: &mut egui::Ui, theme: Theme, id: egui::Id) -> bool {
         egui::FontId::proportional(15.0),
         palette.danger,
     );
-    ui.painter().galley(
-        rect.center() - galley.size() / 2.0,
-        galley,
-        palette.danger,
-    );
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, palette.danger);
     if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
         let ppp = ui.ctx().pixels_per_point();
         eprintln!(
@@ -3622,11 +3768,8 @@ fn small_button(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
         Stroke::new(1.0, palette.border_strong),
         StrokeKind::Inside,
     );
-    ui.painter().galley(
-        rect.center() - galley.size() / 2.0,
-        galley,
-        theme.text(),
-    );
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, theme.text());
     if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
         let ppp = ui.ctx().pixels_per_point();
         eprintln!(
@@ -3747,13 +3890,7 @@ fn lecture_box(
     course_index: usize,
     index: usize,
     open: &mut Option<String>,
-) -> (
-    bool,
-    bool,
-    bool,
-    Option<usize>,
-    Option<usize>,
-) {
+) -> (bool, bool, bool, Option<usize>, Option<usize>) {
     let palette = theme.palette();
     let mut delete = false;
     let mut add_link = false;
@@ -3820,7 +3957,8 @@ fn lecture_box(
                 ui.add_space(6.0);
                 for (link_index, link) in lecture.links.iter_mut().enumerate() {
                     let kind_cell = 150.0_f32.min(cell);
-                    let rest = ((ui.available_width() - kind_cell - gap * 3.0 - 26.0) / 2.0).max(70.0);
+                    let rest =
+                        ((ui.available_width() - kind_cell - gap * 3.0 - 26.0) / 2.0).max(70.0);
                     let mut removed = false;
                     row_ui(ui, lang, 54.0, |ui| {
                         ui.spacing_mut().item_spacing.x = gap;
@@ -3855,27 +3993,20 @@ fn lecture_box(
                         } else {
                             ("config.curriculum.linkUid", &mut link.uid)
                         };
-                        ui.allocate_ui_with_layout(
-                            Vec2::new(rest, 54.0),
-                            column(lang),
-                            |ui| {
-                                ui.set_min_width(rest);
-                                cell_label(ui, lang, theme, key);
-                                input_box(ui, theme, value, rest);
-                            },
-                        );
-                        ui.allocate_ui_with_layout(
-                            Vec2::new(rest, 54.0),
-                            column(lang),
-                            |ui| {
-                                ui.set_min_width(rest);
-                                cell_label(ui, lang, theme, "config.curriculum.linkTitle");
-                                input_box(ui, theme, &mut link.title, rest);
-                            },
-                        );
+                        ui.allocate_ui_with_layout(Vec2::new(rest, 54.0), column(lang), |ui| {
+                            ui.set_min_width(rest);
+                            cell_label(ui, lang, theme, key);
+                            input_box(ui, theme, value, rest);
+                        });
+                        ui.allocate_ui_with_layout(Vec2::new(rest, 54.0), column(lang), |ui| {
+                            ui.set_min_width(rest);
+                            cell_label(ui, lang, theme, "config.curriculum.linkTitle");
+                            input_box(ui, theme, &mut link.title, rest);
+                        });
                         ui.allocate_ui_with_layout(Vec2::new(26.0, 54.0), column(lang), |ui| {
                             ui.add_space(18.0);
-                            if small_delete(ui, theme, ui.scope_id().with(("link-del", link_index))) {
+                            if small_delete(ui, theme, ui.scope_id().with(("link-del", link_index)))
+                            {
                                 removed = true;
                             }
                         });
@@ -3913,7 +4044,8 @@ fn lecture_box(
                         );
                         ui.allocate_ui_with_layout(Vec2::new(26.0, 54.0), column(lang), |ui| {
                             ui.add_space(18.0);
-                            if small_delete(ui, theme, ui.scope_id().with(("todo-del", todo_index))) {
+                            if small_delete(ui, theme, ui.scope_id().with(("todo-del", todo_index)))
+                            {
                                 removed = true;
                             }
                         });
@@ -3949,7 +4081,11 @@ fn parse_oklch(text: &str) -> Option<egui::Color32> {
 pub(crate) fn check_row(ui: &mut egui::Ui, theme: Theme, on: &mut bool, text: &str) -> bool {
     let palette = theme.palette();
     let (box_rect, response) = ui.allocate_exact_size(Vec2::new(16.0, 16.0), Sense::click());
-    let fill = if *on { palette.primary } else { palette.surface_2 };
+    let fill = if *on {
+        palette.primary
+    } else {
+        palette.surface_2
+    };
     ui.painter().rect(
         box_rect,
         3.0,
@@ -4121,19 +4257,15 @@ fn engine_card(ui: &mut egui::Ui, lang: Lang, theme: Theme, row: &mut EngineRow)
                     .iter()
                     .enumerate()
                     {
-                        ui.allocate_ui_with_layout(
-                            Vec2::new(cell, 52.0),
-                            column(lang),
-                            |ui| {
-                                ui.add(
-                                    Label::new(i18n::t(lang, key))
-                                        .text_size(12.0)
-                                        .color(theme.muted()),
-                                );
-                                ui.add_space(4.0);
-                                input_box(ui, theme, &mut row.overrides[index], cell);
-                            },
-                        );
+                        ui.allocate_ui_with_layout(Vec2::new(cell, 52.0), column(lang), |ui| {
+                            ui.add(
+                                Label::new(i18n::t(lang, key))
+                                    .text_size(12.0)
+                                    .color(theme.muted()),
+                            );
+                            ui.add_space(4.0);
+                            input_box(ui, theme, &mut row.overrides[index], cell);
+                        });
                     }
                 });
             });
@@ -4160,7 +4292,11 @@ fn language_grid(ui: &mut egui::Ui, lang: Lang, theme: Theme) -> Option<Change> 
             let active = lang == option;
             let (rect, response) =
                 ui.allocate_exact_size(Vec2::new(option_width, height), Sense::click());
-            let fill = if active { palette.primary_dim } else { theme.surface() };
+            let fill = if active {
+                palette.primary_dim
+            } else {
+                theme.surface()
+            };
             let stroke = if active {
                 Stroke::new(2.0, palette.primary)
             } else {
@@ -4181,7 +4317,11 @@ fn language_grid(ui: &mut egui::Ui, lang: Lang, theme: Theme) -> Option<Change> 
                 ),
                 Vec2::splat(rhythm::MARK),
             );
-            let mark_fill = if active { palette.primary } else { palette.surface_2 };
+            let mark_fill = if active {
+                palette.primary
+            } else {
+                palette.surface_2
+            };
             let mark_color = if active {
                 palette.primary_foreground
             } else {
@@ -4222,8 +4362,15 @@ fn language_grid(ui: &mut egui::Ui, lang: Lang, theme: Theme) -> Option<Change> 
             );
             let sub = crate::text::galley(
                 ui,
-                format!("{} · {}", if option == Lang::Ar { "العربية" } else { "English" },
-                    if option == Lang::Ar { "RTL" } else { "LTR" }),
+                format!(
+                    "{} · {}",
+                    if option == Lang::Ar {
+                        "العربية"
+                    } else {
+                        "English"
+                    },
+                    if option == Lang::Ar { "RTL" } else { "LTR" }
+                ),
                 egui::FontId::proportional(line_two),
                 theme.muted(),
             );
@@ -4242,11 +4389,8 @@ fn language_grid(ui: &mut egui::Ui, lang: Lang, theme: Theme) -> Option<Change> 
                 name,
                 theme.text(),
             );
-            ui.painter().galley(
-                pos2(sub_x, rect.center().y + 2.0),
-                sub,
-                theme.muted(),
-            );
+            ui.painter()
+                .galley(pos2(sub_x, rect.center().y + 2.0), sub, theme.muted());
             if response.clicked() && !active {
                 picked = Some(Change::Lang(option));
             }
@@ -4266,7 +4410,10 @@ pub(crate) fn card<R>(
         .fill(theme.surface())
         .stroke(Stroke::new(1.0, theme.border()))
         .corner_radius(metrics::RADIUS_LG)
-        .inner_margin(egui::Margin::symmetric(rhythm::CARD_PAD_X, rhythm::CARD_PAD))
+        .inner_margin(egui::Margin::symmetric(
+            rhythm::CARD_PAD_X,
+            rhythm::CARD_PAD,
+        ))
         .show(ui, |ui| {
             ui.set_width(ui.available_width() - 2.0);
             ui.with_layout(column(lang), add).inner
@@ -4352,7 +4499,10 @@ fn git_facts(root: &PathBuf) -> (String, String) {
         .skip_while(|line| !line.starts_with("[remote \"origin\"]"))
         .skip(1)
         .take_while(|line| !line.starts_with('['))
-        .find_map(|line| line.strip_prefix("url = ").map(|url| url.trim().to_string()))
+        .find_map(|line| {
+            line.strip_prefix("url = ")
+                .map(|url| url.trim().to_string())
+        })
         .unwrap_or_default();
     let head = std::fs::read_to_string(root.join(".git").join("HEAD")).unwrap_or_default();
     let branch = head
@@ -4388,7 +4538,11 @@ fn meta_grid(ui: &mut egui::Ui, lang: Lang, theme: Theme, remote: &str, branch: 
             egui::FontId::proportional(11.0),
             theme.dim(),
         );
-        let shown = if value.is_empty() { "—".to_string() } else { value.to_string() };
+        let shown = if value.is_empty() {
+            "—".to_string()
+        } else {
+            value.to_string()
+        };
         let text = mono(ui, shown, 13.0, theme.text());
         let x = if lang.rtl() {
             left + column_width - caption.size().x

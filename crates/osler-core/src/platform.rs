@@ -31,6 +31,10 @@ pub enum OpenMode {
     Open,
     /// Show it in the OS file manager, with the item selected.
     Reveal,
+    /// Run a file this app produced and verified itself: the staged installer
+    /// whose manifest signature and digest were both checked. Never a value
+    /// that came from a config, a registry or a text field.
+    RunVerified,
 }
 
 /// What the host application provides to this crate.

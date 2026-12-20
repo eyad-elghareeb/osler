@@ -72,6 +72,8 @@ impl Platform for NativePlatform {
             // to launching a file merely because the OS associates a program.
             OpenMode::Open if path.is_dir() => open_target(path.as_os_str()),
             OpenMode::Open => Err("That path is not a folder.".to_owned()),
+            OpenMode::RunVerified if path.is_absolute() && path.is_file() => open_target(path.as_os_str()),
+            OpenMode::RunVerified => Err("The verified file is not there any more.".to_owned()),
             OpenMode::Reveal => reveal(path),
         }
     }

@@ -37,6 +37,10 @@ they do not.
 
 ## 3. Write the notes
 
+A release also carries `<setup>.manifest` and `<setup>.manifest.sig`, produced by
+the `sign-release` job in the `release-signing` environment. The key setup and
+what the app does with it are in [`docs/release-signing.md`](../../docs/release-signing.md).
+
 `native-instance-manager/RELEASE-NOTES.md` is published verbatim as the release
 body. Update its heading and its contents in the same commit as the version.
 Keep two lines in it, every release:

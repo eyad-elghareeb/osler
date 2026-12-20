@@ -27,6 +27,8 @@ tempfile = "3"
 # Reads the old admin window's Local Storage database directly, offline: a pure
 # Rust LevelDB with the snappy compressor Chromium writes with.
 rusty-leveldb = "4"
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+base64 = "0.22"
 
 # Windows keeps standing credentials in the Credential Manager (DPAPI-encrypted
 # per user) rather than in a plaintext file — see src/secret_store.rs. Both

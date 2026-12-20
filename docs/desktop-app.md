@@ -52,6 +52,9 @@ Never attach or copy a plaintext credential file into a migration report.
 
 ### Release trust
 
-Settings > About opens a release page only. A SHA-256 digest from that same
-release feed lets a downloader check that bytes arrived unchanged; it is not an
-independent publisher signature. A packaged in-place updater is not enabled.
+Settings > About checks the newest release and offers to download it only when
+the release carries a manifest signed by the key compiled into this build. The
+signature and the file's size and digest are both checked before anything is
+run; a release without a signature is refused, in the card, with the reason.
+The setup, the key setup and the manual first update for copies installed before
+the key are in [release-signing.md](release-signing.md).

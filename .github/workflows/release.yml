@@ -11,6 +11,14 @@ name: Osler Instance Manager Release
 # accepts only a release tagged admin-v<version>, marked neither draft nor
 # prerelease, carrying osler-native-<version>-windows-x64-setup.exe. A release
 # without that file updates nobody.
+#
+# A release also carries `<setup>.manifest` and `<setup>.manifest.sig`. The
+# signing job below runs only for a tag that is on main, in the `release-signing`
+# environment (a required reviewer, so editing this workflow is not enough to
+# sign), and it signs the manifest with a key that exists only as that
+# environment's secret. The app verifies the signature against a public key
+# compiled in at build time and refuses an update that does not carry one. See
+# docs/release-signing.md.
 
 on:
   push:
@@ -50,6 +58,21 @@ jobs:
             if ($tagged -ne $manifest) { throw "The tag says $tagged and the app says $manifest." }
           }
           "version=$manifest" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: The public key this build verifies with
+        shell: pwsh
+        env:
+          PUBKEY: ${{ vars.OSLER_UPDATE_PUBKEY }}
+        run: |
+          # A build without the key refuses every update, so a release that
+          # carries the keyless build would strand its installs. Fail here.
+          if ([string]::IsNullOrWhiteSpace($env:PUBKEY)) {
+            throw 'OSLER_UPDATE_PUBKEY is not set as a repository variable. Set it from docs/release-signing.md before releasing.'
+          }
+          if ($env:PUBKEY.Length -ne 44 -or $env:PUBKEY[-1] -ne '=') {
+            throw 'OSLER_UPDATE_PUBKEY is not a base64-encoded 32-byte Ed25519 public key.'
+          }
+          "OSLER_UPDATE_PUBKEY=$env:PUBKEY" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Build the first-install setup
         id: candidate
@@ -104,3 +127,101 @@ jobs:
             --title "Osler Instance Manager ${{ steps.version.outputs.version }}" `
             --notes-file native-instance-manager/RELEASE-NOTES.md `
             "${{ steps.candidate.outputs.setup }}"
+
+  # Signs the manifest that the app checks before it runs an installer.
+  # Separate job on purpose: it is the only one that can see the private key,
+  # it runs in an environment a reviewer has to approve, and it publishes only
+  # two small text assets.
+  sign-release:
+    needs: native-installer
+    if: startsWith(github.ref, 'refs/tags/admin-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release-signing
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Only a tag that is on main may be signed
+        env:
+          TAG_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$TAG_SHA" refs/remotes/origin/main; then
+            echo "::error::This tag is not on main, so nothing will be signed."
+            exit 1
+          fi
+
+      - name: Fetch the setup that was proved
+        uses: actions/download-artifact@v4
+        with:
+          name: native-installer
+          path: ${{ runner.temp }}/signed-assets
+
+      - name: Write the manifest
+        id: manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/signed-assets"
+          setup="$(find . -maxdepth 1 -name 'osler-native-*-windows-x64-setup.exe' -printf '%f\n' | head -n 1)"
+          test -n "$setup"
+          version="${setup#osler-native-}"
+          version="${version%-windows-x64-setup.exe}"
+          size="$(stat -c %s "$setup")"
+          sha="$(sha256sum "$setup" | cut -d' ' -f1)"
+          # The exact bytes the app parses: header, version, platform, asset,
+          # size, sha256, trailing newline. Keep in step with manifest_text in
+          # crates/osler-core/src/desktop_update.rs.
+          {
+            printf 'osler-update-manifest v1\n'
+            printf 'version=%s\n' "$version"
+            printf 'platform=windows-x64\n'
+            printf 'asset=%s\n' "$setup"
+            printf 'size=%s\n' "$size"
+            printf 'sha256=%s\n' "$sha"
+          } > "$setup.manifest"
+          echo "setup=$setup" >> "$GITHUB_OUTPUT"
+          echo "manifest=$setup.manifest" >> "$GITHUB_OUTPUT"
+          echo "Signed manifest for $setup ($size bytes, sha256 $sha)."
+
+      - name: Sign the manifest
+        env:
+          SIGNING_KEY: ${{ secrets.OSLER_UPDATE_SIGNING_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${SIGNING_KEY:-}" ]; then
+            echo "::error::OSLER_UPDATE_SIGNING_KEY is not set on the release-signing environment."
+            exit 1
+          fi
+          key="$RUNNER_TEMP/release-key.pem"
+          trap 'rm -f "$key"' EXIT
+          # The key arrives base64-encoded and is never echoed: not by this
+          # step, not by a failure, not into an artifact.
+          printf '%s' "$SIGNING_KEY" | base64 -d > "$key"
+          chmod 600 "$key"
+          cd "$RUNNER_TEMP/signed-assets"
+          manifest="$(basename "${{ steps.manifest.outputs.manifest }}")"
+          openssl pkeyutl -sign -inkey "$key" -rawin -in "$manifest" -out "$manifest.raw"
+          base64 -w0 "$manifest.raw" > "$manifest.sig"
+          rm -f "$manifest.raw" "$key"
+          # Prove the signature against the public half before publishing it.
+          openssl pkey -in <(printf '%s' "$SIGNING_KEY" | base64 -d) -pubout -out "$RUNNER_TEMP/pub.pem"
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/pub.pem" -rawin -in "$manifest" -sigfile <(base64 -d "$manifest.sig") >/dev/null
+          rm -f "$RUNNER_TEMP/pub.pem"
+          echo "Signature written and verified for $manifest."
+
+      - name: Attach the manifest and its signature to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/signed-assets"
+          gh release upload "$GITHUB_REF_NAME" "${{ steps.manifest.outputs.manifest }}" "${{ steps.manifest.outputs.manifest }}.sig" --clobber
