@@ -35,8 +35,13 @@ export const shellSpec = {
           if (!(await link.count())) throw new Error(`the shell has no ${tab.path} tab`);
           await link.click();
           await page.waitForTimeout(600);
-          const path = new URL(page.url()).pathname.replace(/\/$/, "") || "/";
-          if (path !== tab.path.replace(/\/$/, "") && !(tab.path === "/" && path === "")) {
+          // Normalise both sides the same way. The old comparison stripped the
+          // trailing slash from the landed path ("/" became "") and then
+          // compared it to "/", so the Dashboard tab failed on a correct
+          // navigation - a flow bug that read like an app bug.
+          const normalise = (p) => (p.length > 1 ? p.replace(/\/+$/, "") : "/");
+          const path = normalise(new URL(page.url()).pathname);
+          if (path !== normalise(tab.path)) {
             throw new Error(`the tab for ${tab.path} landed on ${path}`);
           }
           landed.push(path);

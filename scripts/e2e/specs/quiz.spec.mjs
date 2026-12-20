@@ -27,6 +27,19 @@ import { BASE } from "../lib/harness.mjs";
 import { progressKeys } from "../lib/fixtures.mjs";
 import { assertDialogOrigin, dialogLocator } from "../lib/dialogs.mjs";
 
+/**
+ * The quiz split divider.
+ *
+ * Scoped by aria-valuenow because `use-resizable-sidebar` renders a SECOND
+ * vertical separator (the settings panel's resize handle) with the same role
+ * and orientation, and it can still be in the DOM after the panel closes. A
+ * bare `[role="separator"]` locator picks whichever comes first in document
+ * order, which is not necessarily the one the quiz drags.
+ */
+function quizDivider(page) {
+  return page.locator('[role="separator"][aria-orientation="vertical"][aria-valuenow]');
+}
+
 const PACK = "quiz-ui-fixture";
 
 /** Text only the fixture pack carries, so a fallback pack cannot pass as it. */
@@ -100,6 +113,17 @@ async function enableProximity(page) {
 }
 
 /** Close the settings panel and wait for the split to be on screen. */
+/** Fail loudly when the panel's choice did not reach the session. */
+async function assertSplitApplied(page) {
+  const applied = await quizDivider(page).first().waitFor({ timeout: 20_000 }).then(() => true).catch(() => false);
+  if (!applied) {
+    const text = await pageText(page);
+    throw new Error(
+      `split mode did not take effect: no quiz divider 20s after choosing it in the settings panel - either the setting did not reach the session, or the session is not in tutor mode. Screen: ${text.slice(0, 200)}`,
+    );
+  }
+}
+
 async function closeSettings(page) {
   await page.keyboard.press("Escape");
   await page.waitForTimeout(300);
@@ -190,14 +214,20 @@ async function openProximitySplit(page) {
   await enableSplit(page);
   await enableProximity(page);
   await closeSettings(page);
-  const group = page.locator('[role="radiogroup"]').first();
-  const box = await group.boundingBox();
-  if (!box) throw new Error("the question column did not render");
-  // Approach the explanation column so the reveal runs to completion.
-  await page.mouse.move(box.x + box.width + 40, box.y + 200, { steps: 12 });
+  // Approach the explanation column by ITS OWN rect. Measuring from the
+  // radiogroup was wrong: the radiogroup can be narrower than the column, so
+  // "+40px" landed inside the question column, dx stayed above EXPAND_PX, and
+  // the reveal never fired - which reads in the report as "the column never
+  // opened" when nothing about the app was wrong.
+  const acol = page.locator(".osler-qbank-acol").first();
+  await acol.waitFor({ timeout: 20_000 });
+  const acolBox = await acol.boundingBox();
+  if (!acolBox) throw new Error("the explanation column has no box");
+  await page.mouse.move(acolBox.x + 20, acolBox.y + Math.min(200, acolBox.height / 2), { steps: 12 });
   await page.waitForTimeout(900);
   await markPanel(page);
-  return box;
+  const group = page.locator('[role="radiogroup"]').first();
+  return (await group.boundingBox()) || acolBox;
 }
 
 const questionCounter = async (page) => {
@@ -281,8 +311,14 @@ export const quizSpec = {
         // simply mounted; the reveal itself is the flow after this one.
         await enableSplit(page);
         await closeSettings(page);
-        const divider = page.locator('[role="separator"][aria-orientation="vertical"]').first();
-        await divider.waitFor({ timeout: 20_000 });
+        await assertSplitApplied(page);
+        const dividers = quizDivider(page);
+        await dividers.first().waitFor({ timeout: 20_000 });
+        const candidates = await dividers.count();
+        if (candidates !== 1) {
+          throw new Error(`${candidates} elements claim to be the quiz divider; the drag would be aimed at whichever came first`);
+        }
+        const divider = dividers.first();
         const startValue = Number(await divider.getAttribute("aria-valuenow"));
         if (!Number.isFinite(startValue)) throw new Error("the split divider exposes no aria-valuenow");
         const dbox = await divider.boundingBox();
@@ -298,11 +334,7 @@ export const quizSpec = {
         }
         await page.reload({ waitUntil: "domcontentloaded" });
         await page.waitForTimeout(1_500);
-        const again = await page
-          .locator('[role="separator"][aria-orientation="vertical"]')
-          .first()
-          .getAttribute("aria-valuenow")
-          .catch(() => null);
+        const again = await quizDivider(page).first().getAttribute("aria-valuenow").catch(() => null);
         if (again === null) throw new Error("after a reload the split divider is gone");
         if (Number(again) !== draggedValue) throw new Error(`the split width did not persist: ${draggedValue} before reload, ${again} after`);
         return `dragged ${startValue} -> ${draggedValue}, kept after reload`;
@@ -332,8 +364,11 @@ export const quizSpec = {
           throw new Error("the proximity sidebar stayed open with the pointer far from it");
         }
 
-        // Approach the explanation column's band: it must open.
-        await page.mouse.move(box.x + box.width + 40, box.y + 200, { steps: 12 });
+        // Approach the explanation column by its own rect (see
+        // openProximitySplit: the radiogroup's right edge is not the column's).
+        const acolBox = await page.locator(".osler-qbank-acol").first().boundingBox();
+        if (!acolBox) throw new Error("the explanation column has no box");
+        await page.mouse.move(acolBox.x + 20, acolBox.y + Math.min(200, acolBox.height / 2), { steps: 12 });
         await page.waitForTimeout(900);
         if (await sidebarFolded(page)) {
           throw new Error("the proximity sidebar did not open as the pointer approached it");

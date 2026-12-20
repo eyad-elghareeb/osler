@@ -422,7 +422,18 @@ export function answer(route, url, world, role, overrides = {}) {
   if (path.endsWith("/admin/cards")) return jsonBody(route, 200, JSON.stringify({ cards: [], total: 0 }));
   if (path.endsWith("/admin/billing/plans")) return jsonBody(route, 200, JSON.stringify({ plans: [] }));
   if (path.endsWith("/admin/email")) return jsonBody(route, 200, JSON.stringify({ ok: true, configured: false }));
-  if (path.endsWith("/admin/health")) return jsonBody(route, 200, JSON.stringify({ ok: true, database: { ok: true }, examsSchema: { ok: true, checked: true, divergences: [] } }));
+  // The declared shape is AdminInstanceHealth in admin-api.ts: version,
+  // database{ok,users,invites}, storage{ok,bound}, now. The page reads
+  // health.storage.ok and health.database.users directly, so a payload without
+  // them throws "reading 'ok'" - which is a fixture gap, not an app bug.
+  if (path.endsWith("/admin/health")) {
+    return jsonBody(route, 200, JSON.stringify({
+      version: "0.3.0",
+      database: { ok: true, users: 3, invites: 0 },
+      storage: { ok: true, bound: true },
+      now: NOW,
+    }));
+  }
   if (path.endsWith("/admin/export")) return jsonBody(route, 200, JSON.stringify({ exports: [], total: 0 }));
   // Four different shapes behind one prefix: a single empty object satisfies
   // none of them and the page reports a failed load.
@@ -439,7 +450,13 @@ export function answer(route, url, world, role, overrides = {}) {
       return jsonBody(route, 200, JSON.stringify({ range, visitorsNow: 0, at: Date.now() }));
     }
     if (path.endsWith("/timeseries")) return jsonBody(route, 200, JSON.stringify({ range, bucketMs: 3_600_000, visitorsNow: 0, series: [] }));
-    return jsonBody(route, 200, JSON.stringify({ range, series: [], metrics: [], totals: {} }));
+    // Every analytics panel reads a bare array off its own response:
+    // data.items.length, data.packs.length, data.models.length, data.metrics,
+    // data.series. A response missing one of those throws "reading 'length'"
+    // inside the page, so the fallback carries them all as empty arrays.
+    return jsonBody(route, 200, JSON.stringify({
+      range, items: [], series: [], metrics: [], models: [], packs: [], totals: {},
+    }));
   }
   if (path.endsWith("/admin/config")) return jsonBody(route, 200, JSON.stringify({ ok: true }));
   if (path.endsWith("/admin/instance/version")) return jsonBody(route, 200, JSON.stringify({ version: "0.3.0", codeVersion: "dev", schemaVersion: "0025" }));
