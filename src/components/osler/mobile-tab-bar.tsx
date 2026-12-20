@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { m as Motion } from "framer-motion";
+import { m as Motion, useReducedMotion } from "framer-motion";
 import {
   LayoutDashboard,
   ListChecks,
@@ -87,6 +87,12 @@ export function MobileTabBar({ view: propView, onViewChange }: MobileTabBarProps
   // reserved bottom space does NOT shrink with it (globals.css .osler-page and
   // .osler-tabbar-pad), so the last row stays reachable in both states.
   const [collapsed, setCollapsed] = React.useState(false);
+  // Springs, not a CSS transition: apple-design §3 says anything that can be
+  // reversed mid-flight must animate from its current on-screen value, and a
+  // CSS transition restarts from the target. A scroll reversal during the
+  // contraction is exactly that case. §4's default: critically damped, no
+  // overshoot (a scroll has no throw momentum to justify bounce).
+  const reduceMotion = useReducedMotion();
   React.useEffect(() => {
     let last = 0;
     const onScroll = (e: Event) => {
@@ -104,8 +110,10 @@ export function MobileTabBar({ view: propView, onViewChange }: MobileTabBarProps
   }, []);
 
   return (
-    <nav
-      data-collapsed={collapsed ? "" : undefined}
+    <Motion.nav
+      animate={reduceMotion ? { scale: 1, y: 0 } : { scale: collapsed ? 0.94 : 1, y: collapsed ? 2 : 0 }}
+      transition={{ type: "spring", bounce: 0, duration: 0.35 }}
+      style={{ transformOrigin: "50% 100%" }}
       className={cn(
         "osler-vt-tabbar osler-tabbar osler-tap-none md:hidden fixed inset-x-0 bottom-0 z-50 flex",
         immersive && "hidden"
@@ -147,18 +155,26 @@ export function MobileTabBar({ view: propView, onViewChange }: MobileTabBarProps
             }}
             className={`osler-tabbar-item osler-no-select ${active ? "active" : ""}`}
           >
+            {/* Selection lives INSIDE the capsule: a rounded rect behind the
+             * item's content, not a mark on the bar's top edge. `layoutId`
+             * keeps it a single element that slides between tabs, and a spring
+             * means a mid-flight tap redirects it rather than restarting. The
+             * content sits on its own layer above it. */}
             {active && (
               <Motion.span
                 layoutId="mobile-tab-indicator"
-                className="osler-tabbar-indicator"
+                className="osler-tabbar-pill"
                 transition={MOTION_SPRING.push}
+                aria-hidden="true"
               />
             )}
-            <Icon className="size-5" />
-            <span>{t(tab.labelKey)}</span>
+            <span className="osler-tabbar-item-content">
+              <Icon className="size-5" strokeWidth={active ? 2.4 : 1.8} />
+              <span>{t(tab.labelKey)}</span>
+            </span>
           </button>
         );
       })}
-    </nav>
+    </Motion.nav>
   );
 }
