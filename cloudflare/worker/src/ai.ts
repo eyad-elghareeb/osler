@@ -113,7 +113,7 @@ function aiBinding(env: any): Fetcher | null {
   return (env?.AI_SERVICE as Fetcher | undefined) ?? null;
 }
 
-async function callAiWorker(env: any, path: string, init: RequestInit = {}): Promise<Response | null> {
+export async function callAiWorker(env: any, path: string, init: RequestInit = {}): Promise<Response | null> {
   const binding = aiBinding(env);
   if (!binding) return null;
   const headers = new Headers(init.headers);
@@ -564,6 +564,24 @@ function recordUsage(ctx: AiRouteCtx, funding: Funding, userId: string, usage: P
     ? ctx.bumpDailyCounter(ctx.env, costCounter(userId), micros)
     : Promise.resolve();
   ctx.waitUntil(Promise.all([calls, tokenWrite, costWrite]).catch(() => undefined));
+}
+
+/** A voice session writes the same ledger as a chat call: same counter names,
+ *  same one-row-per-student-per-day shape, so the caps and the usage chart
+ *  cannot disagree with what the instance was actually charged. Duration is
+ *  what a voice session spends, so the token counter is left alone. */
+export function recordVoiceUsage(
+  ctx: AiRouteCtx,
+  funding: Funding,
+  userId: string,
+  usage: { durationMs: number; costUsd: number },
+): void {
+  const micros = toMicroUsd(usage.costUsd ?? 0);
+  const calls = ctx.bumpDailyCounter(ctx.env, funding === "instance" ? `ai_calls_inst:${userId}` : `ai_calls_own:${userId}`, 1);
+  const costWrite = funding === "instance" && micros > 0
+    ? ctx.bumpDailyCounter(ctx.env, costCounter(userId), micros)
+    : Promise.resolve();
+  ctx.waitUntil(Promise.all([calls, costWrite]).catch(() => undefined));
 }
 
 /** Relay the AI worker's answer to the browser, consuming the usage event on

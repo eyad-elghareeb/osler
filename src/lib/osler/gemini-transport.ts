@@ -88,28 +88,92 @@ export async function geminiRequest(call: GeminiCall): Promise<Response> {
   });
 }
 
+/** What the server hands back for one voice session. The client never learns a
+ *  provider key, a provider host or a provider event name from this: the URL is
+ *  already complete, and the descriptor says how to read the audio. */
+export interface VoiceSessionInfo {
+  sessionId: string;
+  /** Complete WebSocket URL, credential included. */
+  url: string;
+  /** The provider's own model name, for the setup message. */
+  modelId: string;
+  voice: string;
+  inputRate: number;
+  outputRate: number;
+  maxSeconds: number;
+}
+
+/** A refusal the user should read, as opposed to "not signed in". */
+export class VoiceSessionRefusal extends Error {
+  constructor(message: string, public code: string) {
+    super(message);
+    this.name = "VoiceSessionRefusal";
+  }
+}
+
 /**
- * Mint a short-lived Live API token from the account key. Returns null when the
- * user is not signed in or has no key saved - the caller then falls back to a
- * key typed on this device.
+ * Create one voice session on the instance.
+ *
+ * Null means "this browser has no account session" and the caller falls back to
+ * a key typed on the device, exactly as before. A refusal (voice off, no key on
+ * the instance, cap reached) throws with the server's own sentence, because
+ * those are the cases where silence would look like a broken microphone.
  */
-export async function geminiLiveToken(model?: string): Promise<string | null> {
+export async function voiceSession(input: { model?: string; voice?: string } = {}): Promise<VoiceSessionInfo | null> {
   const base = resolvedApiUrl();
   const session = readCloudSession();
   if (!base || !session?.token) return null;
+  const res = await fetch(`${base}/v1/ai/voice/session`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${session.token}`,
+    },
+    body: JSON.stringify({ model: input.model, voice: input.voice }),
+  });
+  const data = (await res.json().catch(() => null)) as
+    | {
+        sessionId?: string;
+        connect?: { url?: string };
+        descriptor?: { modelId?: string; voice?: string; inputRate?: number; outputRate?: number; maxSeconds?: number };
+        error?: string;
+        code?: string;
+      }
+    | null;
+  if (!res.ok || !data?.sessionId || !data.connect?.url) {
+    throw new VoiceSessionRefusal(data?.error || "Voice is not available right now", data?.code || "voice_unavailable");
+  }
+  return {
+    sessionId: data.sessionId,
+    url: data.connect.url,
+    modelId: data.descriptor?.modelId || input.model || "",
+    voice: data.descriptor?.voice || input.voice || "",
+    inputRate: data.descriptor?.inputRate || 16000,
+    outputRate: data.descriptor?.outputRate || 24000,
+    maxSeconds: data.descriptor?.maxSeconds || 600,
+  };
+}
+
+/**
+ * Tell the instance how long the session ran. Fire and forget: the ledger is
+ * the instance's business, and a dropped report costs a count, never the call.
+ */
+export async function reportVoiceUsage(sessionId: string, durationMs: number): Promise<void> {
+  const base = resolvedApiUrl();
+  const session = readCloudSession();
+  if (!base || !session?.token) return;
   try {
-    const res = await fetch(`${base}/v1/account/gemini/live-token`, {
+    await fetch(`${base}/v1/ai/voice/${encodeURIComponent(sessionId)}/usage`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
         authorization: `Bearer ${session.token}`,
       },
-      body: JSON.stringify(model ? { model } : {}),
+      body: JSON.stringify({ durationMs: Math.max(0, Math.round(durationMs)) }),
+      keepalive: true,
     });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { token?: string } | null;
-    return data?.token || null;
   } catch {
-    return null;
+    // Nothing to do: the next session is unaffected.
   }
 }
+

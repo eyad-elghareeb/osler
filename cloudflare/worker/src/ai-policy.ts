@@ -36,6 +36,68 @@ export const DEFAULT_CAPS: AiCaps = {
   studentUsdPerDay: 0.25,
 };
 
+/** Voice is not a chat feature: it is a session with a duration, its own model
+ *  and its own ceiling. Kept as its own section rather than an AiFeatureConfig
+ *  row, because a feature row carries `maxTokens` and `temperature` and neither
+ *  means anything to a live model. */
+export interface VoiceSettings {
+  enabled: boolean;
+  /** `provider/model` from the AI worker's voice catalog. */
+  model: string;
+  /** One session's ceiling, in seconds. The credential is priced against it and
+   *  the reported duration is clamped to it. */
+  maxSecondsPerSession: number;
+  /** Minutes one student may use per UTC day. Null means no extra ceiling: the
+   *  money caps still apply, because a session writes cost like any other call. */
+  minutesPerDayPerStudent: number | null;
+  /** USD micros per minute, used to project a session before it starts and to
+   *  price it when it closes. The admin owns this number; the catalog row's
+   *  published rate is only its default. */
+  priceMicrosPerMin: number;
+}
+
+/** Defaults are the numbers that hold today: voice on, the app's current voice
+ *  model, a ten-minute station ceiling, and thirty minutes a day per student -
+ *  which at the default rate is under a dollar, inside the per-student daily
+ *  cap. Every one of them is a config field, not a constant in code. */
+export const DEFAULT_VOICE: VoiceSettings = {
+  enabled: true,
+  model: "google/gemini-4-live",
+  maxSecondsPerSession: 600,
+  minutesPerDayPerStudent: 30,
+  priceMicrosPerMin: 23_000,
+};
+
+export const MIN_VOICE_SECONDS = 30;
+export const MAX_VOICE_SECONDS = 30 * 60;
+
+function seconds(value: unknown, fallback: number): number {
+  const n = typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : fallback;
+  return Math.min(MAX_VOICE_SECONDS, Math.max(MIN_VOICE_SECONDS, n));
+}
+
+/** Tolerant, like readCaps: a missing field takes its default rather than
+ *  switching a ceiling off, and a typo never becomes an unlimited budget. */
+export function readVoiceSettings(raw: unknown): VoiceSettings {
+  const source = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const minutes = source.minutesPerDayPerStudent;
+  return {
+    enabled: typeof source.enabled === "boolean" ? source.enabled : DEFAULT_VOICE.enabled,
+    model: typeof source.model === "string" && source.model.trim() ? source.model.trim() : DEFAULT_VOICE.model,
+    maxSecondsPerSession: seconds(source.maxSecondsPerSession, DEFAULT_VOICE.maxSecondsPerSession),
+    minutesPerDayPerStudent:
+      minutes === null
+        ? null
+        : typeof minutes === "number" && Number.isFinite(minutes) && minutes > 0
+          ? Math.floor(minutes)
+          : DEFAULT_VOICE.minutesPerDayPerStudent,
+    priceMicrosPerMin:
+      typeof source.priceMicrosPerMin === "number" && Number.isFinite(source.priceMicrosPerMin) && source.priceMicrosPerMin > 0
+        ? Math.round(source.priceMicrosPerMin)
+        : DEFAULT_VOICE.priceMicrosPerMin,
+  };
+}
+
 export interface AiFeatureConfig {
   enabled?: boolean;
   /** `provider/model`, as the AI worker's catalog names it. */
@@ -66,6 +128,9 @@ export interface AiSettings {
   /** Always fully resolved by readAiSettings. */
   caps: AiCaps;
   features?: Record<string, AiFeatureConfig>;
+  /** Always resolved by readAiSettings; optional in the type so a hand-built
+   *  settings object in a test does not have to carry it. */
+  voice?: VoiceSettings;
 }
 
 /** The features the app actually calls. A name that is not here is refused
@@ -253,6 +318,7 @@ export function readAiSettings(raw: unknown): AiSettings {
       : DEFAULT_ALLOWANCE,
     caps: readCaps(source.caps),
     features,
+    voice: readVoiceSettings(source.voice),
   };
 }
 

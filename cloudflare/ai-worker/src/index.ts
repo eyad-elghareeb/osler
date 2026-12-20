@@ -22,6 +22,13 @@ import {
 import { estimateCostUsd, findModel, isSupportedProvider, MODEL_CATALOG, type ModelEntry } from "./catalog.ts";
 import { buildUpstream, CALL_DEADLINE_MS, estimateTokens, isRetryable, MAX_ATTEMPTS_PER_TARGET, ProviderUnsupported, targetsFor } from "./providers.ts";
 import { gatewayHeaders } from "./headers.ts";
+import {
+  DEFAULT_VOICE_MODEL,
+  findVoiceModel,
+  planVoiceSession,
+  VoiceUnavailable,
+  type VoiceSessionRequest,
+} from "./voice.ts";
 import { usageEventFrame, usageFromProvider } from "../../worker/src/ai-usage.ts";
 import {
   deleteInstanceKey,
@@ -82,6 +89,10 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/chat") return handleChat(request, env);
 
+    // The voice seam. One entry point for every live model, so the browser never
+    // learns a provider's host, method name or event names.
+    if (request.method === "POST" && url.pathname === "/voice/session") return handleVoiceSession(request, env);
+
     if (url.pathname === "/keys/instance") {
       if (request.method === "GET") return json({ providers: await getInstanceProviders(env) });
       const body = await readJson(request);
@@ -125,6 +136,69 @@ export default {
     return json({ error: "bad_request", message: "Not found" }, 404);
   },
 };
+
+/* ── Voice ─────────────────────────────────────────────────────────────── */
+
+/** Floor and ceiling for one voice session, in seconds. The caller (the main
+ *  worker) decides the real number from admin config; this only stops a
+ *  request from asking for a ten-hour call. */
+export const MIN_VOICE_SECONDS = 30;
+export const MAX_VOICE_SECONDS = 30 * 60;
+export const DEFAULT_VOICE_SECONDS = 10 * 60;
+
+function clampSeconds(value: unknown): number {
+  const seconds = typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : DEFAULT_VOICE_SECONDS;
+  return Math.min(MAX_VOICE_SECONDS, Math.max(MIN_VOICE_SECONDS, seconds));
+}
+
+/** Create one voice session and hand back what the client needs to reach it.
+ *
+ *  The key is resolved here, not in the browser and not in the main worker: a
+ *  session is a provider credential, and this worker is the only place that
+ *  holds one. `legacyKey` exists only while a student's Gemini key still lives
+ *  in the main worker's users table; see VoiceSessionRequest. */
+async function handleVoiceSession(request: Request, env: AiEnv): Promise<Response> {
+  const body = (await readJson(request)) as VoiceSessionRequest | null;
+  if (!body || typeof body !== "object") return json({ error: "bad_request", message: "Malformed body" }, 400);
+
+  const userId = String(body.userId ?? "").trim();
+  const feature = String(body.feature ?? "").trim();
+  const funding: Funding = body.funding === "student" ? "student" : "instance";
+  if (!userId || !feature) return json({ error: "bad_request", message: "userId and feature are required" }, 400);
+
+  const requested = String(body.model ?? "").trim() || DEFAULT_VOICE_MODEL;
+  const entry = findVoiceModel(requested);
+  if (!entry) return json({ error: "provider_unsupported", message: requested }, 400);
+
+  const maxSeconds = clampSeconds(body.maxSeconds);
+  let key = typeof body.legacyKey === "string" ? body.legacyKey.trim() : "";
+  if (!key) {
+    const resolved = await resolveKey(env, userId, entry.provider, funding);
+    key = resolved.key ?? "";
+  }
+  if (!key) {
+    // Same rule as chat: a call never borrows the other payer's key.
+    return json({ error: "no_key", message: `No ${funding} key for ${entry.provider}`, funding }, 409);
+  }
+
+  try {
+    const plan = await planVoiceSession(entry, key, {
+      userId,
+      funding,
+      feature,
+      model: entry.id,
+      voice: typeof body.voice === "string" ? body.voice : undefined,
+      maxSeconds,
+    });
+    return json(plan);
+  } catch (error) {
+    if (error instanceof VoiceUnavailable) {
+      const status = error.code === "unsupported_model" ? 400 : 502;
+      return json({ error: error.code, message: error.message }, status);
+    }
+    throw error;
+  }
+}
 
 /* ── Auth and contract ─────────────────────────────────────────────────── */
 

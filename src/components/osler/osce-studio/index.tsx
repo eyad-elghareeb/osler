@@ -33,7 +33,7 @@ import { OsceDebrief } from "./debrief";
 import { reportLiveClose, reportLiveErrorFrame } from "@/lib/osler/osce/live-errors";
 import { DataTablesRenderer, DataImagesRenderer, PrintedMaterialsModal, LiveVoiceOverlay } from "../osce/renderers";
 import { LabValuesSidebar } from "../lazy-tools";
-import { geminiLiveToken } from "@/lib/osler/gemini-transport";
+import { reportVoiceUsage, voiceSession, VoiceSessionRefusal } from "@/lib/osler/gemini-transport";
 
 
 /** Sample rate the capture worklet resamples to, and its frame size in
@@ -416,6 +416,9 @@ function OsceStudioInner({
   // Bumped on every start/stop so a token minted for a superseded attempt is
   // discarded instead of opening a socket after the user stopped.
   const liveStartSeqRef = React.useRef(0);
+  /** The instance's session id and when it opened, so the duration reported at
+      close is the session's, not the component's. */
+  const liveVoiceSessionRef = React.useRef<{ id: string; startedAt: number } | null>(null);
   const liveAudioCtxRef = React.useRef<AudioContext | null>(null);
   const liveMicStreamRef = React.useRef<MediaStream | null>(null);
   const liveMicProcessorRef = React.useRef<AudioNode | null>(null);
@@ -467,7 +470,6 @@ function OsceStudioInner({
       setBanner: (message: string) => setError(message),
       t,
     };
-    if (!hasApiKey()) { setError(t("osce.error.apiKeyRequiredLive")); return; }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setError(t("osce.session.voice.micUnavailable"));
       return;
@@ -475,19 +477,42 @@ function OsceStudioInner({
     setVoicePhase("listening");
     const modelName = getLiveModel();
     const apiKey = getApiKey();
-    // Prefer a short-lived token minted server-side: a browser cannot set an
-    // Authorization header on `new WebSocket()`, so the alternative is putting
-    // the account's long-lived key in a client-visible URL.
+    // One call to the instance, which decides who pays and what the ceiling is,
+    // and hands back a complete URL. A browser cannot set an Authorization
+    // header on `new WebSocket()`, so the alternative is putting a long-lived
+    // key in a client-visible query string; that is what this replaces.
+    //
+    // A null answer means this browser has no account session, and a key typed
+    // on the device is the only way in - the offline path, unchanged.
     const startSeq = ++liveStartSeqRef.current;
-    const liveToken = await geminiLiveToken(modelName);
+    let live: Awaited<ReturnType<typeof voiceSession>> = null;
+    try {
+      live = await voiceSession({ model: modelName, voice: getGenderVoice() });
+    } catch (error) {
+      if (startSeq !== liveStartSeqRef.current) return;
+      // Two different refusals, two different answers.
+      //
+      // An admin who turned voice off means it: no fallback, and the message is
+      // the server's own sentence rather than "add a key", which would be a lie.
+      //
+      // Anything else (no AI worker wired, cap reached, provider down) falls
+      // back to a key typed on this device when there is one. That is the
+      // offline path this app has always had, and an unwired instance must not
+      // take voice away from a student who has their own key.
+      const refused = error instanceof VoiceSessionRefusal;
+      if ((refused && error.code === "voice_off") || !apiKey) {
+        setError(refused ? error.message : t("osce.error.apiKeyRequiredLive"));
+        return;
+      }
+    }
     if (startSeq !== liveStartSeqRef.current) return;
-    if (!liveToken && !apiKey) {
+    if (!live && !apiKey) {
       setError(t("osce.error.apiKeyRequiredLive"));
       return;
     }
-    const wsUrl = liveToken
-      ? "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=" +
-        encodeURIComponent(liveToken)
+    liveVoiceSessionRef.current = live ? { id: live.sessionId, startedAt: Date.now() } : null;
+    const wsUrl = live
+      ? live.url
       : "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" +
         encodeURIComponent(apiKey);
     const ws = new WebSocket(wsUrl);
@@ -509,11 +534,11 @@ function OsceStudioInner({
       // deliberate user choice. Saves Live API quota and latency.
       const wantTranscripts = readLocal(STORAGE.liveTranscripts) === "true";
       const setup: Record<string, unknown> = {
-        model: "models/" + modelName,
+        model: "models/" + (live?.modelId || modelName),
         generationConfig: {
           responseModalities: ["AUDIO"],
           speechConfig: {
-            voiceConfig: { prebuiltVoiceConfig: { voiceName: getGenderVoice() } },
+            voiceConfig: { prebuiltVoiceConfig: { voiceName: live?.voice || getGenderVoice() } },
           },
           temperature: 1.0,
         },
@@ -674,6 +699,11 @@ function OsceStudioInner({
 
     ws.onclose = (ev: CloseEvent) => {
       liveSessionRef.current = null;
+      // The session's duration is what the instance meters. Reported once, on
+      // the one close path, and clamped server-side to the session's ceiling.
+      const voice = liveVoiceSessionRef.current;
+      liveVoiceSessionRef.current = null;
+      if (voice) void reportVoiceUsage(voice.id, Date.now() - voice.startedAt);
       stopLiveMic();
       setVoicePhase("idle");
       micLevelRef.current = 0;

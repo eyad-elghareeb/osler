@@ -1,0 +1,363 @@
+// Voice sessions in the main worker: who pays, what the ceiling is, and what it
+// cost.
+//
+// The provider work (keys, the model catalog, the mint) lives in
+// cloudflare/ai-worker, reached over the same private service binding the chat
+// path uses. This module is the part that must NOT move there: it needs the
+// user table, the ledger and the admin config.
+//
+//   POST /v1/ai/voice/session        create one session, instance-funded
+//   POST /v1/ai/voice/:id/usage      close it, with the duration it ran
+//
+// Why a session is created here rather than in the browser: a voice session is
+// a live credential and a running bill. The browser asks for one, is told who
+// is paying and what the ceiling is, and never sees a provider key.
+//
+// The honest gap, stated where it lives: on a direct transport the worker hands
+// the browser a credential and cannot close the socket afterwards. The duration
+// is therefore reported by the client, clamped to the session's own ceiling, and
+// priced from the catalog row recorded at creation - not from anything the
+// client sends. That is metering, not enforcement. Enforcement needs a transport
+// the worker holds (relay or WebRTC), which is the next step.
+
+import {
+  callAiWorker,
+  recordVoiceUsage,
+  type AiRouteCtx,
+} from "./ai";
+import {
+  DEFAULT_VOICE,
+  capWindows,
+  fromMicroUsd,
+  overCap,
+  readAiSettings,
+  toMicroUsd,
+  type Funding,
+  type VoiceSettings,
+} from "./ai-policy";
+import { decryptField } from "./core";
+
+/** Lazily created, like the assistant's own tables: deploying this needs no
+ *  migration step, and an instance that never uses voice carries one empty
+ *  table. */
+let schemaReady = false;
+export function resetVoiceSchemaCache(): void {
+  schemaReady = false;
+}
+
+async function ensureVoiceTable(env: { DB: D1Database }): Promise<void> {
+  if (schemaReady) return;
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS ai_voice_sessions (
+       id TEXT PRIMARY KEY,
+       user_id TEXT NOT NULL,
+       provider TEXT NOT NULL,
+       model TEXT NOT NULL,
+       funding TEXT NOT NULL,
+       started_at INTEGER NOT NULL,
+       max_seconds INTEGER NOT NULL,
+       price_micros_per_min INTEGER NOT NULL DEFAULT 0,
+       closed_at INTEGER,
+       duration_ms INTEGER,
+       cost_micros INTEGER
+     )`,
+  ).run();
+  await env.DB.prepare(
+    "CREATE INDEX IF NOT EXISTS ai_voice_sessions_user ON ai_voice_sessions (user_id, started_at)",
+  ).run();
+  schemaReady = true;
+}
+
+interface VoiceSessionRow {
+  id: string;
+  user_id: string;
+  provider: string;
+  model: string;
+  funding: string;
+  started_at: number;
+  max_seconds: number;
+  price_micros_per_min: number;
+  closed_at: number | null;
+  duration_ms: number | null;
+  cost_micros: number | null;
+}
+
+function voiceCounter(funding: Funding, userId: string, unit: "ms"): string {
+  return `ai_voice_${unit}_${funding === "instance" ? "inst" : "own"}:${userId}`;
+}
+
+export async function handleVoiceRoutes(ctx: AiRouteCtx): Promise<Response | null> {
+  const { request, url } = ctx;
+  if (!url.pathname.startsWith("/v1/ai/voice")) return null;
+
+  if (request.method === "POST" && url.pathname === "/v1/ai/voice/session") {
+    return createSession(ctx);
+  }
+
+  const usage = /^\/v1\/ai\/voice\/([A-Za-z0-9_-]{8,64})\/usage$/.exec(url.pathname);
+  if (request.method === "POST" && usage) {
+    return closeSession(ctx, usage[1]);
+  }
+
+  return ctx.json({ error: "Not found" }, 404, ctx.origin, ctx.log);
+}
+
+async function createSession(ctx: AiRouteCtx): Promise<Response> {
+  const { request, env, origin, log, session } = ctx;
+  const userId: string = session.user.id;
+  const settings = readAiSettings(await ctx.readConfig());
+  const voice = settings.voice ?? DEFAULT_VOICE;
+
+  if (!voice.enabled) return ctx.json({ error: "Voice is turned off on this instance", code: "voice_off" }, 403, origin, log);
+
+  const body = await ctx.readJson(request);
+  const requestedModel = typeof body?.model === "string" && body.model.trim() ? body.model.trim() : voice.model;
+
+  // ── Who pays ──
+  // Instance first: the instance's own key is what the owner configured, and it
+  // is what makes voice work for a student who has no key of their own. The
+  // student's legacy Gemini column is the fallback that keeps voice working for
+  // anyone who set it up before voice was instance-funded; it disappears when
+  // that column is retired into the router's key store.
+  const instanceKeyed = await instanceHasProvider(env, "google");
+  const legacyKey = instanceKeyed ? null : await legacyGeminiKey(env, userId);
+  const funding: Funding = instanceKeyed ? "instance" : legacyKey ? "student" : "instance";
+  if (!instanceKeyed && !legacyKey) {
+    return ctx.json(
+      { error: "Voice is not available for this account", code: "ai_off", canAddKey: false },
+      403,
+      origin,
+      log,
+    );
+  }
+
+  if (!(await ctx.rateLimitUser(userId, "ai:voice"))) {
+    return ctx.json({ error: "Too many voice sessions" }, 429, origin, log);
+  }
+
+  await ensureVoiceTable(env);
+
+  // ── Budget, before a credential exists ──
+  const windows = capWindows(new Date());
+  const [instanceUsdToday, instanceUsdThisMonth, studentUsdToday, voiceMsToday] = await Promise.all([
+    ctx.sumDailyCounters(env, "ai_cost_micros_inst:", windows.day, windows.day),
+    ctx.sumDailyCounters(env, "ai_cost_micros_inst:", windows.monthStart, windows.day),
+    ctx.readDailyCounter(env, `ai_cost_micros_inst:${userId}`),
+    ctx.readDailyCounter(env, voiceCounter(funding, userId, "ms")),
+  ]);
+
+  // A session is priced for its whole ceiling, not for a minute of it: the
+  // refusal has to arrive before the credential, and the worst case is the only
+  // honest number to check.
+  const priceMicrosPerMin = voice.priceMicrosPerMin;
+  const projectedMicros = Math.ceil((priceMicrosPerMin * voice.maxSecondsPerSession) / 60);
+
+  if (funding === "instance") {
+    const verdict = overCap(
+      "instance",
+      {
+        instanceUsdToday: fromMicroUsd(instanceUsdToday + projectedMicros),
+        instanceUsdThisMonth: fromMicroUsd(instanceUsdThisMonth + projectedMicros),
+        studentUsdToday: fromMicroUsd(studentUsdToday + projectedMicros),
+      },
+      settings.caps,
+    );
+    if (verdict.over) {
+      return ctx.json(
+        {
+          error: "Voice would go over the AI spending cap",
+          code: "ai_cap_reached",
+          reason: verdict.reason,
+          capUsd: verdict.capUsd ?? null,
+          resetsAt: windows.dayResetsAt,
+        },
+        429,
+        origin,
+        log,
+      );
+    }
+  }
+
+  const minutesPerDay = voice.minutesPerDayPerStudent;
+  if (minutesPerDay !== null && voiceMsToday >= minutesPerDay * 60_000) {
+    return ctx.json(
+      {
+        error: "You have reached today's voice minutes",
+        code: "ai_voice_minutes_reached",
+        minutesPerDay,
+        usedMinutes: Math.round(voiceMsToday / 60_000),
+        resetsAt: windows.dayResetsAt,
+      },
+      429,
+      origin,
+      log,
+    );
+  }
+
+  // ── The session ──
+  const id = crypto.randomUUID().replace(/-/g, "").slice(0, 32);
+  const startedAt = Date.now();
+  await env.DB.prepare(
+    `INSERT INTO ai_voice_sessions
+       (id, user_id, provider, model, funding, started_at, max_seconds, price_micros_per_min)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(id, userId, "google", requestedModel, funding, startedAt, voice.maxSecondsPerSession, priceMicrosPerMin)
+    .run();
+
+  const upstream = await callAiWorker(env, "/voice/session", {
+    method: "POST",
+    body: JSON.stringify({
+      contract: 1,
+      userId,
+      funding,
+      feature: "voice",
+      model: requestedModel,
+      maxSeconds: voice.maxSecondsPerSession,
+      // Migration only: the student's Gemini key still lives here, not in the
+      // router's store. Never logged, never echoed back.
+      ...(legacyKey ? { legacyKey } : {}),
+    }),
+  });
+
+  if (!upstream) {
+    // No service binding: an instance that never wired the AI worker has no
+    // voice either, and says so rather than failing somewhere less obvious.
+    return ctx.json({ error: "AI is not configured on this instance" }, 503, origin, log);
+  }
+  if (!upstream.ok) {
+    const detail = (await upstream.json().catch(() => null)) as { error?: string; message?: string } | null;
+    // The row stays with a null closed_at and zero duration: it cost nothing,
+    // and deleting it would lose the only trace of the attempt.
+    const status = upstream?.status === 409 ? 409 : 502;
+    return ctx.json(
+      {
+        error: detail?.message ?? "Could not start a voice session",
+        code: detail?.error ?? "voice_unavailable",
+      },
+      status,
+      origin,
+      log,
+    );
+  }
+
+  const plan = (await upstream.json().catch(() => null)) as {
+    connect?: unknown;
+    descriptor?: unknown;
+    expiresAt?: string;
+  } | null;
+  if (!plan?.connect || !plan.descriptor) {
+    return ctx.json({ error: "The voice provider returned no session" }, 502, origin, log);
+  }
+
+  return ctx.json(
+    {
+      sessionId: id,
+      connect: plan.connect,
+      descriptor: plan.descriptor,
+      expiresAt: plan.expiresAt ?? null,
+      funding,
+      maxSeconds: voice.maxSecondsPerSession,
+    },
+    200,
+    origin,
+    log,
+  );
+}
+
+/** Close a session with the duration it ran. Idempotent: a client that retries
+ *  on a flaky connection must not be billed twice, and the second answer says
+ *  what the first one recorded. */
+async function closeSession(ctx: AiRouteCtx, id: string): Promise<Response> {
+  const { request, env, origin, log, session } = ctx;
+  const userId: string = session.user.id;
+  const db = env.DB as D1Database;
+  await ensureVoiceTable({ DB: db });
+
+  const row = await db
+    .prepare("SELECT * FROM ai_voice_sessions WHERE id = ? AND user_id = ?")
+    .bind(id, userId)
+    .first<VoiceSessionRow>();
+  // Not found and not yours are the same answer on purpose: a session id is a
+  // guessable-looking string and must not confirm another student's session.
+  if (!row) return ctx.json({ error: "Unknown voice session" }, 404, origin, log);
+
+  if (row.closed_at) {
+    return ctx.json(
+      { ok: true, alreadyClosed: true, durationMs: row.duration_ms ?? 0, costUsd: fromMicroUsd(row.cost_micros ?? 0) },
+      200,
+      origin,
+      log,
+    );
+  }
+
+  const body = await ctx.readJson(request);
+  const reported = typeof body?.durationMs === "number" && Number.isFinite(body.durationMs) ? Math.floor(body.durationMs) : 0;
+  const ceiling = row.max_seconds * 1000;
+  const wallClock = Date.now() - row.started_at;
+  // Three bounds: never negative, never beyond the ceiling the session was
+  // priced for, never beyond how long the session has actually existed.
+  const durationMs = Math.max(0, Math.min(reported, ceiling, wallClock));
+  const costMicros = Math.round((row.price_micros_per_min * durationMs) / 60_000);
+  const funding: Funding = row.funding === "student" ? "student" : "instance";
+
+  await db
+    .prepare("UPDATE ai_voice_sessions SET closed_at = ?, duration_ms = ?, cost_micros = ? WHERE id = ? AND closed_at IS NULL")
+    .bind(Date.now(), durationMs, costMicros, id)
+    .run();
+
+  recordVoiceUsage(ctx, funding, userId, { durationMs, costUsd: fromMicroUsd(costMicros) });
+  await ctx.bumpDailyCounter(env, voiceCounter(funding, userId, "ms"), durationMs);
+
+  return ctx.json(
+    { ok: true, durationMs, costUsd: fromMicroUsd(costMicros), funding },
+    200,
+    origin,
+    log,
+  );
+}
+
+/** Whether the instance holds its own Google key, read from the router, which
+ *  owns the rows. A null binding answers false, which turns voice off rather
+ *  than guessing. */
+async function instanceHasProvider(env: any, provider: string): Promise<boolean> {
+  const response = await callAiWorker(env, "/keys/instance");
+  if (!response?.ok) return false;
+  const body = (await response.json().catch(() => null)) as { providers?: unknown } | null;
+  return Array.isArray(body?.providers) && body.providers.includes(provider);
+}
+
+/** The pre-router key column. Decrypted here because the column is in this
+ *  worker's database; the plaintext only ever travels over the service binding
+ *  to the AI worker, which is the one place a provider key is used. */
+async function legacyGeminiKey(env: { DB: D1Database; GEMINI_ENCRYPTION_KEY?: string }, userId: string): Promise<string | null> {
+  let row: { gemini_api_key: string | null } | null = null;
+  try {
+    row = await env.DB.prepare("SELECT gemini_api_key FROM users WHERE id = ?")
+      .bind(userId)
+      .first<{ gemini_api_key: string | null }>();
+  } catch {
+    // An instance whose users table predates this column simply has no legacy
+    // key to fall back on; that is not an error worth failing a session over.
+    return null;
+  }
+  if (!row?.gemini_api_key) return null;
+  try {
+    return (await decryptField(row.gemini_api_key, env.GEMINI_ENCRYPTION_KEY)) || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Exported for the usage chart and the admin panel, so a voice minute and a
+ *  chat token can be shown side by side without a second query language. */
+export async function voiceUsageToday(ctx: AiRouteCtx, userId: string): Promise<{ ms: number; costUsd: number }> {
+  const [ms, micros] = await Promise.all([
+    ctx.readDailyCounter(ctx.env, voiceCounter("instance", userId, "ms")),
+    ctx.readDailyCounter(ctx.env, `ai_cost_micros_inst:${userId}`),
+  ]);
+  return { ms, costUsd: fromMicroUsd(micros) };
+}
+
+export type { VoiceSettings };
+export { toMicroUsd };

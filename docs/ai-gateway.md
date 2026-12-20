@@ -104,6 +104,66 @@ gateway keeps the metadata line (model, tokens, cost, status, `user_id`,
 `feature`, `funding`) and neither the prompt nor the answer. An administrator
 can turn it on.
 
+## Voice
+
+A voice session is a session, not a completion: it lasts minutes, it is
+interrupted, and it bills for time rather than for tokens. It gets its own seam
+for exactly that reason.
+
+**One entry point.** `POST /v1/ai/voice/session` answers with a `connect`
+descriptor and a `descriptor`:
+
+```json
+{
+  "sessionId": "9f2c…",
+  "funding": "instance",
+  "connect": { "transport": "websocket", "url": "wss://…?access_token=…", "protocol": "gemini-live/1" },
+  "descriptor": {
+    "provider": "google", "model": "google/gemini-4-live", "modelId": "gemini-4-live",
+    "voice": "Charon", "inputRate": 16000, "outputRate": 24000,
+    "transcripts": "opt-in", "maxSeconds": 600
+  },
+  "expiresAt": "2026-12-21T00:20:00.000Z"
+}
+```
+
+The client switches on `connect.transport`, never on the provider, and reads its
+sample rates from the descriptor instead of hardcoding 16k in and 24k out. The
+catalog of live models and the mint live in the AI worker
+(`cloudflare/ai-worker/src/voice.ts`); identity, funding, caps and the ledger
+stay here, exactly like the chat path.
+
+**Who pays.** The instance's own key first, because that is what makes voice
+work for a student who has none. A student's Gemini key in the legacy
+`users.gemini_api_key` column is the fallback, so voice kept working for anyone
+who had set it up before this. That column is the migration path, not the
+destination: it retires into `ai_user_keys`.
+
+**What bounds it.** The money caps and the per-student minute cap, not the
+token allowance: a budget denominated in tokens has no meaning for a session
+that never produces one. Voice spend still lands in `ai_cost_micros_inst`, so
+the money caps see it.
+
+**What it costs.** A session is priced for its whole ceiling before the
+credential exists, so a cap refuses a call rather than discovering the spend
+afterwards. On close, the duration is clamped three ways - not negative, not
+past the ceiling the session was priced for, not longer than the session has
+existed - and priced from the rate recorded at creation, never from anything the
+client sends. Voice writes the same counters as chat
+(`ai_calls_inst`, `ai_cost_micros_inst`) plus `ai_voice_ms_inst`, so the caps
+and the usage chart cannot disagree.
+
+**The gap, stated plainly.** On a direct transport the worker hands the browser
+a credential and cannot close the socket afterwards, so the duration is
+*reported* by the client and *clamped* here. That is metering, not enforcement.
+Enforcement needs a transport the worker holds - relay or WebRTC - which is the
+next step; the frame translator for it (`buildSetup`, `parseFrame` in the AI
+worker's `voice.ts`) is already written and tested against recorded frames.
+
+**The legacy route.** `POST /v1/account/gemini/live-token` still answers in its
+old shape, and is now a shim over the same seam: student-funded only, because a
+client that never reports a duration must not spend the instance's money.
+
 ## Configuration
 
 The admin screen writes the `ai` section of the instance config document, and
@@ -120,7 +180,14 @@ section on its own, which is what the tests pass). The shape it writes:
     "studentKeyProviders": ["deepseek", "openai", "google", "workers-ai"],
     "studentKeyRateLimitPerMin": 20,
     "logPayloads": false,
-    "gateway": null
+    "gateway": null,
+    "voice": {
+      "enabled": true,
+      "model": "google/gemini-4-live",
+      "maxSecondsPerSession": 600,
+      "minutesPerDayPerStudent": 30,
+      "priceMicrosPerMin": 23000
+    }
   }
 }
 ```
@@ -142,6 +209,8 @@ Main worker (`/v1/ai` for a signed-in student, `/v1/admin/ai` for an admin):
 | Route | Purpose |
 |---|---|
 | `POST /v1/ai/chat` | One completion, streamed by default |
+| `POST /v1/ai/voice/session` | Create one voice session: who pays, the ceiling, and where to connect |
+| `POST /v1/ai/voice/:id/usage` | Close it with the duration it ran; records the spend once |
 | `GET /v1/ai/usage` | Own usage today, the allowance, the caps and own spend against them |
 | `GET/PUT/DELETE /v1/ai/keys` | The caller's provider keys (write-only; `?provider=` on DELETE) |
 | `GET /v1/admin/ai/status` | Binding, reachability, contract version, which instance keys exist |
@@ -149,7 +218,8 @@ Main worker (`/v1/ai` for a signed-in student, `/v1/admin/ai` for an admin):
 | `GET/PUT/DELETE /v1/admin/ai/instance-key` | The instance's own provider key (write-only) |
 
 AI worker, reachable only over the service binding: `GET /health`,
-`POST /chat`, `GET/PUT/DELETE /keys/instance`, `GET/PUT/DELETE /keys/user`.
+`POST /chat`, `POST /voice/session`, `GET /models`,
+`GET/PUT/DELETE /keys/instance`, `GET/PUT/DELETE /keys/user`.
 
 ## The admin assistant
 

@@ -437,3 +437,32 @@ same standing caveat the DeepSeek path already carries (`catalog.ts:44-48`).
 
 No code, no branch beyond this document, no deploy, no merge. The next commit after this
 one is step 1 above.
+
+---
+
+## 7. Status after step 1 (branch `feat/voice-provider-seam`)
+
+Landed:
+
+- `cloudflare/ai-worker/src/voice.ts` — the catalog of live models, the token
+  mint, the descriptor a client follows, and the two halves of a relay's
+  translation (`buildSetup`, `parseFrame`). `POST /voice/session` is the one
+  entry point.
+- `cloudflare/worker/src/voice.ts` — `POST /v1/ai/voice/session` (funding,
+  ceiling, cap check, session row) and `POST /v1/ai/voice/:id/usage` (idempotent
+  close, duration clamped three ways, cost priced from the row, ledger written).
+- `cloudflare/worker/src/ai-policy.ts` — `ai.voice`: enabled, model,
+  `maxSecondsPerSession`, `minutesPerDayPerStudent`, `priceMicrosPerMin`. Every
+  number is configuration; the shipped values are defaults.
+- The app — `voiceSession()` and `reportVoiceUsage()` in
+  `gemini-transport.ts`; the OSCE surface takes its model id, voice and sample
+  rates from the descriptor and reports the session's duration once, on close.
+  `geminiLiveToken()` is gone from the client.
+- `/v1/account/gemini/live-token` — unchanged in shape, now a shim over the same
+  mint, student-funded only.
+- Tests — 31 new: the adapter against a recorded handshake, the settings, and
+  the route's refusals and metering.
+
+Deliberately not in this step: the relay or WebRTC transport (so duration is
+metered, not yet enforced), the admin screen for the new fields (config file
+only for now), and the `kind: chat | live` unification of the two catalogs.

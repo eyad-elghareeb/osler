@@ -203,7 +203,8 @@ import {
 import { claimUploadSlot, findUploadForAdmin } from "./upload-slots";
 import { QBANK_STATS_MAX_BATCH, sanitizeStatsId, writeQuestionStats } from "./question-stats-write";
 import { RATE_LIMIT_MAX, type RateLimitBucket } from "./rate-buckets";
-import { handleAiRoutes, resetAiKeyCaches, type AiRouteCtx } from "./ai";
+import { handleVoiceRoutes } from "./voice";
+import { callAiWorker, handleAiRoutes, resetAiKeyCaches, type AiRouteCtx } from "./ai";
 import {
   isStagedKey,
   dedupeStagedKeys,
@@ -227,7 +228,7 @@ import { GUEST_RENEW_GRACE_MS, GUEST_TOKEN_TTL_MS, guestTokenFromRequest, mediaT
 import { MAX_PDF_BYTES, extractPdfPages, looksLikePdf } from "./mcp/pdf-text";
 import { refreshWorkerPlan, invalidateWorkerPlan, accessSettings, billingSettings, cohortSettings, allowedOrigins, emailProviderChoice, engineCategoryEnabled } from "./worker-plan";
 import { COHORT_ECHO_HEADER, adminCohortScope, cohortEchoFor } from "./admin-cohort";
-import { DEFAULT_ALLOWANCE, capWindows, geminiEndpointAllowed } from "./ai-policy";
+import { DEFAULT_ALLOWANCE, DEFAULT_VOICE, capWindows, geminiEndpointAllowed, readAiSettings } from "./ai-policy";
 import { planCohortMove, type CohortMoveEntitlements } from "./cohort-move";
 import { planViewFor } from "./me-plan";
 import { TOKENS_PER_ANSWER, allowanceForPlan, billingEnabled, grantEntitlement, isPaidPack, listEntitlements, packAllowed, packIdFromContentPath, parseBillingSettings, parseGrant, protectionHeaderValue, readEntitlementsForUser, resolveAccess, revokeEntitlement, storageLimitFor } from "./entitlements";
@@ -3357,6 +3358,10 @@ export default {
           // same host, so the two paths cannot diverge in what a tool can do.
           mcpHost: mcpHost(),
         };
+        // Voice first: it is a different shape of session and lives in its own
+        // module, but it is the same identity, funding and ledger.
+        const voiceResponse = await handleVoiceRoutes(aiCtx);
+        if (voiceResponse) return voiceResponse;
         const aiResponse = await handleAiRoutes(aiCtx);
         if (aiResponse) return aiResponse;
         return json({ error: "Not found" }, 404, origin, log);
@@ -3739,16 +3744,18 @@ export default {
         if (!r) return json({ error: "Gemini request timed out" }, 504, origin, log);
         return new Response(r.body, { status: r.status, headers: { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });
       }
-      // ── Gemini Live ephemeral token ──
+      // ── Gemini Live ephemeral token (legacy shim) ──
       // The Live API is a WebSocket, and a browser cannot set an Authorization
-      // header on `new WebSocket()`: without this the account key would have to
-      // travel in a client-visible query string. Mint Google's documented
-      // short-lived, single-use token instead, so the key stays in the Worker.
+      // header on `new WebSocket()`. This route used to mint Google's token
+      // here, which made it a second implementation of the same mint, with its
+      // own copy of the model list and its own key column. It now goes through
+      // the voice seam in the AI worker, which owns the catalog and the mint.
+      //
+      // Kept, unchanged in shape, so a client that still speaks Google's
+      // protocol directly keeps working while the app moves to
+      // /v1/ai/voice/session. Student-funded only, like it always was: a client
+      // that never reports a duration must not spend the instance's money.
       if (request.method === "POST" && url.pathname === "/v1/account/gemini/live-token") {
-        // Which Live models the app offers (mirrors src/lib/osler/gemini-models.ts).
-        // Minting is not model-bound — the model is chosen in the socket's setup
-        // message — so this is a guard against a client asking for a voice model
-        // the app does not ship, not a binding on the token itself.
         let requestedModel = "";
         try {
           const body = (await request.json()) as { model?: unknown } | null;
@@ -3765,29 +3772,27 @@ export default {
         const row = await env.DB.prepare("SELECT gemini_api_key FROM users WHERE id = ?").bind(session.user.id).first<any>();
         const decryptedKey = row?.gemini_api_key ? await decryptField(row.gemini_api_key, env.GEMINI_ENCRYPTION_KEY) : null;
         if (!decryptedKey) return json({ error: "No Gemini API key saved" }, 400, origin, log);
-        // 30 minutes of messages, 5 minutes to open the socket (the browser
-        // prompts for mic permission first), one session. The client mints a
-        // fresh token per voice session, so one use is enough.
-        const expireTime = new Date(Date.now() + 30 * 60 * 1000).toISOString();
-        const newSessionExpireTime = new Date(Date.now() + 5 * 60 * 1000).toISOString();
-        let tokenRes: Response | null = null;
-        try {
-          tokenRes = await fetch("https://generativelanguage.googleapis.com/v1beta/auth_tokens", {
-            method: "POST",
-            headers: { "content-type": "application/json", "x-goog-api-key": decryptedKey },
-            body: JSON.stringify({ uses: 1, expireTime, newSessionExpireTime }),
-            signal: AbortSignal.timeout(10_000),
-          });
-        } catch {
-          return json({ error: "Could not reach the Gemini token service" }, 502, origin, log);
+        const voiceSettings = readAiSettings(await readConfigForRequest<Record<string, unknown>>(env)).voice ?? DEFAULT_VOICE;
+        const minted = await callAiWorker(env, "/voice/session", {
+          method: "POST",
+          body: JSON.stringify({
+            contract: 1,
+            userId: session.user.id,
+            funding: "student",
+            feature: "voice",
+            model: requestedModel || voiceSettings.model,
+            maxSeconds: voiceSettings.maxSecondsPerSession,
+            legacyKey: decryptedKey,
+          }),
+        });
+        if (!minted) return json({ error: "AI is not configured on this instance" }, 503, origin, log);
+        const plan = (await minted.json().catch(() => null)) as
+          | { connect?: { credential?: string }; expiresAt?: string; message?: string }
+          | null;
+        if (!minted.ok || !plan?.connect?.credential) {
+          return json({ error: plan?.message ?? "Could not start a voice session" }, minted.status === 409 ? 409 : 502, origin, log);
         }
-        if (!tokenRes.ok) {
-          const detail = await tokenRes.text().catch(() => "");
-          return json({ error: "Gemini token service refused the request", status: tokenRes.status, detail: detail.slice(0, 200) }, 502, origin, log);
-        }
-        const minted = await tokenRes.json<any>().catch(() => null);
-        if (!minted?.name) return json({ error: "Gemini returned no ephemeral token" }, 502, origin, log);
-        return json({ token: minted.name, expiresAt: expireTime }, 200, origin, log);
+        return json({ token: plan.connect.credential, expiresAt: plan.expiresAt ?? null }, 200, origin, log);
       }
 
       // ── The student's own plan ──
