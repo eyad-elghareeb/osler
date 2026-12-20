@@ -119,6 +119,23 @@ async function currentGroups(page) {
  * so the log answers "which writer, when" without touching the call path. The
  * last value is mirrored onto the document element as "toolbar-pointer#2@1310".
  */
+/**
+ * How many settings panels are in the DOM.
+ *
+ * The panel's own keydown listener is gated on `open` and nothing else, so a
+ * panel reading data-open="true" whose handler never marks is only possible if
+ * there are TWO instances and the probe read the other one. One number decides
+ * between "the state machine" and "the tour renders a second panel".
+ */
+async function panelInstances(page) {
+  return page
+    .evaluate(() => ({
+      bySlot: document.querySelectorAll('[data-slot="quiz-settings-panel"]').length,
+      byLabel: document.querySelectorAll('[role="dialog"][aria-label]').length,
+    }))
+    .catch(() => ({ bySlot: -1, byLabel: -1 }));
+}
+
 async function settingsWriterLog(page) {
   return page
     .evaluate(() => ({
@@ -793,6 +810,10 @@ export const quizSpec = {
           ).length;
         });
         await page.keyboard.press("Escape");
+        // The log AT THE KEY, not only at the end: the stream is capped and read
+        // at an instant, so a write landing just after this snapshot would look
+        // like no write at all.
+        const writersAtKey = await settingsWriterLog(page);
         // Where the panel went, frame by frame: an exit that starts and never
         // finishes moves and stops, an exit that starts and returns moves back,
         // and a handler that never ran leaves it perfectly still.
@@ -833,9 +854,12 @@ export const quizSpec = {
                 ? `the handler ran and the panel moved out to x=${minX} and came back to x=${lastX}, so the exit starts and does not complete`
                 : `the handler did not act on the key: it arrived un-prevented at ${where?.phase} and the panel never moved`;
           const writers = await settingsWriterLog(page);
+          const panels = await panelInstances(page);
+          const fmt = (log) => (log.stream ? log.stream.map((w) => `${w.label}#${w.count}@${w.t}`).join(" -> ") : "(no writer log on this build)");
           throw new Error(
             `Escape did not close the quiz settings panel: ${reason}. ` +
-              `Writers (in order): ${writers.stream ? writers.stream.map((w) => `${w.label}#${w.count}@${w.t}`).join(" -> ") : "(no writer log on this build)"}; last: ${writers.last ?? "(none)"}. ` +
+              `Settings panels in the DOM: ${panels.bySlot} by data-slot, ${panels.byLabel} role=dialog[aria-label]. ` +
+              `Writers at the key: ${fmt(writersAtKey)}; at the end: ${fmt(writers)}; last: ${writers.last ?? "(none)"}. ` +
               `Keydown phases seen: ${probe.events.filter((e) => e.key === "Escape").map((e) => `${e.phase}${e.defaultPrevented ? "(prevented)" : ""}`).join(", ") || "none"}. ` +
               `preventDefault calls on keydown: ${probe.prevented.length}. Panel: ${trail.join(" -> ")}. ` +
               `App log (${debugLines.length} lines): ${debugLines.slice(0, 60).join(" | ") || "(none)"}`,
@@ -906,6 +930,7 @@ export const quizSpec = {
         );
         if (!tourMounted) throw new Error("no tour overlay is mounted, so this is not the tour case the flow is named for");
         await page.keyboard.press("Escape");
+        const writersAtKey = await settingsWriterLog(page);
         const closed = await panel
           .waitFor({ state: "detached", timeout: 5_000 })
           .then(() => true)
@@ -939,10 +964,13 @@ export const quizSpec = {
                 : "the panel carries no data-open, so this build predates the attribute and the console log is the only reading";
           const source = state.present ? state.dataOpenSource ?? "(no data-open-source)" : "(no panel)";
           const writers = await settingsWriterLog(page);
+          const panels = await panelInstances(page);
+          const fmt = (log) => (log.stream ? log.stream.map((w) => `${w.label}#${w.count}@${w.t}`).join(" -> ") : "(no writer log on this build)");
           throw new Error(
             `Escape did not close the panel while a tour was mounted: ${which}. The tour handler closes the panel it opened and calls the toolbar toggle, so a bounce here is that path; a panel that never moves is neither handler. ` +
               `Last setter (data-open-source): ${source}. ` +
-              `Writers (in order): ${writers.stream ? writers.stream.map((w) => `${w.label}#${w.count}@${w.t}`).join(" -> ") : "(no writer log on this build)"}; last: ${writers.last ?? "(none)"}. ` +
+              `Settings panels in the DOM: ${panels.bySlot} by data-slot, ${panels.byLabel} role=dialog[aria-label]. ` +
+              `Writers at the key: ${fmt(writersAtKey)}; at the end: ${fmt(writers)}; last: ${writers.last ?? "(none)"}. ` +
               `Panel: ${JSON.stringify(state)}.`,
           );
         }
