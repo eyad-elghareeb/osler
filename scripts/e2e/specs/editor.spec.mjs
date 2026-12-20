@@ -198,18 +198,23 @@ export const editorSpec = {
       route: "/admin/content",
       async run({ page, world }) {
         const { save } = await openDraft(page);
+        // Absent, not disabled: absent proves the gate ran, a disabled control
+        // proves some other code path ran.
         if (await page.getByRole("button", { name: /publish directly|نشر مباشر/i }).count()) {
           throw new Error("a content admin was offered direct publishing");
         }
-        // The gate has to hold at the request level too, not only in the DOM.
+        const before = world.saves.length;
         const marker = `cap-${Date.now()}`;
         await typeIntoBody(page, marker);
         await save.click();
-        const deadline = Date.now() + 15_000;
-        while (Date.now() < deadline && !world.saves.length) await page.waitForTimeout(400);
-        if (!world.saves.length) throw new Error("a content admin could not save a draft at all");
-        if (sent(world, "/publish").length) throw new Error("a content admin's editor published");
-        return "saved as a content admin, sent no publish request";
+        const deadline = Date.now() + 20_000;
+        while (Date.now() < deadline && world.saves.length === before) await page.waitForTimeout(400);
+        const added = world.saves.slice(before);
+        if (!added.length) throw new Error("a content admin's Save draft sent nothing");
+        if (added.length > 1) throw new Error(`one edit sent ${added.length} saves`);
+        if (!added[0].body.includes(marker)) throw new Error("the save did not carry the edit");
+        if (sent(world, "/publish").length) throw new Error("a content admin's editor sent a publish request");
+        return "one save carrying the edit, no publish request, no publish control";
       },
     },
     {
@@ -230,7 +235,13 @@ export const editorSpec = {
         }
         const deadline = Date.now() + 20_000;
         while (Date.now() < deadline) {
-          if (world.publishes.length) return `published ${world.publishes[0].id}`;
+          if (world.publishes.length) {
+            const published = world.publishes[0];
+            if (published.id !== "obj-draft") throw new Error(`published the wrong object: ${published.id}`);
+            const call = sent(world, "/publish")[0];
+            if (!call || !call.path.includes("obj-draft")) throw new Error(`the publish request did not name the object: ${call?.path}`);
+            return `publish request sent for ${published.id}`;
+          }
           await page.waitForTimeout(400);
         }
         throw new Error("the publish control never sent a publish request");
