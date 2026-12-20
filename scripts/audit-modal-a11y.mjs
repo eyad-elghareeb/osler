@@ -38,13 +38,38 @@ function files(dir, acc = []) {
 }
 
 const failures = [];
+
+/**
+ * Second rule, learned from a real defect: a dialog that declares
+ * `aria-modal="false"` is telling assistive tech the page behind is still
+ * reachable — so it must not also catch pointer events over that page. The
+ * Quick Guide did exactly that: a full-screen dim layer with
+ * `pointer-events-auto` inside a non-modal dialog swallowed every click on the
+ * app behind it, including on parts it did not visually cover, and nothing on
+ * screen explained why. A dim layer is a picture, not a wall.
+ */
+function checkNonModalScrims(file, src) {
+  if (!src.includes('aria-modal="false"')) return;
+  const rel = relative(ROOT, file);
+  const lines = src.split("\n");
+  lines.forEach((line, i) => {
+    if (!line.includes("osler-scrim")) return;
+    if (!line.includes("pointer-events-auto")) return;
+    failures.push(
+      `${rel}:${i + 1} a non-modal dialog (aria-modal="false") has a scrim that takes pointer events - it will swallow clicks meant for the page behind it. Use pointer-events-none: the dim is visual, the card is the interactive part.`,
+    );
+  });
+}
+
 let dialogs = 0;
 let modals = 0;
 let panels = 0;
 
 for (const root of ROOTS) {
   for (const file of files(join(ROOT, root))) {
-    const lines = readFileSync(file, "utf8").split("\n");
+    const src = readFileSync(file, "utf8");
+    checkNonModalScrims(file, src);
+    const lines = src.split("\n");
     lines.forEach((line, i) => {
       if (!/role="dialog"/.test(line)) return;
       dialogs++;

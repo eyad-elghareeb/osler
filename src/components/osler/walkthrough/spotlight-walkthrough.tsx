@@ -324,12 +324,6 @@ export function SpotlightWalkthrough({
     return () => timers.forEach(clearTimeout);
   }, [open, index, currentStep, spotlightRect.found, handleNext]);
 
-  // ── Backdrop click: pulse the halo instead of advancing ──────────────────
-  const handleBackdropClick = React.useCallback(() => {
-    haptic("light");
-    setPulseKey((k) => k + 1);
-  }, []);
-
   // ── Keyboard: ←/→ step through the tour (flipped for RTL), Enter advances,
   // Escape skips. Buttons inside the card handle their own keys.
   React.useEffect(() => {
@@ -402,11 +396,16 @@ export function SpotlightWalkthrough({
   const radius = currentStep.highlightRadius ?? 12;
 
   return createPortal(
-    // Not modal, and it must not claim to be: the spotlight hole is
-    // click-through on purpose so the user taps the real control underneath,
-    // and only the scrim strips and the card take pointer events. Declaring it
-    // modal told assistive tech the page behind was inert while the
-    // walkthrough was asking the user to use exactly that page.
+    // Not modal, and it must not claim to be: the walkthrough asks the user to
+    // use the page underneath, so declaring it modal told assistive tech that
+    // page was inert while the guide was pointing at it.
+    //
+    // Everything except the card is click-through, the dim strips included.
+    // They used to take pointer events, which made a "non-modal" guide swallow
+    // every tap on the app behind it - including on parts the dim did not even
+    // cover - so a student with the guide open could not reach anything, with
+    // nothing on screen explaining why. The dim is a picture, not a wall: the
+    // card, its buttons, Escape and the keyboard arrows are the controls.
     <div className="fixed inset-0 z-[9999] overflow-hidden pointer-events-none" role="dialog" aria-modal="false" aria-label={t("walkthrough.trigger")}>
 
       {/* ── Dim layer: 4 strips around the spotlight so the hole stays fully
@@ -428,39 +427,34 @@ export function SpotlightWalkthrough({
         <>
           {/* top strip */}
           <div
-            className="absolute top-0 start-0 end-0 h-full origin-top z-10 pointer-events-auto osler-scrim"
+            className="absolute top-0 start-0 end-0 h-full origin-top z-10 pointer-events-none osler-scrim"
             style={{ transform: `scaleY(${dimTopF})` }}
             aria-hidden="true"
-            onClick={handleBackdropClick}
           />
           {/* bottom strip */}
           <div
-            className="absolute bottom-0 start-0 end-0 h-full origin-bottom z-10 pointer-events-auto osler-scrim"
+            className="absolute bottom-0 start-0 end-0 h-full origin-bottom z-10 pointer-events-none osler-scrim"
             style={{ transform: `scaleY(${dimBottomF})` }}
             aria-hidden="true"
-            onClick={handleBackdropClick}
           />
           {/* left strip */}
           <div
-            className="absolute top-0 start-0 h-full w-full z-10 pointer-events-auto osler-scrim"
+            className="absolute top-0 start-0 h-full w-full z-10 pointer-events-none osler-scrim"
             style={{ transform: `translateY(${spotlightRect.top}px) scale(${dimLeftF}, ${dimHeightF})`, transformOrigin: "0 0" }}
             aria-hidden="true"
-            onClick={handleBackdropClick}
           />
           {/* right strip */}
           <div
-            className="absolute top-0 start-0 h-full w-full z-10 pointer-events-auto osler-scrim"
+            className="absolute top-0 start-0 h-full w-full z-10 pointer-events-none osler-scrim"
             style={{ transform: `translate(${spotlightRect.left + spotlightRect.width}px, ${spotlightRect.top}px) scale(${dimRightF}, ${dimHeightF})`, transformOrigin: "0 0" }}
             aria-hidden="true"
-            onClick={handleBackdropClick}
           />
         </>
       ) : (
         /* No spotlight found — full dim backdrop catches clicks */
         <div
-          className="absolute inset-0 z-10 pointer-events-auto osler-scrim"
+          className="absolute inset-0 z-10 pointer-events-none osler-scrim"
           aria-hidden="true"
-          onClick={handleBackdropClick}
         />
       )}
 
