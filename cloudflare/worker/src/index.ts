@@ -4449,6 +4449,13 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       // was a proxy that read as a coincidence and would break silently if the
       // capability set were ever split.
       bulkStorage: isAdmin(session),
+      // The instance-owner surfaces: users, audit, billing, access, pipeline,
+      // health, email, announcements, exams, tickets, curriculum, analytics.
+      // Every one is gated behind isAdmin on its route, and the admin nav used
+      // to say `isAdmin` itself. One flag for the group, for the same reason
+      // `bulkStorage` exists: a gate that names the thing it needs does not
+      // read as a coincidence, and the nav stops caring what a role is called.
+      manageInstance: isAdmin(session),
     }}, 200, origin, log);
   }
 

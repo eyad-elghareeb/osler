@@ -94,6 +94,16 @@ export interface AdminCapabilities {
    * Treated as absent (false) when talking to an older worker.
    */
   bulkStorage?: boolean;
+  /**
+   * The instance-owner surfaces: users, audit, billing, access, pipeline,
+   * health, email, announcements, exams, tickets, curriculum, analytics. True
+   * for the full admin only.
+   *
+   * The admin nav gates on this instead of comparing a role string, and falls
+   * back to `manageUsers` when talking to a worker that predates it, so an
+   * older instance keeps the nav it had.
+   */
+  manageInstance?: boolean;
 }
 
 export interface AdminIdentity {
