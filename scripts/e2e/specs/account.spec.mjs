@@ -47,6 +47,56 @@ export const accountSpec = {
       },
     },
     {
+      name: "bookmarking an article writes the record and survives a reload",
+      covers: ["/library"],
+      route: "/library",
+      async run({ page }) {
+        const ARTICLE = "cardiology/ischemic-syndrome/acute-coronary-syndrome.md";
+        const KEY = "osler-article-bookmarks";
+        // A bookmark that says saved and left nothing behind is the failure
+        // this screen has, so the assertion is on the stored record - the
+        // live entry, then the tombstone - and the button label is only the
+        // second half of it.
+        await page.goto(`${BASE}/library/?article=${encodeURIComponent(ARTICLE)}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        const heading = page.locator("h1").first();
+        await heading.waitFor({ timeout: 60_000 });
+        const title = (await heading.innerText()).trim();
+        if (!/Acute Coronary/i.test(title)) {
+          throw new Error(`the library did not open the requested article, it showed "${title}"`);
+        }
+
+        const stored = () => page.evaluate((k) => JSON.parse(localStorage.getItem(k) || "{}"), KEY);
+        const before = await stored();
+        if (before[ARTICLE] && (before[ARTICLE].a ?? 0) > (before[ARTICLE].d ?? 0)) {
+          // Start from a known state: an already-bookmarked article would make
+          // the write below indistinguishable from the state it started in.
+          await page.getByRole("button", { name: /remove bookmark/i }).first().click();
+          await page.waitForTimeout(400);
+        }
+
+        await page.getByRole("button", { name: /^bookmark article$/i }).first().click();
+        await page.waitForTimeout(500);
+        const afterAdd = await stored();
+        const entry = afterAdd[ARTICLE];
+        if (!entry || !((entry.a ?? 0) > (entry.d ?? 0))) {
+          throw new Error(`bookmarking stored nothing live for ${ARTICLE}: ${JSON.stringify(afterAdd).slice(0, 200)}`);
+        }
+
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await page.waitForTimeout(1_500);
+        const remove = page.getByRole("button", { name: /remove bookmark/i }).first();
+        if (!(await remove.count())) throw new Error("the bookmark did not survive a reload: the button still offers to bookmark");
+        await remove.click();
+        await page.waitForTimeout(500);
+        const afterRemove = await stored();
+        const tomb = afterRemove[ARTICLE];
+        if (!tomb || !(tomb.d >= tomb.a)) {
+          throw new Error(`removing the bookmark left no tombstone for ${ARTICLE}: ${JSON.stringify(afterRemove).slice(0, 200)}`);
+        }
+        return `bookmarked "${title}" (a=${entry.a}), survived a reload, removed with a tombstone (a=${tomb.a}, d=${tomb.d})`;
+      },
+    },
+    {
       name: "the videos hub lists the shipped videos and opens one with its own chapters",
       covers: ["/videos"],
       route: "/videos",
