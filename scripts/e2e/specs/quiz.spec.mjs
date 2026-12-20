@@ -994,7 +994,23 @@ export const quizSpec = {
         const text = (await dialog.innerText()).replace(/\s+/g, " ");
         if (!/acute coronary|58-year-old/i.test(text)) throw new Error(`the preview mounted nothing recognisable: ${text.slice(0, 200)}`);
         const options = await dialog.locator('[role="radio"], [role="option"]').count();
-        if (!options) throw new Error("the preview rendered a question with no answer options");
+        if (!options) {
+          // The shipped pack DOES carry `options` (checked in the JSON) and the
+          // conversion keeps them (`choices: q.options ?? q.choices ?? []` in
+          // qbank-pool.ts:431), so an empty choice list is either the preview
+          // rendering choices without a radio/option role or a draft whose
+          // shape differs from the file. Report what the dialog actually holds
+          // instead of asserting the absence.
+          const inside = await dialog.evaluate((root) => ({
+            buttons: [...root.querySelectorAll("button")].map((b) => (b.textContent || "").replace(/\s+/g, " ").trim().slice(0, 24)).filter(Boolean).slice(0, 10),
+            roles: [...new Set([...root.querySelectorAll("[role]")].map((el) => el.getAttribute("role")))].slice(0, 12),
+            labels: root.querySelectorAll("label").length,
+            inputs: root.querySelectorAll("input").length,
+          }));
+          throw new Error(
+            `the preview rendered a question with no answer options: no [role="radio"] and no [role="option"] inside the dialog. What it does hold: ${JSON.stringify(inside)}`,
+          );
+        }
 
         // Answer it, then close: a preview that recorded the attempt would
         // leave a progress key behind and change the student's tracker.
