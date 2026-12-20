@@ -186,20 +186,29 @@ eq(attributes.get("data-animations"), "off", "and applied to <html> in the same 
 eq(dispatched, ["osler-animations-changed"], "and announced to the app");
 eq(isAnimationsEnabled(), false, "so the setting reads back as off");
 setAnimationsEnabled(true);
-eq(store.has("osler-animations-enabled"), false, "turning them back on removes the stored value rather than storing true");
+// Explicit in both directions: "the user turned motion on" has to be
+// distinguishable from "nobody has chosen yet", because only the second
+// follows the device tier. An absent key is the second case.
+eq(store.get("osler-animations-enabled"), "true", "turning them back on stores true, rather than removing the key");
 eq(attributes.has("data-animations"), false, "and clears the flag");
 eq(isAnimationsEnabled(), true, "so the setting reads back as on");
 
-// A constrained device never animates, whatever the stored preference says.
+// Every tier animates. The tier decides which effects a device can afford
+// (blur, snapshots, shadows), not whether the interface moves at all, so a
+// device the detector calls minimal still reports animations on until the
+// user says otherwise.
 globalThis.navigator.hardwareConcurrency = 4;
-eq(isAnimationsEnabled(), false, "a constrained device reports animations off");
+globalThis.navigator.deviceMemory = 2;
+eq(isAnimationsEnabled(), true, "a minimal-tier device still animates");
+setAnimationsEnabled(false);
+eq(attributes.get("data-animations"), "off", "and the user can still turn motion off on it");
 setAnimationsEnabled(true);
-eq(attributes.get("data-animations"), "off", "and stays off even when the user turns them on");
-globalThis.navigator.hardwareConcurrency = 8;
+eq(attributes.has("data-animations"), false, "and back on");
+globalThis.navigator.deviceMemory = 8;
 store.set("osler-low-power-mode", "true");
-eq(isAnimationsEnabled(), false, "low power mode counts as constrained too");
+eq(isAnimationsEnabled(), true, "low power mode is a tier, not a motion kill switch");
 store.delete("osler-low-power-mode");
-eq(isAnimationsEnabled(), true, "and leaves animations on again once it is off");
+eq(isAnimationsEnabled(), true, "and motion stays on when it is turned off again");
 
 // A storage-disabled context must not break Settings.
 const throwingStore = {

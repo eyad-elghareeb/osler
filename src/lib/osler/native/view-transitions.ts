@@ -92,6 +92,30 @@ function shouldSkipTransition(): boolean {
  */
 let vtInFlight = false;
 
+/** A snapshot transition runs in a few hundred milliseconds. If `finished`
+ * never settles — an interrupted transition, a tab hidden mid-flight, an engine
+ * that leaves the promise pending — the in-flight guard would stay set and
+ * every later navigation would skip its transition for the rest of the session,
+ * with no symptom except an app that quietly stopped animating. The watchdog is
+ * the floor under that. */
+const VT_WATCHDOG_MS = 1200;
+let vtWatchdog: ReturnType<typeof setTimeout> | null = null;
+/** Identifies the transition that owns the guard, so a late `finished` from a
+ * superseded one cannot clear the attributes of the one now running. */
+let vtToken = 0;
+
+function clearInFlight(token: number, root: HTMLElement | null): void {
+  if (token !== vtToken) return;
+  if (vtWatchdog !== null) {
+    clearTimeout(vtWatchdog);
+    vtWatchdog = null;
+  }
+  vtInFlight = false;
+  if (!root) return;
+  root.removeAttribute(VT_DIR_ATTR);
+  root.removeAttribute(VT_ACTIVE_ATTR);
+}
+
 function prefersReducedMotion(): boolean {
   if (typeof window === "undefined" || !window.matchMedia) return false;
   try {
@@ -174,6 +198,7 @@ export function withViewTransition<T>(
     }
 
     vtInFlight = true;
+    const token = ++vtToken;
     root.setAttribute(VT_ACTIVE_ATTR, "");
     const transition = (document as any).startViewTransition(async () => {
       await cb();
@@ -192,11 +217,12 @@ export function withViewTransition<T>(
       if (transition?.finished) {
         transition.finished
           .catch(() => {})
-          .finally(() => {
-            vtInFlight = false;
-            root.removeAttribute(VT_DIR_ATTR);
-            root.removeAttribute(VT_ACTIVE_ATTR);
-          });
+          .finally(() => clearInFlight(token, root));
+        // Whichever lands first wins, and the token makes the loser a no-op.
+        // Without this, a `finished` that never settles disables every later
+        // transition for the life of the page.
+        if (vtWatchdog !== null) clearTimeout(vtWatchdog);
+        vtWatchdog = setTimeout(() => clearInFlight(token, root), VT_WATCHDOG_MS);
       } else {
         vtInFlight = false;
         root.removeAttribute(VT_ACTIVE_ATTR);

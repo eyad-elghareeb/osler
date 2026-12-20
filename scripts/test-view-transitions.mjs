@@ -90,6 +90,14 @@ const installTransition = () => {
   };
 };
 const removeTransition = () => { doc.startViewTransition = null; };
+/** Let the fake transition finish, so the in-flight guard is released the way
+ * a real one releases it. A transition that never settles is a separate test
+ * below, and it is the reason the runtime has a watchdog. */
+const settleTransition = async () => {
+  finishedControl?.();
+  finishedControl = null;
+  await flush();
+};
 
 // --- support detection -----------------------------------------------------
 removeTransition();
@@ -123,9 +131,16 @@ store.set("osler-animations-enabled", "false");
 eq(wantsFallbackTransition(), false, "the animations toggle kills the fallback too");
 store.clear();
 
-attributes.set("data-perf", "low");
-eq(wantsFallbackTransition(), true, "a low-performance device gets the fallback rather than a janking snapshot");
-attributes.clear();
+// The tier comes from device signals now, so the harness stubs the signals the
+// detector actually reads instead of an attribute nothing consults any more.
+nav.hardwareConcurrency = 4;
+nav.deviceMemory = 2;
+eq(wantsFallbackTransition(), true, "a minimal-tier device gets the fallback rather than a janking snapshot");
+nav.hardwareConcurrency = 8;
+nav.deviceMemory = 2;
+eq(wantsFallbackTransition(), true, "and so does a balanced-tier one, which has motion but no snapshots");
+nav.deviceMemory = 8;
+eq(wantsFallbackTransition(), false, "a full-tier device needs no fallback");
 
 nav.userAgent = "Mozilla/5.0 Firefox/121";
 reduceMotion = true;
@@ -175,11 +190,13 @@ await flush();
 eq(startViewTransitionCalls, 0, "Firefox never gets a snapshot transition");
 nav.userAgent = "Mozilla/5.0 Chrome/120";
 
-attributes.set("data-perf", "low");
+nav.hardwareConcurrency = 4;
+nav.deviceMemory = 2;
 withViewTransition(() => { ran += 1; }, "forward");
 await flush();
-eq(startViewTransitionCalls, 0, "a low-performance device runs the update directly, because the snapshot itself janks");
-attributes.delete("data-perf");
+eq(startViewTransitionCalls, 0, "a minimal-tier device runs the update directly, because the snapshot itself janks");
+nav.hardwareConcurrency = 8;
+nav.deviceMemory = 8;
 
 doc.visibilityState = "hidden";
 withViewTransition(() => { ran += 1; }, "forward");
@@ -199,8 +216,9 @@ eq(attributes.get("data-vt-active"), "", "and the scoped-names gate is opened");
 await flush();
 eq(inner, 1, "the callback runs inside the transition");
 
-// While that transition is in flight, a second navigation runs bare instead
-// of paying another full-page snapshot.
+// While that transition is still in flight, a second navigation runs bare
+// instead of paying another full-page snapshot. (The transition above is left
+// unsettled on purpose here — this is the in-flight case.)
 startViewTransitionCalls = 0;
 let second = 0;
 withViewTransition(() => { second += 1; }, "backward");
@@ -297,6 +315,28 @@ resetNavHistory("settings");
 eq(peekNavHistory(), "settings", "a reset can seed the stack with the current view");
 resetNavHistory();
 eq(peekNavHistory(), undefined, "and a bare reset empties it");
+
+// --- a transition whose `finished` never settles ---------------------------
+// A real risk, not a harness artefact: an interrupted transition, a tab hidden
+// mid-flight or an engine that leaves the promise pending used to set the
+// in-flight guard and never clear it, so every later navigation silently ran
+// bare for the rest of the session. The watchdog is the floor under that.
+attributes.clear();
+startViewTransitionCalls = 0;
+installTransition();
+withViewTransition(() => { ran += 1; }, "forward");
+await flush();
+eq(startViewTransitionCalls, 1, "a transition starts and is left in flight");
+withViewTransition(() => { ran += 1; }, "forward");
+await flush();
+eq(startViewTransitionCalls, 1, "and while it is in flight the next navigation runs bare");
+// finishedControl is deliberately never called: `finished` never settles.
+await new Promise((resolve) => setTimeout(resolve, 1400));
+withViewTransition(() => { ran += 1; }, "forward");
+await flush();
+eq(startViewTransitionCalls, 2, "after the watchdog the guard is clear and the next navigation transitions again");
+eq(attributes.get("data-vt-active"), "", "and the scoped-names gate is opened again");
+await settleTransition();
 
 if (failures.length) {
   console.error(`test:view-transitions - ${failures.length} failure(s)`);
