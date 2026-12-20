@@ -13,6 +13,14 @@ type Row = Record<string, unknown>;
 
 const databases = new Map<string, Map<string, Map<string, Row>>>();
 
+/** Keyed failures, so a test can model a cold start where one read fails while
+ *  everything else works (the memory-cache hydration reads every store). */
+const failReads = new Map<string, { remaining: number; name: string }>();
+
+export function failReadsFor(key: string, times: number, name = "UnknownError"): void {
+  failReads.set(key, { remaining: times, name });
+}
+
 const later = (fn: () => void): void => queueMicrotask(fn);
 
 class FakeRequest<T = unknown> {
@@ -35,7 +43,16 @@ class FakeStore {
   }
   get(key: string) {
     const req = new FakeRequest<Row | undefined>();
+    const failure = failReads.get(String(key));
     later(() => {
+      if (failure && failure.remaining > 0) {
+        failure.remaining--;
+        const err = new Error(`read of ${key} failed`);
+        err.name = failure.name;
+        req.error = err;
+        req.onerror?.();
+        return;
+      }
       req.result = this.data.get(String(key));
       req.onsuccess?.();
     });

@@ -37,12 +37,6 @@ export interface CachedStoreOptions<T> {
   name: string;
   /** Reads the value from wherever it lives. */
   load: () => Promise<T>;
-  /**
-   * What a failed load yields. A store whose UI can render sensible defaults
-   * passes one; a store whose failure must reach the caller omits it, and the
-   * error propagates with the store left un-hydrated so a later read retries.
-   */
-  fallback?: T;
   /** Extra notification after `set` (a store's own window event). */
   onChange?: () => void;
 }
@@ -61,7 +55,6 @@ function notify(subscribers: Set<() => void>): void {
 
 export function createCachedStore<T>(options: CachedStoreOptions<T>): CachedStore<T> {
   const { name, load, onChange } = options;
-  const hasFallback = "fallback" in options;
   const subscribers = new Set<() => void>();
   let value: T | null = null;
   let hydrated = false;
@@ -84,9 +77,13 @@ export function createCachedStore<T>(options: CachedStoreOptions<T>): CachedStor
         try {
           return settle(await load());
         } catch (e) {
-          if (hasFallback) return settle(options.fallback as T);
-          // No fallback: leave the store un-hydrated so the next read retries,
-          // and let the caller see the failure rather than a silent empty value.
+          // Deliberately no fallback value. A fabricated default here is
+          // indistinguishable from the student's real state, and the store
+          // would then answer from it for the rest of the session: leave the
+          // store un-hydrated so the next read retries, and let the caller see
+          // the failure. (The stores' `getSync` accessors already return
+          // defaults when nothing is loaded — that is a rendering decision made
+          // at the edge, not a lie told by the cache.)
           console.warn(`local store "${name}" failed to load`, e);
           throw e;
         } finally {

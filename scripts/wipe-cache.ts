@@ -11,7 +11,7 @@
  * The IndexedDB here is the in-memory shim in ./lib/fake-idb, which implements
  * only the surface the storage layer touches.
  */
-import { installFakeIdb } from "./lib/fake-idb";
+import { failReadsFor, installFakeIdb } from "./lib/fake-idb";
 
 installFakeIdb();
 
@@ -51,6 +51,23 @@ check(
   flashAfter.fontSize === DEFAULT_FLASHCARD_SETTINGS.fontSize,
   `fontSize=${flashAfter.fontSize} (default ${DEFAULT_FLASHCARD_SETTINGS.fontSize})`,
 );
+
+// A cold start on flaky storage: the first read of a setting fails past
+// idbRetry's single retry. The store must not latch a default as the truth —
+// the next read has to retry and come back with what is actually stored.
+{
+  await quizSettings.save({ fontSize: 600 });
+  const { localCacheRegistry } = await import("../src/lib/osler/local-store");
+  localCacheRegistry.resetAll(); // nothing in memory: a cold start
+  failReadsFor("quiz-settings-v1", 2); // outlives the one retry idbRetry does
+  const firstRead = await quizSettings.get();
+  const secondRead = await quizSettings.get();
+  check(
+    "a failed first load does not become the student's settings",
+    secondRead.fontSize === 600,
+    `first=${firstRead.fontSize} second=${secondRead.fontSize} (stored 600)`,
+  );
+}
 
 if (failures.length) {
   for (const f of failures) console.error("FAIL: " + f);

@@ -13,7 +13,6 @@ function notify(subscribers) {
 }
 function createCachedStore(options) {
   const { name, load, onChange } = options;
-  const hasFallback = "fallback" in options;
   const subscribers = /* @__PURE__ */ new Set();
   let value = null;
   let hydrated = false;
@@ -34,7 +33,6 @@ function createCachedStore(options) {
         try {
           return settle(await load());
         } catch (e) {
-          if (hasFallback) return settle(options.fallback);
           console.warn(`local store "${name}" failed to load`, e);
           throw e;
         } finally {
@@ -106,12 +104,25 @@ async function main() {
     check("a later read does not reload", loads === 1, `loads=${loads}`);
   }
   {
-    const store = createCachedStore({ name: "throws", load: async () => {
-      throw new Error("idb down");
-    }, fallback: 7 });
-    const v = await store.ensure();
-    check("a failed load yields the fallback", v === 7, String(v));
-    check("and the store still counts as hydrated", store.isHydrated());
+    let attempts = 0;
+    const store = createCachedStore({
+      name: "flaky",
+      load: async () => {
+        attempts++;
+        if (attempts === 1) throw new Error("idb down");
+        return "stored";
+      }
+    });
+    let threw = false;
+    try {
+      await store.ensure();
+    } catch {
+      threw = true;
+    }
+    check("a failed load rejects instead of inventing a value", threw && store.getSync() === null);
+    check("and leaves the store un-hydrated", !store.isHydrated());
+    const second = await store.ensure();
+    check("the next read retries and returns the stored value", second === "stored" && attempts === 2, `attempts=${attempts}`);
   }
   {
     const store = createCachedStore({ name: "subs", load: async () => "a" });

@@ -42,12 +42,30 @@ async function main(): Promise<void> {
     check("a later read does not reload", loads === 1, `loads=${loads}`);
   }
 
-  // 2. A throwing loader falls back instead of poisoning the store.
+  // 2. A failed load does not invent a value, and does not latch: the next
+  //    read retries and returns what is actually stored. A fabricated default
+  //    here would be indistinguishable from the student's real state and would
+  //    answer for the rest of the session.
   {
-    const store = createCachedStore<number>({ name: "throws", load: async () => { throw new Error("idb down"); }, fallback: 7 });
-    const v = await store.ensure();
-    check("a failed load yields the fallback", v === 7, String(v));
-    check("and the store still counts as hydrated", store.isHydrated());
+    let attempts = 0;
+    const store = createCachedStore<string>({
+      name: "flaky",
+      load: async () => {
+        attempts++;
+        if (attempts === 1) throw new Error("idb down");
+        return "stored";
+      },
+    });
+    let threw = false;
+    try {
+      await store.ensure();
+    } catch {
+      threw = true;
+    }
+    check("a failed load rejects instead of inventing a value", threw && store.getSync() === null);
+    check("and leaves the store un-hydrated", !store.isHydrated());
+    const second = await store.ensure();
+    check("the next read retries and returns the stored value", second === "stored" && attempts === 2, `attempts=${attempts}`);
   }
 
   // 3. Subscribers fire on set, not on read, and a throwing subscriber cannot

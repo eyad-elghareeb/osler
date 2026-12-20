@@ -2999,7 +2999,6 @@ localCacheRegistry.register({ reset: () => { cachedQuizSettings = null; quizSett
 
 async function hydrateQuizSettings(): Promise<void> {
   if (quizSettingsHydrated) return;
-  quizSettingsHydrated = true;
   try {
     const raw = await idbGet<QuizSettings>("settings", QUIZ_SETTINGS_KEY);
     cachedQuizSettings = raw
@@ -3022,9 +3021,14 @@ async function hydrateQuizSettings(): Promise<void> {
     if (cachedQuizSettings.interfaceMode !== "uworld") {
       cachedQuizSettings.interfaceMode = "osler";
     }
+    // Only now is the store hydrated. Setting this before the read meant a
+    // failed read latched: the defaults below became the student's settings for
+    // the rest of the session, with no retry until a reload.
+    quizSettingsHydrated = true;
   } catch (e) {
+    // No fabricated defaults: `getSync()` already renders defaults when
+    // nothing is loaded, and leaving the flag false lets the next read retry.
     console.warn("Failed to hydrate quiz settings:", e);
-    cachedQuizSettings = { ...DEFAULT_QUIZ_SETTINGS, questionAlign: getDefaultQuestionAlign() };
   }
 }
 
@@ -3187,14 +3191,15 @@ function sanitizeFlashcardSettings(raw: Partial<FlashcardSettings> | null | unde
 
 async function hydrateFlashcardSettings(): Promise<void> {
   if (flashcardSettingsHydrated) return;
-  flashcardSettingsHydrated = true;
   try {
     cachedFlashcardSettings = sanitizeFlashcardSettings(
       await idbGet<Partial<FlashcardSettings>>("settings", FLASHCARD_SETTINGS_KEY),
     );
+    flashcardSettingsHydrated = true;
   } catch (e) {
+    // Same as quiz settings: hydrated only on success, so a transient read
+    // failure retries instead of latching defaults for the session.
     console.warn("Failed to hydrate flashcard settings:", e);
-    cachedFlashcardSettings = { ...DEFAULT_FLASHCARD_SETTINGS };
   }
 }
 
@@ -3290,7 +3295,6 @@ if (typeof window !== "undefined") {
 
 async function hydrateDailyGoal(): Promise<void> {
   if (dailyGoalHydrated) return;
-  dailyGoalHydrated = true;
   try {
     const raw = await idbGet<DailyGoalSettings>("settings", DAILY_GOAL_SETTINGS_KEY);
     if (raw && typeof raw.target === "number" && raw.target > 0) {
@@ -3298,9 +3302,9 @@ async function hydrateDailyGoal(): Promise<void> {
     } else if (!cachedDailyGoal) {
       cachedDailyGoal = { ...DEFAULT_DAILY_GOAL };
     }
+    dailyGoalHydrated = true;
   } catch (e) {
     console.warn("Failed to hydrate daily goal settings:", e);
-    if (!cachedDailyGoal) cachedDailyGoal = { ...DEFAULT_DAILY_GOAL };
   }
 }
 
