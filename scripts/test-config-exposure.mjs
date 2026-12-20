@@ -27,11 +27,11 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { build } from "esbuild";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -41,17 +41,20 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 // ESM resolver needs file extensions and the Worker's imports follow the
 // bundler convention the rest of that package uses.
 const BUNDLE = join(tmpdir(), "osler-public-config.mjs");
-execFileSync(
-  process.execPath,
-  [
-    join(ROOT, "node_modules", "esbuild", "bin", "esbuild"),
-    join(ROOT, "cloudflare", "worker", "src", "public-config.ts"),
-    "--bundle",
-    "--format=esm",
-    `--outfile=${BUNDLE}`,
-  ],
-  { stdio: "inherit" },
-);
+// Through esbuild's JS API, never `node node_modules/esbuild/bin/esbuild`. That
+// path is a JS shim on some installs and the native binary on a fresh `npm ci`,
+// and node cannot compile the binary: `SyntaxError: Invalid or unexpected
+// token`. Executing it as a script is what turned the whole Frontend build red
+// on a tree where this file passed locally, so the fix is to stop assuming the
+// shape of node_modules rather than to pick a better path into it.
+const built = await build({
+  entryPoints: [join(ROOT, "cloudflare", "worker", "src", "public-config.ts")],
+  bundle: true,
+  write: false,
+  format: "esm",
+  logLevel: "silent",
+});
+writeFileSync(BUNDLE, built.outputFiles[0].text);
 const { PUBLIC_CONFIG_FIELDS, publicConfig } = await import(pathToFileURL(BUNDLE).href);
 
 /** A document shaped like an instance's admin config, with every privileged
