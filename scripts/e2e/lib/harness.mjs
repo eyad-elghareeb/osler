@@ -14,7 +14,7 @@
 import { spawn } from "node:child_process";
 import { createReadStream, existsSync as exists, readFileSync, statSync as stat, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { extname, join, normalize } from "node:path";
+import { extname, join, normalize, resolve } from "node:path";
 import { existsSync } from "node:fs";
 import { chromium } from "playwright-core";
 import { installStub, makeWorld } from "./world.mjs";
@@ -178,10 +178,29 @@ export async function ensureServer({ reuse = false } = {}) {
       restoreTsconfig();
       throw e;
     }
-    const staticServer = await startStaticServer("out");
+    // With `output: "export"`, a custom distDir *is* the export destination:
+    // Next writes the export to `distDir`, not to `out/` (next/dist/build/
+    // index.js: `hasCustomExportOutput(config) ? config.distDir : "out"`, and
+    // next/dist/export/utils.js: "In this mode, a custom distDir names the
+    // export destination"). Serving a hardcoded "out" therefore served an empty
+    // directory, and the failure surfaced as "the static export did not
+    // answer" - which sends the next person to look at the server instead of
+    // at the path. Serve what the build actually wrote, and if it is not there,
+    // say which path was empty rather than that nothing answered.
+    const exportDir = process.env.OSLER_DIST_DIR || "out";
+    const exportIndex = join(exportDir, "index.html");
+    if (!exists(exportIndex)) {
+      restoreTsconfig();
+      throw new Error(
+        `the production build left nothing to serve: no ${exportIndex} (looked in ${resolve(exportDir)}, OSLER_DIST_DIR=${process.env.OSLER_DIST_DIR ?? "unset"}, built in ${buildMs}ms). ` +
+          `A custom distDir is the export destination when output: "export", so the build writes where distDir points; an empty directory here means it wrote somewhere else or emitted nothing.`,
+      );
+    }
+    const staticServer = await startStaticServer(exportDir);
     if (!(await serverAnswers())) {
       staticServer.close();
-      throw new Error(`the static export did not answer on ${BASE} (built in ${buildMs}ms)`);
+      restoreTsconfig();
+      throw new Error(`the static export at ${resolve(exportDir)} did not answer on ${BASE} (built in ${buildMs}ms)`);
     }
     return {
       base: BASE,
