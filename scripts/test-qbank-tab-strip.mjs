@@ -15,9 +15,12 @@
  * strip, by its walkthrough hook, and fails if any of the three classes is gone.
  */
 import fs from "node:fs";
+import { stripComments } from "./lib/code-text.mjs";
 
 const SRC = "src/components/osler/qbank/home-view.tsx";
-const src = fs.readFileSync(SRC, "utf8");
+// Comments blanked: a rule commented out during a refactor must not keep
+// satisfying this check. See scripts/lib/code-text.mjs.
+const src = stripComments(fs.readFileSync(SRC, "utf8"));
 
 // The strip is the <nav> that carries the walkthrough hook.
 const navRe = /<nav\b[^>]*data-walkthrough="qbank-tabs"[^>]*>/s;

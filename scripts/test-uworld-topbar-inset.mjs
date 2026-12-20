@@ -13,6 +13,7 @@
  * Run: npm run test:uworld-topbar
  */
 import fs from "node:fs";
+import { stripComments, stripCssComments } from "./lib/code-text.mjs";
 
 let failures = 0;
 const check = (name, condition, detail) => {
@@ -24,9 +25,11 @@ const check = (name, condition, detail) => {
   console.log(`  FAIL ${name}${detail ? " :: " + detail : ""}`);
 };
 
-const view = fs.readFileSync("src/components/osler/qbank/uworld/uworld-view.tsx", "utf8");
-const css = fs.readFileSync("src/components/osler/qbank/uworld/uworld.css", "utf8");
-const quiz = fs.readFileSync("src/components/osler/qbank/quiz-view.tsx", "utf8");
+// Comments blanked in both languages: a className or a CSS rule commented
+// out during a refactor must not keep satisfying these checks.
+const view = stripComments(fs.readFileSync("src/components/osler/qbank/uworld/uworld-view.tsx", "utf8"));
+const css = stripCssComments(fs.readFileSync("src/components/osler/qbank/uworld/uworld.css", "utf8"));
+const quiz = stripComments(fs.readFileSync("src/components/osler/qbank/quiz-view.tsx", "utf8"));
 
 // The bar element itself.
 const topBar = view.match(/className="rt-top[^"]*"/)?.[0] ?? "";

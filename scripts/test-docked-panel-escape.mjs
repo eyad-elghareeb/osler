@@ -16,6 +16,7 @@
  * someone removing or moving the handler, and the message says where it went.
  */
 import { readFileSync } from "node:fs";
+import { stripComments } from "./lib/code-text.mjs";
 import { resolve, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -31,7 +32,9 @@ for (const rel of PANELS) {
   const file = resolve(ROOT, rel);
   let src;
   try {
-    src = readFileSync(file, "utf8");
+    // Comments blanked: a handler commented out during a refactor must not
+    // keep satisfying this guard. See scripts/lib/code-text.mjs.
+    src = stripComments(readFileSync(file, "utf8"));
   } catch {
     failures.push(`${rel}: missing, so the panel that must close on Escape cannot be checked`);
     continue;
