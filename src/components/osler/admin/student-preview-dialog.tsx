@@ -370,6 +370,7 @@ export function StudentPreviewDialog({
               onToggleLabValues={() => setLabValuesOpen((v) => !v)}
               onToggleAiAssistant={() => setAiAssistantOpen((v) => !v)}
               onToggleQuizSettings={() => setQuizSettingsOpen((v) => !v)}
+              onCloseQuizSettings={() => setQuizSettingsOpen(false)}
               onToggleNotes={() => setNotesOpen((v) => !v)}
               onNewNote={() => {}}
               onNavMobileChange={setNavOpenMobile}

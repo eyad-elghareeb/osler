@@ -1695,6 +1695,7 @@ export function QBankStudio({
           onToggleLabValues={() => setLabValuesOpen((o) => !o)}
           onToggleAiAssistant={() => setAiAssistantOpen((o) => !o)}
           onToggleQuizSettings={() => setQuizSettingsOpen((o) => !o)}
+          onCloseQuizSettings={() => setQuizSettingsOpen(false)}
           onToggleNotes={() => setNotesOpen((o) => !o)}
           onNewNote={() => { setNotesOpen(true); setNotesCreateSeq((n) => n + 1); }}
           onNavMobileChange={(open) => setNavOpenMobile(open)}
@@ -2021,7 +2022,6 @@ export function QBankStudio({
         )}
         <QuizSettingsPanel
           open={quizSettingsOpen}
-          boundaryOpen={quizSettingsOpen}
           examMode={sessionIsExamMode(session)}
           onClose={() => setQuizSettingsOpen(false)}
           tone="header"

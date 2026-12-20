@@ -133,6 +133,7 @@ export function QuizView({
   labValuesOpen,
   aiAssistantOpen,
   quizSettingsOpen,
+  onCloseQuizSettings,
   notesOpen,
   navOpenMobile,
   articleTree,
@@ -173,6 +174,10 @@ export function QuizView({
   labValuesOpen: boolean;
   aiAssistantOpen: boolean;
   quizSettingsOpen: boolean;
+  /** Close the settings panel. Deliberately NOT the toggle: the tour teardown
+   *  below means "close", and expressing a close as a toggle is what made
+   *  Escape reopen the panel (see the teardown). */
+  onCloseQuizSettings: () => void;
   notesOpen: boolean;
   navOpenMobile: boolean;
   articleTree: ContentTreeNode[];
@@ -2901,7 +2906,14 @@ export function QuizView({
           setWalkthroughOpen(nextOpen);
           if (!nextOpen && tourOpenedSettingsRef.current) {
             tourOpenedSettingsRef.current = false;
-            if (quizSettingsOpen) onToggleQuizSettings();
+            // Close, not toggle. The tour's Escape reaches the panel's own
+            // Escape handler in the same event, so the panel has already
+            // queued "closed"; a batched toggle here computed !false and
+            // reopened it one render later, which cancelled the exit after a
+            // few pixels. A close is idempotent, so it needs no guard on the
+            // prop either - reading `quizSettingsOpen` from the current render
+            // is what made the toggle unsafe in the first place.
+            onCloseQuizSettings();
           }
         }}
         onAction={(action) => {
@@ -2913,7 +2925,7 @@ export function QuizView({
           } else if (action === "close-quiz-settings") {
             // The panel covers the footer on phones — put it away so the
             // post-settings steps can spotlight their real targets.
-            if (quizSettingsOpen) onToggleQuizSettings();
+            onCloseQuizSettings();
           }
         }}
       />
