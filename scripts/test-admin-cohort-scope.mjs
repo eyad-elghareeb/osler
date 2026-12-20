@@ -11,10 +11,11 @@
  * list would be a worse bug than the one this work fixes.
  */
 import { readFileSync } from "node:fs";
+import { readWorkerSources } from "./worker-sources.mjs";
 
-const INDEX = "cloudflare/worker/src/index.ts";
+const INDEX = "cloudflare/worker/src/index.ts"; // kept for messages; the text comes from the whole tree
 const EXAMS = "cloudflare/worker/src/exams.ts";
-const index = readFileSync(INDEX, "utf8");
+const index = readWorkerSources();
 const exams = readFileSync(EXAMS, "utf8");
 const failures = [];
 const check = (ok, message) => { if (!ok) failures.push(message); };

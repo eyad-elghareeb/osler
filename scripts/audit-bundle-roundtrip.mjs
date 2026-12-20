@@ -17,6 +17,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { readWorkerSources } from "./worker-sources.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CLIENT = join(ROOT, "src/components/osler/admin/content-studio/bundle.ts");
@@ -90,7 +91,7 @@ const num = (src, re, what) => {
   return Number(m[1].replace(/_/g, ""));
 };
 const toolsSrc = readFileSync(TOOLS, "utf8");
-const routesSrc = readFileSync(ROUTES, "utf8");
+const routesSrc = readWorkerSources(join(ROOT, "cloudflare/worker/src"));
 const r2keysSrc = readFileSync(R2KEYS, "utf8");
 
 if (mod.BUNDLE_MAX_BODY_BYTES !== 2_000_000) fail(`client body cap is ${mod.BUNDLE_MAX_BODY_BYTES}, expected 2000000`);

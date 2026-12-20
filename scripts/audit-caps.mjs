@@ -27,6 +27,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readWorkerSources } from "./worker-sources.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url)).replace(/[\\/]$/, "");
 const read = (p) => readFileSync(join(root, p), "utf8");
@@ -65,7 +66,7 @@ const MB = 1_000_000;
 
 /* ── The Worker's numbers ────────────────────────────────────────────────── */
 
-const workerIndex = read("cloudflare/worker/src/index.ts");
+const workerIndex = readWorkerSources();
 const r2keys = read("cloudflare/worker/src/r2-keys.ts");
 
 const importBodyCap = prose(workerIndex, /readJsonBody\(request,\s*([0-9_]+)\)/, "cloudflare/worker/src/index.ts", "the import route's body cap");

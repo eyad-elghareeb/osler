@@ -31,6 +31,7 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { runNpx } from "./lib/npx.mjs";
+import { readWorkerSources } from "./worker-sources.mjs";
 
 const BANKS_OUT = "out/.question-banks.cjs";
 const ANALYSIS_OUT = "out/.qbank-analysis.cjs";
@@ -265,7 +266,7 @@ equal("staff can read it with the cross-cohort view", readAll.status, 200);
 
 /* ── 9. The handler that mounts them passes the cohort ──────────────────── */
 
-const workerSrc = readFileSync("cloudflare/worker/src/index.ts", "utf8");
+const workerSrc = readWorkerSources();
 const bankMount = workerSrc.slice(workerSrc.indexOf("path.startsWith(\"/v1/admin/question-banks\")"), workerSrc.indexOf("path.startsWith(\"/v1/admin/search\")"));
 check("the bank routes are given the request's cohort", bankMount.includes("cohort: env.COHORT ?? DEFAULT_COHORT"));
 const analysisMount = workerSrc.slice(workerSrc.indexOf("path.startsWith(\"/v1/admin/qbank-analysis\")"), workerSrc.indexOf("path.startsWith(\"/v1/admin/exams\")"));

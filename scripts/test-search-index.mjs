@@ -21,6 +21,7 @@
 import { readFileSync } from "node:fs";
 import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
+import { readWorkerSources } from "./worker-sources.mjs";
 
 const APP_OUT = "out/.search-normalise-app.cjs";
 const WORKER_OUT = "out/.search-normalise-worker.cjs";
@@ -179,7 +180,7 @@ eq(app.closestTerms("potasium", ["potassium", "sodium"], 3), ["potassium"], "a m
 /* ── 3. the failure path ───────────────────────────────────────────── */
 
 const panel = readFileSync("src/components/osler/global-search-panel.tsx", "utf8");
-const workerIndex = readFileSync("cloudflare/worker/src/index.ts", "utf8");
+const workerIndex = readWorkerSources();
 const workerSearch = readFileSync("cloudflare/worker/src/search-index.ts", "utf8");
 const migration = readFileSync("cloudflare/worker/migrations/0032_search.sql", "utf8");
 

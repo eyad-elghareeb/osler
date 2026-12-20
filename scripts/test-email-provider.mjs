@@ -25,6 +25,7 @@
  */
 import { readFileSync } from "node:fs";
 import { runNpx } from "./lib/npx.mjs";
+import { readWorkerSources } from "./worker-sources.mjs";
 
 const EMAIL_OUT = "out/.email-provider.cjs";
 
@@ -155,7 +156,7 @@ try {
 
 /* ── 6. Every send in the Worker goes through the resolved choice ───────── */
 
-const worker = readFileSync("cloudflare/worker/src/index.ts", "utf8");
+const worker = readWorkerSources();
 const sendSites = worker.match(/sendEmail\(env,/g) ?? [];
 equal("no send bypasses the resolved provider", sendSites.length, 0);
 check("the worker resolves the selection from the cached config", worker.includes("EMAIL_PROVIDER: emailProviderChoice()"));

@@ -26,6 +26,7 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { runNpx } from "./lib/npx.mjs";
+import { readWorkerSources } from "./worker-sources.mjs";
 
 const UNDO_OUT = "out/.batch-undo.cjs";
 const SEARCH_OUT = "out/.batch-undo-search.cjs";
@@ -118,7 +119,7 @@ equal("the category is marked stale for the rebuild", state?.dirty, 1);
 
 /* ── 2 and 4. The route does this, and says when it could not ───────────── */
 
-const worker = readFileSync("cloudflare/worker/src/index.ts", "utf8");
+const worker = readWorkerSources();
 const start = worker.indexOf('undoMatch && request.method === "POST"');
 check("the undo route exists", start >= 0);
 const end = start >= 0 ? worker.indexOf('if (request.method === "GET" && path === "/v1/admin/content/batches")', start) : -1;
