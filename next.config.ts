@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { publicConfig } from "./cloudflare/worker/src/public-config";
 
 /**
  * Osler runs as a fully static export (`output: "export"`).
@@ -12,6 +13,15 @@ import { join } from "node:path";
  *     auth, sync, admin, and content endpoints. The frontend talks to it
  *     cross-origin via `cloud.apiUrl` (set in `public/osler.config.json`)
  *     or `NEXT_PUBLIC_CLOUD_API_URL` at build time.
+ *
+ * Config: `public/osler.config.json` is the instance's ADMIN document, and the
+ * site never serves it. `readBundledPublicConfig()` below projects it onto the
+ * public schema (`cloudflare/worker/src/public-config-fields.json`, the same
+ * allowlist the Worker answers `/v1/config` with) and bakes that into the
+ * bundle; `scripts/strip-public-config.mjs` then removes the raw file from
+ * `out/`, so `GET /osler.config.json` is a 404 on a deployed instance. When
+ * `cloud.enabled` is on, the Worker's live config (R2 `_osler.config.json`,
+ * admin-only) overlays the baked copy at runtime.
  *
  * Notes:
  *   - `images.unoptimized = true` — Next.js Image Optimization requires a
@@ -42,6 +52,26 @@ function readAppVersion(): string {
     );
   }
   return match[1];
+}
+
+/**
+ * The public projection of the instance config, as a JSON string for the
+ * bundle.
+ *
+ * This is the only path by which the instance config reaches the browser. The
+ * projection drops every admin-only section (`worker`, `wizard`, `$comment`,
+ * and anything added later), so a privileged key in the admin document cannot
+ * ride the bundle out. A missing or unreadable file yields `{}`, which the
+ * loader merges over `DEFAULT_CONFIG` — the same degradation the old runtime
+ * fetch had.
+ */
+function readBundledPublicConfig(): string {
+  try {
+    const raw = JSON.parse(readFileSync(join(process.cwd(), "public", "osler.config.json"), "utf8")) as unknown;
+    return JSON.stringify(publicConfig(raw) ?? {});
+  } catch {
+    return "{}";
+  }
 }
 const nextConfig: NextConfig = {
   // The UI suite boots its own dev server; without a separate build directory
@@ -81,6 +111,7 @@ const nextConfig: NextConfig = {
   // so bake it in at build time and let the UI read one constant.
   env: {
     NEXT_PUBLIC_OSLER_VERSION: readAppVersion(),
+    NEXT_PUBLIC_OSLER_CONFIG: readBundledPublicConfig(),
   },
   // Slice heavy icon/chart/animation packages so they stay out of the main
   // chunk until first use. Next tree-shakes them per-entry in dev and splits

@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { PdfsStudio } from "@/components/osler/pdfs-studio";
 import { RouteReady } from "@/components/osler/route-ready";
+import { EngineGate } from "@/components/osler/engine-gate";
 import { HubSkeleton } from "@/components/osler/ui-primitives";
 
 /**
@@ -18,7 +19,9 @@ export default function PdfsPage() {
   return (
     <Suspense fallback={<HubSkeleton statCount={2} cardCount={6} className="flex flex-col flex-1 min-h-0" />}>
       <RouteReady />
-      <PdfsView />
+      <EngineGate view="pdfs">
+        <PdfsView />
+      </EngineGate>
     </Suspense>
   );
 }

@@ -16,6 +16,7 @@ import { useImmersiveMode } from "./immersive-mode";
 import { MOTION_SPRING } from "@/lib/osler/motion";
 
 import { useCurrentView, useOslerRouter } from "@/lib/osler/navigation";
+import { useViewAvailable } from "./engine-gate";
 
 interface MobileTabBarProps {
   view?: OslerView;
@@ -65,6 +66,10 @@ export function MobileTabBar({ view: propView, onViewChange }: MobileTabBarProps
   const { t } = useI18n();
   const currentView = useCurrentView();
   const { navigate, prefetch } = useOslerRouter();
+  // The QBank hub is a product surface an instance can switch off (quiz, bank,
+  // written and exams all disabled). A tab that opens a closed hub is worse
+  // than no tab.
+  const qbankAvailable = useViewAvailable("qbank");
 
   const [pendingView, setPendingView] = React.useState<OslerView | null>(null);
   const activeView = pendingView ?? propView ?? currentView;
@@ -150,7 +155,7 @@ export function MobileTabBar({ view: propView, onViewChange }: MobileTabBarProps
       // readers to press arrow keys that do nothing.
       aria-label={t("nav.primary")}
     >
-      {TABS.map((tab) => {
+      {TABS.filter((tab) => (tab.id === "qbank" ? qbankAvailable : true)).map((tab) => {
         const Icon = tab.id === "profile" ? ProfileIcon : tab.icon;
         const active = tab.isActive ? tab.isActive(activeView) : tab.id === activeView;
         return (

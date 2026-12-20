@@ -43,7 +43,7 @@ The `upstream` remote lets you pull updates from the canonical repo while keepin
 
 Every white-label decision lives in **`public/osler.config.json`** (schema: [`src/lib/osler/config.ts`](src/lib/osler/config.ts); the loader merges your file over defaults, so a partial config always boots):
 
-> **This file is public.** It is served from the web root and read by the browser, so `GET /osler.config.json` returns it to anyone — and every value in it is already visible in the shipped JS bundle. Keep it to branding and toggles. Real secrets (API tokens, `JWT_SECRET`, `GEMINI_ENCRYPTION_KEY`, `AUDIT_HMAC_KEY`, OAuth secrets, Turnstile's secret key) go in the Worker's environment via `wrangler secret put` — see [Step 6](#step-6--set-required-secrets-and-deploy-the-worker). Embedding this file at build time would only relocate the values, not hide them, and would cost you the edit-and-reload workflow. Details: [`docs/environment.md` §4.0](docs/environment.md#40-it-is-public-by-necessity--do-not-put-secrets-here).
+> **This file is not served.** It is the instance's admin document: the build projects it onto the public schema (`cloudflare/worker/src/public-config-fields.ts`) and bakes that into the bundle, and `scripts/strip-public-config.mjs` deletes the raw file from `out/`, so `GET /osler.config.json` is a 404 on a deployed instance. Keep it to branding and toggles anyway: everything the student app renders is public by nature. Real secrets (API tokens, `JWT_SECRET`, `GEMINI_ENCRYPTION_KEY`, `AUDIT_HMAC_KEY`, OAuth secrets, Turnstile's secret key) go in the Worker's environment via `wrangler secret put` - see Step 6.
 
 | Section | Drives |
 |---|---|

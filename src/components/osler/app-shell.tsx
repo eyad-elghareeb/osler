@@ -152,6 +152,7 @@ function directionFor(from: OslerView, to: OslerView): ViewTransitionDirection {
 import { useOslerSession } from "@/lib/osler/session-context";
 import { useNotifications } from "@/hooks/use-notifications";
 import { routeFor, useCurrentView, useOslerRouter } from "@/lib/osler/navigation";
+import { useViewAvailable } from "./engine-gate";
 import { linkToRoute } from "@/lib/osler/deep-link";
 import { startContentVersionSync } from "@/lib/osler/content-version";
 import { AutoResumeSessionDialog, warmLazySurfaces, withChunkBoundary } from "./lazy-tools";
@@ -515,6 +516,9 @@ export function AppShell({ children }: AppShellProps) {
   // The Exams route lives inside the QBank hub now (4th tab) — QBank stays
   // highlighted there so the nav reflects the new grouping.
   const isQbank = view === "qbank";
+  // An instance can switch the QBank hub off entirely (quiz, bank, written and
+  // exams all disabled); the tab goes with it.
+  const qbankAvailable = useViewAvailable("qbank");
   // Admins (and content admins) get a topbar shortcut to /admin. The role
   // comes from the local cloud session — the admin APIs re-verify it on
   // every request, so this is purely an entrance affordance.
@@ -611,6 +615,7 @@ export function AppShell({ children }: AppShellProps) {
                 icon={ListChecks}
                 label={t("nav.qbank")}
                 layoutId="nav-active"
+                hidden={!qbankAvailable}
               />
               <NavButton
                 active={isLearnActive}
@@ -834,6 +839,7 @@ function NavButton({
   icon: Icon,
   label,
   layoutId,
+  hidden,
 }: {
   active: boolean;
   href: string;
@@ -842,7 +848,10 @@ function NavButton({
   icon: React.ComponentType<{ className?: string }>;
   label: string;
   layoutId: string;
+  /** The surface behind this link is switched off for this instance. */
+  hidden?: boolean;
 }) {
+  if (hidden) return null;
   return (
     // A real link, not a button: middle-click, copy-link and hover-to-see-URL
     // work, and the current page is announced. The click is intercepted so the

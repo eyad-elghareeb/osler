@@ -725,8 +725,20 @@ are each treated as a toggleable plugin. Disabling an engine:
 engines to include is made by the instance admin via `osler.config.json` and
 applies to every user of the instance. There is no end-user UI to toggle
 plugins — the in-app Settings → About section shows the enabled plugins as
-read-only badges with an explicit "Admin-controlled" tag. Only the desktop
-app (Setup Wizard, Instance Generator, Config Editor) writes plugin state.
+read-only badges with an explicit "Admin-controlled" tag. Two admin surfaces
+write plugin state: **Admin → Settings → Sections** in the web admin
+(`src/components/osler/settings/engines-section.tsx`, live through
+`PUT /v1/admin/config`, no rebuild) and the desktop app (Setup Wizard, Instance
+Generator, Config Editor).
+
+**The switch holds in three places.** Disabling an engine (a) removes it from
+the Learn hub, the QBank tab, the mobile tab bar and the dashboard quick
+actions; (b) makes its route render an explanation instead of an empty hub
+(`EngineGate` in `src/components/osler/engine-gate.tsx`); and (c) makes the
+Worker answer 404 for that engine's packs and manifests
+(`cloudflare/worker/src/engine-gate.ts`, read from the same cached config the
+plan flag uses). Content is **never deleted** — switching the engine back on
+restores everything.
 
 Per-engine overrides (label, color, icon) are surfaced through
 `getEngineMeta(type)` (override-aware); import `ENGINE_META` directly only when

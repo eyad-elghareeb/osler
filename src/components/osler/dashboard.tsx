@@ -37,6 +37,7 @@ import { listAllArticles, getCachedAllArticles } from "@/lib/osler/articles";
 import { listAllVideos, getCachedVideoCount, type VideoListItem } from "@/lib/osler/videos";
 import type { ArticleMeta } from "@/lib/osler/articles";
 import type { OslerView } from "./app-shell";
+import { useViewAvailable } from "./engine-gate";
 import { useI18n } from "./i18n-provider";
 import { cn } from "@/lib/utils";
 import { MOTION_TRANSITION, fadeUp, staggerContainerSlow } from "@/lib/osler/motion";
@@ -105,6 +106,13 @@ export function Dashboard({
   const { t, rtl } = useI18n();
   const session = useOslerSession();
   const { navigate, prefetch } = useOslerRouter();
+  // Quick actions mirror the surfaces this instance actually has. The gate hook
+  // re-reads the live config once it lands, so a toggle applies without a
+  // reload.
+  const qbankAvailable = useViewAvailable("qbank");
+  const flashcardsAvailable = useViewAvailable("flashcards");
+  const libraryAvailable = useViewAvailable("library");
+  const videosAvailable = useViewAvailable("videos");
 
   const rawUsername = propUsername || session.username || "User";
   const username = rawUsername.charAt(0).toUpperCase() + rawUsername.slice(1);
@@ -698,6 +706,7 @@ export function Dashboard({
             walkthrough="dash-qa-qbank"
             onPrefetch={() => prefetch("qbank")}
             onClick={() => onViewChange("qbank")}
+            hidden={!qbankAvailable}
           />
           <QuickAction
             icon={Layers}
@@ -705,6 +714,7 @@ export function Dashboard({
             subtitle={t("dash.qa.flashcards.sub")}
             onPrefetch={() => prefetch("flashcards")}
             onClick={() => onViewChange("flashcards")}
+            hidden={!flashcardsAvailable}
           />
           <QuickAction
             icon={BookOpen}
@@ -712,6 +722,7 @@ export function Dashboard({
             subtitle={t("dash.qa.library.sub", { n: articleCount || "…" })}
             onPrefetch={() => prefetch("library")}
             onClick={() => onViewChange("library")}
+            hidden={!libraryAvailable}
           />
           <QuickAction
             icon={PlayCircle}
@@ -719,6 +730,7 @@ export function Dashboard({
             subtitle={t("dash.qa.videos.sub", { n: videoCount || "…" })}
             onPrefetch={() => prefetch("videos")}
             onClick={() => onViewChange("videos")}
+            hidden={!videosAvailable}
           />
         </Stagger>
 
@@ -940,6 +952,7 @@ function QuickAction({
   onClick,
   onPrefetch,
   walkthrough,
+  hidden,
 }: {
   icon: React.ComponentType<{ className?: string }>;
   title: string;
@@ -947,8 +960,11 @@ function QuickAction({
   onClick: () => void;
   onPrefetch?: () => void;
   walkthrough?: string;
+  /** The engine behind this action is switched off for this instance. */
+  hidden?: boolean;
 }) {
   const { rtl } = useI18n();
+  if (hidden) return null;
   return (
     <Motion.button
       type="button"

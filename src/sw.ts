@@ -649,8 +649,7 @@ const runtimeCaching: RuntimeCaching[] = [
       return (
         p.startsWith("/assets/") ||
         p.startsWith("/fonts/") ||
-        p === "/manifest.webmanifest" ||
-        p === "/osler.config.json"
+        p === "/manifest.webmanifest"
       );
     },
     handler: new StaleWhileRevalidate({
@@ -916,10 +915,13 @@ async function precacheAppShell(client: Client | null, urls: string[]) {
       // Route shells share URLs across deploys while their bytes change, so
       // always revalidate them (page generations are build-versioned, so a
       // refresh here only ever updates the current generation). Only content-
-      // hashed chunks are immutable — `/osler.config.json` and
-      // `manifest.webmanifest` also live in STATIC_CACHE and MUST be
-      // re-fetched, or an instance that repoints its Worker or rebrands keeps
-      // serving the old values from the precache for 30 days.
+      // hashed chunks are immutable — `manifest.webmanifest` also lives in
+      // STATIC_CACHE and MUST be re-fetched, or an instance that repoints its
+      // Worker or rebrands keeps serving the old values from the precache for
+      // 30 days. (The instance config is no longer a fetchable document at
+      // all: it is baked into the bundle at build time, so there is nothing
+      // here to keep fresh, and a cache entry from an older install can never
+      // be asked for again.)
       const immutable = p.startsWith("/_next/static/");
       if (immutable) {
         const existing = await targetCache.match(u.href);

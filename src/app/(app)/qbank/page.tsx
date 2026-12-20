@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { QBankStudio } from "@/components/osler/qbank-studio";
 import { RouteReady } from "@/components/osler/route-ready";
+import { EngineGate } from "@/components/osler/engine-gate";
 import { HubSkeleton } from "@/components/osler/ui-primitives";
 
 /**
@@ -28,7 +29,9 @@ export default function QBankPage() {
   return (
     <Suspense fallback={<HubSkeleton statCount={0} cardCount={6} className="flex flex-col flex-1 min-h-0" />}>
       <RouteReady />
-      <QBankView />
+      <EngineGate view="qbank">
+        <QBankView />
+      </EngineGate>
     </Suspense>
   );
 }

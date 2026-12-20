@@ -25,10 +25,10 @@ const argOf = (name) => {
 };
 const expectApiUrl = argOf("--expect-api-url") || process.env.OSLER_EXPECT_API_URL || "";
 
-const configPath = join(out, "osler.config.json");
+const configPath = join("public", "osler.config.json");
 let config = null;
 if (!existsSync(configPath)) {
-  failures.push(`${configPath} is missing: the build did not emit the config the site serves. Run \`npm run build\` first.`);
+  failures.push(`${configPath} is missing: the build had no instance config to bake in.`);
 } else {
   try {
     config = JSON.parse(readFileSync(configPath, "utf8"));
@@ -36,6 +36,19 @@ if (!existsSync(configPath)) {
   } catch (error) {
     failures.push(`${configPath} is not valid JSON: ${error.message}`);
   }
+}
+
+// The site serves no config document: the public projection is baked into the
+// bundle and `scripts/strip-public-config.mjs` deletes the raw file from the
+// build. If it is back in `out/`, the deploy would publish the instance config
+// at /osler.config.json.
+const servedConfigPath = join(out, "osler.config.json");
+if (existsSync(servedConfigPath)) {
+  failures.push(
+    `${servedConfigPath} is in the build: the deployed site would serve the instance config at /osler.config.json. Run \`npm run build\` (its last step strips the file) before deploying.`,
+  );
+} else {
+  passes.push(`${servedConfigPath} is absent (the site serves no config document)`);
 }
 
 if (config) {

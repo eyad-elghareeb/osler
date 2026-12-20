@@ -20,6 +20,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { assetsBlock, decideAssets } from "../../../scripts/lib/worker-assets.mjs";
+import { checkBuiltConfig } from "../../../scripts/check-built-config.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const workerDir = join(here, "..");
@@ -42,6 +43,14 @@ if (assets.mode === "broken") {
 const args = ["wrangler", "deploy", "--var", `BUILD_VERSION:${version}`];
 let generatedConfig = null;
 if (assets.mode === "assets") {
+  // Worker-only hosting serves the app from this same upload, so the artifact
+  // check runs here too: this path had no config guard at all before, and a
+  // build with cloud settings missing would deploy silently.
+  const built = checkBuiltConfig({ root, outDir: join(root, "out") });
+  if (!built.ok) {
+    for (const line of built.failures) console.error(`FAIL ${line}`);
+    process.exit(1);
+  }
   generatedConfig = join(workerDir, ".wrangler.deploy.toml");
   // `directory` is written relative to the generated file, which sits beside
   // wrangler.toml, so the config stays portable across checkouts.

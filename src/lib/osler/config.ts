@@ -1,22 +1,33 @@
 /**
- * Osler configuration system — runtime-loaded, user-editable config file.
+ * Osler configuration system — build-baked public config, admin config on the
+ * server.
  *
- * The config file lives at `/osler.config.json` (served from `public/`). It is
- * fetched once on app boot and cached in-memory for the lifetime of the page.
- * The Tauri admin panel writes to the file on disk; in dev the user can edit
- * `public/osler.config.json` directly and reload.
+ * There are two configs, and the difference between them is the point:
  *
- * PUBLIC BY NECESSITY — never put a secret in this file. It is served from the
- * web root, so anyone can `GET /osler.config.json`, and the public client reads
- * it, so its values are already visible in the bundle and in every network
- * request. Inlining it at build time would relocate the values, not conceal
- * them, and would cost the edit-and-reload workflow. `cloud.apiUrl` is the
- * clearest case: the browser needs it to make every API call, so it cannot be
- * hidden even in principle. Genuine secrets (API tokens, JWT_SECRET,
- * GEMINI_ENCRYPTION_KEY, AUDIT_HMAC_KEY, OAuth secrets, Turnstile's *secret*
- * key) belong in the Worker's environment via `wrangler secret put`. The
- * admin-only copy at `_osler.config.json` in the R2 CONTENT bucket is the one
- * place privileged values may live. See docs/environment.md §4.0.
+ *   1. `public/osler.config.json` in the instance repo is the ADMIN document.
+ *      The Tauri admin app and the web admin write it; the Worker stores it at
+ *      `_osler.config.json` in R2. It may hold privileged keys (`worker`), and
+ *      it is never served as a file.
+ *   2. What this module reads is the PUBLIC PROJECTION of that document
+ *      (`public-config.ts`): site identity, engine toggles, themes, defaults,
+ *      the API URL, the teaching plan. `next.config.ts` projects it at build
+ *      time and bakes the result into the bundle as
+ *      `NEXT_PUBLIC_OSLER_CONFIG`, and `scripts/strip-public-config.mjs`
+ *      deletes the raw file from `out/` so the site does not serve a config
+ *      document at all.
+ *
+ * So `GET /osler.config.json` returns 404 on a deployed instance, and there is
+ * no key in the bundle that a student could not already see on screen. A
+ * secret never belongs in either config: genuine secrets (API tokens,
+ * JWT_SECRET, GEMINI_ENCRYPTION_KEY, AUDIT_HMAC_KEY, OAuth secrets,
+ * Turnstile's *secret* key) live in the Worker's environment via
+ * `wrangler secret put`. See docs/environment.md §4.0.
+ *
+ * When the instance has a Worker (`cloud.enabled`), the authoritative config
+ * is the one in R2: `loadConfig()` overlays `GET /v1/config` on the baked copy,
+ * so an admin who flips an engine toggle sees it take effect on the next page
+ * load with no rebuild and no redeploy. A static-only instance runs on the
+ * baked copy alone.
  *
  * The config drives:
  *   - Site name / tagline / short name (modular brand)
@@ -37,7 +48,6 @@
  *     helpers (`getSiteName()`, `isEngineEnabled()`, `getActiveTheme()`).
  */
 
-import { readLocal, writeLocal } from "@/lib/osler/local";
 import type { EngineType } from "./types";
 import { resolveSameOriginApiUrl } from "./same-origin";
 import type { UiLang, ContentLangFilter } from "./i18n/languages";
@@ -997,9 +1007,6 @@ export type BuiltinThemeId = (typeof BUILTIN_THEME_IDS)[number];
 
 /* ─────────────────────────── Loader ───────────────────────────────── */
 
-const CONFIG_URL = "/osler.config.json";
-const STORAGE_KEY = "osler-config-cache";
-
 let cached: OslerConfig | null = null;
 let loadingPromise: Promise<OslerConfig> | null = null;
 let bootPromise: Promise<OslerConfig> | null = null;
@@ -1301,32 +1308,52 @@ function preconnectCloudApi(cfg: OslerConfig): void {
 }
 
 /**
- * Boot-time config read: the static bundle file ONLY, never the cross-origin
+ * The config the build baked in — `NEXT_PUBLIC_OSLER_CONFIG`, produced by
+ * `next.config.ts` from the public projection of the instance config. Reading
+ * it costs nothing: no request, no parse of a served file, and it is available
+ * on the very first render.
+ */
+function bundledRawConfig(): unknown {
+  const raw = process.env.NEXT_PUBLIC_OSLER_CONFIG;
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return {};
+  }
+}
+
+/** Memoized merge of the bundled config over DEFAULT_CONFIG. */
+let bundledMerged: OslerConfig | null = null;
+function bundledConfig(): OslerConfig {
+  if (!bundledMerged) bundledMerged = mergeConfig(bundledRawConfig());
+  return bundledMerged;
+}
+
+/**
+ * Boot-time config read: the baked copy ONLY, never the cross-origin
  * `/v1/config` overlay. Session restoration only needs to know whether cloud
  * is enabled and which session keys to look for; waiting for the Worker here
  * transferred its cold-start/RTT straight into first meaningful paint (a
  * 2-second delayed Worker cost ~16 seconds of LCP in an A/B run). The full
  * overlay still loads in the background via `loadConfig()`.
+ *
+ * Resolves synchronously — there is nothing to fetch any more.
  */
 export function loadBootConfig(): Promise<OslerConfig> {
   if (bootPromise) return bootPromise;
-  bootPromise = (async () => {
-    try {
-      const res = await fetch(CONFIG_URL, { signal: AbortSignal.timeout(4000) });
-      if (!res.ok) throw new Error(`config ${res.status}`);
-      return mergeConfig((await res.json()) as unknown);
-    } catch {
-      // localStorage mirror first, then defaults — same fallback as loadConfig.
-      return getConfig();
-    }
-  })();
+  bootPromise = Promise.resolve(bundledConfig());
   return bootPromise;
 }
 
 /**
- * Load the Osler config. Fetches `/osler.config.json` once, caches the result
- * in-memory. On any failure (fetch error, parse error), returns the default
- * config so the app always boots.
+ * Load the authoritative config: the baked public copy, with the instance's
+ * live config from the Worker overlaid on top when cloud is enabled.
+ *
+ * The overlay is deliberately awaited rather than fire-and-forget: consumers
+ * resolve `.then()` on `loadConfig()` and must never see a pre-overlay config
+ * (the Curriculum button latched empty that way). Any failure keeps the baked
+ * copy, so the app always boots.
  *
  * Safe to call from client components only.
  */
@@ -1335,37 +1362,15 @@ export async function loadConfig(): Promise<OslerConfig> {
   if (loadingPromise) return loadingPromise;
 
   loadingPromise = (async () => {
-    try {
-      const res = await fetch(CONFIG_URL);
-      if (!res.ok) {
-        cached = cloneConfig(DEFAULT_CONFIG);
-        return cached;
-      }
-      const staticRaw = (await res.json()) as unknown;
-      cached = mergeConfig(staticRaw);
-      // Cloud overlay is deliberately awaited rather than fire-and-forget:
-      // consumers resolve `.then()` on `loadConfig()` and must never see a
-      // pre-overlay config (the Curriculum button latched empty that way).
-      await fetchCloudConfigOverlay(staticRaw);
-      // Persist a copy to localStorage so subsequent boots can read it
-      // synchronously (avoids a flash of default config before fetch resolves).
-      writeLocal(STORAGE_KEY, JSON.stringify(cached));
-      return cached;
-    } catch {
-      // Network/parse failure — fall back to cached localStorage value if any,
-      // otherwise the default config.
-      try {
-        const stored = readLocal(STORAGE_KEY);
-        if (stored) {
-          cached = mergeConfig(JSON.parse(stored));
-          return cached;
-        }
-      } catch {
-        // ignore
-      }
-      cached = cloneConfig(DEFAULT_CONFIG);
+    const raw = bundledRawConfig();
+    const base = mergeConfig(raw);
+    // No Worker, nothing to ask: the baked copy IS this instance's config.
+    if (!base.cloud.enabled || !base.cloud.apiUrl) {
+      cached = base;
       return cached;
     }
+    cached = await fetchCloudConfigOverlay(raw, base);
+    return cached;
   })().then((cfg) => {
     // Applied to the STORED promise so every concurrent and later caller gets
     // the warmed socket, not just the one that won the race to start the load.
@@ -1377,27 +1382,30 @@ export async function loadConfig(): Promise<OslerConfig> {
 }
 
 /**
- * Overlay the admin-edited R2 config over the static bundle's raw JSON.
- * Object sections merge shallowly (cloud keys win, static sections kept),
- * arrays and scalars replace outright, then `mergeConfig` normalizes the
- * layered object exactly like the static path did. Never throws.
+ * Overlay the instance's live config (the Worker's `GET /v1/config`, which is
+ * itself a public projection — see `public-config.ts`) over the baked copy.
+ * Object sections merge shallowly (live keys win, baked sections kept), arrays
+ * and scalars replace outright, then `mergeConfig` normalizes the layered
+ * object exactly like the baked path did.
+ *
+ * Returns `base` unchanged on any failure; never throws.
  */
-async function fetchCloudConfigOverlay(staticRaw: unknown): Promise<void> {
+async function fetchCloudConfigOverlay(bundledRaw: unknown, base: OslerConfig): Promise<OslerConfig> {
   try {
-    if (!cached?.cloud?.enabled || !cached.cloud.apiUrl) return;
-    const base = cached.cloud.apiUrl.replace(/\/$/, "");
-    // Bounded so an unreachable Worker never stalls boot — the static copy
+    if (!base.cloud?.enabled || !base.cloud.apiUrl) return base;
+    const apiBase = base.cloud.apiUrl.replace(/\/$/, "");
+    // Bounded so an unreachable Worker never stalls boot — the baked copy
     // stands in until the next page load retries.
-    const res = await fetch(`${base}/v1/config`, {
+    const res = await fetch(`${apiBase}/v1/config`, {
       headers: { accept: "application/json" },
       signal: AbortSignal.timeout(4000),
     });
-    if (!res.ok) return;
+    if (!res.ok) return base;
     const cloudRaw = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-    const baseRaw = (staticRaw && typeof staticRaw === "object" && !Array.isArray(staticRaw)
-      ? staticRaw
+    const baseRaw = (bundledRaw && typeof bundledRaw === "object" && !Array.isArray(bundledRaw)
+      ? bundledRaw
       : {}) as Record<string, unknown>;
-    if (!cloudRaw || typeof cloudRaw !== "object" || Array.isArray(cloudRaw)) return;
+    if (!cloudRaw || typeof cloudRaw !== "object" || Array.isArray(cloudRaw)) return base;
     const layered: Record<string, unknown> = { ...baseRaw };
     for (const [key, val] of Object.entries(cloudRaw)) {
       const prev = layered[key];
@@ -1407,10 +1415,10 @@ async function fetchCloudConfigOverlay(staticRaw: unknown): Promise<void> {
           ? { ...(prev as Record<string, unknown>), ...(val as Record<string, unknown>) }
           : val;
     }
-    cached = mergeConfig(layered);
-    writeLocal(STORAGE_KEY, JSON.stringify(cached));
+    return mergeConfig(layered);
   } catch {
-    // keep the static config
+    // keep the baked config
+    return base;
   }
 }
 
@@ -1430,38 +1438,26 @@ export function getConfig(): OslerConfig {
  */
 function getConfigUnresolved(): OslerConfig {
   if (cached) return cached;
-  // Try localStorage cache (synchronous) so first paint matches last boot.
-  // Deliberately NOT assigned to `cached`: assigning here would make the
-  // subsequent loadConfig() short-circuit on the stale copy and never fetch
-  // /osler.config.json, so newly added config keys (e.g. a newly enabled
-  // engine plugin) would never reach clients that booted before the change.
-  if (typeof window !== "undefined") {
-    try {
-      const stored = readLocal(STORAGE_KEY);
-      if (stored) return mergeConfig(JSON.parse(stored));
-    } catch {
-      // ignore
-    }
-  }
-  return DEFAULT_CONFIG;
+  // The build baked this instance's public config into the bundle, so the very
+  // first paint already has the real site name, engine toggles and API URL —
+  // no fetch, no flash of defaults. `loadConfig()` still overlays the live
+  // Worker copy on top when there is one.
+  return bundledConfig();
 }
 
 /**
- * True once real config is available synchronously — resolved in memory or
- * mirrored from a previous boot in localStorage. Lets first-paint code
- * (theme, session bootstrap) distinguish "config says cloud is off" from
- * "config hasn't loaded yet and defaults are standing in".
+ * True once real config is available synchronously — which, since the build
+ * bakes the public config in, is always. Kept because first-paint code (theme,
+ * session bootstrap) uses it to tell "the config says cloud is off" from
+ * "the config hasn't arrived yet"; that distinction no longer exists.
  */
 export function isConfigCached(): boolean {
-  if (cached) return true;
-  if (typeof window === "undefined") return false;
-  return readLocal(STORAGE_KEY) !== null;
+  return true;
 }
 
 /** Replace the in-memory cache (used after admin writes a new config). */
 export function setCachedConfig(cfg: OslerConfig): void {
   cached = cfg;
-  writeLocal(STORAGE_KEY, JSON.stringify(cfg));
 }
 
 /* ─────────────────────────── Helpers ──────────────────────────────── */

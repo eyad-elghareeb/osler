@@ -8,6 +8,7 @@ import {
   Palette,
   Languages,
   Sparkles,
+  LayoutGrid,
   RotateCcw,
   Info,
   ShieldAlert,
@@ -57,6 +58,7 @@ import { LanguageSettingsSection } from "@/components/osler/settings/language-se
 import { ThemeSettingsSection } from "@/components/osler/settings/theme-section";
 import { AiSettingsSection } from "@/components/osler/settings/ai-section";
 import { ApiTokensSection } from "@/components/osler/settings/api-tokens-section";
+import { EnginesSettingsSection } from "@/components/osler/settings/engines-section";
 import { PlanSettingsSection } from "@/components/osler/settings/plan-section";
 import { AiProviderSettingsSection } from "@/components/osler/settings/ai-provider-section";
 import { InstanceSettingsSection } from "@/components/osler/settings/instance-section";
@@ -75,6 +77,7 @@ const SECTIONS: AdminSectionDef[] = [
   { id: "appearance", labelKey: "admin.settings.section.appearance", descriptionKey: "admin.settings.section.appearance.desc", icon: Palette },
   { id: "language", labelKey: "admin.settings.section.language", descriptionKey: "admin.settings.section.language.desc", icon: Languages },
   { id: "ai", labelKey: "admin.settings.section.ai", descriptionKey: "admin.settings.section.ai.desc", icon: Sparkles },
+  { id: "engines", labelKey: "admin.settings.section.engines", descriptionKey: "admin.settings.section.engines.desc", icon: LayoutGrid },
   { id: "apiTokens", labelKey: "admin.settings.section.apiTokens", descriptionKey: "admin.settings.section.apiTokens.desc", icon: Bot },
   { id: "plan", labelKey: "admin.settings.section.plan", descriptionKey: "admin.settings.section.plan.desc", icon: Gauge },
   { id: "instance", labelKey: "admin.settings.section.instance", descriptionKey: "admin.settings.section.instance.desc", icon: ShieldCheck },
@@ -105,6 +108,8 @@ function renderSection(id: string) {
       return <LanguageSettingsSection />;
     case "ai":
       return <AiSettingsSection />;
+    case "engines":
+      return <EnginesSettingsSection />;
     case "apiTokens":
       return <ApiTokensSection />;
     case "plan":

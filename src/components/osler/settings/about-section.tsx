@@ -161,7 +161,7 @@ export function AboutSettingsSection() {
 
       <Card className="p-4">
         <div className="text-xs text-muted-foreground">
-          {t("settings.about.configPath", { path: "/osler.config.json" })}
+          {t("settings.about.instanceConfig")}
         </div>
       </Card>
 

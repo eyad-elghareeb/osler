@@ -20,10 +20,20 @@ wrong rather than a warning you can scroll past:
 npm run build && npm run check:deploy
 ```
 
-It fails when the build carries a config with cloud sign-in and sync off (the
-repo default), when the API URL is empty or not https, when the Turnstile site
-key is missing, or when no built bundle contains pdf.js - the reader cannot
-open a document without it. To pin the URL for a particular deploy:
+Both deploy scripts run the config half of this themselves — `deploy:pages` and
+`deploy:worker` call `scripts/check-built-config.mjs` before they upload
+anything, so a build cannot reach the network with the wrong config even if
+someone skips the manual step. That check asserts the two halves of one
+invariant: the artifact contains the baked public config (this instance's site
+name next to the schema marker), and it does **not** contain
+`osler.config.json` — the config document is not served, so shipping it would
+publish the admin config at `/osler.config.json`.
+
+`check:deploy` reads `public/osler.config.json` (the build input) and fails when
+cloud sign-in and sync are off (the repo default), when the API URL is empty or
+not https, when the Turnstile site key is missing, when `out/osler.config.json`
+is back in the build, or when no built bundle contains pdf.js - the reader
+cannot open a document without it. To pin the URL for a particular deploy:
 
 ```bash
 npm run check:deploy -- --expect-api-url https://your-worker.workers.dev

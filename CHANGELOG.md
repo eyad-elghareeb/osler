@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### The instance config is no longer public
+
+`GET /v1/config` returned the whole admin config document to anyone,
+unauthenticated. The filter in front of it was a **denylist** — `worker.cohorts`,
+`worker.billing.paidPacks` and plan `packIds` were excluded one by one — so
+every admin-only key was public until somebody remembered to exclude it, and the
+deployed instance published `worker.paidPlan`. `GET /osler.config.json` served
+the same document from the web root on every instance.
+
+- `cloudflare/worker/src/public-config-fields.ts` is now the single allowlist
+  (site, engines, themes, defaults, cloud, `email.enabled`, curriculum,
+  contentOrder). The Worker's `/v1/config` and the frontend build both read it;
+  anything not named there — `worker`, `wizard`, `$comment`, and every section
+  added later — stays on the server.
+- The site serves no config file: the projection is baked into the bundle as
+  `NEXT_PUBLIC_OSLER_CONFIG`, and `scripts/strip-public-config.mjs` deletes
+  `out/osler.config.json` after the export. `check-deploy.mjs` fails if it comes
+  back.
+- Engine toggles are enforced on the server: `/v1/content` and
+  `/v1/content-manifests` answer 404 for a category whose engines are all off.
+- New **Admin → Settings → Sections** card switches each engine on or off and
+  renames its label for students, live, with no rebuild. Disabling keeps the
+  content.
+- Fixed: the Learn hub memoized its module list with `useMemo(..., [])`, so a
+  config change never reached it without a remount.
+- The config invariant is checked on the deploy path, not in a doc:
+  `scripts/check-built-config.mjs` asserts the artifact carries the baked public
+  config and no `osler.config.json`, and both `deploy:pages` and `deploy:worker`
+  call it before uploading. The worker-only path had no config guard at all.
+- The service worker no longer has a stale-while-revalidate route for
+  `/osler.config.json`, so an installed PWA cannot resurrect a cached copy of a
+  document that is no longer served.
+
 > **Read this section as a running list, not as a description of the tree.** It
 > accumulated entries over many months and has not been re-verified line by line
 > against the current code. The authoritative, per-area account of everything

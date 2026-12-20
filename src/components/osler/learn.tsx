@@ -117,10 +117,10 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
   }, []);
 
   // Filter out modules whose engine plugin is disabled in osler.config.
-  const modules = React.useMemo(
-    () => ALL_MODULES.filter((m) => isEngineEnabled(m.engine)),
-    [],
-  );
+  // Recomputed on every render (the list is five entries) so a toggle that
+  // arrives with the live config applies without a remount — the previous
+  // `useMemo(..., [])` latched the first render's defaults forever.
+  const modules = ALL_MODULES.filter((m) => isEngineEnabled(m.engine));
 
   // Manifest counts and titles arrive without downloading every pack body.
   // PDFs are counted per FILE (a library leaf holds articles and PDFs side by

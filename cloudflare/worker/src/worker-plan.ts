@@ -17,6 +17,13 @@ import { readConfigForRequest } from "./caching";
 import { ACCESS_OPEN, parseAccessSettings, type AccessSettings } from "./access";
 import { EMPTY_COHORTS, allowedOriginSet, parseCohortSettings, type CohortSettings } from "./tenant";
 import { EMPTY_BILLING, parseBillingSettings, type BillingSettings } from "./entitlements";
+import {
+  categoryEnabledIn,
+  engineEnabledIn,
+  parseEngineSettings,
+  type EngineId,
+  type EngineSettings,
+} from "./engine-gate";
 
 export interface PlanEnv {
   CONTENT?: R2Bucket;
@@ -34,7 +41,11 @@ const PLAN_TTL_MS = 60_000;
 const PLAN_FAILURE_RETRY_MS = 5_000;
 let retryPlanAt = 0;
 
-let planMemory: { paid: boolean; guestEpoch: number; access: AccessSettings; cohorts: CohortSettings; origins: Set<string>; emailProvider: EmailProviderChoice | null; billing: BillingSettings; at: number } | null = null;
+let planMemory: { paid: boolean; guestEpoch: number; access: AccessSettings; cohorts: CohortSettings; origins: Set<string>; emailProvider: EmailProviderChoice | null; billing: BillingSettings; engines: EngineSettings; at: number } | null = null;
+
+/** The engine toggles before the first config read — the defaults, so an
+ *  instance is never briefly missing a surface it has always had. */
+const DEFAULT_ENGINES: EngineSettings = parseEngineSettings(null);
 
 /** The delivery provider an operator has chosen, or null for "whatever is
  *  configured". Kept as the literal strings the email module understands. */
@@ -64,7 +75,7 @@ export async function refreshWorkerPlan(env: PlanEnv): Promise<void> {
   const now = Date.now();
   if (planMemory && (now < retryPlanAt || now - planMemory.at < PLAN_TTL_MS)) return;
   try {
-    const cfg = await readConfigForRequest<{ worker?: { paidPlan?: unknown; guestEpoch?: unknown; access?: unknown; cohorts?: unknown; origins?: unknown; email?: unknown; billing?: unknown } }>(env);
+    const cfg = await readConfigForRequest<{ engines?: unknown; worker?: { paidPlan?: unknown; guestEpoch?: unknown; access?: unknown; cohorts?: unknown; origins?: unknown; email?: unknown; billing?: unknown } }>(env);
     // readWorkerConfig returns null on ANY read failure. Keep the last known
     // plan in that case instead of silently dropping a paid instance to the
     // 40-op free ledger for a minute.
@@ -97,6 +108,10 @@ export async function refreshWorkerPlan(env: PlanEnv): Promise<void> {
       // needs to know which packs are sold before it answers, and that answer
       // must never cost a second R2 read on the hot path.
       billing: parseBillingSettings(cfg?.worker?.billing),
+      // Engine toggles ride the same read. The content routes answer 404 for a
+      // category whose engines are all off, and that check sits on the hot
+      // path — it must never cost a second R2 read per pack request.
+      engines: parseEngineSettings(cfg?.engines),
       at: now,
     };
   } catch {
@@ -146,6 +161,25 @@ export function billingSettings(): BillingSettings {
   return planMemory?.billing ?? EMPTY_BILLING;
 }
 
+/** The instance's engine toggles, from the same cached read. Before the first
+ *  successful read — and after a failed one — every engine is at its default,
+ *  which is the behaviour every instance had before the toggles were enforced
+ *  server-side. */
+export function engineSettings(): EngineSettings {
+  return planMemory?.engines ?? DEFAULT_ENGINES;
+}
+
+/** True when the engine is on for this instance. */
+export function engineEnabled(id: EngineId): boolean {
+  return engineEnabledIn(engineSettings(), id);
+}
+
+/** True when at least one engine behind a content category is on. Unknown
+ *  categories are never gated (see CATEGORY_ENGINES). */
+export function engineCategoryEnabled(category: string): boolean {
+  return categoryEnabledIn(engineSettings(), category);
+}
+
 export function isPaidPlan(): boolean {
   return planMemory?.paid === true;
 }
@@ -176,6 +210,6 @@ export function invalidateWorkerPlan(): void {
 }
 
 /** Test seam: set the cached plan and guest epoch without a config read. */
-export function __setWorkerPlanForTests(paid: boolean, guestEpoch: number, access: AccessSettings = ACCESS_OPEN, cohorts: CohortSettings = EMPTY_COHORTS, origins: Set<string> = new Set<string>(), emailProvider: EmailProviderChoice | null = null, billing: BillingSettings = EMPTY_BILLING): void {
-  planMemory = { paid, guestEpoch, access, cohorts, origins, emailProvider, billing, at: Date.now() };
+export function __setWorkerPlanForTests(paid: boolean, guestEpoch: number, access: AccessSettings = ACCESS_OPEN, cohorts: CohortSettings = EMPTY_COHORTS, origins: Set<string> = new Set<string>(), emailProvider: EmailProviderChoice | null = null, billing: BillingSettings = EMPTY_BILLING, engines: EngineSettings = DEFAULT_ENGINES): void {
+  planMemory = { paid, guestEpoch, access, cohorts, origins, emailProvider, billing, engines, at: Date.now() };
 }

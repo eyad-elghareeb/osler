@@ -341,51 +341,48 @@ writes it when someone signs in, and a script can write it directly. See
 
 ## 4. `osler.config.json` schema reference
 
-The runtime config file at `public/osler.config.json` is the central knob for white-labelling Osler. It's fetched by the frontend on boot, merged over the hard-coded `DEFAULT_CONFIG` in `src/lib/osler/config.ts`, and cached in `localStorage` for synchronous reads on subsequent boots.
+The runtime config at `public/osler.config.json` is the central knob for white-labelling Osler. It is the instance's admin document: the build projects it onto the public schema and bakes that into the bundle, and the client merges it over the hard-coded `DEFAULT_CONFIG` in `src/lib/osler/config.ts`. When the instance has a Worker, the live copy from `GET /v1/config` overlays the baked one.
 
 > **Source of truth:** `src/lib/osler/config.ts`. The TypeScript interfaces there (`OslerConfig`, `SiteConfig`, `CloudConfig`, etc.) are the schema. This document is a human-readable mirror.
 
-### 4.0 It is public by necessity — do not put secrets here
+### 4.0 It is not served, and it is projected
 
-`osler.config.json` is served from the web root, so `GET /osler.config.json` returns it to anyone. **This is not a leak to fix, and inlining it at build time would not fix it.** Two independent reasons:
+The config is no longer a document the site serves. Two things changed:
 
-1. **The values are consumed by the browser, so they are already public.** The two that look sensitive cannot be otherwise:
-   - `cloud.apiUrl` — the client needs it to make *every* API call, so it appears in every request, every error message, and the network tab. Hiding it is impossible.
-   - `cloud.turnstileSiteKey` — a public key by Cloudflare's own design; the matching `TURNSTILE_SECRET_KEY` is the secret, and it lives in the Worker's environment (see [§2.2](#22-optional-variables)), never in this file.
-2. **Embedding would only relocate the values, not conceal them.** Moving the file into the JS bundle via a `next.config.ts` `env` inlining still ships every value to the client, where it is greppable. The only thing removed is one convenient enumeration endpoint — while costing the edit-and-reload workflow the desktop app's Config screen and [`SELF-HOSTING.md`](../SELF-HOSTING.md) both depend on.
+1. **The site serves no config file.** `next.config.ts` projects
+   `public/osler.config.json` onto the public schema
+   (`cloudflare/worker/src/public-config-fields.ts`) and bakes the result into
+   the bundle as `NEXT_PUBLIC_OSLER_CONFIG`; `scripts/strip-public-config.mjs`
+   then deletes the raw file from `out/` as the last build step. On a deployed
+   instance `GET /osler.config.json` is a 404. The file stays in the repo
+   because the Tauri admin app and every instance script writes it there.
+2. **The live copy is a projection too.** `GET /v1/config` answers from the
+   admin document in R2 (`_osler.config.json`) through the same allowlist. The
+   filter used to be a denylist, so a privileged key was public until somebody
+   remembered to exclude it: the deployed instance published
+   `worker.paidPlan`, and `worker.cohorts` / `worker.billing.paidPacks` were
+   only excluded one by one. Now everything not named in
+   `public-config-fields.ts` stays on the server, including any section added
+   later.
 
-The genuine, if modest, concern is **instance fingerprinting**: a single request reveals your brand, which engines are enabled, the AI model, the P2P sync room name, and your Worker hostname. If that matters for your deployment, the lever is the config's *contents* (drop `defaults.sync.defaultRoom`, trim unused themes), not its transport.
+Public by necessity, and still not secret: `cloud.apiUrl` (the browser needs it
+to make every API call) and `cloud.turnstileSiteKey` (a public key; the matching
+`TURNSTILE_SECRET_KEY` is the secret and lives in the Worker environment).
+Those are values a student's browser must have, so hiding them is impossible in
+principle. What is no longer public is everything else: the plan flag, the
+cohort map, the billing catalogue, the cache switches, the guest epoch, the
+first-run wizard state, and any future admin-only section.
 
-**Rule of thumb:** anything in this file must be safe for an anonymous visitor to read. Genuine secrets — API tokens, `JWT_SECRET`, `GEMINI_ENCRYPTION_KEY`, `AUDIT_HMAC_KEY`, OAuth client secrets, Turnstile's secret key — belong in the Worker's environment via `wrangler secret put`, and are listed in [§2](#2-cloudflare-worker-environment-variables--secrets).
+**Rule of thumb:** anything in `public/osler.config.json` that the student app
+renders may go in the allowlist; everything else belongs in `worker.*` (or a
+new admin-only section) and never leaves the server. Genuine secrets - API
+tokens, `JWT_SECRET`, `GEMINI_ENCRYPTION_KEY`, `AUDIT_HMAC_KEY`, OAuth client
+secrets, Turnstile's secret key - belong in the Worker's environment via
+`wrangler secret put`, and are listed in section 2 of this document.
 
-> A second, admin-only copy of the site config also exists at `_osler.config.json` in the R2 `CONTENT` bucket, readable and writable only through the Worker's admin endpoints (`read_config` / `update_config`). That copy *can* hold privileged values; this one cannot, because the public client reads it too.
-
-**Design rules** (from `config.ts`):
-
-- Every field is **optional**. Missing keys fall back to `DEFAULT_CONFIG`.
-- The loader **never throws**. A fetch failure or JSON parse error returns the default config so the app always boots.
-- Arrays in `themes.custom` are **replaced**, not merged, when present in the user's config.
-- Engine entries are **per-engine** merged: missing engines default to `{ enabled: true }`.
-
-The full top-level shape:
-
-```ts
-interface OslerConfig {
-  schemaVersion: number;
-  site: SiteConfig;
-  engines: Partial<Record<EngineType, EnginePluginConfig>>;
-  themes: { default: string; custom: CustomThemeConfig[] };
-  defaults: {
-    view: DefaultView;
-    language: LanguageDefaultsConfig;
-    quiz: QuizDefaultsConfig;
-    ai: AiDefaultsConfig;
-    sync: SyncDefaultsConfig;
-  };
-  cloud: CloudConfig;
-  wizard: WizardConfig;
-}
-```
+`npm run test:config-exposure` holds this together: it asserts the projection
+drops admin-only sections and fields, that the loader fetches no config
+document, and (after a build) that `out/osler.config.json` is gone.
 
 ### 4.1 `schemaVersion`
 

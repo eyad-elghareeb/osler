@@ -146,6 +146,9 @@ export const en = {
     "learn.flashcards.desc": "Spaced-repetition study decks",
     "learn.osce.title": "OSCE",
     "learn.osce.desc": "Clinical skills & exam stations",
+    "engine.off.title": "This section is turned off",
+    "engine.off.body": "Your institute has switched this section off for this instance. If you think it should be here, ask whoever runs it.",
+    "engine.off.back": "Back to Learn",
     "learn.videos.title": "Videos",
     "learn.videos.desc": "Clinical video lectures & skills",
     "learn.notes.title": "Notes",
@@ -2029,6 +2032,7 @@ export const en = {
     "settings.about.githubDesc":
       "Osler is open source. File issues, contribute, or fork the project on GitHub.",
     "settings.about.configPath": "Configuration file: {path}",
+    "settings.about.instanceConfig": "This instance is configured by whoever runs it. The configuration is not published to students.",
     "settings.section.sync.open": "Open Sync Page",
     "settings.section.agents": "AI Agents",
     "settings.section.agents.desc": "Connect an AI assistant to your study data",

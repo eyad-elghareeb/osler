@@ -146,6 +146,9 @@ export const ar = {
     "learn.flashcards.desc": "مجموعات المذاكرة بالتكرار المتباعد",
     "learn.osce.title": "OSCE",
     "learn.osce.desc": "المحطات السريرية ومهارات الامتحان",
+    "engine.off.title": "هذا القسم مغلق",
+    "engine.off.body": "أوقف مسؤول النسخة هذا القسم. لو محتاجه، كلّم اللي بيدير النسخة.",
+    "engine.off.back": "رجوع إلى التعلّم",
     "learn.videos.title": "الفيديوهات",
     "learn.videos.desc": "محاضرات ومهارات سريرية بالفيديو",
     "learn.notes.title": "الملاحظات",
@@ -2029,6 +2032,7 @@ export const ar = {
     "settings.about.githubDesc":
       "أوسلر مفتوح المصدر. أبلغ عن الأخطاء أو ساهم أو قم بعمل نسخة من المشروع على GitHub.",
     "settings.about.configPath": "ملف الإعداد: {path}",
+    "settings.about.instanceConfig": "هذه النسخة يضبطها من يديرها، وإعداداتها لا تُنشر للطلبة.",
     "settings.section.sync.open": "فتح صفحة المزامنة",
     "settings.section.agents": "وكلاء الذكاء الاصطناعي",
     "settings.section.agents.desc": "اربط مساعدًا ذكيًا ببيانات دراستك",

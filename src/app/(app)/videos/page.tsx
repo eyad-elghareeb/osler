@@ -7,6 +7,7 @@ import { HubSkeleton } from "@/components/osler/ui-primitives";
 import { resilientImport } from "@/lib/osler/dynamic-import";
 import { withChunkBoundary } from "@/components/osler/lazy-tools";
 import { RouteReady } from "@/components/osler/route-ready";
+import { EngineGate } from "@/components/osler/engine-gate";
 
 /**
  * Videos hub + player, driven by `?video=<video id>` (an exact video) or
@@ -18,7 +19,9 @@ export default function VideosPage() {
   return (
     <Suspense fallback={null}>
       <RouteReady />
-      <VideosView />
+      <EngineGate view="videos">
+        <VideosView />
+      </EngineGate>
     </Suspense>
   );
 }

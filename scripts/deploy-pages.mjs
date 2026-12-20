@@ -1,6 +1,17 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
 import { NPX, NPX_SHELL } from "./lib/npx.mjs";
+import { checkBuiltConfig } from "./check-built-config.mjs";
+
+// The artifact check, on the deploy path itself rather than in a doc: a build
+// with no baked config deploys an instance with sign-in and sync silently off,
+// and a build that still carries osler.config.json publishes the admin config
+// to anyone. Neither is allowed to reach the network.
+const built = checkBuiltConfig();
+if (!built.ok) {
+  for (const line of built.failures) console.error(`FAIL ${line}`);
+  process.exit(1);
+}
 
 const projectName = process.env.CF_PAGES_PROJECT?.trim();
 if (!projectName || !/^[a-z0-9][a-z0-9-]{0,62}$/i.test(projectName)) {

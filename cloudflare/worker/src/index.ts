@@ -225,7 +225,7 @@ import type { EmailJob } from "./queue";
 import { turnstileResponseValid } from "./turnstile-check";
 import { GUEST_RENEW_GRACE_MS, GUEST_TOKEN_TTL_MS, guestTokenFromRequest, mediaTokenFromRequest, mintGuestToken, mintMediaToken, verifyGuestToken, verifyMediaToken, type GuestIdentity } from "./guest-credential";
 import { MAX_PDF_BYTES, extractPdfPages, looksLikePdf } from "./mcp/pdf-text";
-import { refreshWorkerPlan, invalidateWorkerPlan, accessSettings, billingSettings, cohortSettings, allowedOrigins, emailProviderChoice } from "./worker-plan";
+import { refreshWorkerPlan, invalidateWorkerPlan, accessSettings, billingSettings, cohortSettings, allowedOrigins, emailProviderChoice, engineCategoryEnabled } from "./worker-plan";
 import { COHORT_ECHO_HEADER, adminCohortScope, cohortEchoFor } from "./admin-cohort";
 import { DEFAULT_ALLOWANCE, capWindows, geminiEndpointAllowed } from "./ai-policy";
 import { planCohortMove, type CohortMoveEntitlements } from "./cohort-move";
@@ -234,7 +234,7 @@ import { TOKENS_PER_ANSWER, allowanceForPlan, billingEnabled, grantEntitlement, 
 import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortForHost, cohortOf, hostSetOf, mayMintForCohort, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
 import { blockedPacksFor, filterManifestTree, isStaffRole, packAccessFor, paidGuardBucket, readerCoversCohort, requestReader, type ContentReader } from "./pack-access";
 import { effectiveRole, isAdminRole, isMissingScopeTable, isRole, parseScopes, roleWritePlan } from "./roles";
-import { publicWorkerConfig } from "./public-config";
+import { publicConfig } from "./public-config";
 import {
   accessPreview,
   guestRenewalCapMs,
@@ -8126,6 +8126,13 @@ export default {
           return json({ error: "Not found" }, 404, origin, log);
         }
         if (!contentPath || contentPath.includes("..") || contentPath.includes("\\") || contentPath.startsWith("/") || /[\u0000-\u001f]/.test(contentPath)) return json({ error: "Not found" }, 404, origin, log);
+        // A disabled engine is gone from the surface, not hidden behind it: its
+        // packs answer 404 exactly like a pack that was never published. The
+        // check runs before the paid verdict and before any cache lookup, so a
+        // cached copy cannot outlive the switch and a sold pack in a disabled
+        // engine stops opening too. `engineCategoryEnabled` reads the isolate's
+        // cached config (one read a minute), so this costs no R2 read here.
+        if (!engineCategoryEnabled(contentPath.split("/")[0])) return json({ error: "Not found" }, 404, origin, log);
         // A pack sold on its own needs a live grant. This runs after the
         // credential and cohort check and before any cache lookup, and it
         // turns the shared edge cache off below: those bytes are no longer the
@@ -8504,7 +8511,7 @@ export default {
                 const { tracks, tree, courses, updatedAt } = await readCurriculumDoc(env);
                 cfg = { ...stored, curriculum: { ...(stored.curriculum as Record<string, unknown> | undefined), tracks, tree, courses, updatedAt } };
               } catch { /* serve the original config if curriculum is unavailable */ }
-              payload = publicWorkerConfig(cfg);
+              payload = publicConfig(cfg) ?? {};
             }
             return new Response(JSON.stringify(payload), {
               status: 200,
@@ -8532,6 +8539,9 @@ export default {
         const knownFile = /^manifest\.json$/i.test(manifestPath.split("/").slice(1).join("/"));
         if (!manifestPath || !category || !knownFile || !(category in CATEGORY_TYPE_MAP)) return json({ error: "Not found" }, 404, origin, log);
         if (manifestPath.includes("..") || manifestPath.includes("\\")) return json({ error: "Not found" }, 404, origin, log);
+        // Same rule as the content route: a disabled engine's manifest 404s, so
+        // the hub cannot list a pack it would refuse to open.
+        if (!engineCategoryEnabled(category)) return json({ error: "Not found" }, 404, origin, log);
         // A manifest is a list, and a list has to OMIT what the reader cannot
         // open — a paid pack's title, path and counts are the pack's contents in
         // miniature. Filtering makes the body reader-specific, so on an instance
