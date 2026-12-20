@@ -9,10 +9,12 @@
 // same one the content gate and the AI budget use — and this component only
 // prints them.
 //
-// The honest-empty rule: an instance with no plans configured answers
-// `{ plan: null }`, and then this renders nothing at all. Most instances sell
-// nothing, and a student should not meet an empty box explaining a feature
-// their school does not have.
+// The honest-empty rule, corrected: an instance that sells nothing answers
+// `{ plan: null, ai: null, storage: null, packs: [] }` and this renders
+// nothing. An account with no PLAN but a real allowance, real storage or a pack
+// it owns is a different answer and gets shown — hiding it told a student whose
+// plan lapsed that they owned nothing, while the content gate went on opening
+// the pack they had paid for.
 //
 // Numbers are String() and dates go through dateLocale, per docs/numerals.md.
 // ---------------------------------------------------------------------------
@@ -22,6 +24,7 @@ import { Sparkles } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { dateLocale } from "@/lib/osler/i18n";
 import { aiApi, type StudentPlan } from "@/components/osler/admin/admin-api";
+import { planCardView } from "@/lib/osler/plan-card-state";
 
 function megabytes(bytes: number): string {
   return String(Math.round(bytes / 1_000_000));
@@ -52,11 +55,11 @@ export function PlanCard() {
     };
   }, []);
 
-  if (!loaded || !state?.plan) return null;
+  const view = planCardView(loaded, state);
+  if (view.kind === "hidden") return null;
 
-  const plan = state.plan;
-  const answersPerDay = state.ai?.answersPerDay ?? plan.answersPerDay;
-  const answersUsed = state.ai?.answersUsedToday ?? 0;
+  const answersPerDay = view.answersPerDay;
+  const answersUsed = view.answersUsed;
   const share = answersPerDay > 0 ? Math.min(1, answersUsed / answersPerDay) : 0;
 
   return (
@@ -65,7 +68,9 @@ export function PlanCard() {
         <h3 className="flex items-center gap-2 text-sm font-semibold">
           <Sparkles className="size-4" /> {t("settings.plan.title")}
         </h3>
-        <span className="text-sm font-semibold">{plan.name}</span>
+        <span className="text-sm font-semibold">
+          {view.kind === "plan" ? view.name : t("settings.plan.free")}
+        </span>
       </div>
 
       <div className="mt-3 space-y-3 text-sm">
@@ -84,20 +89,31 @@ export function PlanCard() {
           </div>
         </div>
 
-        {state.storage ? (
+        {view.storage ? (
           <p className="text-muted-foreground">
             {t("settings.plan.storage", {
-              used: megabytes(state.storage.usedBytes),
-              total: megabytes(state.storage.limitBytes),
+              used: megabytes(view.storage.usedBytes),
+              total: megabytes(view.storage.limitBytes),
             })}
           </p>
         ) : null}
 
-        <p className="text-xs text-muted-foreground">
-          {plan.expiresAt
-            ? t("settings.plan.until", { date: new Date(plan.expiresAt).toLocaleDateString(dateLocale(lang), { dateStyle: "medium" }) })
-            : t("settings.plan.noEnd")}
-        </p>
+        {view.kind === "free" && view.packs.length > 0 ? (
+          <p className="text-muted-foreground">{t("settings.plan.packsOwned", { packs: view.packs.join(", ") })}</p>
+        ) : null}
+
+        {view.kind === "plan" ? (
+          <p className="text-xs text-muted-foreground">
+            {view.expiresAt
+              ? t("settings.plan.until", { date: new Date(view.expiresAt).toLocaleDateString(dateLocale(lang), { dateStyle: "medium" }) })
+              : t("settings.plan.noEnd")}
+          </p>
+        ) : (
+          // Says what happened without guessing why: the API cannot tell a plan
+          // that ended from one that was never bought, and inventing the reason
+          // is how a card ends up wrong about someone's account.
+          <p className="text-xs text-muted-foreground">{t("settings.plan.freeNote")}</p>
+        )}
 
         <p className="text-xs text-muted-foreground">{t("settings.plan.atLimit")}</p>
       </div>

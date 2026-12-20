@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { applySyncPush } from "../index";
+import { lapsedPlanFor } from "../ai";
 import { ensureExamSchema, handleExamRoutes } from "../exams";
 import { DEFAULT_PROTECTION, type BillingSettings } from "../entitlements";
 import { __setWorkerPlanForTests } from "../worker-plan";
@@ -157,6 +158,37 @@ describe("an exam attempt does not consult billing", () => {
     await env.EXAMS_DB.prepare("DELETE FROM exam_attempts WHERE exam_id = ?").bind(examId).run();
     await env.EXAMS_DB.prepare("DELETE FROM exams WHERE id = ?").bind(examId).run();
     await env.DB.prepare("DELETE FROM content_objects WHERE id = ?").bind(contentId).run();
+    await env.DB.prepare("DELETE FROM users WHERE id = ?").bind(userId).run();
+  }, 30_000);
+});
+
+describe("the AI refusal when a plan ended", () => {
+  it("names the plan that lapsed instead of reporting a bare limit", async () => {
+    const userId = `lapsed-ai-${suffix}`;
+    const grantId = `lapsed-ai-grant-${suffix}`;
+    await syncTables();
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY, username TEXT NOT NULL, display_name TEXT NOT NULL, password_hash TEXT NOT NULL,
+      password_salt TEXT NOT NULL, role TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+      cohort_id TEXT
+    )`).run();
+    const now = Date.now();
+    await env.DB.prepare(`INSERT OR REPLACE INTO users (id, username, display_name, password_hash, password_salt, role, created_at, updated_at, cohort_id)
+      VALUES (?, ?, 'Lapsed', 'hash', 'salt', 'student', ?, ?, 'default')`).bind(userId, userId, now, now).run();
+    __setWorkerPlanForTests(true, 0, undefined, undefined, undefined, undefined, billing);
+
+    // A live plan: nothing has ended, so the refusal stays a plain limit.
+    await env.DB.prepare(`INSERT OR REPLACE INTO entitlements (id, subject_type, subject_id, kind, item_key, source, granted_at, expires_at)
+      VALUES (?, 'user', ?, 'plan', 'big', 'manual', ?, ?)`).bind(grantId, userId, now, now + 86_400_000).run();
+    expect(await lapsedPlanFor(env as any, userId)).toBeNull();
+
+    // The same row once its end date has passed: the plan is named.
+    await env.DB.prepare("UPDATE entitlements SET expires_at = ? WHERE id = ?").bind(now - 86_400_000, grantId).run();
+    const lapse = await lapsedPlanFor(env as any, userId);
+    expect(lapse).toMatchObject({ id: "big", name: "Big" });
+    expect(lapse?.endedAt).toBe(now - 86_400_000);
+
+    await env.DB.prepare("DELETE FROM entitlements WHERE id = ?").bind(grantId).run();
     await env.DB.prepare("DELETE FROM users WHERE id = ?").bind(userId).run();
   }, 30_000);
 });

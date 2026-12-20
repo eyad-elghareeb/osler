@@ -301,6 +301,37 @@ async function planAccessFor(env: { DB: D1Database }, userId: string): Promise<R
   return resolveAccess(rows, billing, Date.now());
 }
 
+/**
+ * The plan this student used to have, when none is in force any more.
+ *
+ * A refusal that only says "you have reached today's allowance" leaves a
+ * student whose plan lapsed believing they never had one, or that the limit is
+ * the one they were paying for. The row is still there — expiry is a column,
+ * not a delete — so the sentence can name the plan and the day it ended.
+ * Exported for the test that pins the wording path.
+ */
+export async function lapsedPlanFor(
+  env: { DB: D1Database },
+  userId: string,
+  nowMs: number = Date.now(),
+): Promise<{ id: string; name: string; endedAt: number } | null> {
+  const billing = billingSettings();
+  if (!billing.plans.length) return null;
+  const user = await env.DB.prepare("SELECT cohort_id FROM users WHERE id = ?").bind(userId).first<{ cohort_id: string | null }>();
+  const rows = await readEntitlementsForUser(env.DB, userId, user?.cohort_id ?? null);
+  const byId = new Map(billing.plans.map((plan) => [plan.id, plan]));
+  let best: { id: string; name: string; endedAt: number } | null = null;
+  for (const row of rows) {
+    if (row.kind !== "plan" || row.expires_at == null) continue;
+    const endedAt = Number(row.expires_at);
+    if (!Number.isFinite(endedAt) || endedAt > nowMs) continue;
+    const plan = byId.get(row.item_key);
+    if (!plan) continue;
+    if (!best || endedAt > best.endedAt) best = { id: plan.id, name: plan.name, endedAt };
+  }
+  return best;
+}
+
 async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string): Promise<Response> {
   const { request, env, origin, log, json } = ctx;
   if (!aiBinding(env)) return json({ error: "AI is not configured on this instance" }, 503, origin, log);
@@ -371,9 +402,15 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
     ]);
     const verdict = overAllowance({ tokensToday, usdToday: fromMicroUsd(microsToday) }, allowance);
     if (verdict.over) {
+      // A lapsed plan is a different sentence: the student is not being told
+      // they hit a limit, they are being told the plan that set it ended.
+      const lapse = access && !access.plan ? await lapsedPlanFor(env, userId) : null;
       return json(
         {
-          error: "You have reached today's AI allowance",
+          error: lapse
+            ? `Your ${lapse.name} plan ended and you are on the free tier`
+            : "You have reached today's AI allowance",
+          planEnded: lapse,
           code: "ai_allowance_reached",
           reason: verdict.reason,
           allowance,

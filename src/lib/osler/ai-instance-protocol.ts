@@ -120,6 +120,19 @@ export function instanceErrorFromResponse(
       return { code, key: "ai.instance.capDay", params: { time: when }, resetsAt };
     }
     case "ai_allowance_reached": {
+      // The plan ended: say that, before saying a limit was reached. A student
+      // whose plan lapsed and is told only "allowance reached" is being told
+      // something false about their own account.
+      const ended = (data as { planEnded?: { name?: unknown; endedAt?: unknown } | null }).planEnded;
+      if (ended && typeof ended.name === "string") {
+        const at = typeof ended.endedAt === "number" ? new Date(ended.endedAt).toISOString().slice(0, 10) : "";
+        return {
+          code,
+          key: "ai.instance.allowancePlanEnded",
+          params: { plan: ended.name, date: at, time: when },
+          resetsAt,
+        };
+      }
       // A plan's limit is a different sentence from the free one: it names what
       // the plan promised and what would change it, instead of reporting a
       // token budget the student never bought.
