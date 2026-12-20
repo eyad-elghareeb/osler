@@ -24,7 +24,7 @@
  * asserted for the state it is supposed to be in when idle.
  */
 import { BASE } from "../lib/harness.mjs";
-import { progressKeys, seedToursSeen } from "../lib/fixtures.mjs";
+import { progressKeys, seedToursSeen, seedToursUnseen } from "../lib/fixtures.mjs";
 import { assertDialogOrigin, dialogLocator } from "../lib/dialogs.mjs";
 import { pointHits } from "../lib/hit-test.mjs";
 
@@ -708,7 +708,17 @@ export const quizSpec = {
       route: "/qbank",
       viewport: { width: 1400, height: 900 },
       async run({ page }) {
+        // Establish the tour state rather than inherit it. With no tour mounted
+        // this flow measures the panel's OWN Escape handler; with one mounted
+        // it measures the tour's, which is a different code path (and the
+        // separate flow below covers that one). Leaving it to whatever the app
+        // happens to do on a first visit made this flow flip between two
+        // mechanisms on identical heads.
+        await page.goto(`${BASE}/qbank/?uid=${PACK}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        await seedToursSeen(page);
         await startSession(page);
+        const tourMounted = await page.evaluate(() => document.querySelectorAll('[role="dialog"][aria-modal="false"]').length);
+        if (tourMounted) throw new Error(`a tour overlay is mounted (${tourMounted}), so this is not the panel's own handler being measured`);
         const trigger = settingsTrigger(page);
         if (!(await trigger.count())) throw new Error("no quiz settings control in the session");
         await trigger.click();
@@ -853,20 +863,18 @@ export const quizSpec = {
       },
     },
     {
-      name: "Escape closes the settings panel when no tour is running",
+      name: "Escape with a tour mounted closes the settings panel the tour opened",
       covers: ["/qbank"],
       route: "/qbank",
       viewport: { width: 1400, height: 900 },
       async run({ page }) {
-        // The independent confirmation for the tour hypothesis. The tour's own
-        // Escape handler closes the panel it opened and calls the toolbar
-        // toggle, so a flow that leaves the tour mounted is testing THAT path.
-        // With every tour marked complete and the panel opened from the
-        // toolbar, Escape must reach the panel's own handler - and if it does
-        // not, the toggle is not the whole story.
+        // The other half of the pair: the SAME press with a tour mounted, which
+        // is the path the tour's own Escape handler takes (it closes the panel
+        // it opened and calls the toolbar toggle). One flow per tour state, each
+        // establishing its own, so a change in one cannot silently change what
+        // the other is measuring.
         await page.goto(`${BASE}/qbank/?uid=${PACK}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-        await seedToursSeen(page);
-        await page.reload({ waitUntil: "domcontentloaded", timeout: 120_000 });
+        await seedToursUnseen(page);
         await startSession(page);
         const trigger = settingsTrigger(page);
         if (!(await trigger.count())) throw new Error("no quiz settings control in the session");
@@ -876,7 +884,7 @@ export const quizSpec = {
         const tourMounted = await page.evaluate(
           () => document.querySelectorAll('[role="dialog"][aria-modal="false"]').length,
         );
-        if (tourMounted) throw new Error(`a tour overlay is still mounted (${tourMounted}), so this is not the no-tour case`);
+        if (!tourMounted) throw new Error("no tour overlay is mounted, so this is not the tour case the flow is named for");
         await page.keyboard.press("Escape");
         const closed = await panel
           .waitFor({ state: "detached", timeout: 5_000 })
@@ -911,11 +919,11 @@ export const quizSpec = {
                 : "the panel carries no data-open, so this build predates the attribute and the console log is the only reading";
           const source = state.present ? state.dataOpenSource ?? "(no data-open-source)" : "(no panel)";
           throw new Error(
-            `Escape did not close the panel even with every tour marked complete, so the tour's handler is not the only path that keeps it open: ${which}. ` +
+            `Escape did not close the panel while a tour was mounted: ${which}. The tour handler closes the panel it opened and calls the toolbar toggle, so a bounce here is that path; a panel that never moves is neither handler. ` +
               `Last setter (data-open-source): ${source}. Panel: ${JSON.stringify(state)}.`,
           );
         }
-        return "closed with no tour mounted";
+        return "closed with a tour mounted";
       },
     },
     {
