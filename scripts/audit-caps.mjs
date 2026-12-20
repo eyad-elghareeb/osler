@@ -77,7 +77,7 @@ const assetFileCap = constant(r2keys, "ROUNDTRIP_ASSET_FILE_BYTES", "cloudflare/
 
 const actions = read("src/components/osler/admin/content-studio/use-content-actions.ts");
 const videoUpload = read("src/components/osler/admin/editors/video-upload.ts");
-const contentEditor = read("src/components/osler/admin/content-editor.tsx");
+const contentEditorKeys = read("src/components/osler/admin/content-editor/keys.ts");
 
 const importChunkBytes = constant(actions, "IMPORT_CHUNK_BYTES", "use-content-actions.ts");
 const importChunkPacks = constant(actions, "IMPORT_CHUNK_PACKS", "use-content-actions.ts");
@@ -140,8 +140,8 @@ if (videoClaimedCap !== gzipBodyCap / MB) {
 for (const [name, source, file, why] of [
   ["FOLDER_MAX_BYTES", actions, "use-content-actions.ts", "zip export budget, built in the browser"],
   ["FOLDER_MAX_FILE_BYTES", actions, "use-content-actions.ts", "zip export budget, built in the browser"],
-  ["DRAFT_PREVIEW_MAX_BYTES", contentEditor, "content-editor.tsx", "base64 decode budget for a preview"],
-  ["ARTIFACT_REPLACE_MAX_BYTES", contentEditor, "content-editor.tsx", "upload-file has no per-file cap of its own"],
+  ["DRAFT_PREVIEW_MAX_BYTES", contentEditorKeys, "content-editor/keys.ts", "base64 decode budget for a preview"],
+  ["ARTIFACT_REPLACE_MAX_BYTES", contentEditorKeys, "content-editor/keys.ts", "upload-file has no per-file cap of its own"],
 ]) {
   const value = constant(source, name, file);
   if (!Number.isNaN(value)) unpaired.push(`${name} = ${value.toLocaleString("en-US")} (${why})`);

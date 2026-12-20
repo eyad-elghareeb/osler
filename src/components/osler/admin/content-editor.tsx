@@ -98,6 +98,16 @@ import {
   type ContentType,
   type AdminSupportTicket,
 } from "@/components/osler/admin/admin-api";
+import {
+  ARTIFACT_REPLACE_MAX_BYTES,
+  DRAFT_PREVIEW_MAX_BYTES,
+  STATUS_COLOR,
+  inferContentTypeFromR2Key,
+  isBinaryArtifactKey,
+  isFormSupported,
+  sidecarKeyForR2Key,
+} from "@/components/osler/admin/content-editor/keys";
+import { FormEditorSwitch } from "@/components/osler/admin/content-editor/form-editor-switch";
 import { previewPublishChanges, type PublishPreview } from "@/lib/osler/publish-preview";
 import { StudentPreviewDialog } from "@/components/osler/admin/student-preview-dialog";
 import { ContentQuestionStatsDialog } from "@/components/osler/admin/content-question-stats-dialog";
@@ -153,27 +163,7 @@ import {
   PDF_MIME,
 } from "@/components/osler/admin/editors/epub-tools";
 
-/** True for artifact keys whose bytes must travel as data URIs, never text. */
-function isBinaryArtifactKey(key: string): boolean {
-  const lower = key.toLowerCase();
-  return lower.endsWith(".pdf") || lower.endsWith(".epub");
-}
-
-/** Draft bodies larger than this never materialize for preview — the one-time
- *  base64 decode alone would freeze the tab. Metadata stays editable. */
-const DRAFT_PREVIEW_MAX_BYTES = 40_000_000;
-
-/** Explicit Replace uploads larger than this are refused before reading. */
-const ARTIFACT_REPLACE_MAX_BYTES = 100 * 1024 * 1024;
-
 class ArtifactPreviewTooLargeError extends Error {}
-
-const STATUS_COLOR: Record<string, string> = {
-  draft: "text-muted-foreground",
-  pending: "text-warning",
-  published: "text-success",
-  rejected: "text-destructive",
-};
 
 interface ContentEditorProps {
   /** Managed content_object id. Mutually exclusive with `rawR2Key`. */
@@ -2804,154 +2794,3 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
 
 /** R2 key of an article's sidecar metadata file
  *  ("content-files/library/a/b.md" → "content-files/library/a/b.meta.json"). */
-function sidecarKeyForR2Key(r2Key: string): string {
-  const slash = r2Key.lastIndexOf("/");
-  const dir = slash >= 0 ? r2Key.slice(0, slash + 1) : "";
-  const base = slash >= 0 ? r2Key.slice(slash + 1) : r2Key;
-  const dot = base.lastIndexOf(".");
-  return `${dir}${dot > 0 ? base.slice(0, dot) : base}.meta.json`;
-}
-
-function isFormSupported(contentType: ContentType, parsed: any): boolean {
-  if (contentType === "library") return true;
-  if (!parsed || typeof parsed !== "object") return false;
-  return (
-    Array.isArray(parsed.questions) ||
-    Array.isArray(parsed.passages) ||
-    Array.isArray(parsed.emqs) ||
-    Array.isArray(parsed.cards) ||
-    Array.isArray(parsed.decks) ||
-    Array.isArray(parsed.stations) ||
-    Array.isArray(parsed.videos) ||
-    Array.isArray(parsed.prompts) ||
-    Array.isArray(parsed.subdecks) ||
-    (parsed.front != null && parsed.back != null)
-  );
-}
-
-/** Best-effort contentType inference for raw R2 keys (used in raw editor mode).
- *  Returns null for library articles (.md, .html, .pdf, .epub) — those can't be
- *  validated standalone; returning a truthy type here made the validator
- *  JSON.parse markdown and report bogus syntax errors. */
-function inferContentTypeFromR2Key(key: string, body: string): ContentType | null {
-  if (key.endsWith(".md") || key.endsWith(".html") || key.endsWith(".pdf") || key.endsWith(".epub")) return null;
-  if (!key.endsWith(".json")) return null;
-  try {
-    const j = JSON.parse(body);
-    if (typeof j.type === "string" && j.type.trim()) return j.type.trim() as ContentType;
-    const jHasMcq =
-      (Array.isArray(j.questions) && j.questions.length > 0) ||
-      (Array.isArray(j.passages) && j.passages.length > 0) ||
-      (Array.isArray(j.emqs) && j.emqs.length > 0);
-    const jHasWritten = Array.isArray(j.prompts) && j.prompts.length > 0;
-    if (jHasMcq && jHasWritten) return "mixed";
-    if (Array.isArray(j.questions)) return "quiz";
-    if (Array.isArray(j.passages)) return "bank";
-    if (Array.isArray(j.emqs)) return "quiz";
-    if (Array.isArray(j.prompts)) return "written";
-    if (Array.isArray(j.cards) || Array.isArray(j.decks) || Array.isArray(j.subdecks)) return "flashcard";
-    if (Array.isArray(j.stations)) return "osce";
-    if (Array.isArray(j.videos)) return "video";
-  } catch {}
-  return null;
-}
-
-function FormEditorSwitch({
-  contentType,
-  parsed,
-  onChange,
-  readOnly,
-  r2KeyBase,
-  rawR2Key,
-  focusId,
-  twoColumn = true,
-}: {
-  contentType: ContentType;
-  parsed: any;
-  onChange: (next: any) => void;
-  readOnly?: boolean;
-  r2KeyBase?: string;
-  rawR2Key?: string;
-  focusId?: string | null;
-  twoColumn?: boolean;
-}) {
-  const { t } = useI18n();
-  // Mixed packs (MCQ questions/passages + written prompts) get the dedicated
-  // MixedEditor — checked before the prompts/questions branches below, which
-  // would otherwise show only half the pack.
-  const hasMcq =
-    (Array.isArray(parsed?.questions) && parsed.questions.length > 0) ||
-    (Array.isArray(parsed?.passages) && parsed.passages.length > 0) ||
-    (Array.isArray(parsed?.emqs) && parsed.emqs.length > 0);
-  const hasWritten = Array.isArray(parsed?.prompts) && parsed.prompts.length > 0;
-  if (hasMcq && hasWritten) {
-    return <MixedEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />;
-  }
-  if (Array.isArray(parsed?.stations)) {
-    return <OsceEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} />;
-  }
-  if (Array.isArray(parsed?.videos)) {
-    return <VideoEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} />;
-  }
-  if (Array.isArray(parsed?.cards) || Array.isArray(parsed?.decks) || Array.isArray(parsed?.subdecks) || parsed?.front != null) {
-    return <FlashcardEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />;
-  }
-  if (Array.isArray(parsed?.passages)) {
-    // Distinguish bank vs quiz-by-passages: bank passages have `content`,
-    // quiz passages have `stem`. We pass to BankEditor which handles both.
-    return <BankEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />;
-  }
-  if (Array.isArray(parsed?.prompts)) {
-    return <WrittenEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />;
-  }
-  if (Array.isArray(parsed?.questions)) {
-    // Bank files may have a flat questions[] array without passages.
-    // If the content type is explicitly "bank", use BankEditor;
-    // otherwise use QuizEditor for regular quiz packs.
-    if (contentType === "bank") {
-      return <BankEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />;
-    }
-    return <QuizEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />;
-  }
-  if (Array.isArray(parsed?.emqs)) {
-    // EMQ-only pack (no flat questions): same bank/quiz split as above.
-    if (contentType === "bank") {
-      return <BankEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />;
-    }
-    return <QuizEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />;
-  }
-  // A pack whose body predates its engine's shape (legacy `{"title"}` seeds,
-  // or a freshly created pack before its first save) still gets its own
-  // structured editor instead of the raw-JSON dead end: fall forward by
-  // contentType, normalizing the empty collection the editor expects.
-  if (contentType === "exam" || contentType === "quiz") {
-    return <QuizEditor value={{ ...parsed, questions: parsed?.questions ?? [] }} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />;
-  }
-  if (contentType === "bank") {
-    return <BankEditor value={{ ...parsed, passages: parsed?.passages ?? [] }} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />;
-  }
-  if (contentType === "written") {
-    return <WrittenEditor value={{ ...parsed, prompts: parsed?.prompts ?? [] }} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />;
-  }
-  if (contentType === "mixed") {
-    return <MixedEditor value={{ ...parsed, questions: parsed?.questions ?? [], prompts: parsed?.prompts ?? [] }} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />;
-  }
-  if (contentType === "flashcard") {
-    return <FlashcardEditor value={{ ...parsed, cards: parsed?.cards ?? [] }} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />;
-  }
-  if (contentType === "osce") {
-    return <OsceEditor value={{ ...parsed, stations: parsed?.stations ?? [] }} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} />;
-  }
-  if (contentType === "video") {
-    return <VideoEditor value={{ ...parsed, videos: parsed?.videos ?? [] }} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} />;
-  }
-  return (
-    <div className="flex flex-col items-center justify-center h-full text-center p-6">
-      <FormInput className="size-8 text-muted-foreground mb-2" />
-      <p className="text-sm font-medium">{t("admin.content.noStructuredForm")}</p>
-      <p className="text-xs text-muted-foreground mt-1 max-w-sm">
-        {t("admin.content.switchToCode")}
-      </p>
-    </div>
-  );
-}

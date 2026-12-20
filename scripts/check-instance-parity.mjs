@@ -33,6 +33,8 @@ const SHARED = [
   "src/components/osler/account-conflict-dialog.tsx",
   "src/components/osler/admin/admin-api.ts",
   "src/components/osler/admin/content-editor.tsx",
+  "src/components/osler/admin/content-editor/keys.ts",
+  "src/components/osler/admin/content-editor/form-editor-switch.tsx",
   "src/components/osler/admin/content-diff.tsx",
   "src/components/osler/admin/content-studio/bulk-confirm-dialog.tsx",
   "src/components/osler/admin/content-studio/content-studio.tsx",
