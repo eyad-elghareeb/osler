@@ -580,11 +580,24 @@ function drawTable(
   d.setFillColor(...edge(C.SLATE, C.WHITE));
   d.roundedRect(x, y, maxW, headerH, R.tile, R.tile, "F");
 
+  // An Arabic table reads right to left: the first authored column sits at the
+  // right edge, not the left. The column offsets are authored left to right, so
+  // a right-to-left column's own edge is the box edge minus everything before it.
+  const rtlTable = block.header.some((cell) => hasArabic(cell));
+  const offsets: number[] = [];
+  geom.widths.reduce((acc, w) => {
+    offsets.push(acc);
+    return acc + w;
+  }, 0);
+  const columnLeft = (c: number) =>
+    rtlTable ? x + maxW - offsets[c] - geom.widths[c] : x + offsets[c];
+
   d.setDrawColor(...edge(C.SLATE, C.WHITE));
   d.setLineWidth(0.2);
-  let divider = x;
+  // The divider between two columns is the left edge of the right-hand one, in
+  // whichever direction the table reads.
   for (let c = 0; c < geom.columns - 1; c++) {
-    divider += geom.widths[c];
+    const divider = rtlTable ? columnLeft(c) : columnLeft(c) + geom.widths[c];
     d.line(divider, y, divider, y + tableH);
   }
   for (let i = 1; i <= geom.headerRows; i++) {
@@ -595,15 +608,6 @@ function drawTable(
     ruleY += count * rowH;
     d.line(x, ruleY, x + maxW, ruleY);
   });
-
-  // An Arabic table reads right to left: the first authored column sits at the
-  // right edge, not the left.
-  const rtlTable = block.header.some((cell) => hasArabic(cell));
-  const offsets: number[] = [];
-  geom.widths.reduce((acc, w) => {
-    offsets.push(acc);
-    return acc + w;
-  }, 0);
   // Each wrapped line belongs to a row and to a line inside it, so the baseline
   // follows the row's own height instead of a flat pitch.
   const tops: number[] = [];
@@ -619,7 +623,7 @@ function drawTable(
     const baseline = rowTop + ROW_PAD + ascent;
     line.runs.forEach((run, c) => {
       if (c >= geom.columns) return;
-      const cellLeft = rtlTable ? x + maxW - offsets[c] - geom.widths[c] : x + offsets[c];
+      const cellLeft = columnLeft(c);
       const arabic = hasArabic(run.text);
       const font = inHeader ? (arabic ? F.Ar : F.Bb) : arabic ? F.Ar : F.B;
       // F.Bb is already the medium weight, so a Latin header cell asks for
