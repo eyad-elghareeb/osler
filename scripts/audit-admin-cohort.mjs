@@ -11,19 +11,51 @@
  *
  * Source-level, like the rest of this repo's guards: it reads the dispatcher's
  * own path strings, so it cannot drift from the routes it is checking.
+ *
+ * A NOTE FOR WHOEVER PROVES THIS NEXT: a mutation has to be a route that does
+ * not exist yet. Inserting a path that is already classified - say
+ * /v1/admin/billing/plans - passes, correctly, and teaches nothing; the first
+ * attempt at widening this scan did exactly that and briefly looked like a
+ * guard that could not fail. Use a name no list contains, and check it is
+ * reported before you trust the pass.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
+import { join, relative } from "node:path";
 
-const INDEX = "cloudflare/worker/src/index.ts";
-const CLASSIFICATION = "cloudflare/worker/src/admin-cohort.ts";
+const WORKER = "cloudflare/worker/src";
+const CLASSIFICATION = `${WORKER}/admin-cohort.ts`;
 
-const index = readFileSync(INDEX, "utf8");
 const classification = readFileSync(CLASSIFICATION, "utf8");
 
-/** Admin GET paths the dispatcher knows, from its own source. */
+/**
+ * Every module the dispatcher can route from, not just index.ts.
+ *
+ * This read index.ts alone until the analytics handlers moved into
+ * analytics.ts, at which point the audit went on reporting a number while
+ * seeing eleven fewer reads - and a guard that silently sees fewer routes than
+ * it did yesterday is worse than no guard, because the number still looks like
+ * coverage. The same was already true of exams.ts, question-banks.ts,
+ * qbank-analysis.ts and ai.ts, which had never been scanned at all.
+ */
+function modules(dir, acc = []) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) modules(full, acc);
+    else if (entry.name.endsWith(".ts") && !entry.name.endsWith(".test.ts")) acc.push(full);
+  }
+  return acc;
+}
+
+/** Admin reads, from the modules' own source: literal routes and prefix branches. */
 const paths = new Set();
-for (const m of index.matchAll(/request\.method === "GET"[^\n]*?path(?:\.startsWith\()? ===? "(\/v1\/admin[^"]*)"/g)) paths.add(m[1]);
-for (const m of index.matchAll(/path(?:\.startsWith\()? ===? "(\/v1\/admin[^"]*)"[^\n]*request\.method === "GET"/g)) paths.add(m[1]);
+for (const file of modules(WORKER)) {
+  const src = readFileSync(file, "utf8");
+  for (const m of src.matchAll(/request\.method === "GET"[^\n]*?path(?:\.startsWith\()? ===? "(\/v1\/admin[^"]*)"/g)) paths.add(m[1]);
+  for (const m of src.matchAll(/path(?:\.startsWith\()? ===? "(\/v1\/admin[^"]*)"[^\n]*request\.method === "GET"/g)) paths.add(m[1]);
+  // A prefix branch is one dispatch point for a family of reads: if the family
+  // is classified, every read inside it answers for that cohort.
+  for (const m of src.matchAll(/path\.startsWith\("(\/v1\/admin[^"]*)"\)/g)) paths.add(m[1]);
+}
 
 /** The prefixes the classification declares, from its own source. */
 const prefixes = new Set();
@@ -36,7 +68,21 @@ for (const name of ["SCOPED_ADMIN_READS", "CROSS_COHORT_ADMIN_READS", "HOST_COHO
   for (const m of block[1].matchAll(/"(\/v1\/admin[^"]*)"/g)) prefixes.add(m[1]);
 }
 
-const covered = (path) => [...prefixes].some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+/**
+ * Coverage, in the direction each kind of entry needs.
+ *
+ * A literal route is covered when a classification prefix contains it. A
+ * prefix BRANCH (`path.startsWith("/v1/admin/search")`) is a family dispatch
+ * point: it is covered when the classification knows a read inside that
+ * family - the branch itself is not a route and can never equal a prefix. Both
+ * directions matter: without the second, every family branch would read as
+ * unclassified; without the first, a new literal route outside every known
+ * family would pass.
+ */
+const covered = (path) => {
+  const p = path.endsWith("/") ? path.slice(0, -1) : path;
+  return [...prefixes].some((prefix) => p === prefix || p.startsWith(`${prefix}/`) || prefix.startsWith(`${p}/`));
+};
 const missing = [...paths].filter((path) => !covered(path)).sort();
 
 if (missing.length) {
@@ -46,4 +92,6 @@ if (missing.length) {
   process.exit(1);
 }
 
-console.log(`audit:admin-cohort - ${paths.size} admin reads classified across ${prefixes.size} prefixes`);
+console.log(
+  `audit:admin-cohort - ${paths.size} admin dispatch points (literal routes and prefix families) classified across ${prefixes.size} prefixes, read from ${modules(WORKER).length} worker modules`,
+);
