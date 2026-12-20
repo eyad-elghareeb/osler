@@ -36,6 +36,7 @@ export const SERVER_MODE = process.env.E2E_SERVER === "prod" ? "prod" : "dev";
 
 /** Where `useOslerSession` keeps a cloud session; every signed-in spec seeds it. */
 export const SESSION_KEY = "osler-cloud-session-v1";
+export const ONBOARDING_KEY = "osler-onboarding-complete";
 
 /** The config the app reads instead of the repo's cloud-off file. */
 export const CONFIG = {
@@ -329,6 +330,18 @@ export async function openSession(browser, {
       sessionStorage.setItem(key, JSON.stringify(value));
     }, [SESSION_KEY, session]);
   }
+  // A seeded session means a returning user, so the client state a returning
+  // user has is seeded too. `/login` renders `OnboardingWizard` instead of
+  // `LoginScreen` unless `osler-onboarding-complete` is in localStorage
+  // (app/login/page.tsx, onboarding-wizard.tsx:30), so without this every auth
+  // flow stood on the wizard and waited 90s for a `#username` field that the
+  // page had no intention of rendering. The suite was testing a first-time
+  // visitor while asserting as a returning one.
+  await context.addInitScript(([onboardingKey]) => {
+    try {
+      if (localStorage.getItem(onboardingKey) === null) localStorage.setItem(onboardingKey, "1");
+    } catch {}
+  }, [ONBOARDING_KEY]);
   await installStub(context, { world, role, overrides });
   const errors = [];
   const badResponses = [];
