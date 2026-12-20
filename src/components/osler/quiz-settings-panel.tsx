@@ -104,23 +104,50 @@ export function QuizSettingsPanel({
     rtl,
   });
 
+  const panelRef = React.useRef<HTMLDivElement | null>(null);
+
   // Escape closes the dock, like any dialog. These panels are not Radix
   // dialogs - they are docked sheets sharing the screen with the surface
   // behind them - so nothing gives them a keyboard dismissal for free, and
   // until this existed a keyboard user had no way out at all (a mouse user
-  // had the close button and the swipe). A deeper handler wins: the
-  // written-answer photo viewer stops propagation, so its Escape dismisses the
-  // photo and never reaches this.
+  // had the close button and the swipe). A dialog stacked above the dock still
+  // wins, but the deference has to be explicit now: capture-phase listening
+  // runs before a deeper handler can stop propagation, so the handler stands
+  // down when the key came from inside one - the written-answer photo viewer's
+  // Escape dismisses the photo and leaves the dock open.
+  // `onClose` is a fresh function at every call site, so this effect must not
+  // depend on it: doing so detached and re-attached the listener on every
+  // render, and the probe caught a key arriving in exactly that gap -
+  // win-capture, doc-capture, panel-listener-detached and
+  // panel-listener-attached all stamped in the same millisecond. The
+  // subscription depends on `open` alone now, and the handler reads the
+  // current callback through a ref.
+  const onCloseRef = React.useRef(onClose);
+  React.useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
   React.useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
+      // A dialog stacked above the dock owns Escape while it is open - focus is
+      // in its content, and closing the dock underneath would leave the user
+      // looking at a panel they did not ask to keep. Anywhere else the dock
+      // takes the key, including when focus is on the page behind it.
+      const target = e.target as Element | null;
+      const above =
+        target?.closest?.('[role="dialog"],[aria-modal="true"],[data-slot="dialog-content"]') ?? null;
+      if (above && above !== panelRef.current) return;
       e.preventDefault();
-      onClose();
+      onCloseRef.current();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+    // CAPTURE phase. A bubble listener on window runs last, after every other
+    // handler on the page, and the probe found the key recorded at window
+    // capture and at document capture and never at the panel's own bubble
+    // listener - something between document and window was consuming it.
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open]);
 
   const headerTone =
     tone === "header"
@@ -534,6 +561,7 @@ export function QuizSettingsPanel({
     <AnimatePresence>
       {open && (
         <Motion.div
+          ref={panelRef}
           initial={isPhone ? { y: "100%", opacity: 0 } : { x: rtl ? -360 : 360, opacity: 0 }}
           animate={isPhone ? { y: 0, opacity: 1 } : { x: 0, opacity: 1 }}
           exit={isPhone ? { y: "100%", opacity: 0 } : { x: rtl ? -360 : 360, opacity: 0 }}

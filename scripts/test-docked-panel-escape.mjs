@@ -40,15 +40,24 @@ for (const rel of PANELS) {
     continue;
   }
   // The effect that registers the listener, from its opening to its dep list.
-  const match = src.match(/React\.useEffect\(\(\) => \{[\s\S]{0,1200}?\}, \[open, onClose\]\);/);
+  // Two accepted shapes. `[open, onClose]` re-subscribes on every render the
+  // parent re-renders, which is a listener that detaches and re-attaches while
+  // a key can be in flight; `[open]` with the callback behind a ref subscribes
+  // once. Both close the panel, so the guard takes either - but `[open]` alone
+  // is only correct if something keeps the ref current, and that is checked
+  // below rather than assumed.
+  const match = src.match(/React\.useEffect\(\(\) => \{[\s\S]{0,1600}?\}, \[open(?:, onClose)?\]\);/);
   if (!match) {
-    failures.push(`${rel}: no keydown effect closed by }, [open, onClose]); - the panel does not close on Escape, so a keyboard user has no way out`);
+    failures.push(`${rel}: no keydown effect closed by }, [open]); or }, [open, onClose]); - the panel does not close on Escape, so a keyboard user has no way out`);
     continue;
   }
   const block = match[0];
   if (!/addEventListener\("keydown"/.test(block)) failures.push(`${rel}: the Escape effect registers no keydown listener`);
   if (!/"Escape"/.test(block)) failures.push(`${rel}: the keydown listener never compares the key to "Escape"`);
-  if (!/onClose\(\)/.test(block)) failures.push(`${rel}: the Escape branch does not call onClose()`);
+  if (!/onClose\(\)|onCloseRef\.current\(\)/.test(block)) failures.push(`${rel}: the Escape branch does not call onClose()`);
+  if (!/\[open, onClose\]/.test(block) && !/onCloseRef\.current = onClose/.test(src)) {
+    failures.push(`${rel}: the effect depends on [open] alone and nothing assigns onCloseRef.current = onClose, so the handler would close over a stale callback`);
+  }
   if (!/if \(!open/.test(block)) failures.push(`${rel}: the listener is registered regardless of whether the panel is open - it would close a panel that is already shut`);
   if (!/removeEventListener\("keydown"/.test(block)) failures.push(`${rel}: the listener is never removed, so it leaks one per open`);
 }
