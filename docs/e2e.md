@@ -175,3 +175,19 @@ The same flaw hides in a count that is asserted without saying which count, a
 card that is waited for without saying which card, and a route that is waited
 for by path while the screen behind it is still the previous one. When a flow
 looks flaky, check the wait before checking the app.
+
+### Two server modes
+
+`npm run test:ui` boots `next dev` by default, which compiles a route the first
+time a flow asks for it. That is the right trade while writing a flow and the
+wrong one on a cold CI runner, where every flow pays a compile and the first
+pays for the whole graph. `E2E_SERVER=prod` builds once (`next build`, a static
+export) and serves `out/` from a small static server, so every route is
+compiled before the first flow starts. CI uses that mode, and the UI job
+carries a `timeout-minutes` ceiling so a hung run is a named failure rather
+than a mystery.
+
+Both modes write to `.next-e2e`, never the repo's `.next`, and a prod run
+restores `tsconfig.json` afterwards: a suite run must not leave the tree dirty.
+On CI the report JSON is uploaded as an artifact on every run, because the
+workflow log prints console arguments as `%o`.
