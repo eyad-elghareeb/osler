@@ -20,6 +20,21 @@
 
 import type { Funding } from "./contract.ts";
 
+// The frame translation lives in the main worker so its relay can use the same
+// code (that package's tsconfig cannot import from here; see the header of the
+// shared module). Re-exported so this worker's own tests and callers keep one
+// import.
+export {
+  buildSetup,
+  encodeClientFrame,
+  parseFrame,
+  readClientFrame,
+  usageFromMetadata,
+  type VoiceClientFrame,
+  type VoiceEvent,
+  type VoiceSetupTarget,
+} from "../../worker/src/voice-protocol.ts";
+
 /** How the browser reaches a session. The client switches on this, never on
  *  the provider: a new provider must not require a new client branch. */
 export type VoiceTransport = "websocket" | "relay" | "webrtc";
@@ -62,7 +77,10 @@ const GEMINI_LIVE = (model: string, label: string, id = `google/${model}`): Voic
   transcripts: "opt-in",
   // $0.005/min audio in + $0.018/min audio out, rounded up to the micro.
   priceMicrosPerMin: 23_000,
-  transport: "websocket",
+  // Relayed: the browser connects to our worker, which holds the provider
+  // socket. Instance-funded voice has to be closable, and a credential handed
+  // to the browser cannot be taken back.
+  transport: "relay",
 });
 
 export const VOICE_CATALOG: readonly VoiceModelEntry[] = [
@@ -86,20 +104,10 @@ export function isSupportedVoiceModel(id: string): boolean {
 
 /* ── The session a client is handed ─────────────────────────────────────── */
 
-export interface VoiceConnect {
-  transport: VoiceTransport;
-  /** Where the browser connects. For `websocket` this is the complete URL,
-   *  credential included, because a browser cannot set an Authorization header
-   *  on a WebSocket. For `relay` it is a path on our own worker. */
-  url: string;
-  /** Which normalized event set the far end speaks. */
-  protocol: string;
-  /** The credential `url` already carries, for a server-side caller that has to
-   *  hand it on (the legacy token route). Absent on a relay, where the browser
-   *  holds nothing worth stealing. */
-  credential?: string;
-}
-
+/** What the main worker needs to open and hold a session. It is deliberately
+ *  not what the browser receives: `upstreamUrl` carries the provider credential,
+ *  so the main worker either relays it or (on a direct transport) builds the
+ *  browser's URL from it and drops it. */
 export interface VoiceDescriptor {
   provider: VoiceProviderId;
   /** Catalog id, e.g. `google/gemini-4-live`. */
@@ -111,15 +119,19 @@ export interface VoiceDescriptor {
   inputRate: number;
   outputRate: number;
   transcripts: "always" | "opt-in";
-  /** The ceiling the session was priced against. Advisory on a direct
-   *  transport: the worker cannot close a socket it does not hold. */
+  /** The ceiling the session was priced against. */
   maxSeconds: number;
 }
 
-export interface VoiceSessionPlan {
-  connect: VoiceConnect;
+export interface VoicePlan {
+  transport: VoiceTransport;
+  protocol: string;
+  /** Complete upstream URL, credential included. Server-to-server only. */
+  upstreamUrl: string;
+  /** The credential on its own, for a caller that has to hand it to something
+   *  other than a browser (the legacy token route). */
+  credential?: string;
   descriptor: VoiceDescriptor;
-  /** When the credential stops being usable. */
   expiresAt: string;
 }
 
@@ -201,7 +213,7 @@ export async function planVoiceSession(
   key: string,
   request: VoiceSessionRequest,
   fetchImpl: typeof fetch = fetch,
-): Promise<VoiceSessionPlan> {
+): Promise<VoicePlan> {
   const voice = request.voice && entry.voices.includes(request.voice) ? request.voice : entry.voices[0];
   const descriptor: VoiceDescriptor = {
     provider: entry.provider,
@@ -216,12 +228,10 @@ export async function planVoiceSession(
   if (entry.provider === "google") {
     const { token, expiresAt } = await mintGeminiLiveToken(key, request.maxSeconds, fetchImpl);
     return {
-      connect: {
-        transport: "websocket",
-        url: `${GEMINI_LIVE_WS}?access_token=${encodeURIComponent(token)}`,
-        protocol: "gemini-live/1",
-        credential: token,
-      },
+      transport: entry.transport,
+      protocol: "gemini-live/1",
+      upstreamUrl: `${GEMINI_LIVE_WS}?access_token=${encodeURIComponent(token)}`,
+      credential: token,
       descriptor,
       expiresAt,
     };
@@ -229,103 +239,4 @@ export async function planVoiceSession(
   // Nothing else ships yet. Reaching here means a catalog row was added without
   // an adapter, which is a build-time mistake rather than a user error.
   throw new VoiceUnavailable("unsupported_model", `${entry.provider}: no voice adapter`);
-}
-
-/* ── The two halves a relay needs ───────────────────────────────────────── */
-
-/** The setup message a Gemini Live socket expects, built from a descriptor
- *  instead of from a component. Same fields the app sends today. */
-export function buildSetup(
-  descriptor: VoiceDescriptor,
-  systemPrompt: string,
-  options: { transcripts: boolean; temperature?: number } = { transcripts: false },
-): Record<string, unknown> {
-  const setup: Record<string, unknown> = {
-    model: `models/${descriptor.modelId}`,
-    generationConfig: {
-      responseModalities: ["AUDIO"],
-      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: descriptor.voice } } },
-      temperature: options.temperature ?? 1.0,
-    },
-    systemInstruction: { parts: [{ text: systemPrompt }] },
-  };
-  if (options.transcripts) {
-    setup.inputAudioTranscription = {};
-    setup.outputAudioTranscription = {};
-  }
-  return { setup };
-}
-
-export interface VoiceEvent {
-  type:
-    | "ready"
-    | "input.partial"
-    | "input.final"
-    | "output.partial"
-    | "output.final"
-    | "audio.out"
-    | "interrupted"
-    | "turn.end"
-    | "error";
-  text?: string;
-  /** base64 PCM16 at the descriptor's `outputRate`. */
-  audio?: string;
-  mimeType?: string;
-  message?: string;
-}
-
-/** One upstream frame in, zero or more normalized events out. Pure, so a
- *  recorded handshake is the whole test. */
-export function parseFrame(raw: string): VoiceEvent[] {
-  let data: Record<string, unknown>;
-  try {
-    data = JSON.parse(raw) as Record<string, unknown>;
-  } catch {
-    return [];
-  }
-  if (!data || typeof data !== "object") return [];
-  if (data.setupComplete) return [{ type: "ready" }];
-  if (data.error) {
-    const error = data.error as { message?: unknown } | null;
-    return [{ type: "error", message: typeof error?.message === "string" ? error.message : "Voice provider error" }];
-  }
-  const server = data.serverContent as Record<string, any> | undefined;
-  if (!server) return [];
-  const events: VoiceEvent[] = [];
-  const input = server.inputTranscription;
-  if (input && typeof input.text === "string" && input.text.trim()) {
-    events.push({ type: input.finished ? "input.final" : "input.partial", text: input.text.trim() });
-  }
-  const output = server.outputTranscription;
-  if (output && typeof output.text === "string" && output.text.trim()) {
-    events.push({ type: output.finished ? "output.final" : "output.partial", text: output.text.trim() });
-  }
-  const parts = Array.isArray(server.modelTurn?.parts) ? server.modelTurn.parts : [];
-  for (const part of parts) {
-    const inline = part?.inlineData;
-    if (!inline || typeof inline.data !== "string") continue;
-    const mimeType = typeof inline.mimeType === "string" ? inline.mimeType : "";
-    if (!mimeType.toLowerCase().includes("audio")) continue;
-    events.push({ type: "audio.out", audio: inline.data, mimeType });
-  }
-  if (server.interrupted) events.push({ type: "interrupted" });
-  if (server.turnComplete) events.push({ type: "turn.end" });
-  return events;
-}
-
-/** One normalized audio frame out, as Gemini wants it. */
-export function encodeAudio(base64: string, inputRate: number): Record<string, unknown> {
-  return { realtimeInput: { audio: { data: base64, mimeType: `audio/pcm;rate=${inputRate}` } } };
-}
-
-/** Token usage from a Gemini frame, in the shape the ledger already speaks. */
-export function usageFromMetadata(payload: unknown): { input: number; output: number; cachedInput: number } {
-  const usage = (payload as { usageMetadata?: Record<string, unknown> } | null)?.usageMetadata ?? {};
-  const num = (value: unknown): number =>
-    typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
-  return {
-    input: num(usage.promptTokenCount),
-    output: num(usage.responseTokenCount) || num(usage.candidatesTokenCount),
-    cachedInput: Math.min(num(usage.promptTokenCount), num(usage.cachedContentTokenCount)),
-  };
 }

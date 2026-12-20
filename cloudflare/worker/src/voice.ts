@@ -8,17 +8,13 @@
 //
 //   POST /v1/ai/voice/session        create one session, instance-funded
 //   POST /v1/ai/voice/:id/usage      close it, with the duration it ran
+//   GET  /v1/ai/voice/:id/stream     the relay upgrade (see index.ts)
 //
-// Why a session is created here rather than in the browser: a voice session is
-// a live credential and a running bill. The browser asks for one, is told who
-// is paying and what the ceiling is, and never sees a provider key.
-//
-// The honest gap, stated where it lives: on a direct transport the worker hands
-// the browser a credential and cannot close the socket afterwards. The duration
-// is therefore reported by the client, clamped to the session's own ceiling, and
-// priced from the catalog row recorded at creation - not from anything the
-// client sends. That is metering, not enforcement. Enforcement needs a transport
-// the worker holds (relay or WebRTC), which is the next step.
+// A session is created here rather than in the browser because it is a live
+// credential and a running bill. On the relay transport (voice-relay.ts) the
+// worker holds the provider socket and the ceiling is a timer it owns; the
+// `/usage` route then only exists for the client that closes cleanly and for
+// any future direct transport.
 
 import {
   callAiWorker,
@@ -29,13 +25,13 @@ import {
   DEFAULT_VOICE,
   capWindows,
   fromMicroUsd,
-  overCap,
   readAiSettings,
   toMicroUsd,
   type Funding,
   type VoiceSettings,
 } from "./ai-policy";
 import { decryptField } from "./core";
+import { voiceCounters } from "./voice-protocol";
 
 /** Lazily created, like the assistant's own tables: deploying this needs no
  *  migration step, and an instance that never uses voice carries one empty
@@ -82,8 +78,26 @@ interface VoiceSessionRow {
   cost_micros: number | null;
 }
 
-function voiceCounter(funding: Funding, userId: string, unit: "ms"): string {
-  return `ai_voice_${unit}_${funding === "instance" ? "inst" : "own"}:${userId}`;
+/** What the AI worker answers for one session. `upstreamUrl` carries the
+ *  provider credential, so it is either handed to the relay or turned into the
+ *  browser's URL and dropped - never returned as-is. */
+interface VoicePlanResponse {
+  transport?: "websocket" | "relay" | "webrtc";
+  protocol?: string;
+  upstreamUrl?: string;
+  descriptor?: {
+    provider?: string;
+    model?: string;
+    modelId?: string;
+    voice?: string;
+    inputRate?: number;
+    outputRate?: number;
+    transcripts?: string;
+    maxSeconds?: number;
+  };
+  expiresAt?: string;
+  error?: string;
+  message?: string;
 }
 
 export async function handleVoiceRoutes(ctx: AiRouteCtx): Promise<Response | null> {
@@ -138,37 +152,46 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
   await ensureVoiceTable(env);
 
   // ── Budget, before a credential exists ──
+  //
+  // Voice has its own ledger and its own caps: a minute and a token are not the
+  // same unit, and a shared cap would let a voice session spend the chat
+  // allowance or the other way round. The projection is the whole session at
+  // its ceiling, because the refusal has to arrive before the credential and
+  // the worst case is the only honest number to check.
   const windows = capWindows(new Date());
-  const [instanceUsdToday, instanceUsdThisMonth, studentUsdToday, voiceMsToday] = await Promise.all([
-    ctx.sumDailyCounters(env, "ai_cost_micros_inst:", windows.day, windows.day),
-    ctx.sumDailyCounters(env, "ai_cost_micros_inst:", windows.monthStart, windows.day),
-    ctx.readDailyCounter(env, `ai_cost_micros_inst:${userId}`),
-    ctx.readDailyCounter(env, voiceCounter(funding, userId, "ms")),
+  const counters = voiceCounters(funding, userId);
+  const side = funding === "instance" ? "inst" : "own";
+  const [studentMicros, instanceMicros, voiceMsToday] = await Promise.all([
+    ctx.readDailyCounter(env, counters.micros),
+    ctx.sumDailyCounters(env, `ai_voice_micros_${side}:`, windows.day, windows.day),
+    ctx.readDailyCounter(env, counters.ms),
   ]);
 
-  // A session is priced for its whole ceiling, not for a minute of it: the
-  // refusal has to arrive before the credential, and the worst case is the only
-  // honest number to check.
   const priceMicrosPerMin = voice.priceMicrosPerMin;
   const projectedMicros = Math.ceil((priceMicrosPerMin * voice.maxSecondsPerSession) / 60);
 
   if (funding === "instance") {
-    const verdict = overCap(
-      "instance",
-      {
-        instanceUsdToday: fromMicroUsd(instanceUsdToday + projectedMicros),
-        instanceUsdThisMonth: fromMicroUsd(instanceUsdThisMonth + projectedMicros),
-        studentUsdToday: fromMicroUsd(studentUsdToday + projectedMicros),
-      },
-      settings.caps,
-    );
-    if (verdict.over) {
+    if (voice.usdPerDayPerStudent !== null && fromMicroUsd(studentMicros + projectedMicros) > voice.usdPerDayPerStudent) {
       return ctx.json(
         {
-          error: "Voice would go over the AI spending cap",
-          code: "ai_cap_reached",
-          reason: verdict.reason,
-          capUsd: verdict.capUsd ?? null,
+          error: "Voice would go over your daily voice budget",
+          code: "ai_voice_cap_reached",
+          reason: "student_day",
+          capUsd: voice.usdPerDayPerStudent,
+          resetsAt: windows.dayResetsAt,
+        },
+        429,
+        origin,
+        log,
+      );
+    }
+    if (voice.usdPerDay !== null && fromMicroUsd(instanceMicros + projectedMicros) > voice.usdPerDay) {
+      return ctx.json(
+        {
+          error: "Voice would go over the instance's daily voice budget",
+          code: "ai_voice_cap_reached",
+          reason: "instance_day",
+          capUsd: voice.usdPerDay,
           resetsAt: windows.dayResetsAt,
         },
         429,
@@ -226,34 +249,69 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
     return ctx.json({ error: "AI is not configured on this instance" }, 503, origin, log);
   }
   if (!upstream.ok) {
-    const detail = (await upstream.json().catch(() => null)) as { error?: string; message?: string } | null;
-    // The row stays with a null closed_at and zero duration: it cost nothing,
-    // and deleting it would lose the only trace of the attempt.
-    const status = upstream?.status === 409 ? 409 : 502;
+    const detail = (await upstream.json().catch(() => null)) as VoicePlanResponse | null;
+    const status = upstream.status === 409 ? 409 : 502;
     return ctx.json(
-      {
-        error: detail?.message ?? "Could not start a voice session",
-        code: detail?.error ?? "voice_unavailable",
-      },
+      { error: detail?.message ?? "Could not start a voice session", code: detail?.error ?? "voice_unavailable" },
       status,
       origin,
       log,
     );
   }
 
-  const plan = (await upstream.json().catch(() => null)) as {
-    connect?: unknown;
-    descriptor?: unknown;
-    expiresAt?: string;
-  } | null;
-  if (!plan?.connect || !plan.descriptor) {
+  const plan = (await upstream.json().catch(() => null)) as VoicePlanResponse | null;
+  if (!plan?.descriptor || !plan.upstreamUrl) {
     return ctx.json({ error: "The voice provider returned no session" }, 502, origin, log);
+  }
+
+  // ── How the browser reaches it ──
+  //
+  // The relay is the default because the instance pays: our worker holds the
+  // provider socket, so the ceiling is enforceable and the credential never
+  // reaches the browser. A provider that cannot be relayed would come back as
+  // `websocket`, and then the URL below is the only thing the browser gets.
+  let connect: Record<string, unknown>;
+  if (plan.transport === "relay") {
+    const relay = env.VOICE_RELAY as DurableObjectNamespace | undefined;
+    if (!relay) {
+      // Configured for relay but the binding is missing: refuse rather than
+      // silently downgrade to a session nobody can stop.
+      return ctx.json({ error: "Voice relay is not configured on this instance" }, 503, origin, log);
+    }
+    const ticket = `${crypto.randomUUID().replace(/-/g, "")}${crypto.randomUUID().replace(/-/g, "")}`;
+    const prepared = await relay.getByName(id).fetch(
+      new Request("https://voice-relay/prepare", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          sessionId: id,
+          userId,
+          funding,
+          maxSeconds: voice.maxSecondsPerSession,
+          priceMicrosPerMin,
+          ticket,
+          upstreamUrl: plan.upstreamUrl,
+          inputRate: plan.descriptor.inputRate ?? 16_000,
+          modelId: plan.descriptor.modelId ?? "",
+          voice: plan.descriptor.voice ?? "",
+        }),
+      }),
+    );
+    if (!prepared.ok) return ctx.json({ error: "Could not prepare the voice relay" }, 502, origin, log);
+    const apiOrigin = new URL(request.url).origin;
+    connect = {
+      transport: "relay",
+      url: `${apiOrigin}/v1/ai/voice/${id}/stream?ticket=${encodeURIComponent(ticket)}`,
+      protocol: "osler-voice/1",
+    };
+  } else {
+    connect = { transport: "websocket", url: plan.upstreamUrl, protocol: plan.protocol ?? "gemini-live/1" };
   }
 
   return ctx.json(
     {
       sessionId: id,
-      connect: plan.connect,
+      connect,
       descriptor: plan.descriptor,
       expiresAt: plan.expiresAt ?? null,
       funding,
@@ -265,9 +323,9 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
   );
 }
 
-/** Close a session with the duration it ran. Idempotent: a client that retries
- *  on a flaky connection must not be billed twice, and the second answer says
- *  what the first one recorded. */
+/** Close a session with the duration it ran. Idempotent, and the second caller
+ *  learns what the first one recorded: on the relay the object usually gets
+ *  there first, and this route is the client's clean-exit path. */
 async function closeSession(ctx: AiRouteCtx, id: string): Promise<Response> {
   const { request, env, origin, log, session } = ctx;
   const userId: string = session.user.id;
@@ -278,8 +336,8 @@ async function closeSession(ctx: AiRouteCtx, id: string): Promise<Response> {
     .prepare("SELECT * FROM ai_voice_sessions WHERE id = ? AND user_id = ?")
     .bind(id, userId)
     .first<VoiceSessionRow>();
-  // Not found and not yours are the same answer on purpose: a session id is a
-  // guessable-looking string and must not confirm another student's session.
+  // Not found and not yours are the same answer on purpose: a session id must
+  // not confirm another student's session.
   if (!row) return ctx.json({ error: "Unknown voice session" }, 404, origin, log);
 
   if (row.closed_at) {
@@ -301,20 +359,24 @@ async function closeSession(ctx: AiRouteCtx, id: string): Promise<Response> {
   const costMicros = Math.round((row.price_micros_per_min * durationMs) / 60_000);
   const funding: Funding = row.funding === "student" ? "student" : "instance";
 
-  await db
+  const result = await db
     .prepare("UPDATE ai_voice_sessions SET closed_at = ?, duration_ms = ?, cost_micros = ? WHERE id = ? AND closed_at IS NULL")
     .bind(Date.now(), durationMs, costMicros, id)
     .run();
+  if ((result.meta?.changes ?? 0) === 0) {
+    // The relay closed it between the read and this update; report its numbers.
+    const fresh = await db.prepare("SELECT duration_ms, cost_micros FROM ai_voice_sessions WHERE id = ?").bind(id).first<VoiceSessionRow>();
+    return ctx.json(
+      { ok: true, alreadyClosed: true, durationMs: fresh?.duration_ms ?? 0, costUsd: fromMicroUsd(fresh?.cost_micros ?? 0) },
+      200,
+      origin,
+      log,
+    );
+  }
 
   recordVoiceUsage(ctx, funding, userId, { durationMs, costUsd: fromMicroUsd(costMicros) });
-  await ctx.bumpDailyCounter(env, voiceCounter(funding, userId, "ms"), durationMs);
 
-  return ctx.json(
-    { ok: true, durationMs, costUsd: fromMicroUsd(costMicros), funding },
-    200,
-    origin,
-    log,
-  );
+  return ctx.json({ ok: true, durationMs, costUsd: fromMicroUsd(costMicros), funding }, 200, origin, log);
 }
 
 /** Whether the instance holds its own Google key, read from the router, which
@@ -352,9 +414,10 @@ async function legacyGeminiKey(env: { DB: D1Database; GEMINI_ENCRYPTION_KEY?: st
 /** Exported for the usage chart and the admin panel, so a voice minute and a
  *  chat token can be shown side by side without a second query language. */
 export async function voiceUsageToday(ctx: AiRouteCtx, userId: string): Promise<{ ms: number; costUsd: number }> {
+  const counters = voiceCounters("instance", userId);
   const [ms, micros] = await Promise.all([
-    ctx.readDailyCounter(ctx.env, voiceCounter("instance", userId, "ms")),
-    ctx.readDailyCounter(ctx.env, `ai_cost_micros_inst:${userId}`),
+    ctx.readDailyCounter(ctx.env, counters.ms),
+    ctx.readDailyCounter(ctx.env, counters.micros),
   ]);
   return { ms, costUsd: fromMicroUsd(micros) };
 }

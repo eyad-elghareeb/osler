@@ -153,12 +153,25 @@ client sends. Voice writes the same counters as chat
 (`ai_calls_inst`, `ai_cost_micros_inst`) plus `ai_voice_ms_inst`, so the caps
 and the usage chart cannot disagree.
 
-**The gap, stated plainly.** On a direct transport the worker hands the browser
-a credential and cannot close the socket afterwards, so the duration is
-*reported* by the client and *clamped* here. That is metering, not enforcement.
-Enforcement needs a transport the worker holds - relay or WebRTC - which is the
-next step; the frame translator for it (`buildSetup`, `parseFrame` in the AI
-worker's `voice.ts`) is already written and tested against recorded frames.
+**The transport is a relay, and that is what makes the ceiling real.** The
+browser connects to `/v1/ai/voice/:id/stream?ticket=…` on this worker; a Durable
+Object (`voice-relay.ts`) holds the provider socket and translates both ways. It
+sets an alarm at `startedAt + maxSeconds`, and when it fires the object closes
+both sides and writes the bill - so a session cannot outlive its ceiling because
+the client chose to keep it open. A client that walks away is billed the same
+way: the close or the alarm finalises it. The provider credential never leaves
+the server.
+
+What the browser speaks over that socket is `osler-voice/1`
+(`voice-protocol.ts`): `setup`, `audio.in`, `text.in`, `interrupt` out;
+`ready`, `input.*`, `output.*`, `audio.out`, `interrupted`, `turn.end`, `error`
+back. No provider name, host or event name reaches the app.
+
+**Voice has its own budget.** `ai.voice.usdPerDay`, `usdPerDayPerStudent` and
+`minutesPerDayPerStudent` are separate from the chat caps and are written to
+their own counters (`ai_voice_micros_*`, `ai_voice_ms_*`, `ai_voice_calls_*`). A
+station costs minutes; an explanation costs tokens; one shared budget would make
+each feature ration the other.
 
 **The legacy route.** `POST /v1/account/gemini/live-token` still answers in its
 old shape, and is now a shim over the same seam: student-funded only, because a
@@ -185,7 +198,9 @@ section on its own, which is what the tests pass). The shape it writes:
       "enabled": true,
       "model": "google/gemini-4-live",
       "maxSecondsPerSession": 600,
-      "minutesPerDayPerStudent": 30,
+      "minutesPerDayPerStudent": 60,
+      "usdPerDayPerStudent": 1,
+      "usdPerDay": 10,
       "priceMicrosPerMin": 23000
     }
   }
@@ -220,6 +235,10 @@ Main worker (`/v1/ai` for a signed-in student, `/v1/admin/ai` for an admin):
 AI worker, reachable only over the service binding: `GET /health`,
 `POST /chat`, `POST /voice/session`, `GET /models`,
 `GET/PUT/DELETE /keys/instance`, `GET/PUT/DELETE /keys/user`.
+
+The relay upgrade is `GET /v1/ai/voice/:id/stream?ticket=…` on this worker,
+forwarded to the session's Durable Object. The ticket is minted by the session
+route, single-use, and lives only in that object.
 
 ## The admin assistant
 

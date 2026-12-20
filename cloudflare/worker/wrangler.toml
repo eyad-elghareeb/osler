@@ -147,6 +147,10 @@ bindings = [
   # state: every call site falls back to the in-memory map, which is exactly
   # the limiter this worker had before it existed.
   { name = "RATE_LIMIT_WINDOW", class_name = "RateWindow" },
+  # One object per voice session: it holds the provider socket and the timer
+  # that closes the session at its ceiling. Deleting this binding is a supported
+  # state — voice answers 503 and nothing else changes.
+  { name = "VOICE_RELAY", class_name = "VoiceRelay" },
 ]
 
 [[migrations]]
@@ -156,6 +160,10 @@ new_sqlite_classes = ["UserSyncHub"]
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["RateWindow"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["VoiceRelay"]
 
 # Cron triggers — hourly cleanup (expired sessions, OAuth states, reset
 # tokens, 1-year audit rows), scheduled publish/unpublish and the exam

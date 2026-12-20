@@ -419,6 +419,9 @@ function OsceStudioInner({
   /** The instance's session id and when it opened, so the duration reported at
       close is the session's, not the component's. */
   const liveVoiceSessionRef = React.useRef<{ id: string; startedAt: number } | null>(null);
+  /** True when the socket is our relay and the frames are `osler-voice/1`
+   *  rather than a provider's own protocol. */
+  const relayRef = React.useRef(false);
   const liveAudioCtxRef = React.useRef<AudioContext | null>(null);
   const liveMicStreamRef = React.useRef<MediaStream | null>(null);
   const liveMicProcessorRef = React.useRef<AudioNode | null>(null);
@@ -511,6 +514,7 @@ function OsceStudioInner({
       return;
     }
     liveVoiceSessionRef.current = live ? { id: live.sessionId, startedAt: Date.now() } : null;
+    relayRef.current = live?.transport === "relay";
     const wsUrl = live
       ? live.url
       : "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" +
@@ -527,6 +531,23 @@ function OsceStudioInner({
         activeCase && activeCase.type === "data-interp"
           ? buildDataInterpSysPrompt(activeCase)
           : buildPatientSysPrompt(activeCase!);
+      // On the relay the worker builds the provider's setup message: this side
+      // says what the conversation is, not how the provider wants to hear it.
+      if (relayRef.current) {
+        const history = transcriptRef.current
+          .slice(Math.max(0, transcriptRef.current.findIndex((m) => m.role !== "model")))
+          .map((m) => ({ role: m.role === "model" ? "model" : "user", text: m.text }));
+        ws.send(
+          JSON.stringify({
+            type: "setup",
+            systemPrompt: sysPrompt,
+            transcripts: readLocal(STORAGE.liveTranscripts) === "true",
+            history,
+          }),
+        );
+        setTimeout(startLiveMic, 300);
+        return;
+      }
       // Transcriptions are opt-in (default off). When disabled, the Live
       // API streams pure audio with no `sc.inputTranscription` /
       // `sc.outputTranscription` events — this matches the ChatGPT-voice
@@ -566,7 +587,77 @@ function OsceStudioInner({
       handleLiveMessage(raw);
     };
 
+    /** `osler-voice/1`: the normalized events the relay sends. Same state
+     *  transitions as the provider's own frames below, so the two transports
+     *  behave identically to the rest of this component. */
+    function handleRelayEvent(jsonStr: string) {
+      let event: { type?: string; text?: string; audio?: string; mimeType?: string; message?: string };
+      try {
+        event = JSON.parse(jsonStr);
+      } catch {
+        return;
+      }
+      switch (event.type) {
+        case "input.partial":
+          setVoicePhase("listening");
+          liveInterimTextRef.current = event.text ?? "";
+          setInterimText(event.text ?? "");
+          return;
+        case "input.final": {
+          const userText = (event.text ?? "").trim();
+          const transcriptNow = transcriptRef.current;
+          const last = transcriptNow.length && transcriptNow[transcriptNow.length - 1];
+          if (userText && !(last && last.role === "user" && last.text === userText)) {
+            const updated = [...transcriptNow, { role: "user" as const, text: userText }];
+            setTranscript(updated);
+            setRenderedCount((prev) => prev + 1);
+            saveSession(updated);
+          }
+          liveInterimTextRef.current = "";
+          setInterimText("");
+          return;
+        }
+        case "output.partial":
+          setVoicePhase("speaking");
+          setModelInterim(event.text ?? "");
+          return;
+        case "output.final":
+          finalizeModelText(event.text ?? "");
+          return;
+        case "audio.out":
+          if (event.audio) void playLiveAudio(event.audio, event.mimeType ?? "");
+          return;
+        case "interrupted": {
+          if (livePlayCtxRef.current) {
+            try { livePlayCtxRef.current.close(); } catch {}
+            livePlayCtxRef.current = null;
+          }
+          livePlayScheduleTimeRef.current = 0;
+          playbackLevelRef.current = 0;
+          if (liveModelAccumTextRef.current) finalizeModelText(liveModelAccumTextRef.current);
+          resetModelAccum();
+          setVoicePhase("listening");
+          return;
+        }
+        case "turn.end":
+          if (liveModelAccumTextRef.current) finalizeModelText(liveModelAccumTextRef.current);
+          playbackLevelRef.current = 0;
+          setVoicePhase("idle");
+          return;
+        case "error":
+          reportLiveErrorFrame(liveErrorUi, event.message || "");
+          stopGeminiLive();
+          return;
+        default:
+          return;
+      }
+    }
+
     function handleLiveMessage(jsonStr: string) {
+      if (relayRef.current) {
+        handleRelayEvent(jsonStr);
+        return;
+      }
       try {
         const data = JSON.parse(jsonStr);
         if (data.setupComplete) {
@@ -719,6 +810,7 @@ function OsceStudioInner({
 
   function stopGeminiLive() {
     liveStartSeqRef.current += 1;
+    relayRef.current = false;
     stopLiveMic();
     livePlayScheduleTimeRef.current = 0;
     liveInterimTextRef.current = "";
@@ -771,6 +863,10 @@ function OsceStudioInner({
   function sendLiveAudioFrame(data: string): boolean {
     const ws = liveSessionRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    if (relayRef.current) {
+      ws.send(JSON.stringify({ type: "audio.in", audio: data }));
+      return true;
+    }
     ws.send(JSON.stringify({ realtimeInput: { audio: { data, mimeType: `audio/pcm;rate=${LIVE_MIC_RATE}` } } }));
     return true;
   }
@@ -927,7 +1023,9 @@ function OsceStudioInner({
   function sendLiveText(text: string) {
     if (liveSessionRef.current && liveSessionRef.current.readyState === WebSocket.OPEN) {
       liveSessionRef.current.send(
-        JSON.stringify({ clientContent: { turns: [{ role: "user", parts: [{ text }] }], turnComplete: true } })
+        relayRef.current
+          ? JSON.stringify({ type: "text.in", text })
+          : JSON.stringify({ clientContent: { turns: [{ role: "user", parts: [{ text }] }], turnComplete: true } }),
       );
     }
   }

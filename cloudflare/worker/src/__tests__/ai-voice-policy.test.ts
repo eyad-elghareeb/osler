@@ -22,6 +22,8 @@ describe("voice settings", () => {
       model: "openai/gpt-live-1.2",
       maxSecondsPerSession: 480,
       minutesPerDayPerStudent: 12,
+      usdPerDayPerStudent: 3,
+      usdPerDay: 25,
       priceMicrosPerMin: 50_000,
     });
     expect(voice).toEqual({
@@ -29,6 +31,8 @@ describe("voice settings", () => {
       model: "openai/gpt-live-1.2",
       maxSecondsPerSession: 480,
       minutesPerDayPerStudent: 12,
+      usdPerDayPerStudent: 3,
+      usdPerDay: 25,
       priceMicrosPerMin: 50_000,
     });
   });

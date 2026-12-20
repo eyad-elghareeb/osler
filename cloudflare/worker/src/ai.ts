@@ -18,6 +18,7 @@
 // worker is told who is calling and who is paying; it never decides either.
 
 import { UsageRelay, type UsageEvent } from "./ai-usage";
+import { voiceCounters } from "./voice-protocol";
 import {
   ASSISTANT_SYSTEM_PROMPT,
   ASSISTANT_CONVERSATION_RETENTION_MS,
@@ -566,22 +567,25 @@ function recordUsage(ctx: AiRouteCtx, funding: Funding, userId: string, usage: P
   ctx.waitUntil(Promise.all([calls, tokenWrite, costWrite]).catch(() => undefined));
 }
 
-/** A voice session writes the same ledger as a chat call: same counter names,
- *  same one-row-per-student-per-day shape, so the caps and the usage chart
- *  cannot disagree with what the instance was actually charged. Duration is
- *  what a voice session spends, so the token counter is left alone. */
+/** A voice session writes the voice ledger, not the chat one. Same shape, own
+ *  counters: a session is billed in minutes and dollars, and mixing it into
+ *  chat's per-student token budget would spend one feature's allowance on the
+ *  other. The instance-wide chat caps therefore do not see voice, and voice's
+ *  own caps do not see chat - which is what "a separate voice cap" means. */
 export function recordVoiceUsage(
   ctx: AiRouteCtx,
   funding: Funding,
   userId: string,
   usage: { durationMs: number; costUsd: number },
 ): void {
+  const counters = voiceCounters(funding, userId);
   const micros = toMicroUsd(usage.costUsd ?? 0);
-  const calls = ctx.bumpDailyCounter(ctx.env, funding === "instance" ? `ai_calls_inst:${userId}` : `ai_calls_own:${userId}`, 1);
-  const costWrite = funding === "instance" && micros > 0
-    ? ctx.bumpDailyCounter(ctx.env, costCounter(userId), micros)
-    : Promise.resolve();
-  ctx.waitUntil(Promise.all([calls, costWrite]).catch(() => undefined));
+  const writes: Array<Promise<void>> = [];
+  if (usage.durationMs > 0) writes.push(ctx.bumpDailyCounter(ctx.env, counters.calls, 1));
+  if (usage.durationMs > 0) writes.push(ctx.bumpDailyCounter(ctx.env, counters.ms, Math.floor(usage.durationMs)));
+  if (micros > 0) writes.push(ctx.bumpDailyCounter(ctx.env, counters.micros, micros));
+  if (!writes.length) return;
+  ctx.waitUntil(Promise.all(writes).catch(() => undefined));
 }
 
 /** Relay the AI worker's answer to the browser, consuming the usage event on

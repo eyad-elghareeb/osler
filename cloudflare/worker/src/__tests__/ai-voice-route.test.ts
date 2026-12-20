@@ -14,6 +14,8 @@ interface Harness {
   upstream: any[];
   /** Set the instance's providers the stub reports. */
   providers: string[];
+  /** Bodies the route sent to the relay's /prepare. */
+  prepared: any[];
 }
 
 function harness(options: { config?: Record<string, unknown>; providers?: string[]; userId?: string } = {}): Harness {
@@ -31,7 +33,10 @@ function harness(options: { config?: Record<string, unknown>; providers?: string
         upstream.push(JSON.parse(String(init?.body ?? "{}")));
         return new Response(
           JSON.stringify({
-            connect: { transport: "websocket", url: "wss://provider.example/session?access_token=t", protocol: "gemini-live/1" },
+            transport: "relay",
+            protocol: "gemini-live/1",
+            upstreamUrl: "wss://provider.example/session?access_token=secret-token",
+            credential: "secret-token",
             descriptor: {
               provider: "google",
               model: "google/gemini-4-live",
@@ -51,9 +56,19 @@ function harness(options: { config?: Record<string, unknown>; providers?: string
     },
   };
 
+  const prepared: any[] = [];
+  const relay = {
+    getByName: () => ({
+      fetch: async (input: Request) => {
+        if (String(input.url).endsWith("/prepare")) prepared.push(await input.json());
+        return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } });
+      },
+    }),
+  };
+
   const ctx: AiRouteCtx = {
     request: new Request("https://school.example/v1/ai/voice/session", { method: "POST" }),
-    env: { DB: (testEnv as any).DB, AI_SERVICE: binding, AI_WORKER_TOKEN: "test-token" },
+    env: { DB: (testEnv as any).DB, AI_SERVICE: binding, AI_WORKER_TOKEN: "test-token", VOICE_RELAY: relay },
     session: { user: { id: options.userId ?? "student-1" } },
     url: new URL("https://school.example/v1/ai/voice/session"),
     origin: "https://school.example",
@@ -85,7 +100,7 @@ function harness(options: { config?: Record<string, unknown>; providers?: string
     mcpHost: {} as any,
   };
 
-  return { ctx, ledger, upstream, providers };
+  return { ctx, ledger, upstream, providers, prepared };
 }
 
 function withBody(ctx: AiRouteCtx, path: string, body: unknown = {}): AiRouteCtx {
@@ -112,13 +127,17 @@ describe("POST /v1/ai/voice/session", () => {
 
     expect(body.sessionId).toMatch(/^[a-z0-9]{8,}$/);
     expect(body.funding).toBe("instance");
-    expect(body.connect.url).toContain("access_token=");
+    expect(body.connect.transport).toBe("relay");
+    expect(body.connect.url).toContain(`/v1/ai/voice/${body.sessionId}/stream?ticket=`);
+    expect(body.connect.url).not.toContain("access_token");
     expect(body.descriptor.inputRate).toBe(16_000);
     expect(body.descriptor.outputRate).toBe(24_000);
 
     // The provider key never travels to the client, and the instance-funded
     // call carries no student key either.
     expect(JSON.stringify(body)).not.toContain("legacyKey");
+    // The provider credential goes to the relay, never to the browser.
+    expect(JSON.stringify(body)).not.toContain("secret-token");
     expect(h.upstream).toHaveLength(1);
     expect(h.upstream[0]).toMatchObject({ funding: "instance", feature: "voice", maxSeconds: 600 });
     expect(h.upstream[0].legacyKey).toBeUndefined();
@@ -140,15 +159,25 @@ describe("POST /v1/ai/voice/session", () => {
     expect(h.upstream).toHaveLength(0);
   });
 
-  it("refuses a session that would cross the instance's daily cap before minting", async () => {
-    const h = harness();
-    // The worst case for one session is priced up front, so the cap is checked
-    // against spend that already exists plus what this session could cost.
-    h.ledger.set("ai_cost_micros_inst:student-1", 8_000_000);
+  it("refuses a session that would cross the instance's voice budget before minting", async () => {
+    const h = harness({ config: { voice: { usdPerDay: 1 } } });
+    // The worst case for one session is priced up front, so the ceiling is
+    // checked against spend that already exists plus what this session could
+    // cost.
+    h.ledger.set("ai_voice_micros_inst:student-1", 900_000);
     const response = await handleVoiceRoutes(withBody(h.ctx, "/v1/ai/voice/session", {}));
     expect(response!.status).toBe(429);
-    expect(((await response!.json()) as any).code).toBe("ai_cap_reached");
+    expect(((await response!.json()) as any).code).toBe("ai_voice_cap_reached");
     expect(h.upstream).toHaveLength(0);
+  });
+
+  it("keeps voice's budget separate from chat's", async () => {
+    const h = harness({ config: { voice: { usdPerDay: 5 } } });
+    // A day of chat spend does not stop a voice session: they are different
+    // budgets on purpose.
+    h.ledger.set("ai_cost_micros_inst:student-1", 50_000_000);
+    const response = await handleVoiceRoutes(withBody(h.ctx, "/v1/ai/voice/session", {}));
+    expect(response!.status).toBe(200);
   });
 
   it("refuses when the student's voice minutes for the day are spent", async () => {
@@ -162,24 +191,23 @@ describe("POST /v1/ai/voice/session", () => {
 
   it("prices a session against its own ceiling, not against a minute of it", async () => {
     const h = harness({
-      config: {
-        caps: { instanceUsdPerDay: 8, instanceUsdPerMonth: 120, studentUsdPerDay: 2 },
-        voice: { maxSecondsPerSession: 1800, priceMicrosPerMin: 50_000 },
-      },
+      config: { voice: { maxSecondsPerSession: 1800, priceMicrosPerMin: 50_000, usdPerDay: 5, usdPerDayPerStudent: 2 } },
     });
     // A 30-minute session at $0.05/min is $1.50, inside a $2 student day.
     const ok = await handleVoiceRoutes(withBody(h.ctx, "/v1/ai/voice/session", {}));
     expect(ok!.status).toBe(200);
-    // Spend most of the instance's day, then the same session no longer fits.
-    h.ledger.set("ai_cost_micros_inst:student-1", 7_000_000);
+    // Spend most of the student's voice day, then the same session no longer
+    // fits.
+    h.ledger.set("ai_voice_micros_inst:student-1", 1_500_000);
     const refused = await handleVoiceRoutes(withBody(h.ctx, "/v1/ai/voice/session", {}));
     expect(refused!.status).toBe(429);
+    expect(((await refused!.json()) as any).reason).toBe("student_day");
   });
 
-  it("refuses a ceiling the student's day cannot pay for at all", async () => {
-    // The shipped per-student cap is $0.25/day. A 30-minute session at
+  it("refuses a ceiling the student's voice day cannot pay for at all", async () => {
+    // Shipped per-student voice budget is $1/day. A 30-minute session at
     // $0.05/min is $1.50: no honest answer except no, rather than starting a
-    // session that overshoots the cap six times over.
+    // session that overshoots the budget by half again.
     const h = harness({ config: { voice: { maxSecondsPerSession: 1800, priceMicrosPerMin: 50_000 } } });
     const response = await handleVoiceRoutes(withBody(h.ctx, "/v1/ai/voice/session", {}));
     expect(response!.status).toBe(429);
@@ -213,15 +241,15 @@ describe("POST /v1/ai/voice/:id/usage", () => {
     // 8 minutes at $0.023/minute.
     expect(body.costUsd).toBeCloseTo(0.184, 6);
     expect(h.ledger.get("ai_voice_ms_inst:student-1")).toBe(480_000);
-    expect(h.ledger.get("ai_calls_inst:student-1")).toBe(1);
-    expect(h.ledger.get("ai_cost_micros_inst:student-1")).toBe(Math.round(0.184 * 1_000_000));
+    expect(h.ledger.get("ai_voice_calls_inst:student-1")).toBe(1);
+    expect(h.ledger.get("ai_voice_micros_inst:student-1")).toBe(Math.round(0.184 * 1_000_000));
 
     const second = await handleVoiceRoutes(withBody(h.ctx, `/v1/ai/voice/${sessionId}/usage`, { durationMs: 480_000 }));
     const again = (await second!.json()) as any;
     expect(again.alreadyClosed).toBe(true);
     // Nothing was counted twice.
     expect(h.ledger.get("ai_voice_ms_inst:student-1")).toBe(480_000);
-    expect(h.ledger.get("ai_calls_inst:student-1")).toBe(1);
+    expect(h.ledger.get("ai_voice_calls_inst:student-1")).toBe(1);
   });
 
   it("clamps a reported duration to the ceiling the session was priced for", async () => {

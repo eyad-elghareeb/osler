@@ -463,6 +463,42 @@ Landed:
 - Tests — 31 new: the adapter against a recorded handshake, the settings, and
   the route's refusals and metering.
 
-Deliberately not in this step: the relay or WebRTC transport (so duration is
-metered, not yet enforced), the admin screen for the new fields (config file
-only for now), and the `kind: chat | live` unification of the two catalogs.
+Then step 2, the transport:
+
+- `cloudflare/worker/src/voice-relay.ts` — one Durable Object per session. It
+  holds the provider socket, translates `osler-voice/1` both ways, and sets an
+  alarm at the session's ceiling: when it fires, both sides close and the bill
+  is written. A client that disappears is billed the same way. The credential
+  never reaches the browser.
+- `cloudflare/worker/src/voice-protocol.ts` — the shared translation and the
+  ledger names, imported by both workers.
+- Voice's own budget: `usdPerDay`, `usdPerDayPerStudent`,
+  `minutesPerDayPerStudent`, and its own counters, so a station and an
+  explanation no longer spend each other's allowance.
+- The app speaks `osler-voice/1` on the relay and keeps the provider's own
+  frames only for the device-key offline path.
+
+Deliberately not yet: the admin screen for the new fields (config file only for
+now), and the `kind: chat | live` unification of the two catalogs.
+
+### The check this branch cannot close: a person has to hear it
+
+Everything above is proved by tests against a real Durable Object and a real D1,
+but no test can say the sound is right. That check is owed, and it is these
+steps:
+
+1. On an instance with the AI worker deployed and its Google key set through
+   `/v1/admin/ai/instance-key` (provider `google`), sign in as a student who has
+   no Gemini key of their own.
+2. Open Studio, then OSCE, then a station with voice on. The microphone prompt
+   must appear. If it does not, the session was refused and the banner says why
+   - a refusal is a sentence, not silence.
+3. Say one sentence. The patient must answer in audio, in character, within a
+   second or two.
+4. Talk over the patient mid-sentence. The audio must stop, and the transcript
+   must keep what was said up to that point.
+5. Stop voice. The socket must close cleanly and the page must not show a live
+   error.
+6. Check the bill: `SELECT * FROM ai_voice_sessions ORDER BY started_at DESC
+   LIMIT 1` must show `closed_at`, `duration_ms` and `cost_micros`, and the
+   admin usage view must show the same session's voice spend.

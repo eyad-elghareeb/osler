@@ -93,7 +93,11 @@ export async function geminiRequest(call: GeminiCall): Promise<Response> {
  *  already complete, and the descriptor says how to read the audio. */
 export interface VoiceSessionInfo {
   sessionId: string;
-  /** Complete WebSocket URL, credential included. */
+  /** `relay` means our worker holds the provider socket and this client speaks
+   *  `osler-voice/1`; `websocket` is a direct provider socket (the offline
+   *  path). The client switches on this, never on the provider. */
+  transport: "relay" | "websocket";
+  /** Complete WebSocket URL. On a relay it points at our own worker. */
   url: string;
   /** The provider's own model name, for the setup message. */
   modelId: string;
@@ -134,7 +138,7 @@ export async function voiceSession(input: { model?: string; voice?: string } = {
   const data = (await res.json().catch(() => null)) as
     | {
         sessionId?: string;
-        connect?: { url?: string };
+        connect?: { transport?: string; url?: string };
         descriptor?: { modelId?: string; voice?: string; inputRate?: number; outputRate?: number; maxSeconds?: number };
         error?: string;
         code?: string;
@@ -145,6 +149,7 @@ export async function voiceSession(input: { model?: string; voice?: string } = {
   }
   return {
     sessionId: data.sessionId,
+    transport: data.connect.transport === "relay" ? "relay" : "websocket",
     url: data.connect.url,
     modelId: data.descriptor?.modelId || input.model || "",
     voice: data.descriptor?.voice || input.voice || "",

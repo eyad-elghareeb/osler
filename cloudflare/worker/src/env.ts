@@ -9,6 +9,7 @@
 
 import type { UserSyncHub } from "./realtime-hub";
 import type { RateWindow } from "./rate-window";
+import type { VoiceRelay } from "./voice-relay";
 import type { EmailJob } from "./queue";
 
 export interface Env {
@@ -62,6 +63,10 @@ export interface Env {
    *  migration keeps working, with the in-memory limiter as the only gate —
    *  which is exactly what it has today. */
   RATE_LIMIT_WINDOW?: DurableObjectNamespace<RateWindow>;
+  /** Voice relay (per session Durable Object). Optional like the others: an
+   *  instance that has not applied the migration still serves chat, and voice
+   *  answers 503 rather than handing the browser a session nobody can stop. */
+  VOICE_RELAY?: DurableObjectNamespace<VoiceRelay>;
   JWT_SECRET: string;
   /** The version the running bundle was built from, set at deploy time by
    *  the deploy script. Absent on an instance deployed before this existed,

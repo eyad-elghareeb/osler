@@ -47,9 +47,16 @@ export interface VoiceSettings {
   /** One session's ceiling, in seconds. The credential is priced against it and
    *  the reported duration is clamped to it. */
   maxSecondsPerSession: number;
-  /** Minutes one student may use per UTC day. Null means no extra ceiling: the
-   *  money caps still apply, because a session writes cost like any other call. */
+  /** Minutes one student may use per UTC day. */
   minutesPerDayPerStudent: number | null;
+  /** Voice dollars for one student per UTC day. Separate from chat's caps on
+   *  purpose: a station costs minutes, an explanation costs tokens, and one
+   *  budget shared between them means each feature rations the other. */
+  usdPerDayPerStudent: number | null;
+  /** Voice dollars for the whole instance per UTC day. The second ceiling: the
+   *  per-student one stops one student spending the instance's day, this one
+   *  stops the cohort spending it between them. */
+  usdPerDay: number | null;
   /** USD micros per minute, used to project a session before it starts and to
    *  price it when it closes. The admin owns this number; the catalog row's
    *  published rate is only its default. */
@@ -64,12 +71,26 @@ export const DEFAULT_VOICE: VoiceSettings = {
   enabled: true,
   model: "google/gemini-4-live",
   maxSecondsPerSession: 600,
-  minutesPerDayPerStudent: 30,
+  // Ten minutes a session at $0.023/min is $0.23, so 60 minutes is six
+  // stations and $1.00 a day is about four of them. The money ceiling is meant
+  // to bind before the minute one, because money is what the owner is spending.
+  minutesPerDayPerStudent: 60,
+  usdPerDayPerStudent: 1,
+  usdPerDay: 10,
   priceMicrosPerMin: 23_000,
 };
 
 export const MIN_VOICE_SECONDS = 30;
 export const MAX_VOICE_SECONDS = 30 * 60;
+
+/** A dollar ceiling: an explicit null (or an empty box) means no ceiling, and a
+ *  typo takes the default rather than becoming unlimited. */
+function money(value: unknown, fallback: number | null): number | null {
+  if (value === null) return null;
+  if (typeof value === "string" && value.trim() === "") return null;
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
+  return fallback;
+}
 
 function seconds(value: unknown, fallback: number): number {
   const n = typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : fallback;
@@ -91,6 +112,8 @@ export function readVoiceSettings(raw: unknown): VoiceSettings {
         : typeof minutes === "number" && Number.isFinite(minutes) && minutes > 0
           ? Math.floor(minutes)
           : DEFAULT_VOICE.minutesPerDayPerStudent,
+    usdPerDayPerStudent: money(source.usdPerDayPerStudent, DEFAULT_VOICE.usdPerDayPerStudent),
+    usdPerDay: money(source.usdPerDay, DEFAULT_VOICE.usdPerDay),
     priceMicrosPerMin:
       typeof source.priceMicrosPerMin === "number" && Number.isFinite(source.priceMicrosPerMin) && source.priceMicrosPerMin > 0
         ? Math.round(source.priceMicrosPerMin)

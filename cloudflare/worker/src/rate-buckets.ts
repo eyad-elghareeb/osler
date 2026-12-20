@@ -134,6 +134,11 @@ export const RATE_LIMIT_MAX = {
   "realtime": 600,
   "realtime_upgrade": 600,
   "realtime_user": 24,
+  // Voice relay upgrades: one per session start, so a normal client spends one.
+  // The room-wide reconnect storm matters here too - a cohort starting an OSCE
+  // block at the same minute shares one egress IP - and the ceiling on sessions
+  // is already enforced per user and per minute in /v1/ai/voice/session.
+  "voice_upgrade": 120,
   "account:export": 3,
   "account:mutation": 12,
   // Exam mode student traffic: list pulls (~2/min while the exams hub is

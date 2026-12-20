@@ -1,0 +1,274 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { env, runInDurableObject } from "cloudflare:test";
+import { VOICE_TICKET_TTL_MS } from "../voice-relay";
+import { resetVoiceSchemaCache } from "../voice";
+
+// The relay is the reason voice can be instance-funded: the worker holds the
+// provider socket, so the ceiling is a timer we own rather than a promise the
+// client can ignore. These tests drive a real Durable Object against a real D1
+// and prove the two properties that make that true:
+//
+//   1. a session that reaches its ceiling is closed by us, and the ledger shows
+//      the clamped duration;
+//   2. a session the client abandons still closes and still bills.
+//
+// The provider socket is a WebSocketPair the object creates for itself (see
+// openUpstream): the far end is held inside the object, so the test can send
+// provider frames and read what the object forwarded, with no network and no
+// Google.
+
+let seq = 0;
+function sessionId() {
+  seq += 1;
+  return `voice-${Date.now()}-${seq}`;
+}
+
+async function ensureTable() {
+  await (env as any).DB.prepare(
+    `CREATE TABLE IF NOT EXISTS ai_voice_sessions (
+       id TEXT PRIMARY KEY, user_id TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
+       funding TEXT NOT NULL, started_at INTEGER NOT NULL, max_seconds INTEGER NOT NULL,
+       price_micros_per_min INTEGER NOT NULL DEFAULT 0, closed_at INTEGER, duration_ms INTEGER, cost_micros INTEGER
+     )`,
+  ).run();
+  await (env as any).DB.prepare(
+    `CREATE TABLE IF NOT EXISTS daily_counters (name TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (name, day))`,
+  ).run();
+}
+
+async function counter(name: string): Promise<number> {
+  const row = await (env as any).DB.prepare("SELECT n FROM daily_counters WHERE name = ?")
+    .bind(name)
+    .first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
+interface Harness {
+  id: string;
+  stub: DurableObjectStub;
+  /** Frames the object forwarded to the provider. */
+  sent: string[];
+  /** The provider end of the socket the object opened. */
+  upstream: WebSocket;
+  /** The browser end of the relay socket. */
+  client: WebSocket;
+}
+
+/** Prepare a session and open it, with the provider socket replaced by a pair
+ *  the object creates and the test can drive. */
+async function openSession(opts: {
+  maxSeconds?: number;
+  priceMicrosPerMin?: number;
+  funding?: "student" | "instance";
+  userId?: string;
+} = {}): Promise<Harness> {
+  const id = sessionId();
+  const userId = opts.userId ?? "student-1";
+  const maxSeconds = opts.maxSeconds ?? 600;
+  const priceMicrosPerMin = opts.priceMicrosPerMin ?? 23_000;
+  const ticket = "ticket-" + id;
+  await (env as any).DB.prepare(
+    `INSERT INTO ai_voice_sessions (id, user_id, provider, model, funding, started_at, max_seconds, price_micros_per_min)
+     VALUES (?, ?, 'google', 'google/gemini-4-live', ?, ?, ?, ?)`,
+  )
+    .bind(id, userId, opts.funding ?? "instance", Date.now(), maxSeconds, priceMicrosPerMin)
+    .run();
+
+  const stub = (env as any).VOICE_RELAY.getByName(id) as DurableObjectStub;
+  const sent: string[] = [];
+  const prepared = await stub.fetch(
+    new Request("https://voice-relay/prepare", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        sessionId: id,
+        userId,
+        funding: opts.funding ?? "instance",
+        maxSeconds,
+        priceMicrosPerMin,
+        ticket,
+        upstreamUrl: "wss://provider.invalid/session",
+        inputRate: 16_000,
+        modelId: "gemini-4-live",
+        voice: "Charon",
+      }),
+    }),
+  );
+  expect(prepared.status).toBe(200);
+
+  // Swap the provider socket for a pair the object can accept and the test can
+  // hold the other end of. Everything stays inside the object's isolate.
+  let upstream: WebSocket | null = null;
+  await runInDurableObject(stub, (instance: any) => {
+    instance.openUpstream = async () => {
+      const pair = new WebSocketPair();
+      // The far end is kept, not accepted: accepting it here would claim the
+      // pair and the object could not accept the other end.
+      upstream = pair[0];
+      instance.__peer = pair[0];
+      return pair[1];
+    };
+  });
+
+  const response = await stub.fetch(
+    new Request(`https://voice-relay/stream?ticket=${encodeURIComponent(ticket)}`, { headers: { upgrade: "websocket" } }),
+  );
+  expect(response.status).toBe(101);
+  const client = (response as Response & { webSocket?: WebSocket | null }).webSocket!;
+  client.accept();
+  // Now that the object holds its end, the provider end can be accepted and
+  // made to record what the object forwarded.
+  await runInDurableObject(stub, (instance: any) => {
+    const peer = instance.__peer as WebSocket;
+    peer.accept();
+    peer.addEventListener("message", (event: MessageEvent) => sent.push(String(event.data)));
+  });
+  return { id, stub, sent, upstream: upstream as unknown as WebSocket, client };
+}
+
+async function row(id: string) {
+  return (await (env as any).DB.prepare("SELECT * FROM ai_voice_sessions WHERE id = ?").bind(id).first()) as any;
+}
+
+beforeEach(async () => {
+  resetVoiceSchemaCache();
+  await ensureTable();
+  await (env as any).DB.prepare("DELETE FROM ai_voice_sessions").run().catch(() => undefined);
+  await (env as any).DB.prepare("DELETE FROM daily_counters").run().catch(() => undefined);
+});
+
+describe("voice relay: opening a session", () => {
+  it("refuses a ticket it did not mint, and a second socket on the same session", async () => {
+    const h = await openSession();
+    const again = await h.stub.fetch(
+      new Request("https://voice-relay/stream?ticket=wrong", { headers: { upgrade: "websocket" } }),
+    );
+    expect(again.status).toBe(401);
+    const twice = await h.stub.fetch(
+      new Request("https://voice-relay/stream?ticket=" + encodeURIComponent(`ticket-${h.id}`), { headers: { upgrade: "websocket" } }),
+    );
+    expect(twice.status).toBe(409);
+  });
+
+  it("builds the provider's setup message from what the client said the conversation is", async () => {
+    const h = await openSession();
+    h.client.send(JSON.stringify({ type: "setup", systemPrompt: "You are the patient.", transcripts: true, history: [] }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const setup = JSON.parse(h.sent[0]);
+    expect(setup.setup.model).toBe("models/gemini-4-live");
+    expect(setup.setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe("Charon");
+    expect(setup.setup.systemInstruction.parts[0].text).toBe("You are the patient.");
+    expect(setup.setup.inputAudioTranscription).toEqual({});
+  });
+
+  it("translates a microphone frame into the provider's own audio frame", async () => {
+    const h = await openSession();
+    h.client.send(JSON.stringify({ type: "audio.in", audio: "AAECAwQ=" }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const frame = JSON.parse(h.sent[0]);
+    expect(frame).toEqual({ realtimeInput: { audio: { data: "AAECAwQ=", mimeType: "audio/pcm;rate=16000" } } });
+  });
+});
+
+describe("voice relay: enforcement", () => {
+  it("closes a session at its ceiling and bills the clamped duration", async () => {
+    // The object's floor is 30 seconds; age the session past it and fire the
+    // timer.
+    const h = await openSession({ maxSeconds: 30, priceMicrosPerMin: 60_000 });
+    await runInDurableObject(h.stub, async (instance: any) => {
+      const state = await instance.ctx.storage.get("session");
+      await instance.ctx.storage.put("session", { ...state, startedAt: Date.now() - 90_000 });
+    });
+    await runInDurableObject(h.stub, (instance: any) => instance.alarm());
+
+    const closed = await row(h.id);
+    expect(closed.closed_at).toBeTruthy();
+    // Thirty seconds, not ninety: the ceiling is the bound.
+    expect(closed.duration_ms).toBe(30_000);
+    // Thirty seconds at $0.06/minute.
+    expect(closed.cost_micros).toBe(30_000);
+    expect(await counter("ai_voice_ms_inst:student-1")).toBe(30_000);
+    expect(await counter("ai_voice_micros_inst:student-1")).toBe(30_000);
+    expect(await counter("ai_voice_calls_inst:student-1")).toBe(1);
+  });
+
+  it("closes and bills a session the client walks away from", async () => {
+    const h = await openSession({ maxSeconds: 600, priceMicrosPerMin: 23_000 });
+    await runInDurableObject(h.stub, async (instance: any) => {
+      const state = await instance.ctx.storage.get("session");
+      await instance.ctx.storage.put("session", { ...state, startedAt: Date.now() - 60_000 });
+      // The client socket closing is the ordinary end of a call.
+      instance.ctx.getWebSockets("client")[0].close(1000, "client_closed");
+    });
+    // Let the close event run.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const closed = await row(h.id);
+    expect(closed.closed_at).toBeTruthy();
+    expect(closed.duration_ms).toBeGreaterThan(55_000);
+    expect(closed.duration_ms).toBeLessThanOrEqual(600_000);
+    expect(await counter("ai_voice_calls_inst:student-1")).toBe(1);
+    expect(await counter("ai_voice_ms_inst:student-1")).toBe(closed.duration_ms);
+  });
+
+  it("bills once when the timer and a close both land", async () => {
+    const h = await openSession({ maxSeconds: 600 });
+    await runInDurableObject(h.stub, async (instance: any) => {
+      const state = await instance.ctx.storage.get("session");
+      await instance.ctx.storage.put("session", { ...state, startedAt: Date.now() - 30_000 });
+      instance.ctx.getWebSockets("client")[0].close(1000, "client_closed");
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const first = await row(h.id);
+    await runInDurableObject(h.stub, (instance: any) => instance.alarm());
+    const second = await row(h.id);
+
+    expect(second.closed_at).toBe(first.closed_at);
+    expect(second.duration_ms).toBe(first.duration_ms);
+    expect(await counter("ai_voice_calls_inst:student-1")).toBe(1);
+    expect(await counter("ai_voice_ms_inst:student-1")).toBe(first.duration_ms);
+  });
+
+  it("does not bill a session that was prepared and never opened", async () => {
+    const id = sessionId();
+    await (env as any).DB.prepare(
+      `INSERT INTO ai_voice_sessions (id, user_id, provider, model, funding, started_at, max_seconds, price_micros_per_min)
+       VALUES (?, 'student-2', 'google', 'google/gemini-4-live', 'instance', ?, 600, 23000)`,
+    )
+      .bind(id, Date.now())
+      .run();
+    const stub = (env as any).VOICE_RELAY.getByName(id) as DurableObjectStub;
+    await stub.fetch(
+      new Request("https://voice-relay/prepare", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          sessionId: id,
+          userId: "student-2",
+          funding: "instance",
+          maxSeconds: 600,
+          priceMicrosPerMin: 23_000,
+          ticket: "t",
+          upstreamUrl: "wss://provider.invalid/session",
+          inputRate: 16_000,
+          modelId: "gemini-4-live",
+          voice: "Charon",
+        }),
+      }),
+    );
+    // The ticket alarm fires: nothing ran, nothing is billed.
+    await runInDurableObject(stub, (instance: any) => instance.alarm());
+    const closed = await row(id);
+    expect(closed.closed_at).toBeTruthy();
+    expect(closed.duration_ms).toBe(0);
+    expect(await counter("ai_voice_calls_inst:student-2")).toBe(0);
+    expect(await counter("ai_voice_ms_inst:student-2")).toBe(0);
+  });
+});
+
+describe("voice relay: the ticket window", () => {
+  it("is short enough that an abandoned prepare cannot hold a session for long", () => {
+    expect(VOICE_TICKET_TTL_MS).toBeLessThanOrEqual(5 * 60_000);
+    expect(VOICE_TICKET_TTL_MS).toBeGreaterThan(60_000);
+  });
+});

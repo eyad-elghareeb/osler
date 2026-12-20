@@ -287,6 +287,7 @@ import { CATEGORY_TYPE_TO_TYPE, ANNOUNCEMENTS_EDGE_TTL_MS, ANNOUNCEMENTS_R2_KEY,
 // Durable Object classes must be reachable from the entry module for the
 // wrangler migration to bind them.
 export { UserSyncHub };
+export { VoiceRelay } from "./voice-relay";
 export { RateWindow } from "./rate-window";
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 // After a session token's JWT `exp` passes, it may still be rotated through
@@ -3744,6 +3745,25 @@ export default {
         if (!r) return json({ error: "Gemini request timed out" }, 504, origin, log);
         return new Response(r.body, { status: r.status, headers: { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });
       }
+      // ── Voice relay upgrade ──
+      // The browser cannot set an Authorization header on a WebSocket, so the
+      // ticket minted by /v1/ai/voice/session is the credential here. It is
+      // single-use and the object validates it against its own stored state, so
+      // this route does no D1 read: a bad ticket costs one object wake, not a
+      // query.
+      if (request.method === "GET" && url.pathname.startsWith("/v1/ai/voice/") && url.pathname.endsWith("/stream")) {
+        const id = url.pathname.slice("/v1/ai/voice/".length, -"/stream".length);
+        if (!/^[A-Za-z0-9]{8,64}$/.test(id)) return json({ error: "Not found" }, 404, origin, log);
+        if (!env.VOICE_RELAY) return json({ error: "Voice relay is not configured" }, 503, origin, log);
+        if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+          return json({ error: "WebSocket upgrade required" }, 426, origin, log);
+        }
+        if (!rateLimit(ip, "voice_upgrade")) {
+          return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        }
+        return env.VOICE_RELAY.getByName(id).fetch(request);
+      }
+
       // ── Gemini Live ephemeral token (legacy shim) ──
       // The Live API is a WebSocket, and a browser cannot set an Authorization
       // header on `new WebSocket()`. This route used to mint Google's token
@@ -3787,12 +3807,12 @@ export default {
         });
         if (!minted) return json({ error: "AI is not configured on this instance" }, 503, origin, log);
         const plan = (await minted.json().catch(() => null)) as
-          | { connect?: { credential?: string }; expiresAt?: string; message?: string }
+          | { credential?: string; expiresAt?: string; message?: string }
           | null;
-        if (!minted.ok || !plan?.connect?.credential) {
+        if (!minted.ok || !plan?.credential) {
           return json({ error: plan?.message ?? "Could not start a voice session" }, minted.status === 409 ? 409 : 502, origin, log);
         }
-        return json({ token: plan.connect.credential, expiresAt: plan.expiresAt ?? null }, 200, origin, log);
+        return json({ token: plan.credential, expiresAt: plan.expiresAt ?? null }, 200, origin, log);
       }
 
       // ── The student's own plan ──

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildSetup,
-  encodeAudio,
+  encodeClientFrame,
   findVoiceModel,
   geminiTokenWindows,
   GEMINI_TOKEN_MAX_MS,
@@ -112,9 +112,10 @@ describe("voice adapter: what a relay sends", () => {
   });
 
   it("encodes one audio frame at the descriptor's input rate", () => {
-    expect(encodeAudio("AAECAwQ=", 16_000)).toEqual({
+    expect(encodeClientFrame({ type: "audio.in", audio: "AAECAwQ=" }, 16_000)).toEqual({
       realtimeInput: { audio: { data: "AAECAwQ=", mimeType: "audio/pcm;rate=16000" } },
     });
+    expect(encodeClientFrame({ type: "interrupt" }, 16_000)).toBeNull();
   });
 });
 
@@ -139,11 +140,14 @@ describe("voice adapter: session creation", () => {
     expect(calls[0].url).toContain("/v1beta/auth_tokens");
     expect(calls[0].key).toBe("google-key");
     expect(calls[0].body.uses).toBe(1);
-    expect(plan.connect.transport).toBe("websocket");
-    expect(plan.connect.protocol).toBe("gemini-live/1");
-    expect(plan.connect.url).toContain("BidiGenerateContentConstrained");
-    expect(plan.connect.url).toContain("access_token=ephemeral-abc");
-    expect(plan.connect.credential).toBe("ephemeral-abc");
+    // The plan is server-shaped: the transport says how the main worker should
+    // reach the provider, and the URL carrying the credential never goes to a
+    // browser.
+    expect(plan.transport).toBe("relay");
+    expect(plan.protocol).toBe("gemini-live/1");
+    expect(plan.upstreamUrl).toContain("BidiGenerateContentConstrained");
+    expect(plan.upstreamUrl).toContain("access_token=ephemeral-abc");
+    expect(plan.credential).toBe("ephemeral-abc");
     // The descriptor is what the app reads instead of hardcoding 16k/24k.
     expect(plan.descriptor).toMatchObject({ inputRate: 16_000, outputRate: 24_000, voice: "Charon", maxSeconds: 600 });
   });
