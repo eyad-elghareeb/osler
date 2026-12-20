@@ -54,3 +54,38 @@ export function assertPointsClear(hits, label) {
   }
   return hits.length;
 }
+
+/**
+ * What is actually at a point, in words a reader can act on.
+ *
+ * The divider guard used to answer true or false, so "something is on top of
+ * the quiz divider" could not say what: the identity is the whole question,
+ * because a stray overlay the user can also hit is a bug and a measurement
+ * artefact is not. This reports the tag, the first few classes and the nearest
+ * role/aria-label, which is enough to name the element without a second run.
+ */
+export async function pointHits(page, { x, y }, selector) {
+  return page.evaluate(
+    ({ x, y, selector }) => {
+      const el = document.elementFromPoint(x, y);
+      if (!el) {
+        return { ok: false, found: false, description: "nothing (the point is outside the viewport)", selector };
+      }
+      const cls = (typeof el.className === "string" ? el.className : "").split(/\s+/).filter(Boolean).slice(0, 5).join(".");
+      const owner = el.closest("[role], [aria-label]");
+      const role = owner ? owner.getAttribute("role") : null;
+      const label = owner ? owner.getAttribute("aria-label") : null;
+      const tag = el.tagName.toLowerCase();
+      return {
+        ok: Boolean(el.closest(selector)),
+        found: true,
+        tag,
+        cls,
+        role,
+        label,
+        description: `${tag}${cls ? "." + cls : ""}${role ? ` role="${role}"` : ""}${label ? ` aria-label="${label}"` : ""}`,
+      };
+    },
+    { x, y, selector },
+  );
+}

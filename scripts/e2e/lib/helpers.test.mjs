@@ -12,20 +12,21 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assertDialogOrigin, dialogOrigins, resetDialogOrigins } from "./dialogs.mjs";
+import { MODAL_DIALOG_SELECTOR, assertDialogOrigin, dialogLocator, dialogOrigins, resetDialogOrigins } from "./dialogs.mjs";
 import { assertPointsClear, samplePoints } from "./hit-test.mjs";
 import { assertPaused, assertResumed } from "./motion.mjs";
 
 /** A locator stand-in: what the helper is allowed to call. */
-function fakeDialog({ count = 1, attribute = null, throwOnRead = false } = {}) {
+function fakeDialog({ count = 1, attribute = null, throwOnRead = false, attributes = {}, describe = null } = {}) {
   const self = {
     count: async () => count,
     first: () => self,
-    getAttribute: async () => {
+    getAttribute: async (name) => {
       if (throwOnRead) throw new Error("locator timed out");
+      if (name in attributes) return attributes[name];
       return attribute;
     },
-    evaluate: async () => ({ role: "alertdialog", slot: null, cls: "fixed z-50" }),
+    evaluate: async () => describe ?? { role: "alertdialog", slot: "alert-dialog-content", cls: "fixed z-50" },
   };
   return self;
 }
@@ -33,7 +34,7 @@ function fakeDialog({ count = 1, attribute = null, throwOnRead = false } = {}) {
 test("a dialog with no element is a failure, not a pass", async () => {
   resetDialogOrigins();
   await assert.rejects(() => assertDialogOrigin(fakeDialog({ count: 0 }), "the delete confirmation"), (e) =>
-    /no dialog content matched, so nothing was asserted/.test(e.message),
+    /no modal dialog was open, so nothing was asserted/.test(e.message),
   );
   assert.deepEqual(dialogOrigins, [{ label: "the delete confirmation", origin: "absent" }]);
 });
@@ -51,6 +52,34 @@ test("a dialog with no data-origin says the attribute is missing", async () => {
     /carries no data-origin.*role="alertdialog"/.test(e.message),
   );
   assert.deepEqual(dialogOrigins, [{ label: "the preview dialog", origin: null }]);
+});
+
+test("a non-modal container is never mistaken for the dialog the user is looking at", async () => {
+  // The case that cost a run: the walkthrough overlay is role="dialog"
+  // aria-modal="false", mounted whenever a tour runs. A first-match query
+  // returned it as the QBank submit confirmation.
+  resetDialogOrigins();
+  await assert.rejects(
+    () =>
+      assertDialogOrigin(
+        fakeDialog({ attribute: null, attributes: { "aria-modal": "false" }, describe: { role: "dialog", slot: null, cls: "fixed inset-0 z-[9999]" } }),
+        "the submit confirmation",
+      ),
+    (e) => /carries no data-origin/.test(e.message) && /aria-modal="false".*click-through container/.test(e.message),
+  );
+});
+
+test("the modal locator excludes non-modal containers and prefers the primitives", async () => {
+  // The selector is the filter, so its shape is the guarantee: a query that
+  // means "the dialog the user is looking at" must not be able to return a
+  // click-through guide container.
+  assert.match(MODAL_DIALOG_SELECTOR, /\[data-slot="alert-dialog-content"\]/);
+  assert.match(MODAL_DIALOG_SELECTOR, /\[data-slot="dialog-content"\]/);
+  assert.match(MODAL_DIALOG_SELECTOR, /:not\(\[aria-modal="false"\]\)/);
+  assert.match(MODAL_DIALOG_SELECTOR, /\[role="dialog"\]\[aria-modal="true"\]/);
+  assert.match(MODAL_DIALOG_SELECTOR, /\[role="alertdialog"\]\[aria-modal="true"\]/);
+  assert.equal(MODAL_DIALOG_SELECTOR.includes('[role="dialog"], '), false, "the bare role selector is back: it matches the walkthrough");
+  assert.ok(dialogLocator({ locator: (sel) => sel }));
 });
 
 test("a dialog that fell back to the centre is a failure", async () => {

@@ -26,6 +26,7 @@
 import { BASE } from "../lib/harness.mjs";
 import { progressKeys } from "../lib/fixtures.mjs";
 import { assertDialogOrigin, dialogLocator } from "../lib/dialogs.mjs";
+import { pointHits } from "../lib/hit-test.mjs";
 
 /**
  * The quiz split divider.
@@ -128,11 +129,21 @@ async function closeSettings(page) {
   await page.keyboard.press("Escape");
   // The settings panel renders its own resize handle (use-resizable-sidebar,
   // z-[60]); wait for it to go before anything is aimed at the split area.
-  await page
-    .locator('[role="separator"][aria-orientation="vertical"]:not([aria-valuenow])')
-    .first()
+  // Not `.catch(() => {})`: swallowing this made a panel still animating out
+  // pass silently, and the next gesture then went to a handle that was on its
+  // way off screen. If the handle is still there, the panel is still there, and
+  // that is the finding.
+  const handle = page.locator('[role="separator"][aria-orientation="vertical"]:not([aria-valuenow])').first();
+  const detached = await handle
     .waitFor({ state: "detached", timeout: 5_000 })
-    .catch(() => {});
+    .then(() => true)
+    .catch(() => false);
+  if (!detached) {
+    const at = await handle.boundingBox().catch(() => null);
+    throw new Error(
+      `the quiz settings panel never closed: its resize handle is still attached${at ? ` at ${Math.round(at.x)},${Math.round(at.y)} (${Math.round(at.width)}x${Math.round(at.height)})` : ""} after Escape, so every gesture that follows would land on the panel instead of the split`,
+    );
+  }
   await page.waitForTimeout(300);
   const stillOpen = page.getByRole("button", { name: /split \(2 pages\)|مقسّم/i }).first();
   if (await stillOpen.isVisible().catch(() => false)) {
@@ -237,6 +248,18 @@ async function approachColumn(page) {
   if (dx > EXPAND_PX) {
     throw new Error(`the approach point is ${Math.round(dx)}px from the column, outside the ${EXPAND_PX}px reveal band - the pointer would sit in the hysteresis gap and the flow would blame the app`);
   }
+  // Being in the band is not the same as the event reaching the split. The
+  // settings panel is `fixed end-0 z-50` and 384px wide, and the folded column
+  // is the far-right 36px rail: entirely underneath it. A pointermove there
+  // targets the panel, the hook's listener never runs, the column cannot open -
+  // and a box-based assertion still passes, because the acol's box is
+  // unaffected by what is painted over it.
+  const reach = await pointHits(page, { x, y }, ".osler-qbank-split");
+  if (!reach.ok) {
+    throw new Error(
+      `the approach point (${Math.round(x)}, ${Math.round(y)}) does not reach the split: the pointer would land on ${reach.description}, so the proximity listener never runs - the column cannot open and the flow would blame the component`,
+    );
+  }
   await page.mouse.move(x, y, { steps: 12 });
   await page.waitForTimeout(900);
   return { dx: Math.round(dx), x: Math.round(x), y: Math.round(y) };
@@ -256,7 +279,11 @@ async function openProximitySplit(page) {
   await approachColumn(page);
   await markPanel(page);
   const group = page.locator('[role="radiogroup"]').first();
-  return (await group.boundingBox()) || acolBox;
+  const box = await group.boundingBox();
+  if (!box) {
+    throw new Error("the proximity split opened but the choice group has no box to aim a pointer from");
+  }
+  return box;
 }
 
 const questionCounter = async (page) => {
@@ -318,6 +345,14 @@ export const quizSpec = {
         if (!text.includes(LONG_CHOICE)) {
           throw new Error(`the long-choice question is on screen but its long choice is not: ${text.slice(0, 220)}`);
         }
+        // choiceColumns reads the FIRST radiogroup in the document. If a second
+        // one is mounted (a previous question kept alive, a preview surface),
+        // the number describes that group and not the question on screen - a
+        // statement about the app for a mistake in the flow.
+        const groups = await page.locator('[role="radiogroup"]').count();
+        if (groups !== 1) {
+          throw new Error(`${groups} radiogroups are mounted while the long-choice question is on screen; the column count would describe whichever came first, not this question`);
+        }
         const columns = await choiceColumns(page);
         if (columns !== 1) throw new Error(`a long choice laid out in ${columns} column(s), expected 1`);
         return "one column with a long choice";
@@ -373,15 +408,11 @@ export const quizSpec = {
         // z-[60] and can sit OVER the split area, so a pointerdown at the
         // divider's own coordinates can land on the overlay and the drag goes
         // nowhere. Ask the browser what is actually at that point.
-        const reachable = await page.evaluate(
-          ({ x, y }) => {
-            const el = document.elementFromPoint(x, y);
-            return Boolean(el && el.getAttribute("role") === "separator" && el.hasAttribute("aria-valuenow"));
-          },
-          { x: px, y: py },
-        );
-        if (!reachable) {
-          throw new Error("something is on top of the quiz divider at its own coordinates - the pointer would grab that instead of the divider");
+        const reach = await pointHits(page, { x: px, y: py }, '[role="separator"][aria-valuenow]');
+        if (!reach.ok) {
+          throw new Error(
+            `something is on top of the quiz divider at its own coordinates - the pointer would grab that instead of the divider. At (${Math.round(px)}, ${Math.round(py)}) the hit is ${reach.description}`,
+          );
         }
         await page.mouse.move(px, py);
         await page.mouse.down();

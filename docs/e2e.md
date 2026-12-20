@@ -251,3 +251,57 @@ Two corollaries, both learned the hard way:
 - If a fixture cannot be built from a declared type because the app has none,
   say so in the flow and assert the stored record instead. A guessed payload
   proves the guess.
+
+## A service worker is a hole in the stub
+
+The app is a PWA. A fetch made by a service worker never reaches
+`context.route("**/v1/**")` - Playwright does not intercept it - so it goes to
+the static server, which answers a path with no file as a 404 and logs it
+itself:
+
+```
+[e2e] 404 /v1/sync (no .next-e2e/v1/sync in the export)
+```
+
+The stub looked complete the whole time because it was never asked. Screens
+rendered empty lists, and every one of them read as an app defect. The test
+context now passes `serviceWorkers: "block"`, and the stub records any `/v1`
+route it has no handler for in `apiMisses`, answers 404, and fails the run at
+the end naming the paths. That second half is the part that matters: the stub
+used to answer `{}` to anything unrecognised, which is exactly how a missing API
+looks like an empty screen.
+
+## A grep proves what text exists, not what behaviour exists
+
+`git grep -c data-origin -- src/components/ui/alert-dialog.tsx` returns 0 on a
+tree where that primitive sets the attribute, because it writes it through the
+dataset API:
+
+```ts
+el.dataset.origin = anchorRef?.current ? "anchor" : "press"
+```
+
+The dialog primitive writes the literal (`el.setAttribute("data-origin", ...)`),
+so the same grep finds one primitive and misses the other. A feature was
+reported absent on that basis and an hour went into it.
+
+Before concluding something is not in a tree, either grep for every way the
+value could be written (`setAttribute`, `dataset`, a spread, a hook) or assert it
+at runtime. Runtime is better: `[data-slot="alert-dialog-content"][data-origin]`
+cannot be fooled by how the value was produced.
+
+## A non-modal container is not the dialog
+
+`role="dialog"` is not a synonym for "the surface the user is looking at". The
+walkthrough overlay (`spotlight-walkthrough.tsx`) is `role="dialog"`
+`aria-modal="false"`, mounted whenever a tour runs, click-through by design and
+with no origin because it is not a surface that scales from anything. A
+first-match query for `role="dialog"` during a first-run QBank session returned
+it as the submit confirmation, and the failure read "the submit confirmation
+carries no data-origin" - true of the element it read, false of the confirm.
+
+`dialogLocator` therefore asks for `[data-slot="alert-dialog-content"]` or
+`[data-slot="dialog-content"]` first, falls back to a role that is explicitly
+`aria-modal="true"`, and never matches `aria-modal="false"`. When no modal is
+open it says so in those words rather than "no dialog matched".
+

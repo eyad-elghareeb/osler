@@ -29,12 +29,34 @@ export function resetDialogOrigins() {
 }
 
 /**
- * Both dialog surfaces: `ui/dialog.tsx` renders role="dialog" and
- * `ui/alert-dialog.tsx` renders role="alertdialog". A locator for only one of
- * them silently matches nothing on the other, which is how the delete
- * confirmation timed out rather than failing on its attribute.
+ * The dialog the user is looking at - and nothing else.
+ *
+ * Both primitives mark their content with `data-slot`, so that is the marker
+ * this asks for first: `[data-slot="alert-dialog-content"]` and
+ * `[data-slot="dialog-content"]`. The role-plus-aria-modal fallback covers
+ * bespoke surfaces that never took the primitive, which is a real class in this
+ * app (the uworld modal is one).
+ *
+ * The exclusion is the part that cost a run: `role="dialog"` is also the
+ * walkthrough overlay (`spotlight-walkthrough.tsx`), which is `aria-modal="false"`
+ * on purpose - a click-through guide container that is mounted whenever a tour
+ * runs, always there, and not a surface with an origin. A first-match query for
+ * role="dialog" during a first-run QBank session returns the walkthrough and
+ * reports it as the submit confirmation. The failure then reads "the submit
+ * confirmation carries no data-origin", which is true of the element it read and
+ * false of the confirm: a check failing for a reason other than the one it names.
  */
-export const dialogLocator = (page) => page.locator('[role="dialog"], [role="alertdialog"]');
+export const MODAL_DIALOG_SELECTOR = [
+  '[data-slot="alert-dialog-content"]:not([aria-modal="false"])',
+  '[data-slot="dialog-content"]:not([aria-modal="false"])',
+  '[role="alertdialog"][aria-modal="true"]',
+  '[role="dialog"][aria-modal="true"]',
+].join(", ");
+
+export const dialogLocator = (page) => page.locator(MODAL_DIALOG_SELECTOR);
+
+/** Non-modal role="dialog" containers on the page: the walkthrough is one. */
+export const nonModalDialogLocator = (page) => page.locator('[role="dialog"][aria-modal="false"]');
 
 /**
  * Read and check a dialog's origin. Returns the origin, throws otherwise.
@@ -47,7 +69,7 @@ export async function assertDialogOrigin(dialog, label) {
   const count = await dialog.count();
   if (!count) {
     dialogOrigins.push({ label, origin: "absent" });
-    throw new Error(`${label}: no dialog content matched, so nothing was asserted`);
+    throw new Error(`${label}: no modal dialog was open, so nothing was asserted`);
   }
 
   let origin;
@@ -76,7 +98,14 @@ export async function assertDialogOrigin(dialog, label) {
     const described = which
       ? ` (element: role="${which.role ?? ""}"${which.slot ? ` data-slot="${which.slot}"` : ""} class="${which.cls}")`
       : " (element: could not be described)";
-    throw new Error(`${label} carries no data-origin, so the origin it scaled from cannot be checked${described}`);
+    const modal = which ? await dialog.first().getAttribute("aria-modal") : null;
+    const hint =
+      modal === "false"
+        ? " - and it is aria-modal=\"false\", so it is a click-through container, not the dialog the user is looking at"
+        : which && !which.slot
+          ? " - it carries no data-slot either, so it is a bespoke surface that never took a dialog primitive"
+          : "";
+    throw new Error(`${label} carries no data-origin, so the origin it scaled from cannot be checked${described}${hint}`);
   }
   if (origin === "centre") {
     throw new Error(`${label} scaled from the centre: the primitive saw no press and had no anchor, so it grows from nowhere`);
