@@ -90,6 +90,10 @@ it("checks decoded telemetry size and builds at most one presence upsert per env
   const start = analyticsSource.indexOf("const TELEMETRY_BODY_MAX_BYTES");
   const endMarker = analyticsSource.indexOf("/* ── QBank choice stats", start);
   const handler = analyticsSource.slice(start, endMarker === -1 ? analyticsSource.length : endMarker);
+  // A marker-sliced guard fails by going empty, and an empty string satisfies
+  // every `not.toContain` in this test. Prove the slice found its region first.
+  expect(start).toBeGreaterThan(-1);
+  expect(handler.length).toBeGreaterThan(500);
   expect(handler).toContain("readJsonBody(request, TELEMETRY_BODY_MAX_BYTES)");
   expect(handler.match(/INSERT INTO analytics_presence/g)).toHaveLength(1);
   expect(handler).toContain('candidates.push({ item: null, cls: "ping" })');

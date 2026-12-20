@@ -9,7 +9,7 @@
  * the cohort it was scheduled for never got it.
  */
 import { describe, expect, it } from "vitest";
-import { processScheduledContent } from "../index";
+import { processScheduledContent } from "../cron";
 
 interface Seen {
   sql: string;

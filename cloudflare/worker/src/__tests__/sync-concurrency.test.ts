@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
-import { applySyncPush, SyncPushError } from "../index";
+import { applySyncPush, SyncPushError } from "../sync-store";
 
 const userId = `sync-race-${crypto.randomUUID()}`;
 const user = { id: userId, sync_shard: 1 } as any;

@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
-import { applySyncPush } from "../index";
+import { applySyncPush } from "../sync-store";
 import { SYNC_KINDS, MAX_DOCUMENT_BYTES } from "../sync-docs";
 import { SEGMENTED_KINDS, PLAIN_ROW_WHILE_SINGLE } from "../sync-orchestrator";
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runScheduledBatch } from "../index";
+import { runScheduledBatch } from "../cron";
 
 describe("runScheduledBatch", () => {
   const log = { error: () => {} };

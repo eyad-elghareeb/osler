@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { splitValidPushKinds, toSyncPushBody } from "../index";
+import { splitValidPushKinds, toSyncPushBody } from "../sync-store";
 
 /**
  * The MCP write tools hand the worker "kind → { id: record }"; the push path

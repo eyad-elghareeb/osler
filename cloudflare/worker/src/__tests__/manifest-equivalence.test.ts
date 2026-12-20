@@ -25,7 +25,7 @@ import {
   manifestFolderFor,
   regenerateManifestForCategory,
   updateManifestIncremental,
-} from "../index";
+} from "../content";
 import type { Env } from "../env";
 import { withCohort } from "../tenant";
 

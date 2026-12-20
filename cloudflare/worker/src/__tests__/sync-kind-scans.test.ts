@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
-import { applySyncPush } from "../index";
+import { applySyncPush } from "../sync-store";
 import { listStoredSessionDocuments } from "../analytics";
 
 /**

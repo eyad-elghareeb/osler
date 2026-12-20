@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import indexSource from "../index.ts?raw";
 
 /** Every worker source file, so the guard follows the code when the worker is
  *  split into modules (which it now is: core/d1/env/http/rate-limit). A guard
@@ -47,7 +46,10 @@ describe("sync kind scan guard", () => {
   });
 
   it("the retired kinds may still be named exactly, because they were never segmented", () => {
-    const code = stripComments(indexSource);
+    // Every source file, like the scan above: the lazy cleanup moved into
+    // sync-store.ts, and a guard pinned to index.ts fails on the move without
+    // the behaviour it protects having changed.
+    const code = Object.values(ALL_SOURCES).map(stripComments).join("\n");
     for (const kind of RETIRED_SYNC_KINDS) {
       expect(SEGMENTED_KINDS.has(kind)).toBe(false);
     }

@@ -17,8 +17,12 @@
 import { describe, expect, it } from "vitest";
 import { SEGMENTED_KINDS } from "../sync-orchestrator";
 import { SYNC_KINDS } from "../sync-docs";
-import { splitValidPushKinds } from "../index";
-import indexSource from "../index.ts?raw";
+import { splitValidPushKinds } from "../sync-store";
+/** Every source file, not sync-store.ts: these two refusals moved there from
+ *  index.ts once already, and a guard pinned to the file they happen to live in
+ *  goes red on the next move without the behaviour it protects changing. */
+const ALL_SOURCES = import.meta.glob("../*.ts", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const storeSource = Object.values(ALL_SOURCES).join("\n");
 
 describe("every sync kind is segmented", () => {
   it("so the plain-document ceiling is unreachable and the segment one is the live check", () => {
@@ -29,12 +33,12 @@ describe("every sync kind is segmented", () => {
 
 describe("both size refusals name the document", () => {
   it("the plain-document ceiling carries `kind`", () => {
-    expect(indexSource).toContain('error: "Progress document is too large after merge", kind, bytes: mergedBytes');
+    expect(storeSource).toContain('error: "Progress document is too large after merge", kind, bytes: mergedBytes');
   });
 
   it("and so does the stored-segment ceiling", () => {
-    expect(indexSource).toContain('error: "Progress document is too large to store",\n            kind: pending.kind');
-    expect(indexSource).toContain('kind: pending.kind,\n          bytes: encoder.encode(compressedB64).length');
+    expect(storeSource).toContain('error: "Progress document is too large to store",\n            kind: pending.kind');
+    expect(storeSource).toContain('kind: pending.kind,\n          bytes: encoder.encode(compressedB64).length');
   });
 });
 

@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { applySyncPush } from "../index";
+import { applySyncPush } from "../sync-store";
 import { lapsedPlanFor } from "../ai";
 import { ensureExamSchema, handleExamRoutes } from "../exams";
 import { DEFAULT_PROTECTION, type BillingSettings } from "../entitlements";

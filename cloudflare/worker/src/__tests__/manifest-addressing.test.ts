@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { manifestEscalationFolder, manifestFileNameFor, manifestFolderFor } from "../index";
+import { manifestEscalationFolder, manifestFileNameFor, manifestFolderFor } from "../content";
 
 /**
  * Regression tests for manifest touched-path addressing.
@@ -18,7 +18,7 @@ import { manifestEscalationFolder, manifestFileNameFor, manifestFolderFor } from
  * folder loop both depend on, so they cannot drift apart again.
  *
  * The functions under test are the ones the Worker ships, imported from
- * index.ts. They used to be mirrored copies here, which meant these tests kept
+ * content.ts. They used to be mirrored copies here, which meant these tests kept
  * passing while the shipped functions drifted — and the two copies had already
  * drifted from each other.
  */

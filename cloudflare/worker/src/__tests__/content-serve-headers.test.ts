@@ -1,5 +1,13 @@
 import { describe, it, expect } from "vitest";
-import source from "../index.ts?raw";
+/** Every source file. The serve sites used to live in index.ts and moved to
+ *  admin.ts with the admin handler; a guard pinned to one named file goes red on
+ *  the move (or, worse, blind) without the behaviour it protects changing. */
+const ALL_SOURCES = import.meta.glob("../*.ts", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const ALL_CODE = Object.values(ALL_SOURCES)
+  .join("\n")
+  .split("\n")
+  .filter((line) => !/^\s*import\b/.test(line))
+  .join("\n");
 import { contentServeDecision, SVG_SERVE_CSP } from "../content-serve";
 
 /**
@@ -68,13 +76,19 @@ describe("serving stored content", () => {
 
 describe("the serve path applies it, not the upload path", () => {
   it("every stored-object response builder consults contentServeDecision", () => {
-    const uses = source.split("contentServeDecision(").length - 1;
+    const uses = ALL_CODE.split("contentServeDecision(").length - 1;
     // Three serve sites: the admin asset route, the ranged content route and
     // the public content route.
     expect(uses).toBeGreaterThanOrEqual(3);
   });
 
   it("the upload route does not set the disposition, so the decision cannot be lost there", () => {
+    // Find the route by its markers in whichever file holds it now, and require
+    // exactly one file to hold both: a slice of the wrong file would otherwise
+    // pass on text that has nothing to do with the upload route.
+    const holders = Object.entries(ALL_SOURCES).filter(([, text]) => text.includes('action === "/part"') && text.includes('action === "/complete"'));
+    expect(holders.length).toBe(1);
+    const source = holders[0][1];
     const uploadStart = source.indexOf('action === "/part"');
     const uploadEnd = source.indexOf('action === "/complete"');
     expect(uploadStart).toBeGreaterThan(-1);

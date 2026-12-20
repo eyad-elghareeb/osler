@@ -2,16 +2,11 @@ import { describe, it, expect } from "vitest";
 import { validateContent } from "../content-validation";
 
 // Pure function tests — these don't need Cloudflare runtime
-function validUsername(value: unknown): value is string {
-  return typeof value === "string" && /^[a-zA-Z0-9_.-]{3,32}$/.test(value);
-}
-function validEmail(value: unknown): value is string {
-  return !value || (typeof value === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) && value.length <= 254);
-}
-function validPassword(value: unknown): value is string {
-  return typeof value === "string" && value.length >= 8 && value.length <= 128 &&
-    [/[a-z]/, /[A-Z]/, /[0-9]/, /[^a-zA-Z0-9]/].filter((r) => r.test(value)).length >= 2;
-}
+// The validators are imported, not mirrored: the mirror that used to sit here
+// had already drifted from the shipped ones (it capped a password at 128
+// characters where the Worker allows 200), so it was asserting a contract
+// nothing enforced.
+import { validEmail, validPassword, validUsername } from "../request-helpers";
 function escapeLike(s: string): string {
   return s.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
 }

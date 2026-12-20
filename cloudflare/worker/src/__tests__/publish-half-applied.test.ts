@@ -9,7 +9,7 @@
  * refuses the write.
  */
 import { describe, expect, it } from "vitest";
-import { hybridPublish } from "../index";
+import { hybridPublish } from "../content";
 
 function contentBucket() {
   const store = new Map<string, string>();

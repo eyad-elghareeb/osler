@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { manifestEscalationFolder } from "../index";
+import { manifestEscalationFolder } from "../content";
 
 /**
  * Regression tests for the manifest escalation decision.
