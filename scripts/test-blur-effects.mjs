@@ -17,7 +17,7 @@ runNpx([
 ]);
 
 const requireBundle = createRequire(import.meta.url);
-const { isBlurEffectsEnabled, applyBlurEffectsFlag, setBlurEffectsEnabled } = requireBundle("../out/.blur-effects.cjs");
+const { isBlurEffectsEnabled, isBlurActive, applyBlurEffectsFlag, setBlurEffectsEnabled } = requireBundle("../out/.blur-effects.cjs");
 
 const failures = [];
 const eq = (actual, expected, label) => {
@@ -67,6 +67,27 @@ eq(isBlurEffectsEnabled(), false, "anything but the exact stored true reads as o
 // A browser that refuses storage must not throw into the render path.
 setWindow({ localStorage: { getItem: () => { throw new Error("blocked"); } } });
 eq(isBlurEffectsEnabled(), false, "a throwing storage read reads as off");
+
+// --- the tier holds blur off without touching the preference --------------
+// The switch writes what the user asked for; the minimal tier decides what the
+// surfaces do. A preference that is lost when the tier overrides it would come
+// back off when the device stops being minimal, so both halves are asserted.
+const withNavigator = (value) => Object.defineProperty(globalThis, "navigator", { value, configurable: true, writable: true });
+setWindow(makeWindow());
+store.clear();
+store.set("osler-blur-effects-enabled", "true");
+withNavigator({ userAgent: "Mozilla/5.0 Chrome/120", deviceMemory: 8, hardwareConcurrency: 8, maxTouchPoints: 0 });
+eq(isBlurActive(), true, "on a full-tier device the preference is what the surfaces do");
+withNavigator({ userAgent: "Mozilla/5.0 Chrome/120", deviceMemory: 1, hardwareConcurrency: 2, maxTouchPoints: 0 });
+eq(isBlurActive(), false, "on a minimal-tier device blur is held off even though it was asked for");
+eq(isBlurEffectsEnabled(), true, "and the preference is still stored as true");
+root.attributes = {};
+applyBlurEffectsFlag(isBlurEffectsEnabled());
+eq(root.attributes["data-blur"], "off", "the flag follows the tier, not the preference");
+eq(store.get("osler-blur-effects-enabled"), "true", "and nothing rewrote the stored preference");
+// Back to a full-tier device: the cases below assert the flag mirrors the
+// preference, and they must not inherit the minimal tier from above.
+withNavigator({ userAgent: "Mozilla/5.0 Chrome/120", deviceMemory: 8, hardwareConcurrency: 8, maxTouchPoints: 0 });
 
 // --- the flag --------------------------------------------------------------
 root.attributes = {};
