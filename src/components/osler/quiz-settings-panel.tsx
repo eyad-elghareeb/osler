@@ -134,10 +134,6 @@ export function QuizSettingsPanel({
       // in its content, and closing the dock underneath would leave the user
       // looking at a panel they did not ask to keep. Anywhere else the dock
       // takes the key, including when focus is on the page behind it.
-      const target = e.target as Element | null;
-      const above =
-        target?.closest?.('[role="dialog"],[aria-modal="true"],[data-slot="dialog-content"]') ?? null;
-      if (above && above !== panelRef.current) return;
       e.preventDefault();
       onCloseRef.current();
     };
