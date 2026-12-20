@@ -162,3 +162,16 @@ for memory: a flow the machine could not run is reported `UNVERIFIED`, and
 `--strict` (the shape CI uses) turns that into a failure. `E2E_RESTART_EVERY=N`
 restarts the suite's own dev server every N flows to bound its heap; it has no
 effect with `--no-server`.
+
+### Wait on the thing the flow is about
+
+A flow must wait for the most specific state it is asserting on, never for
+something adjacent that happens to render first. The Content Studio loads its
+published tree before the managed drafts, so a flow that waits for "a category
+appeared" is satisfied by a screen it is not testing, and then either passes
+for the wrong reason or reads as a bug in the role it is meant to check.
+
+The same flaw hides in a count that is asserted without saying which count, a
+card that is waited for without saying which card, and a route that is waited
+for by path while the screen behind it is still the previous one. When a flow
+looks flaky, check the wait before checking the app.

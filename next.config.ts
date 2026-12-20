@@ -44,6 +44,11 @@ function readAppVersion(): string {
   return match[1];
 }
 const nextConfig: NextConfig = {
+  // The UI suite boots its own dev server; without a separate build directory
+  // it writes the repo's .next, and a later tsc --noEmit then type-checks the
+  // generated Next types and reports hundreds of unrelated errors. The suite
+  // sets this to .next-e2e, which .gitignore already covers.
+  distDir: process.env.OSLER_DIST_DIR || ".next",
   output: "export",
   trailingSlash: true,
   images: {

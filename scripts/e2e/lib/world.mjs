@@ -250,7 +250,12 @@ export function answer(route, url, world, role, overrides = {}) {
   if (path === "/v1/admin/content" && method === "GET") {
     const status = url.searchParams.get("status") || "all";
     const items = status === "all" ? world.content : world.content.filter((c) => c.status === status);
-    return jsonBody(route, 200, JSON.stringify({ items, total: items.length, page: 1, limit: 50 }));
+    // The studio shows a content admin their own work (`my-work-button.tsx`
+    // filters on created_by), so a content admin sees nothing when the fixtures
+    // were authored by the super admin. That is a fixture fact, not a product
+    // narrowing: the role holds manageContent and the list request is made.
+    const shaped = role === "content_admin" ? items.map((c) => ({ ...c, created_by: USERS.content_admin.id })) : items;
+    return jsonBody(route, 200, JSON.stringify({ items: shaped, total: shaped.length, page: 1, limit: 50 }));
   }
   if (path === "/v1/admin/content/pending") {
     const items = world.content.filter((c) => c.status === "pending");

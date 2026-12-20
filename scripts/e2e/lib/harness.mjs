@@ -86,7 +86,7 @@ export async function ensureServer({ reuse = false } = {}) {
     // alone, next's heap grows past 1.5GB as routes compile and the OOM killer
     // takes the server mid-run. A cap turns that into GC pressure the server
     // survives, and the suite reports a dead server as UNVERIFIED either way.
-    env: { ...process.env, NODE_OPTIONS: process.env.NODE_OPTIONS || "--max-old-space-size=1280" },
+    env: { ...process.env, NODE_OPTIONS: process.env.NODE_OPTIONS || "--max-old-space-size=1280", OSLER_DIST_DIR: ".next-e2e" },
   });
   let log = "";
   child.stdout.on("data", (d) => { log += String(d); });
