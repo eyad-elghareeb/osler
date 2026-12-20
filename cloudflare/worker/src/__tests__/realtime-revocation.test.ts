@@ -118,6 +118,20 @@ async function openSocket(): Promise<Socket> {
 const poke = () => testEnv.USER_SYNC_HUB.getByName(USER).notify("", ["flashcards"]);
 const settle = () => new Promise((resolve) => setTimeout(resolve, 25));
 
+/** Wait for a condition instead of sleeping a fixed time.
+ *
+ *  `settle()` is fine for "let the frames arrive", but the close event travels
+ *  through the hub, the socket and the runtime's event loop, and 25ms is not a
+ *  guarantee on a loaded CI runner: this test failed there once with
+ *  `expected undefined to be 1008` while passing locally, which reads exactly
+ *  like the revocation being broken. Waiting for the condition keeps the
+ *  assertion strict and removes the timing assumption. */
+const waitFor = async (predicate: () => boolean, ms = 2000) => {
+  const deadline = Date.now() + ms;
+  while (!predicate() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+  return predicate();
+};
+
 describe("a revoked session's live socket", () => {
   it("is closed by logout, and the next poke reaches nobody", async () => {
     const socket = await openSocket();
@@ -129,10 +143,10 @@ describe("a revoked session's live socket", () => {
 
     const logout = await call("POST", "/v1/auth/logout", {});
     expect(logout.status).toBe(200);
-    await settle();
 
     // On the unpatched base this socket stayed open and the poke below landed:
     // a signed-out device kept watching the account.
+    await waitFor(() => socket.closed != null);
     expect(socket.closed?.code).toBe(1008);
     await poke();
     await settle();
