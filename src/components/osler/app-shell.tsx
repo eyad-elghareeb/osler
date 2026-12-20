@@ -1022,10 +1022,12 @@ function MobileScrollAwayBar({
   const { navigate } = useOslerRouter();
   const immersive = useImmersiveMode();
   // Hysteresis hide-on-scroll — immune to short-scroll flapping, phantom
-  // clamp deltas, and momentum jitter (see useHideOnScroll). reservePx is
-  // this bar's layout height (h-13 + border): collapse is skipped when the
-  // page would become unscrollable without it (spring-back band).
-  const hidden = useHideOnScroll(view, { reservePx: 54 });
+  // clamp deltas, and momentum jitter (see useHideOnScroll). reservePx is the
+  // layout this bar gives back when it collapses, and it is 0 now: the bar
+  // floats over the page, so hiding it reclaims nothing. Claiming 54 here
+  // would let the controller think a page has 54px more room than it does and
+  // collapse chrome on a page that cannot take it.
+  const hidden = useHideOnScroll(view, { reservePx: 0 });
 
   return (
     <Motion.div
