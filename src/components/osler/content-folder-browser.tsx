@@ -407,7 +407,7 @@ function BrowserRow({
       className={cn(
         "flex items-center gap-3 p-3 rounded-xl border transition-colors text-start",
         (!selectable || disabled) && "opacity-50 cursor-not-allowed",
-        selectable && !disabled && "cursor-pointer",
+        selectable && !disabled && "cursor-pointer active:bg-muted/60 active:border-primary/40",
         checked ? "border-primary bg-primary/5" : "border-border hover:border-primary/30",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         isRevealTarget && "ring-2 ring-primary/40",

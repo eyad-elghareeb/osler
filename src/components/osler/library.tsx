@@ -1142,7 +1142,7 @@ function MobileArticleRow({
       {...ctxLinkAttrs(routeFor("library", { article: a.file }), a.title)}
       className={cn(
         "w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-start transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
-        "bg-card border border-border hover:border-primary/30 hover:bg-primary/[0.02]",
+        "bg-card border border-border hover:border-primary/30 hover:bg-primary/[0.02] active:bg-muted/60 active:border-primary/40",
         a.file === activeFile && "border-primary/40 bg-primary/5",
         a.lang === "ar" && "osler-content-ar",
       )}

@@ -628,7 +628,7 @@ export function NoteCard({
     <div
       ref={gateRef}
       className={cn(
-        "group rounded-xl border bg-card hover:border-primary/40 hover:bg-primary/5 transition-colors p-3 cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+        "group rounded-xl border bg-card hover:border-primary/40 hover:bg-primary/5 transition-colors p-3 cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:bg-primary/[0.07] active:border-primary/40",
         confirming ? "border-destructive/40" : selected ? "border-primary/50 bg-primary/5" : "border-border",
         dragGhosting && "opacity-40",
       )}

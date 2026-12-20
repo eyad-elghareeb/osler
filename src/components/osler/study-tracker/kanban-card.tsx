@@ -68,7 +68,7 @@ export function KanbanCard({ item, subjectById, ghosted, dragging, onOpen, onPoi
       className={cn(
         // touch-pan-y: vertical swipes still scroll the page, but horizontal
         // drags stay ours — the browser can't claim them for side-scrolling.
-        "cursor-pointer select-none touch-pan-y rounded-lg border bg-card p-3 transition-shadow",
+        "cursor-pointer select-none touch-pan-y rounded-lg border bg-card p-3 transition-[box-shadow,transform] active:scale-[0.99]",
         dragging ? "border-primary shadow-e2" : "border-border hover:border-primary/40 hover:shadow-e1",
         ghosted && "opacity-40",
       )}
