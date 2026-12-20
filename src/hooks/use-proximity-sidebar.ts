@@ -18,6 +18,26 @@ import { haptic } from "@/lib/osler/native";
  *   keyboard users get the same affordance as the mouse.
  * Everything strips itself when `enabled` flips off; off is also the shipped
  * default, so an untouched install pays zero listeners.
+ *
+ * ARMS ONCE, AND ONLY IF THE ELEMENT IS THERE YET. The effect reads
+ * `splitRef.current` and returns early when it is null, and a ref assignment
+ * does not re-run an effect — so if the element this armed on is ever replaced
+ * while `enabled` stays true, the reveal is dead until the setting is toggled
+ * off and on, with no error and nothing to see but a sidebar that stops
+ * responding. Today that is out of reach through the UI: the proximity toggle
+ * only renders once the split is on (quiz-settings-panel gates it on
+ * explanationMode === "split"), so the container always exists first. Keep it
+ * that way. Any extraction of this hook, or any change that can mount the
+ * split container after the setting is already on, makes the shape reachable —
+ * the fix is to re-arm when the ref populates (state, not a bare ref), not to
+ * add a second listener.
+ *
+ * THE BAND IS NARROW. EXPAND_PX is 160, and when the column is folded the acol
+ * is a ~36px rail at the far edge, so on a 1400px screen the usable approach
+ * band is a small target: a pointer 250px away is inside the hysteresis gap
+ * (160 < dx < COLLAPSE_PX 280), where this hook deliberately neither expands
+ * nor collapses. A test that approaches from the question column's own box can
+ * therefore miss the band entirely and look like a broken reveal.
  */
 
 const PROXIMITY_MQ = "(min-width: 1024px) and (hover: hover) and (pointer: fine)";
