@@ -419,7 +419,7 @@ export function AiProviderSettingsSection() {
             return (
               <>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <FormField label={t("admin.ai.voice.model")}>
+                  <FormField label={t("admin.ai.voice.model")} htmlFor="ai-voice-model">
                     <Select
                       value={voice.model ?? ""}
                       onValueChange={(id) => {
@@ -430,7 +430,7 @@ export function AiProviderSettingsSection() {
                         });
                       }}
                     >
-                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectTrigger id="ai-voice-model"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         {voiceModels.map((model) => (
                           <SelectItem key={model.id} value={model.id}>{model.label}</SelectItem>
@@ -438,8 +438,9 @@ export function AiProviderSettingsSection() {
                       </SelectContent>
                     </Select>
                   </FormField>
-                  <FormField label={t("admin.ai.voice.rate")} hint={t("admin.ai.voice.rateHint")}>
+                  <FormField label={t("admin.ai.voice.rate")} hint={t("admin.ai.voice.rateHint")} htmlFor="ai-voice-rate">
                     <Input
+                      id="ai-voice-rate"
                       type="number"
                       min={0}
                       step="1000"
@@ -469,8 +470,9 @@ export function AiProviderSettingsSection() {
                 ) : null}
 
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <FormField label={t("admin.ai.voice.ceiling")}>
+                  <FormField label={t("admin.ai.voice.ceiling")} htmlFor="ai-voice-ceiling">
                     <Input
+                      id="ai-voice-ceiling"
                       type="number"
                       min={30}
                       step="30"
@@ -478,12 +480,12 @@ export function AiProviderSettingsSection() {
                       onChange={(event) => setVoice({ maxSecondsPerSession: Number(event.target.value) || 600 })}
                     />
                   </FormField>
-                  <FormField label={t("admin.ai.voice.enabled")}>
+                  <FormField label={t("admin.ai.voice.enabled")} htmlFor="ai-voice-enabled">
                     <Select
                       value={voice.enabled === false ? "off" : "on"}
                       onValueChange={(value) => setVoice({ enabled: value === "on" })}
                     >
-                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectTrigger id="ai-voice-enabled"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="on">{t("admin.ai.voice.on")}</SelectItem>
                         <SelectItem value="off">{t("admin.ai.voice.off")}</SelectItem>
@@ -493,8 +495,9 @@ export function AiProviderSettingsSection() {
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-3">
-                  <FormField label={t("admin.ai.voice.minutes")}>
+                  <FormField label={t("admin.ai.voice.minutes")} htmlFor="ai-voice-minutes">
                     <Input
+                      id="ai-voice-minutes"
                       type="number"
                       min={0}
                       placeholder={t("admin.ai.voice.noCap")}
@@ -502,8 +505,9 @@ export function AiProviderSettingsSection() {
                       onChange={(event) => setVoice({ minutesPerDayPerStudent: numberOrNull(event.target.value) })}
                     />
                   </FormField>
-                  <FormField label={t("admin.ai.voice.studentUsd")}>
+                  <FormField label={t("admin.ai.voice.studentUsd")} htmlFor="ai-voice-student-usd">
                     <Input
+                      id="ai-voice-student-usd"
                       type="number"
                       min={0}
                       step="0.01"
@@ -512,8 +516,9 @@ export function AiProviderSettingsSection() {
                       onChange={(event) => setVoice({ usdPerDayPerStudent: numberOrNull(event.target.value) })}
                     />
                   </FormField>
-                  <FormField label={t("admin.ai.voice.instanceUsd")}>
+                  <FormField label={t("admin.ai.voice.instanceUsd")} htmlFor="ai-voice-instance-usd">
                     <Input
+                      id="ai-voice-instance-usd"
                       type="number"
                       min={0}
                       step="0.01"
