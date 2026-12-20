@@ -10,6 +10,7 @@ import { SerwistProvider } from "@/components/osler/serwist-provider";
 import { AnalyticsProvider } from "@/components/osler/analytics-provider";
 import { LANG_INIT_SCRIPT, UI_LANG_STORAGE_KEY } from "@/lib/osler/i18n";
 import { getBuildTimeSiteConfig } from "@/lib/osler/config.server";
+import { FIRST_PAINT_CARD_CSS, FIRST_PAINT_CARD_SCRIPT } from "@/lib/osler/first-paint-card";
 
 /**
  * Fonts are self-hosted with next/font/local. The previous next/font/google
@@ -353,6 +354,14 @@ export default function RootLayout({
          * markup cannot reach the i18n provider. */}
         <style>{BOOT_GATE_CSS}</style>
         <script dangerouslySetInnerHTML={{ __html: BOOT_GATE_SCRIPT }} />
+        {/* Pre-hydration first-run card: the onboarding welcome step, built at
+         * build time from the same i18n strings and site config, injected by a
+         * script into a node React does not own (the boot gate rule: a JSX node
+         * here corrupted the fiber tree, #332), fixed-position so removing it
+         * cannot shift anything, and removed by the app the moment its own first
+         * surface paints. See src/lib/osler/first-paint-card.ts. */}
+        <style>{FIRST_PAINT_CARD_CSS}</style>
+        <script dangerouslySetInnerHTML={{ __html: FIRST_PAINT_CARD_SCRIPT }} />
       </head>
       <body
         className="antialiased bg-background text-foreground"

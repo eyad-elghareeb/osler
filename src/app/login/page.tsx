@@ -7,6 +7,7 @@ import { OnboardingWizard, isOnboardingComplete } from "@/components/osler/onboa
 import { useOslerSession } from "@/lib/osler/session-context";
 import { startBackgroundPrecaching } from "@/lib/osler/precache";
 import { RouteReady } from "@/components/osler/route-ready";
+import { FIRST_PAINT_CARD_ID } from "@/lib/osler/first-paint-card-id";
 
 /**
  * Validate that a `next` redirect target is a same-origin relative path.
@@ -27,6 +28,16 @@ function isSafeLocalPath(input: string | null | undefined): input is string {
 }
 
 function LoginContent() {
+  // The pre-hydration first-run card (src/lib/osler/first-paint-card.ts) covers
+  // this screen until the app can paint it. A layout effect removes it before the
+  // first paint after hydration, so the real surface replaces it with no frame
+  // where both are on screen. It is fixed-position, so removing it cannot move
+  // anything.
+  const useIsoLayoutEffect = typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect;
+  useIsoLayoutEffect(() => {
+    document.getElementById(FIRST_PAINT_CARD_ID)?.remove();
+  }, []);
+
   const router = useRouter();
   const searchParams = useSearchParams();
   const { login, username, loading, pendingConflict, conflictCheckPending, conflictResolving } = useOslerSession();
