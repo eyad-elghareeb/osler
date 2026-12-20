@@ -188,6 +188,7 @@ import { MAX_PDF_BYTES, extractPdfPages, looksLikePdf } from "./mcp/pdf-text";
 import { refreshWorkerPlan, invalidateWorkerPlan, accessSettings, billingSettings, cohortSettings, allowedOrigins, emailProviderChoice } from "./worker-plan";
 import { DEFAULT_ALLOWANCE, capWindows, geminiEndpointAllowed } from "./ai-policy";
 import { planCohortMove, type CohortMoveEntitlements } from "./cohort-move";
+import { planViewFor } from "./me-plan";
 import { TOKENS_PER_ANSWER, allowanceForPlan, billingEnabled, grantEntitlement, isPaidPack, listEntitlements, packAllowed, packIdFromContentPath, parseBillingSettings, parseGrant, protectionHeaderValue, readEntitlementsForUser, resolveAccess, revokeEntitlement, storageLimitFor } from "./entitlements";
 import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortForHost, hostSetOf, mayMintForCohort, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
 import { blockedPacksFor, filterManifestTree, isStaffRole, packAccessFor, paidGuardBucket, readerCoversCohort, requestReader, type ContentReader } from "./pack-access";
@@ -13206,12 +13207,11 @@ export default {
         if (!billing.plans.length) return json({ plan: null, ai: null, storage: null, packs: [] }, 200, origin, log);
         const rows = await readEntitlementsForUser(env.DB, session.user.id, session.user.cohort_id ?? null);
         const access = resolveAccess(rows, billing, Date.now());
-        if (!access.plan) return json({ plan: null, ai: null, storage: null, packs: [] }, 200, origin, log);
-        const plan = access.plan;
-        // The allowance the AI route would enforce, so the card and the refusal
-        // can never disagree about what a plan includes.
-        const allowance = allowanceForPlan(DEFAULT_ALLOWANCE, access);
-        const answersPerDay = plan.answersPerDay ?? Math.round(allowance.tokensPerDay / TOKENS_PER_ANSWER);
+        // Derived from the same ResolvedAccess the content routes enforce, so
+        // the card cannot claim the student owns nothing while the pack they
+        // bought still opens. A lapsed plan no longer blanks the whole answer:
+        // the free tier and any owned pack are still real.
+        const view = planViewFor(access, MAX_USER_STORAGE_BYTES);
         // Instance-funded tokens only: a student's own provider key is their
         // bill, is never counted against the plan, and must not make the card
         // claim they used an allowance they did not touch.
@@ -13220,24 +13220,17 @@ export default {
         const windows = capWindows(new Date());
         return json(
           {
-            plan: {
-              id: plan.id,
-              name: plan.name,
-              priceLabel: plan.priceLabel,
-              answersPerDay,
-              storageBytes: plan.storageBytes ?? null,
-              expiresAt: access.planExpiresAt,
-            },
-            ai: {
-              answersPerDay,
-              answersUsedToday: Math.min(answersPerDay, Math.floor(tokensUsedToday / TOKENS_PER_ANSWER)),
-              tokensPerDay: allowance.tokensPerDay,
-              tokensUsedToday,
-              usdPerDay: allowance.usdPerDay,
-              resetsAt: windows.dayResetsAt,
-            },
-            storage: { usedBytes, limitBytes: storageLimitFor(MAX_USER_STORAGE_BYTES, access) },
-            packs: [...access.packs],
+            plan: view.plan,
+            ai: view.ai
+              ? {
+                  ...view.ai,
+                  answersUsedToday: Math.min(view.ai.answersPerDay, Math.floor(tokensUsedToday / TOKENS_PER_ANSWER)),
+                  tokensUsedToday,
+                  resetsAt: windows.dayResetsAt,
+                }
+              : null,
+            storage: view.storage ? { usedBytes, limitBytes: view.storage.limitBytes } : null,
+            packs: view.packs,
           },
           200,
           origin,
