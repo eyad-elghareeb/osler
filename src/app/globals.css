@@ -568,8 +568,9 @@
 }
 @media (max-width: 767px) {
   .osler-page {
-    /* Inset contribution capped like .osler-tabbar above. */
-    padding-bottom: calc(min(env(safe-area-inset-bottom, 0px), 2.5rem) + 4.25rem);
+    /* Inset contribution capped like .osler-tabbar above. 4.75rem = the
+       floating capsule's height + the gap under it + breathing room. */
+    padding-bottom: calc(min(env(safe-area-inset-bottom, 0px), 2.5rem) + 5.5rem);
   }
   /* Admin has no mobile tab bar — drop the 4.25rem tab-bar reserve there so
      admin pages don't carry ~68px of dead space above the fold bottom. */
@@ -1656,15 +1657,61 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
  * utility on the inner <nav> so the tab bar visually sits above the home
  * indicator.
  */
+/* Floating capsule, Apple's current iOS tab bar: detached from the bottom
+ * edge, rounded, reading as a material rather than a slab. Content scrolls
+ * visibly underneath it (the nav stays `position: fixed`; the shell's scroller
+ * runs behind it), and the capsule is inset far enough that the gap under it
+ * is deliberate rather than a bug.
+ *
+ * Geometry lives here rather than in the component's utilities: `inset-x-0
+ * bottom-0` in mobile-tab-bar.tsx is the no-JS floor, and this unlayered rule
+ * wins over those layered utilities. The bottom offset is the home-indicator
+ * inset plus a fixed gap, capped at 2.5rem like every other inset in the app
+ * (abnormal webviews report absurd values).
+ *
+ * Material: the theme's card surface at 78% with a real backdrop pass when the
+ * blur preference is on. `data-blur="off"` is the shipped default, so the
+ * off-state has to be legible on its own — it resolves to the solid card token
+ * plus the shadow, never to a half-transparent smear. */
 .osler-tabbar {
-  background: var(--background);
-  border-top: 1px solid var(--border);
-  /* Bottom clearance is capped at 2.5rem: real Apple hardware reports at
-     most 34px, so the cap is a no-op there — it only bounds abnormal
-     webviews (e.g. third-party in-app browsers) reporting huge insets
-     that would otherwise push the bar off into a void. */
-  padding-bottom: min(max(env(safe-area-inset-bottom, 0px), 0.5rem), 2.5rem);
-  min-height: calc(3rem + min(max(env(safe-area-inset-bottom, 0px), 0.5rem), 2.5rem));
+  left: 0.75rem;
+  right: 0.75rem;
+  bottom: calc(min(env(safe-area-inset-bottom, 0px), 2.5rem) + 0.5rem);
+  border: 1px solid color-mix(in oklch, var(--border) 65%, transparent);
+  border-radius: 1.75rem;
+  background: color-mix(in oklch, var(--card) 78%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(1.8);
+  backdrop-filter: blur(20px) saturate(1.8);
+  box-shadow: var(--shadow-e3);
+  /* 12px of capsule padding + a 56px item (48px floor + its own 4px
+     padding-block) = 68px. Anything less and the label's line box spills
+     through the capsule's bottom edge — measured, not guessed. */
+  padding-block: 0.375rem;
+  min-height: 4.25rem;
+}
+/* Contraction on scroll (mobile-tab-bar.tsx sets data-collapsed). Transform
+ * only: no height animation, so the list under it never reflows mid-scroll.
+ * `transform-origin: bottom` keeps the capsule anchored to the gap under it
+ * instead of drifting toward the home indicator. */
+.osler-tabbar {
+  transform-origin: 50% 100%;
+  transition: transform 220ms cubic-bezier(0.32, 0.72, 0, 1),
+    background-color 200ms ease, box-shadow 200ms ease;
+}
+.osler-tabbar[data-collapsed] {
+  transform: scale(0.94) translateY(2px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .osler-tabbar,
+  .osler-tabbar[data-collapsed] {
+    transition: none;
+    transform: none;
+  }
+}
+[data-blur="off"] .osler-tabbar {
+  background: var(--card);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 /* Bottom spacer for scrollable content so the fixed mobile tab bar never
@@ -1672,13 +1719,18 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
  * iOS Safari ignores padding on overflow:auto elements during scroll
  * (content scrolls right to the edge). The ::after spacer is real content
  * so it always participates in the scroll area. */
+/* Reserve = the capsule's own height (3.5rem) + the gap under it (0.5rem) +
+ * breathing room (0.75rem), plus the home-indicator inset. Measured from the
+ * EXPANDED capsule on purpose: the bar contracts on scroll, and a reserve that
+ * shrank with it would put the last row under the bar exactly when the user
+ * scrolls to reach it. */
 .osler-tabbar-pad {
-  scroll-padding-block-end: calc(3rem + min(max(env(safe-area-inset-bottom, 0px), 0.5rem), 2.5rem));
+  scroll-padding-block-end: calc(min(env(safe-area-inset-bottom, 0px), 2.5rem) + 5.5rem);
 }
 .osler-tabbar-pad::after {
   content: "";
   display: block;
-  height: calc(3rem + min(max(env(safe-area-inset-bottom, 0px), 0.5rem), 2.5rem));
+  height: calc(min(env(safe-area-inset-bottom, 0px), 2.5rem) + 5.5rem);
   pointer-events: none;
 }
 @media (min-width: 768px) {

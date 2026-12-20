@@ -79,8 +79,33 @@ export function MobileTabBar({ view: propView, onViewChange }: MobileTabBarProps
     setPendingView(null);
   }, [currentView, propView]);
 
+  // Contraction on scroll: the capsule shrinks while the user scrolls down and
+  // expands at the top or when they scroll back up — Apple's current iOS bar
+  // does the same, and it gives ~6px of content back exactly when the user is
+  // reading. Hysteresis (6px) stops it flapping on jitter, and the transform is
+  // compositor-only: no layout, no reflow of the list being scrolled. The
+  // reserved bottom space does NOT shrink with it (globals.css .osler-page and
+  // .osler-tabbar-pad), so the last row stays reachable in both states.
+  const [collapsed, setCollapsed] = React.useState(false);
+  React.useEffect(() => {
+    let last = 0;
+    const onScroll = (e: Event) => {
+      const el = e.target;
+      if (!(el instanceof Element) || !el.classList.contains("osler-page")) return;
+      const top = (el as HTMLElement).scrollTop;
+      const delta = top - last;
+      last = top;
+      if (top < 24) setCollapsed(false);
+      else if (delta > 6) setCollapsed(true);
+      else if (delta < -6) setCollapsed(false);
+    };
+    document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    return () => document.removeEventListener("scroll", onScroll, true);
+  }, []);
+
   return (
     <nav
+      data-collapsed={collapsed ? "" : undefined}
       className={cn(
         "osler-vt-tabbar osler-tabbar osler-tap-none md:hidden fixed inset-x-0 bottom-0 z-50 flex",
         immersive && "hidden"
