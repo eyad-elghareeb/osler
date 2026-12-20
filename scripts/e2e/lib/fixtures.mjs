@@ -171,3 +171,34 @@ export async function progressKeys(page) {
     return keys.map(String).sort();
   });
 }
+
+/**
+ * How many rows a store holds, for "did this write anything at all".
+ *
+ * Counted rather than searched when the flow needs to know that SOMETHING
+ * arrived: the review id the scheduler chooses is its own business, and a
+ * flow that guessed it would assert on the guess.
+ */
+export async function storeRowCount(page, storeName) {
+  return page.evaluate(async (name) => {
+    const open = () =>
+      new Promise((resolve, reject) => {
+        const req = indexedDB.open("osler-db-v1");
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    const db = await open();
+    if (!db.objectStoreNames.contains(name)) {
+      db.close();
+      return -1;
+    }
+    const count = await new Promise((resolve, reject) => {
+      const tx = db.transaction(name, "readonly");
+      const req = tx.objectStore(name).count();
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return count;
+  }, storeName);
+}

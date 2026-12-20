@@ -8,7 +8,7 @@
  * derived from it, not the toast.
  */
 import { BASE } from "../lib/harness.mjs";
-import { CONTENT_FIXTURE, seedContent } from "../lib/fixtures.mjs";
+import { CONTENT_FIXTURE, seedContent, storeRowCount } from "../lib/fixtures.mjs";
 
 const text = async (page) => (await page.locator("body").innerText()).replace(/\s+/g, " ");
 
@@ -150,6 +150,41 @@ export const accountSpec = {
           throw new Error("the note did not survive a reload");
         }
         return `created "${marker}", found in the notes store, survived a reload`;
+      },
+    },
+    {
+      name: "rating a flashcard writes a review, not just a new card on screen",
+      covers: ["/flashcards"],
+      route: "/flashcards",
+      async run({ page }) {
+        // The shipped sample deck is two cards, which is enough to grade one.
+        // A rating that advances the card and writes nothing leaves a student
+        // studying the same card forever, with no error anywhere - so the
+        // assertion is the review record, not the card that moved.
+        await page.goto(`${BASE}/flashcards/?uid=flashcard-sample-deck`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        const dialog = page.locator('[role="dialog"], [role="alertdialog"]').first();
+        await dialog.waitFor({ timeout: 60_000 });
+        const start = dialog.getByRole("button", { name: /study\s+\d+\s+cards?/i }).first();
+        if (!(await start.count())) {
+          throw new Error("the deck session sheet offers no start control, so grading cannot be reached");
+        }
+        const before = await storeRowCount(page, "flashcardReviews");
+        await start.click();
+        await page.waitForTimeout(1_200);
+
+        // Space reveals the card, "1" rates it Again - the app's own bindings
+        // (shortcuts.ts: flashcard.flip = space, flashcard.again = 1).
+        await page.keyboard.press(" ");
+        await page.waitForTimeout(700);
+        await page.keyboard.press("1");
+        await page.waitForTimeout(1_200);
+
+        const after = await storeRowCount(page, "flashcardReviews");
+        if (after < 0) throw new Error("the app has no flashcardReviews store, so no review could be written");
+        if (after <= before) {
+          throw new Error(`rating a card wrote no review record (${before} before, ${after} after): the card moved and the schedule did not`);
+        }
+        return `graded one card, flashcardReviews ${before} -> ${after}`;
       },
     },
     {

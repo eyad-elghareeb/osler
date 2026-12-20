@@ -19,7 +19,6 @@
     "/admin/settings",
     "/admin/tickets",
     "/admin/users",
-    "/flashcards",
     "/mcp-authorize",
     "/nbme",
     "/osce",
