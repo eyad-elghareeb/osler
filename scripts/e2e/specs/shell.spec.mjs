@@ -43,6 +43,23 @@ export const shellSpec = {
       },
     },
     {
+      // Cram used to be its own tab; it is the Review tab inside Q-Bank now and
+      // the route survives as a redirect so an old bookmark, an installed app's
+      // history entry and the iPad's back stack still resolve. That redirect is
+      // the whole behaviour, so it is what the flow asserts.
+      name: "the old cram route still resolves, to the review tab",
+      covers: ["/cram", "/qbank"],
+      route: "/cram",
+      async run({ page }) {
+        await page.goto(`${BASE}/cram/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        await page.waitForFunction(() => location.pathname.includes("/qbank"), null, { timeout: 60_000 }).catch(() => {});
+        const url = new URL(page.url());
+        if (!url.pathname.includes("/qbank")) throw new Error(`/cram/ landed on ${url.pathname} instead of the Q-Bank hub`);
+        if (!url.search.includes("tab=review")) throw new Error(`/cram/ landed on ${url.pathname}${url.search}, without tab=review`);
+        return `${url.pathname}${url.search}`;
+      },
+    },
+    {
       name: "global search finds real content and opens it",
       covers: ["/", "/qbank"],
       route: "/",
