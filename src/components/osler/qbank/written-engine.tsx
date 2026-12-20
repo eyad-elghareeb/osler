@@ -672,6 +672,13 @@ export function CameraModal({
         type="file"
         accept="image/*"
         className="hidden"
+        // A hidden file input is the one control a browser test cannot find by
+        // name: it has no accessible label, it is display:none, and it only
+        // exists while the camera overlay is open. The hook names it so the
+        // e2e flow can attach a photo the way the Upload button does, instead
+        // of guessing at a selector and reporting "no file input" for a screen
+        // that has one.
+        data-testid="written-photo-input"
         onChange={handleFileUpload}
       />
       <div

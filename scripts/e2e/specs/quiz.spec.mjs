@@ -1037,15 +1037,26 @@ export const quizSpec = {
         const confirm = page.getByRole("button", { name: /^\s*(start quiz|start session|start|ابدأ)\s*$/i }).first();
         if (await confirm.count()) await confirm.click().catch(() => {});
 
-        // Attach a photo the way a student does: the hidden file input behind
-        // the camera overlay.
-        const attach = page.getByRole("button", { name: /photo|camera|attach|صورة/i }).first();
+        // Attach a photo the way a student does: the Photo button opens the
+        // camera overlay, whose hidden file input is what Upload drives. The
+        // input carries data-testid="written-photo-input" because a display:none
+        // input with no accessible label cannot be found by name - and reaching
+        // for "input[type=file]" found nothing, twice, while the screen had one.
+        const attach = page.getByRole("button", { name: /^\s*(photo|صورة)\s*$/i }).first();
         const attachable = await attach.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
-        if (!attachable) throw unverified("the written answer offered no photo control, so the overlay could not be opened");
+        if (!attachable) {
+          const buttons = await page.evaluate(() =>
+            [...document.querySelectorAll("button")].map((b) => (b.textContent || "").trim()).filter(Boolean).slice(0, 20),
+          );
+          throw unverified(`the written answer offered no Photo button, so the camera overlay could not be opened. Buttons on screen: ${buttons.join(" | ")}`);
+        }
         await attach.click();
-        const fileInput = page.locator('input[type="file"]').first();
-        const hasInput = await fileInput.waitFor({ timeout: 15_000 }).then(() => true).catch(() => false);
-        if (!hasInput) throw unverified("the camera overlay had no file input");
+        const fileInput = page.getByTestId("written-photo-input");
+        const hasInput = await fileInput.waitFor({ state: "attached", timeout: 15_000 }).then(() => true).catch(() => false);
+        if (!hasInput) {
+          const overlays = await page.evaluate(() => document.querySelectorAll('[role="dialog"][aria-modal="true"]').length);
+          throw unverified(`the Photo button opened no camera overlay with a file input (modals mounted: ${overlays})`);
+        }
         await fileInput.setInputFiles({
           name: "e2e.png",
           mimeType: "image/png",
