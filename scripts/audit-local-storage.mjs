@@ -30,6 +30,7 @@ const BASELINE = {
   "src/app/layout.tsx": 3,
   "src/components/osler/theme-provider.tsx": 1,
   "src/lib/osler/i18n/index.ts": 1,
+  "src/lib/osler/first-paint-card.ts": 4,
 };
 
 const CALL = /(?:local|session)Storage\.(?:get|set|remove)Item/g;
