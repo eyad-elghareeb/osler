@@ -279,7 +279,7 @@ export function AppShell({ children }: AppShellProps) {
     let quotaAnnounced = false;
     let refusedAnnounced = false;
     const onSyncError = (e: Event) => {
-      const detail = (e as CustomEvent<{ error?: string; status?: number }>).detail;
+      const detail = (e as CustomEvent<{ error?: string; status?: number; planLimit?: number; usedBytes?: number }>).detail;
       if (!detail?.status) return;
       if (detail.status === 400) {
         if (refusedAnnounced) return;
@@ -294,9 +294,15 @@ export function AppShell({ children }: AppShellProps) {
       }
       if (quotaAnnounced) return;
       quotaAnnounced = true;
+      // Both numbers when the Worker sent them: one figure alone reads as an
+      // allowance rather than a ceiling.
+      const mb = (bytes: number) => `${bytes >= 100_000_000 ? Math.round(bytes / 1_000_000) : (bytes / 1_000_000).toFixed(1)}MB`;
+      const hasNumbers = typeof detail.planLimit === "number" && typeof detail.usedBytes === "number";
       toast({
         title: t("settings.account.syncStorageFullTitle"),
-        description: t("settings.account.syncStorageFullBody"),
+        description: hasNumbers
+          ? t("settings.account.syncStorageFullBody", { plan: mb(detail.planLimit!), used: mb(detail.usedBytes!) })
+          : t("settings.account.syncStorageFullBodyPlain"),
         variant: "destructive",
         duration: 12000,
       });

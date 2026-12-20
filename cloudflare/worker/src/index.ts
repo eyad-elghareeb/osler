@@ -1458,7 +1458,20 @@ export async function applySyncPush(
     .filter((row: any) => !retiredSet.has(String(row.kind ?? "")))
     .reduce((sum: number, row: any) => sum + (Number(row.raw_bytes) || 0), 0);
   const ceilingBytes = Math.max(limitBytes, storedBytes);
-  if (projectedBytes > ceilingBytes) throw new SyncPushError(413, { error: `Sync storage limit exceeded (${Math.round(ceilingBytes / 1_000_000)}MB per user). Remove old progress to free space.`, limit: ceilingBytes });
+  if (projectedBytes > ceilingBytes) {
+    // Name both numbers. Printing only the effective ceiling told a lapsed
+    // student on a 25MB plan who holds 200MB that their allowance was 200MB,
+    // which reads as permission rather than as a limit.
+    // One decimal below 100MB: rounding 25.6MB up to "26MB" overstates the
+    // allowance in the one message whose job is to state it exactly.
+    const mb = (bytes: number) => `${bytes >= 100_000_000 ? Math.round(bytes / 1_000_000) : (bytes / 1_000_000).toFixed(1)}MB`;
+    throw new SyncPushError(413, {
+      error: `Your plan allows ${mb(limitBytes)} and this account holds ${mb(storedBytes)}: remove data to shrink it, and adding more stays blocked until you are under the plan.`,
+      limit: ceilingBytes,
+      planLimit: limitBytes,
+      usedBytes: storedBytes,
+    });
+  }
   if (snapshotStatements.length || statements.length || retiredCleanup.length) {
     const results = await syncDb(env, syncShard).batch([...snapshotStatements, ...statements, ...retiredCleanup]);
     for (const claim of snapshotClaims) {

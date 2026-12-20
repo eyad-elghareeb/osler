@@ -78,8 +78,16 @@ describe("a plan that lapses under a student", () => {
 
     // Growth beyond what is already stored is still refused, with the real
     // ceiling in the message rather than the smaller nominal one.
-    await expect(push(userId, { t1: blob(26_000_000), t2: blob(20_000_000) }, unchanged.response.tracker.updatedAt))
-      .rejects.toMatchObject({ status: 413 });
+    const growth = await push(userId, { t1: blob(26_000_000), t2: blob(20_000_000) }, unchanged.response.tracker.updatedAt)
+      .then(() => null, (error) => error as any);
+    expect(growth?.status).toBe(413);
+    // Both numbers, and what to do. Printing only the effective ceiling read as
+    // though the larger figure were the student's allowance.
+    expect(growth.payload.planLimit).toBe(25_600_000);
+    expect(growth.payload.usedBytes).toBeGreaterThanOrEqual(26_000_000);
+    expect(growth.payload.error).toContain("Your plan allows 25.6MB");
+    expect(growth.payload.error).toContain("this account holds");
+    expect(growth.payload.error).toContain("remove data to shrink it");
 
     await env.DB.batch([
       env.DB.prepare("DELETE FROM progress_documents WHERE user_id = ?").bind(userId),

@@ -87,7 +87,16 @@ export interface AuthResponse extends CloudSession {
 
 
 export class CloudApiError extends Error {
-  constructor(public readonly status: number, message: string, public readonly code?: string, public readonly retryAfterMs?: number) {
+  constructor(
+    public readonly status: number,
+    message: string,
+    public readonly code?: string,
+    public readonly retryAfterMs?: number,
+    /** Numbers behind a refusal, when the Worker sends them. The storage 413
+     *  carries the plan's limit and what is stored, so the panel can say both
+     *  instead of repeating one figure that reads like an allowance. */
+    public readonly meta?: { limit?: number; planLimit?: number; usedBytes?: number },
+  ) {
     super(message);
   }
 }
@@ -174,7 +183,11 @@ async function request<T>(path: string, init: RequestInit & { timeoutMs?: number
       const secs = Number(retryAfterRaw);
       if (Number.isFinite(secs) && secs >= 0) retryAfterMs = Math.min(secs * 1000, 120_000);
     }
-    throw new CloudApiError(status, bodyJson?.error || "Cloud request failed", bodyJson?.code, retryAfterMs);
+    const meta = bodyJson as { limit?: unknown; planLimit?: unknown; usedBytes?: unknown } | null;
+    const quota = meta && (typeof meta.planLimit === "number" || typeof meta.usedBytes === "number")
+      ? { limit: typeof meta.limit === "number" ? meta.limit : undefined, planLimit: typeof meta.planLimit === "number" ? meta.planLimit : undefined, usedBytes: typeof meta.usedBytes === "number" ? meta.usedBytes : undefined }
+      : undefined;
+    throw new CloudApiError(status, bodyJson?.error || "Cloud request failed", bodyJson?.code, retryAfterMs, quota);
   }
   if (unreadable) throw new CloudApiError(502, "Cloud sent a response this device could not read", "unreadableResponse");
   return (bodyJson ?? {}) as T;
@@ -1763,7 +1776,7 @@ export function startCloudSync(session: CloudSession): () => void {
           // quota, and the fix is deleting progress, not deleting records.
           retryDelayOverrideMs = QUOTA_RETRY_DELAY_MS;
           notifySyncStatus("offline");
-          window.dispatchEvent(new CustomEvent("osler-cloud-sync-error", { detail: { error: error.message, status: 413 } }));
+          window.dispatchEvent(new CustomEvent("osler-cloud-sync-error", { detail: { error: error.message, status: 413, planLimit: error.meta?.planLimit, usedBytes: error.meta?.usedBytes } }));
         } else if (error.status === 429) {
           // Throttled: defer to the server's Retry-After when present (±20%
           // jitter so a herd doesn't return in lockstep), else the backoff
