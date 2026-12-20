@@ -45,11 +45,17 @@ export async function req<T>(path: string, method: string = "GET", body?: unknow
   const enabled = await cloudEnabled();
   if (!enabled) throw new AdminApiError(503, "Cloud features are disabled");
 
-  // The key carries the cohort selection, not just the path: the selection is
-  // applied on the way out, so a request for one cohort must not join an
-  // in-flight request for another - it would receive the other cohort's rows
-  // with no error, and the echo would agree with the rows rather than with the
-  // selection the panel is showing.
+  // The key carries the cohort selection, not just the path.
+  //
+  // What it looked like when it did not: an admin on ?cohort=2026 opens the
+  // content list, the request is in flight, they switch the control to 2027,
+  // the list refetches with the same path - and joins the in-flight 2026
+  // request. They get 2026's rows. There is no error and nothing looks stale:
+  // the echo agrees with the rows it received, so the panel reports 2026
+  // confidently while the selection says 2027. A cache key that silently
+  // answers a different question than the one asked is worse than a miss.
+  //
+  // Do not simplify this back to `path`.
   const selection = typeof window === "undefined" ? null : cohortSelectionFromSearch(window.location.search);
   if (method === "GET" && body === undefined) {
     const key = `${path}|${selection ?? ""}`;

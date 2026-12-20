@@ -58,6 +58,13 @@ const SINGLETONS = [
   { name: "lastCohortEcho", home: COHORT },
   { name: "cohortEchoListeners", home: COHORT },
   { name: "getApiBase", home: TRANSPORT },
+  // Moved with the upload and loop plumbing: one part size, one attempt count,
+  // one concurrency, one bounded-loop helper. A second copy would run a
+  // different upload shape against the same endpoint and nothing would say so.
+  { name: "MULTIPART_PART_BYTES", home: TRANSPORT },
+  { name: "MULTIPART_PART_ATTEMPTS", home: TRANSPORT },
+  { name: "MULTIPART_CONCURRENCY", home: TRANSPORT },
+  { name: "loopBoundedRun", home: TRANSPORT },
 ];
 
 for (const { name, home } of SINGLETONS) {
