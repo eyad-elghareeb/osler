@@ -329,3 +329,60 @@ describe("scope gating for the new tools", () => {
     expect(patch.inputSchema.required).toEqual(["id", "ops", "expectedUpdatedAt"]);
   });
 });
+
+describe("set_review_weight", () => {
+  const KEY = "content-files/qbank/ent/final-2024/questions.json";
+  const BODY = JSON.stringify(
+    { type: "quiz", questions: [{ id: "q1", question: "2+2?", options: ["3", "4"], correct: 1 }] },
+    null,
+    2,
+  );
+
+  /** Read the file the way an agent must: the tool requires the sha it read. */
+  async function shaOf(ctx: McpCtx) {
+    const read = await call(ctx, "read_content_file", { key: KEY });
+    return read.structuredContent.bodySha1 as string;
+  }
+
+  it("writes the weight into the file body, which is what the manifest is rebuilt from", async () => {
+    const { ctx, stored } = makeCtx({ scope: "admin" });
+    await ctx.r2Put(KEY, BODY);
+    const r = await call(ctx, "set_review_weight", { key: KEY, weight: 80, expectedCurrentBody: await shaOf(ctx), silent: true });
+    expect(r.isError).toBeUndefined();
+    expect(r.structuredContent.reviewWeight).toBe(80);
+    // In the body, not beside it: the student app reads the weight off the
+    // manifest node, and the manifest is generated from these bytes.
+    expect(JSON.parse(stored.get(KEY)!).reviewWeight).toBe(80);
+  });
+
+  it("rounds and clamps nothing silently: 0 removes the field entirely", async () => {
+    const { ctx, stored } = makeCtx({ scope: "admin" });
+    await ctx.r2Put(KEY, JSON.stringify({ type: "quiz", reviewWeight: 40, questions: [] }, null, 2));
+    const r = await call(ctx, "set_review_weight", { key: KEY, weight: 0, expectedCurrentBody: await shaOf(ctx), silent: true });
+    expect(r.isError).toBeUndefined();
+    expect(r.structuredContent.reviewWeight).toBeNull();
+    expect("reviewWeight" in JSON.parse(stored.get(KEY)!)).toBe(false);
+  });
+
+  it("treats clearing a file that has no weight as already done, not as a failure", async () => {
+    const { ctx } = makeCtx({ scope: "admin" });
+    await ctx.r2Put(KEY, BODY);
+    const r = await call(ctx, "set_review_weight", { key: KEY, weight: 0, expectedCurrentBody: await shaOf(ctx), silent: true });
+    expect(r.isError).toBeUndefined();
+    expect(r.structuredContent.changed).toBe(false);
+  });
+
+  it("refuses a weight outside 0-100", async () => {
+    const { ctx } = makeCtx({ scope: "admin" });
+    await ctx.r2Put(KEY, BODY);
+    const msg = await callError(ctx, "set_review_weight", { key: KEY, weight: 150, expectedCurrentBody: await shaOf(ctx) });
+    expect(msg).toContain("0 to 100");
+  });
+
+  it("refuses a write without the sha it read", async () => {
+    const { ctx } = makeCtx({ scope: "admin" });
+    await ctx.r2Put(KEY, BODY);
+    const msg = await callError(ctx, "set_review_weight", { key: KEY, weight: 10 });
+    expect(msg).toContain("expectedCurrentBody");
+  });
+});

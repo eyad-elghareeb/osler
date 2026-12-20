@@ -1325,6 +1325,61 @@ async function validateStoredPack(ctx: McpCtx, id: unknown) {
 
 // ─── Tool definitions ────────────────────────────────────────────────────────
 
+/**
+ * Apply body edits to a published student file and rebuild what derives from it.
+ *
+ * Shared by `patch_published_content` and `set_review_weight` for one reason:
+ * `manifestTouch` is what regenerates the manifest from the CHANGED BYTES. A
+ * setting that lives inside a content file only reaches the student app if it
+ * goes through this path — a tool that wrote a setting anywhere else would
+ * leave the manifest untouched, and the feature it configures would silently
+ * not appear.
+ */
+async function applyPublishedBodyEdits(ctx: McpCtx, args: any, auditAction: string) {
+  const key = checkPublishedKey(args?.key);
+  const ops: unknown[] = Array.isArray(args?.ops) ? args.ops : [];
+  if (!ops.length || ops.length > 50) throw new ToolError("ops must be an array of 1-50 edits");
+
+  // One call is either pointer-land (a parsed document) or text-land (raw
+  // find/replace). Validated before the read so a malformed call never
+  // pays the R2 op.
+  const { pointerOps, replaceOps } = splitOps(ops);
+
+  const bucket = requireEnv(ctx);
+  const obj = await bucket.get(key);
+  if (!obj) throw new ToolError("Key not found");
+  const current = await obj.text();
+
+  // Concurrency guard before any op runs — the same contract as the
+  // whole-body hotfix, enforced against the sha the agent read. The file
+  // was just read above, so the guard compares locally.
+  await assertPublishFresh(ctx, key, args?.expectedCurrentBody, current);
+
+  const { finalBody, details } = applyBodyOps(current, pointerOps, replaceOps, "This file is not valid JSON, so pointer ops cannot apply to it — use replace ops instead");
+  if (finalBody === current) throw new ToolError("No op changed the file — every edit was a no-op");
+  if (finalBody.length > MAX_PUBLISHED_BODY_BYTES) throw new ToolError(`Patched body exceeds the ${MAX_PUBLISHED_BODY_BYTES / 1_000_000} MB cap`);
+
+  const ct = extContentType(key, "application/json");
+  await ctx.r2Put(key, finalBody, ct);
+  const healed = await healPublishedOwner(ctx, key, finalBody);
+  await manifestTouch(ctx, key);
+  const editEvent = await hotfixEditEvent(ctx, key, current, finalBody, args?.silent === true);
+  await ctx.audit(auditAction, null, { key, ops: details.length, size: finalBody.length, ownerId: healed.ownerId, objectSynced: healed.objectSynced, silent: args?.silent === true, via: "mcp" });
+  const warning = [healed.warning, editEvent.warning].filter(Boolean).join(" ");
+  return {
+    ok: true,
+    key,
+    applied: details,
+    size: finalBody.length,
+    // The new sha lets the next patch chain without re-reading the file.
+    bodySha1: await sha1Hex(finalBody),
+    objectSynced: healed.objectSynced,
+    ownerId: healed.ownerId,
+    changeAlert: editEvent.recorded,
+    ...(warning ? { warning } : {}),
+  };
+}
+
 export const TOOLS: ToolDef[] = [
   {
     name: "list_content_objects",
@@ -2668,48 +2723,43 @@ export const TOOLS: ToolDef[] = [
     },
     async run(ctx, args) {
       requireAdmin(ctx, "patch_published_content");
-      const key = checkPublishedKey(args?.key);
-      const ops: unknown[] = Array.isArray(args?.ops) ? args.ops : [];
-      if (!ops.length || ops.length > 50) throw new ToolError("ops must be an array of 1-50 edits");
-
-      // One call is either pointer-land (a parsed document) or text-land (raw
-      // find/replace). Validated before the read so a malformed call never
-      // pays the R2 op.
-      const { pointerOps, replaceOps } = splitOps(ops);
-
-      const bucket = requireEnv(ctx);
-      const obj = await bucket.get(key);
-      if (!obj) throw new ToolError("Key not found");
-      const current = await obj.text();
-
-      // Concurrency guard before any op runs — the same contract as the
-      // whole-body hotfix, enforced against the sha the agent read. The file
-      // was just read above, so the guard compares locally.
-      await assertPublishFresh(ctx, key, args?.expectedCurrentBody, current);
-
-      const { finalBody, details } = applyBodyOps(current, pointerOps, replaceOps, "This file is not valid JSON, so pointer ops cannot apply to it — use replace ops instead");
-      if (finalBody === current) throw new ToolError("No op changed the file — every edit was a no-op");
-      if (finalBody.length > MAX_PUBLISHED_BODY_BYTES) throw new ToolError(`Patched body exceeds the ${MAX_PUBLISHED_BODY_BYTES / 1_000_000} MB cap`);
-
-      const ct = extContentType(key, "application/json");
-      await ctx.r2Put(key, finalBody, ct);
-      const healed = await healPublishedOwner(ctx, key, finalBody);
-      await manifestTouch(ctx, key);
-      const editEvent = await hotfixEditEvent(ctx, key, current, finalBody, args?.silent === true);
-      await ctx.audit("mcp_patch_published_file", null, { key, ops: details.length, size: finalBody.length, ownerId: healed.ownerId, objectSynced: healed.objectSynced, silent: args?.silent === true, via: "mcp" });
-      const warning = [healed.warning, editEvent.warning].filter(Boolean).join(" ");
-      return {
-        ok: true,
-        key,
-        applied: details,
-        size: finalBody.length,
-        // The new sha lets the next patch chain without re-reading the file.
-        bodySha1: await sha1Hex(finalBody),
-        objectSynced: healed.objectSynced,
-        ownerId: healed.ownerId,
-        changeAlert: editEvent.recorded,
-        ...(warning ? { warning } : {}),
-      };
+      return applyPublishedBodyEdits(ctx, args, "mcp_patch_published_file");
+    },
+  },
+  {
+    name: "set_review_weight",
+    description:
+      "Set or clear one published content file's review weight: a single number, 0-100, that decides whether the student Review tab exists at all and how heavily this file's questions rank in it. The weight is written INTO THE FILE BODY at the top level (`reviewWeight`) and the manifest is regenerated from the changed bytes. That is the whole design, not an implementation detail: the weight travels with the content, so it can never go stale or arrive before the file it describes. NEVER store a weight anywhere else — a side field, a config map or a database column is invisible to the student app, which reads the weight off the manifest node, and the Review tab would silently never appear. Weight 0 removes the field. Read the file first and pass its bodySha1 as expectedCurrentBody. (Admin only).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        key: str('Published R2 key under content-files/, e.g. "content-files/qbank/ent/final-2024/questions.json"'),
+        weight: { type: "number", description: "0-100. Above 0 puts this file in the student Review tab; 0 removes the field and takes the file out of it." },
+        expectedCurrentBody: str("Required safety guard: the SHA-1 of the file's current body (read_content_file's bodySha1)"),
+        silent: { type: "boolean", description: "Skip the student 'questions changed' notification. Use for a weight-only change, which edits no question." },
+      },
+      required: ["key", "weight", "expectedCurrentBody"],
+    },
+    async run(ctx, args) {
+      requireAdmin(ctx, "set_review_weight");
+      const raw = Number(args?.weight);
+      if (!Number.isFinite(raw) || raw < 0 || raw > 100) throw new ToolError("weight must be a number from 0 to 100");
+      const weight = Math.round(raw);
+      const ops = weight > 0
+        ? [{ op: "set", pointer: "/reviewWeight", value: weight }]
+        : [{ op: "remove", pointer: "/reviewWeight" }];
+      try {
+        const result = await applyPublishedBodyEdits(ctx, { ...args, ops }, "mcp_set_review_weight");
+        return { ...result, reviewWeight: weight > 0 ? weight : null };
+      } catch (e) {
+        // Clearing a file that carries no weight is already the wanted state.
+        // `applyBodyOps` refuses a remove of a pointer that is not there, and a
+        // file with no weight is already in the wanted state.
+        if (weight === 0 && e instanceof ToolError && /(No op changed the file|no "reviewWeight" to remove)/.test(e.message)) {
+          return { ok: true, key: String(args?.key ?? ""), reviewWeight: null, changed: false };
+        }
+        throw e;
+      }
     },
   },
   {

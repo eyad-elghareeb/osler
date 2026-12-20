@@ -2110,6 +2110,38 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
         {/* Mode switcher + column toggle + validity — moved off their own strip into this row */}
         {!isLibrary && (
           <span className="ms-auto flex shrink-0 items-center gap-2 ps-2">
+            {/* Review weight — one number for the whole file, next to the mode
+                switch rather than inside an engine editor, because it belongs
+                to the pack and every engine that can hold questions has it.
+                Above 0 the file's questions enter the student Review tab,
+                ordered by this number; 0 removes the field entirely so an
+                unweighted file carries no trace of the feature. */}
+            {!binaryArtifact && mode === "form" && (
+              <label
+                className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
+                title={t("admin.content.editor.reviewWeightHint")}
+              >
+                {t("admin.content.editor.reviewWeight")}
+                <Input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step={1}
+                  inputMode="numeric"
+                  disabled={isReadOnly}
+                  value={typeof parsed?.reviewWeight === "number" ? parsed.reviewWeight : 0}
+                  onChange={(e) => {
+                    const next = { ...(parsed ?? {}) };
+                    const value = Math.round(Number(e.target.value));
+                    if (Number.isFinite(value) && value > 0) next.reviewWeight = Math.min(100, value);
+                    else delete next.reviewWeight;
+                    handleFormChange(next);
+                  }}
+                  className="h-7 w-16 text-xs"
+                  aria-label={t("admin.content.editor.reviewWeight")}
+                />
+              </label>
+            )}
             <SegmentedControl
               value={mode}
               onChange={(v) => {

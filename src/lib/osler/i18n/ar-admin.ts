@@ -566,6 +566,8 @@ export const arAdmin = {
     "admin.content.editor.code": "كود",
     "admin.content.editor.form": "نموذج",
     "admin.content.editor.mode": "وضع المحرر",
+    "admin.content.editor.reviewWeight": "وزن المراجعة",
+    "admin.content.editor.reviewWeightHint": "من 0 إلى 100. أي قيمة أكبر من 0 تُدخل هذا الملف في تبويب المراجعة للطالب، مرتّبًا بهذا الرقم؛ و0 يزيله. يُحفظ الوزن داخل الملف نفسه، فينتقل مع المحتوى.",
     "admin.content.editor.validate": "تحقق",
     "admin.content.editor.scrollTop": "التمرير إلى الأعلى",
     "admin.content.editor.scrollBottom": "التمرير إلى الأسفل",

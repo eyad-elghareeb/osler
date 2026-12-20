@@ -566,6 +566,8 @@ export const enAdmin = {
     "admin.content.editor.code": "Code",
     "admin.content.editor.form": "Form",
     "admin.content.editor.mode": "Editor mode",
+    "admin.content.editor.reviewWeight": "Review weight",
+    "admin.content.editor.reviewWeightHint": "0-100. Above 0 puts this file in the student Review tab, ordered by this number; 0 removes it. The weight is saved inside the file, so it travels with the content.",
     "admin.content.editor.validate": "Validate",
     "admin.content.editor.scrollTop": "Scroll to top",
     "admin.content.editor.scrollBottom": "Scroll to bottom",
