@@ -1,0 +1,107 @@
+/**
+ * Content the signed-in user already has, as a fixture.
+ *
+ * Some surfaces only exist for a user who has done something: the tracker's
+ * pack tree is built from progress records, and the dashboard's first-run tour
+ * waits for the content index to hydrate. A flow that starts from an empty
+ * account is therefore not testing the screen a real student sees - it is
+ * testing the empty state over and over, and the interesting paths stay
+ * unprovable.
+ *
+ * So the suite seeds one pack, one question, one attempt. That is the smallest
+ * state that makes both surfaces real:
+ *
+ *   - the QBank tracker has a pack row, and its preview side sheet opens;
+ *   - the dashboard hydrates content leaves, which the tour gates on.
+ *
+ * Two properties matter more than the shape:
+ *
+ * IDEMPOTENT. The seed is a put on a fixed key, so running it twice leaves the
+ * same single record rather than two attempts.
+ *
+ * NO LEAKAGE. It writes into the flow's own browser context - every flow gets
+ * a fresh context, so the seed exists for exactly the flow that asked for it
+ * and cannot make a later flow green.
+ *
+ * The attempt is deliberately WRONG. The tracker's preview sheet hangs off the
+ * wrong/flagged tree; a correct answer would seed a record and open nothing.
+ */
+export const CONTENT_FIXTURE = {
+  packUid: "quiz-ui-fixture",
+  packTitle: "UI Fixture",
+  qid: "q-six",
+  engine: "qbank",
+  correct: false,
+};
+
+/**
+ * Write the fixture's attempt into the app's own progress store, then reload
+ * so the app hydrates with it.
+ *
+ * The record shape is `QuestionRecord` from `src/lib/osler/storage.ts` and the
+ * store is the app's (`osler-db-v1`, store `progress`, `{ key, value }` with
+ * `key` = `uid:qid`). It is written directly because the app exposes no API
+ * for it and driving a whole session to create one attempt would make every
+ * flow that needs the state pay for the session too.
+ *
+ * The page must already be on the app's origin: this opens the database the
+ * app created, so it waits for the store to exist rather than creating a
+ * schema of its own - a database created here at the wrong version would make
+ * the app's own upgrade fail, which is a fixture bug that looks like an app
+ * bug.
+ */
+export async function seedContent(page, fixture = CONTENT_FIXTURE, { reload = true } = {}) {
+  const result = await page.evaluate(async (f) => {
+    const DB = "osler-db-v1";
+    const STORE = "progress";
+    const open = () =>
+      new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    const deadline = Date.now() + 15_000;
+    let db = null;
+    while (Date.now() < deadline) {
+      db = await open();
+      if (db.objectStoreNames.contains(STORE)) break;
+      db.close();
+      db = null;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    if (!db) return { ok: false, reason: `the app never created the ${STORE} store in ${DB}` };
+
+    const now = Date.now();
+    const key = `${f.packUid}:${f.qid}`;
+    const value = {
+      uid: f.packUid,
+      qid: f.qid,
+      engine: f.engine,
+      selected: 1,
+      correct: f.correct,
+      flagged: false,
+      dismissed: false,
+      timestamp: now,
+      attempts: 1,
+      correctCount: f.correct ? 1 : 0,
+      firstAttemptCorrect: f.correct,
+      firstAttemptAt: now,
+    };
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, "readwrite");
+      tx.objectStore(STORE).put({ key, value });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+    db.close();
+    return { ok: true, key };
+  }, fixture);
+
+  if (!result.ok) throw new Error(`could not seed the content fixture: ${result.reason}`);
+  if (reload) {
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForTimeout(600);
+  }
+  return result.key;
+}

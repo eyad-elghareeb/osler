@@ -5,6 +5,7 @@
  * every screen at once and still leaves each page looking fine on its own.
  */
 import { BASE } from "../lib/harness.mjs";
+import { seedContent } from "../lib/fixtures.mjs";
 
 // The review landing removed the Cram tab: the shell now carries Dashboard,
 // Q-Bank and Learn. A flow that still expects four tabs describes an app that
@@ -91,6 +92,36 @@ export const shellSpec = {
         }
         await page.keyboard.press("Escape");
         return "results listed";
+      },
+    },
+    {
+      name: "the Quick Guide leaves the page underneath it usable",
+      covers: ["/"],
+      route: "/",
+      async run({ page }) {
+        // The guide auto-opens only for a user who has not seen it AND whose
+        // content index has hydrated, so the flow gives the account content
+        // first - that is the user the tour is for.
+        await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        await seedContent(page);
+        const guide = page.getByRole("dialog", { name: /quick guide|الدليل/i }).first();
+        await guide.waitFor({ timeout: 60_000 });
+
+        // The guide is deliberately non-modal: it exists so the user taps the
+        // real control underneath, which is what the spotlight points at. A
+        // scrim that takes pointer events swallows that tap and nothing
+        // explains why, so the click is the assertion.
+        const profile = page.getByRole("button", { name: /^profile\s*\(/i }).first();
+        if (!(await profile.count())) throw new Error("the shell has no profile menu button");
+        await profile.click({ timeout: 15_000 });
+        const menu = page.getByRole("menu").first();
+        await menu.waitFor({ timeout: 10_000 });
+        const items = await menu.getByRole("menuitem").count();
+        if (!items) throw new Error("the profile menu opened with no items");
+        // And the guide is still up: it did not have to close for the click to
+        // land, which is the whole point of the non-modal treatment.
+        if (!(await guide.count())) throw new Error("the guide closed itself instead of letting the click through");
+        return `guide open, profile menu opened with ${items} item(s)`;
       },
     },
   ],
