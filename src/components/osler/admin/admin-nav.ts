@@ -1,0 +1,82 @@
+/**
+ * The admin nav, as data: one table, one gate per entry, no role comparison.
+ *
+ * `instance` is a surface the Worker reserves for the full admin; `content` is
+ * every staff role. The capabilities come from /v1/admin/me, so the nav cannot
+ * disagree with what the routes will actually allow - and the gate is testable
+ * without a DOM, which is what scripts/test-admin-nav.mjs does.
+ */
+import type { ElementType } from "react";
+import { Activity, BarChart3, ClipboardList, CreditCard, FileBadge, FileDown, FileText, GitBranch, GraduationCap, KeyRound, LayoutDashboard, LifeBuoy, Mail, Megaphone, ScrollText, Settings as SettingsIcon, Share2, Users } from "lucide-react";
+
+export type NavGate = "content" | "instance";
+export type NavGroup = "work" | "system";
+
+export interface AdminNavEntry {
+  href: string;
+  icon: ElementType;
+  labelKey: string;
+  gate: NavGate;
+  group: NavGroup;
+  /** Hidden entirely when this engine is off in the instance config. */
+  engine?: "exam";
+}
+
+export interface AdminNavItem {
+  href: string;
+  icon: ElementType;
+  labelKey: string;
+  badge?: number;
+  badgeTone?: "warning" | "info";
+}
+
+/** What /v1/admin/me returns. `manageInstance` is newer than `manageUsers`, so
+ *  a Worker that predates it is read as the old full-admin gate rather than as
+ *  "no instance surfaces" - that fallback is the difference between an upgrade
+ *  and a nav that loses half its entries. */
+export interface AdminCapabilities {
+  manageInstance?: boolean;
+  manageUsers?: boolean;
+  manageContent?: boolean;
+}
+
+export const ADMIN_NAV: AdminNavEntry[] = [
+  { href: "/admin/dashboard", icon: LayoutDashboard, labelKey: "admin.nav.dashboard", gate: "instance", group: "work" },
+  { href: "/admin/content", icon: FileText, labelKey: "admin.nav.content", gate: "content", group: "work" },
+  // Export and the card studio read the content library and write a file into
+  // the admin's own browser, so they need no publishing rights.
+  { href: "/admin/export", icon: FileDown, labelKey: "admin.nav.export", gate: "content", group: "work" },
+  { href: "/admin/cards", icon: Share2, labelKey: "admin.nav.cards", gate: "content", group: "work" },
+  { href: "/admin/review", icon: ClipboardList, labelKey: "admin.nav.review", gate: "instance", group: "work" },
+  // Exams are admin-only in the worker, and a plugin: engines.exam hides it.
+  { href: "/admin/exams", icon: FileBadge, labelKey: "admin.nav.exams", gate: "instance", group: "work", engine: "exam" },
+  { href: "/admin/tickets", icon: LifeBuoy, labelKey: "admin.nav.tickets", gate: "instance", group: "work" },
+  { href: "/admin/pipeline", icon: GitBranch, labelKey: "admin.nav.pipeline", gate: "instance", group: "work" },
+  { href: "/admin/access", icon: KeyRound, labelKey: "admin.nav.access", gate: "instance", group: "work" },
+  // A grant is a money path; the Worker refuses it to a content_admin.
+  { href: "/admin/billing", icon: CreditCard, labelKey: "admin.nav.billing", gate: "instance", group: "work" },
+  { href: "/admin/notifications", icon: Megaphone, labelKey: "admin.nav.notifications", gate: "instance", group: "work" },
+  { href: "/admin/health", icon: Activity, labelKey: "admin.nav.health", gate: "instance", group: "work" },
+  { href: "/admin/users", icon: Users, labelKey: "admin.nav.users", gate: "instance", group: "system" },
+  { href: "/admin/curriculum", icon: GraduationCap, labelKey: "admin.curriculum.title", gate: "instance", group: "system" },
+  { href: "/admin/analytics", icon: BarChart3, labelKey: "admin.nav.analytics", gate: "instance", group: "system" },
+  { href: "/admin/audit", icon: ScrollText, labelKey: "admin.nav.audit", gate: "instance", group: "system" },
+  { href: "/admin/email", icon: Mail, labelKey: "admin.nav.email", gate: "instance", group: "system" },
+  { href: "/admin/settings", icon: SettingsIcon, labelKey: "admin.settings.title", gate: "content", group: "system" },
+];
+
+
+export function buildAdminNav(
+  caps: AdminCapabilities,
+  opts: { engineEnabled: (engine: "exam") => boolean; badges?: Record<string, { count: number; tone: "warning" | "info" }> },
+): { work: AdminNavItem[]; system: AdminNavItem[] } {
+  const instanceAdmin = caps.manageInstance ?? caps.manageUsers ?? false;
+  const gateOpen = (gate: NavGate) => (gate === "instance" ? instanceAdmin : caps.manageContent === true);
+  const navFrom = (group: NavGroup): AdminNavItem[] =>
+    ADMIN_NAV.filter((item) => item.group === group && gateOpen(item.gate) && (!item.engine || opts.engineEnabled(item.engine)))
+      .map(({ href, icon, labelKey }) => {
+        const badge = opts.badges?.[href];
+        return badge ? { href, icon, labelKey, badge: badge.count, badgeTone: badge.tone } : { href, icon, labelKey };
+      });
+  return { work: navFrom("work"), system: navFrom("system") };
+}

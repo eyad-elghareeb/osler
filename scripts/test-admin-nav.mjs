@@ -1,0 +1,113 @@
+#!/usr/bin/env node
+/**
+ * The admin nav gate: `npm run test:admin-nav`.
+ *
+ * The sidebar used to decide visibility with `isAdmin` and a dozen inline
+ * spreads, which meant a surface could be shown to a role the Worker refuses -
+ * and the only thing that caught it was somebody noticing a 403. The nav is a
+ * table with one gate per entry now, and this pins the gate itself: what a
+ * content admin sees, what a full admin sees, and what an instance running a
+ * Worker older than `manageInstance` sees.
+ *
+ * It is a unit test of the pure builder rather than a render test: the gate is
+ * the thing that can be wrong, and it does not need a DOM to be wrong in.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const esbuild = (await import("esbuild")).default ?? (await import("esbuild"));
+fs.mkdirSync("out", { recursive: true });
+let mod = null;
+try {
+  await esbuild.build({
+    entryPoints: ["src/components/osler/admin/admin-nav.ts"],
+    bundle: true,
+    format: "cjs",
+    platform: "node",
+    outdir: "out/.admin-nav",
+    logLevel: "silent",
+  });
+  mod = require(path.resolve("out/.admin-nav/admin-nav.js"));
+} catch (e) {
+  console.log("  FAIL admin-nav module missing or unbuildable:", String(e.message).split("\n")[0]);
+}
+if (!mod) process.exit(1);
+
+const { ADMIN_NAV, buildAdminNav } = mod;
+let failures = 0;
+const check = (name, ok, detail) => {
+  if (!ok) { failures++; console.log(`  FAIL ${name}${detail ? `: ${detail}` : ""}`); }
+};
+
+const engineOn = () => true;
+const engineOff = () => false;
+const hrefs = (nav) => [...nav.work, ...nav.system].map((i) => i.href);
+
+// ── A content admin: the staff-wide surfaces only ──────────────────────────
+{
+  // An old Worker returns manageUsers: isAdmin(session), so a content admin
+  // gets manageUsers false and manageInstance is absent entirely.
+  const nav = buildAdminNav({ manageContent: true, manageUsers: false }, { engineEnabled: engineOn });
+  const got = hrefs(nav);
+  for (const href of ["/admin/content", "/admin/export", "/admin/cards", "/admin/settings"]) {
+    check(`content admin sees ${href}`, got.includes(href), got.join(", "));
+  }
+  for (const href of ["/admin/dashboard", "/admin/users", "/admin/audit", "/admin/billing", "/admin/exams", "/admin/tickets"]) {
+    check(`content admin does NOT see ${href}`, !got.includes(href), got.join(", "));
+  }
+}
+
+// ── A full admin: both groups ──────────────────────────────────────────────
+{
+  const nav = buildAdminNav({ manageContent: true, manageInstance: true, manageUsers: true }, { engineEnabled: engineOn });
+  const got = hrefs(nav);
+  for (const href of ["/admin/dashboard", "/admin/users", "/admin/audit", "/admin/billing", "/admin/exams", "/admin/content"]) {
+    check(`full admin sees ${href}`, got.includes(href), got.join(", "));
+  }
+}
+
+// ── A Worker older than manageInstance: the pre-change nav, not a bare one ─
+{
+  const nav = buildAdminNav({ manageContent: true, manageUsers: true }, { engineEnabled: engineOn });
+  const got = hrefs(nav);
+  for (const href of ["/admin/dashboard", "/admin/users", "/admin/audit"]) {
+    check(`old worker: full-admin surfaces fall back to manageUsers (${href})`, got.includes(href), got.join(", "));
+  }
+  const nav2 = buildAdminNav({ manageContent: true, manageInstance: false, manageUsers: true }, { engineEnabled: engineOn });
+  check("an explicit manageInstance:false is honoured over manageUsers", !hrefs(nav2).includes("/admin/users"), hrefs(nav2).join(", "));
+}
+
+// ── The engine gate, the order, and the badges ─────────────────────────────
+{
+  const on = buildAdminNav({ manageContent: true, manageInstance: true }, { engineEnabled: engineOn });
+  const off = buildAdminNav({ manageContent: true, manageInstance: true }, { engineEnabled: engineOff });
+  check("the exam console appears when the engine is on", hrefs(on).includes("/admin/exams"));
+  check("and disappears when it is off", !hrefs(off).includes("/admin/exams"));
+
+  const full = hrefs(buildAdminNav({ manageContent: true, manageInstance: true }, { engineEnabled: engineOn }));
+  const expected = ADMIN_NAV.filter((e) => e.group !== "system").map((e) => e.href)
+    .filter((h) => h !== "/admin/exams");
+  check("work items keep the table's order", JSON.stringify(full.filter((h) => expected.includes(h))) === JSON.stringify(expected), full.join(", "));
+
+  const badged = buildAdminNav({ manageContent: true, manageInstance: true }, {
+    engineEnabled: engineOn,
+    badges: { "/admin/review": { count: 3, tone: "warning" } },
+  });
+  const review = badged.work.find((i) => i.href === "/admin/review");
+  check("a badge lands on its entry", review && review.badge === 3 && review.badgeTone === "warning", JSON.stringify(review));
+}
+
+// ── Every entry is reachable by at least one role ──────────────────────────
+{
+  const all = new Set([
+    ...hrefs(buildAdminNav({ manageContent: true, manageInstance: true }, { engineEnabled: engineOn })),
+    ...hrefs(buildAdminNav({ manageContent: true }, { engineEnabled: engineOn })),
+  ]);
+  const unreachable = ADMIN_NAV.map((e) => e.href).filter((h) => !all.has(h));
+  check("no entry is unreachable for every role", unreachable.length === 0, unreachable.join(", "));
+}
+
+if (failures) { console.log(`test:admin-nav - ${failures} failure(s)`); process.exit(1); }
+console.log("test:admin-nav - ok");

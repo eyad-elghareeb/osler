@@ -8,6 +8,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { m as Motion } from "framer-motion";
 import { Activity, BarChart3, ChevronDown, ChevronRight, ClipboardList, CreditCard, FileBadge, FileDown, FileText, GitBranch, GraduationCap, Home, KeyRound, LayoutDashboard, LifeBuoy, LogOut, Mail, Megaphone, Moon, ScrollText, Search, Settings as SettingsIcon, Share2, Sun, Users } from "lucide-react";
 import { AdminAccessDenied } from "./admin-route-guard";
+import { buildAdminNav } from "./admin-nav";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -61,47 +62,8 @@ interface NavItemDef {
 
 // ── Main shell ─────────────────────────────────────────────────────────────
 
-/** What a nav entry needs. `instance` is the full-admin group; `content` is
- *  every staff role. The two names match the capabilities the Worker returns. */
-type NavGate = "content" | "instance";
-type NavGroup = "work" | "system";
-
-interface AdminNavEntry {
-  href: string;
-  icon: typeof LayoutDashboard;
-  labelKey: string;
-  gate: NavGate;
-  group: NavGroup;
-  /** Hidden entirely when this engine is off in the instance config. */
-  engine?: "exam";
-}
-
-/** Every admin surface, in the order the sidebar draws them. Adding a section
- *  is one entry here, not another conditional spread in the component. */
-const ADMIN_NAV: AdminNavEntry[] = [
-  { href: "/admin/dashboard", icon: LayoutDashboard, labelKey: "admin.nav.dashboard", gate: "instance", group: "work" },
-  { href: "/admin/content", icon: FileText, labelKey: "admin.nav.content", gate: "content", group: "work" },
-  // Export and the card studio read the content library and write a file into
-  // the admin's own browser, so they need no publishing rights.
-  { href: "/admin/export", icon: FileDown, labelKey: "admin.nav.export", gate: "content", group: "work" },
-  { href: "/admin/cards", icon: Share2, labelKey: "admin.nav.cards", gate: "content", group: "work" },
-  { href: "/admin/review", icon: ClipboardList, labelKey: "admin.nav.review", gate: "instance", group: "work" },
-  // Exams are admin-only in the worker, and a plugin: engines.exam hides it.
-  { href: "/admin/exams", icon: FileBadge, labelKey: "admin.nav.exams", gate: "instance", group: "work", engine: "exam" },
-  { href: "/admin/tickets", icon: LifeBuoy, labelKey: "admin.nav.tickets", gate: "instance", group: "work" },
-  { href: "/admin/pipeline", icon: GitBranch, labelKey: "admin.nav.pipeline", gate: "instance", group: "work" },
-  { href: "/admin/access", icon: KeyRound, labelKey: "admin.nav.access", gate: "instance", group: "work" },
-  // A grant is a money path; the Worker refuses it to a content_admin.
-  { href: "/admin/billing", icon: CreditCard, labelKey: "admin.nav.billing", gate: "instance", group: "work" },
-  { href: "/admin/notifications", icon: Megaphone, labelKey: "admin.nav.notifications", gate: "instance", group: "work" },
-  { href: "/admin/health", icon: Activity, labelKey: "admin.nav.health", gate: "instance", group: "work" },
-  { href: "/admin/users", icon: Users, labelKey: "admin.nav.users", gate: "instance", group: "system" },
-  { href: "/admin/curriculum", icon: GraduationCap, labelKey: "admin.curriculum.title", gate: "instance", group: "system" },
-  { href: "/admin/analytics", icon: BarChart3, labelKey: "admin.nav.analytics", gate: "instance", group: "system" },
-  { href: "/admin/audit", icon: ScrollText, labelKey: "admin.nav.audit", gate: "instance", group: "system" },
-  { href: "/admin/email", icon: Mail, labelKey: "admin.nav.email", gate: "instance", group: "system" },
-  { href: "/admin/settings", icon: SettingsIcon, labelKey: "admin.settings.title", gate: "content", group: "system" },
-];
+// The nav table and its capability gate live in ./admin-nav, so the gating can
+// be tested without a DOM; this component renders the result.
 
 export function AdminShell({ children }: AdminShellProps) {
   // The shell wraps everything in the AdminSettingsProvider so that all
@@ -306,26 +268,17 @@ function AdminShellInner({ children }: AdminShellProps) {
   // exams...), `content` means the staff-wide content surfaces. The capability
   // comes from /v1/admin/me, so the nav cannot disagree with what the routes
   // will actually allow.
-  const caps = identity.capabilities;
-  const instanceAdmin = caps.manageInstance ?? caps.manageUsers;
-  const gateOpen = (gate: NavGate) => (gate === "instance" ? instanceAdmin : caps.manageContent);
-
   // The two entries that carry a count. Kept out of the table because the
   // counts are state, and the table is constant.
-  const BADGES: Record<string, { count: number; tone: "warning" | "info" }> = {
-    "/admin/review": { count: pendingCount, tone: "warning" },
-    "/admin/tickets": { count: openTicketCount, tone: "info" },
-  };
-
-  const navFrom = (group: NavGroup): NavItemDef[] =>
-    ADMIN_NAV.filter((item) => item.group === group && gateOpen(item.gate) && (!item.engine || isEngineEnabled(item.engine)))
-      .map(({ href, icon, labelKey }) => {
-        const badge = BADGES[href];
-        return badge ? { href, icon, labelKey, badge: badge.count, badgeTone: badge.tone } : { href, icon, labelKey };
-      });
-
-  const workItems: NavItemDef[] = navFrom("work");
-  const systemItems: NavItemDef[] = navFrom("system");
+  const nav = buildAdminNav(identity.capabilities, {
+    engineEnabled: isEngineEnabled,
+    badges: {
+      "/admin/review": { count: pendingCount, tone: "warning" },
+      "/admin/tickets": { count: openTicketCount, tone: "info" },
+    },
+  });
+  const workItems: NavItemDef[] = nav.work;
+  const systemItems: NavItemDef[] = nav.system;
 
   const sidebarCollapsed = settings.sidebarCollapsed;
   // Wayfinding in the top bar: the section you are in, derived from the same
