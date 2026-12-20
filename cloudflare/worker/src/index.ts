@@ -78,7 +78,7 @@ import {
 
 import { SYNC_KINDS, RETIRED_SYNC_KINDS, mergeKind, gzipString, gunzipBytes, gunzipBytesBounded, base64ToBytes, MAX_DOCUMENT_BYTES, MAX_STORED_PAYLOAD_BYTES, type SyncKind } from "./sync-docs";
 import { instanceHealth } from "./instance-health";
-import { checkExamsSchema, describeExamsSchema } from "./exams-schema";
+import { reportExamsSchemaDrift } from "./exams-schema";
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
 import { handleRscAssetRequest, serveNotFoundPage } from "./static-assets";
 import { validateContent } from "./content-validation";
@@ -2059,18 +2059,13 @@ async function refreshQuestionStatsCache(env: Env): Promise<void> {
 }
 
 /**
- * Say out loud when the exams database is behind `migrations-exams`.
+ * The hourly cron's exams schema check.
  *
- * Runs from the hourly cron so the divergence is in the logs even if nobody
- * opens the health page. It reports and returns; a schema diagnostic must never
- * take down maintenance or a request. What it cannot see: migration 0004 is a
- * data backfill, so a database can pass this and still want the migrations run.
+ * Reports through reportExamsSchemaDrift so a database that is legitimately
+ * behind logs once per change instead of once per hour (see exams-schema.ts).
  */
-async function reportExamsSchemaDrift(env: Env): Promise<void> {
-  if (!env.EXAMS_DB) return;
-  const report = await checkExamsSchema(env.EXAMS_DB);
-  const line = describeExamsSchema(report);
-  if (line) console.error(`[exams-schema] ${line}`, { divergences: report.divergences });
+async function reportExamsSchemaDriftCron(env: Env): Promise<void> {
+  await reportExamsSchemaDrift(env.EXAMS_DB, env.DB, (message, meta) => console.error(`[exams-schema] ${message}`, meta));
 }
 
 async function cleanupStale(env: Env, _log?: Logger): Promise<void> {
@@ -4339,10 +4334,8 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     const health = await instanceHealth(env);
     // An exams database behind its migrations keeps serving (see
-    // exams-schema.ts): the divergence shows up here and in the log, and the
-    // hourly cron says it too, so nobody has to remember to look.
-    const examsProblem = describeExamsSchema(health.examsSchema);
-    if (examsProblem) log.error(examsProblem, { divergences: health.examsSchema.divergences });
+    // exams-schema.ts): the divergence is on the response, and the hourly cron
+    // is what says it in the log, once per change rather than once per request.
     // No cache: the point of asking is to see the instance as it is now.
     return json(health, 200, origin, { ...log, cacheControl: "no-store" });
   }
@@ -7878,7 +7871,7 @@ export default {
       }
     })());
     ctx.waitUntil(cleanupStale(env));
-    ctx.waitUntil(reportExamsSchemaDrift(env));
+    ctx.waitUntil(reportExamsSchemaDriftCron(env));
     ctx.waitUntil(reconcileAccountDeletions(env));
     // Exam mode: grade in-progress attempts whose deadline passed without
     // an explicit submit (their last autosaved answers become the verdict).
