@@ -171,6 +171,33 @@ export const editorSpec = {
       },
     },
     {
+      name: "typing several characters still autosaves",
+      covers: ["/admin/content"],
+      route: "/admin/content",
+      async run({ page, world }) {
+        // The paste path is the one the stale dirty flag breaks; typing makes
+        // several change events and each one reschedules the timer from a
+        // render where the flag is already true, so this path works today. The
+        // fix must not break it.
+        await openDraft(page);
+        const expand = page.getByRole("button", { name: /^expand$/i }).first();
+        await expand.waitFor({ timeout: 20_000 }).catch(() => {});
+        if (await expand.count()) await expand.click();
+        const field = page.locator('textarea, [role="textbox"], input[type="text"]').first();
+        await field.waitFor({ timeout: 20_000 });
+        await field.click();
+        await field.press("End");
+        const marker = `typed-${Date.now()}`;
+        await page.keyboard.type(` ${marker}`, { delay: 80 });
+        const deadline = Date.now() + 25_000;
+        while (Date.now() < deadline) {
+          if (world.saves.some((s) => s.body.includes(marker))) return "typing autosaved";
+          await page.waitForTimeout(500);
+        }
+        throw new Error(`typing produced no autosave (${world.saves.length} save(s))`);
+      },
+    },
+    {
       name: "leaving the editor flushes a pending edit instead of dropping it",
       covers: ["/admin/content", "/admin/dashboard"],
       route: "/admin/content",
