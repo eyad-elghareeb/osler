@@ -474,7 +474,87 @@ export const quizSpec = {
         await page.reload({ waitUntil: "domcontentloaded" });
         await page.waitForTimeout(1_500);
         const again = await quizDivider(page).first().getAttribute("aria-valuenow").catch(() => null);
-        if (again === null) throw new Error("after a reload the split divider is gone");
+        if (again === null) {
+          // The divider only exists inside a live session
+          // (isSplitMode = useSplitExplanation && (mode === "tutor" || readonly)),
+          // and the split ratio itself persists through the settings singleton,
+          // so a missing divider is a question about the SESSION, not the
+          // setting. Three ways it silently does not come back, with three
+          // different fixes: the record is gone, decideResume refused it (not a
+          // bug at all), or the pack uid in the URL suppressed the restore
+          // (qbank-studio: restore only when no pack is selected, ?resume=1
+          // overriding) - or the resume prompt is waiting for a click the flow
+          // never makes.
+          const after = await page.evaluate(async () => {
+            const out = { url: location.pathname + location.search, activeKey: null, record: null, dialogs: 0, resumePrompt: false };
+            out.dialogs = document.querySelectorAll('[role="dialog"]').length;
+            out.resumePrompt = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].some((d) =>
+              /resume|متابعة|استئناف/i.test(d.textContent || ""),
+            );
+            try {
+              const db = await new Promise((resolve, reject) => {
+                const req = indexedDB.open("osler-db-v1");
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+              });
+              if (db.objectStoreNames.contains("sessions")) {
+                const rows = await new Promise((resolve) => {
+                  const tx = db.transaction("sessions", "readonly");
+                  const store = tx.objectStore("sessions");
+                  const keysReq = store.getAllKeys();
+                  keysReq.onsuccess = () => resolve(keysReq.result.map((k) => String(k)));
+                  keysReq.onerror = () => resolve([]);
+                });
+                out.activeKey = rows.find((k) => k.includes("__active__")) ?? null;
+                if (out.activeKey) {
+                  out.record = await new Promise((resolve) => {
+                    const tx = db.transaction("sessions", "readonly");
+                    const get = tx.objectStore("sessions").get(out.activeKey);
+                    get.onsuccess = () => {
+                      const v = get.result;
+                      resolve(
+                        v && typeof v === "object"
+                          ? {
+                              sessionId: v.sessionId ?? null,
+                              mode: v.mode ?? null,
+                              completedAt: v.completedAt ?? null,
+                              isReview: v.isReview ?? null,
+                              startedAt: v.startedAt ?? null,
+                              questions: Array.isArray(v.questions) ? v.questions.length : null,
+                              timeEndsAt: v.timeEndsAt ?? null,
+                            }
+                          : v ?? null,
+                      );
+                    };
+                    get.onerror = () => resolve(null);
+                  });
+                }
+                db.close();
+              }
+              return out;
+            } catch (e) {
+              return { ...out, error: String(e && e.message || e).slice(0, 120) };
+            }
+          });
+          // decideResume's own rules (lib/osler/qbank/resume.ts), applied to the
+          // record the page actually holds. Computed here because the flow
+          // cannot call into the app's module; the rules are copied, not
+          // guessed, and the message says so.
+          const r = after.record;
+          const sevenDays = 7 * 24 * 60 * 60 * 1000;
+          const verdict = !r
+            ? "no record"
+            : !r.sessionId || r.completedAt || r.isReview || !r.questions || (Date.now() - (r.startedAt ?? 0)) >= sevenDays
+              ? `would NOT resume (${!r.sessionId ? "no sessionId" : r.completedAt ? "completedAt set" : r.isReview ? "isReview" : !r.questions ? "no questions" : "older than 7 days"})`
+              : "would resume";
+          throw new Error(
+            "after a reload the split divider is gone, so the session did not come back. " +
+              `URL after reload: ${after.url} (a pack uid in the URL suppresses the restore; ?resume=1 overrides it). ` +
+              `In-progress record in IndexedDB: ${after.activeKey ?? "none"}; record: ${JSON.stringify(r)}. ` +
+              `decideResume's verdict by its own rules: ${verdict}. ` +
+              `Resume prompt on screen: ${after.resumePrompt}; dialogs mounted: ${after.dialogs}.`,
+          );
+        }
         if (Number(again) !== draggedValue) throw new Error(`the split width did not persist: ${draggedValue} before reload, ${again} after`);
         return `dragged ${startValue} -> ${draggedValue}, kept after reload`;
       },
@@ -770,8 +850,31 @@ export const quizSpec = {
           .then(() => true)
           .catch(() => false);
         if (!closed) {
+          // data-open is derived from the prop that controls the mount, so it
+          // answers "which of the two" without console output: false means the
+          // prop is false and the element persists (the exit never completes),
+          // true means a second setter reopened it.
+          const state = await page.evaluate(() => {
+            const el = document.querySelector('[role="dialog"][aria-label]');
+            if (!el) return { present: false };
+            return {
+              present: true,
+              dataOpen: el.getAttribute("data-open"),
+              label: el.getAttribute("aria-label"),
+              opacity: Number(getComputedStyle(el).opacity).toFixed(2),
+              x: Math.round(el.getBoundingClientRect().x),
+            };
+          });
+          const which = !state.present
+            ? "the panel is not in the DOM at all, so something else replaced it"
+            : state.dataOpen === "false"
+              ? 'the prop is false and the element persists ([role="dialog"][data-open="false"]), so the exit never completes'
+              : state.dataOpen === "true"
+                ? 'the prop is true again ([role="dialog"][data-open="true"]), so a second setter reopened it'
+                : "the panel carries no data-open, so this build predates the attribute and the console log is the only reading";
           throw new Error(
-            "Escape did not close the panel even with every tour marked complete, so the tour's handler is not the only path that keeps it open",
+            `Escape did not close the panel even with every tour marked complete, so the tour's handler is not the only path that keeps it open: ${which}. ` +
+              `Panel: ${JSON.stringify(state)}.`,
           );
         }
         return "closed with no tour mounted";
