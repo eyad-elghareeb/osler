@@ -10,7 +10,7 @@
  */
 import type { Env, SessionRow, UserRow } from "../env";
 import { decoder, hmac, now, sha256, timingSafeEqual, unb64url } from "../core";
-import { effectiveRole, parseScopes } from "../roles";
+import { effectiveRole, isMissingScopeTable, parseScopes } from "../roles";
 
 export const SESSION_BEAT_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -46,9 +46,12 @@ export async function requireUser(request: Request, env: Env, ctx?: ExecutionCon
   let row: Record<string, unknown> | null;
   try {
     row = await env.DB.prepare(sessionSql(true)).bind(claims.sid, tokenHash, now()).first<Record<string, unknown>>();
-  } catch {
-    // Migration 0042 has not run on this instance yet (or this is a test schema
-    // built by hand): no scope table means no scopes, not a broken sign-in.
+  } catch (error) {
+    // Only the missing table is expected here (migration 0042 has not run, or
+    // this is a test schema built by hand). Anything else is a database failure
+    // and must not be read as "this account has no scopes": that would demote a
+    // content admin for one request and be debugged in the wrong file.
+    if (!isMissingScopeTable(error)) throw error;
     row = await env.DB.prepare(sessionSql(false)).bind(claims.sid, tokenHash, now()).first<Record<string, unknown>>();
   }
   if (!row) return null;

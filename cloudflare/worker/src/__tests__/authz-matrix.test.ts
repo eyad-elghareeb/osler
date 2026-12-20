@@ -392,6 +392,33 @@ describe("authorization matrix, first slice", () => {
     await testEnv.DB.prepare("INSERT INTO user_scopes (user_id, scope, granted_at, granted_by) VALUES (?, 'content_admin', ?, 'restore')")
       .bind(principals.contentAdmin.id, Date.now()).run();
   });
+
+  it("a failing scope read fails loudly instead of demoting the user", async () => {
+    // The fallback in the session read exists for one failure - the table is
+    // not there yet. Anything else must propagate: answering this request as a
+    // student would hide a database failure behind a permissions bug.
+    const flaky = new Proxy(testEnv.DB, {
+      get(target, prop) {
+        if (prop === "prepare") {
+          return (sql: string) => {
+            if (/user_scopes/i.test(sql)) throw new Error("D1_ERROR: network connection lost: SQLITE_ERROR");
+            return (target as any).prepare(sql);
+          };
+        }
+        const value = (target as any)[prop];
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const broken = { ...env, DB: flaky } as any;
+    const res = await worker.fetch(
+      new Request(`https://worker.example/v1/admin/content/${OBJ_CA}`, {
+        headers: { origin: ALLOWED, authorization: `Bearer ${tokens.contentAdmin}` },
+      }),
+      broken,
+      ctx,
+    );
+    expect(res.status, "a failing scope read must not answer as a student").toBe(500);
+  });
 });
 
 /* ── MCP surface: the only path reachable without the admin panel ─────────── */

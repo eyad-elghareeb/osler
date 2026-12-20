@@ -231,7 +231,7 @@ import { planViewFor } from "./me-plan";
 import { TOKENS_PER_ANSWER, allowanceForPlan, billingEnabled, grantEntitlement, isPaidPack, listEntitlements, packAllowed, packIdFromContentPath, parseBillingSettings, parseGrant, protectionHeaderValue, readEntitlementsForUser, resolveAccess, revokeEntitlement, storageLimitFor } from "./entitlements";
 import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortForHost, cohortOf, hostSetOf, mayMintForCohort, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
 import { blockedPacksFor, filterManifestTree, isStaffRole, packAccessFor, paidGuardBucket, readerCoversCohort, requestReader, type ContentReader } from "./pack-access";
-import { effectiveRole, isAdminRole, isRole, parseScopes, roleWritePlan } from "./roles";
+import { effectiveRole, isAdminRole, isMissingScopeTable, isRole, parseScopes, roleWritePlan } from "./roles";
 import { publicWorkerConfig } from "./public-config";
 import {
   accessPreview,
@@ -2355,7 +2355,9 @@ async function userStorageLimit(env: Env, user: { id: string; cohort_id?: string
 async function adminUserRow(env: Env, id: string): Promise<any> {
   try {
     return await env.DB.prepare("SELECT u.*, (SELECT group_concat(scope) FROM user_scopes WHERE user_id = u.id) AS _scopes FROM users u WHERE u.id = ?").bind(id).first<any>();
-  } catch {
+  } catch (error) {
+    // Same rule as the session read: only a missing scope table is expected.
+    if (!isMissingScopeTable(error)) throw error;
     return await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(id).first<any>();
   }
 }
@@ -4954,7 +4956,10 @@ function parseAuditDetail(raw: unknown): unknown {
         // scope row, and the panel must not list them as students. The fallback
         // is the pre-migration shape.
         env.DB.prepare(`SELECT users.*, (SELECT group_concat(scope) FROM user_scopes us2 WHERE us2.user_id = users.id) AS _scopes FROM users ${where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`).bind(...binds, limit, offset).all()
-          .catch(() => env.DB.prepare(`SELECT * FROM users ${where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`).bind(...binds, limit, offset).all()),
+          .catch((error) => {
+            if (!isMissingScopeTable(error)) throw error;
+            return env.DB.prepare(`SELECT * FROM users ${where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`).bind(...binds, limit, offset).all();
+          }),
         env.DB.prepare(`SELECT COUNT(*) as n FROM users ${where}`).bind(...binds).first(),
       ]);
       // Guests (local-only sessions, reported via /v1/guest/presence) ride

@@ -122,3 +122,18 @@ export function roleWritePlan(role: Role): RoleWritePlan {
   if (role === "content_admin") return { storedRole: "student", scope: "content_admin" };
   return { storedRole: "student", scope: null };
 }
+
+/** True only for the one failure the scope fallback exists for: the table is
+ *  not there yet, because migration 0042 has not run on this instance.
+ *
+ *  The read that carries the scopes is the session read, so catching every
+ *  error would turn a transient D1 failure into "this account has no scopes" -
+ *  a content admin silently demoted to student for one request, reported later
+ *  as "the admin panel randomly says I am not an admin". A database that is
+ *  failing should fail loudly instead of quietly narrowing somebody's rights.
+ *
+ *  The message shape is D1's: `D1_ERROR: no such table: user_scopes: SQLITE_ERROR`. */
+export function isMissingScopeTable(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return /no such table:\s*user_scopes\b/i.test(message);
+}
