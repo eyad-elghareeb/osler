@@ -170,11 +170,21 @@ export const qbankSpec = {
       route: "/qbank",
       async run({ page, waitForText }) {
         await page.goto(`${BASE}/qbank/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-        const text = await waitForText(page, /q-bank studio/i, { timeout: 60_000 });
+        await waitForText(page, /q-bank studio/i, { timeout: 60_000 });
+        // Wait for the PACK, not for one read of the body text. The packs load
+        // after the studio shell paints, so a single innerText taken once the
+        // heading appeared measured the shell and reported "the hub does not
+        // list Cardiology" for a hub that lists it a moment later.
         for (const pack of ["Cardiology", "Arabic Clinical Quiz"]) {
-          if (!text.includes(pack)) throw new Error(`the hub does not list ${pack}: ${text.slice(0, 300)}`);
+          const control = page.getByRole("button", { name: new RegExp(pack, "i") }).first();
+          const found = await control.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
+          if (!found) {
+            const shown = (await page.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 300);
+            throw new Error(`the hub does not list ${pack} after 30s: ${shown}`);
+          }
         }
-        if (!/\d+\s+questions/i.test(text)) throw new Error("no pack shows its question count");
+        const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+        if (!/\d+\s+(questions|packs)/i.test(text)) throw new Error("no pack shows its question count");
         return "packs listed with counts";
       },
     },

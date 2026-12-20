@@ -42,7 +42,12 @@ export const accountSpec = {
         }
         // Wrong, not right: the seeded answer was incorrect, so a profile
         // that shows it as correct is reading a different field.
-        if (!/\bWrong\b/.test(body)) throw new Error(`the profile shows no wrong count: ${body.slice(0, 240)}`);
+        // The page renders the label in caps ("WRONG 1"), so a case-sensitive
+        // \bWrong\b never matched it - a selector/shape mismatch that read as a
+        // missing feature. The count is asserted, not just the word.
+        const wrong = body.match(/\bwrong\b\s*[:\s]\s*(\d+)/i);
+        if (!wrong) throw new Error(`the profile shows no wrong count: ${body.slice(0, 240)}`);
+        if (Number(wrong[1]) !== 1) throw new Error(`the profile reports ${wrong[1]} wrong for the one seeded wrong attempt`);
         return "one attempt, shown as one answered and wrong";
       },
     },
@@ -202,7 +207,24 @@ export const accountSpec = {
         await newTask.waitFor({ timeout: 60_000 });
         await newTask.click();
         const titleInput = page.getByLabel(/task title/i).first();
-        await titleInput.waitFor({ timeout: 20_000 });
+        const opened = await titleInput
+          .waitFor({ timeout: 20_000 })
+          .then(() => true)
+          .catch(() => false);
+        if (!opened) {
+          // A bare "Timeout 20000ms exceeded" cannot be classified by anyone:
+          // it does not say what was waited for or what was on screen instead.
+          const fields = await page.evaluate(() => {
+            const dialog = document.querySelector('[role="dialog"], [role="alertdialog"]') || document.body;
+            return {
+              dialogPresent: Boolean(document.querySelector('[role="dialog"], [role="alertdialog"]')),
+              labels: [...dialog.querySelectorAll("label")].map((l) => (l.textContent || "").trim().slice(0, 24)).filter(Boolean).slice(0, 10),
+              inputs: [...dialog.querySelectorAll("input, textarea")].map((i) => i.getAttribute("placeholder") || i.getAttribute("aria-label") || i.getAttribute("name") || "(unnamed)").slice(0, 10),
+              buttons: [...dialog.querySelectorAll("button")].map((b) => (b.textContent || "").trim().slice(0, 20)).filter(Boolean).slice(0, 8),
+            };
+          });
+          throw new Error(`no field labelled "task title" appeared 20s after clicking New task: ${JSON.stringify(fields)}`);
+        }
         await titleInput.fill(marker);
         await page.getByRole("button", { name: /^\s*create\s*$/i }).first().click();
         await page.waitForTimeout(1_000);

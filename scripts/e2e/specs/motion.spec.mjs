@@ -28,7 +28,7 @@ import { seedContent } from "../lib/fixtures.mjs";
  * content fixture seeds an attempt. It is the only candidate that animates
  * persistently rather than during a load, which is what "at rest" needs.
  */
-const SURFACES = ["/qbank", "/library", "/", "/profile"];
+const SURFACES = ["/library", "/qbank", "/", "/profile"];
 
 /**
  * Every animation whose target sits inside `.osler-page`, with a stable id so
@@ -69,6 +69,19 @@ export const motionSpec = {
       // No route is claimed: this flow is about the page container's
       // behaviour, not about a screen being covered.
       covers: [],
+      // Hold the library's manifest open so its skeletons stay on screen.
+      // The only animation that runs at rest anywhere in this app is
+      // `.osler-skeleton` (osler-shimmer, 1.6s, infinite, globals.css:505) and
+      // it exists only while content is loading - on an instant stub it flashes
+      // for a frame and the flow measures a still page. A held response is a
+      // real loading state, not a simulator: the app is doing exactly what it
+      // does on a slow network, and the shimmer is exactly what a student sees.
+      overrides: {
+        "/content-manifests/library/manifest.json": async (route, url, world) => {
+          await new Promise((resolve) => setTimeout(resolve, 25_000));
+          return route.fulfill({ status: 200, json: { items: [] } });
+        },
+      },
       async run({ page }) {
         // The content fixture gives the hub real packs, which is what makes
         // its skeletons and shimmer run at all.
@@ -89,8 +102,13 @@ export const motionSpec = {
           }
         }
         if (!surface) {
+          const classes = await page.evaluate(() => ({
+            skeletons: document.querySelectorAll(".osler-skeleton").length,
+            animations: document.getAnimations().length,
+          }));
           throw new Error(
-            `nothing was moving at rest on ${SURFACES.join(", ")}, so the pause cannot be observed - a flow that measured a still page would prove nothing`,
+            `nothing was moving at rest on ${SURFACES.join(", ")}, so the pause cannot be observed - a flow that measured a still page would prove nothing. ` +
+              `On the last surface: ${classes.skeletons} .osler-skeleton element(s), ${classes.animations} animation(s) in the document.`,
           );
         }
         const restRunning = rest.inside.filter((a) => a.state === "running");
