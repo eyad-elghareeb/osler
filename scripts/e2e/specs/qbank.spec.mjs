@@ -11,6 +11,53 @@ import { CONTENT_FIXTURE, seedContent } from "../lib/fixtures.mjs";
 
 const PACK = "quiz-cardiology-acute-coronary";
 
+/** Open the tracker's preview sheet on the fixture pack and return it. */
+async function openTrackerPreview(page) {
+  await page.goto(`${BASE}/qbank/?tab=tracker`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+  await seedContent(page);
+  await page.goto(`${BASE}/qbank/?tab=tracker`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+  const packRow = page.getByRole("button", { name: new RegExp(CONTENT_FIXTURE.packTitle, "i") }).first();
+  await packRow.waitFor({ timeout: 60_000 });
+  const details = page.getByRole("button", { name: /open pack details/i }).first();
+  if (!(await details.count())) throw new Error("the tracker row has no details control");
+  await details.click();
+  const sheet = page.locator('[data-slot="sheet-content"]').first();
+  await sheet.waitFor({ timeout: 20_000 });
+  await page.waitForTimeout(500);
+  return { sheet, details };
+}
+
+/**
+ * Record pointer samples so the release speed the gesture produced can be
+ * reported. This is not the hook's own velocity - framer computes that from
+ * its own samples - so it is named "observed" everywhere it appears: a case
+ * that passes with a release speed of zero is passing for the wrong reason.
+ */
+async function startPointerTrace(page) {
+  await page.evaluate(() => {
+    window.__e2ePointer = [];
+    window.addEventListener(
+      "pointermove",
+      (e) => window.__e2ePointer.push({ t: performance.now(), x: e.clientX }),
+      true,
+    );
+  });
+}
+
+async function observedVelocity(page) {
+  return page.evaluate(() => {
+    const samples = window.__e2ePointer || [];
+    if (samples.length < 2) return 0;
+    const last = samples[samples.length - 1];
+    const windowStart = last.t - 100;
+    const recent = samples.filter((s) => s.t >= windowStart);
+    const first = recent[0];
+    const dt = (last.t - first.t) / 1000;
+    if (dt <= 0) return 0;
+    return Math.round((last.x - first.x) / dt);
+  });
+}
+
 export const qbankSpec = {
   name: "qbank",
   role: "student",
@@ -96,6 +143,73 @@ export const qbankSpec = {
         const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
         if (!/exam/i.test(text)) throw new Error("the exams tab rendered nothing about exams");
         return "tracker and exams tabs opened on an open pack";
+      },
+    },
+    {
+      name: "a short fast flick dismisses the tracker sheet",
+      covers: ["/qbank"],
+      route: "/qbank",
+      viewport: { width: 1400, height: 900 },
+      async run({ page }) {
+        // Under the distance threshold on purpose (MIN_OFFSET_PX is 24 and the
+        // commit threshold is 80), so this can only dismiss on release speed
+        // or on a projected resting point. If it snaps back, the velocity half
+        // of the rule is dead - the bug found on the search sheet.
+        const { sheet } = await openTrackerPreview(page);
+        const box = await sheet.boundingBox();
+        if (!box) throw new Error("the preview sheet has no box to drag");
+        const startX = box.x + box.width / 2;
+        const y = box.y + box.height / 2;
+        await startPointerTrace(page);
+        await page.mouse.move(startX, y);
+        await page.mouse.down();
+        await page.mouse.move(startX + 40, y, { steps: 2 });
+        await page.mouse.up();
+        const velocity = await observedVelocity(page);
+        await page.waitForTimeout(900);
+
+        const stillThere = await sheet.count();
+        if (stillThere) {
+          throw new Error(`a 40px flick at an observed ${velocity}px/s did not dismiss the sheet: the velocity half of the rule is not firing`);
+        }
+        if (velocity < 550) {
+          throw new Error(`the flick was not fast enough to be a flick (observed ${velocity}px/s, threshold 550), so this case proves nothing`);
+        }
+        return `40px flick at ~${velocity}px/s dismissed the sheet`;
+      },
+    },
+    {
+      name: "a short slow drag on the tracker sheet snaps back",
+      covers: ["/qbank"],
+      route: "/qbank",
+      viewport: { width: 1400, height: 900 },
+      async run({ page }) {
+        // The same distance as the flick, released slowly. Without this half a
+        // rule that dismissed on any short drag would pass the case above and
+        // look correct.
+        const { sheet } = await openTrackerPreview(page);
+        const box = await sheet.boundingBox();
+        if (!box) throw new Error("the preview sheet has no box to drag");
+        const startX = box.x + box.width / 2;
+        const y = box.y + box.height / 2;
+        await startPointerTrace(page);
+        await page.mouse.move(startX, y);
+        await page.mouse.down();
+        for (let step = 1; step <= 10; step++) {
+          await page.mouse.move(startX + step * 4, y);
+          await page.waitForTimeout(70);
+        }
+        await page.mouse.up();
+        const velocity = await observedVelocity(page);
+        await page.waitForTimeout(900);
+
+        if (!(await sheet.count())) {
+          throw new Error(`a slow 40px drag at an observed ${velocity}px/s dismissed the sheet: a short drag should snap back`);
+        }
+        if (velocity > 200) {
+          throw new Error(`the drag was not slow enough to be slow (observed ${velocity}px/s), so this case proves nothing`);
+        }
+        return `40px drag at ~${velocity}px/s snapped back`;
       },
     },
     {
