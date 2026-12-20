@@ -1,20 +1,43 @@
 /**
  * Settings: the choices that have to outlive the tab.
  *
+ * The hub is section-addressed (`/settings?section=<id>`), not a tab strip, so
+ * every flow names the section it is about. The section list below is the one
+ * `components/osler/settings/index.tsx` declares; a section added there without
+ * being added here shows up as a route nobody walked, which is the point.
+ *
  * A theme or language that resets on reload is the most common way a settings
- * screen is wrong while looking right, so every flow here reloads and checks
- * the choice again. The language flow also proves the app comes back in RTL,
- * which is a layout change no English-only test can see.
+ * screen is wrong while looking right, so both flows reload and check again.
  */
 import { BASE } from "../lib/harness.mjs";
 
-async function openSettings(page) {
-  await page.goto(`${BASE}/settings/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-  await page.getByText(/settings/i).first().waitFor({ timeout: 60_000 });
-}
+const SECTIONS = [
+  "account",
+  "sessions",
+  "appearance",
+  "language",
+  "ai",
+  "aiKeys",
+  "agents",
+  "flashcards",
+  "shortcuts",
+  "downloads",
+  "sync",
+  "native",
+  "privacy",
+  "support",
+  "backup",
+  "about",
+  "danger",
+];
 
-const html = (page, prop) => page.evaluate((p) => document.documentElement.getAttribute(p) ?? "", prop);
 const hasDark = (page) => page.evaluate(() => document.documentElement.classList.contains("dark"));
+const dir = (page) => page.evaluate(() => document.documentElement.getAttribute("dir") ?? "");
+
+async function openSection(page, section) {
+  await page.goto(`${BASE}/settings/?section=${section}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+  await page.waitForTimeout(600);
+}
 
 export const settingsSpec = {
   name: "settings",
@@ -25,18 +48,17 @@ export const settingsSpec = {
       covers: ["/settings"],
       route: "/settings",
       async run({ page }) {
-        await openSettings(page);
+        await openSection(page, "appearance");
         const dark = page.getByRole("radio", { name: /^dark$/i }).first();
         const darkButton = page.getByRole("button", { name: /^dark$/i }).first();
         const target = (await dark.count()) ? dark : darkButton;
-        if (!(await target.count())) throw new Error("settings has no dark theme control");
+        if (!(await target.count())) throw new Error("the appearance section has no dark theme control");
         await target.click();
         await page.waitForTimeout(600);
         if (!(await hasDark(page))) throw new Error("dark was chosen and the page is still light");
         await page.reload({ waitUntil: "domcontentloaded" });
         await page.waitForTimeout(1_200);
         if (!(await hasDark(page))) throw new Error("dark did not survive a reload");
-        // Put it back so the rest of the run sees the default theme.
         const light = page.getByRole("radio", { name: /^light$/i }).first();
         const lightButton = page.getByRole("button", { name: /^light$/i }).first();
         const back = (await light.count()) ? light : lightButton;
@@ -49,53 +71,42 @@ export const settingsSpec = {
       covers: ["/settings"],
       route: "/settings",
       async run({ page }) {
-        await openSettings(page);
-        const select = page.locator("select").filter({ hasText: /العربية|English/i }).first();
-        if (await select.count()) {
-          await select.selectOption({ label: "العربية" });
-        } else {
-          const arabic = page.getByRole("button", { name: /العربية|arabic/i }).first();
-          if (!(await arabic.count())) throw new Error("settings has no interface language control");
+        await openSection(page, "language");
+        const arabic = page.getByRole("button", { name: /العربية|arabic/i }).first();
+        const select = page.locator("select").first();
+        if (await arabic.count()) {
           await arabic.click();
           const option = page.getByRole("menuitem", { name: /العربية/i }).first();
           if (await option.count()) await option.click();
+        } else if (await select.count()) {
+          await select.selectOption({ label: "العربية" });
+        } else {
+          throw new Error("the language section has no interface language control");
         }
         await page.waitForTimeout(1_000);
-        const dir = await html(page, "dir");
-        if (dir !== "rtl") throw new Error(`the page is still ${dir || "ltr"} after choosing Arabic`);
+        if ((await dir(page)) !== "rtl") throw new Error(`the page is still ${(await dir(page)) || "ltr"} after choosing Arabic`);
         await page.reload({ waitUntil: "domcontentloaded" });
         await page.waitForTimeout(1_500);
-        const afterReload = await html(page, "dir");
-        if (afterReload !== "rtl") throw new Error(`Arabic did not survive a reload (dir=${afterReload || "ltr"})`);
-        // Back to English for the rest of the run, through the same control.
-        const english = page.getByRole("button", { name: /^english$|^الإنجليزية$|english/i }).first();
-        if (await english.count()) {
-          await english.click();
-          await page.waitForTimeout(800);
-        }
+        if ((await dir(page)) !== "rtl") throw new Error("Arabic did not survive a reload");
         return "RTL applied and persisted";
       },
     },
     {
-      name: "every settings section opens without an error",
+      name: "every settings section renders",
       covers: ["/settings"],
       route: "/settings",
       async run({ page, hardErrors }) {
-        await openSettings(page);
-        const sections = page.getByRole("tab");
-        const count = await sections.count();
-        if (!count) throw new Error("settings shows no sections");
-        const opened = [];
-        for (let i = 0; i < count; i++) {
-          const tab = sections.nth(i);
-          const label = (await tab.innerText().catch(() => "")).replace(/\s+/g, " ").trim();
-          await tab.click().catch(() => {});
-          await page.waitForTimeout(350);
-          opened.push(label || `tab ${i}`);
+        const walked = [];
+        for (const section of SECTIONS) {
+          await openSection(page, section);
+          const text = (await page.locator("body").innerText()).replace(/\s+/g, " ").trim();
+          if (text.length < 60) throw new Error(`/settings?section=${section} rendered almost nothing (${text.length} chars)`);
+          if (/application error|unhandled runtime error/i.test(text)) throw new Error(`/settings?section=${section} crashed`);
+          walked.push(section);
         }
         const hard = hardErrors();
         if (hard.length) throw new Error(`console errors while walking settings: ${hard.slice(0, 2).join(" | ")}`);
-        return `${count} section(s): ${opened.slice(0, 6).join(", ")}`;
+        return `${walked.length} sections rendered`;
       },
     },
   ],

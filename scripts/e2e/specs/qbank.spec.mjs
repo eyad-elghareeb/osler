@@ -68,18 +68,22 @@ export const qbankSpec = {
       covers: ["/qbank"],
       route: "/qbank",
       async run({ page }) {
-        await page.goto(`${BASE}/qbank/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-        for (const tab of [/tracker/i, /exams/i]) {
-          const control = page.getByRole("tab", { name: tab }).first();
-          const fallback = page.getByRole("button", { name: tab }).first();
-          const target = (await control.count()) ? control : fallback;
-          if (!(await target.count())) throw new Error(`no ${tab} control in the studio`);
+        // The tab row belongs to an open pack, not to the hub: on the hub there
+        // is nothing to track yet. Open the pack first, then walk the tabs.
+        await page.goto(`${BASE}/qbank/?uid=${PACK}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        await page.waitForTimeout(1_500);
+        for (const name of [/tracker/i, /exams/i]) {
+          const asTab = page.getByRole("tab", { name }).first();
+          const asButton = page.getByRole("button", { name }).first();
+          const asLink = page.getByRole("link", { name }).first();
+          const target = (await asTab.count()) ? asTab : (await asButton.count()) ? asButton : asLink;
+          if (!(await target.count())) throw new Error(`the open pack has no ${name} control`);
           await target.click();
-          await page.waitForTimeout(800);
+          await page.waitForTimeout(900);
         }
         const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
         if (!/exam/i.test(text)) throw new Error("the exams tab rendered nothing about exams");
-        return "tracker and exams tabs opened";
+        return "tracker and exams tabs opened on an open pack";
       },
     },
   ],
