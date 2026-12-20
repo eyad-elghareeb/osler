@@ -94,6 +94,18 @@ const voicePanelFlow = {
   route: "/settings",
   async run({ page }) {
     await page.goto(`${BASE}/admin/settings`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+    // The admin settings page keeps its section in component state, not in the
+    // URL, so the panel is reached by choosing its rail entry: "AI providers"
+    // (admin.settings.section.aiProviders). A ?section= query is ignored here.
+    const rail = page.getByRole("button", { name: /AI providers|مزوّدو الذكاء/i }).first();
+    const picked = await rail.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
+    if (!picked) {
+      const buttons = await page.evaluate(() =>
+        [...document.querySelectorAll("button")].map((b) => (b.textContent || "").trim()).filter(Boolean).slice(0, 30),
+      );
+      throw new Error(`no "AI providers" rail entry on /admin/settings. Buttons: ${buttons.join(" | ")}`);
+    }
+    await rail.click();
     const heading = page.getByText("Voice sessions", { exact: false }).first();
     const shown = await heading.waitFor({ timeout: 60_000 }).then(() => true).catch(() => false);
     if (!shown) {
@@ -175,6 +187,18 @@ const voiceSaveFlow = {
   route: "/settings",
   async run({ page, world }) {
     await page.goto(`${BASE}/admin/settings`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+    // The admin settings page keeps its section in component state, not in the
+    // URL, so the panel is reached by choosing its rail entry: "AI providers"
+    // (admin.settings.section.aiProviders). A ?section= query is ignored here.
+    const rail = page.getByRole("button", { name: /AI providers|مزوّدو الذكاء/i }).first();
+    const picked = await rail.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
+    if (!picked) {
+      const buttons = await page.evaluate(() =>
+        [...document.querySelectorAll("button")].map((b) => (b.textContent || "").trim()).filter(Boolean).slice(0, 30),
+      );
+      throw new Error(`no "AI providers" rail entry on /admin/settings. Buttons: ${buttons.join(" | ")}`);
+    }
+    await rail.click();
     const heading = page.getByText("Voice sessions", { exact: false }).first();
     if (!(await heading.waitFor({ timeout: 60_000 }).then(() => true).catch(() => false))) {
       throw new Error("the voice panel never rendered on /admin/settings");
