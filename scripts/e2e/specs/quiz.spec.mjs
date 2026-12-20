@@ -7,15 +7,40 @@
  * the admin dialog uses. These flows exist so those cuts are safe rather than
  * hopeful.
  *
- * They assert computed layout, not class names: the rule is "two columns when
- * six or more short choices fit and the viewport is at least 380px", and the
- * only honest way to test it is to read what the browser laid out.
+ * They assert computed layout and component state, not class names: the rule is
+ * "two columns when six or more short choices fit and the viewport is at least
+ * 380px", and the only honest way to test it is to read what the browser laid
+ * out.
+ *
+ * Proximity, corrected: the reveal IS observable. `use-proximity-sidebar.ts`
+ * holds `expanded`, and quiz-view renders the manual toggle with an accessible
+ * name that flips with it ("Show explanation" folded, "Hide explanation"
+ * expanded). So the case that matters - it must NOT open when the pointer is
+ * away - is testable, and the flow below tests both directions. What is not
+ * observable is the folded panel's own geometry: it stays mounted (inert) and
+ * its width is driven by a spring, so "how far it has slid" has no reading
+ * that does not depend on a frame's timing. That is a gap in the component,
+ * not in the suite: a control whose only state is "the rail is there" cannot be
+ * asserted for the state it is supposed to be in when idle.
  */
 import { BASE } from "../lib/harness.mjs";
 
 const PACK = "quiz-ui-fixture";
 
-/** Open the fixture pack and start a tutor session on its first question. */
+/** Text only the fixture pack carries, so a fallback pack cannot pass as it. */
+const FIXTURE_STEM_1 = "Which artery supplies the anterior wall";
+const FIXTURE_STEM_2 = "Which single option below is the longest";
+const LONG_CHOICE = "A deliberately much longer option that will not fit half a column";
+
+/** The session's visible text, whitespace collapsed. */
+const pageText = async (page) => (await page.locator("body").innerText()).replace(/\s+/g, " ");
+
+/**
+ * Open the fixture pack and start a tutor session, then prove the pack that
+ * answered is the fixture pack. Without this, an unserved fixture falls back to
+ * whatever pack the studio lists first, and the long-choice flow would pass its
+ * one-column assertion for entirely the wrong reason.
+ */
 async function startSession(page) {
   await page.goto(`${BASE}/qbank/?uid=${PACK}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
   const start = page.getByRole("button", { name: /^\s*(start quiz|start session|start|ابدأ)\s*$/i }).first();
@@ -23,7 +48,17 @@ async function startSession(page) {
   await start.click();
   const confirm = page.getByRole("button", { name: /^\s*(start quiz|start session|ابدأ)\s*$/i }).first();
   if (await confirm.count()) await confirm.click().catch(() => {});
-  await page.getByRole("radiogroup").first().waitFor({ timeout: 60_000 });
+  const group = page.getByRole("radiogroup").first();
+  await group.waitFor({ timeout: 60_000 });
+
+  const text = await pageText(page);
+  if (!text.includes(FIXTURE_STEM_1)) {
+    throw new Error(
+      `the fixture pack ${PACK} was not the pack served - its first question is not on screen: ${text.slice(0, 220)}`,
+    );
+  }
+  const choices = await group.locator('[role="radio"]').count();
+  if (choices !== 6) throw new Error(`the fixture's first question rendered ${choices} choice(s), expected 6`);
 }
 
 /** The number of tracks the choice group actually laid out in. */
@@ -37,8 +72,53 @@ async function choiceColumns(page) {
   });
 }
 
+/** The quiz settings panel's trigger. */
+const settingsTrigger = (page) => page.getByRole("button", { name: /quiz settings|إعدادات/i }).first();
+
+/** Open the settings panel and pick the split explanation layout. */
+async function enableSplit(page) {
+  const trigger = settingsTrigger(page);
+  if (!(await trigger.count())) throw new Error("no quiz settings control in the session");
+  await trigger.click();
+  const split = page.getByRole("button", { name: /split \(2 pages\)|مقسّم/i }).first();
+  await split.waitFor({ timeout: 20_000 });
+  await split.click();
+  await page.waitForTimeout(400);
+}
+
+/** Turn on the opt-in proximity sidebar (only offered once the split is on). */
+async function enableProximity(page) {
+  const toggle = page.getByRole("button", { name: /proximity sidebar/i }).first();
+  await toggle.waitFor({ timeout: 20_000 });
+  if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
+  await page.waitForTimeout(400);
+  if ((await toggle.getAttribute("aria-pressed")) !== "true") {
+    throw new Error("the proximity sidebar setting did not turn on");
+  }
+}
+
+/** Close the settings panel and wait for the split to be on screen. */
+async function closeSettings(page) {
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(300);
+  const stillOpen = page.getByRole("button", { name: /split \(2 pages\)|مقسّم/i }).first();
+  if (await stillOpen.isVisible().catch(() => false)) {
+    await settingsTrigger(page).click();
+    await page.waitForTimeout(300);
+  }
+}
+
+/** The proximity toggle's accessible name says which state the sidebar is in. */
+async function sidebarFolded(page) {
+  const expand = page.getByRole("button", { name: /show explanation|إظهار الشرح/i });
+  if (await expand.count()) return true;
+  const collapse = page.getByRole("button", { name: /hide explanation|إخفاء الشرح/i });
+  if (await collapse.count()) return false;
+  throw new Error("the proximity sidebar's toggle is not in the session, so its state cannot be read");
+}
+
 const questionCounter = async (page) => {
-  const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+  const text = await pageText(page);
   const match = text.match(/question\s+(\d+)\s+of\s+(\d+)/i) || text.match(/سؤال\s+(\d+)\s+من\s+(\d+)/i);
   return match ? { at: Number(match[1]), total: Number(match[2]) } : null;
 };
@@ -77,6 +157,10 @@ export const quizSpec = {
         // column rather than letting it wrap twice.
         await page.keyboard.press("ArrowRight");
         await page.waitForTimeout(700);
+        const text = await pageText(page);
+        if (!text.includes(FIXTURE_STEM_2) || !text.includes(LONG_CHOICE)) {
+          throw new Error(`the session is not on the fixture's long-choice question: ${text.slice(0, 220)}`);
+        }
         const columns = await choiceColumns(page);
         if (columns !== 1) throw new Error(`a long choice laid out in ${columns} column(s), expected 1`);
         return "one column with a long choice";
@@ -110,28 +194,14 @@ export const quizSpec = {
       viewport: { width: 1400, height: 900 },
       async run({ page }) {
         await startSession(page);
-        // Split mode is the explanation layout setting; the divider only
-        // exists in it, and it is revealed as the pointer approaches.
-        const settings = page.getByRole("button", { name: /quiz settings|إعدادات/i }).first();
-        if (!(await settings.count())) throw new Error("no quiz settings control in the session");
-        await settings.click();
-        const split = page.getByRole("radio", { name: /split|مقسّم/i }).first();
-        const splitButton = page.getByRole("button", { name: /split|مقسّم/i }).first();
-        const target = (await split.count()) ? split : splitButton;
-        if (!(await target.count())) throw new Error("the quiz settings panel has no split explanation layout");
-        await target.click();
-        await page.keyboard.press("Escape");
-        await page.waitForTimeout(500);
-
-        const box = await page.locator('[role="radiogroup"]').first().boundingBox();
-        if (!box) throw new Error("the question column did not render");
-        // Approach the right edge of the question column: the divider is a
-        // proximity reveal, so it exists only near the pointer.
-        await page.mouse.move(box.x + box.width + 4, box.y + 200);
-        await page.waitForTimeout(700);
+        // Proximity is off by default, so in a plain split the divider is
+        // simply mounted; the reveal itself is the flow after this one.
+        await enableSplit(page);
+        await closeSettings(page);
         const divider = page.locator('[role="separator"][aria-orientation="vertical"]').first();
-        if (!(await divider.count())) throw new Error("the split divider never appeared as the pointer approached");
+        await divider.waitFor({ timeout: 20_000 });
         const startValue = Number(await divider.getAttribute("aria-valuenow"));
+        if (!Number.isFinite(startValue)) throw new Error("the split divider exposes no aria-valuenow");
         const dbox = await divider.boundingBox();
         if (!dbox) throw new Error("the divider has no box to drag");
         await page.mouse.move(dbox.x + dbox.width / 2, dbox.y + dbox.height / 2);
@@ -145,10 +215,54 @@ export const quizSpec = {
         }
         await page.reload({ waitUntil: "domcontentloaded" });
         await page.waitForTimeout(1_500);
-        const again = await page.locator('[role="separator"][aria-orientation="vertical"]').first().getAttribute("aria-valuenow").catch(() => null);
+        const again = await page
+          .locator('[role="separator"][aria-orientation="vertical"]')
+          .first()
+          .getAttribute("aria-valuenow")
+          .catch(() => null);
         if (again === null) throw new Error("after a reload the split divider is gone");
         if (Number(again) !== draggedValue) throw new Error(`the split width did not persist: ${draggedValue} before reload, ${again} after`);
         return `dragged ${startValue} -> ${draggedValue}, kept after reload`;
+      },
+    },
+    {
+      name: "the proximity sidebar folds when the pointer leaves and opens when it returns",
+      covers: ["/qbank"],
+      route: "/qbank",
+      viewport: { width: 1400, height: 900 },
+      async run({ page }) {
+        await startSession(page);
+        await enableSplit(page);
+        await enableProximity(page);
+        await closeSettings(page);
+
+        const group = page.locator('[role="radiogroup"]').first();
+        const box = await group.boundingBox();
+        if (!box) throw new Error("the question column did not render");
+
+        // Park the pointer far from the explanation column (EXPAND_PX = 160,
+        // COLLAPSE_PX = 280, COLLAPSE_DELAY = 800ms in the hook) and let the
+        // delay run: the sidebar must be folded.
+        await page.mouse.move(30, box.y + 200);
+        await page.waitForTimeout(1_400);
+        if (!(await sidebarFolded(page))) {
+          throw new Error("the proximity sidebar stayed open with the pointer far from it");
+        }
+
+        // Approach the explanation column's band: it must open.
+        await page.mouse.move(box.x + box.width + 40, box.y + 200, { steps: 12 });
+        await page.waitForTimeout(900);
+        if (await sidebarFolded(page)) {
+          throw new Error("the proximity sidebar did not open as the pointer approached it");
+        }
+
+        // Leave again, past the collapse threshold, and it must fold again.
+        await page.mouse.move(30, box.y + 200);
+        await page.waitForTimeout(1_400);
+        if (!(await sidebarFolded(page))) {
+          throw new Error("the proximity sidebar did not fold again after the pointer left");
+        }
+        return "folded, opened on approach, folded again";
       },
     },
     {
