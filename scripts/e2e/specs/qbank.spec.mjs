@@ -118,40 +118,36 @@ export const qbankSpec = {
         await page.mouse.up();
         await page.waitForTimeout(60);
 
-        // Sample the surface every frame across the reopen. The exit is 200ms;
-        // the click lands inside it, and a sheet that restarts from the edge
+        // Sample the surface every frame across the reopen. The exit is 200ms
+        // and the click lands inside it: a sheet that restarts from the edge
         // shows up as a frame at the closed position (x at the viewport edge).
         //
-        // The reopen is dispatched on the element rather than by a pointer:
-        // during the exit the overlay is still up, so a real click cannot
-        // reach the row behind it. That is worth knowing on its own, and it
-        // is why this is the app re-opening the sheet rather than a user.
-        const frames = await page.evaluate(() => {
+        // The reopen is a REAL click, not a dispatched event. The side-sheet
+        // commit makes the overlay pointer-events-none from the start of the
+        // close, so the row behind it is genuinely reachable during the exit -
+        // which is the thing worth proving, since the overlay used to be a wall
+        // for those 200ms.
+        await page.evaluate(() => {
+          window.__e2eFrames = [];
+          window.__e2eClickAt = null;
           const find = () => document.querySelector('[data-slot="sheet-content"]');
-          const trigger = [...document.querySelectorAll("button")].find((b) =>
-            /open pack details/i.test(b.getAttribute("aria-label") || ""),
-          );
-          const xs = [];
           const t0 = performance.now();
-          let clicked = false;
-          return new Promise((resolve) => {
-            const tick = () => {
-              const el = find();
-              xs.push(el ? Math.round(el.getBoundingClientRect().x) : null);
-              const t = performance.now() - t0;
-              if (!clicked && t > 40) {
-                clicked = true;
-                trigger?.click();
-              }
-              if (t < 600) requestAnimationFrame(tick);
-              else resolve({ xs, clicked, width: window.innerWidth });
-            };
-            requestAnimationFrame(tick);
-          });
+          const tick = () => {
+            const el = find();
+            window.__e2eFrames.push(el ? Math.round(el.getBoundingClientRect().x) : null);
+            if (performance.now() - t0 < 900) requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
         });
+        await page.evaluate(() => {
+          window.__e2eClickAt = window.__e2eFrames.length;
+        });
+        await details.click({ timeout: 5_000 });
+        await page.waitForTimeout(900);
+        const frames = await page.evaluate(() => ({ xs: window.__e2eFrames, clickAt: window.__e2eClickAt, width: window.innerWidth }));
 
-        if (!frames.clicked) throw new Error("the tracker's details control was not on the page to reopen the sheet");
-        const after = frames.xs.slice(3).filter((x) => x !== null);
+        if (frames.clickAt === null) throw new Error("the reopen was never dispatched, so nothing was measured");
+        const after = frames.xs.slice(frames.clickAt).filter((x) => x !== null);
         if (!after.length) throw new Error("the sheet never rendered again after the reopen");
         const edge = frames.width;
         const jumped = after.filter((x) => x >= edge - 2);
