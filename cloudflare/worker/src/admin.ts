@@ -1,0 +1,3676 @@
+/**
+ * The admin handler: every route under /v1/admin, plus the helpers only it uses.
+ *
+ * It is one function on purpose - the admin surface shares one session check,
+ * one audit trail and one notion of what an admin may do, and splitting the
+ * dispatch from the checks is how those three drift apart. What it does not
+ * share is the file: at 3,481 lines it was most of index.ts, and everything it
+ * needs now lives in a module below it.
+ */
+import { accessPreview, generateInviteCode, inviteCodeHash, parseMintInvite } from "./access";
+import { effectiveRole, isAdminRole, isMissingScopeTable, isRole, isStaffRole, parseScopes, roleWritePlan } from "./roles";
+import { adminCohortScope } from "./admin-cohort";
+import { closeRealtimeSockets } from "./realtime-close";
+import { beginAccountDeletion, completePersistedAccountDeletion, findAccountDeletionIntent } from "./account-deletion-complete";
+import { buildAdminUsersListQuery } from "./admin-users";
+import { handleAnalytics } from "./analytics";
+import { auditLog } from "./audit";
+import { ADOPT_IMAGE_LIMIT, adoptOneBackfillFile } from "./backfill-adopt";
+import { BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, copyPageSize, escapeLike, ledgerFrom, listingPageCap, opReserve, parseBackfillScope, parseCopyPrefix, type OpLedger } from "./backfill-scope";
+import { WORKER_CONFIG_KEY, invalidateWorkerConfigCache, readConfigForRequest, resetCacheFlags } from "./caching";
+import { planCohortMove, type CohortMoveEntitlements } from "./cohort-move";
+import { CATEGORY_TYPE_TO_TYPE, COPY_MARKER_FILE, PACK_ASSET_FOLDERS, adoptInsertStmt, countInserted, deleteManagedBase, lastAssetCopyReports, hybridPublish, propagateContentWrite, publishContentObject, r2Draft, r2Pending, r2Published, r2Put, regenerateManifestForCategory, regenerateManifestForScope, repointPublishedKeys, staleManifestFolders, updateManifestIncremental, writeImportAssetsHttp } from "./content";
+import { abandonContentRestore, backupChunk, listContentBackups, restoreContentBackup, startContentBackup, verifyContentBackup } from "./content-backup";
+import { batchBackupKey, planUndo, type BatchItemFacts, undoCategories } from "./content-batch-undo";
+import { DRY_RUN_ITEM_LIMIT, dryRunContent, dryRunVerdict, stagedRelative, type StagedFacts } from "./content-pipeline";
+import { contentServeDecision } from "./content-serve";
+import { validateContent } from "./content-validation";
+import { decryptField, hmac, id, now, passwordHash } from "./core";
+import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
+import { telemetryDb } from "./d1";
+import { emailProviderName, emailProviderReady, sendEmail, testEmail } from "./email";
+import { grantEntitlement, listEntitlements, parseBillingSettings, parseGrant, readEntitlementsForUser, resolveAccess, revokeEntitlement } from "./entitlements";
+import { Env, Logger, Session, SessionRow, UserRow } from "./env";
+import { ensureExamSchema, examAdminStats, examAttemptsForUser, examDb, handleExamAdminRoutes, type ExamRouteCtx } from "./exams";
+import { SECURITY_HEADERS, clampPageSize, clientIp, cors, json, jsonDepth, readBodyOrNull, readJson, readJsonBody, readJsonLarge, validate } from "./http";
+import { imageDimensions, imageTooLargeMessage } from "./image-probe";
+import { instanceHealth } from "./instance-health";
+import { isVersionString, readRecordedVersion, readSchemaVersion, readUpgrades, recordVersion } from "./instance-version";
+import { listApiTokens, mintApiToken, revokeApiToken } from "./mcp";
+import { copyPackAssets } from "./pack-assets";
+import { syncDraftFromLive } from "./publish-guard";
+import { MAX_PUBLISH_PER_RUN, dedupeStagedKeys, isStagedKey, publishStagedBatch } from "./publish-staged";
+import { handleQbankAnalysisRoutes, type AnalysisCtx } from "./qbank-analysis";
+import { handleQuestionBankRoutes, type QuestionBankCtx } from "./question-banks";
+import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, assertImportAssetShape, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong } from "./r2-keys";
+import { RATE_LIMIT_WINDOW_MS, adminRateBucket, rateLimit, rateLimitUser } from "./rate-limit";
+import { emailEnv, validPassword } from "./request-helpers";
+import { SEARCH_CATEGORIES, refreshCategory, searchStatus } from "./search-index";
+import { utcDateString } from "./shared/daily";
+import { r2Get } from "./shared/r2";
+import { TICKET_STATUSES, handleSupportThreadUpdate, mapTicketRow } from "./support";
+import { SYNC_KINDS } from "./sync-docs";
+import { getAllDocuments, type SyncUser } from "./sync-store";
+import { DEFAULT_COHORT, cohortOf } from "./tenant";
+import { MAX_UPLOAD_BYTES, MULTIPART_DEFAULT_PART_BYTES, MULTIPART_MAX_PARTS, MULTIPART_MAX_PART_BYTES, MULTIPART_MIN_PART_BYTES, completePartsError, contentWriteKeyError, planParts, readBinaryBody } from "./upload-multipart";
+import { claimUploadSlot, findUploadForAdmin } from "./upload-slots";
+import { accessSettings, billingSettings, cohortSettings, invalidateWorkerPlan } from "./worker-plan";
+// ─── Admin helpers ───────────────────────────────────────────────────────────
+
+export function isAdmin(session: SessionRow | null): boolean { return isAdminRole(session?.user?.role); }
+export function isAdminOrContent(session: SessionRow | null): boolean { return isStaffRole(session?.user?.role); }
+export async function verifyAuditChain(env: Env): Promise<{ valid: boolean; totalRows: number; checkedRows: number; firstBreak: number | null }> {
+  const auditKey = env.AUDIT_HMAC_KEY || env.JWT_SECRET;
+  // rowid order = insert order; created_at ties must not fork the chain.
+  const rows = await env.DB.prepare("SELECT id, action, target_id, detail, prev_hash, row_hash, created_at FROM admin_audit ORDER BY rowid ASC").all<any>();
+  const all = rows.results || [];
+  if (all.length === 0) return { valid: true, totalRows: 0, checkedRows: 0, firstBreak: null };
+  // Retention pruning removes older rows, so the surviving suffix starts at
+  // an arbitrary prev_hash. Seed from the first survivor rather than "" —
+  // otherwise every verify fails one year after the first audit entry.
+  let expectedPrev = all[0].prev_hash || "";
+  for (let i = 0; i < all.length; i++) {
+    const r = all[i];
+    if (r.prev_hash !== expectedPrev) return { valid: false, totalRows: all.length, checkedRows: i, firstBreak: i };
+    const chainInput = expectedPrev + (r.action || "") + (r.target_id || "") + (r.detail || "") + String(r.created_at);
+    const expectedHash = await hmac(chainInput, auditKey);
+    if (r.row_hash !== expectedHash) return { valid: false, totalRows: all.length, checkedRows: i, firstBreak: i };
+    expectedPrev = r.row_hash;
+  }
+  return { valid: true, totalRows: all.length, checkedRows: all.length, firstBreak: null };
+}
+
+function isManagedOnly(env: Env): boolean {
+  return env.CONTENT_ONLY_MANAGED === "true" || env.CONTENT_ONLY_MANAGED === "1" || env.CONTENT_ONLY_MANAGED === true;
+}
+function validWebhookUrl(raw: string): { ok: true } | { ok: false; reason: string } {
+  if (raw.length > 2048) return { ok: false, reason: "Webhook URL is too long" };
+  let url: URL;
+  try { url = new URL(raw); } catch { return { ok: false, reason: "Webhook URL is invalid" }; }
+  if (url.protocol !== "https:") return { ok: false, reason: "Webhook URL must use https" };
+  const host = url.hostname.toLowerCase();
+  if (host === "localhost" || host.endsWith(".localhost")) return { ok: false, reason: "Localhost webhooks are not allowed" };
+  for (const suffix of [".local", ".internal", ".lan", ".home", ".corp", ".intranet"]) {
+    if (host.endsWith(suffix)) return { ok: false, reason: "Internal webhook hostnames are not allowed" };
+  }
+  // Reject any hostname that is purely digits/hex/dots — decimal ("2130706433"),
+  // hex ("0x7f000001"), octal ("0177.0.0.1") and mixed-form IPv4 encodings all
+  // slip past a dotted-quad regex and resolve to attacker-chosen addresses.
+  // A legitimate webhook host always contains an alpha DNS label.
+  const isDottedQuad = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
+  if (!isDottedQuad && /^[0-9a-fx.:]+$/.test(host) && /\d/.test(host) && !host.includes(":")) {
+    return { ok: false, reason: "Numeric IP encodings are not allowed; use a DNS name" };
+  }
+  if (host.includes(":")) {
+    if (host === "::" || host === "::1" || host.startsWith("fe80") || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("::ffff:")) {
+      return { ok: false, reason: "Private or reserved webhook addresses are not allowed" };
+    }
+    return { ok: true };
+  }
+  const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4) {
+    const octets = [Number(v4[1]), Number(v4[2]), Number(v4[3]), Number(v4[4])];
+    if (octets.some((o) => o > 255)) return { ok: false, reason: "Invalid webhook address" };
+    const [a, b] = octets;
+    const privateOrReserved = a === 0 || a === 10 || a === 127 || a >= 224 ||
+      (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+    if (privateOrReserved) return { ok: false, reason: "Private or reserved webhook addresses are not allowed" };
+  }
+  return { ok: true };
+}
+/** The public shape of an account. `role` is the EFFECTIVE role: a content
+ *  admin's tier is a `user_scopes` row and the column underneath says
+ *  `student`. A row that did not join the scopes reports the column, which is
+ *  what an account without a tier is anyway. */
+function adminPublicUser(user: UserRow & { _scopes?: unknown }) {
+  const role = effectiveRole(user.role, parseScopes(user._scopes));
+  return { id: user.id, username: user.username, displayName: user.display_name, role, email: user.email ?? null, cohortId: user.cohort_id ?? null, createdAt: user.created_at, updatedAt: user.updated_at ?? user.created_at };
+}
+export async function handleAdmin(request: Request, env: Env, session: Session, url: URL, origin: string, log: Logger, ctx: ExecutionContext): Promise<Response | null> {
+  const path = url.pathname;
+
+  // Every session-authed admin route funnels through here (content CRUD,
+  // review, stats, audit, analytics, tickets, users). One shared `admin`
+  // bucket (600/min/IP/isolate, same as /v1/mcp) bounds a runaway client
+  // without touching legitimate use: admin UI traffic and the sequential
+  // bulk loops (backfill/GC/publish-staged, each awaiting its bounded run
+  // before re-invoking) are orders of magnitude below it.
+  //
+  // Bulk routes are metered on their own bucket (see adminRateBucket).
+  // Two buckets for admin traffic: the loop routes draw on their own pool AND
+  // on a shared `ip:bulk` allowance, so a scripted bulk import degrades (429,
+  // which every auto-looper retries) rather than fully displacing login
+  // capacity on the same egress IP.
+  const adminBucket = adminRateBucket(path);
+  if (!rateLimit(clientIp(request), adminBucket)) {
+    return json({ error: "Too many requests" }, 429, origin, log);
+  }
+  if (adminBucket === "admin:bulk" && !rateLimit(clientIp(request), "ip:bulk")) {
+    return json({ error: "Too many requests" }, 429, origin, log);
+  }
+
+  /* ── Instance health (admin only): /v1/admin/health ── */
+  if (request.method === "GET" && path === "/v1/admin/health") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const health = await instanceHealth(env);
+    // An exams database behind its migrations keeps serving (see
+    // exams-schema.ts): the divergence is on the response, and the hourly cron
+    // is what says it in the log, once per change rather than once per request.
+    // No cache: the point of asking is to see the instance as it is now.
+    return json(health, 200, origin, { ...log, cacheControl: "no-store" });
+  }
+
+  /* ── Question banks (admin only): /v1/admin/question-banks* ──
+   * The D1 question-bank registry. Mounted before the generic admin handler so
+   * its own namespace is not swallowed. */
+  if (path.startsWith("/v1/admin/question-banks")) {
+    const bankCtx: QuestionBankCtx = {
+      request, env, url, origin, log,
+      isAdmin: isAdmin(session),
+      userId: session?.user?.id ?? null,
+      json, readJson, auditLog, now, r2Get,
+      newId: () => id(),
+      // A bank belongs to a cohort like the rest of the tenant data, so the
+      // registry needs the request's cohort on every call. `?cohort=all` is how
+      // staff take the cross-cohort view - and it carries writes too, on
+      // purpose: an admin is cohort-exempt here as on the content layer, so the
+      // same scope decides the by-id PATCH and the backfill apply. The role gate
+      // (isAdmin, inside the handler) is what keeps that narrow.
+      cohort: env.COHORT ?? DEFAULT_COHORT,
+      cohortDefault: env.COHORT_DEFAULT ?? DEFAULT_COHORT,
+    };
+    const bankResponse = await handleQuestionBankRoutes(bankCtx);
+    if (bankResponse) return bankResponse;
+    return json({ error: "Not found" }, 404, origin, log);
+  }
+
+  /* ── Search index (admin only): /v1/admin/search* ──
+   * The index rebuilds itself on the hourly cron from the dirty flag a publish
+   * sets. This is the "now" button: it rebuilds one category (or every
+   * searchable one) and answers with what actually landed, so an admin can tell
+   * "indexed 412 questions" apart from "it quietly did nothing". */
+  if (path.startsWith("/v1/admin/search")) {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    if (request.method === "GET" && path === "/v1/admin/search/status") {
+      // The ceiling is the free plan's by default; a paid instance sets
+      // D1_SIZE_CEILING_MB so the warning keeps meaning something.
+      const ceilingMb = Number.parseInt(String((env as any).D1_SIZE_CEILING_MB ?? ""), 10);
+      const ceilingBytes = Number.isFinite(ceilingMb) && ceilingMb > 0 ? ceilingMb * 1024 * 1024 : undefined;
+      return json(await searchStatus(env.DB, cohortOf(env), { ceilingBytes }), 200, origin, { ...log, cacheControl: "no-store" });
+    }
+    if (request.method === "POST" && path === "/v1/admin/search/reindex") {
+      const body = await readJson(request).catch(() => ({} as any));
+      const requested = typeof body?.category === "string" ? body.category.trim() : "";
+      const categories = requested ? [requested] : [...SEARCH_CATEGORIES];
+      const results: Array<Record<string, unknown>> = [];
+      for (const category of categories) {
+        if (!(SEARCH_CATEGORIES as readonly string[]).includes(category)) {
+          results.push({ category, error: "not_searchable" });
+          continue;
+        }
+        results.push({ ...(await refreshCategory(env, category)) });
+      }
+      const documents = results.reduce((n, r) => n + Number(r.documents ?? 0), 0);
+      const failed = results.filter((r) => r.error).length;
+      await auditLog(env, session!.user.id, "search_reindex", requested || null, { documents, categories, failed }, log);
+      return json({ ok: failed === 0, results, documents }, 200, origin, log);
+    }
+    return json({ error: "Not found" }, 404, origin, log);
+  }
+
+  /* ── Question-bank analysis (admin only): /v1/admin/qbank-analysis* ──
+   * Reads a D1 bank and the Decision model, nothing else: no content writes, no
+   * publishing, no instance reads. The model call reuses the admin's own Gemini
+   * key from the users table through the same decrypt path the proxy uses, and
+   * the same AI-gateway base, so an instance keeps its logs and limits. */
+  if (path.startsWith("/v1/admin/qbank-analysis")) {
+    const cfg = await readConfigForRequest<{ worker?: { ai?: { gatewayUrl?: unknown } } }>(env);
+    const rawGateway = cfg?.worker?.ai?.gatewayUrl;
+    const gatewayBase =
+      typeof rawGateway === "string" && rawGateway.trim()
+        ? rawGateway.trim().replace(/\/+$/, "")
+        : "https://generativelanguage.googleapis.com/v1beta";
+    const analysisCtx: AnalysisCtx = {
+      request, env, url, origin, log,
+      isAdmin: isAdmin(session),
+      userId: session?.user?.id ?? null,
+      json, readJson, auditLog, now,
+      newId: () => id(),
+      decryptField,
+      gatewayBase,
+      // An analysis run belongs to a bank, and a bank belongs to a cohort, so
+      // these routes are scoped like the registry's.
+      cohort: env.COHORT ?? DEFAULT_COHORT,
+      cohortDefault: env.COHORT_DEFAULT ?? DEFAULT_COHORT,
+    } as AnalysisCtx;
+    const analysisResponse = await handleQbankAnalysisRoutes(analysisCtx);
+    if (analysisResponse) return analysisResponse;
+    return json({ error: "Not found" }, 404, origin, log);
+  }
+
+  /* ── Exam mode (admin only): /v1/admin/exams* ── */
+  if (path.startsWith("/v1/admin/exams")) {
+    const examCtx: ExamRouteCtx = {
+      request, env, session, url, origin, log,
+      cohort: cohortOf(env),
+      isAdmin: isAdmin(session),
+      json, readJson, r2Get, r2Put, auditLog, id, now,
+      rateLimitUser,
+      // Release emails outlive the HTTP response (bounded, best-effort).
+      waitUntil: (p) => ctx.waitUntil(p),
+    };
+    const examResponse = await handleExamAdminRoutes(examCtx);
+    if (examResponse) return examResponse;
+    return json({ error: "Not found" }, 404, origin, log);
+  }
+
+  /* ── Analytics (admin only) ── */
+  if (path.startsWith("/v1/admin/analytics/")) {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const r = await handleAnalytics(request, env, url, origin, log, ctx);
+    if (r) return r;
+    return json({ error: "Not found" }, 404, origin, log);
+  }
+
+  /* ── Identity ── */
+  /* ── Cohorts this instance knows (admin only): /v1/admin/cohorts ──
+   *
+   * The panel needs two facts it cannot derive: which cohorts exist, and which
+   * one this request resolved to. Without them a cohort control would have to
+   * guess a default, and a guessed default is a screen that shows less than it
+   * claims. `current` is the host-resolved cohort, not a request parameter. */
+  if (request.method === "GET" && path === "/v1/admin/cohorts") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const settings = cohortSettings();
+    return json({ current: cohortOf(env), default: settings.defaultCohort, cohorts: settings.ids }, 200, origin, log);
+  }
+
+  if (request.method === "GET" && path === "/v1/admin/me") {
+    return json({ user: adminPublicUser(session.user), capabilities: {
+      manageUsers: isAdmin(session), manageContent: isAdminOrContent(session),
+      approveContent: isAdmin(session), publishDirect: isAdmin(session),
+      viewStats: isAdmin(session), viewAudit: isAdmin(session), manageSessions: isAdmin(session),
+      // Bulk storage: adopt-folder, backfill, copy-prefix, gc-orphans,
+      // discard-staged, manifest rebuilds. Every one of these writes straight
+      // to the content R2 bucket and is gated behind isAdmin on the route, so
+      // the studio needs its own name for it — gating these on `manageUsers`
+      // was a proxy that read as a coincidence and would break silently if the
+      // capability set were ever split.
+      bulkStorage: isAdmin(session),
+      // The instance-owner surfaces: users, audit, billing, access, pipeline,
+      // health, email, announcements, exams, tickets, curriculum, analytics.
+      // Every one is gated behind isAdmin on its route, and the admin nav used
+      // to say `isAdmin` itself. One flag for the group, for the same reason
+      // `bulkStorage` exists: a gate that names the thing it needs does not
+      // read as a coincidence, and the nav stops caring what a role is called.
+      manageInstance: isAdmin(session),
+    }}, 200, origin, log);
+  }
+
+  /* ── Instance version (admin only) ──
+   *
+   * What an instance is running, and the record of how it got here. Three
+   * numbers, because they answer three different questions: the recorded
+   * version is the release tag that was deployed, the code version is what the
+   * running bundle was built from, and the schema version is the last migration
+   * wrangler applied. An upgrade needs the first to know what it is moving
+   * from, and a disagreement between the first two is worth seeing.
+   */
+  if (path === "/v1/admin/instance/version") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    if (request.method === "GET") {
+      const [recorded, schema, upgrades] = await Promise.all([
+        readRecordedVersion(env.DB).catch(() => null),
+        readSchemaVersion(env.DB),
+        readUpgrades(env.DB, 10).catch(() => []),
+      ]);
+      return json({
+        instanceVersion: recorded?.version ?? null,
+        recordedAt: recorded?.recordedAt ?? null,
+        codeVersion: typeof env.BUILD_VERSION === "string" ? env.BUILD_VERSION : null,
+        schemaVersion: schema.last,
+        schemaMigrations: schema.count,
+        upgrades,
+      }, 200, origin, log);
+    }
+    if (request.method === "PUT") {
+      const body = await readJson(request);
+      if (!isVersionString(body?.version)) {
+        return json({ error: "version must be a release tag or a commit id" }, 400, origin, log);
+      }
+      const note = typeof body?.note === "string" ? body.note.slice(0, 500) : null;
+      const result = await recordVersion(env.DB, {
+        version: body.version,
+        actor: String(session.user.username ?? session.user.id),
+        note,
+        now: now(),
+        id: id(),
+      });
+      // The version an instance runs is a fact about the instance, so it goes in
+      // the audit log beside every other admin action.
+      await auditLog(env, String(session.user.id), "instance_version_recorded", null, {
+        version: result.version,
+        previous: result.previous,
+        changed: result.changed,
+      }, log);
+      return json(result, 200, origin, log);
+    }
+    return json({ error: "Method not allowed" }, 405, origin, log);
+  }
+
+  /* ── Content backup (admin only) ──
+   *
+   * The content bucket has no Time Travel and no export: if it goes, the packs,
+   * the PDFs and the images go with it. This copies it into the backup bucket
+   * one page at a time and records a manifest, so the copy can be verified
+   * rather than trusted. A chunk returns a cursor and the caller repeats it;
+   * one request cannot walk a bucket.
+   */
+  if (path === "/v1/admin/instance/content-backup" && request.method === "GET") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    // Whether the binding exists is the first thing an admin needs to know: the
+    // bucket is his to create, and without it there is no second copy at all.
+    const bound = !!env.CONTENT_BACKUP;
+    if (!bound) {
+      return json({
+        ok: true,
+        binding: false,
+        runs: [],
+        setup: {
+          command: "npx wrangler r2 bucket create osler-content-backup",
+          config: "[[r2_buckets]]\nbinding = \"CONTENT_BACKUP\"\nbucket_name = \"osler-content-backup\"",
+          note: "Create the bucket, add that block to cloudflare/worker/wrangler.toml, and redeploy. Until then content has no second copy.",
+        },
+      }, 200, origin, log);
+    }
+    const listed = await listContentBackups(env);
+    if (!listed.ok) return json({ error: listed.message, reason: listed.reason }, 409, origin, log);
+    return json({ ok: true, binding: true, runs: listed.runs }, 200, origin, log);
+  }
+
+  if (path === "/v1/admin/instance/content-backup" && request.method === "POST") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const body = await readJson(request);
+    const action = typeof body?.action === "string" ? body.action : "start";
+    if (action === "start") {
+      const runId = id();
+      const started = await startContentBackup(env, { runId, now: now() });
+      if (!started.ok) return json({ error: started.message, reason: started.reason }, 409, origin, log);
+      await auditLog(env, String(session.user.id), "content_backup_started", null, { runId }, log);
+      return json({ ok: true, runId, cursor: null, done: false, objects: 0, bytes: 0 }, 200, origin, log);
+    }
+    if (action === "chunk") {
+      const runId = typeof body?.runId === "string" ? body.runId : "";
+      if (!runId) return json({ error: "runId is required" }, 400, origin, log);
+      const chunk = await backupChunk(env, {
+        runId,
+        cursor: typeof body?.cursor === "string" ? body.cursor : null,
+        limit: typeof body?.limit === "number" ? body.limit : undefined,
+        now: now(),
+      });
+      if (!chunk.ok) return json({ error: chunk.message, reason: chunk.reason }, 409, origin, log);
+      if (chunk.done) {
+        await auditLog(env, String(session.user.id), "content_backup_finished", null, {
+          runId,
+          objects: chunk.manifest.objects,
+          bytes: chunk.manifest.bytes,
+        }, log);
+      }
+      return json({
+        ok: true,
+        runId,
+        processed: chunk.processed,
+        bytes: chunk.bytes,
+        cursor: chunk.nextCursor,
+        done: chunk.done,
+        objects: chunk.manifest.objects,
+        totalBytes: chunk.manifest.bytes,
+      }, 200, origin, log);
+    }
+    if (action === "verify") {
+      const runId = typeof body?.runId === "string" ? body.runId : "";
+      if (!runId) return json({ error: "runId is required" }, 400, origin, log);
+      const page = Object.hasOwn(body, "cursor") ? {
+        cursor: body.cursor === null || typeof body.cursor === "string" ? body.cursor : "invalid",
+        limit: typeof body.limit === "number" ? body.limit : undefined,
+      } : undefined;
+      const verified = await verifyContentBackup(env, runId, page);
+      if (!verified.ok) return json({ error: verified.message, reason: verified.reason }, 409, origin, log);
+      await auditLog(env, String(session.user.id), verified.done && !page?.cursor ? "content_backup_verified" : "content_backup_verify_page", null, {
+        runId,
+        checked: verified.checked,
+        hashed: verified.hashed,
+        sizeChecked: verified.sizeChecked,
+        missing: verified.missing.length,
+        mismatched: verified.mismatched.length,
+        cursor: page?.cursor ?? null,
+        nextCursor: verified.nextCursor,
+        complete: verified.complete,
+      }, log);
+      return json({ ...verified, ok: true }, 200, origin, log);
+    }
+    if (action === "restore-abandon") {
+      // The escape hatch for a restore that died: clear the marker on purpose,
+      // having said out loud that the objects already written are not reverted.
+      const abandoned = await abandonContentRestore(env);
+      if (!abandoned.ok) return json({ error: abandoned.message, reason: abandoned.reason }, 409, origin, log);
+      if (abandoned.abandoned) {
+        await auditLog(env, String(session.user.id), "content_restore_abandoned", null, {
+          runId: abandoned.abandoned.runId,
+          cursor: abandoned.abandoned.cursor,
+          restored: abandoned.abandoned.restored,
+        }, log);
+      }
+      return json({ ok: true, abandoned: abandoned.abandoned }, 200, origin, log);
+    }
+    if (action === "restore" || action === "restore-dry-run") {
+      const runId = typeof body?.runId === "string" ? body.runId : "";
+      if (!runId) return json({ error: "runId is required" }, 400, origin, log);
+      const dryRun = action === "restore-dry-run";
+      const restored = await restoreContentBackup(env, {
+        runId,
+        dryRun,
+        cursor: typeof body?.cursor === "string" ? body.cursor : null,
+        limit: typeof body?.limit === "number" ? body.limit : undefined,
+      });
+      if (!restored.ok) {
+        return json({
+          error: restored.message,
+          reason: restored.reason,
+          // A refusal that knows what failed says so: "nothing restored" with
+          // the corrupt list is actionable, the same refusal without it is a
+          // dead end.
+          ...(restored.corrupted ? { corrupted: restored.corrupted, skipped: restored.skipped, restored: restored.restored, nextCursor: restored.nextCursor, done: restored.done, total: restored.total } : {}),
+          ...(restored.cursor !== undefined ? { cursor: restored.cursor, unfinishedRunId: restored.unfinishedRunId ?? null } : {}),
+        }, 409, origin, log);
+      }
+      // A dry run is a question, not a change: it is not audited as one. A real
+      // restore is, before it is reported as done.
+      if (!dryRun) {
+        await auditLog(env, String(session.user.id), "content_restored", null, {
+          runId,
+          restored: restored.restored,
+          corrupted: restored.corrupted.length,
+          skipped: restored.skipped,
+        }, log);
+      }
+      return json({ runId, ...restored }, 200, origin, log);
+    }
+    return json({ error: "action must be start, chunk, verify, restore or restore-dry-run" }, 400, origin, log);
+  }
+
+  /* ── Cloudflare Access email (for the admin shell's "protected" gate) ──
+   *
+   * Returns the `CF-Access-Authenticated-User-Email` request header if it's
+   * present (i.e. the Worker is deployed behind a Cloudflare Zero Trust
+   * Access policy). The admin shell uses this to decide whether to render
+   * the admin UI or show a "protected" screen.
+   *
+   * Requires a valid admin/content_admin bearer token (like all /v1/admin/*
+   * endpoints). The header itself is set by Cloudflare Access before the
+   * request reaches the Worker — the Worker just echoes it back.
+   *
+   * Returns: `{ email: string | null }`
+   */
+  if (request.method === "GET" && path === "/v1/admin/access") {
+    const email = request.headers.get("CF-Access-Authenticated-User-Email")
+      ?? request.headers.get("cf-access-authenticated-user-email");
+    return json({ email: email ?? null }, 200, origin, { requestId: log.requestId, cacheControl: "no-store" });
+  }
+
+  /* ── Email delivery admin ── */
+  if (path === "/v1/admin/email" || path === "/v1/admin/email/test") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+
+    // POST /v1/admin/email/test — send a branded test email to an explicit
+    // { to } address (e.g. a mail-tester.com diagnostic address), falling
+    // back to the acting admin's own address when omitted. The fastest way
+    // to verify the Gmail relay or Resend setup end to end. Admin-gated, so
+    // an arbitrary recipient is acceptable — but the format is still
+    // validated to keep junk payloads out of the delivery log.
+    if (request.method === "POST" && path === "/v1/admin/email/test") {
+      if (!emailProviderReady(env) || !env.APP_ORIGIN) return json({ error: "Email is not configured" }, 400, origin, log);
+      let to: string | null = session.user.email;
+      try {
+        const body = (await request.json()) as { to?: unknown };
+        if (typeof body?.to === "string" && body.to.trim() !== "") {
+          const candidate = body.to.trim().toLowerCase();
+          if (!/^[^\s@<>,;:"']+@[^\s@<>,;:"']+\.[^\s@<>,;:"']+$/.test(candidate) || candidate.length > 254) {
+            return json({ error: "Invalid email address" }, 400, origin, log);
+          }
+          to = candidate;
+        }
+      } catch {
+        /* empty or non-JSON body → the admin's own address */
+      }
+      if (!to) return json({ error: "Your account has no email address to send to" }, 400, origin, log);
+      try {
+        const { html, text } = testEmail(env.APP_ORIGIN);
+        const res = await sendEmail(emailEnv(env), env.DB, { to, subject: "Osler test email", text, html });
+        return json({ ok: res.ok, providerStatus: res.status }, 200, origin, log);
+      } catch (error: any) {
+        return json({ error: String(error?.message ?? error).slice(0, 200) }, 502, origin, log);
+      }
+    }
+
+    // GET /v1/admin/email — provider status, relay health, delivery stats,
+    // and the recent delivery log (no bodies/links are stored).
+    if (request.method === "GET" && path === "/v1/admin/email") {
+      const todayMs = Date.parse(utcDateString(now()));
+      const [statsRow, logRows, relayHealth] = await Promise.all([
+        env.DB.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS today, SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed, MAX(created_at) AS last_at FROM email_log")
+          .bind(todayMs).first<{ total: number; today: number | null; failed: number | null; last_at: number | null }>().catch(() => null),
+        env.DB.prepare("SELECT to_address, subject, provider, status, error, created_at FROM email_log ORDER BY created_at DESC LIMIT 50").all().catch(() => ({ results: [] })),
+        (async () => {
+          try {
+            if (env.EMAIL) {
+              const r = await env.EMAIL.fetch("https://osler-email/health");
+              return { ok: r.ok, status: r.status };
+            }
+            if (env.EMAIL_WORKER_URL) {
+              const r = await fetch(`${env.EMAIL_WORKER_URL.replace(/\/$/, "")}/health`, { signal: AbortSignal.timeout(5000) });
+              return { ok: r.ok, status: r.status };
+            }
+          } catch {
+            return { ok: false, status: 0 };
+          }
+          return null;
+        })(),
+      ]);
+      return json({
+        provider: {
+          mode: emailProviderName(env),
+          binding: !!env.EMAIL,
+          relayUrl: env.EMAIL_WORKER_URL ?? null,
+          resendConfigured: !!(env.RESEND_API_KEY && env.EMAIL_FROM),
+          ready: emailProviderReady(env),
+        },
+        relayHealth,
+        stats: {
+          total: Number(statsRow?.total) || 0,
+          today: Number(statsRow?.today) || 0,
+          failed: Number(statsRow?.failed) || 0,
+          lastSentAt: statsRow?.last_at ? Number(statsRow.last_at) : null,
+        },
+        log: (logRows.results || []).map((r: any) => ({
+          to: r.to_address,
+          subject: r.subject,
+          provider: r.provider,
+          status: r.status,
+          error: r.error ?? null,
+          createdAt: Number(r.created_at),
+        })),
+      }, 200, origin, log);
+    }
+  }
+
+  /* ── Stats ── */
+  if (request.method === "GET" && path === "/v1/admin/stats") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const [userCount, sessionCount, contentCount, pendingCount, publishedCount, draftCount] = await Promise.all([
+      env.DB.prepare("SELECT COUNT(*) as n FROM users").first(),
+      env.DB.prepare("SELECT COUNT(*) as n FROM sessions WHERE revoked_at IS NULL AND expires_at > ?").bind(now()).first(),
+      env.DB.prepare("SELECT COUNT(*) as n FROM content_objects").first(),
+      env.DB.prepare("SELECT COUNT(*) as n FROM content_objects WHERE status = 'pending'").first(),
+      env.DB.prepare("SELECT COUNT(*) as n FROM content_objects WHERE status = 'published'").first(),
+      env.DB.prepare("SELECT COUNT(*) as n FROM content_objects WHERE status = 'draft'").first(),
+    ]);
+    // Guests (local-only sessions reporting via /v1/guest/presence). Missing
+    // table (migration 0005 pending) reads as zero, never a 500.
+    const guestCount = ((await env.DB.prepare("SELECT COUNT(*) as n FROM guest_presence").first<{ n: number }>().catch(() => ({ n: 0 }))) as { n: number } | null)?.n ?? 0;
+    // Support tickets: active (open+in_progress — same wording the tickets
+    // list uses) and non-deleted total. Table is in the 0001 baseline, so
+    // these run unconditionally like the users/sessions/content counts.
+    const [ticketCount, ticketTotalCount] = await Promise.all([
+      env.DB.prepare("SELECT COUNT(*) as n FROM support_tickets WHERE deleted_at IS NULL AND status IN ('open', 'in_progress')").first<{ n: number }>(),
+      env.DB.prepare("SELECT COUNT(*) as n FROM support_tickets WHERE deleted_at IS NULL").first<{ n: number }>(),
+    ]);
+    // Exam counters come from the exams DB (or core fallback) and degrade
+    // to zero when the tables are absent — an older Worker keeps working.
+    const exams = await examAdminStats(env);
+    return json({ userCount: (userCount as any)?.n ?? 0, sessionCount: (sessionCount as any)?.n ?? 0, contentCount: (contentCount as any)?.n ?? 0, pendingCount: (pendingCount as any)?.n ?? 0, publishedCount: (publishedCount as any)?.n ?? 0, draftCount: (draftCount as any)?.n ?? 0, guestCount, ticketCount: (ticketCount as any)?.n ?? 0, ticketTotalCount: (ticketTotalCount as any)?.n ?? 0, activeExams: exams.activeExams, pendingGrading: exams.pendingGrading }, 200, origin, log);
+  }
+
+  /* ── Audit log ── */
+  if (request.method === "GET" && path === "/v1/admin/audit") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const page = clampInt(url.searchParams.get("page"), 1, 100000);
+    const action = (url.searchParams.get("action") || "").trim();
+    // Actor/target search + date range. `q` matches actor username, actor
+    // display name, target id, and action via LIKE; `from`/`to` are ms-epoch
+    // bounds on created_at (same unit the audit writer stores).
+    const q = (url.searchParams.get("q") || "").trim().slice(0, 100);
+    const fromRaw = Number(url.searchParams.get("from") || 0);
+    const toRaw = Number(url.searchParams.get("to") || 0);
+    const from = Number.isFinite(fromRaw) && fromRaw > 0 ? Math.floor(fromRaw) : 0;
+    const to = Number.isFinite(toRaw) && toRaw > 0 ? Math.floor(toRaw) : 0;
+    // Page size is client-selectable (Admin Settings → Behavior). Defaults to
+    // the previous hardcoded 50 so existing links are unchanged.
+    const limit = clampPageSize(url.searchParams.get("limit"), 50);
+    const offset = (page - 1) * limit;
+    const conds: string[] = [];
+    const args: (string | number)[] = [];
+    if (action) {
+      conds.push("a.action = ?");
+      args.push(action);
+    }
+    if (q) {
+      const like = `%${escapeLike(q)}%`;
+      conds.push("(u.username LIKE ? ESCAPE '\\' OR u.display_name LIKE ? ESCAPE '\\' OR a.target_id LIKE ? ESCAPE '\\' OR a.action LIKE ? ESCAPE '\\')");
+      args.push(like, like, like, like);
+    }
+    if (from > 0) {
+      conds.push("a.created_at >= ?");
+      args.push(from);
+    }
+    if (to > 0) {
+      conds.push("a.created_at <= ?");
+      args.push(to);
+    }
+    const where = conds.length > 0 ? `WHERE ${conds.join(" AND ")}` : "";
+    const [rows, total] = await Promise.all([
+      env.DB.prepare(`SELECT a.*, u.username as actor_username, u.display_name as actor_display_name FROM admin_audit a LEFT JOIN users u ON u.id = a.actor_id ${where} ORDER BY a.created_at DESC LIMIT ? OFFSET ?`).bind(...args, limit, offset).all(),
+      env.DB.prepare(`SELECT COUNT(*) as n FROM admin_audit a LEFT JOIN users u ON u.id = a.actor_id ${where}`).bind(...args).first(),
+    ]);
+    return json({ items: (rows.results || []).map((r: any) => ({ id: r.id, actorId: r.actor_id, actorUsername: r.actor_username ?? null, actorDisplayName: r.actor_display_name ?? null, action: r.action, targetId: r.target_id ?? null, detail: parseAuditDetail(r.detail), createdAt: r.created_at })), total: (total as any)?.n ?? 0, page, limit }, 200, origin, log);
+  }
+
+  /* ── Audit verify (M6 HMAC chain) ── */
+  if (request.method === "GET" && path === "/v1/admin/audit/verify") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const result = await verifyAuditChain(env);
+    return json(result, 200, origin, log);
+  }
+
+/** One malformed audit row must not 500 the whole list. */
+function parseAuditDetail(raw: unknown): unknown {
+  if (!raw || typeof raw !== "string") return null;
+  try { return JSON.parse(raw); } catch { return raw; }
+}
+
+/* ── Support tickets ── */
+  if (path.startsWith("/v1/admin/tickets")) {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const ticketPatch = path.match(/^\/v1\/admin\/tickets\/([^/]+)$/);
+    const ticketThread = path.match(/^\/v1\/admin\/tickets\/([^/]+)\/thread$/);
+    if (request.method === "GET" && ticketThread) {
+      const tid = decodeURIComponent(ticketThread[1]);
+      const rows = await env.DB.prepare(
+        "SELECT * FROM support_tickets WHERE (thread_id = ? OR id = ?) AND deleted_at IS NULL ORDER BY created_at ASC"
+      ).bind(tid, tid).all();
+      return json({ tickets: (rows.results || []).map(mapTicketRow) }, 200, origin, log);
+    }
+    if (request.method === "PATCH" && ticketPatch) {
+      const body = await readBodyOrNull(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
+      if (!Number.isInteger(body.expectedVersion)) return json({ error: "expectedVersion is required" }, 400, origin, log);
+      const expectedVersion = body.expectedVersion as number;
+      const status = typeof body.status === "string" && TICKET_STATUSES.has(body.status) ? body.status : null;
+      const reply = body.reply === null || body.reply === undefined ? null : typeof body.reply === "string" ? body.reply.trim().slice(0, 2000) || null : undefined;
+      if (!status && reply === undefined) return json({ error: "Nothing to update" }, 400, origin, log);
+      const tid = decodeURIComponent(ticketPatch[1]);
+      const existing = await env.DB.prepare("SELECT * FROM support_tickets WHERE id = ?").bind(tid).first<any>();
+      if (!existing || existing.deleted_at) return json({ error: "Ticket not found" }, 404, origin, log);
+      if (expectedVersion !== Number(existing.version ?? 1)) {
+        return json({ error: "Ticket changed; reload before saving" }, 409, origin, log);
+      }
+      const nextStatus = status ?? existing.status;
+      const nextReply = reply === undefined ? existing.reply ?? null : reply;
+      const t = now();
+      const update = await env.DB.prepare(
+        "UPDATE support_tickets SET status = ?, reply = ?, updated_at = ?, resolved_at = ?, version = COALESCE(version, 0) + 1 WHERE id = ? AND COALESCE(version, 1) = ?"
+      ).bind(nextStatus, nextReply, t, nextStatus === "resolved" ? t : null, tid, expectedVersion).run();
+      if ((update.meta?.changes ?? 0) === 0) return json({ error: "Ticket changed; reload before saving" }, 409, origin, log);
+      try {
+        const normalizedUpdated = await handleSupportThreadUpdate(env, existing.thread_id ?? tid, nextStatus, nextReply, t);
+        if (!normalizedUpdated && existing.thread_id) log.warn("support thread update skipped", { threadId: existing.thread_id });
+      } catch (normalizedError) {
+        log.warn("support thread compatibility update skipped", { error: String(normalizedError) });
+      }
+      if (existing.user_id && env.USER_SYNC_HUB) {
+        const threadId = existing.thread_id ?? tid;
+        void env.USER_SYNC_HUB.getByName(existing.user_id).notifySupport("", threadId).catch(() => {});
+      }
+      await auditLog(env, session.user.id, "ticket.update", ticketPatch[1], { status: nextStatus, replied: nextReply != null });
+      const joined = await env.DB.prepare(
+        `SELECT t.*, u.username AS acct_username, u.display_name AS acct_display_name, u.email AS acct_email, u.role AS acct_role, u.created_at AS acct_created_at
+         FROM support_tickets t LEFT JOIN users u ON u.id = t.user_id WHERE t.id = ?`
+      ).bind(tid).first<any>();
+      return json({ ticket: mapTicketRow(joined ? { ...joined, status: nextStatus, reply: nextReply, updated_at: t, resolved_at: nextStatus === "resolved" ? t : null } : { ...existing, status: nextStatus, reply: nextReply, updated_at: t }) }, 200, origin, log);
+    }
+    if (request.method === "DELETE" && ticketPatch) {
+      // Only resolved tickets may be deleted — an open report is actionable.
+      const tid = decodeURIComponent(ticketPatch[1]);
+      const existing = await env.DB.prepare("SELECT status, thread_id, deleted_at FROM support_tickets WHERE id = ?").bind(tid).first<{ status: string; thread_id: string | null; deleted_at: number | null }>();
+      if (!existing || existing.deleted_at) return json({ error: "Ticket not found" }, 404, origin, log);
+      const existingThreadId = existing.thread_id ?? tid;
+      if (existing.status !== "resolved") return json({ error: "Only resolved tickets can be deleted" }, 409, origin, log);
+      const t = now();
+      await env.DB.prepare(
+        "UPDATE support_tickets SET deleted_at = ?, updated_at = ?, version = COALESCE(version, 0) + 1 WHERE id = ?"
+      ).bind(t, t, tid).run();
+      try {
+        await env.DB.prepare("UPDATE support_threads SET deleted_at = ?, updated_at = ? WHERE id = ?").bind(t, t, existingThreadId).run();
+      } catch (normalizedError) {
+        log.warn("support thread compatibility delete skipped", { error: String(normalizedError) });
+      }
+      await auditLog(env, session.user.id, "ticket.delete", ticketPatch[1], null);
+      return json({ ok: true }, 200, origin, log);
+    }
+    if (request.method === "GET" && path === "/v1/admin/tickets") {
+      const page = clampInt(url.searchParams.get("page"), 1, 100000);
+      const statusParam = url.searchParams.get("status") || "";
+      const limit = clampPageSize(url.searchParams.get("limit"), 25);
+      const offset = (page - 1) * limit;
+      const activeOnly = statusParam === "active";
+      const where = activeOnly
+        ? "WHERE t.status IN ('open', 'in_progress') AND t.deleted_at IS NULL"
+        : TICKET_STATUSES.has(statusParam) ? "WHERE t.status = ? AND t.deleted_at IS NULL" : "WHERE t.deleted_at IS NULL";
+      const binds: unknown[] = !activeOnly && TICKET_STATUSES.has(statusParam) ? [statusParam] : [];
+      const [rows, total, openCount] = await Promise.all([
+        env.DB.prepare(
+          `SELECT t.*, u.username AS acct_username, u.display_name AS acct_display_name, u.email AS acct_email, u.role AS acct_role, u.created_at AS acct_created_at
+           FROM support_tickets t LEFT JOIN users u ON u.id = t.user_id ${where} ORDER BY t.created_at DESC LIMIT ? OFFSET ?`
+        ).bind(...binds, limit, offset).all(),
+        env.DB.prepare(`SELECT COUNT(*) as n FROM support_tickets WHERE deleted_at IS NULL ${activeOnly ? "AND status IN ('open', 'in_progress')" : TICKET_STATUSES.has(statusParam) ? "AND status = ?" : ""}`).bind(...binds).first(),
+        env.DB.prepare("SELECT COUNT(*) as n FROM support_tickets WHERE status = 'open' AND deleted_at IS NULL").first(),
+      ]);
+      return json({
+        items: (rows.results || []).map(mapTicketRow),
+        total: (total as any)?.n ?? 0,
+        openCount: (openCount as any)?.n ?? 0,
+        page,
+        limit,
+      }, 200, origin, log);
+    }
+  }
+
+
+  /* ── Users ── */
+  if (path.startsWith("/v1/admin/users")) {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    if (request.method === "GET" && path === "/v1/admin/users") {
+      const page = clampInt(url.searchParams.get("page"), 1, 100000);
+      const limit = clampPageSize(url.searchParams.get("limit"), 25);
+      const offset = (page - 1) * limit;
+      // Attribute filters + sort live in admin-users.ts (pure, unit-tested).
+      // Every filter is tri-state ("1" / "0" / absent); unknown role/sort
+      // values fall back to no-constraint / default order (never 500).
+      const { where, binds, orderBy } = buildAdminUsersListQuery({
+        q: url.searchParams.get("q"),
+        role: url.searchParams.get("role"),
+        hasPassword: url.searchParams.get("hasPassword"),
+        hasGoogle: url.searchParams.get("hasGoogle"),
+        hasEmail: url.searchParams.get("hasEmail"),
+        hasKey: url.searchParams.get("hasKey"),
+        verified: url.searchParams.get("verified"),
+        sort: url.searchParams.get("sort"),
+        // Absent narrows nothing: the list answered for every cohort before the
+        // parameter existed, and it still does.
+        cohort: adminCohortScope(cohortOf(env), url.searchParams.get("cohort"), "users.cohort_id"),
+      });
+      const [rows, total] = await Promise.all([
+        // The list carries the scopes for the same reason: a content admin is a
+        // scope row, and the panel must not list them as students. The fallback
+        // is the pre-migration shape.
+        env.DB.prepare(`SELECT users.*, (SELECT group_concat(scope) FROM user_scopes us2 WHERE us2.user_id = users.id) AS _scopes FROM users ${where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`).bind(...binds, limit, offset).all()
+          .catch((error) => {
+            if (!isMissingScopeTable(error)) throw error;
+            return env.DB.prepare(`SELECT * FROM users ${where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`).bind(...binds, limit, offset).all();
+          }),
+        env.DB.prepare(`SELECT COUNT(*) as n FROM users ${where}`).bind(...binds).first(),
+      ]);
+      // Guests (local-only sessions, reported via /v1/guest/presence) ride
+      // along so the admin Users section shows every learner by name.
+      // guest_presence lives in core; each guest's answered-question count
+      // joins respondents on aid in the telemetry shard (core when
+      // unsharded) — two queries because D1 can't join across databases.
+      // Missing table (migration 0005 pending) yields an empty list, never
+      // a 500.
+      let guests: Array<{ aid: string; displayName: string; firstSeenAt: number; lastSeenAt: number; answers: number }> = [];
+      let guestTotal = 0;
+      try {
+        const guestQ = (url.searchParams.get("q") || "").trim();
+        const like = guestQ ? `%${escapeLike(guestQ)}%` : null;
+        const where = like ? "WHERE display_name LIKE ? ESCAPE '\\' " : "";
+        const binds: unknown[] = like ? [like] : [];
+        const [grows, gtotal] = await Promise.all([
+          env.DB.prepare(`SELECT aid, display_name, first_seen_at, last_seen_at FROM guest_presence ${where}ORDER BY last_seen_at DESC LIMIT 100`).bind(...binds).all(),
+          env.DB.prepare(`SELECT COUNT(*) as n FROM guest_presence ${where}`).bind(...binds).first<{ n: number }>(),
+        ]);
+        const growsResults = ((grows as any).results || []) as Array<{ aid: string; display_name: string; first_seen_at: number; last_seen_at: number }>;
+        guestTotal = (gtotal as { n: number } | null)?.n ?? 0;
+        const answerCounts = new Map<string, number>();
+        if (growsResults.length > 0) {
+          const placeholders = growsResults.map(() => "?").join(",");
+          const aidBinds = growsResults.map((g) => g.aid);
+          const answered = await telemetryDb(env).prepare(
+            `SELECT aid, COUNT(*) as c FROM question_choice_respondents WHERE aid IN (${placeholders}) GROUP BY aid`
+          ).bind(...aidBinds).all().catch(() => ({ results: [] as Array<{ aid: string; c: number }> }));
+          for (const row of ((answered as any).results || []) as Array<{ aid: string; c: number }>) {
+            answerCounts.set(row.aid, row.c ?? 0);
+          }
+        }
+        guests = growsResults.map((g) => ({ aid: g.aid, displayName: g.display_name, firstSeenAt: g.first_seen_at, lastSeenAt: g.last_seen_at, answers: answerCounts.get(g.aid) ?? 0 }));
+      } catch {
+        // migration 0005 not applied yet — guests stay empty
+      }
+      return json({ users: ((rows.results as any[]) || []).map(adminPublicUser), total: (total as any)?.n ?? 0, page, limit, guests, guestTotal }, 200, origin, log);
+    }
+    const sessionsMatch = path.match(/^\/v1\/admin\/users\/([^/]+)\/sessions$/);
+    if (sessionsMatch && request.method === "GET") {
+      const targetId = sessionsMatch[1];
+      const user = await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(targetId).first();
+      if (!user) return json({ error: "User not found" }, 404, origin, log);
+      const rows = await env.DB.prepare("SELECT id, expires_at, created_at, revoked_at FROM sessions WHERE user_id = ? ORDER BY created_at DESC LIMIT 100").bind(targetId).all();
+      return json({ sessions: rows.results || [] }, 200, origin, log);
+    }
+    if (sessionsMatch && request.method === "DELETE") {
+      const targetId = sessionsMatch[1];
+      const user = await adminUserRow(env, targetId);
+      if (!user) return json({ error: "User not found" }, 404, origin, log);
+      await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), targetId).run();
+      await env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), targetId).run();
+      closeRealtimeSockets(env, ctx, targetId);
+      await auditLog(env, session.user.id, "revoke_sessions", targetId, { username: user.username }, log);
+      return json({ ok: true }, 200, origin, log);
+    }
+    const progressMatch = path.match(/^\/v1\/admin\/users\/([^/]+)\/progress$/);
+    if (progressMatch && request.method === "GET") {
+      const targetId = progressMatch[1];
+      const targetUser = await env.DB.prepare("SELECT id, sync_shard FROM users WHERE id = ?").bind(targetId).first<SyncUser>();
+      if (!targetUser) return json({ error: "User not found" }, 404, origin, log);
+      const { docs } = await getAllDocuments(env, targetUser);
+      const summary: Record<string, { recordCount: number; updatedAt: number }> = {};
+      for (const kind of SYNC_KINDS) summary[kind] = { recordCount: Object.keys(docs[kind].records).length, updatedAt: docs[kind].updatedAt };
+      return json(summary, 200, origin, log);
+    }
+    const userIdMatch = path.match(/^\/v1\/admin\/users\/([^/]+)$/);
+    const resetPasswordMatch = path.match(/^\/v1\/admin\/users\/([^/]+)\/reset-password$/);
+    const geminiKeyMatch = path.match(/^\/v1\/admin\/users\/([^/]+)\/gemini-key$/);
+    const emailVerifyMatch = path.match(/^\/v1\/admin\/users\/([^/]+)\/email-verification$/);
+    if (userIdMatch) {
+      const targetId = userIdMatch[1];
+      if (request.method === "GET") {
+        const user = await adminUserRow(env, targetId);
+        if (!user) return json({ error: "User not found" }, 404, origin, log);
+        const [sessions, content] = await Promise.all([
+          env.DB.prepare("SELECT COUNT(*) as n FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?").bind(targetId, now()).first(),
+          env.DB.prepare("SELECT id, title, status, content_type, updated_at FROM content_objects WHERE created_by = ? ORDER BY updated_at DESC LIMIT 25").bind(targetId).all(),
+        ]);
+        // Latest exam attempts (exams DB; empty list on older Workers or
+        // missing tables — never a 500 on the user detail view).
+        const examAttempts = await examAttemptsForUser(env, targetId, 10);
+        return json({ ...adminPublicUser(user), hasPassword: !!user.has_password, hasGeminiKey: !!user.gemini_api_key, geminiModel: user.gemini_model ?? null, geminiMaxWait: user.gemini_max_wait ?? null, emailVerified: !!user.email_verified_at && user.email_verified_at > 0, activeSessionCount: (sessions as any)?.n ?? 0, content: (content.results || []).map((c: any) => ({ id: c.id, title: c.title, status: c.status, contentType: c.content_type, updatedAt: c.updated_at })), examAttempts }, 200, origin, log);
+      }
+      if (request.method === "PATCH") {
+        const body = await readBodyOrNull(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
+        const user = await adminUserRow(env, targetId);
+        if (!user) return json({ error: "User not found" }, 404, origin, log);
+        if (targetId === session.user.id && body.role && body.role !== "admin") return json({ error: "You cannot demote yourself" }, 400, origin, log);
+        const newRole = isRole(body.role) ? body.role : user.role;
+        const newName = typeof body.displayName === "string" ? body.displayName.trim().slice(0, 80) || user.display_name : user.display_name;
+        const fromCohort = user.cohort_id?.trim() || "default";
+        let cohortId = fromCohort;
+        if (body.cohortId !== undefined) {
+          if (body.cohortId === null) cohortId = "default";
+          else if (typeof body.cohortId === "string" && body.cohortId.trim().length > 0 && body.cohortId.trim().length <= 80) cohortId = body.cohortId.trim();
+          else return json({ error: "cohortId must be null or contain 1–80 characters" }, 400, origin, log);
+        }
+        // A cohort change is not a role edit with one more column: everything
+        // in the instance resolves against the CURRENT cohort, so the move has
+        // to be checked before the column moves. An in-progress attempt on an
+        // exam in the old cohort blocks it (the student could no longer submit
+        // it, and expiring it would grade their mark for them), and the admin is
+        // told which grants the move adds and drops rather than finding out from
+        // a support ticket. See src/cohort-move.ts.
+        const cohortChanged = cohortId !== fromCohort;
+        let cohortMove: CohortMoveEntitlements | null = null;
+        if (cohortChanged) {
+          if (env.EXAMS_DB) await ensureExamSchema(env);
+          const move = await planCohortMove({
+            db: env.DB,
+            examsDb: env.EXAMS_DB ? examDb(env) : null,
+            billing: billingSettings(),
+            nowMs: now(),
+            userId: targetId,
+            fromCohort,
+            toCohort: cohortId,
+          });
+          if (!move.ok) return json({ error: move.error, code: move.code, exams: move.exams }, 409, origin, log);
+          cohortMove = move.entitlements;
+        }
+        const reason = typeof body.reason === "string" && body.reason.trim() ? body.reason.trim().slice(0, 200) : null;
+        const plan = roleWritePlan(newRole);
+        await env.DB.prepare("UPDATE users SET role = ?, display_name = ?, cohort_id = ?, updated_at = ? WHERE id = ?").bind(plan.storedRole, newName, cohortId, now(), targetId).run();
+        // The tier `users.role` cannot hold. A delete is cleanup of a grant that
+        // is already gone from the effective role, so it is best-effort; an
+        // insert is the grant itself, so a failure there is the admin's to see.
+        if (plan.scope) {
+          await env.DB.prepare("INSERT OR IGNORE INTO user_scopes (user_id, scope, granted_at, granted_by) VALUES (?, ?, ?, ?)").bind(targetId, plan.scope, now(), session.user.id).run();
+        } else {
+          await env.DB.prepare("DELETE FROM user_scopes WHERE user_id = ?").bind(targetId).run().catch(() => undefined);
+        }
+        await auditLog(env, session.user.id, "change_role", targetId, cohortChanged
+          ? { from: user.role, to: newRole, displayName: newName, cohortId, cohortFrom: fromCohort, cohortTo: cohortId, reason, entitlements: cohortMove }
+          : { from: user.role, to: newRole, displayName: newName, cohortId }, log);
+        const updated = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first<any>();
+        return json(cohortChanged ? { ...adminPublicUser(updated), cohortMove } : adminPublicUser(updated), 200, origin, log);
+      }
+      if (request.method === "DELETE") {
+        if (targetId === session.user.id) return json({ error: "Cannot delete your own account" }, 400, origin, log);
+        if (env.EXAMS_DB) await ensureExamSchema(env);
+        let intent = await findAccountDeletionIntent(env, targetId);
+        if (!intent) {
+          const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first<UserRow>();
+          if (!user) return json({ error: "User not found" }, 404, origin, log);
+          intent = await beginAccountDeletion(env, user, session.user.id, "admin");
+        }
+        await completePersistedAccountDeletion(env, intent);
+        // A deleted account's devices must stop receiving pokes now, not when
+        // they next try to connect: the sockets outlive the rows.
+        closeRealtimeSockets(env, ctx, targetId);
+        return json({ ok: true }, 200, origin, log);
+      }
+    }
+    if (resetPasswordMatch && request.method === "POST") {
+      const targetId = resetPasswordMatch[1];
+      const body = await readBodyOrNull(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
+      const password = typeof body.password === "string" && validPassword(body.password) ? body.password : null;
+      if (!password) return json({ error: "Password must be at least 8 characters with 2 character classes" }, 400, origin, log);
+      const user = await adminUserRow(env, targetId);
+      if (!user) return json({ error: "User not found" }, 404, origin, log);
+      const hashed = await passwordHash(password);
+      await env.DB.batch([
+        env.DB.prepare("UPDATE users SET password_hash = ?, password_salt = ?, has_password = 1, updated_at = ? WHERE id = ?").bind(hashed.hash, hashed.salt, now(), targetId),
+        env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), targetId),
+        env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), targetId),
+      ]);
+      closeRealtimeSockets(env, ctx, targetId);
+      await auditLog(env, session.user.id, "reset_password", targetId, { username: user.username }, log);
+      return json({ ok: true }, 200, origin, log);
+    }
+    if (geminiKeyMatch && request.method === "DELETE") {
+      const targetId = geminiKeyMatch[1];
+      const user = await adminUserRow(env, targetId);
+      if (!user) return json({ error: "User not found" }, 404, origin, log);
+      if (!user.gemini_api_key) return json({ error: "User has no Gemini API key stored" }, 404, origin, log);
+      await env.DB.prepare("UPDATE users SET gemini_api_key = NULL, gemini_model = NULL, gemini_max_wait = NULL, updated_at = ? WHERE id = ?").bind(now(), targetId).run();
+      await auditLog(env, session.user.id, "clear_gemini_key", targetId, { username: user.username }, log);
+      return json({ ok: true }, 200, origin, log);
+    }
+    // Manual email-verification flip. The operator vouches for the address —
+    // for instances without a transactional email provider (Resend) there is
+    // no other way to mark an address verified, and an unverified email
+    // blocks Google sign-in linking (anti-account-jacking guard).
+    if (emailVerifyMatch && request.method === "PATCH") {
+      const targetId = emailVerifyMatch[1];
+      const body = await readBodyOrNull(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
+      if (typeof body.verified !== "boolean") return json({ error: "verified boolean required" }, 400, origin, log);
+      const user = await adminUserRow(env, targetId);
+      if (!user) return json({ error: "User not found" }, 404, origin, log);
+      if (!user.email && body.verified) return json({ error: "User has no email address to verify" }, 400, origin, log);
+      const verifiedAt = body.verified ? now() : null;
+      await env.DB.prepare("UPDATE users SET email_verified_at = ?, updated_at = ? WHERE id = ?").bind(verifiedAt, now(), targetId).run();
+      await auditLog(env, session.user.id, body.verified ? "verify_email" : "unverify_email", targetId, { username: user.username, email: user.email }, log);
+      return json({ ok: true, emailVerifiedAt: verifiedAt }, 200, origin, log);
+    }
+  }
+
+  /* ── Content ── */
+  if (path.startsWith("/v1/admin/content")) {
+    if (!isAdminOrContent(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    if (request.method === "POST" && path === "/v1/admin/content/upload-file") {
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      // readJsonLarge (not readJson): base64 data-URI bodies for binary files
+      // (PDFs, images, audio) far exceed the 1 MB cap that readJson enforces,
+      // and hitting that cap previously surfaced as a 500 instead of a 400.
+      const body = await readJsonLarge(request);
+      const key = typeof body.key === "string" ? body.key.trim() : "";
+      const raw = typeof body.body === "string" ? body.body : "";
+      if (!raw) return json({ error: "body required" }, 400, origin, log);
+      const keyError = contentWriteKeyError(key);
+      if (keyError) return json({ error: keyError }, 400, origin, log);
+      let content: any; let ct: string;
+      if (raw.startsWith("data:")) {
+        // Strip any line-wrapping whitespace — atob throws on newlines, and
+        // pasted or script-generated base64 is not guaranteed to be single-line.
+        const b64 = (raw.split(",")[1] ?? "").replace(/\s+/g, "");
+        // Fill the Uint8Array with a plain loop instead of
+        // Uint8Array.from(atob(...), charCodeAt) — the iterator+callback form
+        // allocates a second large array and is CPU-heavy enough to trip the
+        // free-plan CPU time limit on multi-megabyte uploads.
+        const binary = atob(b64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        // Refuse the absurd before it reaches storage: a small PNG can
+        // declare gigapixels, and every reader's browser then pays for it.
+        const tooLargeImage = imageTooLargeMessage(imageDimensions(bytes));
+        if (tooLargeImage) return json({ error: tooLargeImage }, 400, origin, log);
+        content = bytes;
+        ct = raw.slice(5, raw.indexOf(";")) || "application/octet-stream";
+      } else { content = raw; ct = guessImageContentType(key); }
+      await env.CONTENT.put(key, content, { httpMetadata: { contentType: ct } });
+      // An overwritten pack must move the content version — otherwise it sits
+      // behind its old ?v= stamp on immutable edge entries indefinitely.
+      await propagateContentWrite(env, key);
+      // Every other content write on this panel leaves a trail; this one did
+      // not. A single PUT can replace a published asset, which is exactly the
+      // change someone later asks "what happened to that file?" about.
+      const writtenBytes = typeof content === "string" ? content.length : (content as Uint8Array).length;
+      await auditLog(env, session.user.id, "content_upload_file", null, { key, bytes: writtenBytes }, log);
+      return json({ ok: true, key }, 200, origin, log);
+    }
+
+    // ── Multipart upload ────────────────────────────────────────────────
+    // The single-request path above cannot carry a large file, and not for one
+    // reason but three stacked: the body is base64, so it inflates by ~33%; it
+    // is then capped at 30 MB by readJsonLarge; and Cloudflare's own
+    // request-body ceiling is 100 MB. A 100 MB upload therefore became a 133 MB
+    // body and could never land at any size — the practical limit was ~22 MB.
+    // R2 multipart splits the object into parts sent as raw binary: no base64
+    // (which also keeps atob() off the Worker's CPU budget), no single request
+    // anywhere near a limit, and the ceiling becomes R2's 5 GB object size.
+    if (path.startsWith("/v1/admin/content/upload-multipart")) {
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      const action = path.slice("/v1/admin/content/upload-multipart".length);
+
+      if (action === "" && request.method === "POST") {
+        let body: any;
+        try { body = await readJson(request); } catch { return json({ error: "Invalid JSON body" }, 400, origin, log); }
+        const key = typeof body.key === "string" ? body.key.trim() : "";
+        const keyError = contentWriteKeyError(key);
+        if (keyError) return json({ error: keyError }, 400, origin, log);
+        // Refuse an upload that cannot be completed before any part is staged,
+        // rather than letting R2 reject it at `complete` after the whole file
+        // has already been uploaded.
+        const size = Number(body.size);
+        const planError = planParts(size, MULTIPART_DEFAULT_PART_BYTES);
+        if (planError) return json({ error: planError }, 400, origin, log);
+        // The declared size is advisory (the client can lie) — but refusing an
+        // absurd declaration up front is free, and the staged-bytes accounting
+        // below enforces the real total at complete time.
+        if (size > MAX_UPLOAD_BYTES) return json({ error: "upload exceeds the size limit" }, 413, origin, log);
+        // Bound concurrent in-flight uploads per admin: init is cheap and the
+        // admin bucket is generous, so without this a looping client mints
+        // unbounded R2 multipart uploads, each billing staged parts until
+        // aborted.
+        const created = await env.CONTENT.createMultipartUpload(key, {
+          httpMetadata: { contentType: guessImageContentType(key) },
+        });
+        let claimed: boolean;
+        try {
+          claimed = await claimUploadSlot(env.DB, {
+            uploadId: created.uploadId,
+            key,
+            adminUserId: session.user.id,
+            declaredSize: Number.isFinite(size) ? Math.floor(size) : 0,
+            now: now(),
+          });
+        } catch {
+          // Fail closed: an upload we cannot track is an upload whose parts
+          // we can never sweep. Release the MPU rather than staging into it
+          // blind (covers a missing migration as well as a D1 outage).
+          try { await env.CONTENT.resumeMultipartUpload(key, created.uploadId).abort(); } catch { }
+          return json({ error: "upload tracking unavailable" }, 503, origin, log);
+        }
+        if (!claimed) {
+          // The cap is enforced inside the insert, so two init calls racing for
+          // the last slot cannot both win. Release the MPU the loser just
+          // minted instead of leaving it billing staged parts.
+          try { await env.CONTENT.resumeMultipartUpload(key, created.uploadId).abort(); } catch { }
+          return json({ error: "too many in-flight uploads" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        }
+        return json({ ok: true, key, uploadId: created.uploadId, partBytes: MULTIPART_DEFAULT_PART_BYTES, minPartBytes: MULTIPART_MIN_PART_BYTES, maxParts: MULTIPART_MAX_PARTS }, 200, origin, log);
+      }
+
+      if (action === "/part" && request.method === "PUT") {
+        const key = (url.searchParams.get("key") || "").trim();
+        // uploadId travels in the query (it is not secret — knowledge of it
+        // without an admin session is useless), with an x-upload-id header
+        // accepted as well so it never has to appear in access logs.
+        const uploadId = (url.searchParams.get("uploadId") || request.headers.get("x-upload-id") || "").trim();
+        const partNumber = Number(url.searchParams.get("partNumber"));
+        const keyError = contentWriteKeyError(key);
+        if (keyError) return json({ error: keyError }, 400, origin, log);
+        if (!uploadId) return json({ error: "uploadId required" }, 400, origin, log);
+        if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > MULTIPART_MAX_PARTS) {
+          return json({ error: "partNumber must be an integer between 1 and " + MULTIPART_MAX_PARTS }, 400, origin, log);
+        }
+        // The upload must be one this server is tracking: an unknown uploadId
+        // used to fall through to R2 and surface as a 500. The row also binds
+        // the upload to its key, so staging under one key and completing under
+        // another fails here instead of deep inside R2.
+        const tracked = await findUploadForAdmin(env.DB, uploadId, session.user.id).catch(() => null);
+        if (!tracked) return json({ error: "unknown upload" }, 404, origin, log);
+        if (tracked.r2_key !== key) return json({ error: "upload does not match key" }, 400, origin, log);
+        let bytes: Uint8Array;
+        try {
+          bytes = await readBinaryBody(request, MULTIPART_MAX_PART_BYTES);
+        } catch {
+          return json({ error: "Part body exceeds the per-request limit" }, 413, origin, log);
+        }
+        if (bytes.byteLength === 0) return json({ error: "empty part" }, 400, origin, log);
+        // Part 1 begins the file, so the image header is in hand even though the
+        // upload is streamed: probe it before the bytes reach R2. Later parts
+        // are past the header and would tell us nothing.
+        if (partNumber === 1) {
+          const tooLargeImage = imageTooLargeMessage(imageDimensions(bytes));
+          if (tooLargeImage) return json({ error: tooLargeImage }, 400, origin, log);
+        }
+        // Incremental total: the complete leg enforces the ceiling against the
+        // staged sum, but a violator could otherwise stage hundreds of 64 MB
+        // parts and only learn at the end. The replaced part number is
+        // excluded so idempotent retries (same number, new bytes) are not
+        // double-counted.
+        const stagedSoFar = await env.DB.prepare(
+          "SELECT COALESCE(SUM(size_bytes), 0) AS s FROM content_upload_parts WHERE upload_id = ? AND part_number != ?"
+        ).bind(uploadId, partNumber).first<{ s: number }>().catch(() => null);
+        if (stagedSoFar && stagedSoFar.s + bytes.byteLength > MAX_UPLOAD_BYTES) {
+          return json({ error: "upload exceeds the size limit" }, 413, origin, log);
+        }
+        const part = await env.CONTENT.resumeMultipartUpload(key, uploadId).uploadPart(partNumber, bytes);
+        // Record the server-observed size, upserting so a retried part
+        // replaces its row instead of inflating the staged total. A tracking
+        // failure fails the part (the client retries it) rather than leaving
+        // staged bytes the complete leg cannot see.
+        try {
+          await env.DB.batch([
+            env.DB.prepare(
+              "INSERT INTO content_upload_parts (upload_id, part_number, size_bytes, touched_at) VALUES (?, ?, ?, ?) ON CONFLICT(upload_id, part_number) DO UPDATE SET size_bytes = excluded.size_bytes, touched_at = excluded.touched_at"
+            ).bind(uploadId, partNumber, bytes.byteLength, now()),
+            env.DB.prepare("UPDATE content_uploads SET touched_at = ? WHERE upload_id = ?").bind(now(), uploadId),
+          ]);
+        } catch {
+          return json({ error: "part tracking failed" }, 500, origin, log);
+        }
+        return json({ ok: true, partNumber: part.partNumber, etag: part.etag }, 200, origin, log);
+      }
+
+      // Resume probe: which parts did the server durably stage for this
+      // upload? A crashed tab re-reads this (plus its own persisted etags)
+      // and uploads only the missing parts instead of restarting a 200 MB+
+      // transfer from zero. Read-only, same admin gate as the block above.
+      if (action === "/status" && request.method === "GET") {
+        const key = (url.searchParams.get("key") || "").trim();
+        const uploadId = (url.searchParams.get("uploadId") || "").trim();
+        const keyError = contentWriteKeyError(key);
+        if (keyError) return json({ error: keyError }, 400, origin, log);
+        if (!uploadId) return json({ error: "uploadId required" }, 400, origin, log);
+        const tracked = await findUploadForAdmin(env.DB, uploadId, session.user.id).catch(() => null);
+        if (!tracked) return json({ error: "unknown upload" }, 404, origin, log);
+        if (tracked.r2_key !== key) return json({ error: "upload does not match key" }, 400, origin, log);
+        const parts = await env.DB.prepare(
+          "SELECT part_number AS partNumber, size_bytes AS size FROM content_upload_parts WHERE upload_id = ? ORDER BY part_number ASC"
+        ).bind(uploadId).all<{ partNumber: number; size: number }>().catch(() => ({ results: [] }));
+        return json({
+          ok: true,
+          key,
+          uploadId,
+          declaredSize: tracked.declared_size,
+          partBytes: MULTIPART_DEFAULT_PART_BYTES,
+          minPartBytes: MULTIPART_MIN_PART_BYTES,
+          maxParts: MULTIPART_MAX_PARTS,
+          parts: parts.results || [],
+        }, 200, origin, log);
+      }
+
+      if (action === "/complete" && request.method === "POST") {
+        let body: any;
+        try { body = await readJson(request); } catch { return json({ error: "Invalid JSON body" }, 400, origin, log); }
+        const key = typeof body.key === "string" ? body.key.trim() : "";
+        const uploadId = typeof body.uploadId === "string" ? body.uploadId : "";
+        const keyError = contentWriteKeyError(key);
+        if (keyError) return json({ error: keyError }, 400, origin, log);
+        if (!uploadId) return json({ error: "uploadId required" }, 400, origin, log);
+        const parts = Array.isArray(body.parts) ? body.parts : [];
+        if (parts.length === 0) return json({ error: "at least one part is required" }, 400, origin, log);
+        if (parts.length > MULTIPART_MAX_PARTS) return json({ error: "too many parts" }, 400, origin, log);
+        // R2 rejects the whole completion if any part number/etag is malformed,
+        // and it needs them ordered by part number.
+        const normalized = parts
+          .map((p: any) => ({ partNumber: Number(p?.partNumber), etag: String(p?.etag ?? "") }))
+          .sort((a: any, b: any) => a.partNumber - b.partNumber);
+        if (normalized.some((p: any) => !Number.isInteger(p.partNumber) || p.partNumber < 1 || !p.etag)) {
+          return json({ error: "invalid parts payload" }, 400, origin, log);
+        }
+        const trackedComplete = await findUploadForAdmin(env.DB, uploadId, session.user.id).catch(() => null);
+        if (!trackedComplete) return json({ error: "unknown upload" }, 404, origin, log);
+        if (trackedComplete.r2_key !== key) return json({ error: "upload does not match key" }, 400, origin, log);
+        const stagedRows = await env.DB.prepare(
+          "SELECT part_number, size_bytes FROM content_upload_parts WHERE upload_id = ?"
+        ).bind(uploadId).all<{ part_number: number; size_bytes: number }>().catch(() => null);
+        if (!stagedRows) return json({ error: "upload tracking unavailable" }, 503, origin, log);
+        // Validate against server-observed staged sizes — not client claims —
+        // so floor, equality and total violations fail here with a named 400
+        // instead of deep inside R2 after the whole transfer.
+        const completeError = completePartsError(
+          normalized,
+          stagedRows.results.map((r) => ({ partNumber: r.part_number, sizeBytes: r.size_bytes })),
+        );
+        if (completeError) return json({ error: completeError }, 400, origin, log);
+        const deleteTracking = () => env.DB.batch([
+          env.DB.prepare("DELETE FROM content_upload_parts WHERE upload_id = ?").bind(uploadId),
+          env.DB.prepare("DELETE FROM content_uploads WHERE upload_id = ?").bind(uploadId),
+        ]).catch(() => {});
+        try {
+          await env.CONTENT.resumeMultipartUpload(key, uploadId).complete(normalized);
+        } catch {
+          // It can never complete (or R2 is down) — either way release the
+          // staged parts now rather than billing them until the cron sweep,
+          // and forget the tracking so a retry starts a fresh upload.
+          try { await env.CONTENT.resumeMultipartUpload(key, uploadId).abort(); } catch { }
+          await deleteTracking();
+          return json({ error: "could not complete upload" }, 500, origin, log);
+        }
+        await deleteTracking();
+        // Same staleness contract as the single-request path: the assembled
+        // bytes must move the content version.
+        await propagateContentWrite(env, key);
+        await auditLog(env, session.user.id, "content_upload_file", null, { key, parts: normalized.length, multipart: true }, log);
+        return json({ ok: true, key }, 200, origin, log);
+      }
+
+      if (action === "/abort" && request.method === "POST") {
+        let body: any;
+        try { body = await readJson(request); } catch { return json({ error: "Invalid JSON body" }, 400, origin, log); }
+        const key = typeof body.key === "string" ? body.key.trim() : "";
+        const uploadId = typeof body.uploadId === "string" ? body.uploadId : "";
+        const keyError = contentWriteKeyError(key);
+        if (keyError) return json({ error: keyError }, 400, origin, log);
+        if (!uploadId) return json({ error: "uploadId required" }, 400, origin, log);
+        // Only the admin who minted the upload may drop its tracking. Abort
+        // stays idempotent (an upload that is already gone answers ok), but an
+        // id that belongs to another admin is a no-op: deleting their row would
+        // orphan parts the cron sweep can no longer find, so they would bill
+        // until R2's own lifecycle, and it would quietly free a slot the other
+        // admin is still using.
+        const trackedAbort = await findUploadForAdmin(env.DB, uploadId, session.user.id).catch(() => null);
+        if (trackedAbort) {
+          // Forget the tracking alongside the R2 abort: an aborted upload must
+          // not count against the per-admin in-flight cap, and must not be
+          // completable afterwards.
+          await env.DB.batch([
+            env.DB.prepare("DELETE FROM content_upload_parts WHERE upload_id = ?").bind(uploadId),
+            env.DB.prepare("DELETE FROM content_uploads WHERE upload_id = ? AND admin_user_id = ?").bind(uploadId, session.user.id),
+          ]).catch(() => {});
+          // Aborting is best-effort: the point is to release the staged parts,
+          // and a failure here must not mask the original upload error.
+          try { await env.CONTENT.resumeMultipartUpload(key, uploadId).abort(); } catch { }
+        }
+        return json({ ok: true }, 200, origin, log);
+      }
+
+      // Unknown action or method under /upload-multipart/*: explicit 404
+      // rather than falling through to the generic handler.
+      return json({ error: "Not found" }, 404, origin, log);
+    }
+
+    if (request.method === "GET" && path === "/v1/admin/content/r2-keys") {
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      const category = (url.searchParams.get("prefix") || "").trim();
+      const scopeParam = url.searchParams.get("scope") || "content-files";
+      // "content" lists managed draft bases (content/<type>/<uuid>/…) for
+      // the bundle export's image pass — read-only like the other scopes.
+      const scope = scopeParam === "content-staging" ? "content-staging" : scopeParam === "content" ? "content" : "content-files";
+      if (category.includes("..") || category.includes("\\")) return json({ error: "Invalid prefix" }, 400, origin, log);
+      const listed = await env.CONTENT.list({ prefix: scope + "/" + category, limit: 1000, cursor: url.searchParams.get("cursor") || undefined });
+      return json({ items: (listed.objects || []).map((o: any) => ({ key: o.key, size: o.size, uploaded: o.uploaded?.toISOString?.() ?? null })), cursor: listed.truncated ? listed.cursor : null }, 200, origin, log);
+    }
+    if (request.method === "DELETE" && path === "/v1/admin/content/r2-key") {
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      const key = (url.searchParams.get("key") || "").trim();
+      if (!key) return json({ error: "key required" }, 400, origin, log);
+      if (!key.startsWith("content-files/") && !key.startsWith("content-manifests/") && !key.startsWith("content-staging/")) return json({ error: "Only content-files/, content-staging/ and content-manifests/ keys" }, 400, origin, log);
+      await env.CONTENT.delete(key);
+      // Deletes propagate like writes: a removed pack must move the version
+      // (and refresh the manifest) or clients keep serving it from cache.
+      // Manifest-key deletes bump without regenerating, preserving the
+      // operator's bytes while still moving every cache.
+      await propagateContentWrite(env, key);
+      await auditLog(env, session.user.id, "delete_r2_key", null, { key }, log);
+      return json({ ok: true }, 200, origin, log);
+    }
+    if (request.method === "GET" && path === "/v1/admin/content/r2-content") {
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      const key = (url.searchParams.get("key") || "").trim();
+      if (!key || (!key.startsWith("content-files/") && !key.startsWith("content-staging/") && !key.startsWith("content-manifests/"))) return json({ error: "Invalid key" }, 400, origin, log);
+      const obj = await env.CONTENT.get(key);
+      if (!obj) return json({ error: "Not found" }, 404, origin, log);
+      // `?raw=1` returns the object's bytes as-is (with its real content
+      // type) instead of decoding to text — used by the admin content browser
+      // to preview staged binary assets like images, which would otherwise
+      // come back as corrupted text via the JSON wrapper.
+      if (url.searchParams.get("raw") === "1") {
+        // Streamed, not buffered: a staged video preview can be hundreds of
+        // megabytes the worker could never hold in memory.
+        if (!obj.body) return json({ error: "Empty object" }, 404, origin, log);
+        return new Response(obj.body, {
+          status: 200,
+          headers: {
+            "content-type": obj.httpMetadata?.contentType ?? "application/octet-stream",
+            "cache-control": "no-store",
+            ...cors(origin),
+            ...SECURITY_HEADERS,
+          } as any,
+        });
+      }
+      // The raw path above streams; this one buffers the whole object as text.
+      // A misclick on a hundreds-of-MB staged file would otherwise pull it all
+      // into isolate memory. Refuse up front — size is free metadata.
+      if ((obj.size ?? 0) > 10_000_000) {
+        return json({ error: "File too large to preview as text — download it instead" }, 413, origin, log);
+      }
+      const body = await obj.text();
+      return json({ body, contentType: obj.httpMetadata?.contentType ?? "application/octet-stream" }, 200, origin, log);
+    }
+    // Content pipeline, first step: the dry run. Reads what is staged, compares
+    // it with what is published, validates the packs, and reports what a batch
+    // publish would change and what it would refuse — without writing anything.
+    // Same ledger as the publish itself, so a free instance checks a few files
+    // per run and the screen says how many it managed.
+    if (request.method === "POST" && path === "/v1/admin/content/pipeline/dry-run") {
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      const body = await readJson(request).catch(() => null);
+      const ledger: OpLedger = ledgerFrom(env);
+      // Two heads per key (staged + published) and one body read for a JSON
+      // pack, so three subrequests a key with headroom left for the response.
+      const maxKeys = Math.max(1, Math.min(DRY_RUN_ITEM_LIMIT, Math.floor((ledger.cap - opReserve(ledger.cap) - 6) / 3)));
+      let keys: string[] = Array.isArray(body?.keys)
+        ? body.keys.filter((k: unknown): k is string => typeof k === "string").slice(0, maxKeys)
+        : [];
+      let discovered = false;
+      if (!keys.length) {
+        const listed = await env.CONTENT.list({ prefix: "content-staging/", limit: Math.min(maxKeys, 1000) });
+        keys = (listed.objects ?? []).map((o) => o.key).slice(0, maxKeys);
+        discovered = true;
+      }
+      const facts: StagedFacts[] = [];
+      for (const key of keys) {
+        const rel = stagedRelative(key);
+        if (!rel) {
+          facts.push({ key, category: "", dstKey: null, exists: false, identical: false, missing: false, errors: [] });
+          continue;
+        }
+        const category = rel.split("/")[0];
+        const dstKey = `content-files/${rel}`;
+        const staged = await env.CONTENT.head(key);
+        const published = await env.CONTENT.head(dstKey);
+        let errors: string[] = [];
+        const contentType = CATEGORY_TYPE_MAP[category];
+        // Only JSON packs are parsed here: an image or a video has nothing to
+        // validate, and reading one to prove it would cost the whole budget.
+        if (staged && rel.endsWith(".json") && contentType && contentType !== "library" && (staged.size ?? 0) <= 2 * 1024 * 1024) {
+          try {
+            const obj = await env.CONTENT.get(key);
+            const parsed = obj ? JSON.parse(await obj.text()) : null;
+            errors = validateContent(contentType, parsed);
+          } catch (e: any) {
+            errors = [`Invalid JSON: ${String(e?.message ?? e).slice(0, 160)}`];
+          }
+        }
+        facts.push({
+          key,
+          category,
+          dstKey,
+          exists: Boolean(published),
+          // An etag we could not compare counts as changed: publishing it is
+          // harmless, and calling it unchanged could hide a real change.
+          identical: Boolean(
+            published && staged && published.etag && staged.etag &&
+            published.etag === staged.etag && published.size === staged.size,
+          ),
+          missing: !staged,
+          errors,
+        });
+      }
+      const report = dryRunContent(facts, (cat) => cat in CATEGORY_TYPE_MAP);
+      await auditLog(env, session.user.id, "content_dry_run", null, { checked: keys.length, publishable: report.counts.publishable, blocked: report.counts.blocked }, log);
+      return json({
+        ok: true,
+        checked: keys.length,
+        discovered,
+        // True when the ledger stopped the run short: the screen says so rather
+        // than implying the tree was checked whole.
+        partial: keys.length >= maxKeys,
+        verdict: dryRunVerdict(report),
+        ...report,
+      }, 200, origin, log);
+    }
+    // ── Publish batches: publish a set of staged files, and undo it ──
+    //
+    // The dry run says what would change; this is what makes acting on it
+    // reversible. Every file records the published object that was there before
+    // (and, when there was one, a copy of its bytes under
+    // content-batch-backup/<batch>/), so an undo can put the previous state
+    // back. The copy happens BEFORE the overwrite: an etag cannot be turned
+    // back into an object.
+    if (request.method === "POST" && path === "/v1/admin/content/publish-batch") {
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      const body = await readJson(request);
+      const requested = Array.isArray(body.keys) ? body.keys.filter(isStagedKey) : [];
+      const keys = dedupeStagedKeys(requested);
+      if (!keys.length) return json({ error: "keys required" }, 400, origin, log);
+      const batchLedger: OpLedger = ledgerFrom(env);
+      // Per key: a head, a backup copy (2 ops, only when a published object
+      // exists), the publish copy itself, and a head to record what landed.
+      const maxKeys = Math.min(MAX_PUBLISH_PER_RUN, Math.max(1, Math.floor((batchLedger.cap - opReserve(batchLedger.cap) - 10) / 6)));
+      const head = keys.slice(0, maxKeys);
+      const batchId = id();
+      await env.DB.prepare("INSERT INTO content_publish_batches (id, actor_id, created_at, files, published, failed, status) VALUES (?, ?, ?, ?, 0, 0, 'open')")
+        .bind(batchId, session.user.id, now(), head.length)
+        .run();
+      for (const key of head) {
+        const rel = stagedRelative(key);
+        if (!rel) continue;
+        const dstKey = `content-files/${rel}`;
+        const before = await env.CONTENT.head(dstKey);
+        let backupKey: string | null = null;
+        if (before) {
+          // Park the bytes this batch is about to overwrite.
+          backupKey = batchBackupKey(batchId, rel);
+          const prior = await env.CONTENT.get(dstKey);
+          if (prior?.body) await env.CONTENT.put(backupKey, prior.body, { httpMetadata: { contentType: guessImageContentType(rel) } });
+        }
+        const itemId = id();
+        await env.DB.prepare("INSERT INTO content_publish_batch_items (id, batch_id, staged_key, dst_key, prior_etag, prior_size, backup_key, new_etag, new_size, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'pending', ?)")
+          .bind(itemId, batchId, key, dstKey, before?.etag ?? null, before?.size ?? null, backupKey, now())
+          .run();
+      }
+      const outcome = await publishStagedBatch(env.CONTENT, head, {
+        maxPerRun: maxKeys,
+        isCategory: (cat) => cat in CATEGORY_TYPE_MAP,
+        contentTypeFor: (rel) => guessImageContentType(rel),
+        onError: (key, e) => console.error("publish-batch copy failed:", key, e),
+      });
+      // Record what the batch actually put there, so an undo can prove the file
+      // is still this batch's before it touches it.
+      for (const dstKey of outcome.published) {
+        const after = await env.CONTENT.head(dstKey);
+        await env.DB.prepare("UPDATE content_publish_batch_items SET status = 'published', new_etag = ?, new_size = ? WHERE batch_id = ? AND dst_key = ?")
+          .bind(after?.etag ?? null, after?.size ?? null, batchId, dstKey)
+          .run();
+      }
+      for (const key of outcome.failedKeys) {
+        await env.DB.prepare("UPDATE content_publish_batch_items SET status = 'failed' WHERE batch_id = ? AND staged_key = ?").bind(batchId, key).run();
+      }
+      for (const key of outcome.skippedKeys) {
+        await env.DB.prepare("UPDATE content_publish_batch_items SET status = 'skipped' WHERE batch_id = ? AND staged_key = ?").bind(batchId, key).run();
+      }
+      for (const cat of outcome.categories) {
+        try { await regenerateManifestForCategory(env, cat, batchLedger); } catch (e) { console.error("manifest regen failed:", e); }
+      }
+      await env.DB.prepare("UPDATE content_publish_batches SET published = ?, failed = ? WHERE id = ?")
+        .bind(outcome.published.length, outcome.failed, batchId)
+        .run();
+      await auditLog(env, session.user.id, "publish_batch", batchId, { keys: head.length, published: outcome.published.length, failed: outcome.failed }, log);
+      return json({
+        ok: true,
+        batchId,
+        published: outcome.published,
+        failed: outcome.failed,
+        failedKeys: outcome.failedKeys,
+        skippedKeys: outcome.skippedKeys,
+        remaining: Math.max(0, keys.length - head.length) + outcome.remaining,
+        complete: outcome.complete && keys.length <= head.length,
+        categories: outcome.categories,
+      }, 200, origin, log);
+    }
+
+    {
+      const undoMatch = /^\/v1\/admin\/content\/batches\/([A-Za-z0-9_-]{1,64})\/undo$/.exec(path);
+      if (undoMatch && request.method === "POST") {
+        if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+        if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
+        if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+        const batchId = undoMatch[1];
+        const batch = await env.DB.prepare("SELECT * FROM content_publish_batches WHERE id = ?").bind(batchId).first<any>();
+        if (!batch) return json({ error: "No such batch" }, 404, origin, log);
+        if (batch.status === "undone") return json({ error: "That batch is already undone" }, 409, origin, log);
+        const rows = await env.DB.prepare("SELECT * FROM content_publish_batch_items WHERE batch_id = ?").bind(batchId).all<any>();
+        const items = rows.results ?? [];
+        const undoLedger: OpLedger = ledgerFrom(env);
+        const undoMax = Math.max(1, Math.min(items.length, Math.floor((undoLedger.cap - opReserve(undoLedger.cap) - 6) / 3)));
+        const facts: Array<{ item: BatchItemFacts; current: { exists: boolean; etag: string | null } }> = [];
+        for (const row of items.slice(0, undoMax)) {
+          const headNow = await env.CONTENT.head(row.dst_key);
+          facts.push({
+            item: {
+              dstKey: row.dst_key,
+              newEtag: row.new_etag ?? null,
+              backupKey: row.backup_key ?? null,
+              alreadyUndone: row.status === "undone",
+            },
+            current: { exists: Boolean(headNow), etag: headNow?.etag ?? null },
+          });
+        }
+        const plan = planUndo(facts);
+        for (const entry of plan.restore) {
+          const backup = await env.CONTENT.get(entry.backupKey!);
+          if (!backup?.body) continue;
+          await env.CONTENT.put(entry.dstKey, backup.body, { httpMetadata: { contentType: guessImageContentType(entry.dstKey) } });
+          await env.CONTENT.delete(entry.backupKey!);
+        }
+        for (const entry of plan.delete) await env.CONTENT.delete(entry.dstKey);
+        for (const entry of [...plan.restore, ...plan.delete]) {
+          await env.DB.prepare("UPDATE content_publish_batch_items SET status = 'undone' WHERE batch_id = ? AND dst_key = ?").bind(batchId, entry.dstKey).run();
+        }
+        // An undo is a publish in reverse, so it goes through the same funnel:
+        // the category manifest is what says which files exist, and the search
+        // index is synced from it. Without this the tree still lists a file
+        // this undo deleted (a client requests it and gets nothing) and search
+        // still answers with a stem that is gone. Categories come from the keys
+        // the undo actually changed, so a batch spanning two categories
+        // rebuilds both and an untouched one rebuilds neither.
+        const touchedCategories = undoCategories([...plan.restore, ...plan.delete]);
+        let manifestStale = false;
+        for (const category of touchedCategories) {
+          try {
+            await regenerateManifestForCategory(env, category, undoLedger);
+          } catch (e) {
+            // Reported, not thrown: the bytes are already back, and a retried
+            // undo would find every item marked done. The next publish in that
+            // category rebuilds the tree anyway.
+            console.error("manifest regen after undo failed", { batchId, category, error: String(e) });
+            manifestStale = true;
+          }
+        }
+        const remaining = Math.max(0, items.length - undoMax);
+        if (remaining === 0 && plan.nothingToDo !== true) {
+          await env.DB.prepare("UPDATE content_publish_batches SET status = 'undone', undone_at = ? WHERE id = ?").bind(now(), batchId).run();
+        }
+        await auditLog(env, session.user.id, "undo_publish_batch", batchId, { restored: plan.restore.length, deleted: plan.delete.length, conflicts: plan.conflicts.length }, log);
+        return json({
+          ok: true,
+          batchId,
+          verdict: plan.verdict,
+          restored: plan.restore.map((i) => i.dstKey),
+          deleted: plan.delete.map((i) => i.dstKey),
+          // A conflict is another admin's publish. Reported, never reverted.
+          conflicts: plan.conflicts.map((i) => ({ dstKey: i.dstKey, reason: i.reason })),
+          skipped: plan.skipped.map((i) => ({ dstKey: i.dstKey, reason: i.reason })),
+          // The categories whose tree was rebuilt, and whether any rebuild
+          // failed: the same shape publish-staged reports, so the panel can say
+          // "the files are back, the tree needs a retry" rather than guess.
+          categories: touchedCategories,
+          manifestStale,
+          remaining,
+          complete: remaining === 0,
+        }, 200, origin, log);
+      }
+    }
+
+    if (request.method === "GET" && path === "/v1/admin/content/batches") {
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      const rows = await env.DB.prepare("SELECT id, actor_id, created_at, files, published, failed, status, undone_at FROM content_publish_batches ORDER BY created_at DESC LIMIT 20").all<any>();
+      return json({ batches: rows.results ?? [] }, 200, origin, log);
+    }
+    if (request.method === "POST" && path === "/v1/admin/content/publish-staged") {
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      const body = await readJson(request);
+      const keys = Array.isArray(body.keys) ? body.keys.filter(isStagedKey) : [];
+      if (!keys.length) return json({ error: "keys required" }, 400, origin, log);
+      // Head-batch sized from the invocation ledger (3 R2 ops per key):
+      // free-safe runs move a few keys and converge via pending-only
+      // re-sends; the manifest regen below shares the same ledger.
+      const pubLedger: OpLedger = ledgerFrom(env);
+      const pubReserve = opReserve(pubLedger.cap);
+      const outcome = await publishStagedBatch(env.CONTENT, keys, {
+        maxPerRun: Math.min(MAX_PUBLISH_PER_RUN, Math.max(1, Math.floor((pubLedger.cap - pubReserve - 12) / 3))),
+        isCategory: (cat) => cat in CATEGORY_TYPE_MAP,
+        contentTypeFor: (rel) => guessImageContentType(rel),
+        onError: (key, e) => console.error("publish-staged copy failed:", key, e),
+      });
+      pubLedger.used += (outcome.published.length + outcome.failedKeys.length) * 3 + outcome.skippedKeys.length;
+      let manifestStale = false;
+      for (const cat of outcome.categories) {
+        try { await regenerateManifestForCategory(env, cat, pubLedger); } catch (e) { console.error("manifest regen failed:", e); manifestStale = true; }
+      }
+      await auditLog(env, session.user.id, "publish_staged", null, { keys: dedupeStagedKeys(keys).length, published: outcome.published.length, failed: outcome.failed }, log);
+      return json({ ok: true, published: outcome.published, remaining: outcome.remaining, complete: outcome.complete, failed: outcome.failed, failedKeys: outcome.failedKeys, skippedKeys: outcome.skippedKeys, manifestStale }, 200, origin, log);
+    }
+    if (request.method === "POST" && path === "/v1/admin/content/discard-staged") {
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      const body = await readJson(request);
+      const keys: string[] = Array.isArray(body.keys) ? body.keys.filter((k: any): k is string => typeof k === "string" && k.startsWith("content-staging/") && !k.includes("..") && !k.includes("\\")) : [];
+      if (!keys.length) return json({ error: "keys required" }, 400, origin, log);
+      // One delete subrequest per key — sized from the invocation ledger
+      // (free-safe by default) with the remainder reported for re-invoke.
+      const disLedger: OpLedger = ledgerFrom(env);
+      const MAX_DISCARD_PER_RUN = Math.min(40, Math.max(1, disLedger.cap - opReserve(disLedger.cap) - 4));
+      let deleted = 0;
+      for (const key of [...new Set(keys)].slice(0, MAX_DISCARD_PER_RUN)) {
+        await env.CONTENT.delete(key);
+        deleted += 1;
+      }
+      const discardRemaining = Math.max(0, keys.length - deleted);
+      await auditLog(env, session.user.id, "discard_staged", null, { keys: keys.length, deleted }, log);
+      return json({ ok: true, deleted, remaining: discardRemaining, complete: discardRemaining === 0 }, 200, origin, log);
+    }
+    if (request.method === "POST" && path === "/v1/admin/content/r2-rename") {
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      const body = await readJson(request);
+      const from = typeof body.from === "string" ? body.from.trim() : "";
+      const to = typeof body.to === "string" ? body.to.trim() : "";
+      if (!from || !to) return json({ error: "from and to required" }, 400, origin, log);
+      // Renaming a key to itself would PUT then DELETE the same key, leaving
+      // nothing behind. r2-rename-prefix already early-returns here.
+      if (from === to) return json({ ok: true, from, to }, 200, origin, log);
+      if (!from.startsWith("content-files/") || !to.startsWith("content-files/")) return json({ error: "Only content-files/ keys" }, 400, origin, log);
+      if (from.includes("..") || from.includes("\\") || to.includes("..") || to.includes("\\")) return json({ error: "Invalid key" }, 400, origin, log);
+      const src = await env.CONTENT.get(from);
+      if (!src || !src.body) return json({ error: "Source key not found" }, 404, origin, log);
+      const ct2 = guessImageContentType(to);
+      // Streamed copy — a rename must work on 200 MB+ packs, not just images.
+      await env.CONTENT.put(to, src.body, { httpMetadata: { contentType: ct2 } });
+      await env.CONTENT.delete(from);
+      // Re-point the managed record whose published copy lived at `from`.
+      // Without this, R2 and D1 desynchronize: the manifest follows the file,
+      // but content_objects.published_r2_key still names the old key, so the
+      // next publish re-derives its target from a path that no longer exists
+      // and the studio's Student path shows a 404.
+      await repointPublishedKeys(env, [[from, to]]);
+      // Regenerate the manifest for both the source and destination category.
+      // A rename crosses folders, so the old path must stop being advertised
+      // and the new one must start. This handler previously returned without
+      // touching the manifest, which left it listing the pre-rename key: a
+      // 404 for any student who followed it. The Content Studio papered over
+      // this with its own client-side rebuild, so the gap was invisible from
+      // the UI but hit every other caller (MCP, direct API).
+      const cats = new Set<string>();
+      for (const key of [from, to]) {
+        const seg = key.slice("content-files/".length).split("/")[0];
+        if (seg) cats.add(seg);
+      }
+      let manifestStale = false;
+      for (const cat of cats) {
+        try {
+          await updateManifestIncremental(env, cat, [from, to]);
+        } catch (e) {
+          console.error("manifest regen failed after rename:", e);
+          manifestStale = true;
+        }
+      }
+      await auditLog(env, session.user.id, "rename_r2_key", null, { from, to }, log);
+      return json({ ok: true, from, to, manifestStale }, 200, origin, log);
+    }
+    if (request.method === "POST" && path === "/v1/admin/content/r2-folder") {
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      const body = await readJson(request);
+      const pathArg = typeof body.path === "string" ? body.path.trim().replace(/^\/+|\/+$/g, "") : "";
+      if (!pathArg || !pathArg.startsWith("content-files/")) return json({ error: "path must start with content-files/" }, 400, origin, log);
+      if (pathArg.includes("..") || pathArg.includes("\\")) return json({ error: "Invalid path" }, 400, origin, log);
+      await env.CONTENT.put(pathArg + "/.keep", "", { httpMetadata: { contentType: "text/plain" } });
+      await auditLog(env, session.user.id, "create_r2_folder", null, { path: pathArg }, log);
+      return json({ ok: true, key: pathArg + "/.keep" }, 200, origin, log);
+    }
+    /* ── Recursive R2 folder operations ──
+     *
+     * Folders are just key prefixes, so "delete folder" / "rename folder"
+     * list every key under a prefix (in BOTH content-files/ and
+     * content-staging/) and operate on each. The category manifest is
+     * regenerated afterwards so the student app stops serving removed keys
+     * and picks up the new paths.
+     */
+    const listUnderPrefix = async (prefix: string, ledger?: OpLedger): Promise<string[]> => {
+      if (!env.CONTENT) return [];
+      const keys: string[] = [];
+      let cursor: string | undefined = undefined;
+      const reserve = ledger ? opReserve(ledger.cap) : 0;
+      for (let page = 0; page < (ledger ? listingPageCap(ledger, reserve) : 10); page++) {
+        if (ledger && ledger.used >= ledger.cap - reserve) break;
+        if (ledger) ledger.used += 1;
+        const listed: any = await env.CONTENT.list({ prefix, limit: 1000, cursor });
+        if (!listed || !listed.objects) break;
+        keys.push(...listed.objects.map((o: any) => o.key));
+        if (!listed.truncated) break;
+        cursor = listed.cursor;
+      }
+      return keys;
+    };
+    if (request.method === "POST" && path === "/v1/admin/content/r2-delete-prefix") {
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      const body = await readJson(request);
+      const prefix = typeof body.prefix === "string" ? body.prefix.trim().replace(/^\/+|\/+$/g, "") : "";
+      if (!prefix || prefix.includes("..") || prefix.includes("\\")) return json({ error: "Invalid prefix" }, 400, origin, log);
+      const cat = prefix.split("/")[0];
+      if (!cat || !(cat in CATEGORY_TYPE_MAP)) return json({ error: "Invalid prefix" }, 400, origin, log);
+      // Each delete is one subrequest; the invocation ledger caps the run
+      // (free-safe by default) and the caller re-invokes until complete —
+      // already-deleted keys vanish from the list, so resuming is
+      // idempotent. The manifest regenerates (sharing the ledger) only once
+      // the run completes.
+      const runLedger: OpLedger = ledgerFrom(env);
+      const runReserve = opReserve(runLedger.cap);
+      const MAX_DELETE_PER_RUN = Math.min(35, Math.max(0, runLedger.cap - runReserve - 12));
+      let deleted = 0;
+      let remaining = 0;
+      for (const scope of ["content-files", "content-staging"]) {
+        const keys = await listUnderPrefix(`${scope}/${prefix}/`, runLedger);
+        const budget = Math.max(0, MAX_DELETE_PER_RUN - deleted);
+        for (const key of keys.slice(0, budget)) {
+          await env.CONTENT.delete(key);
+          runLedger.used += 1;
+          deleted += 1;
+        }
+        remaining += Math.max(0, keys.length - budget);
+      }
+      // Cascade to managed objects whose student-facing copy lived under
+      // this folder — otherwise they survive as orphaned drafts and reappear
+      // in the tree after reload. Bounded like the R2 deletes above.
+      const fullPrefix = `content-files/${prefix}`;
+      let cascadeFailed = false;
+      try {
+        // The prefix is operator-typed: without escapeLike a folder named
+        // `100%` matches `100-anything` too, and the cascade deletes rows for
+        // packs outside the folder (same class as the registry guard).
+        const rows = await env.DB.prepare("SELECT id, r2_key_base, published_r2_key FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\' AND cohort_id = ?").bind(escapeLike(fullPrefix) + "/%", cohortOf(env)).all<any>();
+        const doomed = (rows.results || []).slice(0, Math.max(0, MAX_DELETE_PER_RUN - deleted));
+        remaining += Math.max(0, (rows.results || []).length - doomed.length);
+        for (const row of doomed) {
+          if (row.r2_key_base) await deleteManagedBase(env, row.r2_key_base, runLedger);
+          await env.DB.prepare("DELETE FROM content_objects WHERE id = ?").bind(row.id).run();
+          await auditLog(env, session.user.id, "delete_content", row.id, { cascadeOf: fullPrefix }, log);
+        }
+      } catch (e) {
+        // origin/published columns may predate migration — best-effort.
+        console.error("folder-delete managed cascade failed:", e);
+        // ...but never reported as complete: the R2 files are gone while the
+        // rows still point at them, so claiming completion strands orphan rows
+        // that reappear in the tree pointing at nothing. Re-running retries it.
+        cascadeFailed = true;
+      }
+      const complete = remaining === 0 && !cascadeFailed;
+      let manifestStale = false;
+      if (complete) {
+        try { await regenerateManifestForCategory(env, cat, runLedger); } catch (e) { console.error("manifest regen failed:", e); manifestStale = true; }
+      }
+      // Audit every productive run, not just completed ones (same rationale as
+      // the rename path above).
+      if (deleted > 0 || complete) {
+        await auditLog(env, session.user.id, "delete_r2_folder", null, { prefix, deleted, remaining, complete }, log);
+      }
+      return json({ ok: true, deleted, remaining, complete, manifestStale }, 200, origin, log);
+    }
+    if (request.method === "POST" && path === "/v1/admin/content/r2-rename-prefix") {
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      const body = await readJson(request);
+      const from = typeof body.from === "string" ? body.from.trim().replace(/^\/+|\/+$/g, "") : "";
+      const to = typeof body.to === "string" ? body.to.trim().replace(/^\/+|\/+$/g, "") : "";
+      if (!from || !to) return json({ error: "from and to required" }, 400, origin, log);
+      if (from === to) return json({ ok: true, moved: 0, remaining: 0, complete: true }, 200, origin, log);
+      if (to.startsWith(from + "/")) return json({ error: "Cannot move a folder inside itself" }, 400, origin, log);
+      if (from.includes("..") || from.includes("\\") || to.includes("..") || to.includes("\\")) return json({ error: "Invalid key" }, 400, origin, log);
+      const cat = from.split("/")[0];
+      if (!cat || !(cat in CATEGORY_TYPE_MAP)) return json({ error: "Invalid prefix" }, 400, origin, log);
+      const toCat = to.split("/")[0];
+      if (toCat !== cat) return json({ error: "Cannot move across categories" }, 400, origin, log);
+      // The destination grows by every source relative path appended to it, so
+      // an over-long `to` fails every key at PUT time — refuse it up front
+      // instead of running a full listing pass that moves nothing.
+      if (to.length > MAX_PREFIX_CHARS) return json({ error: "Destination path is too long" }, 400, origin, log);
+      // Each rename costs 3 subrequests (get, put, delete); the invocation
+      // ledger caps the run (free-safe by default) and the caller re-invokes
+      // until complete. Moved keys leave the source prefix, so resuming is
+      // idempotent. The manifest regenerates (sharing the ledger) only once
+      // the run completes.
+      const runLedger: OpLedger = ledgerFrom(env);
+      const runReserve = opReserve(runLedger.cap);
+      const MAX_RENAME_PER_RUN = Math.min(12, Math.max(0, Math.floor((runLedger.cap - runReserve - 12) / 3)));
+      let moved = 0;
+      let skippedLongKeys = 0;
+      let remaining = 0;
+      /** [oldKey, newKey] for the D1 re-point, collected per run. */
+      const movedPairs: Array<[string, string]> = [];
+      for (const scope of ["content-files", "content-staging"]) {
+        const prefix = `${scope}/${from}/`;
+        const keys = await listUnderPrefix(prefix, runLedger);
+        const budget = Math.max(0, MAX_RENAME_PER_RUN - moved);
+        for (const key of keys.slice(0, budget)) {
+          const rel = key.slice(prefix.length);
+          if (!rel) continue;
+          const dstKey = `${scope}/${to}/${rel}`;
+          // Same overflow class as copy-prefix: a long source relative path
+          // can push the destination past R2's 1024-byte key limit. Skipping
+          // loudly beats failing at PUT — and unlike copy the source keys
+          // stay listed, so an unreported skip would ALSO read as a stall.
+          if (r2KeyTooLong(dstKey)) { skippedLongKeys += 1; continue; }
+          const src = await env.CONTENT.get(key);
+          // Streamed copy — folder renames must survive 200 MB+ packs.
+          if (!src || !src.body) continue;
+          await env.CONTENT.put(dstKey, src.body, { httpMetadata: { contentType: guessImageContentType(dstKey) } });
+          await env.CONTENT.delete(key);
+          runLedger.used += 3;
+          moved += 1;
+          // Keep D1 in step with the move. This handler never wrote to
+          // content_objects at all, so every published key under a renamed
+          // folder kept naming its old path - the next publish then wrote back
+          // to the pre-rename location, silently undoing the move. A folder
+          // delete was cascaded, so the asymmetry was delete-syncs / rename-
+          // does-not.
+          if (scope === "content-files") movedPairs.push([key, dstKey]);
+        }
+        remaining += Math.max(0, keys.length - budget);
+      }
+      if (movedPairs.length) await repointPublishedKeys(env, movedPairs);
+      const complete = remaining === 0;
+      let manifestStale = false;
+      if (complete) {
+        try { await regenerateManifestForCategory(env, cat, runLedger); } catch (e) { console.error("manifest regen failed:", e); manifestStale = true; }
+      }
+      // Audit every productive run — not just completed ones. A bounded
+      // partial run that relocated files and stopped is a material state
+      // change with no trail otherwise. No-op resumptions stay quiet.
+      if (moved > 0 || complete) {
+        await auditLog(env, session.user.id, "rename_r2_folder", null, { from, to, moved, skippedLongKeys, remaining, complete }, log);
+      }
+      return json({ ok: true, moved, skippedLongKeys, remaining, complete, manifestStale }, 200, origin, log);
+    }
+    if (request.method === "POST" && path === "/v1/admin/content/backfill") {
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+
+      // Optional folder scope: { prefix: "content-files/qbank/cardio/", limit: 20 }.
+      // The library outgrew whole-bucket sweeps — every full run re-lists all
+      // five categories from scratch, so adopting one exploded folder at a
+      // time is the only way to make progress without burning the invocation
+      // budget on listing. The frontend loops until `complete`.
+      let scope: string | null = null;
+      let scopeCat = "";
+      let maxFilesThisRun = 8;
+      try {
+        const raw: any = await request.json();
+        const parsed = parseBackfillScope(raw?.prefix);
+        if (parsed) {
+          scope = parsed.scope;
+          scopeCat = parsed.cat;
+        }
+        const lim = raw?.limit;
+        if (Number.isInteger(lim)) maxFilesThisRun = Math.min(40, Math.max(1, lim));
+      } catch (err: any) {
+        // Empty / non-JSON body: full-bucket run with defaults. A *validation*
+        // failure is a real 400 — its message matches below, while a
+        // body-read SyntaxError falls through to the defaults.
+        if (err instanceof Error && /^(Invalid prefix|Prefix must)/.test(err.message)) {
+          return json({ error: err.message }, 400, origin, log);
+        }
+      }
+
+      // Exact-match registry only. A previous version ALSO matched on the bare
+      // tail filename (content-files/<cat>/<tail>.json), which collides the
+      // moment two folders hold the same filename — e.g. every chapter folder
+      // carrying pack.json: the second file "matched" the first object and
+      // had its published_r2_key rewritten onto the wrong record. Rows whose
+      // published key is missing are adopted fresh instead of guessed at; a
+      // rare duplicate is strictly better than silent record corruption.
+      const existingRows = await env.DB.prepare("SELECT id, r2_key_base, content_type, published_r2_key FROM content_objects").all<any>();
+      const existingByPub = new Map<string, any>();
+      for (const row of existingRows.results || []) {
+        if (row.published_r2_key) existingByPub.set(row.published_r2_key, row);
+      }
+
+      // Invocation ledger: each adopted file costs a get, two puts, an image
+      // listing and one op per image. Stop cleanly with remaining:1 while
+      // headroom is left — a run that dies mid-loop on the subrequest cap
+      // returns a 500 with the DB half-written instead. Sized from
+      // BULK_OP_BUDGET (free-safe default), so free plans converge in small
+      // runs and paid plans in large ones.
+      const ledger: OpLedger = ledgerFrom(env);
+      const reserve = opReserve(ledger.cap);
+
+      const walkPrefixes: { prefix: string; cat: string }[] = scope
+        ? [{ prefix: scope, cat: scopeCat }]
+         : [...BACKFILL_CATEGORIES].map((cat) => ({ prefix: `content-files/${cat}/`, cat }));
+      let backfilled = 0;
+      let existing = 0;
+      let scanned = 0;
+      let processed = 0;
+      let stoppedEarly = false;
+      const errors: string[] = [];
+      const BATCH_SIZE = 25;
+      const MAX_LIST_PAGES = 100;
+
+      for (const { prefix, cat } of walkPrefixes) {
+        const dbStatements: any[] = [];
+        let cursor: string | undefined = undefined;
+        let hitCap = false;
+        for (let page = 0; page < MAX_LIST_PAGES; page++) {
+          if (ledger.used >= ledger.cap - reserve) { hitCap = true; break; }
+          ledger.used += 1;
+          const listed: any = await env.CONTENT.list({ prefix, limit: 1000, cursor });
+          const objects: any[] = listed.objects || [];
+          for (const item of objects) {
+            const key: string = item.key;
+            const rel = key.slice(prefix.length);
+            if (!rel || rel.endsWith("/") || rel.endsWith("/.keep") || rel === "manifest.json" || rel.includes("/images/")) {
+              continue;
+            }
+            // Sidecar article metadata is not standalone content — it rides
+            // along with its .md sibling and must never be adopted.
+            if (isArticleMetaFileName(rel)) continue;
+            if (!rel.endsWith(".json") && !rel.endsWith(".md") && !rel.endsWith(".html") && !rel.endsWith(".pdf") && !rel.endsWith(".epub")) {
+              continue;
+            }
+
+            if (existingByPub.get(key)) {
+              existing += 1;
+              continue;
+            }
+            scanned += 1;
+
+            if (processed >= maxFilesThisRun || ledger.used >= ledger.cap - reserve) {
+              hitCap = true;
+              break;
+            }
+            processed += 1;
+
+            try {
+              // Single-file adopt core (backfill-adopt.ts): type inference,
+              // title override, draft+published staging and sibling image
+              // copy live in one place so backfill, adopt-folder and the MCP
+              // tools cannot diverge. Spends into the shared ledger, so a
+              // free-plan run adopts a few files and stops cleanly instead
+              // of dying on the cap.
+              if (ledger.used >= ledger.cap - reserve) { hitCap = true; break; }
+              // The core spends file + image ops straight into the shared
+              // ledger (no local copy to drift out of sync).
+              const adopted = await adoptOneBackfillFile(env.CONTENT, id(), key, prefix, cat, ADOPT_IMAGE_LIMIT, ledger);
+              if (adopted.errors.length && errors.length < 50) errors.push(...adopted.errors.slice(0, 50 - errors.length));
+              if (adopted.imagesTruncated) {
+                // No D1 row: the pack stays a candidate and the whole file
+                // (idempotent puts) is retried next run with a fresh budget
+                // instead of adopting with silently missing images.
+                hitCap = true;
+                break;
+              }
+              const adoptNow = now();
+              dbStatements.push(
+                adoptInsertStmt(env).bind(adopted.objectId, adopted.r2Base, adopted.contentType, adopted.title, key, key, session.user.id, adoptNow, adoptNow, session.user.id, adoptNow, key, cohortOf(env), cohortOf(env))
+              );
+              existingByPub.set(key, { id: adopted.objectId });
+              backfilled += 1;
+            } catch (err: any) {
+              if (errors.length < 50) errors.push(`${key}: ${err.message}`);
+            }
+          }
+          if (!listed.truncated) break;
+          cursor = listed.cursor;
+        }
+
+        // Commit this prefix's rows before moving on, so a mid-run failure
+        // leaves durable progress a retry resumes via published_r2_key.
+        // A guarded insert that a concurrent run already satisfied contributes
+        // nothing, so the reported count is what actually landed rather than
+        // what this run intended.
+        let skipped = 0;
+        for (let i = 0; i < dbStatements.length; i += BATCH_SIZE) {
+          const chunk = dbStatements.slice(i, i + BATCH_SIZE);
+          try {
+            const results = await env.DB.batch(chunk);
+            skipped += countInserted(results).skipped;
+          } catch (err: any) {
+            return json({ error: `DB write failed for ${prefix}: ${err.message}`, backfilled, existing }, 500, origin, log);
+          }
+        }
+        backfilled -= skipped;
+        if (hitCap) {
+          stoppedEarly = true;
+          break;
+        }
+      }
+
+      const complete = !stoppedEarly;
+      await auditLog(env, session.user.id, "backfill_content", null, { backfilled, existing, scanned, scope, errors: errors.length, complete }, log);
+      return json({ ok: true, backfilled, existing, scanned, total: backfilled + existing, errors, complete, remaining: stoppedEarly ? 1 : 0, scope }, 200, origin, log);
+    }
+    if (request.method === "POST" && path === "/v1/admin/content/gc-orphans") {
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      const rows = await env.DB.prepare("SELECT r2_key_base FROM content_objects WHERE r2_key_base IS NOT NULL").all<any>();
+      const referenced = new Set<string>();
+      for (const row of rows.results || []) if (row.r2_key_base) referenced.add(row.r2_key_base);
+      // Deletes and list scans share one invocation ledger (free-safe by
+      // default); already-deleted orphans vanish from the list, so
+      // re-invoking until complete is idempotent.
+      const gcLedger: OpLedger = ledgerFrom(env);
+      const gcReserve = opReserve(gcLedger.cap);
+      const MAX_ORPHAN_DELETES = Math.min(30, Math.max(0, gcLedger.cap - gcReserve - 10));
+      const prefixes = ["content/quiz/", "content/bank/", "content/written/", "content/mixed/", "content/flashcard/", "content/osce/", "content/library/", "content/video/", "content/exam/"];
+      let scanned = 0;
+      let deleted = 0;
+      let remaining = 0;
+      let budget = MAX_ORPHAN_DELETES;
+      for (const pfx of prefixes) {
+        let cursor: string | undefined = undefined;
+        for (let page = 0; page < listingPageCap(gcLedger, gcReserve); page++) {
+          if (gcLedger.used >= gcLedger.cap - gcReserve) { remaining += 1; break; }
+          gcLedger.used += 1;
+          const listed: any = await env.CONTENT.list({ prefix: pfx, limit: 1000, cursor });
+          if (!listed || !listed.objects) break;
+          for (const obj of listed.objects) {
+            const key = obj.key;
+            if (!key.startsWith(pfx)) continue;
+            const tail = key.slice(pfx.length);
+            const slash = tail.indexOf("/");
+            if (slash <= 0) continue;
+            const base = pfx + tail.slice(0, slash);
+            scanned += 1;
+            if (referenced.has(base)) continue;
+            if (budget > 0 && gcLedger.used < gcLedger.cap - gcReserve) {
+              await env.CONTENT.delete(key);
+              gcLedger.used += 1;
+              deleted += 1;
+              budget -= 1;
+            } else {
+              remaining += 1;
+            }
+          }
+          if (!listed.truncated) break;
+          cursor = listed.cursor;
+        }
+      }
+      const complete = remaining === 0;
+      await auditLog(env, session.user.id, "gc_orphans", null, { scanned, deleted, remaining, complete }, log);
+      return json({ ok: true, scanned, deleted, remaining, complete }, 200, origin, log);
+    }
+    if (request.method === "POST" && path === "/v1/admin/content/verify-prefix") {
+      // Read-only preflight for the rclone-first workflow (admin only):
+      // confirms what an out-of-band upload actually landed before backfill.
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      let raw: any = {};
+      try { raw = await request.json(); } catch { raw = {}; }
+      let scope: { scope: string; cat: string } | null = null;
+      try {
+        scope = parseBackfillScope(raw?.prefix);
+      } catch (err: any) {
+        return json({ error: err instanceof Error ? err.message : "Invalid prefix" }, 400, origin, log);
+      }
+      if (!scope) return json({ error: "prefix required, e.g. content-files/qbank/cardio/" }, 400, origin, log);
+      const keys: string[] = [];
+      let cursor: string | undefined = undefined;
+      let truncated = false;
+      // Read-only preflight, but a 20-page walk is still 20 subrequests —
+      // budget it so verify can never be the call that exhausts an
+      // invocation mid-adopt.
+      const vLedger = ledgerFrom(env);
+      const vReserve = opReserve(vLedger.cap);
+      // truncated means the walk STOPPED with R2 pages unseen — not merely
+      // that it took several pages. Setting it on every continued page cried
+      // "capped" for any folder over 1000 keys even when fully walked, and the
+      // delete dialog then understated its count as a lower bound for no reason.
+      let lastHadMore = false;
+      for (let page = 0; page < listingPageCap(vLedger, vReserve); page++) {
+        if (vLedger.used >= vLedger.cap - vReserve) { truncated = true; break; }
+        vLedger.used += 1;
+        const listed: any = await env.CONTENT.list({ prefix: scope.scope, limit: 1000, cursor });
+        if (!listed || !listed.objects) { lastHadMore = false; break; }
+        for (const o of listed.objects) keys.push(o.key);
+        lastHadMore = !!listed.truncated;
+        if (!listed.truncated) break;
+        cursor = listed.cursor;
+      }
+      truncated = truncated || lastHadMore;
+      const dataFiles = keys.filter((k) => {
+        const rel = k.slice(scope!.scope.length);
+        if (!rel || rel.endsWith("/") || rel.endsWith("/.keep") || rel === "manifest.json" || rel.includes("/images/") || rel.includes("/media/")) return false;
+        if (isArticleMetaFileName(rel.split("/").pop() ?? rel)) return false;
+        return /\.(json|md|html|htm|pdf|epub)$/i.test(rel);
+      });
+      const imageFiles = keys.filter((k) => /\.(png|jpe?g|gif|svg|webp|avif|bmp|mp3|m4a|mp4|webm|m4v|mov)$/i.test(k));
+      // `null` when the count could not be read: a preflight that reports
+      // "0 adopted" over a failed query tells an operator the upload never
+      // landed and invites a duplicate backfill.
+      let adopted: number | null = null;
+      try {
+        const rows = await env.DB.prepare("SELECT COUNT(*) AS n FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\' AND cohort_id = ?").bind(`${escapeLike(scope.scope)}%`, cohortOf(env)).first<any>();
+        adopted = Number(rows?.n ?? 0);
+      } catch { adopted = null; }
+      return json({ ok: true, scope: scope.scope, category: scope.cat, keys: keys.length, dataFiles: dataFiles.length, imageFiles: imageFiles.length, adopted, truncated, sample: dataFiles.slice(0, 20) }, 200, origin, log);
+    }
+    if (request.method === "POST" && path === "/v1/admin/content/regenerate-manifest") {
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      const body = await readJson(request);
+      const cat = typeof body.category === "string" ? body.category.trim() : "";
+      // Folder-scoped rebuild (rclone-first workflow): { prefix: "content-files/qbank/cardio/" }
+      // reuses the same scope parser as backfill and rescans the whole
+      // subtree (nested subpacks included) without touching other branches.
+      // content_admin cannot trigger rebuilds — admin only (bulk path).
+      const rawPrefix = typeof body.prefix === "string" ? body.prefix : null;
+      let scope: { scope: string; cat: string } | null = null;
+      if (rawPrefix != null && String(rawPrefix).trim() !== "") {
+        try {
+          scope = parseBackfillScope(rawPrefix);
+        } catch (err: any) {
+          return json({ error: err instanceof Error ? err.message : "Invalid prefix" }, 400, origin, log);
+        }
+      }
+      if (scope) {
+        try {
+          // Category-relative folder: empty means the category root, which
+          // is exactly a full rebuild.
+          const folder = scope.scope.slice(`content-files/${scope.cat}/`.length).replace(/\/+$/g, "");
+          const res = await regenerateManifestForScope(env, scope.cat, folder);
+          await auditLog(env, session.user.id, "regenerate_manifest_prefix", null, { prefix: scope.scope, category: scope.cat, partial: res.partial, listingTruncated: res.listingTruncated, staleFolderCount: res.staleFolders.length }, log);
+          return json({ ok: true, scope: scope.scope, category: scope.cat, result: "rebuilt", partial: res.partial, listingTruncated: res.listingTruncated, staleFolderCount: res.staleFolders.length, staleFolders: res.staleFolders.slice(0, 100) }, 200, origin, log);
+        } catch (e: any) {
+          return json({ ok: false, error: e.message }, 500, origin, log);
+        }
+      }
+      if (!cat) return json({ error: "category required" }, 400, origin, log);
+      if (cat !== "all" && !(cat in CATEGORY_TYPE_MAP)) return json({ error: "Invalid category" }, 400, origin, log);
+      if (cat.includes("..") || cat.includes("\\")) return json({ error: "Invalid category" }, 400, origin, log);
+      // One ledger shared across categories: later categories draw from what
+      // is left (converging via the per-file cache) instead of each spending
+      // a full free-plan budget and dying together.
+      const routeLedger: OpLedger = ledgerFrom(env);
+      const categories = cat === "all" ? [...BACKFILL_CATEGORIES] : [cat];
+      const results: Record<string, string> = {};
+      const details: Record<string, { status: "complete" | "partial" | "incomplete" | "error"; staleFolderCount: number; staleFolders: string[] }> = {};
+      for (const c of categories) {
+        try {
+          const manifest = await regenerateManifestForCategory(env, c, routeLedger);
+          const staleFolders = staleManifestFolders(manifest);
+          const status = !manifest ? "incomplete" : staleFolders.length ? "partial" : "complete";
+          details[c] = { status, staleFolderCount: staleFolders.length, staleFolders: staleFolders.slice(0, 100) };
+          results[c] = status === "complete" ? "ok" : status;
+        } catch (e: any) {
+          details[c] = { status: "error", staleFolderCount: 0, staleFolders: [] };
+          results[c] = "error: " + e.message;
+        }
+      }
+      await auditLog(env, session.user.id, "regenerate_manifest", null, { category: cat, details }, log);
+      return json({ ok: true, results, details }, 200, origin, log);
+    }
+    if (request.method === "POST" && path === "/v1/admin/content/adopt-folder") {
+      // One-shot rclone-first import (admin only): verify-list one folder,
+      // adopt unregistered packs via the shared core, then rebuild just that
+      // folder's manifest branch. Re-call with the same prefix until
+      // `complete:true` — each run is bounded by the subrequest budget.
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      let raw: any = {};
+      try { raw = await request.json(); } catch { raw = {}; }
+      let scope: { scope: string; cat: string } | null = null;
+      try {
+        scope = parseBackfillScope(raw?.prefix);
+      } catch (err: any) {
+        return json({ error: err instanceof Error ? err.message : "Invalid prefix" }, 400, origin, log);
+      }
+      if (!scope) return json({ error: "prefix required, e.g. content-files/qbank/cardio/" }, 400, origin, log);
+      const lim = raw?.limit;
+      const maxFilesThisRun = Number.isInteger(lim) ? Math.min(40, Math.max(1, lim)) : 20;
+      // Shared invocation ledger (free-safe by default): listing, registry,
+      // adopts and the manifest rebuild below all draw from it, so a free
+      // plan adopts a few files per run and converges instead of 500ing.
+      const ledger: OpLedger = ledgerFrom(env);
+      const reserve = opReserve(ledger.cap);
+      const keys: string[] = [];
+      // Cursor-resumed listing: enormous prefixes converge across runs
+      // instead of re-scanning the same head forever. The registry check
+      // below makes re-seen keys harmless.
+      let cursor: string | undefined = typeof raw?.cursor === "string" && raw.cursor ? raw.cursor : undefined;
+      let truncated = false;
+      let nextCursor: string | undefined = undefined;
+      // Listing gets at most a quarter of the remaining budget (see
+      // listingPageCap): a listing that eats the whole ledger would advance
+      // the cursor past keys it never adopted and the import would never
+      // converge.
+      const pageCap = listingPageCap(ledger, reserve);
+      for (let page = 0; page < pageCap; page++) {
+        if (ledger.used >= ledger.cap - reserve) { truncated = true; nextCursor = cursor; break; }
+        ledger.used += 1;
+        const listed: any = await env.CONTENT.list({ prefix: scope.scope, limit: 1000, cursor });
+        if (!listed || !listed.objects) { nextCursor = undefined; break; }
+        for (const o of listed.objects) keys.push(o.key);
+        if (!listed.truncated) { nextCursor = undefined; break; }
+        cursor = listed.cursor;
+        truncated = true;
+        nextCursor = cursor;
+      }
+      const isDataFile = (k: string): boolean => {
+        const rel = k.slice(scope!.scope.length);
+        if (!rel || rel.endsWith("/") || rel.endsWith("/.keep") || rel === "manifest.json") return false;
+        if (rel.includes("/images/") || rel.includes("/media/")) return false;
+        if (isArticleMetaFileName(rel.split("/").pop() ?? rel)) return false;
+        return /\.(json|md|html|htm|pdf|epub)$/i.test(rel);
+      };
+      const dataFiles = keys.filter(isDataFile);
+      const imageFiles = keys.filter((k) => /\.(png|jpe?g|gif|svg|webp|avif|bmp|mp3|m4a|mp4|webm|m4v|mov)$/i.test(k));
+      const regRows = await env.DB.prepare("SELECT published_r2_key FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\' AND cohort_id = ?").bind(`${escapeLike(scope.scope)}%`, cohortOf(env)).all<any>().catch(() => ({ results: [] }));
+      const have = new Set((regRows.results || []).map((r: any) => r.published_r2_key).filter(Boolean));
+      const candidates = dataFiles.filter((k) => !have.has(k));
+      let backfilled = 0;
+      const errors: string[] = [];
+      const dbStatements: any[] = [];
+      // Bodies adopted this run double as zero-cost manifest metadata below.
+      const preloaded = new Map<string, string>();
+      const t = now();
+      for (const key of candidates.slice(0, maxFilesThisRun)) {
+        if (ledger.used >= ledger.cap - reserve) { truncated = true; break; }
+        try {
+          const adopted = await adoptOneBackfillFile(env.CONTENT, id(), key, scope.scope, scope.cat, ADOPT_IMAGE_LIMIT, ledger);
+          if (adopted.errors.length && errors.length < 50) errors.push(...adopted.errors.slice(0, 50 - errors.length));
+          if (adopted.imagesTruncated) {
+            // No D1 row: retried whole next run (idempotent puts) instead of
+            // adopting with silently missing images.
+            truncated = true;
+            break;
+          }
+          // Bodies adopted this run double as zero-cost manifest metadata
+          // below — but only small ones. The map accumulates across the run,
+          // so preloading forty 30 MB packs would OOM the worker; big bodies
+          // cost one budgeted GET in the rebuilder instead.
+          if (adopted.body.length <= 1048576) preloaded.set(key, adopted.body);
+          dbStatements.push(
+            adoptInsertStmt(env).bind(adopted.objectId, adopted.r2Base, adopted.contentType, adopted.title, key, key, session.user.id, t, t, session.user.id, t, key, cohortOf(env), cohortOf(env))
+          );
+          have.add(key);
+          backfilled += 1;
+        } catch (e: any) {
+          if (errors.length < 50) errors.push(`${key}: ${e?.message ?? e}`);
+        }
+      }
+      let skipped = 0;
+      for (let i = 0; i < dbStatements.length; i += 25) {
+        try {
+          const results = await env.DB.batch(dbStatements.slice(i, i + 25));
+          skipped += countInserted(results).skipped;
+        } catch (err: any) {
+          return json({ error: `DB write failed for ${scope.scope}: ${err.message}`, backfilled }, 500, origin, log);
+        }
+      }
+      backfilled -= skipped;
+      const remaining = candidates.length - backfilled;
+      let manifest: unknown = "skipped";
+      let manifestPartial = false;
+      try {
+        const folder = scope.scope.slice(`content-files/${scope.cat}/`.length).replace(/\/+$/g, "");
+        const res = await regenerateManifestForScope(env, scope.cat, folder, preloaded);
+        manifest = res.manifest ? "ok" : "empty";
+        manifestPartial = res.partial;
+        if (manifestPartial) manifest = "partial";
+      } catch (e: any) {
+        manifest = "error: " + (e?.message ?? e);
+      }
+      // Complete only when the listing exhausted AND adoption AND the
+      // manifest all converged. A listing that stopped early (budget or
+      // 40-page cap) resumes from nextCursor — but only when nothing seen
+      // was left unadopted; limit-cut leftovers rescan from the top (the
+      // registry skips adopted keys, so rescans converge instead of looping).
+      if (remaining > 0) nextCursor = undefined;
+      const complete = nextCursor === undefined && remaining <= 0 && !manifestPartial;
+      await auditLog(env, session.user.id, "adopt_folder", null, { prefix: scope.scope, backfilled, remaining, manifestPartial, complete, manifest }, log);
+      return json({ ok: true, scope: scope.scope, category: scope.cat, nextCursor, verified: { keys: keys.length, dataFiles: dataFiles.length, imageFiles: imageFiles.length, truncated }, backfilled, errors: errors.slice(0, 50), manifest, manifestPartial, complete, remaining: complete ? 0 : Math.max(remaining, truncated || manifestPartial ? 1 : 0) }, 200, origin, log);
+    }
+    if (request.method === "POST" && path === "/v1/admin/content/copy-prefix") {
+      // Server-side `rclone copy`: duplicate every key under one content-files/
+      // folder to another path without round-tripping bytes through the
+      // client. Pure file op (admin only) — D1 records are NOT repointed, so
+      // run backfill/adopt-folder on the destination to adopt the copies.
+      // Manifests for both touched categories regenerate on completion.
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      let raw: any = {};
+      try { raw = await request.json(); } catch { raw = {}; }
+      let parsed: { from: string; to: string; fromCat: string; toCat: string };
+      try {
+        parsed = parseCopyPrefix(raw?.from, raw?.to);
+      } catch (err: any) {
+        return json({ error: err instanceof Error ? err.message : "Invalid prefix" }, 400, origin, log);
+      }
+      const lim = raw?.limit;
+      const maxKeys = Number.isInteger(lim) ? Math.min(40, Math.max(1, lim)) : 15;
+      // Shared invocation ledger: get+put per key plus listing pages draw
+      // from it, so free plans copy a few keys per run and converge via the
+      // cursor instead of dying on the cap.
+      const cpLedger: OpLedger = ledgerFrom(env);
+      const cpReserve = opReserve(cpLedger.cap);
+      let copied = 0;
+      let skippedLongKeys = 0;
+      // A destination key that already exists is never replaced by accident.
+      // This loop is the one content write that goes around the guards every
+      // publish obeys - no ownership check, no divergence check, no move guard -
+      // so an unguarded put here overwrites a live pack's body for students and
+      // leaves no record of it. Existing keys are counted and reported instead;
+      // replacing them takes an explicit overwrite:true.
+      const overwrite = raw?.overwrite === true;
+      let skippedExisting = 0;
+      let overwritten = 0;
+      let cursor: string | undefined = typeof raw?.cursor === "string" && raw.cursor ? raw.cursor : undefined;
+      let complete = false;
+      const markerKey = `${parsed.to}${COPY_MARKER_FILE}`;
+      // Abandoning a copy has to be possible: the marker blocks manifest
+      // rebuilds for this category, so an operator who gives up on a copy needs
+      // a way to say so. It is audited like any other content change.
+      if (raw?.abandon === true) {
+        await env.CONTENT.delete(markerKey);
+        await auditLog(env, session.user.id, "copy_prefix_abandon", null, { to: parsed.to, marker: markerKey }, log);
+        return json({ ok: true, abandoned: true, to: parsed.to, marker: markerKey }, 200, origin, log);
+      }
+      // Mark the destination before the first byte lands: a copy that dies
+      // halfway must not be publishable, and the manifest rebuild refuses a
+      // category whose destination carries this marker.
+      await env.CONTENT.put(markerKey, JSON.stringify({ from: parsed.from, to: parsed.to, startedAt: now(), by: session.user.id }), { httpMetadata: { contentType: "application/json" } });
+      cpLedger.used += 1;
+      // Pages are ATOMIC (fully copied or not started): the page size shrinks
+      // to fit the remaining budget, so the resume cursor never skips a key
+      // it hasn't processed. maxKeys is therefore approximate (up to one page
+      // over) — completion, not the count, is the contract.
+      for (let page = 0; page < 50; page++) {
+        if (copied >= maxKeys) break;
+        // 0 means the ledger cannot afford a minimal page — stop rather than
+        // `max(1, …)` forcing one that overspends (see copyPageSize).
+        const pageLimit = copyPageSize(cpLedger, cpReserve);
+        if (pageLimit <= 0) break;
+        cpLedger.used += 1;
+        const listed: any = await env.CONTENT.list({ prefix: parsed.from, limit: pageLimit, cursor });
+        if (!listed) { complete = true; break; }
+        const objs: any[] = listed.objects || [];
+        for (const o of objs) {
+          const rel: string = String(o.key).slice(parsed.from.length);
+          if (!rel || rel.endsWith("/")) continue;
+          const dstKey = parsed.to + rel;
+          // A long source relative path can still push the destination past
+          // R2's 1024-byte key limit even though both prefixes were bounded.
+          // Skipping one key loudly beats failing the whole copy at PUT time.
+          if (r2KeyTooLong(dstKey)) { skippedLongKeys += 1; continue; }
+          const existing = await env.CONTENT.head(dstKey);
+          cpLedger.used += 1;
+          if (existing) {
+            if (!overwrite) { skippedExisting += 1; continue; }
+            overwritten += 1;
+          }
+          const src = await env.CONTENT.get(o.key);
+          // Streamed end to end — a 200 MB+ pack must never be buffered.
+          if (!src || !src.body) continue;
+          await env.CONTENT.put(dstKey, src.body, { httpMetadata: { contentType: src.httpMetadata?.contentType ?? guessImageContentType(dstKey) } });
+          cpLedger.used += 2;
+          copied += 1;
+        }
+        if (!listed.truncated) { complete = true; cursor = undefined; break; }
+        cursor = listed.cursor;
+      }
+      if (complete) {
+        // The destination is whole: drop the marker before the rebuild that
+        // would otherwise refuse it.
+        try { await env.CONTENT.delete(markerKey); cpLedger.used += 1; } catch { /* the rebuild below will refuse, which is the safe direction */ }
+      }
+      let manifestStale = false;
+      if (complete) {
+        for (const c of new Set([parsed.fromCat, parsed.toCat])) {
+          // A category outside the copy's own budget can still regen from the
+          // per-file manifest cache, so a partially spent ledger degrades to
+          // "re-run the call" rather than failing.
+          try { await regenerateManifestForCategory(env, c, cpLedger); }
+          catch { manifestStale = true; }
+        }
+      }
+      await auditLog(env, session.user.id, "copy_prefix", null, { from: parsed.from, to: parsed.to, copied, skippedLongKeys, skippedExisting, overwritten, overwrite, complete }, log);
+      return json({
+        ok: true,
+        from: parsed.from,
+        to: parsed.to,
+        copied,
+        skippedLongKeys,
+        // Counted, not swallowed: an operator who meant to replace a pack has
+        // to find out here, not from a student reporting the wrong content.
+        skippedExisting,
+        overwritten,
+        overwrite,
+        ...(skippedExisting > 0 ? { warning: `${skippedExisting} key(s) already existed at the destination and were left alone. Re-run with overwrite:true to replace them.` } : {}),
+        complete,
+        remaining: complete ? 0 : 1,
+        cursor,
+        manifestStale,
+      }, 200, origin, log);
+    }
+    if (request.method === "POST" && path === "/v1/admin/content/validate") {
+      if (!isAdminOrContent(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      // Same large-body budget as create: validating a multi-MB pack must not
+      // 500 on the 1MB readJson cap.
+      let body: any;
+      try {
+        body = await readJsonLarge(request);
+      } catch (err: any) {
+        if (err instanceof Error && /too large/i.test(err.message)) {
+          return json({ errors: ["Request body exceeds the 30MB limit"] }, 200, origin, log);
+        }
+        return json({ errors: ["Invalid JSON body"] }, 200, origin, log);
+      }
+      const ct = typeof body.contentType === "string" ? body.contentType : "";
+      if (!["quiz","bank","flashcard","written","mixed","osce","library","video","exam"].includes(ct)) return json({ error: "Invalid content type" }, 400, origin, log);
+      // Library articles are markdown/html/pdf, not JSON — validating them
+      // here reported every article as "Invalid JSON". Nothing structural
+      // to check server-side yet; treat them as valid.
+      if (ct === "library") return json({ errors: [] }, 200, origin, log);
+      let parsed: any;
+      try { parsed = JSON.parse(typeof body.body === "string" ? body.body : "{}"); } catch (e: any) { return json({ errors: ["Invalid JSON: " + e.message] }, 200, origin, log); }
+      return json({ errors: validateContent(ct, parsed) }, 200, origin, log);
+    }
+    if (request.method === "GET" && path === "/v1/admin/content/pending") {
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      const cohort = adminCohortScope(cohortOf(env), url.searchParams.get("cohort"), "co.cohort_id");
+      const rows = await env.DB.prepare("SELECT co.*, u.username as creator_username, u.display_name as creator_display_name FROM content_objects co JOIN users u ON u.id = co.created_by WHERE co.status = 'pending'" + cohort.clause + " ORDER BY co.submitted_at ASC").bind(...cohort.params).all();
+      return json({ items: rows.results || [] }, 200, origin, log);
+    }
+    if (request.method === "GET" && path === "/v1/admin/content") {
+      const status = url.searchParams.get("status") || "published";
+      const q = (url.searchParams.get("q") || "").trim();
+      const page = clampInt(url.searchParams.get("page"), 1, 100000);
+      const limit = clampInt(url.searchParams.get("limit"), 50, 100);
+      const offset = (page - 1) * limit;
+      const safeStatus = ["draft","pending","published","rejected","all"].includes(status) ? status : "published";
+      const like = q ? "%" + escapeLike(q) + "%" : null;
+      const where: string[] = []; const params: any[] = [];
+      // A content admin sees only what he created. Listing every object meant
+      // an exam pack's id, status and title were one request away, and the
+      // body read below was the only thing left to fix. Admin keeps the whole
+      // index; content admins get their own shelf.
+      if (!isAdmin(session)) { where.push("co.created_by = ?"); params.push(session.user.id); }
+      if (safeStatus !== "all") { where.push("co.status = ?"); params.push(safeStatus); }
+      if (like) { where.push("co.title LIKE ? ESCAPE '\\'"); params.push(like); }
+      // Cohort: absent means every cohort's rows - the staff cross-cohort view
+      // this list has always been - and `?cohort=` only ever narrows it.
+      const cohort = adminCohortScope(cohortOf(env), url.searchParams.get("cohort"), "co.cohort_id");
+      if (!cohort.all) { where.push(cohort.clause.replace(/^ AND /, "")); params.push(...cohort.params); }
+      const whereSql = where.length ? " WHERE " + where.join(" AND ") : "";
+      const [rows, total] = await Promise.all([
+        env.DB.prepare("SELECT co.*, u.username as creator_username FROM content_objects co JOIN users u ON u.id = co.created_by" + whereSql + " ORDER BY co.updated_at DESC LIMIT ? OFFSET ?").bind(...params, limit, offset).all(),
+        env.DB.prepare("SELECT COUNT(*) as n FROM content_objects co JOIN users u ON u.id = co.created_by" + whereSql).bind(...params).first(),
+      ]);
+      return json({ items: rows.results || [], total: (total as any)?.n ?? 0, page, limit }, 200, origin, log);
+    }
+    if (request.method === "POST" && path === "/v1/admin/content") {
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      // Converted packs post their whole body inline — a 228-question bank is
+      // megabytes, far past readJson's 1MB cap. That threw an uncaught "too
+      // large" that surfaced as a bare 500 ("Conversion failed: Internal
+      // server error"). Read large and answer 413 when truly over budget.
+      let body: any;
+      try {
+        body = await readJsonLarge(request);
+      } catch (err: any) {
+        if (err instanceof Error && /too large/i.test(err.message)) {
+          return json({ error: "Request body exceeds the 30MB limit" }, 413, origin, log);
+        }
+        return json({ error: "Invalid JSON body" }, 400, origin, log);
+      }
+      if (!body.contentType || !["quiz","bank","flashcard","written","mixed","osce","library","video","exam"].includes(body.contentType)) return json({ error: "Invalid content type" }, 400, origin, log);
+      const objectId = id();
+      const r2Base = "content/" + body.contentType + "/" + objectId;
+      const title = typeof body.title === "string" ? body.title.trim().slice(0, 200) : null;
+      const rawTarget = typeof body.targetPath === "string" ? body.targetPath.trim().replace(/^\/+|\/+$/g, "") : "";
+      if (rawTarget.includes("..") || rawTarget.includes("\\")) return json({ error: "Invalid targetPath" }, 400, origin, log);
+      const targetPathVal = rawTarget || null;
+      // A pack created with no inline content needs a body the structured
+      // editor can open - `{"title"}` alone landed in the "no structured form"
+      // fallback instead of its engine's editor. Seed the shape each
+      // structured editor expects; library/legacy stay JSON-generic.
+      const SKELETONS: Record<string, unknown> = {
+        quiz: { questions: [] },
+        exam: { questions: [] },
+        bank: { passages: [] },
+        written: { prompts: [] },
+        mixed: { questions: [], prompts: [] },
+        flashcard: { cards: [] },
+        osce: { stations: [] },
+        video: { videos: [] },
+      };
+      const seedContent = body.content || JSON.stringify({ title: title || "Untitled", ...(SKELETONS[body.contentType] as Record<string, unknown> | undefined) }, null, 2);
+      await r2Put(env, r2Draft(r2Base), seedContent);
+      try {
+        await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)").bind(objectId, r2Base, body.contentType, title, body.language || "en", targetPathVal, session.user.id, now(), now(), cohortOf(env)).run();
+      } catch {
+        // Pre-migration DB without target_path column — fall back to the old shape.
+        await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)").bind(objectId, r2Base, body.contentType, title, body.language || "en", session.user.id, now(), now(), cohortOf(env)).run();
+      }
+      await auditLog(env, session.user.id, "create_content", objectId, { title, contentType: body.contentType, targetPath: targetPathVal }, log);
+      return json({ id: objectId, r2KeyBase: r2Base, status: "draft" }, 201, origin, log);
+    }
+    /* ── Re-upload an offline-edited bundle (Content Studio Import) ──
+     *
+     * Body: { packs: [{ id?, publishedKey?, targetPath?, contentType?,
+     * title?, language?, body, expectedUpdatedAt? }], validateFirst?,
+     * dryRun? } — max 10 packs, ~12MB total.
+     *
+     * Each entry updates the pack matched by id (preferred) or publishedKey,
+     * or creates a new draft when neither is given (contentType + title
+     * required). Bodies are validated before any write; a stale
+     * expectedUpdatedAt refuses that item instead of reverting newer work.
+     * Drafts only — publishing stays an explicit separate step. dryRun
+     * resolves + validates without writing, for the import preview.
+     * One bad item fails inline without aborting the rest.
+     */
+    if (request.method === "POST" && path === "/v1/admin/content/import") {
+      if (!isAdminOrContent(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      let payload: any;
+      try {
+        payload = await readJsonBody(request, 12_000_000);
+      } catch (err: any) {
+        if (err instanceof Error && /too large/i.test(err.message)) {
+          return json({ error: "Request body exceeds the 12MB limit — import in smaller batches" }, 413, origin, log);
+        }
+        return json({ error: "Invalid JSON body" }, 400, origin, log);
+      }
+      const packs: unknown[] = Array.isArray(payload?.packs) ? payload.packs : [];
+      if (!packs.length || packs.length > 10) return json({ error: "packs must be an array of 1-10 bundle entries" }, 400, origin, log);
+      const validateFirst = payload?.validateFirst !== false;
+      const dryRun = payload?.dryRun === true;
+      const results: unknown[] = [];
+      for (const p of packs) {
+        const spec = (p ?? {}) as Record<string, unknown>;
+        const ref = typeof spec.id === "string" ? spec.id : typeof spec.publishedKey === "string" ? spec.publishedKey : undefined;
+        try {
+          const text = typeof spec.body === "string" ? spec.body : "";
+          if (!text || text.length > MAX_DRAFT_BODY_BYTES) throw new Error("body must be a non-empty string up to 2 MB");
+          let obj: any = null;
+          if (typeof spec.id === "string" && /^[0-9a-f-]{36}$/i.test(spec.id)) {
+            obj = await env.DB.prepare("SELECT * FROM content_objects WHERE id = ?").bind(spec.id).first<any>();
+            if (!obj) throw new Error("Content object not found");
+          } else if (typeof spec.id === "string" && spec.id.trim()) {
+            throw new Error(`Invalid object id "${spec.id}" — pass a full pack id, a publishedKey, or neither (to create)`);
+          } else if (typeof spec.publishedKey === "string" && spec.publishedKey.trim()) {
+            const key = spec.publishedKey.trim();
+            if (!key.startsWith("content-files/")) throw new Error("publishedKey must start with 'content-files/'");
+            obj = await env.DB.prepare("SELECT * FROM content_objects WHERE published_r2_key = ? AND cohort_id = ?").bind(key, cohortOf(env)).first<any>();
+            if (!obj) throw new Error(`No pack publishes to "${key}" — pass its object id, or omit the key to create a new pack`);
+          }
+          if (obj && !isAdmin(session) && obj.created_by !== session.user.id) throw new Error("Forbidden");
+          const contentType = obj ? obj.content_type : String(spec.contentType ?? "");
+          if (!["quiz", "bank", "flashcard", "written", "mixed", "osce", "library", "video", "exam"].includes(contentType)) throw new Error("Invalid content type");
+          let validationErrors: string[] = [];
+          if (validateFirst && contentType !== "library") {
+            let parsed: unknown;
+            try {
+              parsed = JSON.parse(text);
+            } catch (e: any) {
+              throw new Error(`Invalid JSON: ${e.message}`);
+            }
+            validationErrors = validateContent(contentType, parsed);
+            if (validationErrors.length) throw new Error(`Validation failed: ${validationErrors.slice(0, 5).join("; ")}${validationErrors.length > 5 ? ` (+${validationErrors.length - 5} more)` : ""}`);
+          }
+          if (dryRun) {
+            let previewFailedAssets: { path: string; error: string }[] = [];
+            if (Array.isArray(spec.assets)) {
+              for (const a of (spec.assets as unknown[]).slice(0, ROUNDTRIP_MAX_ASSETS)) {
+                try {
+                  assertImportAssetShape(a);
+                } catch {
+                  previewFailedAssets.push({ path: String((a as any)?.path ?? "?"), error: "Invalid asset entry" });
+                }
+              }
+              if ((spec.assets as unknown[]).length > ROUNDTRIP_MAX_ASSETS) {
+                previewFailedAssets.push({ path: `…${(spec.assets as unknown[]).length - ROUNDTRIP_MAX_ASSETS} more`, error: `At most ${ROUNDTRIP_MAX_ASSETS} assets per pack` });
+              }
+            }
+            results.push({ ok: true, id: obj?.id ?? null, action: obj ? "updated" : "created", title: obj?.title ?? (typeof spec.title === "string" ? spec.title.trim().slice(0, 200) : "Untitled"), valid: validationErrors.length === 0, errors: validationErrors, ...(previewFailedAssets.length ? { failedAssets: previewFailedAssets } : {}) });
+            continue;
+          }
+          const stamp = now();
+          if (obj) {
+            // A bundle carrying a different target would silently set up the
+            // next publish to relocate the pack (the move trap). Re-path
+            // explicitly instead — import never moves packs on its own.
+            const wantTarget = typeof spec.targetPath === "string" ? spec.targetPath.trim().replace(/^\/+|\/+$/g, "").replace(/\.[a-z0-9]+$/i, "") : "";
+            const haveTarget = typeof obj.target_path === "string" ? obj.target_path.trim().replace(/^\/+|\/+$/g, "").replace(/\.[a-z0-9]+$/i, "") : "";
+            if (wantTarget && wantTarget !== haveTarget) {
+              throw new Error(`Bundle target "${wantTarget}" differs from this pack's "${haveTarget || "(none)"}" — re-path the pack explicitly instead of smuggling a move through re-upload`);
+            }
+            const want = spec.expectedUpdatedAt;
+            if (want !== undefined && want !== null && want !== "") {
+              const num = Number(want);
+              if (!Number.isFinite(num)) throw new Error("expectedUpdatedAt must be a number");
+              let newTitle: string | null = null;
+              try { const j = JSON.parse(text); if (typeof j.title === "string") newTitle = j.title.trim().slice(0, 200); } catch {}
+              const swapped: any = await env.DB.prepare("UPDATE content_objects SET title = COALESCE(?, title), updated_at = ? WHERE id = ? AND updated_at = ?").bind(newTitle, stamp, obj.id, num).run();
+              if (((swapped as any)?.meta?.changes ?? 0) === 0) {
+                const fresh = await env.DB.prepare("SELECT updated_at FROM content_objects WHERE id = ?").bind(obj.id).first<any>();
+                throw new Error(`This pack changed since you exported it (your token ${num}, current ${fresh?.updated_at ?? "unknown"}). Re-export and re-apply your edits instead of overwriting it.`);
+              }
+              // Gate first, body second: the conditional row update is the
+              // atomic check, so the R2 write only happens on success.
+              await r2Put(env, r2Draft(obj.r2_key_base), text);
+            } else {
+              // No token: write the body first so a failed R2 write leaves
+              // the row untouched and a retry is clean (mirrors PUT /draft).
+              await r2Put(env, r2Draft(obj.r2_key_base), text);
+              let newTitle: string | null = null;
+              try { const j = JSON.parse(text); if (typeof j.title === "string") newTitle = j.title.trim().slice(0, 200); } catch {}
+              await env.DB.prepare("UPDATE content_objects SET title = COALESCE(?, title), updated_at = ? WHERE id = ?").bind(newTitle, stamp, obj.id).run();
+            }
+            const importAssets = await writeImportAssetsHttp(env, obj.r2_key_base, spec.assets);
+            await auditLog(env, session.user.id, "import_content", obj.id, { action: "updated", title: obj.title, assetsUploaded: importAssets.uploaded, assetsFailed: importAssets.failed.length }, log);
+            results.push({
+              ok: true, id: obj.id, action: "updated", title: obj.title, updatedAt: stamp,
+              ...(importAssets.uploaded || importAssets.failed.length ? { assetsUploaded: importAssets.uploaded, failedAssets: importAssets.failed } : {}),
+            });
+          } else {
+            const title = typeof spec.title === "string" ? spec.title.trim().slice(0, 200) : "";
+            if (!title) throw new Error("title required for newly created packs");
+            const objectId = id();
+            const r2Base = "content/" + contentType + "/" + objectId;
+            const rawTarget = typeof spec.targetPath === "string" ? spec.targetPath.trim().replace(/^\/+|\/+$/g, "") : "";
+            if (rawTarget.includes("..") || rawTarget.includes("\\")) throw new Error("Invalid targetPath");
+            await r2Put(env, r2Draft(r2Base), text);
+            const createdAssets = await writeImportAssetsHttp(env, r2Base, spec.assets);
+            try {
+              await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)").bind(objectId, r2Base, contentType, title, spec.language === "ar" ? "ar" : "en", rawTarget || null, session.user.id, stamp, stamp, cohortOf(env)).run();
+            } catch {
+              await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)").bind(objectId, r2Base, contentType, title, spec.language === "ar" ? "ar" : "en", session.user.id, stamp, stamp, cohortOf(env)).run();
+            }
+            await auditLog(env, session.user.id, "import_content", objectId, { action: "created", title, contentType, assetsUploaded: createdAssets.uploaded, assetsFailed: createdAssets.failed.length }, log);
+            results.push({
+              ok: true, id: objectId, action: "created", title, updatedAt: stamp,
+              ...(createdAssets.uploaded || createdAssets.failed.length ? { assetsUploaded: createdAssets.uploaded, failedAssets: createdAssets.failed } : {}),
+            });
+          }
+        } catch (e: any) {
+          results.push({ ok: false, id: typeof ref === "string" ? ref : undefined, error: String(e?.message ?? e) });
+        }
+      }
+      const succeeded = results.filter((r: any) => (r as any).ok !== false).length;
+      return json({ total: results.length, succeeded, failed: results.length - succeeded, ...(dryRun ? { dryRun: true } : {}), results }, 200, origin, log);
+    }
+
+    /* ── Lookup content_object by student-facing R2 key (unified browser) ──
+     *
+     * Two ways a managed object can map to a content-files/.../...json key:
+     *   1. The object's hybrid target path (computed at publish time via
+     *      hybridPublish()) matches the requested key exactly.
+     *   2. The object's id appears as the basename of the R2 key (fallback
+     *      used when no explicit targetPath was supplied at publish time).
+     *
+     * Returns 200 + object row, or 404 if no managed object claims the key.
+     */
+    if (request.method === "GET" && path === "/v1/admin/content/by-r2-key") {
+      if (!isAdminOrContent(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      const key = (url.searchParams.get("key") || "").trim();
+      if (!key || !key.startsWith("content-files/")) return json({ error: "key must start with content-files/" }, 400, origin, log);
+      if (key.includes("..") || key.includes("\\")) return json({ error: "Invalid key" }, 400, origin, log);
+      const rel = key.slice("content-files/".length);
+      const slash = rel.indexOf("/");
+      if (slash <= 0) return json({ found: false }, 200, origin, log);
+      const category = rel.slice(0, slash);
+      const fileSegment = rel.slice(slash + 1);
+
+      // Fast path: an object that published to this exact key (covers custom
+      // targetPath publishes that the basename reconstruction below misses).
+      try {
+        const byPublished = await env.DB.prepare("SELECT co.*, u.username as creator_username FROM content_objects co JOIN users u ON u.id = co.created_by WHERE co.published_r2_key = ? AND co.cohort_id = ?").bind(key, cohortOf(env)).first<any>();
+        if (byPublished) return json({ found: true, object: byPublished }, 200, origin, log);
+      } catch {}
+
+      // Pull all candidate objects whose content_type maps to this category.
+      // Cheap query — content_objects is small.
+      const typeForCat = CATEGORY_TYPE_TO_TYPE[category];
+      if (!typeForCat) return json({ found: false }, 200, origin, log);
+      const rows = await env.DB.prepare(
+        "SELECT co.*, u.username as creator_username FROM content_objects co JOIN users u ON u.id = co.created_by WHERE co.content_type IN (" + typeForCat.map(() => "?").join(",") + ")"
+      ).bind(...typeForCat).all<any>();
+      for (const obj of rows.results || []) {
+        // Reconstruct the hybrid target path that hybridPublish() would
+        // have written for this object — same logic as in hybridPublish().
+        const tail = (obj.r2_key_base || "").split("/").pop();
+        if (!tail) continue;
+        const expected = obj.content_type === "library" ? `${tail}.md` : `${tail}.json`;
+        if (fileSegment === expected) {
+          return json({ found: true, object: obj }, 200, origin, log);
+        }
+      }
+      return json({ found: false }, 200, origin, log);
+    }
+
+    /* ── Adopt a loose R2 file as a managed content_object ──
+     *
+     * Body: { key: "content-files/<category>/<path>", contentType?, title?, language? }
+     *  - contentType is inferred from the file extension / category if absent.
+     *  - title defaults to the filename without extension.
+     *  - language defaults to "en".
+     *
+     * Steps:
+     *   1. Fetch the raw body from the loose key (must exist).
+     *   2. Infer contentType from path + category.
+     *   3. Create a new content_objects row (status=draft).
+     *   4. Copy the body into content/<type>/<uuid>/draft.json.
+     *   5. Copy the pack's `images/` and `media/` folders into
+     *      content/<type>/<uuid>/, so the object owns its own assets — the
+     *      admin preview and every later publish read them from there.
+     *   6. Leave the original content-files/.../key as-is — it remains the
+     *      student-facing copy. The admin can publish the draft (which will
+     *      overwrite the student copy via hybridPublish) when ready.
+     *
+     * If a managed object already exists for this key, return its id without
+     * making a new one (idempotent).
+     */
+    if (request.method === "POST" && path === "/v1/admin/content/adopt") {
+      if (!isAdminOrContent(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      const body = await readJson(request);
+      const key = typeof body.key === "string" ? body.key.trim() : "";
+      if (!key || !key.startsWith("content-files/")) return json({ error: "key must start with content-files/" }, 400, origin, log);
+      if (key.includes("..") || key.includes("\\")) return json({ error: "Invalid key" }, 400, origin, log);
+      // Pull the raw body
+      const raw = await env.CONTENT.get(key);
+      if (!raw) return json({ error: "R2 key not found" }, 404, origin, log);
+      const text = await raw.text();
+
+      // Idempotency: if there's already a managed object that maps to this
+      // key, return it. Two paths — the exact published_r2_key (covers
+      // custom targetPath publishes) and the default basename match.
+      const rel = key.slice("content-files/".length);
+      const slash = rel.indexOf("/");
+      if (slash <= 0) return json({ error: "Invalid key shape" }, 400, origin, log);
+      const category = rel.slice(0, slash);
+      const fileSegment = rel.slice(slash + 1);
+      const tail = fileSegment.split("/").pop() ?? fileSegment;
+      const idBase = tail.replace(/\.[^.]+$/, "");
+      const expectedKeyFor = (ct: string, oid: string) => ct === "library" ? `${oid}.md` : `${oid}.json`;
+      // Idempotency check 1 — an object previously adopted from this exact
+      // key (origin_r2_key). Without this, re-adopting an adopted draft
+      // created another content_object every time: drafts have
+      // published_r2_key = NULL and never match the basename shape below.
+      try {
+        const byOrigin = await env.DB.prepare("SELECT * FROM content_objects WHERE origin_r2_key = ?").bind(key).first<any>();
+        if (byOrigin) {
+          return json({ id: byOrigin.id, r2KeyBase: byOrigin.r2_key_base, status: byOrigin.status, adopted: false, alreadyExisted: true }, 200, origin, log);
+        }
+      } catch {}
+      // Idempotency check 2 — an object that published to this exact key.
+      try {
+        const byPublished = await env.DB.prepare("SELECT * FROM content_objects WHERE published_r2_key = ? AND cohort_id = ?").bind(key, cohortOf(env)).first<any>();
+        if (byPublished) {
+          return json({ id: byPublished.id, r2KeyBase: byPublished.r2_key_base, status: byPublished.status, adopted: false, alreadyExisted: true }, 200, origin, log);
+        }
+      } catch {}
+      const candidateTypes = CATEGORY_TYPE_TO_TYPE[category] || [];
+      for (const ct of candidateTypes) {
+        const row = await env.DB.prepare("SELECT * FROM content_objects WHERE content_type = ? AND r2_key_base LIKE ?").bind(ct, `content/${ct}/%`).all<any>();
+        for (const obj of row.results || []) {
+          if (fileSegment === expectedKeyFor(obj.content_type, obj.id)) {
+            return json({ id: obj.id, r2KeyBase: obj.r2_key_base, status: obj.status, adopted: false, alreadyExisted: true }, 200, origin, log);
+          }
+        }
+      }
+
+      // Infer content_type. Priority: explicit body.contentType → by extension → by category.
+      let contentType: string | undefined = typeof body.contentType === "string" ? body.contentType : undefined;
+      if (!contentType) {
+        if (fileSegment.endsWith(".md") || fileSegment.endsWith(".html") || fileSegment.endsWith(".pdf") || fileSegment.endsWith(".epub")) contentType = "library";
+        else if (fileSegment.endsWith(".json")) {
+          // sniff the JSON body for shape hints
+          try {
+            const j = JSON.parse(text);
+            const jHasMcq = (Array.isArray(j.questions) && j.questions.length > 0) ||
+              (Array.isArray(j.passages) && j.passages.length > 0);
+            const jHasWritten = Array.isArray(j.prompts) && j.prompts.length > 0;
+            if (typeof j.type === "string" && j.type.trim()) contentType = j.type.trim();
+            else if (jHasMcq && jHasWritten) contentType = "mixed";
+            else if (Array.isArray(j.questions)) contentType = "quiz";
+            else if (Array.isArray(j.passages)) contentType = "bank";
+            else if (Array.isArray(j.prompts)) contentType = "written";
+            else if (Array.isArray(j.cards) || Array.isArray(j.decks) || Array.isArray(j.subdecks)) contentType = "flashcard";
+            else if (Array.isArray(j.stations)) contentType = "osce";
+            else if (Array.isArray(j.videos)) contentType = "video";
+          } catch {}
+        }
+      }
+      if (!contentType) {
+        // fall back to category → type
+        const byCat = CATEGORY_TO_DEFAULT_TYPE[category];
+        contentType = byCat;
+      }
+      if (!contentType || !["quiz","bank","flashcard","written","mixed","osce","library","video","exam"].includes(contentType)) {
+        return json({ error: "Could not infer contentType; pass it explicitly" }, 400, origin, log);
+      }
+
+      const objectId = id();
+      const r2Base = "content/" + contentType + "/" + objectId;
+      const title = (typeof body.title === "string" ? body.title.trim() : "") || idBase.replace(/[-_]+/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase());
+      const language = (typeof body.language === "string" ? body.language.trim() : "") || "en";
+      await r2Put(env, r2Draft(r2Base), text);
+      // Copy the pack's asset folders alongside the body, so the managed object
+      // owns its images and audio instead of borrowing the raw tree's.
+      //
+      // This is not a nicety. An object with no assets of its own has no way to
+      // show a picture of itself: the admin editor reads a card's image through
+      // `<r2_key_base>/images/<name>` and got nothing, so every image in an
+      // adopted pack rendered broken in the editor while the identical image
+      // loaded fine for a student reading the still-published copy. Worse, it
+      // publishes a pack with NO images — hybridPublish copies assets out of
+      // this same folder, so re-publishing an adopted pack to a different target
+      // path dropped every image in it. Both failures were masked only by the
+      // raw tree happening to still hold them at the same location.
+      const originFolder = key.slice(0, key.lastIndexOf("/") + 1);
+      let adoptedAssetKeys: string[] = [];
+      let adoptAssetsTruncated = false;
+      const adoptLedger: OpLedger = ledgerFrom(env);
+      try {
+        const copied = await copyPackAssets(env, originFolder, `${r2Base}/`, PACK_ASSET_FOLDERS, adoptLedger);
+        adoptedAssetKeys = copied.written;
+        if (copied.truncated) {
+          console.warn("adopt asset copy truncated (invocation budget)", key);
+          adoptAssetsTruncated = true;
+        }
+        if (copied.failed.length) {
+          console.error("adopt asset copy incomplete:", key, copied.failed.slice(0, 10));
+          adoptAssetsTruncated = true;
+        }
+      } catch (e) {
+        // Best-effort, like the publish-side copy: a missing image must not
+        // fail the adoption itself.
+        console.error("adopt asset copy failed:", e);
+      }
+      await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, origin_r2_key, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)").bind(objectId, r2Base, contentType, title.slice(0, 200), language, session.user.id, now(), now(), key, cohortOf(env)).run();
+      await auditLog(env, session.user.id, "adopt_content", objectId, { key, contentType, title, assets: adoptedAssetKeys.length, assetsTruncated: adoptAssetsTruncated }, log);
+      return json({ id: objectId, r2KeyBase: r2Base, status: "draft", adopted: true, alreadyExisted: false, assets: adoptedAssetKeys.length, assetsTruncated: adoptAssetsTruncated }, 201, origin, log);
+    }
+
+    const cim = path.match(/^\/v1\/admin\/content\/([^/]+)(\/(.+))?$/);
+    if (cim) {
+      const objectId = cim[1]; const action = cim[3] || null;
+      if (["pending","upload-file","r2-keys","r2-key","r2-content","r2-rename","r2-rename-prefix","r2-delete-prefix","r2-folder","regenerate-manifest","validate","by-r2-key","adopt","publish-staged","discard-staged","backfill","import"].includes(objectId)) return json({ error: "Not found" }, 404, origin, log);
+      const obj = await env.DB.prepare("SELECT * FROM content_objects WHERE id = ?").bind(objectId).first<any>();
+      if (!obj) return json({ error: "Content not found" }, 404, origin, log);
+      // Ownership gates the READ side too. A content admin may work on his own
+      // objects and any admin may open anything, but a pack he did not create
+      // is not his to read — an exam pack's draft carries the answer key, and
+      // the publish path refuses exams precisely so that key never leaves the
+      // staff who own them. Mutating branches below keep their own checks.
+      const canReadObject = isAdmin(session) || obj.created_by === session.user.id;
+      const denyUnreadable = () => json({ error: "Forbidden" }, 403, origin, log);
+
+      if (request.method === "PUT" && action === "asset") {
+        if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+        if (!isAdmin(session) && obj.created_by !== session.user.id) return json({ error: "Forbidden" }, 403, origin, log);
+        let rel = (url.searchParams.get("path") || "").trim().replace(/^\/+|\/+$/g, "");
+        if (!rel || rel.includes("..") || rel.includes("\\")) return json({ error: "Invalid path" }, 400, origin, log);
+        if (!rel.includes("/")) {
+          rel = `images/${rel}`;
+        }
+        const r2Key = `${obj.r2_key_base}/${rel}`;
+        let contentType = request.headers.get("content-type") || guessImageContentType(rel);
+
+        let payload: any;
+        if (contentType.includes("application/json")) {
+          const body = await readJsonLarge(request);
+          const raw = typeof body.body === "string" ? body.body : "";
+          if (raw.startsWith("data:")) {
+            const b64 = (raw.split(",")[1] ?? "").replace(/\s+/g, "");
+            const binary = atob(b64);
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+            payload = bytes;
+            contentType = raw.slice(5, raw.indexOf(";")) || guessImageContentType(rel);
+          } else {
+            payload = raw;
+          }
+        } else {
+          payload = request.body || (await request.arrayBuffer());
+        }
+
+        await env.CONTENT.put(r2Key, payload, { httpMetadata: { contentType } });
+        await env.DB.prepare("UPDATE content_objects SET updated_at = ? WHERE id = ?").bind(now(), objectId).run();
+        await auditLog(env, session.user.id, "upload_asset", objectId, { key: r2Key, relPath: rel }, log);
+        return json({ ok: true, key: r2Key, relPath: rel }, 200, origin, log);
+      }
+      if (request.method === "GET" && action === "asset") {
+        if (!canReadObject) return denyUnreadable();
+        if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+        let rel = (url.searchParams.get("path") || "").trim().replace(/^\/+|\/+$/g, "");
+        if (!rel || rel.includes("..") || rel.includes("\\")) return json({ error: "Invalid path" }, 400, origin, log);
+        if (!rel.includes("/")) {
+          rel = `images/${rel}`;
+        }
+        const r2Key = `${obj.r2_key_base}/${rel}`;
+        let asset = await env.CONTENT.get(r2Key);
+        if (!asset) {
+          // An object does not always own its assets, and "no image" is the
+          // wrong answer when the file demonstrably exists — the student is
+          // being served that very image right now. Three places, in order of
+          // how authoritative they are for the object being edited:
+          //
+          //   1. its own base        — uploaded or adopted with its assets
+          //   2. the pack it was adopted from (origin_r2_key) — set only by adopt
+          //   3. where it publishes  (published_r2_key) — set for every PUBLISHED
+          //      object, and the one that matters: a bulk import can create and
+          //      publish 80 objects straight over pre-existing raw packs, and
+          //      those have no origin at all while their images sit in the
+          //      published tree beside them. Measured 2026-10-01 on osler-mu61:
+          //      80/80 flashcard objects had origin_r2_key = NULL and empty
+          //      <r2_key_base>/images/, so only this step resolves them.
+          const folders = [obj.origin_r2_key, obj.published_r2_key]
+            .filter((k): k is string => typeof k === "string" && k.length > 0)
+            .map((k) => k.replace(/[^/]*$/, ""));
+          for (const folder of folders) {
+            if (!folder) continue;
+            asset = await env.CONTENT.get(`${folder}${rel}`);
+            if (asset) break;
+          }
+        }
+        if (!asset) return json({ error: "Asset not found" }, 404, origin, log);
+        const buf = await asset.arrayBuffer();
+        // Executable content types must download, never render inline —
+        // mirrors the public /v1/content/ endpoint's force-download rule.
+        // What the object may be served as is decided here, on the serve path,
+        // because the stored type is the uploader's and this object can be
+        // reached by more than one route.
+        const assetServe = contentServeDecision(asset.httpMetadata?.contentType, rel, guessImageContentType(rel));
+        return new Response(buf, {
+          status: 200,
+          headers: {
+            "content-type": assetServe.contentType,
+            "cache-control": "no-cache",
+            ...(assetServe.contentDisposition ? { "content-disposition": assetServe.contentDisposition } : {}),
+            ...(assetServe.contentSecurityPolicy ? { "content-security-policy": assetServe.contentSecurityPolicy } : {}),
+            ...cors(origin),
+            ...SECURITY_HEADERS,
+          } as any,
+        });
+      }
+
+      if (request.method === "PATCH" && action === "schedule") {
+        if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+        const body = await readJson(request);
+        const updates: string[] = []; const sp: any[] = [];
+        if (body.publishAt !== undefined) { updates.push("scheduled_publish_at = ?"); sp.push(body.publishAt === null ? null : Number(body.publishAt)); }
+        if (body.unpublishAt !== undefined) { updates.push("scheduled_unpublish_at = ?"); sp.push(body.unpublishAt === null ? null : Number(body.unpublishAt)); }
+        if (!updates.length) return json({ error: "Provide publishAt and/or unpublishAt" }, 400, origin, log);
+        updates.push("updated_at = ?"); sp.push(now(), objectId);
+        await env.DB.prepare("UPDATE content_objects SET " + updates.join(", ") + " WHERE id = ?").bind(...sp).run();
+        await auditLog(env, session.user.id, "schedule_content", objectId, { title: obj.title, publishAt: body.publishAt ?? null, unpublishAt: body.unpublishAt ?? null }, log);
+        return json({ ok: true }, 200, origin, log);
+      }
+      if (request.method === "GET" && !action) {
+        if (!canReadObject) return denyUnreadable();
+        // Artifact editors only need row metadata; avoid reading and
+        // serializing a potentially multi-megabyte EPUB/PDF body to the UI.
+        const artifactKey = obj.published_r2_key || obj.target_path || "";
+        if (
+          url.searchParams.get("skipBinaryArtifactBody") === "1" &&
+          obj.content_type === "library" &&
+          /\.(?:pdf|epub)$/i.test(artifactKey)
+        ) {
+          return json({ ...obj, body: null }, 200, origin, log);
+        }
+        // ?slot=draft|pending|published reads one slot explicitly (the bundle
+        // export wants the editable draft even for published packs). Default
+        // keeps the status-driven slot.
+        const slot = url.searchParams.get("slot");
+        const bodyKey = slot === "draft" ? r2Draft(obj.r2_key_base)
+          : slot === "pending" ? r2Pending(obj.r2_key_base)
+          : slot === "published" ? r2Published(obj.r2_key_base)
+          : obj.status === "published"
+          ? r2Published(obj.r2_key_base)
+          : obj.status === "pending"
+            ? r2Pending(obj.r2_key_base)
+            : r2Draft(obj.r2_key_base);
+        return json({ ...obj, body: await r2Get(env, bodyKey) ?? null }, 200, origin, log);
+      }
+      if (request.method === "GET" && action === "diff") {
+        if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+        const [pending, published] = await Promise.all([r2Get(env, r2Pending(obj.r2_key_base)), r2Get(env, r2Published(obj.r2_key_base))]);
+        return json({ pending: pending ?? null, published: published ?? null }, 200, origin, log);
+      }
+      if (request.method === "PUT" && action === "draft") {
+        if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+        if (!isAdmin(session) && obj.created_by !== session.user.id) return json({ error: "Forbidden" }, 403, origin, log);
+        const body = await request.text();
+        // Draft saves carry the whole pack inline — same 30MB budget as
+        // create/validate, with a message that says what actually happened
+        // (the old 1MB cap reported "Invalid body" for a perfectly valid one).
+        if (!body) return json({ error: "Draft body is empty" }, 400, origin, log);
+        if (body.length > 30_000_000) return json({ error: "Draft body exceeds the 30MB limit" }, 413, origin, log);
+        // Optimistic concurrency: a save based on a stale load (another tab,
+        // another admin, or an agent that read the pack a while ago) would
+        // silently revert newer work — autosave makes this a certainty, not a
+        // race. When the editor sends the updated_at it loaded, the write only
+        // lands if nothing changed since. Absent token = legacy behavior.
+        const expected = url.searchParams.get("expectedUpdatedAt");
+        const stamp = now();
+        if (expected !== null && expected !== "") {
+          const want = Number(expected);
+          if (!Number.isFinite(want)) return json({ error: "expectedUpdatedAt must be a number" }, 400, origin, log);
+          const swapped = await env.DB.prepare("UPDATE content_objects SET title = COALESCE(?, title), updated_at = ? WHERE id = ? AND updated_at = ?")
+            .bind((() => { try { const j = JSON.parse(body); return typeof j.title === "string" ? j.title.trim().slice(0, 200) : null; } catch { return null; } })(), stamp, objectId, want).run();
+          if ((swapped.meta?.changes ?? 0) === 0) {
+            const fresh = await env.DB.prepare("SELECT updated_at FROM content_objects WHERE id = ?").bind(objectId).first<any>();
+            return json({ error: "This pack changed since you opened it — reload the latest version and re-apply your edits instead of overwriting it.", currentUpdatedAt: fresh?.updated_at ?? null }, 409, origin, log);
+          }
+          await r2Put(env, r2Draft(obj.r2_key_base), body);
+          return json({ ok: true, updatedAt: stamp }, 200, origin, log);
+        }
+        await r2Put(env, r2Draft(obj.r2_key_base), body);
+        let newTitle: string | null = null;
+        try { const j = JSON.parse(body); if (typeof j.title === "string") newTitle = j.title.trim().slice(0, 200); } catch {}
+        await env.DB.prepare("UPDATE content_objects SET title = COALESCE(?, title), updated_at = ? WHERE id = ?").bind(newTitle, stamp, objectId).run();
+        return json({ ok: true, updatedAt: stamp }, 200, origin, log);
+      }
+      if (request.method === "POST" && action === "sync-from-live") {
+        // Heal a draft that fell behind its own student file (hotfix written
+        // outside the draft flow, then a publish refused by the divergence
+        // guard). Copies the live bytes students see into the draft slot —
+        // never the reverse — so this can only rescue content, never delete
+        // it. Discards any unsaved draft edits by design; the 409 dialog
+        // names that before calling.
+        if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+        if (!isAdmin(session) && obj.created_by !== session.user.id) return json({ error: "Forbidden" }, 403, origin, log);
+        let expected: unknown;
+        try { const b: any = await request.clone().json(); expected = b?.expectedUpdatedAt; } catch { expected = undefined; }
+        try {
+          const res = await syncDraftFromLive(
+            {
+              r2Get: (key) => r2Get(env, key),
+              r2Put: (key, text) => r2Put(env, key, text),
+              db: env.DB,
+              draftKey: (base) => r2Draft(base),
+            },
+            obj,
+            expected,
+          );
+          await auditLog(env, session.user.id, "sync_draft_from_live", objectId, { title: obj.title, bytes: res.bytes }, log);
+          return json({ ok: true, updatedAt: res.updatedAt, bytes: res.bytes }, 200, origin, log);
+        } catch (e: any) {
+          const msg = String(e?.message ?? "Sync failed");
+          if (msg.startsWith("SYNC_NO_KEY")) return json({ error: "This pack was never published, so there is no live file to load — edit the draft instead" }, 400, origin, log);
+          if (msg.startsWith("SYNC_NO_LIVE")) return json({ error: "The live student file is missing — it may have been deleted outside the app" }, 404, origin, log);
+          if (msg.startsWith("SYNC_STALE")) {
+            const fresh = await env.DB.prepare("SELECT updated_at FROM content_objects WHERE id = ?").bind(objectId).first<any>();
+            return json({ error: "This pack changed since you opened it — reload and retry instead of overwriting it.", currentUpdatedAt: fresh?.updated_at ?? null }, 409, origin, log);
+          }
+          throw e;
+        }
+      }
+      if (request.method === "POST" && action === "submit") {
+        if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+        if (!isAdmin(session) && obj.created_by !== session.user.id) return json({ error: "Forbidden" }, 403, origin, log);
+        if (obj.status === "published") return json({ error: "Published objects cannot be submitted — unpublish to draft first" }, 400, origin, log);
+        const draft = await r2Get(env, r2Draft(obj.r2_key_base));
+        if (!draft) return json({ error: "Draft is empty" }, 400, origin, log);
+        await r2Put(env, r2Pending(obj.r2_key_base), draft);
+        const submitStamp = now();
+        await env.DB.prepare("UPDATE content_objects SET status = 'pending', submitted_at = ?, reviewed_by = NULL, reviewed_at = NULL, rejection_reason = NULL, updated_at = ? WHERE id = ?").bind(submitStamp, submitStamp, objectId).run();
+        await auditLog(env, session.user.id, "submit_content", objectId, { title: obj.title }, log);
+        return json({ ok: true, status: "pending", updatedAt: submitStamp }, 200, origin, log);
+      }
+      if (request.method === "POST" && action === "reject") {
+        if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+        const body = await readJson(request);
+        const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 1000) : "";
+        await env.DB.prepare("UPDATE content_objects SET status = 'rejected', reviewed_by = ?, reviewed_at = ?, rejection_reason = ?, updated_at = ? WHERE id = ?").bind(session.user.id, now(), reason || null, now(), objectId).run();
+        await auditLog(env, session.user.id, "reject", objectId, { title: obj.title, reason }, log);
+        return json({ ok: true, status: "rejected" }, 200, origin, log);
+      }
+      if (request.method === "POST" && action === "publish") {
+        if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+        // Exam packs carry the answer key and are served to students ONLY
+        // through the sanitized /v1/exams endpoints. Publishing one to
+        // content-files/ would leak `correct` + explanations to anyone.
+        if (obj.content_type === "exam") return json({ error: "Exam packs are never published directly — students get them through the Exams panel with the answer key stripped. Convert the exam to a quiz/bank first (Admin → Exams → Convert)." }, 400, origin, log);
+        if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+        const draft = await r2Get(env, r2Draft(obj.r2_key_base));
+        if (!draft) return json({ error: "Draft is empty" }, 400, origin, log);
+        let targetPath: string | null = null; let doHybrid = true; let allowMove = false; let force = false; let silent = false;
+        try { const b: any = await request.clone().json(); if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, ""); if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log); if (b.hybrid === false) doHybrid = false; if (b.allowMove === true) allowMove = true; if (b.force === true) force = true; if (b.silent === true) silent = true; } catch {}
+        if (targetPath) { try { await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(targetPath, objectId).run(); (obj as any).target_path = targetPath; } catch {} }
+        let pub = { hybridKeys: [] as string[], moved: false, previousKey: obj.published_r2_key ?? null, publishedKey: obj.published_r2_key ?? "" };
+        if (doHybrid) {
+          try {
+            pub = await hybridPublish(env, obj, draft, targetPath, { allowMove, force, silent });
+          } catch (e: any) {
+            const msg = String(e?.message ?? "Publish failed");
+            if (msg.startsWith("Refusing to ")) return json({ error: msg }, 409, origin, log);
+            throw e;
+          }
+          // Mirror the draft into the published slot only now that the
+          // student file landed — see publishContentObject.
+          await r2Put(env, r2Published(obj.r2_key_base), draft);
+        }
+        const hybridKeys = pub.hybridKeys;
+        if (!doHybrid) {
+          // Publishing without a student-facing copy — drop any stale key
+          // from a previous hybrid publish.
+          try { await env.DB.prepare("UPDATE content_objects SET published_r2_key = NULL WHERE id = ?").bind(objectId).run(); } catch {}
+        }
+        const publishStamp = now();
+        await env.DB.prepare("UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ?").bind(session.user.id, publishStamp, publishStamp, objectId).run();
+        const assetReport = lastAssetCopyReports.get(objectId);
+        const assetsTruncated = assetReport?.truncated === true;
+        const assetsFailed = assetReport?.failed.length ?? 0;
+        const assetsSkipped = assetReport?.skipped.length ?? 0;
+        await auditLog(env, session.user.id, "publish_direct", objectId, { title: obj.title, hybridKeys, moved: pub.moved, previousKey: pub.previousKey, assetsTruncated, assetsFailed, assetsSkipped, silent }, log);
+        return json({ ok: true, status: "published", hybridKeys, moved: pub.moved, previousKey: pub.previousKey, publishedKey: pub.publishedKey, assetsTruncated, assetsFailed, assetsSkipped, updatedAt: publishStamp }, 200, origin, log);
+      }
+      if (request.method === "POST" && action === "approve") {
+        if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+        // Same answer-key guard as direct publish — see the publish branch.
+        if (obj.content_type === "exam") return json({ error: "Exam packs are served through the Exams panel, not the public content routes. Convert the exam to a quiz/bank first." }, 400, origin, log);
+        if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+        const pending = await r2Get(env, r2Pending(obj.r2_key_base));
+        if (!pending) return json({ error: "No pending snapshot found" }, 400, origin, log);
+        let targetPath: string | null = null; let allowMove = false; let force = false; let silent = false;
+        try { const b: any = await request.clone().json(); if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, ""); if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log); if (b.allowMove === true) allowMove = true; if (b.force === true) force = true; if (b.silent === true) silent = true; } catch {}
+        if (targetPath) { try { await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(targetPath, objectId).run(); (obj as any).target_path = targetPath; } catch {} }
+        let hybridKeys: string[] = []; let moved = false; let previousKey: string | null = obj.published_r2_key ?? null; let publishedKey = obj.published_r2_key ?? "";
+        try {
+          const pub = await hybridPublish(env, obj, pending, targetPath, { allowMove, force, silent });
+          hybridKeys = pub.hybridKeys; moved = pub.moved; previousKey = pub.previousKey; publishedKey = pub.publishedKey;
+        } catch (e: any) {
+          const msg = String(e?.message ?? "Approve failed");
+          if (msg.startsWith("Refusing to ")) return json({ error: msg }, 409, origin, log);
+          throw e;
+        }
+        // Mirror into the published slot only now that the student file
+        // landed — see publishContentObject.
+        await r2Put(env, r2Published(obj.r2_key_base), pending);
+        await env.DB.prepare("UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ?").bind(session.user.id, now(), now(), objectId).run();
+        const assetReport = lastAssetCopyReports.get(objectId);
+        const assetsTruncated = assetReport?.truncated === true;
+        const assetsFailed = assetReport?.failed.length ?? 0;
+        const assetsSkipped = assetReport?.skipped.length ?? 0;
+        await auditLog(env, session.user.id, "approve", objectId, { title: obj.title, hybridKeys, moved, previousKey, assetsTruncated, assetsFailed, assetsSkipped, silent }, log);
+        return json({ ok: true, status: "published", hybridKeys, moved, previousKey, publishedKey, assetsTruncated, assetsFailed, assetsSkipped }, 200, origin, log);
+      }
+      if (request.method === "POST" && action === "validate") {
+        // Validation reads the draft and returns what is wrong with it, which is
+        // a read of the author's content by another name: without this gate a
+        // content_admin could make the worker parse any draft in the instance
+        // and hand back its validation errors. Same owner-or-admin gate as the
+        // body GET above.
+        if (!canReadObject) return denyUnreadable();
+        // Library content is markdown/html/pdf — not JSON-parseable, and
+        // validating it reported every article as invalid.
+        if (obj.content_type === "library") return json({ errors: [] }, 200, origin, log);
+        let body: string | null = null;
+        try { const parsed: any = await request.clone().json(); if (typeof parsed.body === "string") body = parsed.body; } catch {}
+        if (body == null) body = await r2Get(env, r2Draft(obj.r2_key_base));
+        if (body == null) return json({ errors: ["Draft is empty"] }, 200, origin, log);
+        let parsed: any;
+        try { parsed = JSON.parse(body); } catch (e: any) { return json({ errors: ["Invalid JSON: " + e.message] }, 200, origin, log); }
+        return json({ errors: validateContent(obj.content_type, parsed) }, 200, origin, log);
+      }
+      if (request.method === "POST" && action === "unpublish") {
+        if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+        // Drop the student-facing hybrid copy too — flipping status alone
+        // left content-files/<cat>/<path> live and students kept serving it.
+        const staleKey = obj.published_r2_key;
+        if (staleKey && env.CONTENT) {
+          try { await env.CONTENT.delete(staleKey); } catch (e) { console.error("unpublish r2 cleanup failed:", e); }
+        }
+        // published_body_sha1 may not exist on a not-yet-migrated DB — fall
+        // back to the pre-migration column set rather than failing the
+        // unpublish itself.
+        try {
+          await env.DB.prepare("UPDATE content_objects SET status = 'draft', published_r2_key = NULL, published_body_sha1 = NULL, updated_at = ? WHERE id = ?").bind(now(), objectId).run();
+        } catch {
+          await env.DB.prepare("UPDATE content_objects SET status = 'draft', published_r2_key = NULL, updated_at = ? WHERE id = ?").bind(now(), objectId).run();
+        }
+        if (staleKey && staleKey.startsWith("content-files/")) {
+          const rel = staleKey.slice("content-files/".length);
+          const cat = rel.split("/")[0];
+          if (cat && cat in CATEGORY_TYPE_MAP) {
+            try { await updateManifestIncremental(env, cat, [rel]); } catch (e) { try { await regenerateManifestForCategory(env, cat); } catch {} }
+          }
+        }
+        await auditLog(env, session.user.id, "unpublish", objectId, { title: obj.title }, log);
+        return json({ ok: true, status: "draft" }, 200, origin, log);
+      }
+      if (request.method === "DELETE" && !action) {
+        if (!isAdmin(session) && (obj.created_by !== session.user.id || obj.status === "published")) return json({ error: "Forbidden" }, 403, origin, log);
+        // Snapshot before deletion — needed for the manifest rebuild below.
+        const pubKey = obj.published_r2_key;
+        if (obj.r2_key_base) await deleteManagedBase(env, obj.r2_key_base);
+        // Remove the student-facing hybrid copy so a deleted object stops
+        // being served from content-files/.
+        if (pubKey && env.CONTENT) {
+          try { await env.CONTENT.delete(pubKey); } catch (e) { console.error("delete r2 cleanup failed:", e); }
+        }
+        await env.DB.prepare("DELETE FROM content_objects WHERE id = ?").bind(objectId).run();
+        if (pubKey && pubKey.startsWith("content-files/")) {
+          const rel = pubKey.slice("content-files/".length);
+          const cat = rel.split("/")[0];
+          if (cat && cat in CATEGORY_TYPE_MAP) {
+            try { await updateManifestIncremental(env, cat, [rel]); } catch (e) { try { await regenerateManifestForCategory(env, cat); } catch {} }
+          }
+        }
+        await auditLog(env, session.user.id, "delete_content", objectId, { title: obj.title }, log);
+        return json({ ok: true }, 200, origin, log);
+      }
+    }
+    return json({ error: "Not found" }, 404, origin, log);
+  }
+
+  /* ── Webhooks ── */
+  if (path === "/v1/admin/webhooks") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    if (request.method === "GET") {
+      // `secret` is the HMAC key behind every outbound webhook signature. The
+      // caller supplies it at creation and never needs to read it back, so it
+      // must not ride a list response: one XSS, one leaked bearer or one admin
+      // screen-share would hand out the instance's signing key. Enumerate the
+      // columns instead of SELECT *.
+      const rows = await env.DB.prepare("SELECT id, url, events, enabled, created_by, created_at FROM webhooks ORDER BY created_at DESC").all();
+      return json({ webhooks: rows.results || [] }, 200, origin, log);
+    }
+    if (request.method === "POST") {
+      const body = await readJson(request);
+      const val = validate(body, [{ field: "url", type: "string", required: true, min: 1, max: 2048 }, { field: "events", type: "string", required: true, min: 2 }, { field: "secret", type: "string", min: 1, max: 512 }]);
+      if (!val.valid) return json({ error: val.errors.join("; ") }, 400, origin, log);
+      const webhookCheck = validWebhookUrl(body.url);
+      if (!webhookCheck.ok) return json({ error: webhookCheck.reason }, 400, origin, log);
+      let eventsList: unknown;
+      try { eventsList = JSON.parse(body.events); } catch { return json({ error: "events must be a JSON array string" }, 400, origin, log); }
+      if (!Array.isArray(eventsList) || !eventsList.every((e) => typeof e === "string")) {
+        return json({ error: "events must be a JSON array of event names" }, 400, origin, log);
+      }
+      await env.DB.prepare("INSERT INTO webhooks (id, url, events, secret, enabled, created_by, created_at) VALUES (?, ?, ?, ?, 1, ?, ?)").bind(id(), body.url, body.events, body.secret || null, session.user.id, now()).run();
+      await auditLog(env, session.user.id, "create_webhook", null, { url: body.url, events: body.events }, log);
+      return json({ ok: true }, 201, origin, log);
+    }
+  }
+  const wdm = path.match(/^\/v1\/admin\/webhooks\/([^/]+)$/);
+  if (wdm && request.method === "DELETE") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const hook = await env.DB.prepare("SELECT * FROM webhooks WHERE id = ?").bind(wdm[1]).first<any>();
+    if (!hook) return json({ error: "Webhook not found" }, 404, origin, log);
+    await env.DB.prepare("DELETE FROM webhooks WHERE id = ?").bind(wdm[1]).run();
+    await auditLog(env, session.user.id, "delete_webhook", wdm[1], { url: hook.url }, log);
+    return json({ ok: true }, 200, origin, log);
+  }
+
+  /* ── API tokens (MCP access) — users manage their own tokens only.
+   * Tokens authenticate AI agents against POST /v1/mcp and are capped at the
+   * content-authoring surface regardless of the owner's role. The plaintext
+   * is returned exactly once, at creation; only a hash is stored. ── */
+  if (path === "/v1/admin/tokens") {
+    if (request.method === "GET") return json({ items: await listApiTokens(env, session.user.id) }, 200, origin, log);
+    if (request.method === "POST") {
+      const body = await readJson(request);
+      const name = typeof body.name === "string" ? body.name.trim() : "";
+      if (!name || name.length > 80) return json({ error: "Token name required (max 80 chars)" }, 400, origin, log);
+      const days = Number(body.expiresInDays);
+      const expiresInDays = Number.isFinite(days) && days > 0 ? Math.min(3650, Math.floor(days)) : null;
+      const requestedScope = body.scope === "admin" ? "admin" : body.scope === "student" ? "student" : "content_admin";
+      const { token, view } = await mintApiToken(env, session.user.id, session.user.role, name, expiresInDays, requestedScope);
+      await auditLog(env, session.user.id, "create_api_token", view.id, { name: view.name, scope: view.scope, expiresAt: view.expiresAt }, log);
+      return json({ token, ...view }, 201, origin, log);
+    }
+  }
+  const atm = path.match(/^\/v1\/admin\/tokens\/([^/]+)$/);
+  if (atm && request.method === "DELETE") {
+    const ok = await revokeApiToken(env, session.user.id, atm[1]);
+    if (!ok) return json({ error: "Token not found" }, 404, origin, log);
+    await auditLog(env, session.user.id, "revoke_api_token", atm[1], null, log);
+    return json({ ok: true }, 200, origin, log);
+  }
+
+  /* ── Access: invites and requests (invite-only mode) ── */
+  // The mode itself lives in the instance config (`worker.access.mode`), so
+  // turning it on is a config write an admin already knows how to make. What
+  // needs endpoints is everything around it: minting keys, revoking them,
+  // working the request queue, and the dry run that says what the mode would
+  // mean for this instance before it is switched on.
+  if (path === "/v1/admin/access/preview" && request.method === "GET") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const [activeInvites, pendingRequests, registeredUsers] = await Promise.all([
+      env.DB.prepare("SELECT COUNT(*) AS n FROM invites WHERE revoked_at IS NULL AND uses < max_uses AND (expires_at IS NULL OR expires_at > ?)").bind(now()).first<{ n: number }>(),
+      env.DB.prepare("SELECT COUNT(*) AS n FROM access_requests WHERE status = 'pending'").first<{ n: number }>(),
+      env.DB.prepare("SELECT COUNT(*) AS n FROM users").first<{ n: number }>(),
+    ]);
+    return json({
+      settings: accessSettings(),
+      ...accessPreview({
+        settings: accessSettings(),
+        activeInvites: Number(activeInvites?.n ?? 0),
+        pendingRequests: Number(pendingRequests?.n ?? 0),
+        registeredUsers: Number(registeredUsers?.n ?? 0),
+      }),
+    }, 200, origin, log);
+  }
+
+  if (path === "/v1/admin/invites" && request.method === "GET") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const cohort = adminCohortScope(cohortOf(env), url.searchParams.get("cohort"), "cohort_id");
+    const rows = await env.DB.prepare("SELECT id, code_hint, cohort_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at FROM invites WHERE 1 = 1" + cohort.clause + " ORDER BY created_at DESC LIMIT 200").bind(...cohort.params).all<Record<string, unknown>>();
+    return json({ invites: rows.results ?? [] }, 200, origin, log);
+  }
+
+  if (path === "/v1/admin/invites" && request.method === "POST") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const body = await readJson(request).catch(() => null);
+    const parsed = parseMintInvite(body, now());
+    if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
+    const code = generateInviteCode();
+    const inviteId = id();
+    await env.DB.prepare("INSERT INTO invites (id, code_hash, code_hint, cohort_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ?)")
+      .bind(inviteId, await inviteCodeHash(code), code.slice(-4), parsed.value.cohortId, parsed.value.note, parsed.value.maxUses, parsed.value.expiresAt, session.user.id, now())
+      .run();
+    await auditLog(env, session.user.id, "create_invite", inviteId, { cohortId: parsed.value.cohortId, maxUses: parsed.value.maxUses, expiresAt: parsed.value.expiresAt }, log);
+    // The plaintext is returned exactly once. Nothing can read it back later,
+    // which is the point: the database cannot hand out a working key.
+    return json({ ok: true, id: inviteId, code, cohortId: parsed.value.cohortId, maxUses: parsed.value.maxUses, expiresAt: parsed.value.expiresAt }, 201, origin, log);
+  }
+
+  if (path === "/v1/admin/invites/revoke" && request.method === "POST") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const body = await readJson(request).catch(() => null);
+    const inviteId = typeof body?.id === "string" ? body.id : "";
+    if (!inviteId) return json({ error: "id is required" }, 400, origin, log);
+    const result = await env.DB.prepare("UPDATE invites SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(now(), inviteId).run();
+    if ((result.meta?.changes ?? 0) === 0) return json({ error: "No such invite, or it is already revoked" }, 404, origin, log);
+    await auditLog(env, session.user.id, "revoke_invite", inviteId, null, log);
+    return json({ ok: true }, 200, origin, log);
+  }
+
+  if (path === "/v1/admin/access/requests" && request.method === "GET") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const onlyPending = url.searchParams.get("status") !== "all";
+    const rows = onlyPending
+      ? await env.DB.prepare("SELECT * FROM access_requests WHERE status = 'pending' ORDER BY created_at DESC LIMIT 200").all<Record<string, unknown>>()
+      : await env.DB.prepare("SELECT * FROM access_requests ORDER BY created_at DESC LIMIT 200").all<Record<string, unknown>>();
+    return json({ requests: rows.results ?? [] }, 200, origin, log);
+  }
+
+  if (path === "/v1/admin/access/requests/decide" && request.method === "POST") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const body = await readJson(request).catch(() => null);
+    const requestId = typeof body?.id === "string" ? body.id : "";
+    const decision = body?.decision === "approve" ? "approve" : body?.decision === "deny" ? "deny" : "";
+    if (!requestId || !decision) return json({ error: "id and decision (approve or deny) are required" }, 400, origin, log);
+    const row = await env.DB.prepare("SELECT * FROM access_requests WHERE id = ? AND status = 'pending'").bind(requestId).first<{ id: string; email: string }>();
+    if (!row) return json({ error: "No pending request with that id" }, 404, origin, log);
+    if (decision === "deny") {
+      await env.DB.prepare("UPDATE access_requests SET status = 'denied', decided_at = ?, decided_by = ? WHERE id = ? AND status = 'pending'").bind(now(), session.user.id, requestId).run();
+      await auditLog(env, session.user.id, "deny_access_request", requestId, null, log);
+      return json({ ok: true, decision: "deny" }, 200, origin, log);
+    }
+    // Approving mints a single-use invite in the default cohort and returns the
+    // code once, so the admin can paste it into the reply they are already
+    // writing. Nothing is emailed from here: a private instance may have no
+    // mail relay at all, and a silent send would be a worse surprise.
+    const code = generateInviteCode();
+    const inviteId = id();
+    await env.DB.prepare("INSERT INTO invites (id, code_hash, code_hint, cohort_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at) VALUES (?, ?, ?, 'default', ?, 1, 0, NULL, NULL, ?, ?)")
+      .bind(inviteId, await inviteCodeHash(code), code.slice(-4), `access request from ${row.email}`.slice(0, 200), session.user.id, now())
+      .run();
+    await env.DB.prepare("UPDATE access_requests SET status = 'approved', decided_at = ?, decided_by = ?, invite_id = ? WHERE id = ? AND status = 'pending'").bind(now(), session.user.id, inviteId, requestId).run();
+    await auditLog(env, session.user.id, "approve_access_request", requestId, { inviteId }, log);
+    return json({ ok: true, decision: "approve", inviteId, code }, 200, origin, log);
+  }
+
+  /* ── Config ── */
+  if (path === "/v1/admin/guest/revoke" && request.method === "POST") {
+    // Kill switch for guest credentials. Every guest credential and media token
+    // carries the epoch it was minted under; bumping worker.guestEpoch here
+    // invalidates all of them at once, on the next config refresh (a minute per
+    // isolate at most), with no per-request lookup and no D1 row per guest.
+    // Sessions are untouched: this revokes the anonymous tier only.
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+    const existing = await env.CONTENT.get(WORKER_CONFIG_KEY);
+    let cfg: Record<string, unknown> = {};
+    if (existing) {
+      try {
+        const parsed = JSON.parse(await existing.text());
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "Corrupt config" }, 500, origin, log);
+        cfg = parsed as Record<string, unknown>;
+      } catch {
+        return json({ error: "Corrupt config" }, 500, origin, log);
+      }
+    }
+    const workerSection = cfg.worker && typeof cfg.worker === "object" && !Array.isArray(cfg.worker)
+      ? { ...(cfg.worker as Record<string, unknown>) }
+      : {};
+    const nextEpoch = Math.floor(Number(workerSection.guestEpoch ?? 0) || 0) + 1;
+    workerSection.guestEpoch = nextEpoch;
+    cfg.worker = workerSection;
+    await env.CONTENT.put(WORKER_CONFIG_KEY, JSON.stringify(cfg, null, 2), { httpMetadata: { contentType: "application/json" } });
+    // Same order as the config PUT: R2 first, then drop the KV snapshot and the
+    // in-isolate caches so the new epoch applies immediately on this isolate.
+    await invalidateWorkerConfigCache(env);
+    resetCacheFlags();
+    invalidateWorkerPlan();
+    await auditLog(env, session.user.id, "revoke_guest_credentials", null, { guestEpoch: nextEpoch }, log);
+    return json({ ok: true, guestEpoch: nextEpoch }, 200, origin, log);
+  }
+
+  // ── Paid access: what the instance sells, and who has been given it ──
+  //
+  // Both routes are admin-only, both audit, and neither accepts a price, an
+  // allowance or a limit from the browser: a request names a plan id, and the
+  // terms come from the config this instance already owns. See
+  // docs/paid-access.md for why the split is drawn here.
+  if (path === "/v1/admin/billing/plans") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    if (request.method === "GET") return json({ billing: billingSettings() }, 200, origin, log);
+    if (request.method === "PUT") {
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      const body = await readJson(request);
+      if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Body must be an object" }, 400, origin, log);
+      const rawPlans = Array.isArray((body as Record<string, unknown>).plans) ? ((body as Record<string, unknown>).plans as unknown[]) : [];
+      const rawPacks = Array.isArray((body as Record<string, unknown>).paidPacks) ? ((body as Record<string, unknown>).paidPacks as unknown[]) : [];
+      const billing = parseBillingSettings(body);
+      // A dropped plan is a silent price change, so refuse rather than save a
+      // list the parser quietly shortened.
+      if (billing.plans.length !== rawPlans.length) return json({ error: "One or more plans were rejected: check the id (lowercase, 1-40 characters) and that ids are unique" }, 400, origin, log);
+      if (billing.paidPacks.length !== rawPacks.length) return json({ error: "One or more paid packs were rejected: each must be a category/pack path" }, 400, origin, log);
+      const existing = await env.CONTENT.get(WORKER_CONFIG_KEY);
+      let cfg: Record<string, unknown> = {};
+      if (existing) {
+        try {
+          const parsed = JSON.parse(await existing.text());
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "Corrupt config" }, 500, origin, log);
+          cfg = parsed as Record<string, unknown>;
+        } catch {
+          return json({ error: "Corrupt config" }, 500, origin, log);
+        }
+      }
+      const workerSection = cfg.worker && typeof cfg.worker === "object" && !Array.isArray(cfg.worker) ? { ...(cfg.worker as Record<string, unknown>) } : {};
+      workerSection.billing = { plans: billing.plans, paidPacks: billing.paidPacks, protection: billing.protection };
+      cfg.worker = workerSection;
+      await env.CONTENT.put(WORKER_CONFIG_KEY, JSON.stringify(cfg, null, 2), { httpMetadata: { contentType: "application/json" } });
+      // Same order as the config PUT: R2 first, then drop the cached snapshot so
+      // a new price or pack list applies on this isolate immediately.
+      await invalidateWorkerConfigCache(env);
+      resetCacheFlags();
+      invalidateWorkerPlan();
+      await auditLog(env, session.user.id, "update_billing_plans", null, { plans: billing.plans.map((plan) => plan.id), paidPacks: billing.paidPacks.length }, log);
+      return json({ ok: true, billing }, 200, origin, log);
+    }
+    return json({ error: "Method not allowed" }, 405, origin, log);
+  }
+
+  if (path === "/v1/admin/billing/access") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    // An admin knows a username, not a row id, so both are accepted: the id the
+    // panel got from a previous lookup, or the username typed into the box.
+    const userId = (url.searchParams.get("userId") ?? "").trim();
+    const username = (url.searchParams.get("username") ?? "").trim();
+    if (!userId && !username) return json({ error: "userId or username is required" }, 400, origin, log);
+    const user = userId
+      ? await env.DB.prepare("SELECT id, username, cohort_id FROM users WHERE id = ?").bind(userId).first<{ id: string; username: string; cohort_id: string | null }>()
+      : await env.DB.prepare("SELECT id, username, cohort_id FROM users WHERE lower(username) = lower(?)").bind(username).first<{ id: string; username: string; cohort_id: string | null }>();
+    if (!user) return json({ error: "Not found" }, 404, origin, log);
+    const billing = billingSettings();
+    const rows = await readEntitlementsForUser(env.DB, user.id, user.cohort_id ?? null);
+    const access = resolveAccess(rows, billing, Date.now());
+    return json(
+      {
+        userId: user.id,
+        username: user.username,
+        cohortId: user.cohort_id ?? null,
+        plan: access.plan ? { id: access.plan.id, name: access.plan.name, priceLabel: access.plan.priceLabel, expiresAt: access.planExpiresAt } : null,
+        packs: [...access.packs],
+        entitlements: rows,
+      },
+      200,
+      origin,
+      log,
+    );
+  }
+
+  if (path === "/v1/admin/entitlements") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    if (request.method === "GET") {
+      const subjectType = url.searchParams.get("subjectType") === "cohort" ? "cohort" : "user";
+      const subjectId = (url.searchParams.get("subjectId") ?? "").trim();
+      if (!subjectId) return json({ error: "subjectId is required" }, 400, origin, log);
+      return json({ entitlements: await listEntitlements(env.DB, subjectType, subjectId) }, 200, origin, log);
+    }
+    if (request.method === "POST") {
+      const parsed = parseGrant(await readJson(request), billingSettings(), Date.now());
+      if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
+      const grantId = id();
+      const result = await grantEntitlement(env.DB, parsed.value, { id: grantId, actorId: session.user.id, nowMs: now() });
+      // A hand grant is a money path: the admin took payment outside the app,
+      // so the record has to say who gave it, what it was for and when it ends.
+      await auditLog(env, session.user.id, result.extended ? "extend_entitlement" : "grant_entitlement", parsed.value.subjectId, {
+        entitlementId: result.id,
+        subjectType: parsed.value.subjectType,
+        kind: parsed.value.kind,
+        item: parsed.value.itemKey,
+        expiresAt: parsed.value.expiresAt,
+        note: parsed.value.note,
+      }, log);
+      return json({ ok: true, id: result.id, extended: result.extended }, 200, origin, log);
+    }
+    return json({ error: "Method not allowed" }, 405, origin, log);
+  }
+
+  if (path.startsWith("/v1/admin/entitlements/") && request.method === "DELETE") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const entitlementId = path.slice("/v1/admin/entitlements/".length).trim();
+    if (!entitlementId) return json({ error: "id is required" }, 400, origin, log);
+    const revoked = await revokeEntitlement(env.DB, entitlementId, session.user.id, now());
+    if (!revoked) return json({ error: "Not found" }, 404, origin, log);
+    await auditLog(env, session.user.id, "revoke_entitlement", entitlementId, null, log);
+    return json({ ok: true }, 200, origin, log);
+  }
+
+  if (path === "/v1/admin/config") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+    if (request.method === "GET") {
+      const obj = await env.CONTENT.get("_osler.config.json");
+      if (!obj) return json({ site: { name: "Osler", shortName: "Osler", tagline: "Your medical companion", githubRepo: "", organisation: "", supportEmail: "" }, engines: {}, themes: { default: "light", custom: [] }, defaults: { view: "dashboard", language: { ui: "en", content: "all" }, quiz: { count: 10, secPerQuestion: 90, tutor: false, shuffle: true }, ai: { model: "gemini-3.5-flash-lite", enabled: true, temperature: 0.4 }, sync: { method: "webrtc", room: "" } }, wizard: { completed: false } }, 200, origin, log);
+      const text = await obj.text();
+      try { JSON.parse(text); } catch { return json({ error: "Corrupt config" }, 500, origin, log); }
+      return new Response(text, { status: 200, headers: { "content-type": "application/json; charset=utf-8", ...cors(origin), ...SECURITY_HEADERS, "x-request-id": log.requestId } as any });
+    }
+    if (request.method === "PUT") {
+      // The config drives theme CSS injection, engine enablement, and default
+      // URLs on every client — validate the envelope before storing: object
+      // shape, bounded nesting depth, and a sane top-level key allowlist so a
+      // typo'd or hostile write can't smuggle arbitrary sections in.
+      const body = await readJson(request);
+      const text = JSON.stringify(body ?? {});
+      if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Config must be a JSON object" }, 400, origin, log);
+      const CONFIG_KEYS = new Set(["site", "engines", "themes", "defaults", "cloud", "email", "wizard", "sync", "curriculum", "contentOrder", "worker", "ai", "schemaVersion", "$schema", "$comment"]);
+      for (const key of Object.keys(body)) {
+        if (!CONFIG_KEYS.has(key)) return json({ error: `Unknown config section: ${key}` }, 400, origin, log);
+      }
+      if (jsonDepth(text) > 16) return json({ error: "Config is too deeply nested" }, 400, origin, log);
+      // contentOrder is written by the Studio with plain integer ranks, but a
+      // raw admin PUT can send anything. Bound it here as well as in the
+      // client's mergeConfig so a hostile map cannot bloat the shared config.
+      if (body.contentOrder !== undefined) {
+        const co = body.contentOrder;
+        if (!co || typeof co !== "object" || Array.isArray(co)) return json({ error: "Invalid contentOrder" }, 400, origin, log);
+        const entries = Object.entries(co as Record<string, unknown>);
+        if (entries.length > 2000) return json({ error: "contentOrder has too many entries" }, 400, origin, log);
+        if (entries.some(([key, rank]) => key.length > 200 || typeof rank !== "number" || !Number.isFinite(rank))) {
+          return json({ error: "Invalid contentOrder entry" }, 400, origin, log);
+        }
+      }
+      // The curriculum lives in its own R2 doc now — a `curriculum` section on
+      // the envelope is forwarded through the dedicated writer and stripped
+      // from the stored config so the doc stays the single source of truth.
+      const { curriculum, ...stored } = body as Record<string, unknown>;
+      if (curriculum !== undefined) {
+        try {
+          await writeCurriculumDoc(env, curriculum, session.user.id);
+        } catch (err) {
+          return json({ error: err instanceof Error ? err.message : "Invalid curriculum" }, 400, origin, log);
+        }
+        await auditLog(env, session.user.id, "update_curriculum", null, { via: "config_put" }, log);
+      }
+      await env.CONTENT.put(WORKER_CONFIG_KEY, JSON.stringify(stored, null, 2), { httpMetadata: { contentType: "application/json" } });
+      // R2 is written first; drop the KV snapshot and recompute cache flags so
+      // a toggle change takes effect on the very next request.
+      await invalidateWorkerConfigCache(env);
+      resetCacheFlags();
+      invalidateWorkerPlan();
+      await auditLog(env, session.user.id, "update_config", null, { updatedKeys: Object.keys(stored) }, log);
+      return json({ ok: true }, 200, origin, log);
+    }
+  }
+
+  /* ── Curriculum — the dedicated R2 doc ── */
+  // Admin/content-admin tooling: the studio editor and MCP-style flows write
+  // through PUT; GET returns the full stamped doc. Same exposure class as
+  // the config routes (the plan is public teaching material).
+  if (path === "/v1/admin/curriculum") {
+    if (!isAdminOrContent(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+    if (request.method === "GET") return json(await readCurriculumDoc(env), 200, origin, log);
+    if (request.method === "PUT") {
+      const body = await readJson(request);
+      if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Curriculum must be a JSON object" }, 400, origin, log);
+      try {
+        const doc = await writeCurriculumDoc(env, body, session.user.id);
+        await auditLog(env, session.user.id, "update_curriculum", null, { via: "admin_api" }, log);
+        return json({ ok: true, updatedAt: doc.updatedAt, lectures: doc.courses.reduce((s, c) => s + (Array.isArray(c.lectures) ? c.lectures.length : 0), 0) }, 200, origin, log);
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : "Invalid curriculum" }, 400, origin, log);
+      }
+    }
+  }
+
+  return null;
+}
+
+/** One admin user row, with the scope rows joined in so `adminPublicUser` can
+ *  report the effective role. Falls back to the bare row when migration 0042 has
+ *  not run yet: an admin edit must not fail because the scope table is missing,
+ *  and a row without scopes has no tier to report. */
+async function adminUserRow(env: Env, id: string): Promise<any> {
+  try {
+    return await env.DB.prepare("SELECT u.*, (SELECT group_concat(scope) FROM user_scopes WHERE user_id = u.id) AS _scopes FROM users u WHERE u.id = ?").bind(id).first<any>();
+  } catch (error) {
+    // Same rule as the session read: only a missing scope table is expected.
+    if (!isMissingScopeTable(error)) throw error;
+    return await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(id).first<any>();
+  }
+}

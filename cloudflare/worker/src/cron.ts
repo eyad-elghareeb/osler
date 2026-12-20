@@ -1,0 +1,386 @@
+/**
+ * The cron handler: every scheduled job the instance runs, and the branching
+ * between the two triggers in wrangler.toml.
+ *
+ * This is the one entry point with no request and no user. It shares the audit
+ * chain, the bulk-op ledger and the cohort scoping with the request handlers,
+ * which is why those live below it rather than beside it.
+ */
+import type { Env, Logger } from "./env";
+import { now } from "./core";
+import { createLogger } from "./http";
+import { ensureShardSchema, telemetryDb } from "./d1";
+import { type ChoiceCountRow, groupChoiceRows, qstatsMinSample, toPercentages } from "./question-stats-aggregate";
+import { ANALYTICS_RETENTION_MS, QUESTION_QUALITY_SOURCE_RETENTION_MS, backfillStoredSessionQuality } from "./analytics";
+import { cohortOf, withCohort } from "./tenant";
+import { cohortSettings, refreshWorkerPlan } from "./worker-plan";
+import { refreshDirtyCategories } from "./search-index";
+import { sweepExpiredExamAttempts } from "./exams";
+import { DAILY_ROLLUP_CRON, publishContentObject, unpublishContentObject } from "./content";
+import { auditLog } from "./audit";
+import { reconcileAccountDeletions } from "./account-deletion-complete";
+import { utcDateString } from "./shared/daily";
+import { planLimits } from "./plan-limits";
+import { UPLOAD_EXPIRY_MS } from "./upload-multipart";
+import { LOGIN_LOCKOUT_MS } from "./rate-limit";
+import { reportExamsSchemaDrift } from "./exams-schema";
+const AUDIT_RETENTION_MS = 365 * 24 * 60 * 60 * 1000;
+// Contributor dedup: each (contributor, question) pair increments the
+// aggregate counters exactly once, ever. Respondent rows are pruned after
+// this window by the hourly cron.
+const QBANK_STATS_RESPONDENT_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
+// ─── Maintenance cron ────────────────────────────────────────────────────────
+
+/** The single configured cron is hourly; the heavy answer-stat precompute
+ *  gates on the UTC hour so it runs at 00:00 and 12:00 without a second,
+ *  overlapping trigger (which would double-run every other maintenance job). */
+const QSTATS_REFRESH_HOURS = new Set([0, 12]);
+
+/**
+ * Rebuild the student-facing answer-stat cache from the raw counter table.
+ *
+ * Uses the updated_at watermark so a run only recomputes packs whose source
+ * actually changed — the raw table is never pruned, so a full scan would grow
+ * unbounded. Both the grouped counts and the PERCENTAGES the student renders
+ * are computed here, with the privacy min-sample gate applied. Admin keeps
+ * reading the raw table at minSample=0.
+ */
+async function refreshQuestionStatsCache(env: Env): Promise<void> {
+  await ensureShardSchema(env, "telemetry");
+  const db = telemetryDb(env);
+  const minSample = qstatsMinSample(env);
+  try {
+    const [cached, sources] = await Promise.all([
+      db.prepare("SELECT uid, source_max_updated FROM question_choice_stats_cache").all<{ uid: string; source_max_updated: number }>(),
+      db.prepare(`SELECT s.uid AS uid, MAX(s.updated_at) AS max_updated,
+               MAX(COALESCE(c.min_sample, -1)) AS cached_min_sample
+        FROM question_choice_stats s
+        LEFT JOIN question_choice_stats_cache c ON c.uid = s.uid
+        GROUP BY s.uid
+        HAVING MAX(s.updated_at) > COALESCE(c.source_max_updated, -1)
+           OR COALESCE(c.min_sample, -1) != ?
+        ORDER BY (c.uid IS NULL) DESC, COALESCE(c.computed_at, 0) ASC
+        LIMIT 500`).bind(minSample).all<{ uid: string; max_updated: number; cached_min_sample: number }>(),
+    ]);
+    const watermarks = new Map((cached.results ?? []).map((r) => [r.uid, r.source_max_updated]));
+    const computedAt = now();
+    for (const source of sources.results ?? []) {
+      const staleSource = (watermarks.get(source.uid) ?? -1) < source.max_updated;
+      const staleGate = (source.cached_min_sample ?? -1) !== minSample;
+      if (!staleSource && !staleGate) continue;
+      const rows = await db.prepare(
+        "SELECT qid, choice, options_count, count FROM question_choice_stats WHERE uid = ?"
+      ).bind(source.uid).all<ChoiceCountRow>();
+      const stats = groupChoiceRows(rows.results ?? [], minSample);
+      await db.prepare(
+        `INSERT INTO question_choice_stats_cache (uid, stats, percentages, computed_at, source_max_updated, min_sample)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(uid) DO UPDATE SET
+           stats = excluded.stats, percentages = excluded.percentages,
+           computed_at = excluded.computed_at, source_max_updated = excluded.source_max_updated,
+            min_sample = excluded.min_sample`
+      ).bind(source.uid, JSON.stringify(stats), JSON.stringify(toPercentages(stats)), computedAt, source.max_updated, minSample).run();
+    }
+  } catch (error) {
+    // Cached reads have a live fallback, so a failed precompute is not fatal.
+    console.error("[qstats] cache refresh failed:", error);
+  }
+}
+
+/**
+ * The hourly cron's exams schema check.
+ *
+ * Reports through reportExamsSchemaDrift so a database that is legitimately
+ * behind logs once per change instead of once per hour (see exams-schema.ts).
+ */
+export async function reportExamsSchemaDriftCron(env: Env): Promise<void> {
+  await reportExamsSchemaDrift(env.EXAMS_DB, env.DB, (message, meta) => console.error(`[exams-schema] ${message}`, meta));
+}
+
+async function cleanupStale(env: Env, _log?: Logger): Promise<void> {
+  const log = _log || createLogger();
+  try {
+    const cutoff = now() - AUDIT_RETENTION_MS;
+    const analyticsCutoff = now() - ANALYTICS_RETENTION_MS;
+    // No `PRAGMA foreign_keys = ON` statement: D1 enforces declared foreign
+    // keys by default, and a PRAGMA inside a batch is transaction-local, so it
+    // was a no-op. Leaving it out also removes the one statement that could
+    // abort the whole sweep (a failed statement fails the batch, and the catch
+    // below only logs — see JOB-01).
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM oauth_states WHERE expires_at < ?").bind(now()),
+      env.DB.prepare("DELETE FROM auth_handoffs WHERE expires_at < ?").bind(now()),
+      env.DB.prepare("DELETE FROM password_reset_tokens WHERE expires_at < ?").bind(now()),
+      env.DB.prepare("DELETE FROM email_verify_tokens WHERE expires_at < ?").bind(now()),
+      env.DB.prepare("DELETE FROM login_codes WHERE expires_at < ?").bind(now()),
+      env.DB.prepare("DELETE FROM sessions WHERE expires_at < ? OR revoked_at IS NOT NULL").bind(now()),
+      env.DB.prepare("DELETE FROM refresh_tokens WHERE expires_at < ? OR revoked_at IS NOT NULL").bind(now()),
+      // Lockout rows past their lock window are dead weight - drop them.
+      env.DB.prepare("DELETE FROM login_failures WHERE locked_until IS NOT NULL AND locked_until < ?").bind(now() - LOGIN_LOCKOUT_MS),
+      env.DB.prepare("DELETE FROM admin_audit WHERE created_at < ?").bind(cutoff),
+      // Email delivery log: 90 days of accountability, then drop.
+      env.DB.prepare("DELETE FROM email_log WHERE created_at < ?").bind(now() - 90 * 24 * 60 * 60 * 1000),
+    ]);
+    // Abandoned multipart uploads: a crashed tab never calls abort, and the
+    // Workers R2 API exposes no listMultipartUploads, so D1-tracked
+    // in-flight uploads are the only record of staged parts still billing.
+    // Abort whatever is older than UPLOAD_EXPIRY_MS and forget it. Bounded
+    // per run; the remainder ages into the next cron.
+    if (env.CONTENT) {
+      try {
+        const stale = await env.DB.prepare(
+          "SELECT upload_id, r2_key FROM content_uploads WHERE touched_at < ? LIMIT ?"
+        ).bind(now() - UPLOAD_EXPIRY_MS, planLimits().staleUploadAbortLimit).all<{ upload_id: string; r2_key: string }>();
+        for (const row of stale.results) {
+          try { await env.CONTENT.resumeMultipartUpload(row.r2_key, row.upload_id).abort(); } catch { }
+          await env.DB.batch([
+            env.DB.prepare("DELETE FROM content_upload_parts WHERE upload_id = ?").bind(row.upload_id),
+            env.DB.prepare("DELETE FROM content_uploads WHERE upload_id = ?").bind(row.upload_id),
+          ]).catch(() => {});
+        }
+        if (stale.results.length > 0) log.info(`purged ${stale.results.length} stale multipart uploads`);
+      } catch (error: any) {
+        log.error("stale upload purge failed", { error: error.message });
+      }
+    }
+    // Telemetry tables live in the telemetry shard when bound (falls back to
+    // the primary DB otherwise), so they are pruned in their own batch — a
+    // D1 batch cannot span two databases.
+    await ensureShardSchema(env, "telemetry");
+    const tdb = telemetryDb(env);
+    // Incremental daily rollup — replaces the old "recompute the last 2 days
+    // every hour" pass (~50k row scans × 24 runs = 1.2M reads/day at the
+    // write cap). Days are finalized exactly once: ingest clamps client
+    // timestamps to the last hour (see handleAnalyticsEvents), so a closed
+    // UTC day can stop receiving events one hour after it ends. Each run
+    // recomputes — fully and idempotently — only the days that are not yet
+    // final, which in steady state is yesterday for the first cron run past
+    // 01:00 and nothing for the remaining 23 runs. A missed run (or an
+    // outage) self-heals on the next one, since the window advances from the
+    // persisted marker, not from wall-clock recency.
+    const t = now();
+    const finalizableBeforeIso = utcDateString(t - 3_600_000); // strictly older days only
+    const state = await tdb
+      .prepare("SELECT last_day FROM analytics_rollup_state WHERE id = 1")
+      .first<{ last_day: string }>()
+      .catch(() => null);
+    // Every day <= last_day is already final; scanning resumes at the next
+    // day. No marker yet (fresh install) ⇒ re-verify the last 3 closed days.
+    const sinceDay = state?.last_day && Number.isFinite(Date.parse(state.last_day))
+      ? state.last_day
+      : utcDateString(t - 4 * 86_400_000);
+    const windowStart = Date.parse(sinceDay) + 86_400_000;      // first non-final day
+    const windowEnd = Date.parse(finalizableBeforeIso);         // first not-yet-finalizable day
+    const lastFinalizedIso = utcDateString(Date.parse(finalizableBeforeIso) - 86_400_000);
+    await tdb.batch([
+      ...(Number.isFinite(windowStart) && Number.isFinite(windowEnd) && windowEnd > windowStart
+        ? [
+          tdb.prepare(`INSERT INTO analytics_daily (day, event_type, events)
+        SELECT strftime('%Y-%m-%d', created_at / 1000, 'unixepoch') AS day, event_type, COUNT(*) AS events
+        FROM analytics_events WHERE created_at >= ? AND created_at < ? GROUP BY day, event_type
+        ON CONFLICT(day, event_type) DO UPDATE SET events = excluded.events`).bind(windowStart, windowEnd),
+          // Per-day distinct-tab counts: analytics_day_stats carries one row
+          // per day so the admin overview can total a range over ~30 tiny
+          // rollup rows instead of a COUNT(DISTINCT session_id) scan of
+          // every raw event in range (the single largest D1 read the
+          // instance made - 100K+ rows per call). Days are only finalized
+          // once in this table, so a range spanning pre-rollup days reports
+          // those days' sessions as 0 - the counts resume being exact from
+          // the day the table was created.
+          tdb.prepare(`INSERT INTO analytics_day_stats (day, sessions)
+        SELECT strftime('%Y-%m-%d', created_at / 1000, 'unixepoch') AS day, COUNT(DISTINCT session_id) AS sessions
+        FROM analytics_events WHERE created_at >= ? AND created_at < ? GROUP BY day
+        ON CONFLICT(day) DO UPDATE SET sessions = excluded.sessions`).bind(windowStart, windowEnd),
+        ]
+        : []),
+      // MAX() keeps the marker monotonic across clock jitter; ISO dates
+      // compare correctly as strings.
+      tdb.prepare(`INSERT INTO analytics_rollup_state (id, last_day) VALUES (1, ?)
+        ON CONFLICT(id) DO UPDATE SET last_day = MAX(last_day, excluded.last_day)`).bind(lastFinalizedIso),
+      // Retention prune. DELETEs bill as row writes too (D1 counts the
+      // removed rows and the index entries they drop, ~4 per event row), so
+      // the prune is BOUNDED rather than one unbounded DELETE. Sized for
+      // steady state: the table gains ~8K event rows/day after pings stopped
+      // being rows, and each run removes at most 500, so 24 runs/day give
+      // ~12K/day of capacity - comfortably above inflow, with a fixed
+      // worst-case billing ceiling (~12K rows x ~4) even if a future traffic
+      // spike outruns it. A retention SHORTENING is a separate, deliberate
+      // operation (see ANALYTICS_RETENTION_MS): the backlog it creates must be
+      // drained in planned chunks, because this bound would otherwise sit
+      // maxed for weeks and bill the delete path every day.
+      tdb.prepare("DELETE FROM analytics_events WHERE id IN (SELECT id FROM analytics_events WHERE created_at < ? LIMIT ?)").bind(analyticsCutoff, planLimits().pruneRowsPerRun),
+      // Presence rows expire one day after their last heartbeat: the table
+      // only needs to answer "who is live right now" (5-minute window), so
+      // this keeps it at one row per tab-session seen today.
+      tdb.prepare("DELETE FROM analytics_presence WHERE last_seen < ?").bind(t - 24 * 60 * 60 * 1000),
+      // Daily write-cap counters: keep ~90 days for trend debugging, then drop.
+      telemetryDb(env).prepare("DELETE FROM daily_counters WHERE day < ?").bind(utcDateString(now() - 90 * 24 * 60 * 60 * 1000)),
+      // Choice-stats respondent rows: only needed to dedup contributors;
+      // past this window a contributor may legitimately count again. The
+      // choice AGGREGATES in question_choice_stats are never pruned.
+      // Bounded like the event prune: steady state deletes what the day wrote
+      // (~2.6K rows), and a bound keeps a backlog from billing the whole table
+      // in one hourly burst.
+      telemetryDb(env).prepare("DELETE FROM question_choice_respondents WHERE rowid IN (SELECT rowid FROM question_choice_respondents WHERE created_at < ? LIMIT ?)").bind(now() - QBANK_STATS_RESPONDENT_RETENTION_MS, planLimits().pruneRowsPerRun),
+      // Question-quality idempotency ledger: only needed long enough that a
+      // device re-pushing an old session cannot double-count. The per-item
+      // AGGREGATES it protects are never pruned. WITHOUT ROWID, so the delete
+      // targets the composite key rather than a rowid.
+      telemetryDb(env).prepare("DELETE FROM question_item_sources WHERE (user_id, session_id) IN (SELECT user_id, session_id FROM question_item_sources WHERE created_at < ? LIMIT ?)").bind(now() - QUESTION_QUALITY_SOURCE_RETENTION_MS, planLimits().pruneRowsPerRun),
+    ]);
+
+    // Spent and expired assistant proposals live in the main database, not the
+    // telemetry one: the table only has to answer "was this used", so a day
+    // past expiry is enough to keep one. Best-effort, like every other prune.
+    await env.DB.prepare("DELETE FROM ai_assistant_proposals WHERE expires_at < ?")
+      .bind(now() - 24 * 60 * 60 * 1000)
+      .run()
+      .catch(() => undefined);
+
+    // The admin assistant's conversations go the same way, on the same pass:
+    // a row is kept 30 days after its last change, so the history an admin
+    // comes back to is the recent one and nothing older lingers in the table.
+    await env.DB.prepare("DELETE FROM ai_assistant_conversations WHERE updated_at < ?")
+      .bind(now() - 30 * 24 * 60 * 60 * 1000)
+      .run()
+      .catch(() => undefined);
+    log.info("cleanupStale completed");
+  } catch (error: any) {
+    log.error("cleanupStale failed", { error: error.message });
+  }
+}
+
+/** Run a per-item cron batch without letting one bad object abort the rest. */
+export async function runScheduledBatch<T extends { id?: string }>(
+  items: T[],
+  label: string,
+  run: (item: T) => Promise<void>,
+  log: { error(message: string, meta?: Record<string, unknown>): void },
+): Promise<void> {
+  for (const item of items) {
+    try {
+      await run(item);
+    } catch (error: any) {
+      // A missing binding, ownership collision or live divergence on ONE
+      // pack must not skip every other scheduled publish/unpublish.
+      log.error(`scheduled ${label} failed`, { contentId: item.id, error: error?.message });
+    }
+  }
+}
+
+// M3: Content scheduling — part of the cron handler
+export async function processScheduledContent(env: Env, _log?: Logger): Promise<void> {
+  const log = _log || createLogger();
+  try {
+    const t = now();
+    // The cron runs this once per cohort with a storage-scoped env, but the
+    // scheduled rows live in one table for the whole instance, so every query
+    // here has to name the cohort it is acting for. Without it the first pass
+    // publishes every cohort's due pack into its own bucket - the pack's body
+    // lands under another batch's prefix and its row is stamped published, so
+    // the cohort it was scheduled for never gets it and the wrong students do.
+    const cohort = cohortOf(env);
+    // Both stamps elapsed: clear them without publishing, otherwise the
+    // unpublish pass would flip a manual publish immediately afterwards.
+    const elapsed = await env.DB.prepare(
+      "SELECT id FROM content_objects WHERE status = 'draft' AND cohort_id = ? AND scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
+      "AND scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ?"
+    ).bind(cohort, t, t).all<{ id: string }>();
+    for (const row of elapsed.results || []) {
+      await env.DB.prepare("UPDATE content_objects SET scheduled_publish_at = NULL, scheduled_unpublish_at = NULL WHERE id = ?").bind(row.id).run();
+    }
+    // A window already fully elapsed must not be published at all — the
+    // unpublish pass below would immediately revert it, flapping every hour.
+    const toPublish = await env.DB.prepare(
+      "SELECT * FROM content_objects WHERE cohort_id = ? AND scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
+      "AND (scheduled_unpublish_at IS NULL OR scheduled_unpublish_at > ?) AND status = 'draft'"
+    ).bind(cohort, t, t).all<any>();
+    await runScheduledBatch(toPublish.results || [], "publish", async (obj) => {
+      // Bare status updates never reached R2 or the manifest, so students
+      // could not see scheduled content. Use the real publish path.
+      await publishContentObject(env, obj.id, obj.created_by || "system", null, { silent: true });
+      await env.DB.prepare("UPDATE content_objects SET scheduled_publish_at = NULL WHERE id = ?").bind(obj.id).run();
+      await auditLog(env, obj.created_by, "scheduled_publish", obj.id, { title: obj.title }, log);
+      log.info("scheduled publish", { contentId: obj.id, title: obj.title });
+    }, log);
+    const toUnpublish = await env.DB.prepare(
+      "SELECT * FROM content_objects WHERE cohort_id = ? AND scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ? AND status = 'published'"
+    ).bind(cohort, t).all<any>();
+    await runScheduledBatch(toUnpublish.results || [], "unpublish", async (obj) => {
+      await unpublishContentObject(env, obj.id, obj.created_by || "system");
+      await env.DB.prepare("UPDATE content_objects SET scheduled_unpublish_at = NULL WHERE id = ?").bind(obj.id).run();
+      await auditLog(env, obj.created_by, "scheduled_unpublish", obj.id, { title: obj.title }, log);
+      log.info("scheduled unpublish", { contentId: obj.id, title: obj.title });
+    }, log);
+  } catch (error: any) {
+    log.error("processScheduledContent failed", { error: error.message });
+  }
+}
+
+
+/**
+ * The scheduled entry point. Branches on the cron expression, because two
+ * triggers share it: the hourly maintenance and the daily rollup. The rollup
+ * must not repeat the cleanup, publish or exam sweeps.
+ */
+export async function runScheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
+    if (!env.DB) return;
+    // Cron never goes through fetch(), so refresh the plan flag here too —
+    // scheduled publishes use the same bulk-op ledger as admin requests.
+    await refreshWorkerPlan(env);
+    // Two triggers share this handler (wrangler.toml): the hourly maintenance
+    // and one daily rollup. Branch on the cron expression so the daily run
+    // does not repeat cleanup/publish/exam work. Never use a per-minute cron
+    // here — exam deadlines have a grace window and the hourly sweep is enough.
+    const isDailyRollup = event.cron === DAILY_ROLLUP_CRON;
+    if (isDailyRollup) {
+      ctx.waitUntil(refreshQuestionStatsCache(env));
+      // Question-quality catch-up: a page of users' stored session documents
+      // per daily run, so an instance that upgrades mid-year fills its item
+      // history without a one-shot scan of every user. The cursor lives in
+      // analytics_job_state, and the per-session idempotency ledger makes a
+      // re-read free.
+      ctx.waitUntil(backfillStoredSessionQuality(env));
+      return;
+    }
+    // Rebuild any category a publish has marked stale. Bounded by the same
+    // bulk-op ledger as every other sweep: it stops with headroom left and the
+    // category stays dirty for the next run, so it converges instead of dying
+    // on the subrequest cap.
+    //
+    // Run once per cohort: the index and the scheduled-publish sweep both read
+    // and write under the cohort's own storage prefix, so a single default
+    // pass would leave every other cohort's index stale and its scheduled
+    // publishes unapplied. An instance with no cohorts configured is one pass,
+    // exactly as before.
+    const cronCohorts = cohortSettings();
+    ctx.waitUntil((async () => {
+      for (const cohort of cronCohorts.ids) {
+        const scoped = withCohort(env, cohort, cronCohorts);
+        try {
+          const results = await refreshDirtyCategories(scoped);
+          const failed = results.filter((r) => r.error);
+          if (failed.length) console.error("search index refresh incomplete", { cohort, failed });
+        } catch (e) {
+          console.error("search index refresh failed", { cohort, error: e });
+        }
+        try {
+          await processScheduledContent(scoped);
+        } catch (e) {
+          console.error("scheduled content failed", { cohort, error: e });
+        }
+      }
+    })());
+    ctx.waitUntil(cleanupStale(env));
+    ctx.waitUntil(reportExamsSchemaDriftCron(env));
+    ctx.waitUntil(reconcileAccountDeletions(env));
+    // Exam mode: grade in-progress attempts whose deadline passed without
+    // an explicit submit (their last autosaved answers become the verdict).
+    ctx.waitUntil(sweepExpiredExamAttempts(env));
+    // Precompute student-facing answer stats on the daily rollup as well: the
+    // twice-daily window is still honoured on the hourly trigger for instances
+    // that deploy only one cron expression (older instances).
+    if (QSTATS_REFRESH_HOURS.has(new Date(event.scheduledTime).getUTCHours())) {
+      ctx.waitUntil(refreshQuestionStatsCache(env));
+    }
+}
