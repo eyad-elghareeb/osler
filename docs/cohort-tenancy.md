@@ -87,9 +87,30 @@ steppable. The bank list on that screen is scoped the same way, with the same
 
 ## What is not scoped yet
 
-Nothing in the tenant data itself. What is left is per-cohort *presentation*:
-the admin Content Studio and the bank list both default to one cohort and can
-be asked for all, rather than remembering a cohort between screens.
+Nothing in the tenant data itself. Every admin list that carries a cohort now
+takes `?cohort=` — the bank list and the qbank analysis runs, and the content
+list, pending review, users, invites and the exam list — and the parameter only
+ever narrows:
+
+| Request | What the list returns |
+|---|---|
+| no `?cohort=` | every cohort's rows — exactly what these lists returned before the parameter existed |
+| `?cohort=<id>` | that cohort's rows |
+| `?cohort=all` | every cohort's rows, spelled out |
+| a malformed name | the request's own cohort (a typo narrows; it never widens) |
+
+That default is deliberate and it is what the admin Content Studio opens on:
+staff read across cohorts on purpose, so the panel says "all cohorts" for those
+screens rather than pretending to filter them. Every admin response also carries
+`x-osler-cohort`, the cohort the READ answered for (`<id>`, `all`, or `instance`
+for a read with no cohort dimension), and the panel's cohort control renders
+that rather than the selection — so a Worker that predates the parameter shows
+the cohort it actually used instead of a control claiming a scope it never
+applied.
+
+What is left is per-cohort *presentation*: remembering the chosen cohort between
+screens. Today the selection lives in the URL, so a link keeps its filter and a
+refresh does not widen it, but nothing carries it across a navigation.
 
 A search that genuinely cannot run — the index tables are missing, or the
 publication state cannot be read — still answers `503` with

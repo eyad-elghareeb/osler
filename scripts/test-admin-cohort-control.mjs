@@ -60,8 +60,10 @@ check(control.includes('answered === ALL') && control.includes('answered === "in
   "the echo values must be interpreted, not shown raw");
 
 /* ── 4. The selection only reaches the reads that honour it ───────────────── */
-check(api.includes("COHORT_SCOPED_READS = /^\\/v1\\/admin\\/(question-banks|qbank-analysis)"),
-  "only question-banks and qbank-analysis may receive the cohort selection");
+check(api.includes("COHORT_SCOPED_READS = /^\\/v1\\/admin\\/(question-banks|qbank-analysis|content|users|invites|exams)"),
+  "only the reads that honour the parameter may receive the cohort selection");
+check(!/\|stats\||\|audit\||\|health\|/.test(api),
+  "a read that ignores the parameter must not be given the selection");
 check(/const requested = withCohortSelection\(path\);/.test(api),
   "the selection must be applied to the request path, once");
 check(/recordCohortEcho\(path, res\.headers\.get\("x-osler-cohort"\)\)/.test(api),

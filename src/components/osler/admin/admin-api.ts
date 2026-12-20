@@ -468,8 +468,12 @@ function recordCohortEcho(path: string, value: string | null): void {
 }
 
 /** Reads that honour `?cohort=`. Nothing else is given the selection, so the
- *  control can never look like it filtered a screen that ignores the parameter. */
-const COHORT_SCOPED_READS = /^\/v1\/admin\/(question-banks|qbank-analysis)(\/|$|\?)/;
+ *  control can never look like it filtered a screen that ignores the parameter.
+ *
+ *  The lists carry it now too (content, pending review, users, invites, exams):
+ *  each returns every cohort's rows when the parameter is absent, so sending
+ *  the selection cannot change a default - it only narrows. */
+const COHORT_SCOPED_READS = /^\/v1\/admin\/(question-banks|qbank-analysis|content|users|invites|exams)(\/|$|\?)/;
 
 /** The cohort the URL asks for, or null when it asks for none. */
 export function cohortSelectionFromSearch(search: string): string | null {

@@ -7,6 +7,7 @@ import {
   HOST_COHORT_ADMIN_READS,
   INSTANCE_WIDE,
   SCOPED_ADMIN_READS,
+  adminCohortScope,
   cohortEchoFor,
 } from "../admin-cohort";
 
@@ -33,13 +34,22 @@ describe("what an admin read says it answered for", () => {
     }
   });
 
-  it("says all for a cross-cohort list even when asked for one cohort", () => {
-    // The Content Studio lists every cohort's rows: that is what it returns, so
-    // that is what it must say, whatever the request asked for.
-    expect(echo("/v1/admin/content", "?cohort=2027")).toBe(ALL_COHORTS);
-    expect(echo("/v1/admin/users")).toBe(ALL_COHORTS);
-    expect(echo("/v1/admin/invites")).toBe(ALL_COHORTS);
-    expect(echo("/v1/admin/exams")).toBe(ALL_COHORTS);
+  it("says all for a cross-cohort list that was not narrowed", () => {
+    // These lists answer for every cohort unless asked otherwise, and the echo
+    // says exactly that - it is the state the Content Studio opens in.
+    for (const path of ["/v1/admin/content", "/v1/admin/content/pending", "/v1/admin/users", "/v1/admin/invites", "/v1/admin/exams"]) {
+      expect(echo(path)).toBe(ALL_COHORTS);
+      expect(echo(path, "?cohort=all")).toBe(ALL_COHORTS);
+    }
+  });
+
+  it("narrows the echo exactly as the read narrows", () => {
+    // An echo that says `all` over a filtered response would be worse than no
+    // echo, so these follow the same four cases as the scope itself.
+    for (const path of ["/v1/admin/content", "/v1/admin/content/pending", "/v1/admin/users", "/v1/admin/invites", "/v1/admin/exams"]) {
+      expect(echo(path, "?cohort=2027", "2026")).toBe("2027");
+      expect(echo(path, "?cohort=Two%20Thousand", "2026")).toBe("2026");
+    }
   });
 
   it("names the host cohort for a read that follows the host, parameter or not", () => {
@@ -57,5 +67,30 @@ describe("what an admin read says it answered for", () => {
   it("classifies the longest matching path, so a storage read is not a list", () => {
     expect(echo("/v1/admin/content/r2-keys")).toBe("default");
     expect(echo("/v1/admin/content")).toBe(ALL_COHORTS);
+  });
+});
+
+describe("the scope a narrowing read applies", () => {
+  const scope = (requested: string | null, host = "2026") => adminCohortScope(host, requested, "co.cohort_id");
+
+  it("adds no predicate when the parameter is absent, which is today's behaviour", () => {
+    expect(scope(null)).toEqual({ all: true, cohort: ALL_COHORTS, clause: "", params: [] });
+    expect(scope("")).toEqual({ all: true, cohort: ALL_COHORTS, clause: "", params: [] });
+  });
+
+  it("treats all as the same view spelled out", () => {
+    expect(scope("all")).toEqual({ all: true, cohort: ALL_COHORTS, clause: "", params: [] });
+    expect(scope("ALL")).toEqual({ all: true, cohort: ALL_COHORTS, clause: "", params: [] });
+  });
+
+  it("narrows to a named cohort, on the column it is given", () => {
+    expect(scope("2027")).toEqual({ all: false, cohort: "2027", clause: " AND co.cohort_id = ?", params: ["2027"] });
+    expect(adminCohortScope("2026", "2027", "e.cohort_id").clause).toBe(" AND e.cohort_id = ?");
+  });
+
+  it("narrows a malformed name to the request's own cohort rather than widening", () => {
+    for (const bad of ["Two Thousand", "../etc", "2027!", "a".repeat(80)]) {
+      expect(scope(bad)).toEqual({ all: false, cohort: "2026", clause: " AND co.cohort_id = ?", params: ["2026"] });
+    }
   });
 });

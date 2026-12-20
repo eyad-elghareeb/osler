@@ -18,6 +18,8 @@ export interface AdminUsersListParams {
   hasKey?: string | null;
   verified?: string | null;
   sort?: string | null;
+  /** Cohort scope from adminCohortScope. Absent or `all` adds no predicate. */
+  cohort?: { all: boolean; clause: string; params: string[] } | null;
 }
 
 export interface AdminUsersListQuery {
@@ -50,6 +52,15 @@ export function buildAdminUsersListQuery(params: AdminUsersListParams): AdminUse
     const like = `%${escapeLike(q)}%`;
     conds.push("(username LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\')");
     binds.push(like, like, like);
+  }
+
+  // Cohort narrows only when asked: with no scope (or an all-cohorts one) the
+  // builder returns exactly the query it returned before cohorts reached the
+  // list, which is what keeps the parameter from changing a default.
+  const cohort = params.cohort;
+  if (cohort && !cohort.all && cohort.clause) {
+    conds.push(cohort.clause.replace(/^ AND /, ""));
+    binds.push(...cohort.params);
   }
 
   const role = (params.role ?? "").trim();

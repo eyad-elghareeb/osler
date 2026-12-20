@@ -91,11 +91,43 @@ export const INSTANCE_ADMIN_READS = [
   "/v1/admin/analytics/cloudflare-limits",
 ] as const;
 
+/**
+ * The scope a narrowing read applies: `clause` is empty when the read answers
+ * for every cohort (the behaviour before the parameter existed), and `params`
+ * carries the cohort id when it does not.
+ */
+export interface AdminCohortScope {
+  all: boolean;
+  cohort: string;
+  clause: string;
+  params: string[];
+}
+
 /** A cohort id as the tenant layer accepts it. Mirrors tenant.ts's own check. */
 const COHORT_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 function matches(path: string, prefix: string): boolean {
   return path === prefix || path.startsWith(`${prefix}/`);
+}
+
+/**
+ * The cohort scope for a read that lists rows carrying `cohort_id`.
+ *
+ * Absent means today: every cohort's rows, because that is what these lists
+ * returned before the parameter existed and what the Content Studio is for. The
+ * parameter only ever narrows - a valid id narrows to it, `all` is the same
+ * view spelled out, and a malformed name narrows to the request's own cohort
+ * rather than widening (the same rule the bank routes use, so a typo cannot
+ * show an admin another cohort's rows).
+ *
+ * `column` is the qualified column name the predicate should use, so a joined
+ * query can point at the right table.
+ */
+export function adminCohortScope(host: string, requested: string | null | undefined, column: string): AdminCohortScope {
+  const raw = (requested ?? "").trim().toLowerCase();
+  if (!raw || raw === ALL_COHORTS) return { all: true, cohort: ALL_COHORTS, clause: "", params: [] };
+  const cohort = COHORT_ID.test(raw) ? raw : host;
+  return { all: false, cohort, clause: ` AND ${column} = ?`, params: [cohort] };
 }
 
 /**
@@ -127,7 +159,12 @@ export function cohortEchoFor(path: string, url: URL, env: { COHORT?: string }):
       // widening, which is what the routes themselves do (bankCohortScope).
       return COHORT_ID.test(requested) ? requested : host;
     case "cross":
-      return ALL_COHORTS;
+      // These read every cohort by default and narrow to one when asked, so
+      // the echo follows the same four cases as the scope itself - an echo
+      // saying `all` over a filtered response would be worse than none.
+      if (!requested) return ALL_COHORTS;
+      if (requested === ALL_COHORTS) return ALL_COHORTS;
+      return COHORT_ID.test(requested) ? requested : host;
     case "host":
       return host;
     default:

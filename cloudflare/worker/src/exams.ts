@@ -1,3 +1,4 @@
+import { adminCohortScope } from "./admin-cohort";
 // Osler Cloud Worker — Exam mode (v2).
 //
 // Exams are scheduled events around a content_object with
@@ -112,6 +113,8 @@ export interface ExamLogger {
  *  index.ts's private types. */
 export interface ExamRouteCtx {
   request: Request;
+  /** The cohort this request's host resolved to. */
+  cohort?: string;
   env: ExamEnv;
   session: ExamSession;
   url: URL;
@@ -2613,9 +2616,13 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
    *  now scales with total attempts, once, instead of exams × 6 scans. */
   if (request.method === "GET" && path === "/v1/admin/exams") {
     const db = examDb(env);
+    // Absent means every cohort's exams - what this list has always returned -
+    // and `?cohort=` only ever narrows it. The student list is a different
+    // query and keeps its own session-cohort rule untouched.
+    const cohort = adminCohortScope(ctx.cohort ?? "default", ctx.url.searchParams.get("cohort"), "e.cohort_id");
     const rows = await db.prepare(
-      "SELECT e.*, f.name AS folder_name FROM exams e LEFT JOIN exam_folders f ON f.id = e.folder_id ORDER BY e.created_at DESC LIMIT 500"
-    ).all<any>();
+      "SELECT e.*, f.name AS folder_name FROM exams e LEFT JOIN exam_folders f ON f.id = e.folder_id WHERE 1 = 1" + cohort.clause + " ORDER BY e.created_at DESC LIMIT 500"
+    ).bind(...cohort.params).all<any>();
     const exams = rows.results ?? [];
     const aggByExam = new Map<string, any>();
     if (exams.length > 0) {

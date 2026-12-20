@@ -226,7 +226,7 @@ import { turnstileResponseValid } from "./turnstile-check";
 import { GUEST_RENEW_GRACE_MS, GUEST_TOKEN_TTL_MS, guestTokenFromRequest, mediaTokenFromRequest, mintGuestToken, mintMediaToken, verifyGuestToken, verifyMediaToken, type GuestIdentity } from "./guest-credential";
 import { MAX_PDF_BYTES, extractPdfPages, looksLikePdf } from "./mcp/pdf-text";
 import { refreshWorkerPlan, invalidateWorkerPlan, accessSettings, billingSettings, cohortSettings, allowedOrigins, emailProviderChoice } from "./worker-plan";
-import { COHORT_ECHO_HEADER, cohortEchoFor } from "./admin-cohort";
+import { COHORT_ECHO_HEADER, adminCohortScope, cohortEchoFor } from "./admin-cohort";
 import { DEFAULT_ALLOWANCE, capWindows, geminiEndpointAllowed } from "./ai-policy";
 import { planCohortMove, type CohortMoveEntitlements } from "./cohort-move";
 import { planViewFor } from "./me-plan";
@@ -4433,6 +4433,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
   if (path.startsWith("/v1/admin/exams")) {
     const examCtx: ExamRouteCtx = {
       request, env, session, url, origin, log,
+      cohort: cohortOf(env),
       isAdmin: isAdmin(session),
       json, readJson, r2Get, r2Put, auditLog, id, now,
       rateLimitUser,
@@ -4985,6 +4986,9 @@ function parseAuditDetail(raw: unknown): unknown {
         hasKey: url.searchParams.get("hasKey"),
         verified: url.searchParams.get("verified"),
         sort: url.searchParams.get("sort"),
+        // Absent narrows nothing: the list answered for every cohort before the
+        // parameter existed, and it still does.
+        cohort: adminCohortScope(cohortOf(env), url.searchParams.get("cohort"), "users.cohort_id"),
       });
       const [rows, total] = await Promise.all([
         // The list carries the scopes for the same reason: a content admin is a
@@ -6658,7 +6662,8 @@ function parseAuditDetail(raw: unknown): unknown {
     }
     if (request.method === "GET" && path === "/v1/admin/content/pending") {
       if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
-      const rows = await env.DB.prepare("SELECT co.*, u.username as creator_username, u.display_name as creator_display_name FROM content_objects co JOIN users u ON u.id = co.created_by WHERE co.status = 'pending' ORDER BY co.submitted_at ASC").all();
+      const cohort = adminCohortScope(cohortOf(env), url.searchParams.get("cohort"), "co.cohort_id");
+      const rows = await env.DB.prepare("SELECT co.*, u.username as creator_username, u.display_name as creator_display_name FROM content_objects co JOIN users u ON u.id = co.created_by WHERE co.status = 'pending'" + cohort.clause + " ORDER BY co.submitted_at ASC").bind(...cohort.params).all();
       return json({ items: rows.results || [] }, 200, origin, log);
     }
     if (request.method === "GET" && path === "/v1/admin/content") {
@@ -6677,6 +6682,10 @@ function parseAuditDetail(raw: unknown): unknown {
       if (!isAdmin(session)) { where.push("co.created_by = ?"); params.push(session.user.id); }
       if (safeStatus !== "all") { where.push("co.status = ?"); params.push(safeStatus); }
       if (like) { where.push("co.title LIKE ? ESCAPE '\\'"); params.push(like); }
+      // Cohort: absent means every cohort's rows - the staff cross-cohort view
+      // this list has always been - and `?cohort=` only ever narrows it.
+      const cohort = adminCohortScope(cohortOf(env), url.searchParams.get("cohort"), "co.cohort_id");
+      if (!cohort.all) { where.push(cohort.clause.replace(/^ AND /, "")); params.push(...cohort.params); }
       const whereSql = where.length ? " WHERE " + where.join(" AND ") : "";
       const [rows, total] = await Promise.all([
         env.DB.prepare("SELECT co.*, u.username as creator_username FROM content_objects co JOIN users u ON u.id = co.created_by" + whereSql + " ORDER BY co.updated_at DESC LIMIT ? OFFSET ?").bind(...params, limit, offset).all(),
@@ -7534,7 +7543,8 @@ function parseAuditDetail(raw: unknown): unknown {
 
   if (path === "/v1/admin/invites" && request.method === "GET") {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
-    const rows = await env.DB.prepare("SELECT id, code_hint, cohort_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at FROM invites ORDER BY created_at DESC LIMIT 200").all<Record<string, unknown>>();
+    const cohort = adminCohortScope(cohortOf(env), url.searchParams.get("cohort"), "cohort_id");
+    const rows = await env.DB.prepare("SELECT id, code_hint, cohort_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at FROM invites WHERE 1 = 1" + cohort.clause + " ORDER BY created_at DESC LIMIT 200").bind(...cohort.params).all<Record<string, unknown>>();
     return json({ invites: rows.results ?? [] }, 200, origin, log);
   }
 

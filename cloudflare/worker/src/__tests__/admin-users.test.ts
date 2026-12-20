@@ -60,3 +60,29 @@ describe("buildAdminUsersListQuery", () => {
     expect(buildAdminUsersListQuery({ sort: "created_at; DROP TABLE users" }).orderBy).toBe("created_at DESC");
   });
 });
+
+describe("the cohort parameter on the users list", () => {
+  it("changes nothing when it is absent", () => {
+    // The rule for every narrowing read: no parameter means the query the list
+    // has always run, byte for byte, so the control cannot alter a default.
+    const before = buildAdminUsersListQuery({ q: "sam", role: "admin" });
+    const withScope = buildAdminUsersListQuery({
+      q: "sam",
+      role: "admin",
+      cohort: { all: true, clause: "", params: [] },
+    });
+    expect(withScope.where).toBe(before.where);
+    expect(withScope.binds).toEqual(before.binds);
+    expect(withScope.orderBy).toBe(before.orderBy);
+  });
+
+  it("narrows to one cohort, and only ever narrows", () => {
+    const r = buildAdminUsersListQuery({ cohort: { all: false, clause: " AND users.cohort_id = ?", params: ["2027"] } });
+    expect(r.where).toBe("WHERE users.cohort_id = ?");
+    expect(r.binds).toEqual(["2027"]);
+    // With a filter present, the cohort is one more AND - never an OR.
+    const withQ = buildAdminUsersListQuery({ q: "sam", cohort: { all: false, clause: " AND users.cohort_id = ?", params: ["2027"] } });
+    expect(withQ.where).toBe("WHERE (username LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\') AND users.cohort_id = ?");
+    expect(withQ.binds).toEqual(["%sam%", "%sam%", "%sam%", "2027"]);
+  });
+});

@@ -1,0 +1,84 @@
+#!/usr/bin/env node
+/**
+ * The cohort parameter narrows five admin lists and nothing else -
+ * `npm run test:admin-cohort-scope`.
+ *
+ * The rule that makes the control safe to ship: with no `?cohort=`, every one
+ * of these reads returns exactly what it returned before the parameter existed.
+ * The scope helper is unit-tested for that; what this checks is that each
+ * handler actually puts the clause in its query and binds it, and that no
+ * student-facing query was given one by accident - a predicate on a student's
+ * list would be a worse bug than the one this work fixes.
+ */
+import { readFileSync } from "node:fs";
+
+const INDEX = "cloudflare/worker/src/index.ts";
+const EXAMS = "cloudflare/worker/src/exams.ts";
+const index = readFileSync(INDEX, "utf8");
+const exams = readFileSync(EXAMS, "utf8");
+const failures = [];
+const check = (ok, message) => { if (!ok) failures.push(message); };
+
+/** The route handler's opening window: enough to see its scope and its query. */
+function handler(source, marker) {
+  // The last occurrence: an "exams are not configured" early return repeats the
+  // same route line above the real handler.
+  const at = source.lastIndexOf(marker);
+  return at === -1 ? null : source.slice(at, at + 2200);
+}
+
+const READS = [
+  { name: "content list", source: index, marker: 'if (request.method === "GET" && path === "/v1/admin/content") {', column: "co.cohort_id", binds: "...cohort.params" },
+  { name: "content pending", source: index, marker: 'if (request.method === "GET" && path === "/v1/admin/content/pending") {', column: "co.cohort_id", binds: "...cohort.params" },
+  { name: "invites", source: index, marker: 'if (path === "/v1/admin/invites" && request.method === "GET") {', column: "cohort_id", binds: "...cohort.params" },
+  { name: "users", source: index, marker: 'if (request.method === "GET" && path === "/v1/admin/users") {', column: "users.cohort_id", binds: "cohort: adminCohortScope" },
+  { name: "exams", source: exams, marker: 'if (request.method === "GET" && path === "/v1/admin/exams") {', column: "e.cohort_id", binds: "...cohort.params" },
+];
+
+for (const read of READS) {
+  const block = handler(read.source, read.marker);
+  if (!block) {
+    failures.push(`${read.name}: handler not found - update this guard`);
+    continue;
+  }
+  check(new RegExp(`adminCohortScope\\([\\s\\S]{0,200}?"${read.column.replace(".", "\\.")}"\\)`).test(block),
+    `${read.name}: must scope on ${read.column} through adminCohortScope`);
+  check(block.includes(read.binds),
+    `${read.name}: must bind the scope's params (${read.binds})`);
+  // users hands the whole scope to the pure builder, which is where the clause
+  // is applied (and where its own test pins it).
+  const appliesClause = read.name === "users"
+    ? /cohort\.clause/.test(readFileSync("cloudflare/worker/src/admin-users.ts", "utf8"))
+    : /cohort\.clause/.test(block);
+  check(appliesClause, `${read.name}: must put the scope's clause in its query`);
+}
+
+/* ── No student-facing query grew a cohort parameter ──────────────────────── */
+// The student exam list scopes to the SESSION user's cohort and must keep doing
+// exactly that: a request parameter must never widen or narrow a student's view.
+const studentList = exams.slice(
+  exams.indexOf("WHERE e.status IN ('active','closed')"),
+  exams.indexOf("WHERE e.status IN ('active','closed')") + 400,
+);
+check(studentList.length > 0, "the student exam list query moved; update this guard");
+check(!/adminCohortScope|searchParams\.get\("cohort"\)/.test(studentList),
+  "the student exam list must not read the admin cohort parameter");
+check(/session\.user\.cohort_id/.test(studentList),
+  "the student exam list must keep scoping to the session user's cohort");
+
+// The public search and the content read paths are not admin lists; a cohort
+// parameter reaching them would change what a student sees.
+for (const path of ['path === "/v1/search"', 'path.startsWith("/v1/content") {']) {
+  const at = index.indexOf(path.split(" {")[0]);
+  if (at === -1) continue;
+  const block = index.slice(at, at + 1200);
+  check(!block.includes('searchParams.get("cohort")'),
+    `${path} must not read the admin cohort parameter`);
+}
+
+if (failures.length) {
+  console.error("test:admin-cohort-scope - the narrowing reads drifted:");
+  for (const failure of failures) console.error(`  · ${failure}`);
+  process.exit(1);
+}
+console.log(`test:admin-cohort-scope - ${READS.length} admin lists narrow on the parameter, no student path reads it`);
