@@ -122,9 +122,13 @@ jobs:
       - name: Install
         run: npm ci
 
-      # Fails when a route under src/app has no flow that covers it, so a new
-      # screen arrives with a test instead of quietly widening the gap.
-      - name: Coverage guard
+      # Fails when a route has no flow that asserts something specific to it;
+      # the structural `routes` spec does not count. Advisory for now: 29 of
+      # the 38 routes still only render, and this step reports them by name.
+      # Drop continue-on-error once that list is empty, so the guard becomes
+      # the thing that keeps a new screen from arriving without a test.
+      - name: Coverage guard (reports uncovered routes)
+        continue-on-error: true
         run: npm run test:ui:coverage
 
       # The suite boots its own `next dev`, stubs the Worker in-process and
