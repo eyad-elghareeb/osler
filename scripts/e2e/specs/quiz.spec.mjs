@@ -24,6 +24,7 @@
  * asserted for the state it is supposed to be in when idle.
  */
 import { BASE } from "../lib/harness.mjs";
+import { progressKeys } from "../lib/fixtures.mjs";
 import { assertDialogOrigin, dialogLocator } from "../lib/dialogs.mjs";
 
 const PACK = "quiz-ui-fixture";
@@ -439,6 +440,11 @@ export const quizSpec = {
         const preview = page.getByRole("button", { name: /preview as student/i }).first();
         await preview.waitFor({ timeout: 60_000 });
         await preview.click();
+        // The preview drives the real player with a synthetic session, so the
+        // invariant that matters is that its callbacks are local: answering
+        // inside it must not write to the student's progress store. "The
+        // dialog closed" is not the same fact as "nothing was recorded".
+        const keysBefore = await progressKeys(page);
         const dialog = dialogLocator(page);
         await dialog.first().waitFor({ timeout: 30_000 });
         await assertDialogOrigin(dialog, "the student preview dialog");
@@ -446,7 +452,19 @@ export const quizSpec = {
         if (!/acute coronary|58-year-old/i.test(text)) throw new Error(`the preview mounted nothing recognisable: ${text.slice(0, 200)}`);
         const options = await dialog.locator('[role="radio"], [role="option"]').count();
         if (!options) throw new Error("the preview rendered a question with no answer options");
-        return `preview rendered ${options} option(s)`;
+
+        // Answer it, then close: a preview that recorded the attempt would
+        // leave a progress key behind and change the student's tracker.
+        await dialog.locator('[role="radio"], [role="option"]').first().click();
+        await page.waitForTimeout(600);
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(800);
+        const keysAfter = await progressKeys(page);
+        const added = keysAfter.filter((k) => !keysBefore.includes(k));
+        if (added.length) {
+          throw new Error(`answering inside the preview wrote ${added.length} progress record(s): ${added.join(", ")}`);
+        }
+        return `preview rendered ${options} option(s), answering it wrote nothing`;
       },
     },
   ],

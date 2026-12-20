@@ -140,3 +140,34 @@ export async function seedToursUnseen(page, flags = TOUR_FLAGS) {
   }
   return result.removed;
 }
+
+/**
+ * The keys in the app's progress store, as a sorted list.
+ *
+ * Used to assert that something did NOT write: a preview that answers a
+ * question must not touch the student's progress, and "the dialog closed" is
+ * not the same fact as "nothing was recorded".
+ */
+export async function progressKeys(page) {
+  return page.evaluate(async () => {
+    const open = () =>
+      new Promise((resolve, reject) => {
+        const req = indexedDB.open("osler-db-v1");
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    const db = await open();
+    if (!db.objectStoreNames.contains("progress")) {
+      db.close();
+      return [];
+    }
+    const keys = await new Promise((resolve, reject) => {
+      const tx = db.transaction("progress", "readonly");
+      const req = tx.objectStore("progress").getAllKeys();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return keys.map(String).sort();
+  });
+}
