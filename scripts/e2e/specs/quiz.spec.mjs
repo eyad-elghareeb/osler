@@ -694,6 +694,44 @@ export const quizSpec = {
       },
     },
     {
+      name: "clicking the question while the settings panel is open leaves the panel open",
+      covers: ["/qbank"],
+      route: "/qbank",
+      viewport: { width: 1400, height: 900 },
+      async run({ page }) {
+        // The guard on a specific fix rather than on today's behaviour: if the
+        // panel is ever wrapped in a Radix DismissableLayer so Escape reaches
+        // it, that layer also dismisses on an outside pointerdown by default -
+        // and a settings panel that closes the moment a student clicks the
+        // question would pass every Escape test we have.
+        await startSession(page);
+        const trigger = settingsTrigger(page);
+        if (!(await trigger.count())) throw new Error("no quiz settings control in the session");
+        await trigger.click();
+        const panel = page.getByRole("dialog", { name: /quiz settings|إعدادات/i }).first();
+        await panel.waitFor({ timeout: 20_000 });
+        const stem = page.getByText(FIXTURE_STEM_1).first();
+        if (!(await stem.count())) throw new Error("the question stem is not on screen, so there is nothing outside the panel to click");
+        const panelBox = await panel.boundingBox();
+        const stemBox = await stem.boundingBox();
+        if (!panelBox || !stemBox) throw new Error("the panel or the stem has no box, so 'outside the panel' cannot be proven");
+        if (stemBox.x >= panelBox.x) {
+          throw new Error(
+            `the point to click is not outside the panel: the stem starts at x=${Math.round(stemBox.x)} and the panel at x=${Math.round(panelBox.x)}`,
+          );
+        }
+        await stem.click();
+        await page.waitForTimeout(600);
+        const stillOpen = await panel.count();
+        if (!stillOpen) {
+          throw new Error(
+            "clicking the question closed the quiz settings panel: a settings panel that dismisses on an outside click cannot stay open while the student works, which is what it exists for",
+          );
+        }
+        return `clicked the stem at x=${Math.round(stemBox.x)} with the panel at x=${Math.round(panelBox.x)}; panel still open`;
+      },
+    },
+    {
       name: "the admin preview mounts the quiz with its question and options",
       covers: ["/admin/content", "/qbank"],
       role: "admin",
