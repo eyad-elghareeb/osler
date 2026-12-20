@@ -101,3 +101,110 @@ export async function reqBinary(path: string): Promise<Blob> {
   return res.blob();
 }
 
+/** Part size for the multipart path. R2 requires every part except the last to
+ *  be at least 5 MB, so this floor is fixed by the protocol; 8 MB keeps the
+ *  round-trip count low (a 100 MB file is 13 parts) while leaving each request
+ *  an order of magnitude below the server's per-part ceiling. */
+export const MULTIPART_PART_BYTES = 8 * 1024 * 1024;
+/** Below this size the single-request JSON path wins: one round trip, no part
+ *  bookkeeping, no base64 expansion worth worrying about. Above it the old path
+ *  cannot work at all — base64 inflates the body by a third and the server caps
+ *  it at 30 MB, so ~22 MB was the hard ceiling and a 100 MB upload was
+ *  impossible rather than merely slow.
+ *
+ *  Exported because callers decide whether to read a file into memory at all:
+ *  above this line the bytes should stay in the File and go out as parts. */
+export const MULTIPART_THRESHOLD_BYTES = 6 * 1024 * 1024;
+/** Parts in flight at once. Enough to hide per-request latency without
+ *  saturating a phone's uplink, where more concurrency just adds retries. */
+export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export const MULTIPART_CONCURRENCY = 3;
+/** A dropped part on a long upload is usually a transient blip, not a bad file,
+ *  so each part gets a couple of retries before the whole upload is failed. */
+export const MULTIPART_PART_ATTEMPTS = 3;
+
+
+/** PUT a binary body, reporting real upload progress and returning the parsed
+ *  JSON response. `fetch` has no upload-progress API, and an 8 MB part on a slow
+ *  link needs to report movement or the button looks hung for the whole part. */
+export function putBinaryWithProgress<T>(
+  url: string,
+  blob: Blob,
+  headers: Record<string, string>,
+  onProgress?: (fraction: number) => void,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url);
+    for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
+    if (onProgress && xhr.upload) {
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && e.total > 0) onProgress(e.loaded / e.total);
+      };
+    }
+    xhr.onload = () => {
+      let data: T & { error?: string };
+      try { data = JSON.parse(xhr.responseText || "{}") as T & { error?: string }; }
+      catch { data = {} as T & { error?: string }; }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+      else reject(new AdminApiError(xhr.status || 500, data.error ?? `Part upload failed (${xhr.status})`));
+    };
+    xhr.onerror = () => reject(new AdminApiError(500, "Part upload failed — network error"));
+    xhr.onabort = () => reject(new AdminApiError(500, "Part upload cancelled"));
+    // A stalled-not-dead connection (mobile radio stall — the common case on
+    // the networks admins tether from) fires neither onerror nor onabort, so
+    // without this the part hangs forever and the retry loop below never
+    // engages: the exact wedged-at-N-of-13 hang the progress UI was built to
+    // make visible. 90s comfortably exceeds an 8 MB part on a poor uplink.
+    xhr.timeout = 90_000;
+    xhr.ontimeout = () => reject(new AdminApiError(504, "Part upload timed out — connection stalled"));
+    xhr.send(blob);
+  });
+}
+
+/** Invoke a bounded worker run repeatedly until it reports `complete: true`,
+ *  summing a progress field across runs. The free-plan subrequest cap means
+ *  multi-hundred-key operations (folder delete/rename, orphan GC) can't finish
+ *  in one invocation - the worker bounds each run and the caller re-invokes.
+ *
+ *  `remaining` and `complete` are returned rather than discarded. A run that
+ *  hits `maxRuns` without the worker reporting completion has NOT finished:
+ *  the keys are part-moved, and because the worker only regenerates the
+ *  manifest on a completed run, the manifest is left stale too. Callers must
+ *  report that instead of reporting a clean success. */
+export async function loopBoundedRun<T>(
+  run: () => Promise<T & { complete: boolean; remaining: number; manifestStale?: boolean; skippedLongKeys?: number }>,
+  progress: (r: T & { complete: boolean; remaining: number; manifestStale?: boolean; skippedLongKeys?: number }) => number,
+  maxRuns = 25
+): Promise<{ total: number; runs: number; remaining: number; complete: boolean; manifestStale: boolean; skippedLongKeys: number }> {
+  let total = 0;
+  let runs = 0;
+  let remaining = 0;
+  let complete = false;
+  let manifestStale = false;
+  let skippedLongKeys = 0;
+  // A run that makes no progress is not proof that no future run would. The
+  // per-invocation budget is spent across BOTH keyspaces, so a run can exhaust
+  // it on content-files and reach content-staging with nothing left - the next
+  // run, with a fresh budget, then makes real progress. Two consecutive
+  // no-progress runs is a reliable signal; one is not. Classified skips count
+  // as progress here: a skipped key was examined and deliberately left, not
+  // stuck — and for rename the source keys stay listed, so skip-only runs
+  // would otherwise read as a stall forever.
+  let stalled = 0;
+  for (; runs < maxRuns; runs++) {
+    const r = await run();
+    total += progress(r);
+    skippedLongKeys += r.skippedLongKeys ?? 0;
+    remaining = r.remaining;
+    if (r.manifestStale) manifestStale = true;
+    if (r.complete) { complete = true; break; }
+    if (progress(r) === 0 && (r.skippedLongKeys ?? 0) === 0) {
+      if (++stalled >= 2) break;
+    } else {
+      stalled = 0;
+    }
+  }
+  return { total, runs, remaining, complete, manifestStale, skippedLongKeys };
+}

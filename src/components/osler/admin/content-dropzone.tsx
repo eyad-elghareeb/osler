@@ -1,12 +1,13 @@
 "use client";
 
 import * as React from "react";
+import { MULTIPART_THRESHOLD_BYTES } from "@/components/osler/admin/admin-api/transport";
 import { UploadCloud, FileText, Loader2, FolderOpen } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/hooks/use-toast";
-import { adminApi, MULTIPART_THRESHOLD_BYTES, type ContentType } from "@/components/osler/admin/admin-api";
+import { adminApi,  type ContentType } from "@/components/osler/admin/admin-api";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 

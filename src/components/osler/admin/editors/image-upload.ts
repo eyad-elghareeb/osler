@@ -35,7 +35,8 @@
  *      what the student-side resolver expects.
  */
 
-import { adminApi, MULTIPART_THRESHOLD_BYTES } from "@/components/osler/admin/admin-api";
+import { adminApi, } from "@/components/osler/admin/admin-api";
+import { MULTIPART_THRESHOLD_BYTES } from "@/components/osler/admin/admin-api/transport";
 import { resolvedCloudApiUrlSync } from "@/lib/osler/cloud";
 import { withMediaToken } from "@/lib/osler/media-token";
 
