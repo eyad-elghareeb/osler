@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
-import { applySyncPush, listStoredSessionDocuments } from "../index";
+import { applySyncPush } from "../index";
+import { listStoredSessionDocuments } from "../analytics";
 
 /**
  * A scan over a segmented kind must not ask for its plain name.

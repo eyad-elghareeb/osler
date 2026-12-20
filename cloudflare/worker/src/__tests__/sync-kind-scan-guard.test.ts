@@ -56,7 +56,11 @@ describe("sync kind scan guard", () => {
   });
 
   it("the two scans that read a kind by name go through the predicate builder", () => {
-    const code = stripComments(indexSource);
+    // The scans moved to analytics.ts when the seams were split, so the guard
+    // reads every source file: pinned to index.ts it would fail on a move that
+    // did not change the behaviour it protects, and pass on a file it never
+    // looked at.
+    const code = Object.values(ALL_SOURCES).map(stripComments).join("\n");
     expect(code).toContain('kindRowPredicate("sessions")');
     expect(code).toContain("kindRowsPredicate(ANALYTICS_PROGRESS_KINDS)");
   });

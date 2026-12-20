@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
-import { applySyncPush, contentAnalytics } from "../index";
+import { applySyncPush } from "../index";
+import { contentAnalytics } from "../analytics";
 
 /**
  * The content-analytics rollup has to see every segment row.

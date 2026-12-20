@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import source from "../index.ts?raw";
-import { questionStatsReadAllowed } from "../index";
+import analyticsSource from "../analytics.ts?raw";
+import { questionStatsReadAllowed } from "../analytics";
 import { mintGuestToken } from "../guest-credential";
 
 /**

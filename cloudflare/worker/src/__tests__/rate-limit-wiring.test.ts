@@ -13,6 +13,7 @@ import { describe, expect, it } from "vitest";
 // is which call site a route uses, and that is not observable from a runtime
 // import without standing up the whole worker.
 import indexSource from "../index.ts?raw";
+import analyticsSource from "../analytics.ts?raw";
 import aiSource from "../ai.ts?raw";
 
 /** Buckets whose burst is genuinely expensive, and the exact call site that
@@ -33,15 +34,15 @@ const APPEAL_CALL_SITES: { bucket: string; call: string }[] = [
 describe("appeal wiring", () => {
   for (const { bucket, call } of APPEAL_CALL_SITES) {
     it(`decides "${bucket}" through the appeal`, () => {
-      expect(indexSource).toContain(call);
+      expect(indexSource + analyticsSource).toContain(call);
       // The bare limiter must not be the whole check for this bucket any more.
-      expect(indexSource).not.toContain(`!rateLimit(ip, "${bucket}")`);
+      expect(indexSource + analyticsSource).not.toContain(`!rateLimit(ip, "${bucket}")`);
     });
   }
 
   it("routes the AI budget through the appeal too", () => {
-    expect(indexSource).toContain('allowWithAppeal(env, session.user.id, "sync_user", { user: true })');
-    expect(indexSource).toContain("rateLimitUser: (userId: string, bucket: any) => allowWithAppeal(env, userId, bucket, { user: true })");
+    expect(indexSource + analyticsSource).toContain('allowWithAppeal(env, session.user.id, "sync_user", { user: true })');
+    expect(indexSource + analyticsSource).toContain("rateLimitUser: (userId: string, bucket: any) => allowWithAppeal(env, userId, bucket, { user: true })");
     // The AI route context may now answer a promise, so its checks are awaited.
     expect(aiSource).toContain('if (!(await ctx.rateLimitUser(userId, "ai:chat"))');
     expect(aiSource).toContain('if (!(await ctx.rateLimitUser(userId, "ai:key")))');
@@ -51,8 +52,8 @@ describe("appeal wiring", () => {
     // If one of these ever needs the shared counter it should move into the
     // list above deliberately, not by copy-paste.
     for (const bucket of ["content", "guest", "media:token", "auth:login"]) {
-      expect(indexSource).toContain(`rateLimit(ip, "${bucket}")`);
-      expect(indexSource).not.toContain(`allowWithAppeal(env, ip, "${bucket}")`);
+      expect(indexSource + analyticsSource).toContain(`rateLimit(ip, "${bucket}")`);
+      expect(indexSource + analyticsSource).not.toContain(`allowWithAppeal(env, ip, "${bucket}")`);
     }
   });
 });
@@ -73,7 +74,7 @@ describe("realtime and account quota wiring", () => {
     const exportRoute = indexSource.slice(start, indexSource.indexOf('request.method === "DELETE"', start));
     expect(exportRoute.indexOf('rateLimitUser(session.user.id, "account:export")')).toBeGreaterThan(0);
     expect(exportRoute.indexOf('rateLimitUser(session.user.id, "account:export")')).toBeLessThan(exportRoute.indexOf("getAllDocuments"));
-    expect(indexSource).toContain('!rateLimitUser(session.user.id, "account:mutation")');
+    expect(indexSource + analyticsSource).toContain('!rateLimitUser(session.user.id, "account:mutation")');
   });
 });
 
@@ -85,9 +86,10 @@ it("streams PDF uploads through the byte cap before parsing", () => {
 });
 
 it("checks decoded telemetry size and builds at most one presence upsert per envelope", () => {
-  const start = indexSource.indexOf("const TELEMETRY_BODY_MAX_BYTES");
-  const end = indexSource.indexOf("/* ── QBank choice stats", start);
-  const handler = indexSource.slice(start, end);
+  // The ingest moved to analytics.ts with its size check and presence upsert.
+  const start = analyticsSource.indexOf("const TELEMETRY_BODY_MAX_BYTES");
+  const endMarker = analyticsSource.indexOf("/* ── QBank choice stats", start);
+  const handler = analyticsSource.slice(start, endMarker === -1 ? analyticsSource.length : endMarker);
   expect(handler).toContain("readJsonBody(request, TELEMETRY_BODY_MAX_BYTES)");
   expect(handler.match(/INSERT INTO analytics_presence/g)).toHaveLength(1);
   expect(handler).toContain('candidates.push({ item: null, cls: "ping" })');

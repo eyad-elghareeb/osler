@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { allowQuestionQualitySession } from "../index";
+import { allowQuestionQualitySession } from "../analytics";
 import { ingestSessionItemStats, resetQuestionQualityCache, type ItemStatsDeps } from "../question-quality-ingest";
 import {
   QUESTION_QUALITY_SESSIONS_PER_PACK_PER_DAY,
