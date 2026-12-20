@@ -2120,6 +2120,34 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
   animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
+/* ── Covered content stops ────────────────────────────────────────────────
+ * While a modal is up, the page under it holds its frame instead of carrying
+ * on: animations pause, so nothing behind the overlay keeps moving while the
+ * user is looking at something else. Paused, not hidden - the page comes back
+ * on the same frame of whatever was moving, with its scroll and its state, and
+ * nothing is unmounted.
+ *
+ * The state comes from the DOM, not from a flag an effect sets: an attribute
+ * on <html> can outlive its effect (a hot reload resets the module counter, not
+ * the DOM) and leave the page paused for good, which is a worse failure than
+ * the one this fixes. :has() cannot get stuck - the overlay IS the state.
+ * Browsers without :has() ignore the rule and keep today's behaviour.
+ *
+ * This half covers CSS animations (skeletons, shimmer, the streaming caret).
+ * animation-play-state does not reach a Web Animation, so the framer half is
+ * paused in JS - see hooks/use-covered-motion-pause.ts.
+ *
+ * Scoped to the page subtree on purpose: modals are portalled to <body>, and
+ * the chrome (top bar, tab capsule) sits outside .osler-page. Those are still
+ * on screen, and going inert is for what is covered, not for what is visible.
+ */
+html:has([data-slot="dialog-overlay"][data-state="open"]) .osler-page,
+html:has([data-slot="dialog-overlay"][data-state="open"]) .osler-page *,
+html:has([data-slot="alert-dialog-overlay"][data-state="open"]) .osler-page,
+html:has([data-slot="alert-dialog-overlay"][data-state="open"]) .osler-page * {
+  animation-play-state: paused !important;
+}
+
 /* ── Confirm prompts materialise like every other modal ───────────────────
  * AlertDialog animates through CSS (tw-animate-css), not framer, so it cannot
  * read MODAL_MATERIALISE from lib/osler/motion.ts. These are the same values:

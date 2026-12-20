@@ -7,6 +7,7 @@ import { AnimatePresence, m as Motion, useReducedMotion } from "framer-motion"
 
 import { modalMaterialise, settleMaterialise } from "@/lib/osler/motion"
 import { pressRect, type PressRect } from "@/lib/osler/press-origin"
+import { useCoveredMotionPause } from "@/hooks/use-covered-motion-pause"
 import { cn } from "@/lib/utils"
 
 /**
@@ -103,6 +104,8 @@ function DialogContent({
 }) {
   const { open } = React.useContext(DialogStateCtx)
   const reduceMotion = useReducedMotion()
+  // The page under the modal stops moving while it is up (see the hook).
+  useCoveredMotionPause(open)
   // A callback ref, not a plain one: AnimatePresence mounts the surface a
   // frame after `open` flips, so the first layout effect of an opening sees a
   // null ref and bails. Mirroring the node into state re-runs the origin

@@ -4,6 +4,7 @@ import * as React from "react"
 import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog"
 
 import { anchoredOrigin, pressRect, rectOf } from "@/lib/osler/press-origin"
+import { useCoveredMotionPause } from "@/hooks/use-covered-motion-pause"
 import { cn } from "@/lib/utils"
 import { buttonVariants } from "@/components/ui/button"
 
@@ -60,6 +61,8 @@ function AlertDialogContent({
   // where that scale is measured from. Same three values as the dialog
   // primitive - anchor, press, centre - so a browser flow can assert one
   // vocabulary across every modal.
+  // The content mounts only while the confirm is open, so mount == covered.
+  useCoveredMotionPause(true)
   const [node, setNode] = React.useState<HTMLDivElement | null>(null)
   const setContentNode = React.useCallback(
     (el: HTMLDivElement | null) => setNode(el),
