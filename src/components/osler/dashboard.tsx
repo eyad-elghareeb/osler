@@ -522,6 +522,11 @@ export function Dashboard({
             whileTap={{ scale: 0.99 }}
             className="osler-surface-hero mb-6 p-5 md:p-6 text-start w-full hover:shadow-e2 transition-shadow"
           >
+            {/* Phone: text over buttons. The old row let `flex-1` shrink the
+             * text column to ~90px while the shrink-0 button group stayed on
+             * the same line, so the title stacked under the buttons and the
+             * subtitle collapsed to a couple of glyphs at 360-430px. From `sm`
+             * up the original side-by-side row is unchanged. */}
             <div className="flex items-start justify-between gap-4 flex-wrap">
               <div className="flex-1 min-w-0">
                 <span className="text-2xs uppercase tracking-wider text-muted-foreground font-medium flex items-center gap-1.5">
@@ -591,8 +596,14 @@ export function Dashboard({
             transition={{ ...MOTION_TRANSITION.slow, delay: 0.05 }}
             className="osler-surface-hero mb-6 p-5 md:p-6"
           >
-            <div className="flex items-start justify-between gap-4 flex-wrap">
-              <div className="flex-1 min-w-0">
+            {/* Phone: text over full-width buttons. `flex-1` used to let the
+             * text column shrink to ~90px while the shrink-0 button group
+             * stayed on the same line, so at 360-430px the title stacked under
+             * the buttons and the subtitle collapsed to stray glyphs (measured
+             * on the production build, e90f7db0). From `sm` up the original
+             * side-by-side row is unchanged. */}
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0 sm:flex-1">
                 <h2 className="text-lg md:text-xl font-semibold tracking-tight mb-1">
                   {t("dash.empty.title")}
                 </h2>
@@ -600,8 +611,9 @@ export function Dashboard({
                   {t("dash.empty.subtitle")}
                 </p>
               </div>
-              <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:shrink-0">
                 <Button
+                  className="w-full sm:w-auto"
                   size="lg"
                   variant="outline"
                   onClick={() => {
@@ -613,6 +625,7 @@ export function Dashboard({
                   {t("dash.empty.library")}
                 </Button>
                 <Button
+                  className="w-full sm:w-auto"
                   size="lg"
                   onClick={() => {
                     haptic("selection");
