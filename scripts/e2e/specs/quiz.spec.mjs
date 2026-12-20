@@ -525,7 +525,9 @@ export const quizSpec = {
                       // measurement bug that reads exactly like an empty
                       // record - it did, once.
                       const stored = get.result;
-                      const v = stored && typeof stored === "object" && "value" in stored ? stored.value : stored;
+                      const wrapped = Boolean(stored && typeof stored === "object" && "value" in stored);
+                      out.recordShape = wrapped ? "unwrapped from {key, value}" : "read as stored (no wrapper)";
+                      const v = wrapped ? stored.value : stored;
                       resolve(
                         v && typeof v === "object"
                           ? {
@@ -572,7 +574,7 @@ export const quizSpec = {
           throw new Error(
             "after a reload the split divider is gone, so the session did not come back. " +
               `URL after reload: ${after.url} (a pack uid in the URL suppresses the restore; ?resume=1 overrides it). ` +
-              `In-progress record in IndexedDB: ${after.activeKey ?? "none"}; record: ${JSON.stringify(r)}. ` +
+              `In-progress record in IndexedDB: ${after.activeKey ?? "none"}; record: ${JSON.stringify(r)} (${after.recordShape ?? "not read"}). ` +
               `decideResume's verdict by its own rules: ${verdict}. ` +
               `Resume prompt on screen: ${after.resumePrompt}; dialogs mounted: ${after.dialogs}.`,
           );
