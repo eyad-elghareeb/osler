@@ -39,6 +39,38 @@ async function openSection(page, section) {
   await page.waitForTimeout(600);
 }
 
+/**
+ * Find a control by its text, and say what WAS there when it is missing.
+ *
+ * "the appearance section has no dark theme control" is a dead end: it does not
+ * say whether the section rendered at all, or rendered something the locator
+ * did not recognise. The failure now lists the controls the section does show,
+ * which is the difference between one more guess and a fix.
+ */
+async function controlByText(page, pattern, what) {
+  const candidates = [
+    page.getByRole("radio", { name: pattern }).first(),
+    page.getByRole("button", { name: pattern }).first(),
+    page.getByRole("switch", { name: pattern }).first(),
+    page.getByRole("option", { name: pattern }).first(),
+    page.getByText(pattern).first(),
+  ];
+  for (const candidate of candidates) {
+    if (await candidate.count()) return candidate;
+  }
+  const shown = await page.evaluate(() =>
+    [...document.querySelectorAll('button,[role="radio"],[role="switch"],[role="option"],label,select')]
+      .filter((el) => {
+        const b = el.getBoundingClientRect();
+        return b.width > 0 && b.height > 0;
+      })
+      .map((el) => (el.getAttribute("aria-label") || el.textContent || el.tagName).replace(/\s+/g, " ").trim().slice(0, 40))
+      .filter(Boolean)
+      .slice(0, 25),
+  );
+  throw new Error(`${what} is not in the section; it shows: ${shown.join(" | ") || "(no controls at all)"}`);
+}
+
 export const settingsSpec = {
   name: "settings",
   role: "student",
@@ -49,10 +81,7 @@ export const settingsSpec = {
       route: "/settings",
       async run({ page }) {
         await openSection(page, "appearance");
-        const dark = page.getByRole("radio", { name: /^dark$/i }).first();
-        const darkButton = page.getByRole("button", { name: /^dark$/i }).first();
-        const target = (await dark.count()) ? dark : darkButton;
-        if (!(await target.count())) throw new Error("the appearance section has no dark theme control");
+        const target = await controlByText(page, /^dark\b/i, "a dark theme control");
         await target.click();
         await page.waitForTimeout(600);
         if (!(await hasDark(page))) throw new Error("dark was chosen and the page is still light");
@@ -72,17 +101,13 @@ export const settingsSpec = {
       route: "/settings",
       async run({ page }) {
         await openSection(page, "language");
-        const arabic = page.getByRole("button", { name: /العربية|arabic/i }).first();
-        const select = page.locator("select").first();
-        if (await arabic.count()) {
-          await arabic.click();
-          const option = page.getByRole("menuitem", { name: /العربية/i }).first();
-          if (await option.count()) await option.click();
-        } else if (await select.count()) {
-          await select.selectOption({ label: "العربية" });
-        } else {
-          throw new Error("the language section has no interface language control");
-        }
+        // The control is a radio-card button whose label is the language's own
+        // name, so the search is for the text rather than for a role, and a
+        // miss now lists what the section does show.
+        const arabic = await controlByText(page, /العربية|arabic/i, "an interface language control");
+        await arabic.click();
+        const option = page.getByRole("menuitem", { name: /العربية/i }).first();
+        if (await option.count()) await option.click();
         await page.waitForTimeout(1_000);
         if ((await dir(page)) !== "rtl") throw new Error(`the page is still ${(await dir(page)) || "ltr"} after choosing Arabic`);
         await page.reload({ waitUntil: "domcontentloaded" });

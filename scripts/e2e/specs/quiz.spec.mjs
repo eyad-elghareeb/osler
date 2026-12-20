@@ -126,6 +126,13 @@ async function assertSplitApplied(page) {
 
 async function closeSettings(page) {
   await page.keyboard.press("Escape");
+  // The settings panel renders its own resize handle (use-resizable-sidebar,
+  // z-[60]); wait for it to go before anything is aimed at the split area.
+  await page
+    .locator('[role="separator"][aria-orientation="vertical"]:not([aria-valuenow])')
+    .first()
+    .waitFor({ state: "detached", timeout: 5_000 })
+    .catch(() => {});
   await page.waitForTimeout(300);
   const stillOpen = page.getByRole("button", { name: /split \(2 pages\)|مقسّم/i }).first();
   if (await stillOpen.isVisible().catch(() => false)) {
@@ -208,6 +215,33 @@ async function settledAcolWidth(page, { timeout = 8_000 } = {}) {
   throw new Error(`the explanation column never settled (last width ${last})`);
 }
 
+/**
+ * Put the pointer inside the reveal band and PROVE it is there.
+ *
+ * EXPAND_PX is 160 and COLLAPSE_PX is 280, so the hook has a hysteresis gap
+ * where it deliberately neither opens nor folds. A pointer that lands in that
+ * gap produces exactly the failure this flow used to report as "the column
+ * never opened" - a statement about the app for a mistake in the flow. The
+ * distance is measured against the column's own rect and asserted before any
+ * gesture happens, and the numbers travel in the error message.
+ */
+async function approachColumn(page) {
+  const EXPAND_PX = 160; // use-proximity-sidebar.ts
+  const acol = page.locator(".osler-qbank-acol").first();
+  await acol.waitFor({ timeout: 20_000 });
+  const box = await acol.boundingBox();
+  if (!box) throw new Error("the explanation column has no box");
+  const x = box.x + 20;
+  const y = box.y + Math.min(200, box.height / 2);
+  const dx = x < box.x ? box.x - x : x > box.x + box.width ? x - (box.x + box.width) : 0;
+  if (dx > EXPAND_PX) {
+    throw new Error(`the approach point is ${Math.round(dx)}px from the column, outside the ${EXPAND_PX}px reveal band - the pointer would sit in the hysteresis gap and the flow would blame the app`);
+  }
+  await page.mouse.move(x, y, { steps: 12 });
+  await page.waitForTimeout(900);
+  return { dx: Math.round(dx), x: Math.round(x), y: Math.round(y) };
+}
+
 /** Turn on the split with the proximity sidebar, and get the panel on screen. */
 async function openProximitySplit(page) {
   await startSession(page);
@@ -219,12 +253,7 @@ async function openProximitySplit(page) {
   // "+40px" landed inside the question column, dx stayed above EXPAND_PX, and
   // the reveal never fired - which reads in the report as "the column never
   // opened" when nothing about the app was wrong.
-  const acol = page.locator(".osler-qbank-acol").first();
-  await acol.waitFor({ timeout: 20_000 });
-  const acolBox = await acol.boundingBox();
-  if (!acolBox) throw new Error("the explanation column has no box");
-  await page.mouse.move(acolBox.x + 20, acolBox.y + Math.min(200, acolBox.height / 2), { steps: 12 });
-  await page.waitForTimeout(900);
+  await approachColumn(page);
   await markPanel(page);
   const group = page.locator('[role="radiogroup"]').first();
   return (await group.boundingBox()) || acolBox;
@@ -269,10 +298,25 @@ export const quizSpec = {
         // that a choice which would not fit a cell keeps the group in one
         // column rather than letting it wrap twice.
         await page.keyboard.press("ArrowRight");
-        await page.waitForTimeout(700);
-        const text = await pageText(page);
-        if (!text.includes(FIXTURE_STEM_2) || !text.includes(LONG_CHOICE)) {
-          throw new Error(`the session is not on the fixture's long-choice question: ${text.slice(0, 220)}`);
+        // Wait for the QUESTION, not a fixed sleep: a 700ms sleep means this
+        // flow goes green or red for reasons unrelated to the component. If the
+        // stem never arrives the counter and the body disagree, which is a real
+        // finding and is reported as one.
+        const deadline = Date.now() + 15_000;
+        let text = "";
+        while (Date.now() < deadline) {
+          text = await pageText(page);
+          if (text.includes(FIXTURE_STEM_2)) break;
+          await page.waitForTimeout(200);
+        }
+        if (!text.includes(FIXTURE_STEM_2)) {
+          const counter = await questionCounter(page);
+          throw new Error(
+            `ArrowRight moved the counter to ${counter ? `${counter.at}/${counter.total}` : "?"} but the question body never changed to the long-choice stem within 15s - the counter and the body disagree`,
+          );
+        }
+        if (!text.includes(LONG_CHOICE)) {
+          throw new Error(`the long-choice question is on screen but its long choice is not: ${text.slice(0, 220)}`);
         }
         const columns = await choiceColumns(page);
         if (columns !== 1) throw new Error(`a long choice laid out in ${columns} column(s), expected 1`);
@@ -323,7 +367,23 @@ export const quizSpec = {
         if (!Number.isFinite(startValue)) throw new Error("the split divider exposes no aria-valuenow");
         const dbox = await divider.boundingBox();
         if (!dbox) throw new Error("the divider has no box to drag");
-        await page.mouse.move(dbox.x + dbox.width / 2, dbox.y + dbox.height / 2);
+        const px = dbox.x + dbox.width / 2;
+        const py = dbox.y + dbox.height / 2;
+        // The settings panel's resize handle is absolutely positioned at
+        // z-[60] and can sit OVER the split area, so a pointerdown at the
+        // divider's own coordinates can land on the overlay and the drag goes
+        // nowhere. Ask the browser what is actually at that point.
+        const reachable = await page.evaluate(
+          ({ x, y }) => {
+            const el = document.elementFromPoint(x, y);
+            return Boolean(el && el.getAttribute("role") === "separator" && el.hasAttribute("aria-valuenow"));
+          },
+          { x: px, y: py },
+        );
+        if (!reachable) {
+          throw new Error("something is on top of the quiz divider at its own coordinates - the pointer would grab that instead of the divider");
+        }
+        await page.mouse.move(px, py);
         await page.mouse.down();
         await page.mouse.move(dbox.x - 120, dbox.y + dbox.height / 2, { steps: 8 });
         await page.mouse.up();
@@ -364,12 +424,8 @@ export const quizSpec = {
           throw new Error("the proximity sidebar stayed open with the pointer far from it");
         }
 
-        // Approach the explanation column by its own rect (see
-        // openProximitySplit: the radiogroup's right edge is not the column's).
-        const acolBox = await page.locator(".osler-qbank-acol").first().boundingBox();
-        if (!acolBox) throw new Error("the explanation column has no box");
-        await page.mouse.move(acolBox.x + 20, acolBox.y + Math.min(200, acolBox.height / 2), { steps: 12 });
-        await page.waitForTimeout(900);
+        // Approach the column and prove the pointer is inside the band.
+        const approach = await approachColumn(page);
         if (await sidebarFolded(page)) {
           throw new Error("the proximity sidebar did not open as the pointer approached it");
         }
@@ -380,7 +436,7 @@ export const quizSpec = {
         if (!(await sidebarFolded(page))) {
           throw new Error("the proximity sidebar did not fold again after the pointer left");
         }
-        return "folded, opened on approach, folded again";
+        return `folded, opened on approach (${approach.dx}px from the column), folded again`;
       },
     },
     {
