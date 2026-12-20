@@ -72,7 +72,7 @@ for (const file of files) {
 
 console.log(
   `audit-chunk-eval: ${files.length} chunks, ${total} Function("return this") hit(s) — ` +
-    `${guarded} guarded globalThis fallback, ${bare.length} bare. ` +
+    `${guarded} guarded global-object fallback, ${bare.length} bare. ` +
     "(This checks that one shape; the browser's script-src is what refuses eval.)",
 );
 

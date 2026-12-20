@@ -69,8 +69,12 @@ jobs:
       # What it decides, and what it cannot: a production build ships no
       # sourcemaps (productionBrowserSourceMaps is false in next.config.ts), so a
       # hit is judged by its shape rather than attributed to a package by name.
-      # The shape below is the globalThis fallback, which never calls the
-      # constructor in a browser that has globalThis:
+      # The shape it recognises is the global-object fallback family: a typeof test
+      # on an expression paired with that same expression as a truthiness operand,
+      # or self.Object===Object&&self, or self.self==self, with the proof ahead of
+      # the constructor in the same short-circuit chain. Five instances of it are
+      # the scan's fixtures (scripts/fixtures/chunk-eval-windows.txt), copied from
+      # the CI run that first failed this step. What ships it here:
       #   mermaid          the diagram renderer, behind public/mermaid-frame.html
       #   next             the runtime's own polyfills
       #   epubjs           the EPUB reader

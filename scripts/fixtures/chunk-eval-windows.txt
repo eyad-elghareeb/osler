@@ -1,0 +1,22 @@
+# Windows copied verbatim from CI run 50596807101, job 156122591861 (CI#582 on
+# 11ed28a3), the step "No unguarded Function(\"return this\") in the shipped
+# chunks". One fixture per line: expectation, the file@offset the log printed,
+# then the window exactly as it arrived.
+#
+# They reached this file through a layer that HTML-escapes: the landing agent
+# un-escaped &amp;gt; &amp;amp; and &amp;lt; and changed nothing else. Window 4 still
+# contains `&amp;self`, which is not valid minified JS. It is kept as it came:
+# the reading that makes it valid (`&&self`) would be an edit, and the
+# classification does not depend on it.
+#
+# These five are why the rule is written as an idiom rather than as four names:
+# case 1's guard is a parameter called t, case 2's is a member of it, and case 4
+# has no typeof at all - its evidence is self.Object===Object&&self alone.
+guarded	0cz1d0mv5g_q7.js@469	...)||o("object"==typeof t&&t)||function(){return this}()||Function("return this")(),a=function(t){try{return!!t()...
+guarded	1868_1xmjfs-a.js@115670	...("object"==typeof t.e&&t.e)||function(){return this}()||Function("return this")()},514421,...
+guarded	1x2hbehxau9nk.js@878	...typeof self&&self&&self.Object===Object&&self,tS=tx||tC||Function("return this")(),t_=tS.Symbol,...
+guarded	2uzzk1_u1u8ej.js@503627	...self&&self&&self.Object===Object&amp;self;e.exports=i||n||Function("return this")()},748891,...
+guarded	2vfmpiw5_2n4-.js@13139	...ts=i:(r||(r="u">typeof self&&self.self==self?self:Function("return this")()),r.Decimal=i)}(e.e),841220,...
+# Hand-written negative, not from the log: a call with no global proof anywhere
+# near it. The widening must not be able to make this pass.
+bare	(none - written here)	...var r=x||Function("return this")();r.foo=1,...
