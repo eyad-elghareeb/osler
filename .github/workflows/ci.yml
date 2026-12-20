@@ -59,6 +59,13 @@ jobs:
       # here because CI is the only place `next build` finishes, so the check runs
       # on every build instead of on whoever remembers to do it by hand.
       #
+      # What enforces "no eval in the client" is not this step: page scripts run
+      # under a script-src with no 'unsafe-eval' (public/_headers), so the browser
+      # refuses eval in a chunk whatever this scan says. This step is the early
+      # alarm for the one shape a dependency polyfill introduces, and it proves
+      # exactly that shape and no more: `new Function` with a computed body, a bare
+      # `eval`, and `setTimeout("...")` all pass it.
+      #
       # What it decides, and what it cannot: a production build ships no
       # sourcemaps (productionBrowserSourceMaps is false in next.config.ts), so a
       # hit is judged by its shape rather than attributed to a package by name.
@@ -74,7 +81,7 @@ jobs:
       #   html5-qrcode     the QR scanner
       # Any other shape fails the build: a bare Function("return this") is the
       # string-to-code gadget the app's CSP exists to deny.
-      - name: No unguarded eval in the client chunks
+      - name: 'No unguarded Function("return this") in the shipped chunks'
         run: npm run audit:chunk-eval
 
       # Prints total JS, the heaviest chunks and every route's first-load JS to

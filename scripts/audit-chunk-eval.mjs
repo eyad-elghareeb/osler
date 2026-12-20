@@ -11,6 +11,13 @@
  * are the globalThis fallback, and fails otherwise. No build output at all is a
  * failure too: the point is to check the shipped bytes, and silence would read
  * as a pass.
+ *
+ * What enforces "no eval in the client" is the browser, not this scan: page
+ * scripts run under a script-src with no 'unsafe-eval' (public/_headers), so eval
+ * in a chunk is refused whatever this says. This scan is the early alarm for the
+ * one shape a dependency polyfill introduces — an unguarded
+ * Function("return this") — and it proves that shape and no more. A bare `eval`,
+ * `new Function` with a computed body, and `setTimeout("...")` all pass it.
  */
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
@@ -64,7 +71,9 @@ for (const file of files) {
 }
 
 console.log(
-  `audit-chunk-eval: ${files.length} chunks, ${total} hit(s) — ${guarded} guarded globalThis fallback, ${bare.length} bare.`,
+  `audit-chunk-eval: ${files.length} chunks, ${total} Function("return this") hit(s) — ` +
+    `${guarded} guarded globalThis fallback, ${bare.length} bare. ` +
+    "(This checks that one shape; the browser's script-src is what refuses eval.)",
 );
 
 if (bare.length > 0) {
@@ -73,4 +82,6 @@ if (bare.length > 0) {
   );
   process.exit(1);
 }
-console.log("audit-chunk-eval: ok");
+console.log(
+  'audit-chunk-eval: ok — no unguarded Function("return this") in the shipped chunks',
+);
