@@ -69,7 +69,7 @@ async function descend(page, { attempts = 3 } = {}) {
 }
 
 /** Open the fixture draft and wait for the editor to hold its body. */
-async function openDraft(page, { timeout = 60_000 } = {}) {
+async function openDraft(page, { timeout = 60_000, world } = {}) {
   await loadStudio(page, { timeout });
   // Search is the honest way in: the category browser nests folders one level
   // deeper (Q-Bank -> "Q-Bank · drafts"), and the studio's own search box
@@ -84,7 +84,21 @@ async function openDraft(page, { timeout = 60_000 } = {}) {
   await search.fill("Acute coronary");
   await page.waitForTimeout(1_200);
   const row = page.getByText(DRAFT_TITLE).first();
-  await row.waitFor({ timeout });
+  try {
+    await row.waitFor({ timeout });
+  } catch {
+    // A draft that never appears is either absent from the list or filtered
+    // out for this role. Say which by printing what the palette showed and
+    // what the app actually asked for.
+    const panel = (await page.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 400);
+    const calls = (world?.calls || [])
+      .filter((c) => c.path.includes("/admin/content"))
+      .slice(-4)
+      .map((c) => `${c.method} ${c.path}${c.search || ""}`);
+    throw new Error(
+      `"${DRAFT_TITLE}" never appeared in the studio after ${timeout}ms. Screen: ${panel} | content requests: ${calls.join(" ; ") || "(none)"}`,
+    );
+  }
   await row.dblclick();
   const save = page.getByRole("button", { name: /save draft|حفظ المسودة/i }).first();
   await save.waitFor({ timeout });
@@ -147,11 +161,17 @@ export const editorSpec = {
       name: "opening a draft loads its body into the editor",
       covers: ["/admin/content"],
       route: "/admin/content",
-      async run({ page }) {
-        await openDraft(page);
+      async run({ page, world }) {
+        await openDraft(page, { world });
         const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
-        if (!text.includes("58-year-old")) throw new Error(`the editor did not load the draft body: ${text.slice(0, 300)}`);
-        return "draft body loaded";
+        // The draft is the shipped acute-coronary pack, whose first stem is the
+        // 52-year-old with inferior ST elevation. This asserted "58-year-old",
+        // which is in the PREVIEW fixture and not in the draft - so a correctly
+        // loaded body failed a string that was never in it.
+        if (!text.includes("52-year-old") || !/ST-segment elevation/i.test(text)) {
+          throw new Error(`the editor did not load the draft body (no 52-year-old STEMI stem on screen): ${text.slice(0, 300)}`);
+        }
+        return "draft body loaded (52-year-old STEMI stem present)";
       },
     },
     {
@@ -159,7 +179,7 @@ export const editorSpec = {
       covers: ["/admin/content"],
       route: "/admin/content",
       async run({ page, world }) {
-        await openDraft(page);
+        await openDraft(page, { world });
         const marker = `autosave-${Date.now()}`;
         await typeIntoBody(page, marker);
         // The body is debounced for 2.5s before the POST leaves.
@@ -180,7 +200,7 @@ export const editorSpec = {
         // several change events and each one reschedules the timer from a
         // render where the flag is already true, so this path works today. The
         // fix must not break it.
-        await openDraft(page);
+        await openDraft(page, { world });
         const expand = page.getByRole("button", { name: /^expand$/i }).first();
         await expand.waitFor({ timeout: 20_000 }).catch(() => {});
         if (await expand.count()) await expand.click();
@@ -203,7 +223,7 @@ export const editorSpec = {
       covers: ["/admin/content", "/admin/dashboard"],
       route: "/admin/content",
       async run({ page, world }) {
-        await openDraft(page);
+        await openDraft(page, { world });
         const marker = `flush-${Date.now()}`;
         await typeIntoBody(page, marker);
         // Navigate immediately: a debounce that never fires because the
@@ -225,7 +245,7 @@ export const editorSpec = {
       role: "content_admin",
       route: "/admin/content",
       async run({ page, world }) {
-        const { save } = await openDraft(page);
+        const { save } = await openDraft(page, { world });
         // Absent, not disabled: absent proves the gate ran, a disabled control
         // proves some other code path ran.
         if (await page.getByRole("button", { name: /publish directly|نشر مباشر/i }).count()) {
@@ -251,7 +271,7 @@ export const editorSpec = {
       role: "admin",
       route: "/admin/content",
       async run({ page, world }) {
-        await openDraft(page);
+        await openDraft(page, { world });
         const publish = page.getByRole("button", { name: /publish directly|نشر مباشر/i }).first();
         await publish.waitFor({ timeout: 15_000 });
         await publish.click();
@@ -287,7 +307,7 @@ export const editorSpec = {
       covers: ["/admin/content"],
       route: "/admin/content",
       async run({ page, world }) {
-        await openDraft(page);
+        await openDraft(page, { world });
         const del = page.getByRole("button", { name: /^delete$|^حذف$/i }).first();
         if (!(await del.count())) return "no delete control on a draft";
         await del.click();
