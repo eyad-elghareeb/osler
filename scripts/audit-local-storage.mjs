@@ -35,6 +35,31 @@ const BASELINE = {
 
 const CALL = /(?:local|session)Storage\.(?:get|set|remove)Item/g;
 
+/**
+ * Baseline files whose calls must live INSIDE the blocking script string they
+ * emit, not merely be counted. A count alone also passes when one of them moves
+ * into module scope, where it runs after React has loaded and throws on a
+ * blocked store - the exact failure the helper exists to prevent. The value
+ * names the exported const that holds the script; the audit fails if that
+ * literal cannot be located, because an unlocatable region must never read as a
+ * pass. It is not a parser: it takes the first backtick after the assignment and
+ * the next unescaped one, which is enough while the script contains no nested
+ * template literal, and says so by failing loudly if it ever does.
+ */
+const WITHIN_SCRIPT = {
+  "src/lib/osler/first-paint-card.ts": "FIRST_PAINT_CARD_SCRIPT",
+};
+
+function scriptRegion(source, name) {
+  const assign = source.indexOf(`${name} = \``);
+  if (assign === -1) return null;
+  const open = source.indexOf("`", assign);
+  if (open === -1) return null;
+  const close = source.indexOf("`", open + 1);
+  if (close === -1) return null;
+  return [open, close];
+}
+
 function walk(dir) {
   const out = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -65,6 +90,20 @@ for (const [file, count] of Object.entries(counts)) {
 for (const [file, allowed] of Object.entries(BASELINE)) {
   if (counts[file] === undefined) {
     failures.push(`${file} no longer calls localStorage - drop it from the baseline so the count keeps falling`);
+  }
+}
+
+for (const [file, name] of Object.entries(WITHIN_SCRIPT)) {
+  const source = readFileSync(file, "utf8");
+  const region = scriptRegion(source, name);
+  if (!region) {
+    failures.push(`${file}: cannot locate the ${name} template literal, so the in-script check cannot run`);
+    continue;
+  }
+  for (const hit of source.matchAll(CALL)) {
+    if (hit.index < region[0] || hit.index > region[1]) {
+      failures.push(`${file} calls storage outside ${name} (offset ${hit.index}) - in that file the calls must be inside the blocking script, which is the only context that runs before React`);
+    }
   }
 }
 
