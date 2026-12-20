@@ -14,6 +14,7 @@
  * covered only by a flow that asserts something specific to it, and the rest
  * are listed by name as uncovered.
  */
+import { readFileSync, writeFileSync } from "node:fs";
 import { specs } from "./specs/index.mjs";
 import { DYNAMIC_ROUTE_COUNT, ROUTES } from "./lib/routes.mjs";
 
@@ -33,6 +34,9 @@ for (const spec of specs) {
     }
   }
 }
+
+const BASELINE_PATH = new URL("./uncovered-baseline.json", import.meta.url);
+const writeBaseline = process.argv.includes("--write-baseline");
 
 const missing = ROUTES.filter((route) => !coverCount.has(route));
 const unknown = [...coverCount.keys()].filter((route) => !ROUTES.includes(route));
@@ -54,7 +58,48 @@ console.log(
 if (unknown.length) {
   console.log(`\nThese covers name routes that do not exist: ${unknown.join(", ")}`);
 }
-if (missing.length) {
-  console.log(`\nNo flow covers: ${missing.join(", ")}`);
+
+/**
+ * The ratchet.
+ *
+ * A baseline file lists the routes that are uncovered today. The guard then
+ * fails on anything that moves:
+ *   - an uncovered route that is not in the baseline: a new screen arrived
+ *     without a flow;
+ *   - a baseline route that is now covered but still listed: the list has
+ *     rotted, and a stale entry would hide the next regression;
+ *   - a baseline route that is no longer in the app: the entry is dead.
+ * So the job is green from day one and can only get stricter, and every new
+ * screen has to arrive with a flow or an entry someone wrote on purpose.
+ */
+const baseline = (() => {
+  try {
+    return JSON.parse(readFileSync(BASELINE_PATH, "utf8"));
+  } catch {
+    return { uncovered: [] };
+  }
+})();
+const known = new Set(baseline.uncovered || []);
+
+if (writeBaseline) {
+  writeFileSync(BASELINE_PATH, `${JSON.stringify({ uncovered: missing.sort() }, null, 2)}\n`);
+  console.log(`\nwrote ${missing.length} uncovered route(s) to the baseline`);
+  process.exit(unknown.length ? 1 : 0);
 }
-if (missing.length || unknown.length) process.exit(1);
+
+const problems = [];
+const newUncovered = missing.filter((route) => !known.has(route));
+const nowCovered = [...known].filter((route) => !missing.includes(route) && ROUTES.includes(route));
+const gone = [...known].filter((route) => !ROUTES.includes(route));
+
+if (newUncovered.length) problems.push(`uncovered and not in the baseline (a screen arrived without a flow): ${newUncovered.join(", ")}`);
+if (nowCovered.length) problems.push(`covered but still in the baseline (remove the entry): ${nowCovered.join(", ")}`);
+if (gone.length) problems.push(`in the baseline but no longer a route (remove the entry): ${gone.join(", ")}`);
+if (unknown.length) problems.push(`covers name routes that do not exist: ${unknown.join(", ")}`);
+
+if (problems.length) {
+  for (const problem of problems) console.log(`\nFAIL  ${problem}`);
+  console.log("\nRun `npm run test:ui:coverage -- --write-baseline` only when you mean to accept the new list.");
+  process.exit(1);
+}
+console.log(`\nbaseline matches: ${known.size} route(s) still uncovered, no new ones.`);
