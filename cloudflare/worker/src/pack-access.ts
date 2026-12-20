@@ -39,14 +39,16 @@ import { verifyGuestToken, verifyMediaToken, guestTokenFromRequest, mediaTokenFr
 import { DEFAULT_COHORT, cohortClaimMatches, studentCohortAllowed } from "./tenant";
 import { billingSettings } from "./worker-plan";
 import { isPaidPack, packIdFromContentPath, readEntitlementsForUser, resolveAccess, type BillingSettings } from "./entitlements";
+import { isStaffRole } from "./roles";
+
+/** Re-exported from `roles.ts`, where the role set is declared once. The
+ *  importers that already reach for it here keep working. */
+export { isStaffRole };
 
 /** The published-content key space. Only keys under this prefix are packs; the
  *  manifests, the version stamp and the instance config live beside them and
  *  are not paid anything. */
 export const CONTENT_FILES_PREFIX = "content-files/";
-
-/** Roles that read across everything. Staff never buy their own content. */
-const STAFF_ROLES = new Set(["admin", "content_admin"]);
 
 export type ReaderKind = "staff" | "student" | "guest" | "media" | "anonymous";
 
@@ -63,10 +65,6 @@ export interface ContentReader {
 }
 
 export const ANONYMOUS_READER: ContentReader = { kind: "anonymous", userId: null, role: null, cohort: null };
-
-export function isStaffRole(role: string | null | undefined): boolean {
-  return STAFF_ROLES.has(role ?? "");
-}
 
 export function staffReader(userId: string | null, role: string | null, cohort: string | null): ContentReader {
   return { kind: "staff", userId, role, cohort };

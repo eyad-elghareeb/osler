@@ -2,6 +2,8 @@
 // Dependency-free (no env, no I/O) so it stays unit-testable — the route
 // handler in index.ts only parses params and binds the result.
 
+import { isRole } from "./roles";
+
 function escapeLike(value: string): string {
   return String(value).replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
 }
@@ -25,8 +27,6 @@ export interface AdminUsersListQuery {
   /** Allowlisted ORDER BY fragment — never interpolated user input. */
   orderBy: string;
 }
-
-const VALID_ROLES = new Set(["student", "content_admin", "admin"]);
 
 const SORT_ORDER: Record<string, string> = {
   newest: "created_at DESC",
@@ -53,7 +53,7 @@ export function buildAdminUsersListQuery(params: AdminUsersListParams): AdminUse
   }
 
   const role = (params.role ?? "").trim();
-  if (VALID_ROLES.has(role)) {
+  if (isRole(role)) {
     conds.push("role = ?");
     binds.push(role);
   }

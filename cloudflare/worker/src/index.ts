@@ -192,6 +192,7 @@ import { planViewFor } from "./me-plan";
 import { TOKENS_PER_ANSWER, allowanceForPlan, billingEnabled, grantEntitlement, isPaidPack, listEntitlements, packAllowed, packIdFromContentPath, parseBillingSettings, parseGrant, protectionHeaderValue, readEntitlementsForUser, resolveAccess, revokeEntitlement, storageLimitFor } from "./entitlements";
 import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortForHost, hostSetOf, mayMintForCohort, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
 import { blockedPacksFor, filterManifestTree, isStaffRole, packAccessFor, paidGuardBucket, readerCoversCohort, requestReader, type ContentReader } from "./pack-access";
+import { isAdminRole, isRole } from "./roles";
 import { publicWorkerConfig } from "./public-config";
 import {
   accessPreview,
@@ -2317,10 +2318,8 @@ export async function processScheduledContent(env: Env, _log?: Logger): Promise<
 
 // ─── Admin helpers ───────────────────────────────────────────────────────────
 
-const ADMIN_ROLES = new Set(["admin", "content_admin"]);
-
-function isAdmin(session: SessionRow | null): boolean { return session?.user?.role === "admin"; }
-function isAdminOrContent(session: SessionRow | null): boolean { return ADMIN_ROLES.has(session?.user?.role ?? ""); }
+function isAdmin(session: SessionRow | null): boolean { return isAdminRole(session?.user?.role); }
+function isAdminOrContent(session: SessionRow | null): boolean { return isStaffRole(session?.user?.role); }
 
 // ─── Content access (students only) ──────────────────────────────────────────
 //
@@ -7905,9 +7904,8 @@ function parseAuditDetail(raw: unknown): unknown {
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first<any>();
         if (!user) return json({ error: "User not found" }, 404, origin, log);
-        const validRoles = new Set(["student", "admin", "content_admin"]);
         if (targetId === session.user.id && body.role && body.role !== "admin") return json({ error: "You cannot demote yourself" }, 400, origin, log);
-        const newRole = body.role && validRoles.has(body.role) ? body.role : user.role;
+        const newRole = isRole(body.role) ? body.role : user.role;
         const newName = typeof body.displayName === "string" ? body.displayName.trim().slice(0, 80) || user.display_name : user.display_name;
         const fromCohort = user.cohort_id?.trim() || "default";
         let cohortId = fromCohort;

@@ -9,10 +9,12 @@
  * own data, so the admin-role gate deliberately does not apply to it.
  */
 
+import { isStaffRole } from "../roles";
+
 export const TOKEN_PREFIX = "osler_mcp_";
 
-/** Roles allowed to mint authoring scopes against /v1/mcp (mirrors ADMIN_ROLES). */
-const ADMIN_ROLES = new Set(["admin", "content_admin"]);
+/** Roles allowed to mint authoring scopes against /v1/mcp: the admin namespace,
+ *  declared in `roles.ts`. */
 
 /** What a token is allowed to do, resolved at verify time.
  *  - `admin` / `content_admin` — the content-authoring tiers; only mintable by
@@ -114,7 +116,7 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
   if (row.scopes === "student") {
     return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role: row.role, cohortId: row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope: "student" };
   }
-  if (!ADMIN_ROLES.has(row.role)) return null;
+  if (!isStaffRole(row.role)) return null;
 
   const scope: "admin" | "content_admin" =
     row.role === "admin" && (row.scopes === "admin" || row.scopes === "full_admin")
