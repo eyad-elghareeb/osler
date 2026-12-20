@@ -36,3 +36,28 @@ export function isAdminRole(role: string | null | undefined): boolean {
 export function isStaffRole(role: string | null | undefined): boolean {
   return role != null && ADMIN_NAMESPACE_SET.has(role);
 }
+
+/** The dictionary key for a role's name.
+ *
+ *  The keys are per role, and they are not all in the same dictionary: the
+ *  admin dictionary is merged into the active table only on admin surfaces
+ *  (see ensureAdminStrings), so a student page has to read a key the base
+ *  dictionary carries. `student` and `admin` therefore use the settings
+ *  strings, and `content_admin` uses the one role label the base dictionary
+ *  already had.
+ *
+ *  This is the one place the client names a role id, because a name is a key
+ *  and keys cannot be derived. A role with no sentence here shows its id,
+ *  which is visible rather than wrong. */
+export function roleLabelKey(role: string | null | undefined): string {
+  switch (role) {
+    case "admin":
+      return "settings.account.admin";
+    case "content_admin":
+      return "admin.users.roles.content_admin";
+    case "student":
+      return "settings.account.student";
+    default:
+      return String(role ?? "");
+  }
+}

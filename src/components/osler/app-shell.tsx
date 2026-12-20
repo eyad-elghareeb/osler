@@ -1,5 +1,6 @@
 "use client";
 
+import { isStaffRole } from "@/lib/osler/roles";
 import * as React from "react";
 import dynamic from "next/dynamic";
 import { resilientImport } from "@/lib/osler/dynamic-import";
@@ -520,8 +521,7 @@ export function AppShell({ children }: AppShellProps) {
   // Admins (and content admins) get a topbar shortcut to /admin. The role
   // comes from the local cloud session — the admin APIs re-verify it on
   // every request, so this is purely an entrance affordance.
-  const isAdminUser =
-    cloudSession?.user.role === "admin" || cloudSession?.user.role === "content_admin";
+  const isAdminUser = isStaffRole(cloudSession?.user.role);
   // The Learn tab is highlighted while inside any Learn-hub sub-view
   // (learn hub itself, library, flashcards, osce, videos).
   const isLearnActive = LEARN_SUBVIEWS.has(view);

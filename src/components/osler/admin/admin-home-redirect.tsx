@@ -1,5 +1,6 @@
 "use client";
 
+import { isAdminRole } from "@/lib/osler/roles";
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
@@ -24,7 +25,7 @@ export function AdminHomeRedirect() {
   const { settings } = useAdminSettings();
 
   useEffect(() => {
-    const isSuper = identity.user.role === "admin";
+    const isSuper = isAdminRole(identity.user.role);
     const saved = KNOWN_LANDINGS.has(settings.defaultLanding) ? settings.defaultLanding : (isSuper ? "dashboard" : "content");
     const landing = isSuper || !SUPER_ADMIN_ONLY.has(saved) ? saved : "content";
     const target = `/admin/${landing}`;

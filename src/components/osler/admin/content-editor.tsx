@@ -1,5 +1,6 @@
 "use client";
 
+import { isAdminRole } from "@/lib/osler/roles";
 import { readLocal } from "@/lib/osler/local";
 import * as React from "react";
 import { formatNumber } from "@/lib/number-format";
@@ -204,7 +205,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   const isRawMode = !id && !!rawR2Key;
 
   const [obj, setObj] = React.useState<ContentObject | null>(null);
-  const canEdit = identity.user.role === "admin" || (!isRawMode && !!obj && obj.created_by === identity.user.id);
+  const canEdit = isAdminRole(identity.user.role) || (!isRawMode && !!obj && obj.created_by === identity.user.id);
   const [loading, setLoading] = React.useState(true);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   /** Bumped by the retry action to re-run the load effect. */
@@ -2181,7 +2182,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
           {/* The review queue is super-admin-only. A content_admin who
               submitted this would have clicked into a route that bounces
               straight back here, so the link is only offered to reviewers. */}
-          {identity.user.role === "admin" && (
+          {isAdminRole(identity.user.role) && (
             <Button variant="outline" size="xs" onClick={() => router.push("/admin/review")}>
               {t("admin.content.goToReview")}
             </Button>

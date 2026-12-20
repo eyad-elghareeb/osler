@@ -1,5 +1,6 @@
 "use client";
 
+import { isAdminRole, roleLabelKey } from "@/lib/osler/roles";
 import * as React from "react";
 import { m as Motion, AnimatePresence } from "framer-motion";
 import { Trash2, AlertTriangle, Save, Download, User, LogOut, KeyRound, Database, ShieldCheck, Loader2, Target, CheckCircle2 } from "lucide-react";
@@ -459,11 +460,11 @@ export function AccountSettingsSection() {
               <h2 className="text-lg font-bold truncate">{account.user.displayName}</h2>
               <span className={cn(
                 "text-2xs uppercase font-semibold px-2 py-0.5 rounded-full border",
-                account.user.role === "admin"
+                isAdminRole(account.user.role)
                   ? "bg-primary/10 text-primary-bright border-primary/30"
                   : "bg-muted text-muted-foreground border-border"
               )}>
-                {account.user.role === "admin" ? t("settings.account.admin") : t("settings.account.student")}
+                {t(roleLabelKey(account.user.role) as any)}
               </span>
             </div>
             <p className="text-xs text-muted-foreground mt-0.5 truncate">

@@ -10,6 +10,7 @@
  * pages neither closes it nor clears it.
  */
 
+import { isAdminRole } from "@/lib/osler/roles";
 import * as React from "react";
 import { Bot, Check, ChevronDown, Loader2, Send, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -39,7 +40,7 @@ export function AdminAssistantWindow() {
 
   // Admin-only in the markup: a content admin or anyone else renders nothing at
   // all, and the route refuses them too.
-  if (identity.user.role !== "admin") return null;
+  if (!isAdminRole(identity.user.role)) return null;
 
   if (assistant.collapsed) {
     return (

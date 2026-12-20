@@ -1,5 +1,6 @@
 "use client";
 
+import { isAdminRole, isStaffRole } from "@/lib/osler/roles";
 import * as React from "react";
 import Link from "next/link";
 import { OslerMark } from "@/components/osler/osler-mark";
@@ -170,7 +171,7 @@ function AdminShellInner({ children }: AdminShellProps) {
   // there were issued and their results never displayed.
   const isConsentRoute = pathname.includes("/mcp-authorize");
   React.useEffect(() => {
-    if (identity?.user.role !== "admin" || isConsentRoute) return;
+    if (!isAdminRole(identity?.user.role) || isConsentRoute) return;
     let cancelled = false;
     adminApi
       .pendingQueue()
@@ -198,9 +199,11 @@ function AdminShellInner({ children }: AdminShellProps) {
     update("sidebarCollapsed", !settings.sidebarCollapsed);
   }, [settings.sidebarCollapsed, update]);
 
-  const isAdmin = identity?.user.role === "admin";
-  const isCAdmin = identity?.user.role === "content_admin";
-  const canAccess = isAdmin || isCAdmin;
+  const isAdmin = isAdminRole(identity?.user.role);
+  const canAccess = isStaffRole(identity?.user.role);
+  // Content admin is the staff role that is not the full admin. Derived, so a
+  // third staff tier would join it without editing this line.
+  const isCAdmin = canAccess && !isAdmin;
 
   // Global admin search — Ctrl/⌘K jumps to any section or user. The
   // studio's own Ctrl+K (ContentSearchModal) keeps working inside Content;

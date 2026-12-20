@@ -1,5 +1,6 @@
 "use client";
 
+import { roleLabelKey } from "@/lib/osler/roles";
 import * as React from "react";
 import dynamic from "next/dynamic";
 import { readLocal, writeLocal } from "@/lib/osler/local";
@@ -252,11 +253,7 @@ export function Profile({
                   {cloudSession && (
                     <Badge variant="outline" className="text-2xs bg-primary/10 text-primary-bright border-primary/30">
                       <Cloud className="size-3 me-1" />
-                      {cloudSession.user.role === "admin"
-                        ? t("settings.account.admin")
-                        : cloudSession.user.role === "student"
-                          ? t("settings.account.student")
-                          : t("admin.users.roles.content_admin")}
+                      {t(roleLabelKey(cloudSession.user.role) as any)}
                     </Badge>
                   )}
                 </div>

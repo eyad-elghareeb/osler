@@ -1,5 +1,6 @@
 "use client";
 
+import { isAdminRole } from "@/lib/osler/roles";
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { ShieldOff } from "lucide-react";
@@ -23,7 +24,7 @@ export function AdminRouteGuard({
   const router = useRouter();
   const { toast } = useToast();
   const identity = useAdminIdentity();
-  const allowed = !requireSuperAdmin || identity.user.role === "admin";
+  const allowed = !requireSuperAdmin || isAdminRole(identity.user.role);
 
   // Redirect from an effect, not from render: side-effects during render
   // double-fire under StrictMode dev and warn in concurrent mode. The deny

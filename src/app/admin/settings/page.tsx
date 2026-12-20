@@ -1,5 +1,6 @@
 "use client";
 
+import { isAdminRole } from "@/lib/osler/roles";
 import * as React from "react";
 import { m as Motion } from "framer-motion";
 import {
@@ -135,7 +136,7 @@ export default function AdminSettingsPage() {
   // A content admin would only get a 403 from it, so the section is not offered
   // to them rather than offered and refused.
   const sections = React.useMemo(
-    () => SECTIONS.filter((s) => (s.id !== "plan" && s.id !== "aiProviders") || identity.user.role === "admin"),
+    () => SECTIONS.filter((s) => (s.id !== "plan" && s.id !== "aiProviders") || isAdminRole(identity.user.role)),
     [identity.user.role],
   );
 
@@ -298,7 +299,7 @@ function BehaviorSettingsSection() {
   // Mirror AdminHomeRedirect: a content_admin cannot open the super-admin
   // landings, so show the value that is actually in effect instead of a blank
   // Select for the stored default ("dashboard").
-  const effectiveLanding = identity.user.role === "admin" || !SUPER_ADMIN_ONLY.has(settings.defaultLanding)
+  const effectiveLanding = isAdminRole(identity.user.role) || !SUPER_ADMIN_ONLY.has(settings.defaultLanding)
     ? settings.defaultLanding
     : "content";
 

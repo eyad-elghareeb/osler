@@ -31,7 +31,8 @@ import { useAdminSettings } from "@/components/osler/admin/admin-settings-contex
 import { useToast } from "@/hooks/use-toast";
 import { dateLocale } from "@/lib/osler/i18n";
 
-type Role = "student" | "content_admin" | "admin";
+import type { Role } from "@/lib/osler/roles";
+import { isAdminRole, ROLES } from "@/lib/osler/roles";
 
 const ROLE_COLOR: Record<Role, string> = {
   admin: "bg-primary-soft text-primary border-primary/30",
@@ -485,7 +486,7 @@ export function UsersTable() {
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
                       <DropdownMenuLabel>{t("admin.users.changeRole")}</DropdownMenuLabel>
-                      {(["student", "content_admin", "admin"] as Role[]).map((r) => (
+                      {(ROLES as readonly Role[]).map((r) => (
                         <DropdownMenuItem
                           key={r}
                           disabled={user.role === r}
@@ -639,14 +640,14 @@ export function UsersTable() {
                 name: roleTarget?.user.displayName ?? "",
                 role: roleTarget ? t(`admin.users.roles.${roleTarget.role}` as any) : "",
               })}
-              {roleTarget?.role === "admin" && ` ${t("admin.users.confirmRoleAdminWarn")}`}
+              {isAdminRole(roleTarget?.role) && ` ${t("admin.users.confirmRoleAdminWarn")}`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => roleTarget && void changeRole(roleTarget.user, roleTarget.role)}
-              className={roleTarget?.role === "admin" ? buttonVariants({ variant: "destructive" }) : undefined}
+              className={isAdminRole(roleTarget?.role) ? buttonVariants({ variant: "destructive" }) : undefined}
             >
               {t("admin.users.confirmRoleAction")}
             </AlertDialogAction>

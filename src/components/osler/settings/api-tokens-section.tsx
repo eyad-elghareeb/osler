@@ -1,5 +1,6 @@
 "use client";
 
+import { isAdminRole } from "@/lib/osler/roles";
 import * as React from "react";
 import { Bot, Copy, Check, KeyRound, Plus, Trash2, Loader2, ShieldCheck, Shield, AlertTriangle, Plug, MousePointer2, MonitorSmartphone } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
@@ -71,7 +72,7 @@ export function ApiTokensSection() {
   const [copyFailed, setCopyFailed] = React.useState<string | null>(null);
 
   const { cloudSession } = useOslerSession();
-  const isAdminUser = cloudSession?.user?.role === "admin";
+  const isAdminUser = isAdminRole(cloudSession?.user?.role);
 
   const refresh = React.useCallback(async () => {
     try {

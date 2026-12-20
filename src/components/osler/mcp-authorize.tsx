@@ -1,5 +1,6 @@
 "use client";
 
+import { isAdminRole, isStaffRole } from "@/lib/osler/roles";
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Bot, GraduationCap, PenLine, ShieldCheck, TriangleAlert } from "lucide-react";
@@ -62,8 +63,8 @@ export function McpAuthorizeView({ role, userName }: { role: string | null | und
   const codeChallenge = params.get("code_challenge") ?? "";
   const requestedScope = params.get("scope") ?? "";
 
-  const isFullAdmin = role === "admin";
-  const isStaff = isFullAdmin || role === "content_admin";
+  const isFullAdmin = isAdminRole(role);
+  const isStaff = isStaffRole(role);
 
   const [busy, setBusy] = React.useState(false);
   const [failed, setFailed] = React.useState<string | null>(null);
