@@ -87,9 +87,12 @@ describe("media token scope", () => {
     // guard follows the function rather than a file name - a guard pinned to
     // index.ts would have gone green on an empty slice, or thrown, and either
     // way stopped protecting the ladder it exists for.
-    const holder = Object.entries(workerSources).find(([, text]) => text.includes("async function contentAccessGranted("));
-    expect(holder, "contentAccessGranted should exist in exactly one worker source").toBeDefined();
-    const body = functionBody(holder![1], "contentAccessGranted");
+    // `find` would take the first of two and pass, so the count is asserted
+    // rather than described: a second copy of the gate is exactly the state
+    // this guard exists to prevent.
+    const holders = filesMatching(/async function contentAccessGranted\(/);
+    expect(holders, "contentAccessGranted should exist in exactly one worker source").toHaveLength(1);
+    const body = functionBody(workerSources["../" + holders[0]], "contentAccessGranted");
     expect(body).toContain("requestReader(");
     expect(body).not.toContain("verifyGuestToken(");
     expect(body).not.toContain("verifyMediaToken(");
