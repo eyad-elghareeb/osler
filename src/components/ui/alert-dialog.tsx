@@ -5,6 +5,7 @@ import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog"
 
 import { anchoredOrigin, pressRect, rectOf } from "@/lib/osler/press-origin"
 import { useCoveredMotionPause } from "@/hooks/use-covered-motion-pause"
+import { isConstrainedDevice } from "@/lib/osler/performance"
 import { cn } from "@/lib/utils"
 import { buttonVariants } from "@/components/ui/button"
 
@@ -39,6 +40,10 @@ function AlertDialogOverlay({
       data-slot="alert-dialog-overlay"
       className={cn(
         "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fill-mode-both data-[state=closed]:duration-200 fixed inset-0 z-50 bg-black/50",
+        // Same material as the dialog overlay. Class not inline style, so
+        // [data-blur="off"] still reaches it; tier read directly, same as the
+        // dialog.
+        !isConstrainedDevice() && "backdrop-blur-md",
         className
       )}
       {...props}

@@ -8,6 +8,7 @@ import { AnimatePresence, m as Motion, useReducedMotion } from "framer-motion"
 import { modalMaterialise, settleMaterialise } from "@/lib/osler/motion"
 import { pressRect, type PressRect } from "@/lib/osler/press-origin"
 import { useCoveredMotionPause } from "@/hooks/use-covered-motion-pause"
+import { isConstrainedDevice } from "@/lib/osler/performance"
 import { cn } from "@/lib/utils"
 
 /**
@@ -207,7 +208,17 @@ function DialogContent({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.18, ease: [0.32, 0.72, 0, 1] }}
-              className="fixed inset-0 z-50 bg-black/50"
+              // The dim is a material, not just a colour: the page behind a
+              // modal blurs back, so the two surfaces read as one screen with
+              // something on top of it. A class rather than an inline style, so
+              // the app-wide [data-blur="off"] rule keeps reaching it; the tier
+              // is read directly rather than borrowed from the materialise
+              // decision, because a full-screen backdrop pass is the most
+              // expensive thing in this work.
+              className={cn(
+                "fixed inset-0 z-50 bg-black/50",
+                !isConstrainedDevice() && "backdrop-blur-md",
+              )}
             />
           </DialogPrimitive.Overlay>
         )}
