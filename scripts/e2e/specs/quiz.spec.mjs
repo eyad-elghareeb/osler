@@ -442,10 +442,24 @@ export const quizSpec = {
         // z-[60] and can sit OVER the split area, so a pointerdown at the
         // divider's own coordinates can land on the overlay and the drag goes
         // nowhere. Ask the browser what is actually at that point.
-        const reach = await pointHits(page, { x: px, y: py }, '[role="separator"][aria-valuenow]');
-        if (!reach.ok) {
+        // Two probes, because "covered" and "the guard probed the wrong point"
+        // are different findings and one point cannot separate them. The
+        // divider is `w-2 -mx-1`: its box overlaps each neighbour by 4px and
+        // its visible 1px line sits at its own centre, which is exactly the
+        // boundary it shares with the explanation column. If the centre is
+        // covered but a point inside the divider's own left half is not, the
+        // divider is reachable only off its visible line - a user aiming at the
+        // line gets the column behind it.
+        const centre = await pointHits(page, { x: px, y: py }, '[role="separator"][aria-valuenow]');
+        const edge = await pointHits(page, { x: dbox.x + 1, y: py }, '[role="separator"][aria-valuenow]');
+        if (!centre.ok) {
           throw new Error(
-            `something is on top of the quiz divider at its own coordinates - the pointer would grab that instead of the divider. At (${Math.round(px)}, ${Math.round(py)}) the hit is ${reach.description}`,
+            `something is on top of the quiz divider at its own coordinates - the pointer would grab that instead of the divider. ` +
+              `At the centre (${Math.round(px)}, ${Math.round(py)}) the hit is ${centre.description}; ` +
+              `at its left edge (${Math.round(dbox.x + 1)}, ${Math.round(py)}) the hit is ${edge.ok ? "the divider itself" : edge.description}. ` +
+              (edge.ok
+                ? "So the divider IS reachable, but not on its visible line: the covering element wins at the centre."
+                : "So the divider is not reachable anywhere in its own box."),
           );
         }
         await page.mouse.move(px, py);
@@ -587,19 +601,60 @@ export const quizSpec = {
         await trigger.click();
         const panel = page.getByRole("dialog", { name: /quiz settings|إعدادات/i }).first();
         await panel.waitFor({ timeout: 20_000 });
+        // Instrument before pressing, change nothing else. Three candidates
+        // produce this red and they need different fixes: the key never
+        // reaching the window (focus inside an iframe), the handler running but
+        // the exit never completing (AnimatePresence holds the element until the
+        // spring reports finished), or something consuming the key first
+        // (defaultPrevented). The press, the assertion and the timeout stay as
+        // they were; this only records what happened.
+        await page.evaluate(() => {
+          window.__e2eEscape = { keys: [], focus: [] };
+          window.addEventListener(
+            "keydown",
+            (e) => {
+              const active = document.activeElement;
+              window.__e2eEscape.keys.push({
+                key: e.key,
+                phase: "capture",
+                defaultPrevented: e.defaultPrevented,
+                target: e.target && e.target.tagName,
+                activeElement: active ? `${active.tagName}${active.getAttribute("aria-label") ? `[${active.getAttribute("aria-label")}]` : ""}` : null,
+                inIframe: active ? active.tagName === "IFRAME" : false,
+              });
+            },
+            true,
+          );
+        });
         await page.keyboard.press("Escape");
-        // The panel is a Motion.div with role="dialog" and no key handler, so
-        // this is the expectation, not a guess about the implementation: a
-        // dialog a keyboard user cannot dismiss is the one gap they cannot work
-        // around. It has its own flow so the split and proximity flows are not
-        // blocked by it.
+        // Where the panel went, frame by frame: an exit that starts and never
+        // finishes moves, an exit that starts and returns moves back, and a
+        // handler that never ran leaves it perfectly still.
+        const trail = [];
+        for (let i = 0; i < 12; i += 1) {
+          const sample = await page.evaluate(() => {
+            const el = document.querySelector('[role="dialog"][aria-label]');
+            if (!el) return { present: false };
+            const r = el.getBoundingClientRect();
+            return { present: true, x: Math.round(r.x), opacity: Number(getComputedStyle(el).opacity).toFixed(2) };
+          }).catch(() => ({ present: false }));
+          trail.push(`${i * 150}ms ${sample.present ? `x=${sample.x} o=${sample.opacity}` : "detached"}`);
+          if (!sample.present) break;
+          await page.waitForTimeout(150);
+        }
+        const keys = await page.evaluate(() => window.__e2eEscape?.keys ?? []);
         const closed = await panel
           .waitFor({ state: "detached", timeout: 5_000 })
           .then(() => true)
           .catch(() => false);
         if (!closed) {
+          const sawKey = keys.some((k) => k.key === "Escape");
           throw new Error(
-            "Escape did not close the quiz settings panel: it is a Motion.div with role=\"dialog\" and no key handler (quiz-settings-panel.tsx), so the visible close button is the only close path and a keyboard user has no way to dismiss it",
+            "Escape did not close the quiz settings panel. " +
+              (sawKey
+                ? `The key DID reach the window (activeElement: ${keys[keys.length - 1]?.activeElement ?? "?"}${keys[keys.length - 1]?.inIframe ? ", inside an iframe" : ""}), so the handler or the exit is at fault.`
+                : "No keydown reached the window at all, so the press went to another document (focus inside an iframe) or the panel never had focus.") +
+              ` Panel position after the press: ${trail.join(" -> ")}.`,
           );
         }
         return "Escape closed it";
@@ -625,6 +680,7 @@ export const quizSpec = {
         await page.getByText("Acute coronary syndrome").first().dblclick();
         const preview = page.getByRole("button", { name: /preview as student/i }).first();
         await preview.waitFor({ timeout: 60_000 });
+        const pressedAt = Date.now();
         await preview.click();
         // The preview drives the real player with a synthetic session, so the
         // invariant that matters is that its callbacks are local: answering
@@ -633,7 +689,23 @@ export const quizSpec = {
         const keysBefore = await progressKeys(page);
         const dialog = dialogLocator(page);
         await dialog.first().waitFor({ timeout: 30_000 });
-        await assertDialogOrigin(dialog, "the student preview dialog");
+        const openAfterMs = Date.now() - pressedAt;
+        try {
+          await assertDialogOrigin(dialog, "the student preview dialog");
+        } catch (e) {
+          // The primitive falls back to the centre when it saw no press within
+          // PRESS_TTL_MS (1000ms, press-origin.ts). A preview that parses the
+          // pack before mounting can open past that window, and then "centre"
+          // is the designed fallback rather than a broken origin - unless the
+          // caller passes an anchorRef. Say which case this was instead of
+          // leaving the next reader to guess.
+          throw new Error(
+            `${e.message}. The dialog opened ${openAfterMs}ms after the click` +
+              (openAfterMs > 1000
+                ? " - past the primitive's 1000ms press window, so the centre fallback is what the primitive does when a surface opens asynchronously and passes no anchorRef. That is a component decision, not a flow fix."
+                : " - inside the press window, so the press the primitive reads is not the one that opened it."),
+          );
+        }
         const text = (await dialog.innerText()).replace(/\s+/g, " ");
         if (!/acute coronary|58-year-old/i.test(text)) throw new Error(`the preview mounted nothing recognisable: ${text.slice(0, 200)}`);
         const options = await dialog.locator('[role="radio"], [role="option"]').count();

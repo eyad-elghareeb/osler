@@ -572,6 +572,22 @@ export function answer(route, url, world, role, overrides = {}) {
   // POST /v1/analytics/events -> any ok (analytics.ts:469 only reads `res.ok`).
   if (path.endsWith("/v1/analytics/events")) return jsonBody(route, 200, JSON.stringify({ ok: true }));
 
+  // GET /v1/admin/cohorts -> `{current, default, cohorts}` (admin-api.ts:568).
+  // Every admin screen mounts the cohort control, so a 404 here is a console
+  // error on all of them at once. One cohort is the honest state for a fresh
+  // instance, and `current` must name one of them: a control that opens on a
+  // cohort the list does not contain renders an empty selector.
+  if (path.endsWith("/v1/admin/cohorts")) {
+    return jsonBody(route, 200, JSON.stringify({ current: "default", default: "default", cohorts: ["default"] }));
+  }
+
+  // GET /v1/me/plan -> StudentPlan (admin-api.ts:1713). `plan: null` means the
+  // instance sells nothing, which is the state the UI renders as nothing rather
+  // than an empty box.
+  if (path.endsWith("/v1/me/plan")) {
+    return jsonBody(route, 200, JSON.stringify({ plan: null, ai: null, storage: null, packs: [] }));
+  }
+
   // GET /v1/content-version -> `{version}` (content-version.ts: only a string
   // `version` is read; anything else leaves the cache-buster unknown).
   if (path.endsWith("/v1/content-version")) return jsonBody(route, 200, JSON.stringify({ version: "e2e-content-1" }));

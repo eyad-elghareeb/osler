@@ -106,12 +106,25 @@ export const shellSpec = {
           );
           throw new Error(`the search listed nothing for "cardio", a query the shipped packs answer; the panel shows: ${shown.join(" | ") || "(no buttons)"}`);
         }
+        // What "opened" means: the click must land on the thing the row named.
+        // The stub's hit is the UI Fixture pack's q-six, so the destination has
+        // to show that question or that pack. Asserting the QUERY WORD instead
+        // was the previous shape and it could not fail correctly: the row's
+        // snippet echoes the query, but the page it opens shows the question,
+        // which need not contain the word at all.
+        const before = page.url();
         await result.click();
-        await page.waitForTimeout(800);
-        if (!/cardio/i.test(page.url() + (await page.locator("body").innerText()))) {
-          throw new Error("opening a search result went nowhere");
+        await page.waitForTimeout(1_200);
+        const landed = page.url();
+        const body = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+        const onTheHit = /which artery supplies the anterior wall/i.test(body) || /UI Fixture/i.test(body);
+        if (landed === before || !onTheHit) {
+          throw new Error(
+            `opening the first search result went nowhere it could be identified: url ${landed === before ? "did not change" : `became ${landed}`}, ` +
+              `and the screen shows neither the question the hit names nor its pack: ${body.slice(0, 200)}`,
+          );
         }
-        return `opened ${new URL(page.url()).pathname}`;
+        return `opened ${new URL(landed).pathname}${new URL(landed).search}`;
       },
     },
     {

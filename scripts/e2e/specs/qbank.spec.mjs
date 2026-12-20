@@ -11,6 +11,60 @@ import { CONTENT_FIXTURE, seedContent } from "../lib/fixtures.mjs";
 
 const PACK = "quiz-cardiology-acute-coronary";
 
+/**
+ * Why the row's details control is not there.
+ *
+ * "The tracker row has no details control" has been the red on three flows for
+ * five runs, and it names a symptom that four different causes produce: the
+ * seeded record was not read (so the wrong/flagged tree is empty and the pack
+ * row the flow matched is the content browser's), the tree rendered in sessions
+ * mode (no details control by design), the row is a question rather than a
+ * pack, or the control exists with a name this flow does not know. Each of
+ * those is one line of evidence away, so the failure carries the evidence
+ * rather than another guess.
+ */
+async function describeTracker(page, packRow) {
+  const treeRows = await page.locator('[role="treeitem"]').count();
+  const detailsCount = await page.getByRole("button", { name: /open pack details|فتح تفاصيل الحزمة/i }).count();
+  const seeded = await page.evaluate(async () => {
+    const open = () => new Promise((resolve, reject) => {
+      const req = indexedDB.open("osler-db-v1");
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const db = await open();
+    if (!db.objectStoreNames.contains("progress")) {
+      const names = [...db.objectStoreNames];
+      db.close();
+      return { store: false, names };
+    }
+    const count = await new Promise((resolve) => {
+      const tx = db.transaction("progress", "readonly");
+      const req = tx.objectStore("progress").getAllKeys();
+      req.onsuccess = () => resolve(req.result.length);
+      req.onerror = () => resolve(-1);
+    });
+    db.close();
+    return { store: true, count };
+  }).catch((e) => ({ error: String(e && e.message || e).slice(0, 120) }));
+  const rowButtons = await packRow
+    .evaluate((el) => {
+      const row = el.closest('[role="treeitem"]') || el.parentElement || el;
+      return [...row.querySelectorAll("button")].map((b) => b.getAttribute("aria-label") || (b.textContent || "").trim().slice(0, 24) || "(unnamed)");
+    })
+    .catch(() => null);
+  const emptyState = await page.getByText(/no records|no wrong|لا توجد سجلات/i).count();
+  const treeText = (await page.locator('[role="tree"]').first().innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 240);
+  return [
+    `tree rows on screen: ${treeRows}`,
+    `"open pack details" controls on the page: ${detailsCount}`,
+    `progress store: ${JSON.stringify(seeded)}`,
+    `empty state shown: ${emptyState > 0}`,
+    `buttons in the matched row: ${JSON.stringify(rowButtons)}`,
+    `tree text: ${treeText || "(no tree)"}`,
+  ].join("; ");
+}
+
 /** Open the tracker's preview sheet on the fixture pack and return it. */
 async function openTrackerPreview(page) {
   await page.goto(`${BASE}/qbank/?tab=tracker`, { waitUntil: "domcontentloaded", timeout: 120_000 });
@@ -18,8 +72,8 @@ async function openTrackerPreview(page) {
   await page.goto(`${BASE}/qbank/?tab=tracker`, { waitUntil: "domcontentloaded", timeout: 120_000 });
   const packRow = page.getByRole("button", { name: new RegExp(CONTENT_FIXTURE.packTitle, "i") }).first();
   await packRow.waitFor({ timeout: 60_000 });
-  const details = page.getByRole("button", { name: /open pack details/i }).first();
-  if (!(await details.count())) throw new Error("the tracker row has no details control");
+  const details = page.getByRole("button", { name: /open pack details|فتح تفاصيل الحزمة/i }).first();
+  if (!(await details.count())) throw new Error(`the tracker row has no details control - ${await describeTracker(page, packRow)}`);
   await details.click();
   const sheet = page.locator('[data-slot="sheet-content"]').first();
   await sheet.waitFor({ timeout: 20_000 });
@@ -234,8 +288,8 @@ export const qbankSpec = {
 
         const packRow = page.getByRole("button", { name: new RegExp(CONTENT_FIXTURE.packTitle, "i") }).first();
         await packRow.waitFor({ timeout: 60_000 });
-        const details = page.getByRole("button", { name: /open pack details/i }).first();
-        if (!(await details.count())) throw new Error("the tracker row has no details control");
+        const details = page.getByRole("button", { name: /open pack details|فتح تفاصيل الحزمة/i }).first();
+        if (!(await details.count())) throw new Error(`the tracker row has no details control - ${await describeTracker(page, packRow)}`);
         await details.click();
 
         const sheet = page.locator('[data-slot="sheet-content"]').first();
