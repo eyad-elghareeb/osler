@@ -263,7 +263,7 @@ export function cors(origin: string): Record<string, string> {
     ...(origin ? { "access-control-allow-origin": origin } : {}),
     "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
     "access-control-allow-headers": allowHeaders,
-    "access-control-expose-headers": "x-request-id, content-encoding, content-type, etag, server-timing, x-osler-cache, retry-after",
+    "access-control-expose-headers": "x-request-id, content-encoding, content-type, etag, server-timing, x-osler-cache, retry-after, x-osler-cohort",
     "access-control-max-age": "86400",
     vary: "Origin",
   };

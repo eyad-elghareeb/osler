@@ -5,6 +5,7 @@ import * as React from "react";
 import Link from "next/link";
 import { OslerMark } from "@/components/osler/osler-mark";
 import { usePathname, useRouter } from "next/navigation";
+import { CohortControl } from "@/components/osler/admin/cohort-control";
 import { m as Motion } from "framer-motion";
 import { Activity, BarChart3, ChevronDown, ChevronRight, ClipboardList, CreditCard, FileBadge, FileDown, FileText, GitBranch, GraduationCap, Home, KeyRound, LayoutDashboard, LifeBuoy, LogOut, Mail, Megaphone, Moon, ScrollText, Search, Settings as SettingsIcon, Share2, Sun, Users } from "lucide-react";
 import { AdminAccessDenied } from "./admin-route-guard";
@@ -208,6 +209,10 @@ function AdminShellInner({ children }: AdminShellProps) {
   // Content admin is the staff role that is not the full admin. Derived, so a
   // third staff tier would join it without editing this line.
   const isCAdmin = canAccess && !isAdmin;
+  // Which cohort this screen may choose: the same capability the Worker
+  // reserves for instance-wide reads, so the control cannot appear for a
+  // content admin whose reads would ignore it.
+  const instanceAdmin = identity?.capabilities.manageInstance ?? identity?.capabilities.manageUsers ?? false;
 
   // Global admin search — Ctrl/⌘K jumps to any section or user. The
   // studio's own Ctrl+K (ContentSearchModal) keeps working inside Content;
@@ -357,6 +362,10 @@ function AdminShellInner({ children }: AdminShellProps) {
           {/* One toolbar cluster — tools grouped, account separated by a
               hairline so the destructive-ish menu reads as a different plane. */}
           <div className="flex shrink-0 items-center gap-1">
+          {/* Which cohort this screen is looking at. Renders nothing on a
+              single-cohort instance, and always shows what the last read
+              answered for rather than what it asked for (cohort-control.tsx). */}
+          {instanceAdmin && <CohortControl />}
           {/* Global admin search. The label names the shortcut so the
               keybinding is discoverable from the only control that opens it. */}
           <Button

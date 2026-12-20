@@ -226,6 +226,7 @@ import { turnstileResponseValid } from "./turnstile-check";
 import { GUEST_RENEW_GRACE_MS, GUEST_TOKEN_TTL_MS, guestTokenFromRequest, mediaTokenFromRequest, mintGuestToken, mintMediaToken, verifyGuestToken, verifyMediaToken, type GuestIdentity } from "./guest-credential";
 import { MAX_PDF_BYTES, extractPdfPages, looksLikePdf } from "./mcp/pdf-text";
 import { refreshWorkerPlan, invalidateWorkerPlan, accessSettings, billingSettings, cohortSettings, allowedOrigins, emailProviderChoice } from "./worker-plan";
+import { COHORT_ECHO_HEADER, cohortEchoFor } from "./admin-cohort";
 import { DEFAULT_ALLOWANCE, capWindows, geminiEndpointAllowed } from "./ai-policy";
 import { planCohortMove, type CohortMoveEntitlements } from "./cohort-move";
 import { planViewFor } from "./me-plan";
@@ -4452,6 +4453,18 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
   }
 
   /* ── Identity ── */
+  /* ── Cohorts this instance knows (admin only): /v1/admin/cohorts ──
+   *
+   * The panel needs two facts it cannot derive: which cohorts exist, and which
+   * one this request resolved to. Without them a cohort control would have to
+   * guess a default, and a guessed default is a screen that shows less than it
+   * claims. `current` is the host-resolved cohort, not a request parameter. */
+  if (request.method === "GET" && path === "/v1/admin/cohorts") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const settings = cohortSettings();
+    return json({ current: cohortOf(env), default: settings.defaultCohort, cohorts: settings.ids }, 200, origin, log);
+  }
+
   if (request.method === "GET" && path === "/v1/admin/me") {
     return json({ user: adminPublicUser(session.user), capabilities: {
       manageUsers: isAdmin(session), manageContent: isAdminOrContent(session),
@@ -10041,7 +10054,13 @@ export default {
       if (url.pathname.startsWith("/v1/admin")) {
         if (!isAdminOrContent(session)) return json({ error: "Forbidden" }, 403, origin, log);
         const adminResponse = await handleAdmin(request, env, session, url, origin, log, ctx);
-        if (adminResponse) return adminResponse;
+        if (adminResponse) {
+          // What this read answered for, not what it was asked for (see
+          // admin-cohort.ts). The panel renders this, so a worker that ignores
+          // `?cohort=` cannot leave a control claiming a scope it never applied.
+          adminResponse.headers.set(COHORT_ECHO_HEADER, cohortEchoFor(url.pathname, url, env));
+          return adminResponse;
+        }
         return json({ error: "Not found" }, 404, origin, log);
       }
 

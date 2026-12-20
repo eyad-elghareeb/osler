@@ -430,6 +430,66 @@ async function getApiBase(): Promise<string> {
  *  the same URL. Mutations and bodied requests bypass it. */
 const inflightGets = new Map<string, Promise<unknown>>();
 
+/* ── Cohort: the panel's selection, and what the worker says it answered for ──
+ *
+ * Two separate facts, deliberately not merged:
+ *
+ *   the selection  what the admin asked for, carried in the URL (`?cohort=`)
+ *                  so a link keeps its filter and a refresh does not widen it;
+ *   the echo       `x-osler-cohort` on the response: the cohort that read
+ *                  actually answered for. It is "all" for the cross-cohort
+ *                  lists, "instance" for a read with no cohort dimension, and
+ *                  absent when the Worker predates the header.
+ *
+ * The panel renders the echo. Anything else would let a control claim a scope
+ * the server never applied.
+ */
+export type CohortEcho = { path: string; cohort: string; at: number };
+let lastCohortEcho: CohortEcho | null = null;
+const cohortEchoListeners = new Set<(echo: CohortEcho | null) => void>();
+
+/** The last read's echo, or null when no read has reported one yet. */
+export function lastCohortAnswer(): CohortEcho | null {
+  return lastCohortEcho;
+}
+
+export function onCohortEcho(listener: (echo: CohortEcho | null) => void): () => void {
+  cohortEchoListeners.add(listener);
+  listener(lastCohortEcho);
+  return () => cohortEchoListeners.delete(listener);
+}
+
+function recordCohortEcho(path: string, value: string | null): void {
+  // No header means the Worker does not report one: clearing the echo is what
+  // makes the panel say "unknown" instead of showing a stale answer.
+  const next = value ? { path, cohort: value, at: Date.now() } : null;
+  lastCohortEcho = next;
+  for (const listener of cohortEchoListeners) listener(next);
+}
+
+/** Reads that honour `?cohort=`. Nothing else is given the selection, so the
+ *  control can never look like it filtered a screen that ignores the parameter. */
+const COHORT_SCOPED_READS = /^\/v1\/admin\/(question-banks|qbank-analysis)(\/|$|\?)/;
+
+/** The cohort the URL asks for, or null when it asks for none. */
+export function cohortSelectionFromSearch(search: string): string | null {
+  const value = new URLSearchParams(search).get("cohort");
+  const trimmed = (value ?? "").trim();
+  return trimmed ? trimmed : null;
+}
+
+function withCohortSelection(path: string): string {
+  if (!COHORT_SCOPED_READS.test(path)) return path;
+  if (typeof window === "undefined") return path;
+  const selected = cohortSelectionFromSearch(window.location.search);
+  if (!selected) return path;
+  const [base, query] = path.split("?");
+  const params = new URLSearchParams(query ?? "");
+  if (params.has("cohort")) return path;
+  params.set("cohort", selected);
+  return `${base}?${params.toString()}`;
+}
+
 async function req<T>(path: string, method: string = "GET", body?: unknown, contentType?: string): Promise<T> {
   const enabled = await cloudEnabled();
   if (!enabled) throw new AdminApiError(503, "Cloud features are disabled");
@@ -457,7 +517,11 @@ async function reqInner<T>(path: string, method: string = "GET", body?: unknown,
     init.body = typeof body === "string" ? body : JSON.stringify(body);
   }
 
-  const res = await fetch(`${base}${path}`, init);
+  const requested = withCohortSelection(path);
+  const res = await fetch(`${base}${requested}`, init);
+  // Every admin response carries this; record it before the status check so a
+  // refused read also stops the panel showing the previous answer.
+  recordCohortEcho(path, res.headers.get("x-osler-cohort"));
   const data = await res.json().catch(() => ({})) as T & { error?: string };
   if (!res.ok) throw new AdminApiError(res.status, data.error ?? "Request failed");
   return data;
@@ -741,6 +805,10 @@ export const adminApi = {
                                                     req<{ question: BankQuestion }>(`/v1/admin/question-banks/${encodeURIComponent(id)}/questions/${encodeURIComponent(questionId)}`, "PATCH", body),
   questionBankBackfillApply: (id: string, body: BackfillRequest & { signature: string }) =>
                                                     req<{ applied: { inserted: number; skipped: number; failed: number; signature: string } }>(`/v1/admin/question-banks/${encodeURIComponent(id)}/backfill/apply`, "POST", body),
+
+  /** Cohorts this instance knows, and the one this request resolved to.
+   *  `current` is the host's cohort - the default the control must start on. */
+  cohorts:         ()                            => req<{ current: string; default: string; cohorts: string[] }>("/v1/admin/cohorts"),
 
   // Stats (admin only)
   stats:           ()                            => req<AdminStats>("/v1/admin/stats"),

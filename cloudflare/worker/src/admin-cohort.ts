@@ -1,0 +1,136 @@
+/**
+ * Which cohort an admin read answered for.
+ *
+ * The admin panel can ask for a cohort with `?cohort=<id>` or `?cohort=all`,
+ * but only some reads honour it. Without the worker saying what it actually
+ * did, a panel cannot tell "I asked for all and got every cohort" from "I asked
+ * for all and this worker answered for the host's cohort because it predates
+ * the parameter" - and the difference is a screen that quietly shows less (or
+ * more) than its control claims.
+ *
+ * So every admin response carries `x-osler-cohort`:
+ *
+ *   <cohort id>  the read was scoped to that cohort
+ *   all          the read returned every cohort's rows
+ *   instance     the read has no cohort dimension at all
+ *
+ * The value describes the READ, not the request. A cross-cohort list says
+ * `all` even when the request asked for one cohort, because that is what it
+ * returned; a route that never filters says `instance`, not the host cohort,
+ * because naming a cohort there would suggest a scope that does not exist.
+ *
+ * The classification below is the contract, and `adminCohortEcho.test.ts`
+ * fails when an admin GET route is not classified here - so a new read has to
+ * state what it answers for instead of inheriting a plausible default.
+ */
+import { cohortOf } from "./tenant";
+
+export const COHORT_ECHO_HEADER = "x-osler-cohort";
+
+/** Every cohort's rows, on purpose: the staff cross-cohort view. */
+export const ALL_COHORTS = "all";
+/** No cohort dimension at all. */
+export const INSTANCE_WIDE = "instance";
+
+/** Reads that honour `?cohort=` (id or `all`), falling back to the host cohort. */
+export const SCOPED_ADMIN_READS = ["/v1/admin/question-banks", "/v1/admin/qbank-analysis"] as const;
+
+/** Reads that return every cohort's rows whatever the request asks for. */
+export const CROSS_COHORT_ADMIN_READS = [
+  "/v1/admin/content",
+  "/v1/admin/content/pending",
+  "/v1/admin/users",
+  "/v1/admin/invites",
+  "/v1/admin/exams",
+] as const;
+
+/** Reads scoped to the cohort the request's host resolved to, parameter or not. */
+export const HOST_COHORT_ADMIN_READS = [
+  "/v1/admin/content/r2-keys",
+  "/v1/admin/content/r2-content",
+  "/v1/admin/content/by-r2-key",
+  "/v1/admin/search/status",
+] as const;
+
+/**
+ * Reads with no cohort dimension: instance settings, analytics, audit, access,
+ * email, health, tickets, the version record, and the panel's own identity.
+ */
+export const INSTANCE_ADMIN_READS = [
+  "/v1/admin/me",
+  "/v1/admin/cohorts",
+  "/v1/admin/config",
+  "/v1/admin/curriculum",
+  "/v1/admin/health",
+  "/v1/admin/stats",
+  "/v1/admin/access",
+  "/v1/admin/access/preview",
+  "/v1/admin/access/requests",
+  "/v1/admin/audit",
+  "/v1/admin/audit/verify",
+  "/v1/admin/email",
+  "/v1/admin/tickets",
+  "/v1/admin/tokens",
+  "/v1/admin/webhooks",
+  "/v1/admin/billing/plans",
+  "/v1/admin/billing/access",
+  "/v1/admin/entitlements",
+  "/v1/admin/instance/version",
+  "/v1/admin/instance/content-backup",
+  "/v1/admin/content/batches",
+  "/v1/admin/analytics/overview",
+  "/v1/admin/analytics/ai",
+  "/v1/admin/analytics/timeseries",
+  "/v1/admin/analytics/web-vitals",
+  "/v1/admin/analytics/top-pages",
+  "/v1/admin/analytics/errors",
+  "/v1/admin/analytics/api-performance",
+  "/v1/admin/analytics/content",
+  "/v1/admin/analytics/question-stats",
+  "/v1/admin/analytics/question-quality",
+  "/v1/admin/analytics/cloudflare-limits",
+] as const;
+
+/** A cohort id as the tenant layer accepts it. Mirrors tenant.ts's own check. */
+const COHORT_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+function matches(path: string, prefix: string): boolean {
+  return path === prefix || path.startsWith(`${prefix}/`);
+}
+
+/**
+ * What this read answered for. The longest matching classification wins, so
+ * `/v1/admin/content/r2-keys` is not swallowed by `/v1/admin/content`.
+ */
+export function cohortEchoFor(path: string, url: URL, env: { COHORT?: string }): string {
+  const host = cohortOf(env as never);
+  const requested = (url.searchParams.get("cohort") ?? "").trim().toLowerCase();
+
+  // Longest matching prefix wins, so `/v1/admin/content/r2-keys` is a storage
+  // read and not the content list that happens to be its prefix.
+  const candidates: Array<{ prefix: string; kind: "scoped" | "cross" | "host" | "instance" }> = [
+    ...SCOPED_ADMIN_READS.map((prefix) => ({ prefix, kind: "scoped" as const })),
+    ...CROSS_COHORT_ADMIN_READS.map((prefix) => ({ prefix, kind: "cross" as const })),
+    ...HOST_COHORT_ADMIN_READS.map((prefix) => ({ prefix, kind: "host" as const })),
+    ...INSTANCE_ADMIN_READS.map((prefix) => ({ prefix, kind: "instance" as const })),
+  ];
+  let best: { prefix: string; kind: string } | null = null;
+  for (const candidate of candidates) {
+    if (!matches(path, candidate.prefix)) continue;
+    if (!best || candidate.prefix.length > best.prefix.length) best = candidate;
+  }
+
+  switch (best?.kind) {
+    case "scoped":
+      if (requested === ALL_COHORTS) return ALL_COHORTS;
+      // A malformed name narrows to the request's own cohort rather than
+      // widening, which is what the routes themselves do (bankCohortScope).
+      return COHORT_ID.test(requested) ? requested : host;
+    case "cross":
+      return ALL_COHORTS;
+    case "host":
+      return host;
+    default:
+      return INSTANCE_WIDE;
+  }
+}
