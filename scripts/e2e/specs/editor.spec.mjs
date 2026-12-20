@@ -101,17 +101,19 @@ async function typeIntoBody(page, marker) {
   // DOM at all until the row is expanded, which is a deliberate step rather
   // than a read-only screen. Expand the first one and edit its stem.
   const expand = page.getByRole("button", { name: /^expand$/i }).first();
-  if (await expand.count()) {
-    await expand.click();
-    await page.waitForTimeout(1_200);
-  }
+  await expand.waitFor({ timeout: 20_000 }).catch(() => {});
+  if (await expand.count()) await expand.click();
+  await page.waitForTimeout(800);
+  // The stem is a textarea; the first input is the question id, a controlled
+  // field that normalises what it accepts and swallows typed characters. Fill
+  // rather than type, so the value the editor serialises really changed.
   const field = page
     .locator('textarea, [role="textbox"], .ProseMirror, [contenteditable="true"], input[type="text"], input:not([type]):not([type="file"])')
     .first();
+  await field.waitFor({ timeout: 20_000 }).catch(() => {});
   if (!(await field.count())) throw new Error("the editor exposes no editable field even after expanding a question");
-  await field.click();
-  await field.press("End");
-  await page.keyboard.type(` ${marker}`);
+  const before = await field.inputValue().catch(() => "");
+  await field.fill(`${before} ${marker}`);
 }
 
 const sent = (world, path) => world.calls.filter((c) => c.path.includes(path));
