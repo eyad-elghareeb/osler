@@ -332,7 +332,7 @@ const EmqOptionsEditor = React.memo(function EmqOptionsEditor({
                 <Button
                   size="iconSm"
                   variant="ghost"
-                  className="text-destructive hover:text-destructive hover:bg-destructive/10"
+                  className="text-destructive hover:text-destructive hover:bg-destructive/10 active:bg-destructive/20"
                   onClick={() => removeOption(i)}
                   aria-label={t("admin.structured.removeOption")}
                 >

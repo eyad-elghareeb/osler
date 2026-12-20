@@ -458,7 +458,7 @@ function StepCard({
           <button
             type="button"
             onClick={() => onDelete(step.id)}
-            className="osler-hover-reveal osler-hover-reveal--tap shrink-0 w-6 h-6 rounded-md flex items-center justify-center opacity-0 group-hover:opacity-100 text-destructive hover:bg-destructive/10 transition-[border-color,box-shadow,background-color,transform,width]"
+            className="osler-hover-reveal osler-hover-reveal--tap shrink-0 w-6 h-6 rounded-md flex items-center justify-center opacity-0 group-hover:opacity-100 text-destructive hover:bg-destructive/10 active:bg-destructive/20 transition-[border-color,box-shadow,background-color,transform,width]"
             title={t("admin.mermaid.deleteStep")}
             aria-label={t("admin.mermaid.deleteStep")}
           >
@@ -541,7 +541,7 @@ function StepCard({
                     onSetBranchTarget(step.id, showBranchTarget, target.id);
                     setShowBranchTarget(null);
                   }}
-                  className="w-full flex items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted/60 transition-colors text-start"
+                  className="w-full flex items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted/60 active:bg-muted/95 transition-colors text-start"
                 >
                   <span className={cn("w-4 h-4 rounded flex items-center justify-center text-2xs shrink-0", kindChipClass(target.kind))}>
                     {target.id.charAt(0)}
@@ -862,7 +862,7 @@ export function MermaidEditorModal({ open, initialCode, onSave, onClose }: Merma
             <button
               type="button"
               onClick={onClose}
-              className="shrink-0 w-8 h-8 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
+              className="shrink-0 w-8 h-8 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 active:bg-muted/95 transition-colors"
               title={t("common.close")}
               aria-label={t("common.close")}
             >
@@ -886,7 +886,7 @@ export function MermaidEditorModal({ open, initialCode, onSave, onClose }: Merma
                 <button
                   type="button"
                   onClick={() => setShowGuide(false)}
-                  className="absolute top-1.5 end-1.5 w-5 h-5 rounded flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
+                  className="absolute top-1.5 end-1.5 w-5 h-5 rounded flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 active:bg-muted/95 transition-colors"
                   title={t("common.close")}
                   aria-label={t("common.close")}
                 >
@@ -990,7 +990,7 @@ export function MermaidEditorModal({ open, initialCode, onSave, onClose }: Merma
                       <button
                         type="button"
                         onClick={addStepAtEnd}
-                        className="shrink-0 w-8 h-8 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 flex items-center justify-center transition-colors"
+                        className="shrink-0 w-8 h-8 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 active:bg-primary/20 flex items-center justify-center transition-colors"
                         title={t("admin.mermaid.addStep")}
                         aria-label={t("admin.mermaid.addStep")}
                       >
@@ -1002,7 +1002,7 @@ export function MermaidEditorModal({ open, initialCode, onSave, onClose }: Merma
                           setAddingStep(false);
                           setNewStepLabel("");
                         }}
-                        className="shrink-0 w-8 h-8 rounded-lg hover:bg-destructive/10 text-muted-foreground hover:text-destructive flex items-center justify-center transition-colors"
+                        className="shrink-0 w-8 h-8 rounded-lg hover:bg-destructive/10 active:bg-destructive/20 text-muted-foreground hover:text-destructive flex items-center justify-center transition-colors"
                         title={t("common.cancel")}
                         aria-label={t("common.cancel")}
                       >
@@ -1028,7 +1028,7 @@ export function MermaidEditorModal({ open, initialCode, onSave, onClose }: Merma
               <button
                 type="button"
                 onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))}
-                className="shrink-0 w-7 h-7 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
+                className="shrink-0 w-7 h-7 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 active:bg-muted/95 transition-colors"
                 title={t("admin.mermaid.zoomOut")}
                 aria-label={t("admin.mermaid.zoomOut")}
               >
@@ -1037,7 +1037,7 @@ export function MermaidEditorModal({ open, initialCode, onSave, onClose }: Merma
               <button
                 type="button"
                 onClick={() => setZoom(1)}
-                className="shrink-0 min-w-11 h-7 px-1.5 rounded-md flex items-center justify-center text-2xs font-medium tabular-nums text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
+                className="shrink-0 min-w-11 h-7 px-1.5 rounded-md flex items-center justify-center text-2xs font-medium tabular-nums text-muted-foreground hover:text-primary hover:bg-primary/10 active:bg-primary/20 transition-colors"
                 title={t("admin.mermaid.zoomReset")}
                 aria-label={t("admin.mermaid.zoomReset")}
               >
@@ -1046,7 +1046,7 @@ export function MermaidEditorModal({ open, initialCode, onSave, onClose }: Merma
               <button
                 type="button"
                 onClick={() => setZoom((z) => Math.min(2.5, +(z + 0.25).toFixed(2)))}
-                className="shrink-0 w-7 h-7 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
+                className="shrink-0 w-7 h-7 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 active:bg-muted/95 transition-colors"
                 title={t("admin.mermaid.zoomIn")}
                 aria-label={t("admin.mermaid.zoomIn")}
               >
@@ -1154,7 +1154,7 @@ function MermaidTemplateGallery({ onPickPreset, onStartBlank, onClose }: Mermaid
         <button
           type="button"
           onClick={onClose}
-          className="ms-auto shrink-0 w-8 h-8 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
+          className="ms-auto shrink-0 w-8 h-8 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 active:bg-muted/95 transition-colors"
           title={t("common.close")}
           aria-label={t("common.close")}
         >

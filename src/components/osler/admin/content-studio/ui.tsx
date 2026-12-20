@@ -263,7 +263,7 @@ export function IconActionButton({
             aria-label={label}
             aria-pressed={active}
             className={cn(
-              active && "bg-primary/10 text-primary-bright hover:bg-primary/10 hover:text-primary-bright",
+              active && "bg-primary/10 text-primary-bright hover:bg-primary/10 active:bg-primary/20 hover:text-primary-bright",
               className,
             )}
           >

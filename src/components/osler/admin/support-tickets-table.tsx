@@ -266,9 +266,9 @@ function TicketRow({ ticket, threadCount, onOpen }: {
       onClick={() => { haptic("light"); onOpen(ticket); }}
       aria-label={`${t("admin.tickets.open")}: ${ticket.subject}`}
       title={ticket.subject}
-      className="group w-full flex items-center gap-3 rounded-lg border border-border bg-card px-3 py-2 text-start transition-colors hover:border-primary/40 hover:bg-primary/[0.02] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      className="group w-full flex items-center gap-3 rounded-lg border border-border bg-card px-3 py-2 text-start transition-colors hover:border-primary/40 hover:bg-primary/[0.02] active:bg-primary/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
-      <span className="size-7 rounded-md bg-muted flex items-center justify-center shrink-0 group-hover:bg-primary-soft transition-colors">
+      <span className="size-7 rounded-md bg-muted flex items-center justify-center shrink-0 group-hover:bg-primary-soft group-active:bg-primary-soft/80 transition-colors">
         <SourceIcon className="size-3.5 text-muted-foreground" />
       </span>
       <span className="min-w-0 flex-1">

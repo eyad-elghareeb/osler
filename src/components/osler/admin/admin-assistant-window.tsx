@@ -152,7 +152,7 @@ export function AdminAssistantWindow() {
                     key={key}
                     type="button"
                     onClick={() => void assistant.send(t(key))}
-                    className="rounded-full border border-border px-3 py-1 text-xs hover:bg-muted"
+                    className="rounded-full border border-border px-3 py-1 text-xs hover:bg-muted active:bg-muted/80"
                   >
                     {t(key)}
                   </button>

@@ -563,7 +563,7 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
           <AlertDialogFooter>
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive-hover"
+              className="bg-destructive text-destructive-foreground hover:bg-destructive-hover active:bg-destructive-hover/80"
               onClick={(e) => {
                 e.preventDefault();
                 setDeleteOpen(false);

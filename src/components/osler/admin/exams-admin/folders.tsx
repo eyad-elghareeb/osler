@@ -248,7 +248,7 @@ export function ExamFolderBar({
                 <AlertDialogCancel disabled={busy}>{t("common.cancel")}</AlertDialogCancel>
                 <AlertDialogAction
                   disabled={busy}
-                  className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                  className="bg-destructive text-destructive-foreground hover:bg-destructive/90 active:bg-destructive/25"
                   onClick={() => {
                     const target = confirm;
                     setConfirm(null);

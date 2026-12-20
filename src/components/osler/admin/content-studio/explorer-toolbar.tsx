@@ -159,7 +159,7 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
                 disabled={isLast}
                 className={cn(
                   "h-7 shrink-0 rounded px-1.5 text-xs font-medium",
-                  isLast ? "max-w-[12rem] truncate text-foreground font-semibold" : "max-w-[10rem] truncate text-muted-foreground hover:bg-muted hover:text-foreground",
+                  isLast ? "max-w-[12rem] truncate text-foreground font-semibold" : "max-w-[10rem] truncate text-muted-foreground hover:bg-muted active:bg-muted/80 hover:text-foreground",
                 )}
               >
                 {crumb.label}
@@ -258,7 +258,7 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
               onClick={backfilling ? onCancelBackfill : onCancelGc}
               aria-label={t("admin.studio.stopSweep")}
               title={t("admin.studio.stopSweep")}
-              className="-me-0.5 ms-0.5 inline-flex size-4 items-center justify-center rounded-full hover:bg-primary/20 focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="-me-0.5 ms-0.5 inline-flex size-4 items-center justify-center rounded-full hover:bg-primary/20 active:bg-primary/20 focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               <X className="size-3" />
             </button>

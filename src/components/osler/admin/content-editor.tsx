@@ -2029,7 +2029,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
             <Button
               variant="ghost"
               size="iconXs"
-              className="hidden sm:inline-flex text-destructive hover:text-destructive hover:bg-destructive/10"
+              className="hidden sm:inline-flex text-destructive hover:text-destructive hover:bg-destructive/10 active:bg-destructive/20"
               onClick={() => setDeleteOpen(true)}
               aria-label={t("admin.content.delete")}
               title={t("admin.content.delete")}

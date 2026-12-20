@@ -166,7 +166,7 @@ export function MyWorkButton({
                   <button
                     type="button"
                     onClick={() => openEditor(o.id)}
-                    className="group flex w-full items-start gap-2.5 px-3 py-2.5 text-start transition-colors hover:bg-muted/40"
+                    className="group flex w-full items-start gap-2.5 px-3 py-2.5 text-start transition-colors hover:bg-muted/40 active:bg-muted/60"
                   >
                     <span
                       className={cn(
@@ -219,7 +219,7 @@ export function MyWorkButton({
                         <button
                           type="button"
                           onClick={() => openEditor(o.id)}
-                          className="group flex w-full items-start gap-2.5 px-3 py-2 text-start transition-colors hover:bg-muted/40"
+                          className="group flex w-full items-start gap-2.5 px-3 py-2 text-start transition-colors hover:bg-muted/40 active:bg-muted/60"
                         >
                           <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md bg-success-soft text-success">
                             <CheckCircle2 className="size-3" />
