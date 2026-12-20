@@ -77,6 +77,13 @@ export async function serverAnswers(path = "/login/") {
  * (or E2E_BASE_URL). Same rule as the two harnesses beside this one.
  */
 /** `next build` once, into the suite's own build directory. */
+// The build directory for a prod-mode run. One value, because the server has to
+// serve exactly what the build wrote: with `output: "export"` a custom distDir
+// *is* the export destination, so a build into `.next-e2e` writes the export
+// there and not into `out/`. Reading the environment in one place and serving
+// from it in another is how prod mode came to serve an empty directory.
+const BUILD_DIST_DIR = process.env.OSLER_DIST_DIR || ".next-e2e";
+
 function buildProduction() {
   return new Promise((resolve, reject) => {
     const started = Date.now();
@@ -84,7 +91,7 @@ function buildProduction() {
       stdio: ["ignore", "pipe", "pipe"],
       env: {
         ...process.env,
-        OSLER_DIST_DIR: ".next-e2e",
+        OSLER_DIST_DIR: BUILD_DIST_DIR,
         NEXT_PUBLIC_SITE_URL: BASE,
         NODE_OPTIONS: process.env.NODE_OPTIONS || "--max-old-space-size=2048",
       },
@@ -187,12 +194,12 @@ export async function ensureServer({ reuse = false } = {}) {
     // answer" - which sends the next person to look at the server instead of
     // at the path. Serve what the build actually wrote, and if it is not there,
     // say which path was empty rather than that nothing answered.
-    const exportDir = process.env.OSLER_DIST_DIR || "out";
+    const exportDir = BUILD_DIST_DIR;
     const exportIndex = join(exportDir, "index.html");
     if (!exists(exportIndex)) {
       restoreTsconfig();
       throw new Error(
-        `the production build left nothing to serve: no ${exportIndex} (looked in ${resolve(exportDir)}, OSLER_DIST_DIR=${process.env.OSLER_DIST_DIR ?? "unset"}, built in ${buildMs}ms). ` +
+        `the production build left nothing to serve: no ${exportIndex} (looked in ${resolve(exportDir)}, distDir=${BUILD_DIST_DIR}, built in ${buildMs}ms). ` +
           `A custom distDir is the export destination when output: "export", so the build writes where distDir points; an empty directory here means it wrote somewhere else or emitted nothing.`,
       );
     }
@@ -219,7 +226,7 @@ export async function ensureServer({ reuse = false } = {}) {
     // alone, next's heap grows past 1.5GB as routes compile and the OOM killer
     // takes the server mid-run. A cap turns that into GC pressure the server
     // survives, and the suite reports a dead server as UNVERIFIED either way.
-    env: { ...process.env, NODE_OPTIONS: process.env.NODE_OPTIONS || "--max-old-space-size=1280", OSLER_DIST_DIR: ".next-e2e" },
+    env: { ...process.env, NODE_OPTIONS: process.env.NODE_OPTIONS || "--max-old-space-size=1280", OSLER_DIST_DIR: BUILD_DIST_DIR },
   });
   let log = "";
   child.stdout.on("data", (d) => { log += String(d); });
