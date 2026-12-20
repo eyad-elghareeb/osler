@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { writeSessionHeartbeat } from "../index";
+import { writeSessionHeartbeat } from "../shared/session";
 
 const db = (env as unknown as { DB: D1Database }).DB;
 
