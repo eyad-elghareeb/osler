@@ -67,6 +67,7 @@ export const ADMIN_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "unpublish_content",
   "update_published_content",
   "patch_published_content",
+  "set_review_weight",
   "smart_update_manifest",
   "verify_prefix",
   "backfill_folder",
