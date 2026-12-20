@@ -54,6 +54,11 @@ function AlertDialogContent({
       <AlertDialogPrimitive.Content
         data-slot="alert-dialog-content"
         className={cn(
+          // The materialise animation lives in globals.css (a CSS keyframe is
+          // the only way to reach a surface tw-animate-css animates rather
+          // than framer). The tw-animate classes stay as the fallback: if that
+          // rule ever stops matching, the confirm still fades and zooms
+          // instead of snapping in with no transition at all.
           "bg-card data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=open]:[animation-fill-mode:backwards] data-[state=closed]:[animation-fill-mode:both] fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] max-h-[min(85dvh,calc(100dvh-var(--osler-keyboard-height,0px)))] overflow-y-auto translate-x-[-50%] translate-y-[-50%] gap-4 rounded-xl border p-6 shadow-e3 duration-200 sm:max-w-lg [&>*]:min-w-0",
           className
         )}

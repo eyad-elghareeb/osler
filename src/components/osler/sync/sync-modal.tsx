@@ -8,7 +8,7 @@ import { NetworkSyncPanel } from "./network-sync-panel";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
-import { MODAL_MATERIALISE, MOTION_TRANSITION, settleMaterialise } from "@/lib/osler/motion";
+import { MOTION_TRANSITION, modalMaterialise, settleMaterialise } from "@/lib/osler/motion";
 
 export function SyncModal({
   open,
@@ -96,9 +96,9 @@ export function SyncModal({
             tabIndex={-1}
             className="w-full max-w-lg max-h-[85dvh] flex flex-col rounded-xl border border-border bg-card shadow-e4 overflow-hidden outline-none"
             data-frost-panel=""
-            initial={{ ...MODAL_MATERIALISE.enter, y: 12 }}
-            animate={{ ...MODAL_MATERIALISE.rest, y: 0 }}
-            exit={{ ...MODAL_MATERIALISE.enter, y: 12 }}
+            initial={{ ...modalMaterialise().enter, y: 12 }}
+            animate={{ ...modalMaterialise().rest, y: 0 }}
+            exit={{ ...modalMaterialise().enter, y: 12 }}
             onAnimationComplete={() => settleMaterialise(panelRef.current)}
             transition={MOTION_TRANSITION.quick}
             onClick={(e) => e.stopPropagation()}

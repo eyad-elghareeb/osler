@@ -12,7 +12,7 @@ import { MetricBar } from "@/components/osler/ui-primitives";
 import { FadeIn, Stagger, StaggerItem } from "@/components/osler/motion-primitives";
 import { haptic } from "@/lib/osler/native";
 import { useModalFocus } from "@/lib/osler/use-modal-focus";
-import { MODAL_MATERIALISE, MOTION_TRANSITION, settleMaterialise } from "@/lib/osler/motion";
+import { MOTION_TRANSITION, modalMaterialise, settleMaterialise } from "@/lib/osler/motion";
 import { useCountUp } from "@/hooks/use-count-up";
 import { type WrittenDraft, type WrittenEvaluation, type HighlightItem } from "@/lib/osler/storage";
 import { cn } from "@/lib/utils";
@@ -289,9 +289,9 @@ export function PhotoThumbnails({
           >
             <Motion.div
               ref={surfaceRef}
-              initial={MODAL_MATERIALISE.enter}
-              animate={MODAL_MATERIALISE.rest}
-              exit={{ ...MODAL_MATERIALISE.enter, scale: 0.98 }}
+              initial={modalMaterialise().enter}
+              animate={modalMaterialise().rest}
+              exit={{ ...modalMaterialise().enter, scale: 0.98 }}
               transition={MOTION_TRANSITION.base}
               onAnimationComplete={() => settleMaterialise(surfaceRef.current)}
               className="relative max-w-3xl w-full"

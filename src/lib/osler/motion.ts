@@ -17,7 +17,7 @@
 import * as React from "react";
 import { type Variants, type Transition } from "framer-motion";
 import { createBooleanPref } from "@/lib/osler/prefs";
-import { getPerformanceTier } from "@/lib/osler/performance";
+import { getPerformanceTier, isConstrainedDevice } from "@/lib/osler/performance";
 
 /* ───────────────────────── Storage ────────────────────────────── */
 
@@ -212,6 +212,29 @@ export const MODAL_MATERIALISE = {
   enter: { opacity: 0, scale: 0.96, filter: "blur(12px)" },
   rest: { opacity: 1, scale: 1, filter: "blur(0px)" },
 } as const;
+
+/**
+ * The same motion with no blur, for surfaces that must not pay for a filter
+ * layer. The blur flag is not a CSS-only concern: a framer `filter` is an
+ * inline style, so `[data-blur="off"]` in globals.css cannot reach it, and the
+ * minimal tier - whose whole point is that blur is off - would otherwise get a
+ * 12px filter on the surface that opens most often.
+ *
+ * Gated on the TIER, not on isBlurActive(). That one also folds in the
+ * frosted-material preference, which is off by default and is about backdrop
+ * passes on persistent chrome; a 200ms enter blur on a dialog is a transition,
+ * not a material. Coupling the two would quietly delete the materialise for
+ * every user who never opted into frosted glass.
+ */
+export const MODAL_FADE_SCALE = {
+  enter: { opacity: 0, scale: 0.96 },
+  rest: { opacity: 1, scale: 1 },
+} as const;
+
+/** Pick the materialise values this device can afford. Call at render. */
+export function modalMaterialise() {
+  return isConstrainedDevice() ? MODAL_FADE_SCALE : MODAL_MATERIALISE;
+}
 
 /**
  * Drop the filter once a modal has settled. `blur(0px)` is still a live

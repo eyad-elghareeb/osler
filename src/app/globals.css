@@ -2120,6 +2120,43 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
   animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
+/* ── Confirm prompts materialise like every other modal ───────────────────
+ * AlertDialog animates through CSS (tw-animate-css), not framer, so it cannot
+ * read MODAL_MATERIALISE from lib/osler/motion.ts. These are the same values:
+ * 12px of blur released while the surface scales from 0.96, on the shared
+ * overlay curve, so a confirm and a dialog arrive the same way.
+ * The blur start is a variable rather than a literal so the tier drops it at
+ * the selector level, with no JS and no chance of the two disagreeing:
+ * [data-perf="minimal"] is the same signal modalMaterialise() reads, and it is
+ * deliberately NOT [data-blur="off"] - that flag also carries the frosted-
+ * material preference, which is off by default and must not delete a 200ms
+ * transition blur along with the persistent backdrop passes. */
+[data-slot="alert-dialog-content"] {
+  --osler-materialise-blur: 12px;
+}
+[data-perf="minimal"] [data-slot="alert-dialog-content"] {
+  --osler-materialise-blur: 0px;
+}
+@keyframes osler-materialise-in {
+  from { opacity: 0; scale: 0.96; filter: blur(var(--osler-materialise-blur)); }
+  to   { opacity: 1; scale: 1; filter: blur(0px); }
+}
+@keyframes osler-materialise-out {
+  from { opacity: 1; scale: 1; filter: blur(0px); }
+  to   { opacity: 0; scale: 0.96; filter: blur(var(--osler-materialise-blur)); }
+}
+[data-slot="alert-dialog-content"][data-state="open"] {
+  animation: osler-materialise-in 200ms cubic-bezier(0.32, 0.72, 0, 1) backwards;
+}
+[data-slot="alert-dialog-content"][data-state="closed"] {
+  animation: osler-materialise-out 200ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+/* Radix waits on animationend before unmounting, so an explicit none is safe
+ * here and is what makes the animations-off switch actually instant. */
+[data-animations="off"] [data-slot="alert-dialog-content"] {
+  animation: none !important;
+}
+
 /* ── Blur effects preference ─────────────────────────────────────────────
  * Frosted (backdrop-blur) surfaces are OFF by default — the preference is
  * opt-in from Settings → Native Features. src/lib/osler/native/blur-effects.ts

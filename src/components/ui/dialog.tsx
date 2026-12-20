@@ -5,7 +5,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { XIcon } from "lucide-react"
 import { AnimatePresence, m as Motion, useReducedMotion } from "framer-motion"
 
-import { MODAL_MATERIALISE, settleMaterialise } from "@/lib/osler/motion"
+import { modalMaterialise, settleMaterialise } from "@/lib/osler/motion"
 import { cn } from "@/lib/utils"
 
 /**
@@ -213,12 +213,13 @@ function DialogContent({
   // sliding over it. Blur runs on the surface, which is a small, transient
   // layer - the scrim keeps its plain fade so the page behind it does not
   // re-rasterise every frame of the transition.
+  const materialise = modalMaterialise()
   const enter = reduceMotion
     ? { opacity: 0 }
-    : { ...MODAL_MATERIALISE.enter, y: 8 }
+    : { ...materialise.enter, y: 8 }
   const rest = reduceMotion
     ? { opacity: 1 }
-    : { ...MODAL_MATERIALISE.rest, y: 0 }
+    : { ...materialise.rest, y: 0 }
 
   return (
     <DialogPrimitive.Portal data-slot="dialog-portal" forceMount>
