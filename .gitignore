@@ -95,3 +95,4 @@ public/vendor/mermaid.min.js
 
 # test script build dirs (test-cram.mjs bundles here; out/ covers the rest)
 .cram-build/
+.first-paint-card-build/
