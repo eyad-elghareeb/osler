@@ -8,6 +8,10 @@
  * than a requirement, and it is worth keeping for the other reasons below (an
  * opaque origin, no network, a sanitised string coming back) plus one: the app
  * itself then needs no eval even if a library's code path changes.
+ * The frame's allowance is kept deliberately: the negative control passed for a
+ * flowchart, one diagram type out of the several the editor offers, and an eval
+ * allowance inside an opaque-origin frame with no network is cheap. A run across
+ * every diagram type the editor offers is what would let it be dropped.
  * The engine moved into `public/mermaid-frame.html`, loaded in an iframe with
  * `sandbox="allow-scripts"` and no `allow-same-origin`:
  *

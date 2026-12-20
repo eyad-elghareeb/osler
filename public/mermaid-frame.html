@@ -13,6 +13,12 @@
   a requirement: running the e2e with the frame's 'unsafe-eval' removed still
   renders (see scripts/e2e/mermaid-frame-e2e.mjs). Keeping the eval here rather
   than on the app means the app needs none even if a library's path changes.
+  The allowance is kept deliberately: the negative control passed for a
+  flowchart, which is one diagram type out of the several the editor offers, and
+  an eval allowance inside an opaque-origin frame with no network and a
+  sanitised return path is cheap. A run of the same test across the diagram
+  types the editor offers is what would let it be dropped — this is a decision
+  with evidence, not an oversight.
   This document owns it — it is loaded in an iframe with `sandbox="allow-scripts"`
   and NO `allow-same-origin`, so:
 
