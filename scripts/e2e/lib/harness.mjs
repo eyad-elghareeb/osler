@@ -87,7 +87,16 @@ const BUILD_DIST_DIR = process.env.OSLER_DIST_DIR || ".next-e2e";
 function buildProduction() {
   return new Promise((resolve, reject) => {
     const started = Date.now();
-    const child = spawn("npx", ["next", "build"], {
+    // `npm run build`, not `next build`. The app's build pipeline generates
+    // inputs that `next build` alone does not: `scripts/build-sw.js --prod`
+    // writes `public/sw.js` (gitignored), and the export is only what
+    // production serves when those exist. Calling `next build` directly built a
+    // tree with no service worker, so every route failed registration with "A
+    // bad HTTP response code (404) was received when fetching the script" and
+    // 59 of 69 flows failed on an environment that does not exist in
+    // production. A suite that runs a different build from production is
+    // testing a different program.
+    const child = spawn("npm", ["run", "build"], {
       stdio: ["ignore", "pipe", "pipe"],
       env: {
         ...process.env,
@@ -101,7 +110,7 @@ function buildProduction() {
     child.stderr.on("data", (d) => { log += String(d); });
     child.on("exit", (code) => {
       if (code === 0) resolve(Date.now() - started);
-      else reject(new Error(`next build failed (${code}):\n${log.slice(-1200)}`));
+      else reject(new Error(`the production build failed (${code}):\n${log.slice(-1200)}`));
     });
   });
 }
