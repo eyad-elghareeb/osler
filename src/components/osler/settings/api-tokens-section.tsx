@@ -190,9 +190,10 @@ export function ApiTokensSection() {
         {/* Manual token minting — advanced escape hatch */}
         <AnimatedDisclosure label={t("admin.tokens.connect.manual")} icon={KeyRound} className="mt-4">
           <div>
-            <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.tokens.new")}</Label>
+            <Label htmlFor="admin-token-name" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.tokens.new")}</Label>
             <div className="mt-1.5 flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2">
               <Input
+                id="admin-token-name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder={t("admin.tokens.namePlaceholder")}
@@ -203,7 +204,7 @@ export function ApiTokensSection() {
               {isAdminUser && (
                 <div className="w-full sm:w-auto sm:min-w-[160px]">
                   <Select value={scope} onValueChange={(v) => { haptic("selection"); setScope(v as any); }}>
-                    <SelectTrigger><SelectValue placeholder={t("admin.tokens.scope.label")} /></SelectTrigger>
+                    <SelectTrigger aria-label={t("admin.tokens.scope.label")}><SelectValue placeholder={t("admin.tokens.scope.label")} /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="content_admin">{t("admin.tokens.scope.contentAdmin")}</SelectItem>
                       <SelectItem value="admin">{t("admin.tokens.scope.admin")}</SelectItem>
@@ -214,7 +215,7 @@ export function ApiTokensSection() {
               )}
               <div className="w-full sm:w-auto sm:min-w-[120px]">
                 <Select value={expiry} onValueChange={(v) => { haptic("selection"); setExpiry(v); }}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectTrigger aria-label={t("admin.tokens.expiry.label")}><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {EXPIRY_OPTIONS.map((o) => (
                       <SelectItem key={o.value} value={o.value}>{t(o.labelKey as any)}</SelectItem>

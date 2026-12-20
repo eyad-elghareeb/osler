@@ -208,6 +208,7 @@ function KeyCaptureInput({
       <div className="flex items-center gap-2">
         <input
           autoFocus
+          aria-label={t("settings.shortcuts.pressKeys")}
           onKeyDown={handleKeyDown}
           onBlur={() => setCapturing(false)}
           className="w-full h-8 px-2 rounded border-2 border-primary bg-card text-xs font-mono outline-none"

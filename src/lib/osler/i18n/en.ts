@@ -3071,6 +3071,7 @@ export const en = {
     "admin.tokens.new": "New token",
     "admin.tokens.namePlaceholder": "Token name (e.g. \"Claude laptop\")",
     "admin.tokens.expiry.never": "No expiry",
+    "admin.tokens.expiry.label": "Expiry",
     "admin.tokens.expiry.d30": "30 days",
     "admin.tokens.expiry.d90": "90 days",
     "admin.tokens.expiry.d365": "1 year",

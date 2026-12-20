@@ -337,14 +337,14 @@ function BehaviorSettingsSection() {
         />
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
           <div>
-            <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            <Label htmlFor="admin-settings-page-size" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               {t("admin.settings.behavior.pageSize")}
             </Label>
             <Select
               value={String(settings.pageSize)}
               onValueChange={(v) => update("pageSize", Number(v), t("admin.settings.behavior.pageSize"))}
             >
-              <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+              <SelectTrigger id="admin-settings-page-size" className="w-full"><SelectValue /></SelectTrigger>
               <SelectContent>
                 {[10, 25, 50, 100].map((n) => (
                   <SelectItem key={n} value={String(n)}>{n}</SelectItem>
@@ -354,14 +354,14 @@ function BehaviorSettingsSection() {
             <p className="mt-1 text-2xs text-muted-foreground">{t("admin.settings.behavior.pageSizeHint")}</p>
           </div>
           <div>
-            <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            <Label htmlFor="admin-settings-landing" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               {t("admin.settings.behavior.landing")}
             </Label>
             <Select
               value={effectiveLanding}
               onValueChange={(v) => update("defaultLanding", v as AdminLanding, t("admin.settings.behavior.landing"))}
             >
-              <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+              <SelectTrigger id="admin-settings-landing" className="w-full"><SelectValue /></SelectTrigger>
               <SelectContent>
                 {/* Only offer pages this admin can actually open — a
                     content admin picking "Review Queue" used to land on an

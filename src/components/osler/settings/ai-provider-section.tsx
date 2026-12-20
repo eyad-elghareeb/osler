@@ -265,6 +265,7 @@ export function AiProviderSettingsSection() {
               <div className="text-sm font-medium">{t(`admin.ai.feature.${feature}`)}</div>
               <div>
                 <Select
+                  aria-label={t(`admin.ai.feature.${feature}`)}
                   value={current.model ?? "deepseek/deepseek-flash"}
                   onValueChange={(value) => setFeature(feature, { model: value })}
                 >
@@ -286,8 +287,9 @@ export function AiProviderSettingsSection() {
                 {t("admin.ai.feature.enabled")}
               </label>
               <div className="sm:col-span-3">
-                <FormField label={t("admin.ai.feature.prompt")}>
+                <FormField label={t("admin.ai.feature.prompt")} htmlFor={`ai-feature-prompt-${feature}`}>
                   <textarea
+                    id={`ai-feature-prompt-${feature}`}
                     className="min-h-[64px] w-full rounded-md border border-input bg-background p-2 text-sm"
                     dir="auto"
                     value={current.prompt ?? ""}
@@ -306,8 +308,9 @@ export function AiProviderSettingsSection() {
         <h3 className="text-sm font-semibold">{t("admin.ai.allowance.title")}</h3>
         <p className="text-xs text-muted-foreground">{t("admin.ai.allowance.desc")}</p>
         <div className="grid gap-3 sm:grid-cols-2">
-          <FormField label={t("admin.ai.allowance.tokens")}>
+          <FormField label={t("admin.ai.allowance.tokens")} htmlFor="ai-allowance-tokens">
             <Input
+              id="ai-allowance-tokens"
               type="number"
               min={0}
               value={String(ai.defaultAllowance?.tokensPerDay ?? 60000)}
@@ -317,8 +320,9 @@ export function AiProviderSettingsSection() {
               }))}
             />
           </FormField>
-          <FormField label={t("admin.ai.allowance.usd")}>
+          <FormField label={t("admin.ai.allowance.usd")} htmlFor="ai-allowance-usd">
             <Input
+              id="ai-allowance-usd"
               type="number"
               min={0}
               step="0.01"
@@ -362,8 +366,9 @@ export function AiProviderSettingsSection() {
             const value = ai.caps?.[field];
             return (
               <div key={field} className="space-y-1">
-                <FormField label={t(labelKey)}>
+                <FormField label={t(labelKey)} htmlFor={`ai-caps-${field}`}>
                   <Input
+                    id={`ai-caps-${field}`}
                     type="number"
                     min={0}
                     step="0.01"
@@ -584,9 +589,9 @@ export function AiProviderSettingsSection() {
             ))}
         </div>
         <div className="grid gap-3 sm:grid-cols-[minmax(0,160px)_1fr_auto] sm:items-end">
-          <FormField label={t("admin.ai.key.provider")}>
+          <FormField label={t("admin.ai.key.provider")} htmlFor="ai-key-provider">
             <Select value={keyProvider} onValueChange={setKeyProvider}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectTrigger id="ai-key-provider"><SelectValue /></SelectTrigger>
               <SelectContent>
                 {AI_PROVIDERS.map((provider) => (
                   <SelectItem key={provider} value={provider}>{providerLabel(provider)}</SelectItem>
@@ -594,8 +599,9 @@ export function AiProviderSettingsSection() {
               </SelectContent>
             </Select>
           </FormField>
-          <FormField label={t("admin.ai.key.value")}>
+          <FormField label={t("admin.ai.key.value")} htmlFor="ai-key-value">
             <Input
+              id="ai-key-value"
               type="password"
               autoComplete="off"
               value={keyDraft}
@@ -782,9 +788,9 @@ export function AiKeySettingsSection() {
             ))}
         </div>
         <div className="grid gap-3 sm:grid-cols-[minmax(0,160px)_1fr_auto] sm:items-end">
-          <FormField label={t("settings.aiKeys.provider")}>
+          <FormField label={t("settings.aiKeys.provider")} htmlFor="ai-keys-provider">
             <Select value={provider} onValueChange={setProvider}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectTrigger id="ai-keys-provider"><SelectValue /></SelectTrigger>
               <SelectContent>
                 {AI_PROVIDERS.map((name) => (
                   <SelectItem key={name} value={name}>{providerLabel(name)}</SelectItem>
@@ -792,8 +798,8 @@ export function AiKeySettingsSection() {
               </SelectContent>
             </Select>
           </FormField>
-          <FormField label={t("settings.aiKeys.value")}>
-            <Input type="password" autoComplete="off" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="sk-…" />
+          <FormField label={t("settings.aiKeys.value")} htmlFor="ai-keys-value">
+            <Input id="ai-keys-value" type="password" autoComplete="off" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="sk-…" />
           </FormField>
           <Button onClick={attach} disabled={busy || !draft.trim()}>
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}

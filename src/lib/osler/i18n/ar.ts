@@ -3063,6 +3063,7 @@ export const ar = {
     "admin.tokens.new": "رمز جديد",
     "admin.tokens.namePlaceholder": "اسم الرمز (مثال: \"حاسوب Claude\")",
     "admin.tokens.expiry.never": "بدون انتهاء",
+    "admin.tokens.expiry.label": "الصلاحية",
     "admin.tokens.expiry.d30": "30 يوماً",
     "admin.tokens.expiry.d90": "90 يوماً",
     "admin.tokens.expiry.d365": "سنة واحدة",

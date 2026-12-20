@@ -816,10 +816,11 @@ export function AccountSettingsSection() {
               </p>
 
               <div>
-                <label className="text-2xs font-semibold text-muted-foreground uppercase tracking-wider">
+                <label htmlFor="account-delete-confirm" className="text-2xs font-semibold text-muted-foreground uppercase tracking-wider">
                   {t("settings.account.typeDelete")}
                 </label>
                 <input
+                  id="account-delete-confirm"
                   type="text"
                   value={deleteConfirmText}
                   onChange={(e) => setDeleteConfirmText(e.target.value)}
@@ -830,10 +831,11 @@ export function AccountSettingsSection() {
 
               {account.user.hasPassword && (
                 <div>
-                  <label className="text-2xs font-semibold text-muted-foreground uppercase tracking-wider">
+                  <label htmlFor="account-delete-password" className="text-2xs font-semibold text-muted-foreground uppercase tracking-wider">
                     {t("settings.account.currentPassword")}
                   </label>
                   <input
+                    id="account-delete-password"
                     type="password"
                     value={deletePassword}
                     onChange={(e) => setDeletePassword(e.target.value)}
