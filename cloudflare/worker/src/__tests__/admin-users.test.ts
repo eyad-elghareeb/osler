@@ -16,8 +16,12 @@ describe("buildAdminUsersListQuery", () => {
   });
 
   it("accepts known roles and ignores unknown ones", () => {
-    expect(buildAdminUsersListQuery({ role: "admin" }).where).toBe("WHERE role = ?");
-    expect(buildAdminUsersListQuery({ role: "admin" }).binds).toEqual(["admin"]);
+    // The effective role: admin is the stored column, content_admin is a scope
+    // row, and student is the column minus the scope.
+    expect(buildAdminUsersListQuery({ role: "admin" }).where).toBe("WHERE role = 'admin'");
+    expect(buildAdminUsersListQuery({ role: "admin" }).binds).toEqual([]);
+    expect(buildAdminUsersListQuery({ role: "content_admin" }).where).toContain("us.scope = 'content_admin'");
+    expect(buildAdminUsersListQuery({ role: "student" }).where).toContain("NOT EXISTS (SELECT 1 FROM user_scopes");
     expect(buildAdminUsersListQuery({ role: "superadmin" }).where).toBe("");
     expect(buildAdminUsersListQuery({ role: "superadmin" }).binds).toEqual([]);
   });
@@ -43,9 +47,9 @@ describe("buildAdminUsersListQuery", () => {
   it("combines search, filters, and sort in one WHERE", () => {
     const r = buildAdminUsersListQuery({ q: "eyad", role: "student", verified: "1", sort: "username" });
     expect(r.where).toBe(
-      "WHERE (username LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\') AND role = ? AND (email_verified_at IS NOT NULL AND email_verified_at > 0)",
+      "WHERE (username LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\') AND role != 'admin' AND NOT EXISTS (SELECT 1 FROM user_scopes us WHERE us.user_id = users.id AND us.scope = 'content_admin') AND (email_verified_at IS NOT NULL AND email_verified_at > 0)",
     );
-    expect(r.binds).toEqual(["%eyad%", "%eyad%", "%eyad%", "student"]);
+    expect(r.binds).toEqual(["%eyad%", "%eyad%", "%eyad%"]);
     expect(r.orderBy).toBe("username COLLATE NOCASE ASC");
   });
 

@@ -113,13 +113,16 @@ function makeContent(config: string = CONFIG) {
 }
 
 async function seed(db: D1Database) {
-  for (const table of ["users", "sessions", "api_tokens", "entitlements", "content_edit_events"]) {
+  for (const table of ["users", "user_scopes", "sessions", "api_tokens", "entitlements", "content_edit_events"]) {
     await db.prepare(`DROP TABLE IF EXISTS ${table}`).run();
   }
   await db
     .prepare(
       `CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, display_name TEXT, role TEXT, email TEXT, cohort_id TEXT, sync_shard INTEGER, created_at INTEGER, updated_at INTEGER, has_password INTEGER DEFAULT 1, email_verified_at INTEGER)`,
     )
+    .run();
+  await db
+    .prepare(`CREATE TABLE user_scopes (user_id TEXT NOT NULL, scope TEXT NOT NULL, granted_at INTEGER NOT NULL, granted_by TEXT, PRIMARY KEY (user_id, scope))`)
     .run();
   await db
     .prepare(
@@ -570,7 +573,9 @@ describe("reveal is a review affordance", () => {
 describe("an API token is stored as the scope it actually is", () => {
   it("a content_admin asking for admin gets content_admin", async () => {
     const { db, env } = await instance();
-    await db.prepare("UPDATE users SET role = 'content_admin' WHERE id = 'u-free'").run();
+    // The tier lives in a scope row: `UPDATE users SET role='content_admin'` is
+    // the write the baseline schema refuses, and no instance can hold it.
+    await db.prepare("INSERT OR REPLACE INTO user_scopes (user_id, scope, granted_at, granted_by) VALUES ('u-free', 'content_admin', ?, 'test')").bind(Date.now()).run();
     const token = await sessionToken(db, "u-free", "content_admin");
     const res = await call(env, "/v1/admin/tokens", {
       method: "POST",

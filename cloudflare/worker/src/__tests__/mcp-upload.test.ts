@@ -175,7 +175,10 @@ describe("the upload route", () => {
       id: "user-1",
       username: "tester",
       display_name: "Tester",
-      role: scope === "student" ? "student" : "content_admin",
+      // A content admin is a `student` column plus a scope row, which is the
+      // only shape the schema can store; the token row carries the joined scopes.
+      role: "student",
+      _scopes: scope === "student" ? null : "content_admin",
       sync_shard: null,
     };
     const db = { prepare: () => ({ bind: () => ({ first: async () => tokenRow }) }) } as unknown as McpCtx["env"]["DB"];

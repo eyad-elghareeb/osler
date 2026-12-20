@@ -42,7 +42,9 @@ function makeCtx(opts: {
   const statement = (sql: string, args: unknown[]) => ({
         first: async () => {
           if (/SELECT role FROM users/i.test(sql)) return callerRole === null ? null : { role: callerRole };
-          if (/FROM users WHERE id = \?/i.test(sql)) return opts.userById?.[String(args[0])] ?? null;
+          // The role tool reads the user with their scope rows joined in, so the
+          // stub has to recognise the qualified form too.
+          if (/FROM users (?:u )?WHERE (?:u\.)?id = \?/i.test(sql)) return opts.userById?.[String(args[0])] ?? null;
           if (/COUNT\(\*\) AS n FROM users/i.test(sql)) return { n: (opts.users ?? []).length };
           if (/COUNT\(\*\) AS n FROM sessions/i.test(sql)) return { n: 2 };
           if (/FROM access_requests WHERE id = \? AND status = 'pending'/i.test(sql)) {

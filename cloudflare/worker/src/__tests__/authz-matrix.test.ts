@@ -16,7 +16,7 @@ import { ACCESS_OPEN } from "../access";
 import { EMPTY_BILLING } from "../entitlements";
 import { ensureExamSchema } from "../exams";
 import worker from "../index";
-import { ROLES } from "../roles";
+import { effectiveRole, ROLES } from "../roles";
 import { withCohort } from "../tenant";
 
 const enc = new TextEncoder();
@@ -72,9 +72,12 @@ function makeContent() {
   };
 }
 
-const principals: Record<string, { id: string; role: string; cohort: string }> = {
+const principals: Record<string, { id: string; role: string; cohort: string; scopes?: string[] }> = {
   admin: { id: `u-admin-${suffix}`, role: "admin", cohort: "default" },
-  contentAdmin: { id: `u-ca-${suffix}`, role: "content_admin", cohort: "default" },
+  // A content admin is a `student` column plus a scope row - the shape the
+  // schema actually allows, and the one the Worker derives the effective role
+  // from. Seeding `role: "content_admin"` would test a row no instance can hold.
+  contentAdmin: { id: `u-ca-${suffix}`, role: "student", cohort: "default", scopes: ["content_admin"] },
   // Students are seeded with the role the schema actually stores. These three
   // used to say `role: "user"`, a word no users row ever holds, so a gate that
   // ever branched on `role === "student"` would have behaved differently here
@@ -91,6 +94,8 @@ async function seed() {
   for (const t of ["users", "sessions", "content_objects", "entitlements", "content_edit_events"]) await db.prepare(`DROP TABLE IF EXISTS ${t}`).run();
   await db.prepare(`CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, display_name TEXT, role TEXT, email TEXT, cohort_id TEXT, sync_shard INTEGER, created_at INTEGER, updated_at INTEGER, has_password INTEGER DEFAULT 1, email_verified_at INTEGER)`).run();
   await db.prepare(`CREATE TABLE sessions (id TEXT PRIMARY KEY, user_id TEXT, token_hash TEXT, expires_at INTEGER, created_at INTEGER, revoked_at INTEGER, user_agent TEXT, last_seen_at INTEGER)`).run();
+  await db.prepare(`DROP TABLE IF EXISTS user_scopes`).run();
+  await db.prepare(`CREATE TABLE user_scopes (user_id TEXT NOT NULL, scope TEXT NOT NULL, granted_at INTEGER NOT NULL, granted_by TEXT, PRIMARY KEY (user_id, scope))`).run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS content_edit_events (id INTEGER PRIMARY KEY AUTOINCREMENT, pack_uid TEXT, pack_title TEXT, category TEXT, content_version TEXT, changes_json TEXT, changed_total INTEGER, created_at INTEGER, cohort_id TEXT NOT NULL DEFAULT 'default')`).run();
   await db.prepare("INSERT INTO content_edit_events (pack_uid, pack_title, category, content_version, changes_json, changed_total, created_at) VALUES (?,?,?,?,?,?,?)")
     .bind("qbank/pack-a", "Pack A", "qbank", "v1", "[]", 3, Date.now()).run();
@@ -113,6 +118,15 @@ async function seed() {
     .bind(OBJ_ADMIN, `content-files/qbank/pack-admin`, "quiz", "Admin draft", "draft", principals.admin.id, t, t, "pack-admin", "default").run();
 
   for (const t2 of ["api_tokens"]) await db.prepare(`DELETE FROM ${t2}`).run();
+  // A principal's tier beyond the column is a scope row, so what each one may
+  // do is derived the same way the Worker derives it at request time.
+  for (const p of Object.values(principals)) {
+    for (const scope of p.scopes ?? []) {
+      await db.prepare("INSERT INTO user_scopes (user_id, scope, granted_at, granted_by) VALUES (?, ?, ?, 'seed')")
+        .bind(p.id, scope, Date.now()).run();
+    }
+  }
+
   for (const [name, p] of Object.entries(principals)) {
     const sid = `s-${p.id}`;
     const payload = b64url(enc.encode(JSON.stringify({ sub: p.id, sid, role: p.role, exp: Math.floor((t + 7 * 86400_000) / 1000) })));
@@ -314,7 +328,7 @@ describe("authorization matrix, first slice", () => {
   // principal here, or a principal without a single cell, fails before any
   // route is called.
   it("seeds a principal for every role the Worker recognises", () => {
-    const seeded = new Set(Object.values(principals).map((p) => p.role));
+    const seeded = new Set(Object.values(principals).map((p) => effectiveRole(p.role, p.scopes)));
     const missing = ROLES.filter((role) => !seeded.has(role));
     expect(missing, `no principal is seeded with the role: ${missing.join(", ")}`).toEqual([]);
   });
@@ -330,7 +344,7 @@ describe("authorization matrix, first slice", () => {
           unknown.add(cell.who);
           continue;
         }
-        covered.add(principal.role);
+        covered.add(effectiveRole(principal.role, principal.scopes));
       }
     }
     expect([...unknown], `cells name principals that do not exist: ${[...unknown].join(", ")}`).toEqual([]);
@@ -349,6 +363,35 @@ describe("authorization matrix, first slice", () => {
       console.log(`[matrix] ${probe.method} ${probe.path} :: ${results.join(" | ")}`);
     });
   }
+
+  // The scope tier, from both sides. A content admin must get the content
+  // powers and none of the admin ones, and the grant must be read per request:
+  // a revoked scope that kept working until the session ended would be the same
+  // bug as a cached entitlement.
+  it("a content_admin scope grants the content powers and not the admin ones", async () => {
+    const own = await call(env, "contentAdmin", "GET", `/v1/admin/content/${OBJ_CA}`);
+    expect(own.status, `content admin reading its own draft: ${own.status}`).toBe(200);
+
+    const users = await call(env, "contentAdmin", "GET", "/v1/admin/users");
+    expect(users.status, "content admin listing users").toBe(403);
+
+    // The control: the same stored column without the scope row.
+    const student = await call(env, "studentA", "GET", `/v1/admin/content/${OBJ_CA}`);
+    expect(student.status, "student reading the content admin's draft").toBe(403);
+  });
+
+  it("removing the scope takes effect on the next request, with the same session", async () => {
+    const before = await call(env, "contentAdmin", "GET", `/v1/admin/content/${OBJ_CA}`);
+    expect(before.status).toBe(200);
+
+    await testEnv.DB.prepare("DELETE FROM user_scopes WHERE user_id = ? AND scope = 'content_admin'").bind(principals.contentAdmin.id).run();
+    const after = await call(env, "contentAdmin", "GET", `/v1/admin/content/${OBJ_CA}`);
+    expect(after.status, "the revoked scope must not survive the next request").toBe(403);
+
+    // Restore it: the suites below read this principal as staff.
+    await testEnv.DB.prepare("INSERT INTO user_scopes (user_id, scope, granted_at, granted_by) VALUES (?, 'content_admin', ?, 'restore')")
+      .bind(principals.contentAdmin.id, Date.now()).run();
+  });
 });
 
 /* ── MCP surface: the only path reachable without the admin panel ─────────── */
