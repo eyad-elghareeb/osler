@@ -39,6 +39,13 @@ import { QBankTimer } from "./qbank-timer";
 import { ExplanationCard } from "./explanation-card";
 import { ExhibitPanel } from "./exhibit-panel";
 import { dirForContent } from "@/lib/osler/i18n";
+import {
+  TWO_COL_MIN_OPTIONS,
+  TWO_COL_MIN_VIEWPORT,
+  articleLeaves,
+  contentIsRtl,
+  findArticleFolder,
+} from "@/components/osler/qbank/quiz-view/geometry";
 import { hasArabic } from "@/lib/osler/text-script";
 import { PeerChoicePercent } from "./peer-choice-percent";
 import type { QuestionChoiceStats } from "@/lib/osler/question-stats";
@@ -118,56 +125,6 @@ import { FolderTreeNav } from "@/components/osler/folder-tree-nav";
 
 
 
-
-/** Two-column choice layout is considered from this many options on. */
-const TWO_COL_MIN_OPTIONS = 6;
-
-/** Below this viewport width the answer grid stays single column whatever the
- *  measurement says. A canvas can report that two columns fit on a 360px phone
- *  — roughly 150px per option is enough for "Norwegian" and not for "Left
- *  circumflex artery" — and the measurement font stack is not always the stack
- *  that renders. The floor is the device, not the text. */
-const TWO_COL_MIN_VIEWPORT = 380;
-
-/** True when the active question's CONTENT is right-to-left, independent of
- *  the site's UI direction. Declared lang is authoritative; undeclared packs
- *  fall back to detecting Arabic glyphs in the question text. */
-function contentIsRtl(
-  q: SessionQuestion | undefined,
-  declaredLang: string | null | undefined,
-  uiFallback: boolean,
-): boolean {
-  const declared = dirForContent(declaredLang);
-  if (declared === "rtl") return true;
-  if (declared === "ltr") return false;
-  if (!q) return uiFallback;
-  const texts = [
-    q.stem,
-    ...(q.choices ?? []),
-    q.modelAnswer,
-    ...(q.rubric ?? []),
-    ...(q.redFlags ?? []),
-    ...(q.differential ?? []),
-    q.explanation,
-  ];
-  return texts.some((s) => typeof s === "string" && hasArabic(s));
-}
-
-function findArticleFolder(nodes: ContentTreeNode[], uid: string | null): ContentTreeNode | null {
-  if (!uid) return nodes[0] ?? null;
-  for (const node of nodes) {
-    if (node.uid === uid) return node;
-    const found = findArticleFolder(node.items ?? [], uid);
-    if (found) return found;
-  }
-  return nodes[0] ?? null;
-}
-
-function articleLeaves(node: ContentTreeNode | null): ContentTreeNode[] {
-  if (!node) return [];
-  if (!node.items?.length) return [node];
-  return node.items.flatMap(articleLeaves);
-}
 
 export function QuizView({
   session,
