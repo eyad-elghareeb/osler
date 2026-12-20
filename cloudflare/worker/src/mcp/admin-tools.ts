@@ -23,17 +23,18 @@
 
 import { generateInviteCode, inviteCodeHash, parseMintInvite } from "../access";
 import { planUndo, undoCategories, type BatchItemFacts } from "../content-batch-undo";
+import { ROLES } from "../roles";
 import { requireConfirmation, ToolError, type McpCtx, type ToolDef } from "./tools";
 
 const str = (description: string) => ({ type: "string", description });
 const int = (description: string) => ({ type: "integer", description });
 
-/** Roles an MCP tool may assign. `admin` is deliberately absent: see the file
- *  header. Adding it is a policy change, not a config change. */
+/** Roles an MCP tool may assign. This is a policy subset of `ROLES`, not the
+ *  role set, so it stays written out: `admin` is deliberately absent (see the
+ *  file header), and a new role should not become assignable by an MCP token
+ *  until someone decides that it should. */
 const ASSIGNABLE_ROLES = ["student", "content_admin"] as const;
 type AssignableRole = (typeof ASSIGNABLE_ROLES)[number];
-
-const ROLES = ["student", "admin", "content_admin"] as const;
 
 function clamp(value: unknown, min: number, max: number, fallback: number): number {
   const n = typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : NaN;
