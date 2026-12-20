@@ -21,7 +21,14 @@ import { readFileSync } from "node:fs";
 const EDITOR = "src/components/osler/admin/content-editor.tsx";
 const KEYS = "src/components/osler/admin/content-editor/keys.ts";
 const SWITCH = "src/components/osler/admin/content-editor/form-editor-switch.tsx";
-const FILES = [EDITOR, KEYS, SWITCH];
+const DIALOGS = [
+  "src/components/osler/admin/content-editor/delete-dialog.tsx",
+  "src/components/osler/admin/content-editor/unsaved-back-dialog.tsx",
+  "src/components/osler/admin/content-editor/meta-dialog.tsx",
+  "src/components/osler/admin/content-editor/duplicate-scan-dialog.tsx",
+  "src/components/osler/admin/content-editor/publish-dialog.tsx",
+];
+const FILES = [EDITOR, KEYS, SWITCH, ...DIALOGS];
 
 const read = (path) => readFileSync(path, "utf8");
 const sources = Object.fromEntries(FILES.map((f) => [f, read(f)]));
@@ -42,6 +49,11 @@ function definitions(name) {
 const MOVED = {
   [KEYS]: ["isBinaryArtifactKey", "DRAFT_PREVIEW_MAX_BYTES", "ARTIFACT_REPLACE_MAX_BYTES", "STATUS_COLOR", "sidecarKeyForR2Key", "isFormSupported", "inferContentTypeFromR2Key"],
   [SWITCH]: ["FormEditorSwitch"],
+  "src/components/osler/admin/content-editor/delete-dialog.tsx": ["DeleteContentDialog"],
+  "src/components/osler/admin/content-editor/unsaved-back-dialog.tsx": ["UnsavedBackDialog"],
+  "src/components/osler/admin/content-editor/meta-dialog.tsx": ["ContentMetaDialog"],
+  "src/components/osler/admin/content-editor/duplicate-scan-dialog.tsx": ["DuplicateScanDialog"],
+  "src/components/osler/admin/content-editor/publish-dialog.tsx": ["PublishDialog"],
 };
 for (const [home, names] of Object.entries(MOVED)) {
   for (const name of names) {
@@ -67,8 +79,10 @@ if (!/from "@\/components\/osler\/admin\/content-editor\/form-editor-switch"/.te
 for (const marker of ["Array.isArray(parsed?.stations)", "Array.isArray(parsed?.videos)", "Array.isArray(parsed?.subdecks)"]) {
   if (editor.includes(marker)) failures.push(`${EDITOR} routes content types itself again (${marker}); the switch belongs in form-editor-switch.tsx`);
 }
-const mounts = (editor.match(/<FormEditorSwitch\b/g) ?? []).length;
-if (mounts !== 1) failures.push(`the editor must render FormEditorSwitch exactly once, found ${mounts}`);
+for (const [component] of [["FormEditorSwitch"], ["DeleteContentDialog"], ["UnsavedBackDialog"], ["ContentMetaDialog"], ["DuplicateScanDialog"], ["PublishDialog"]]) {
+  const mounts = (editor.match(new RegExp(`<${component}\\b`, "g")) ?? []).length;
+  if (mounts !== 1) failures.push(`the editor must render ${component} exactly once, found ${mounts}`);
+}
 
 /* ── The branch order is the behaviour ────────────────────────────────────── */
 const switchSrc = sources[SWITCH];

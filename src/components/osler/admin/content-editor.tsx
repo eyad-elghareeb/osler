@@ -3,69 +3,10 @@
 import { isAdminRole } from "@/lib/osler/roles";
 import { readLocal } from "@/lib/osler/local";
 import * as React from "react";
-import { formatNumber } from "@/lib/number-format";
-import {
-  Save,
-  Send,
-  Upload,
-  Trash2,
-  ScanSearch,
-  ArrowLeft,
-  ArrowUp,
-  ArrowDown,
-  ChevronRight,
-  Pin,
-  PinOff,
-  Code2,
-  Columns2,
-  GitMerge,
-  MoreHorizontal,
-  Info,
-  FormInput,
-  CheckCircle2,
-  XCircle,
-  Loader2,
-  ShieldCheck,
-  ShieldAlert,
-  PackagePlus,
-  AlertTriangle,
-  Repeat2,
-  X,
-  Bell,
-  BellOff,
-  FilePenLine,
-  MessageSquareWarning,
-  Eye,
-  BarChart3,
-} from "lucide-react";
+import { Save, Send, Upload, Trash2, ScanSearch, ArrowLeft, ArrowUp, ArrowDown, ChevronRight, Pin, PinOff, Code2, Columns2, MoreHorizontal, Info, FormInput, CheckCircle2, XCircle, Loader2, ShieldCheck, ShieldAlert, PackagePlus, AlertTriangle, Repeat2, X, MessageSquareWarning, Eye, BarChart3 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Badge } from "@/components/ui/badge";
-import {
-  Tabs,
-  TabsList,
-  TabsTrigger,
-  TabsContent,
-} from "@/components/ui/tabs";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter,
-} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -108,21 +49,17 @@ import {
   sidecarKeyForR2Key,
 } from "@/components/osler/admin/content-editor/keys";
 import { FormEditorSwitch } from "@/components/osler/admin/content-editor/form-editor-switch";
+import { DeleteContentDialog } from "@/components/osler/admin/content-editor/delete-dialog";
+import { UnsavedBackDialog } from "@/components/osler/admin/content-editor/unsaved-back-dialog";
+import { ContentMetaDialog } from "@/components/osler/admin/content-editor/meta-dialog";
+import { DuplicateScanDialog } from "@/components/osler/admin/content-editor/duplicate-scan-dialog";
+import { PublishDialog } from "@/components/osler/admin/content-editor/publish-dialog";
 import { previewPublishChanges, type PublishPreview } from "@/lib/osler/publish-preview";
 import { StudentPreviewDialog } from "@/components/osler/admin/student-preview-dialog";
 import { ContentQuestionStatsDialog } from "@/components/osler/admin/content-question-stats-dialog";
 import { useToast } from "@/hooks/use-toast";
 import { JsonCodeEditor } from "@/components/osler/admin/editors/json-code-editor";
-import {
-  QuizEditor,
-  FlashcardEditor,
-  OsceEditor,
-  VideoEditor,
-  LibraryArticleEditor,
-  WrittenEditor,
-  BankEditor,
-  MixedEditor,
-} from "@/components/osler/admin/editors/structured-editors";
+import { LibraryArticleEditor } from "@/components/osler/admin/editors/structured-editors";
 import { r2KeyToWorkerUrl, formatBytes } from "@/components/osler/admin/editors/image-upload";
 import {
   extractStems,
@@ -2268,88 +2205,20 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
 
       {/* Editor metadata dialog — replaces the old always-visible sidebar and
           the mobile-only disclosure; one info button, one panel, all sizes. */}
-      <Dialog open={metaOpen} onOpenChange={setMetaOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t("admin.content.editor.metadata")}</DialogTitle>
-          </DialogHeader>
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
-            {!isRawMode && obj ? (
-              <>
-                <div className="min-w-0">
-                  <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.col.type")}</dt>
-                  <dd className="mt-0.5"><Badge variant="outline" className="font-mono">{obj.content_type}</Badge></dd>
-                </div>
-                <div className="min-w-0">
-                  <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.language")}</dt>
-                  <dd className="mt-0.5 truncate">{obj.language}</dd>
-                </div>
-                <div className="min-w-0">
-                  <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.col.author")}</dt>
-                  <dd className="mt-0.5 truncate">@{obj.creator_username ?? obj.created_by.slice(0, 8)}</dd>
-                </div>
-                <div className="min-w-0">
-                  <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.col.updated")}</dt>
-                  <dd className="mt-0.5 truncate">{new Date(obj.updated_at).toLocaleString(dateLocale(lang))}</dd>
-                </div>
-                {settings.showAdvancedFields && (
-                  <>
-                    <div className="col-span-2 border-t border-border pt-2 mt-1">
-                      <div className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.editor.advanced")}</div>
-                    </div>
-                    <div className="col-span-2 min-w-0">
-                      <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.metadata.id")}</dt>
-                      <dd className="mt-0.5 font-mono break-all">{obj.id}</dd>
-                    </div>
-                    <div className="col-span-2 min-w-0">
-                      <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.metadata.r2Key")}</dt>
-                      <dd className="mt-0.5 font-mono break-all">{obj.r2_key_base}</dd>
-                    </div>
-                    <div className="min-w-0">
-                      <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.metadata.created")}</dt>
-                      <dd className="mt-0.5">{new Date(obj.created_at).toLocaleString(dateLocale(lang))}</dd>
-                    </div>
-                    {obj.submitted_at && (
-                      <div className="min-w-0">
-                        <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.metadata.submitted")}</dt>
-                        <dd className="mt-0.5">{new Date(obj.submitted_at).toLocaleString(dateLocale(lang))}</dd>
-                      </div>
-                    )}
-                    {obj.reviewed_at && (
-                      <div className="min-w-0">
-                        <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.metadata.reviewed")}</dt>
-                        <dd className="mt-0.5">{new Date(obj.reviewed_at).toLocaleString(dateLocale(lang))}</dd>
-                      </div>
-                    )}
-                  </>
-                )}
-              </>
-            ) : (
-              <>
-                <div className="col-span-2 min-w-0">
-                  <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.metadata.r2Key")}</dt>
-                  <dd className="mt-0.5 font-mono break-all">{rawR2Key}</dd>
-                </div>
-                <div className="min-w-0">
-                  <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.editor.rawSize")}</dt>
-                  <dd className="mt-0.5 font-mono">{binaryArtifact ? (previewSize != null ? formatBytes(previewSize) : "—") : `${formatNumber(body.length)} chars`}</dd>
-                </div>
-              </>
-            )}
-          </dl>
-          {isRawMode && capabilities.manageContent && (
-            <div className="border-t border-border pt-3">
-              <Button size="sm" className="w-full" onClick={promoteToManaged} disabled={adopting}>
-                {adopting ? <Loader2 className="me-1.5 size-3.5 animate-spin" /> : <PackagePlus className="me-1.5 size-3.5" />}
-                {t("admin.content.editor.promote")}
-              </Button>
-              <p className="text-2xs text-muted-foreground mt-1.5 leading-relaxed">
-                {t("admin.content.editor.promoteHint")}
-              </p>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
+      <ContentMetaDialog
+        open={metaOpen}
+        onOpenChange={setMetaOpen}
+        isRawMode={isRawMode}
+        obj={obj}
+        rawR2Key={rawR2Key}
+        binaryArtifact={!!binaryArtifact}
+        previewSize={previewSize}
+        bodyLength={body.length}
+        showAdvancedFields={!!settings.showAdvancedFields}
+        canPromote={!!capabilities.manageContent}
+        promoteBusy={adopting}
+        onPromote={promoteToManaged}
+      />
 
       {/* Editor body */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
@@ -2463,250 +2332,65 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       )}
 
       {/* Duplicate review dialog — intra-pack merge + library scan */}
-      <Dialog open={dupeOpen} onOpenChange={setDupeOpen}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>{t("admin.content.editor.dupScanTitle")}</DialogTitle>
-          </DialogHeader>
-          <Tabs value={dupeTab} onValueChange={(v) => setDupeTab(v as "intra" | "library")}>
-            <TabsList>
-              <TabsTrigger value="intra">
-                {t("admin.content.editor.dupTabIntra", { n: String(intraPairs.length) })}
-              </TabsTrigger>
-              <TabsTrigger value="library">{t("admin.content.editor.dupTabLibrary")}</TabsTrigger>
-            </TabsList>
-            <TabsContent value="intra">
-              {intraPairs.length === 0 ? (
-                <p className="py-8 text-center text-sm text-muted-foreground">
-                  {t("admin.content.editor.dupIntraNone")}
-                </p>
-              ) : (
-                <div className="max-h-[60vh] overflow-y-auto divide-y divide-border">
-                  <p className="pb-2 text-xs text-muted-foreground">
-                    {t("admin.content.editor.dupMergeHint")}
-                  </p>
-                  {intraPairs.map((pair) => {
-                    const key = `${pair.a.id}≈${pair.b.id}`;
-                    const aItem = locateItem(parsedRef.current, pair.a.id);
-                    const bItem = locateItem(parsedRef.current, pair.b.id);
-                    const mergedTags = unionStrings((aItem?.item as any)?.tags, (bItem?.item as any)?.tags);
-                    return (
-                      <div key={key} className="flex items-start gap-3 py-2.5">
-                        <Badge variant="outline" className="mt-0.5 shrink-0 tabular-nums">
-                          {Math.round(pair.score * 100)}%
-                        </Badge>
-                        <div className="min-w-0 flex-1">
-                          <button
-                            type="button"
-                            onClick={() => { setDupeOpen(false); scrollToQuestionRow(pair.a.id); }}
-                            className="block truncate font-mono text-xs text-primary hover:underline"
-                            title={pair.a.stem}
-                          >
-                            {pair.a.id}
-                          </button>
-                          <p className="text-sm line-clamp-2">{pair.a.stem}</p>
-                          <button
-                            type="button"
-                            onClick={() => { setDupeOpen(false); scrollToQuestionRow(pair.b.id); }}
-                            className="mt-1 block truncate font-mono text-xs text-primary hover:underline"
-                            title={pair.b.stem}
-                          >
-                            {pair.b.id}
-                          </button>
-                          <p className="text-sm line-clamp-2 text-muted-foreground">{pair.b.stem}</p>
-                          {mergedTags.length > 0 && (
-                            <p className="mt-1 text-xs text-muted-foreground">
-                              {t("admin.content.editor.dupMergedTags", { tags: mergedTags.join(", ") })}
-                            </p>
-                          )}
-                        </div>
-                        <Button
-                          variant="outline"
-                          size="xs"
-                          disabled={isReadOnly || mergingPair !== null}
-                          onClick={() => mergeIntraPair(pair)}
-                          title={t("admin.content.editor.dupMergeTitle", { a: pair.a.id, b: pair.b.id })}
-                        >
-                          {mergingPair === key ? (
-                            <Loader2 className="size-3 animate-spin" />
-                          ) : (
-                            <GitMerge className="size-3 sm:me-1" />
-                          )}
-                          <span className="hidden sm:inline">{t("admin.content.editor.dupMerge")}</span>
-                        </Button>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </TabsContent>
-            <TabsContent value="library">
-              {dupePhase !== "done" ? (
-                <div className="flex items-center gap-2 py-8 justify-center text-sm text-muted-foreground">
-                  <Loader2 className="size-4 animate-spin" />
-                  {dupePhase === "loading" ? t("admin.content.editor.dupLoading") : t("admin.content.editor.dupComparing")}
-                </div>
-              ) : dupeResults.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">
-              {t("admin.content.editor.dupNone")}
-            </p>
-          ) : (
-            <div className="max-h-[60vh] overflow-y-auto divide-y divide-border">
-              <p className="pb-2 text-xs text-muted-foreground">
-                {t("admin.content.editor.dupResults", { n: String(dupeResults.length) })}
-              </p>
-              {dupeResults.map((m, i) => (
-                <div key={i} className="flex items-start gap-3 py-2.5">
-                  <Badge variant="outline" className="mt-0.5 shrink-0 tabular-nums">
-                    {Math.round(m.score * 100)}%
-                  </Badge>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm line-clamp-2">{m.draftStem}</p>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      ↳ {m.packTitle} — <span className="line-clamp-1">{m.matchStem}</span>
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-              )}
-            </TabsContent>
-          </Tabs>
-        </DialogContent>
-      </Dialog>
+      <DuplicateScanDialog
+        open={dupeOpen}
+        onOpenChange={setDupeOpen}
+        tab={dupeTab}
+        onTabChange={setDupeTab}
+        phase={dupePhase}
+        results={dupeResults}
+        intraPairs={intraPairs}
+        mergedTagsFor={(pair) => {
+          const aItem = locateItem(parsedRef.current, pair.a.id);
+          const bItem = locateItem(parsedRef.current, pair.b.id);
+          return unionStrings((aItem?.item as any)?.tags, (bItem?.item as any)?.tags);
+        }}
+        onJumpToQuestion={(qid) => {
+          setDupeOpen(false);
+          scrollToQuestionRow(qid);
+        }}
+        readOnly={isReadOnly}
+        mergingPair={mergingPair}
+        onMergePair={mergeIntraPair}
+      />
 
       {/* Delete dialog — managed mode only (raw mode has no delete button) */}
       {!isRawMode && (
-      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("admin.content.delete")}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("admin.content.deleteConfirm", {
-                title: obj?.title ?? t("admin.content.untitled"),
-              })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={deleteContent}
-              disabled={deleting}
-              className={buttonVariants({ variant: "destructive" })}
-            >
-              {t("admin.content.deleteButton", { title: obj?.title ?? t("admin.content.untitled") })}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        <DeleteContentDialog
+          open={deleteOpen}
+          onOpenChange={setDeleteOpen}
+          title={t("admin.content.delete")}
+          description={t("admin.content.deleteConfirm", { title: obj?.title ?? t("admin.content.untitled") })}
+          confirmLabel={t("admin.content.deleteButton", { title: obj?.title ?? t("admin.content.untitled") })}
+          cancelLabel={t("common.cancel")}
+          deleting={deleting}
+          onConfirm={deleteContent}
+        />
       )}
 
       {/* Publish dialog — review the change, choose notify vs silent, publish */}
-      <Dialog open={publishOpen} onOpenChange={setPublishOpen}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle>{t("admin.content.publishDialogTitle")}</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4 py-2">
-            {/* Read-only change summary — the same diff the worker will apply */}
-            <div className="rounded-xl border border-border bg-muted/20 p-3">
-              <div className="flex items-center gap-2 text-sm font-medium">
-                <FilePenLine className="size-4 shrink-0 text-primary" />
-                {publishPreviewLoading
-                  ? t("admin.content.previewLoading")
-                  : publishPreview
-                    ? publishPreview.firstPublish
-                      ? t("admin.content.previewFirst")
-                      : publishPreview.changedCount === 0
-                        ? t("admin.content.previewNoChanges")
-                        : t("admin.content.previewChanged", { count: publishPreview.changedCount })
-                    : t("admin.content.previewUnavailable")}
-              </div>
-              {!!publishPreview?.questions.length && (
-                <ul className="mt-2 space-y-1">
-                  {publishPreview.questions.map((question) => (
-                    <li key={question.qid} className="flex items-start gap-2 text-xs text-muted-foreground">
-                      <span className="mt-1.5 size-1 shrink-0 rounded-full bg-warning" />
-                      <span className="min-w-0 flex-1 truncate" dir="auto" title={question.stem}>{question.stem}</span>
-                      <span className="shrink-0 font-mono text-2xs">{question.qid}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            <div>
-              <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                {t("admin.content.publishDialogTargetPath")}
-              </label>
-              <Input
-                value={publishTargetPath}
-                onChange={(e) => setPublishTargetPath(e.target.value)}
-                placeholder={suggestedPath}
-                className="font-mono text-xs"
-              />
-              <p className="mt-1 text-xs text-muted-foreground">
-                {t("admin.content.publishDialogAutoPath")} <code className="break-all">{suggestedPath}</code>
-              </p>
-            </div>
-
-            <div>
-              <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                {t("admin.content.publishModeLabel")}
-              </label>
-              <SegmentedControl
-                fullWidth
-                label={t("admin.content.publishModeLabel")}
-                value={publishSilent ? "silent" : "notify"}
-                onChange={(value) => { haptic("selection"); setPublishSilent(value === "silent"); }}
-                options={[
-                  { value: "notify", label: t("admin.content.publishModeNotify"), icon: Bell },
-                  { value: "silent", label: t("admin.content.publishModeSilent"), icon: BellOff },
-                ]}
-              />
-              <p className="mt-2 text-xs text-muted-foreground">
-                {publishSilent ? t("admin.content.publishSilentHint") : t("admin.content.publishNotifyHint")}
-              </p>
-            </div>
-
-            {!!returnTicketId && (
-              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-muted/20 px-3 py-2.5 transition-colors hover:border-primary/40">
-                <Checkbox
-                  checked={resolveReport}
-                  onCheckedChange={(value) => { haptic("selection"); setResolveReport(value === true); }}
-                  className="mt-0.5"
-                />
-                <span className="min-w-0">
-                  <span className="block text-sm font-medium">{t("admin.content.resolveReport")}</span>
-                  <span className="mt-0.5 block text-xs text-muted-foreground">{t("admin.content.resolveReportHint")}</span>
-                </span>
-              </label>
-            )}
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setPublishOpen(false)}>
-              {t("common.cancel")}
-            </Button>
-            {showPreview && (
-              <Button variant="outline" onClick={() => { haptic("selection"); setPublishOpen(false); setPreviewOpen(true); }}>
-                <Eye className="size-3.5 me-1.5" />
-                {t("admin.preview.button")}
-              </Button>
-            )}
-            <Button
-              onClick={() => {
-                setPublishOpen(false);
-                void doPublish(publishTargetPath.trim() || undefined, false, publishSilent);
-              }}
-            >
-              {publishSilent
-                ? <BellOff className="size-3.5 me-1.5" />
-                : <Bell className="size-3.5 me-1.5" />}
-              {publishSilent ? t("admin.content.publishSilently") : t("admin.content.publishNotify")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <PublishDialog
+        open={publishOpen}
+        onOpenChange={setPublishOpen}
+        preview={publishPreview}
+        previewLoading={publishPreviewLoading}
+        targetPath={publishTargetPath}
+        onTargetPathChange={setPublishTargetPath}
+        suggestedPath={suggestedPath}
+        silent={publishSilent}
+        onSilentChange={setPublishSilent}
+        showResolveReport={!!returnTicketId}
+        resolveReport={resolveReport}
+        onResolveReportChange={setResolveReport}
+        showPreview={showPreview}
+        onOpenPreview={() => {
+          setPublishOpen(false);
+          setPreviewOpen(true);
+        }}
+        onPublish={(path, silent) => {
+          void doPublish(path, false, silent);
+        }}
+      />
 
       {/* Student preview of the current (possibly unsaved) draft. */}
       <StudentPreviewDialog
@@ -2746,31 +2430,21 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       {/* Unsaved-changes-on-back confirmation — replaces the old
           `confirm()` so the prompt is a proper modal that supports
           backdrop-dismiss, Esc-to-cancel, and tab-trapped focus. */}
-      <AlertDialog open={unsavedBackOpen} onOpenChange={setUnsavedBackOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("admin.content.editor.unsavedTitle")}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("admin.content.editor.unsavedConfirm")}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                setUnsavedBackOpen(false);
-                // Mark as not-dirty so the beforeunload guard doesn't
-                // re-prompt on the way out.
-                markDirty(false);
-                goBackToStudio();
-              }}
-              className={buttonVariants({ variant: "destructive" })}
-            >
-              {t("admin.content.editor.unsavedDiscard")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <UnsavedBackDialog
+        open={unsavedBackOpen}
+        onOpenChange={setUnsavedBackOpen}
+        title={t("admin.content.editor.unsavedTitle")}
+        description={t("admin.content.editor.unsavedConfirm")}
+        discardLabel={t("admin.content.editor.unsavedDiscard")}
+        cancelLabel={t("common.cancel")}
+        onDiscard={() => {
+          setUnsavedBackOpen(false);
+          // Mark as not-dirty so the beforeunload guard doesn't
+          // re-prompt on the way out.
+          markDirty(false);
+          goBackToStudio();
+        }}
+      />
 
       {/* Convert dialog — same lossless converters as the studio list, fed
           with the live editor body; always creates a NEW pack. */}

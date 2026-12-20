@@ -45,6 +45,13 @@ const FLOWS = [
     file: "src/components/osler/admin/content-editor.tsx",
     guard: "deleting",
     call: "adminApi.deleteContent(",
+    // The confirm control lives in the dialog component the editor renders, so
+    // the disabled check looks at the pair and requires it in exactly one of
+    // them - a control that vanishes from both still fails.
+    controlFiles: [
+      "src/components/osler/admin/content-editor.tsx",
+      "src/components/osler/admin/content-editor/delete-dialog.tsx",
+    ],
   },
   {
     file: "src/components/osler/admin/support-tickets-table.tsx",
@@ -85,11 +92,15 @@ for (const flow of FLOWS) {
     new RegExp(`if \\([^)]*\\b${flow.guard}\\b[^)]*\\) return;`).test(before),
     `${name} must bail when "${flow.guard}" is already true (double submit)`,
   );
-  // The control the user presses is disabled while it runs.
+  // The control the user presses is disabled while it runs. It may live in a
+  // child component the flow renders, so the check reads the declared set and
+  // requires exactly one holder: moved is fine, missing everywhere is not.
   const disabledExpr = flow.disabledExpr ?? `disabled=\\{${flow.guard}\\}`;
+  const controlFiles = flow.controlFiles ?? [flow.file];
+  const holders = controlFiles.filter((f) => read(f).includes(disabledExpr) || new RegExp(disabledExpr).test(read(f)));
   check(
-    src.includes(disabledExpr) || new RegExp(disabledExpr).test(src),
-    `${name} must disable the confirm control while "${flow.guard}" is true`,
+    holders.length === 1,
+    `${name} must disable the confirm control while "${flow.guard}" is true, in exactly one of ${controlFiles.map((f) => f.split("/").pop()).join(" / ")} (found in ${holders.length})`,
   );
   if (flow.outcome) {
     check(src.includes(flow.outcome), `${name} must report the outcome (${flow.outcome}), not the button label`);
