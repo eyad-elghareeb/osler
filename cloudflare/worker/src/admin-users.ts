@@ -54,8 +54,16 @@ export function buildAdminUsersListQuery(params: AdminUsersListParams): AdminUse
 
   const role = (params.role ?? "").trim();
   if (isRole(role)) {
-    conds.push("role = ?");
-    binds.push(role);
+    // The effective role, not the column: `content_admin` lives in user_scopes
+    // and `users.role` only ever holds student or admin. Filtering on the column
+    // would return nobody for content_admin and list content admins as students.
+    if (role === "content_admin") {
+      conds.push("EXISTS (SELECT 1 FROM user_scopes us WHERE us.user_id = users.id AND us.scope = 'content_admin')");
+    } else if (role === "admin") {
+      conds.push("role = 'admin'");
+    } else {
+      conds.push("role != 'admin' AND NOT EXISTS (SELECT 1 FROM user_scopes us WHERE us.user_id = users.id AND us.scope = 'content_admin')");
+    }
   }
 
   if (params.hasPassword === "1") conds.push("has_password = 1");

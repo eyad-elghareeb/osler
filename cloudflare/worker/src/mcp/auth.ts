@@ -9,7 +9,7 @@
  * own data, so the admin-role gate deliberately does not apply to it.
  */
 
-import { isStaffRole } from "../roles";
+import { effectiveRole, isStaffRole, parseScopes } from "../roles";
 
 export const TOKEN_PREFIX = "osler_mcp_";
 
@@ -102,7 +102,8 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
   const raw = bearerToken(request);
   if (!raw || !raw.startsWith(TOKEN_PREFIX)) return null;
   const row = await env.DB.prepare(
-    "SELECT t.id AS token_id, t.scopes, t.expires_at, t.revoked_at, u.id, u.username, u.display_name, u.role, u.cohort_id, u.sync_shard" +
+    "SELECT t.id AS token_id, t.scopes, t.expires_at, t.revoked_at, u.id, u.username, u.display_name, u.role, u.cohort_id, u.sync_shard," +
+      " (SELECT group_concat(scope) FROM user_scopes WHERE user_id = u.id) AS _scopes" +
       " FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?"
   )
     .bind(await sha256B64Url(raw))
@@ -110,19 +111,22 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
   if (!row) return null;
   const t = nowMs();
   if (row.revoked_at != null || (row.expires_at != null && row.expires_at < t)) return null;
+  // The token's owner acts with their effective role, scope rows included, so a
+  // revoked scope takes effect on the next call rather than at the next sign-in.
+  const role = effectiveRole(row.role, parseScopes(row._scopes));
   // A "student" token is self-service: any cloud-account holder may mint one
   // on themselves, and it can only ever read/organize their OWN data — so the
   // admin-role gate below deliberately does not apply to this scope.
   if (row.scopes === "student") {
-    return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role: row.role, cohortId: row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope: "student" };
+    return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role, cohortId: row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope: "student" };
   }
-  if (!isStaffRole(row.role)) return null;
+  if (!isStaffRole(role)) return null;
 
   const scope: "admin" | "content_admin" =
-    row.role === "admin" && (row.scopes === "admin" || row.scopes === "full_admin")
+    role === "admin" && (row.scopes === "admin" || row.scopes === "full_admin")
       ? "admin"
       : "content_admin";
-  return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role: row.role, cohortId: row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope };
+  return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role, cohortId: row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope };
 }
 
 const nowMs = () => Date.now();

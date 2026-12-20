@@ -10,6 +10,7 @@
  */
 import type { Env, SessionRow, UserRow } from "../env";
 import { decoder, hmac, now, sha256, timingSafeEqual, unb64url } from "../core";
+import { effectiveRole, parseScopes } from "../roles";
 
 export const SESSION_BEAT_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -28,8 +29,28 @@ export async function requireUser(request: Request, env: Env, ctx?: ExecutionCon
   let claims: any;
   try { claims = JSON.parse(decoder.decode(unb64url(payload))); } catch { return null; }
   if (!claims?.sub || !claims?.sid || Number(claims.exp) * 1000 <= now()) return null;
-  const row = await env.DB.prepare("SELECT s.id as _sid, s.last_seen_at as _last_seen, u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?")
-    .bind(claims.sid, await sha256(token), now()).first<Record<string, unknown>>();
+  // One read, and it carries the scope rows: the effective role is derived from
+  // `users.role` plus `user_scopes`, and deriving it here means every gate below
+  // keeps reading `session.user.role` while a revoked scope takes effect on the
+  // very next request - there is no session-lifetime copy of the grants.
+  //
+  // The scope subquery is the one part that depends on migration 0042. A Worker
+  // deployed before the migration would otherwise 500 on every authenticated
+  // request, so a failed read retries without it and treats the user as having
+  // no scopes; the table is the only thing that is missing.
+  const sessionSql = (withScopes: boolean) =>
+    "SELECT s.id as _sid, s.last_seen_at as _last_seen, " +
+    (withScopes ? "(SELECT group_concat(scope) FROM user_scopes WHERE user_id = u.id) AS _scopes, " : "") +
+    "u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?";
+  const tokenHash = await sha256(token);
+  let row: Record<string, unknown> | null;
+  try {
+    row = await env.DB.prepare(sessionSql(true)).bind(claims.sid, tokenHash, now()).first<Record<string, unknown>>();
+  } catch {
+    // Migration 0042 has not run on this instance yet (or this is a test schema
+    // built by hand): no scope table means no scopes, not a broken sign-in.
+    row = await env.DB.prepare(sessionSql(false)).bind(claims.sid, tokenHash, now()).first<Record<string, unknown>>();
+  }
   if (!row) return null;
   // Throttled "last seen" heartbeat backing the session/device manager.
   // Advisory only, so it rides `waitUntil` instead of the critical path — a
@@ -55,6 +76,7 @@ export async function requireUser(request: Request, env: Env, ctx?: ExecutionCon
     if (ctx) ctx.waitUntil(beat.catch(() => undefined));
     else await beat;
   }
-  const { _sid, _last_seen, ...userFields } = row;
-  return { sessionId: claims.sid, user: userFields as unknown as UserRow };
+  const { _sid, _last_seen, _scopes, ...userFields } = row as Record<string, unknown> & { _scopes?: unknown };
+  const role = effectiveRole(userFields.role as string | undefined, parseScopes(_scopes));
+  return { sessionId: claims.sid, user: { ...userFields, role } as unknown as UserRow };
 }

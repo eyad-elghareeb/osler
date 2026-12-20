@@ -217,7 +217,7 @@ import { planViewFor } from "./me-plan";
 import { TOKENS_PER_ANSWER, allowanceForPlan, billingEnabled, grantEntitlement, isPaidPack, listEntitlements, packAllowed, packIdFromContentPath, parseBillingSettings, parseGrant, protectionHeaderValue, readEntitlementsForUser, resolveAccess, revokeEntitlement, storageLimitFor } from "./entitlements";
 import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortForHost, cohortOf, hostSetOf, mayMintForCohort, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
 import { blockedPacksFor, filterManifestTree, isStaffRole, packAccessFor, paidGuardBucket, readerCoversCohort, requestReader, type ContentReader } from "./pack-access";
-import { isAdminRole, isRole } from "./roles";
+import { effectiveRole, isAdminRole, isRole, parseScopes, roleWritePlan } from "./roles";
 import { publicWorkerConfig } from "./public-config";
 import {
   accessPreview,
@@ -2338,8 +2338,25 @@ async function userStorageLimit(env: Env, user: { id: string; cohort_id?: string
  *  hand — tests, the cron handler before it scopes an iteration — read as the
  *  default cohort, which is the pre-cohort behaviour. */
 
-function adminPublicUser(user: UserRow) {
-  return { id: user.id, username: user.username, displayName: user.display_name, role: user.role, email: user.email ?? null, cohortId: user.cohort_id ?? null, createdAt: user.created_at, updatedAt: user.updated_at ?? user.created_at };
+/** One admin user row, with the scope rows joined in so `adminPublicUser` can
+ *  report the effective role. Falls back to the bare row when migration 0042 has
+ *  not run yet: an admin edit must not fail because the scope table is missing,
+ *  and a row without scopes has no tier to report. */
+async function adminUserRow(env: Env, id: string): Promise<any> {
+  try {
+    return await env.DB.prepare("SELECT u.*, (SELECT group_concat(scope) FROM user_scopes WHERE user_id = u.id) AS _scopes FROM users u WHERE u.id = ?").bind(id).first<any>();
+  } catch {
+    return await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(id).first<any>();
+  }
+}
+
+/** The public shape of an account. `role` is the EFFECTIVE role: a content
+ *  admin's tier is a `user_scopes` row and the column underneath says
+ *  `student`. A row that did not join the scopes reports the column, which is
+ *  what an account without a tier is anyway. */
+function adminPublicUser(user: UserRow & { _scopes?: unknown }) {
+  const role = effectiveRole(user.role, parseScopes(user._scopes));
+  return { id: user.id, username: user.username, displayName: user.display_name, role, email: user.email ?? null, cohortId: user.cohort_id ?? null, createdAt: user.created_at, updatedAt: user.updated_at ?? user.created_at };
 }
 
 /* R2 key helpers */
@@ -6844,7 +6861,11 @@ function parseAuditDetail(raw: unknown): unknown {
         sort: url.searchParams.get("sort"),
       });
       const [rows, total] = await Promise.all([
-        env.DB.prepare(`SELECT * FROM users ${where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`).bind(...binds, limit, offset).all(),
+        // The list carries the scopes for the same reason: a content admin is a
+        // scope row, and the panel must not list them as students. The fallback
+        // is the pre-migration shape.
+        env.DB.prepare(`SELECT users.*, (SELECT group_concat(scope) FROM user_scopes us2 WHERE us2.user_id = users.id) AS _scopes FROM users ${where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`).bind(...binds, limit, offset).all()
+          .catch(() => env.DB.prepare(`SELECT * FROM users ${where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`).bind(...binds, limit, offset).all()),
         env.DB.prepare(`SELECT COUNT(*) as n FROM users ${where}`).bind(...binds).first(),
       ]);
       // Guests (local-only sessions, reported via /v1/guest/presence) ride
@@ -6894,7 +6915,7 @@ function parseAuditDetail(raw: unknown): unknown {
     }
     if (sessionsMatch && request.method === "DELETE") {
       const targetId = sessionsMatch[1];
-      const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first<any>();
+      const user = await adminUserRow(env, targetId);
       if (!user) return json({ error: "User not found" }, 404, origin, log);
       await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), targetId).run();
       await env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), targetId).run();
@@ -6919,7 +6940,7 @@ function parseAuditDetail(raw: unknown): unknown {
     if (userIdMatch) {
       const targetId = userIdMatch[1];
       if (request.method === "GET") {
-        const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first<any>();
+        const user = await adminUserRow(env, targetId);
         if (!user) return json({ error: "User not found" }, 404, origin, log);
         const [sessions, content] = await Promise.all([
           env.DB.prepare("SELECT COUNT(*) as n FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?").bind(targetId, now()).first(),
@@ -6933,7 +6954,7 @@ function parseAuditDetail(raw: unknown): unknown {
       if (request.method === "PATCH") {
         const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
-        const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first<any>();
+        const user = await adminUserRow(env, targetId);
         if (!user) return json({ error: "User not found" }, 404, origin, log);
         if (targetId === session.user.id && body.role && body.role !== "admin") return json({ error: "You cannot demote yourself" }, 400, origin, log);
         const newRole = isRole(body.role) ? body.role : user.role;
@@ -6969,7 +6990,16 @@ function parseAuditDetail(raw: unknown): unknown {
           cohortMove = move.entitlements;
         }
         const reason = typeof body.reason === "string" && body.reason.trim() ? body.reason.trim().slice(0, 200) : null;
-        await env.DB.prepare("UPDATE users SET role = ?, display_name = ?, cohort_id = ?, updated_at = ? WHERE id = ?").bind(newRole, newName, cohortId, now(), targetId).run();
+        const plan = roleWritePlan(newRole);
+        await env.DB.prepare("UPDATE users SET role = ?, display_name = ?, cohort_id = ?, updated_at = ? WHERE id = ?").bind(plan.storedRole, newName, cohortId, now(), targetId).run();
+        // The tier `users.role` cannot hold. A delete is cleanup of a grant that
+        // is already gone from the effective role, so it is best-effort; an
+        // insert is the grant itself, so a failure there is the admin's to see.
+        if (plan.scope) {
+          await env.DB.prepare("INSERT OR IGNORE INTO user_scopes (user_id, scope, granted_at, granted_by) VALUES (?, ?, ?, ?)").bind(targetId, plan.scope, now(), session.user.id).run();
+        } else {
+          await env.DB.prepare("DELETE FROM user_scopes WHERE user_id = ?").bind(targetId).run().catch(() => undefined);
+        }
         await auditLog(env, session.user.id, "change_role", targetId, cohortChanged
           ? { from: user.role, to: newRole, displayName: newName, cohortId, cohortFrom: fromCohort, cohortTo: cohortId, reason, entitlements: cohortMove }
           : { from: user.role, to: newRole, displayName: newName, cohortId }, log);
@@ -6998,7 +7028,7 @@ function parseAuditDetail(raw: unknown): unknown {
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
       const password = typeof body.password === "string" && validPassword(body.password) ? body.password : null;
       if (!password) return json({ error: "Password must be at least 8 characters with 2 character classes" }, 400, origin, log);
-      const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first<any>();
+      const user = await adminUserRow(env, targetId);
       if (!user) return json({ error: "User not found" }, 404, origin, log);
       const hashed = await passwordHash(password);
       await env.DB.batch([
@@ -7012,7 +7042,7 @@ function parseAuditDetail(raw: unknown): unknown {
     }
     if (geminiKeyMatch && request.method === "DELETE") {
       const targetId = geminiKeyMatch[1];
-      const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first<any>();
+      const user = await adminUserRow(env, targetId);
       if (!user) return json({ error: "User not found" }, 404, origin, log);
       if (!user.gemini_api_key) return json({ error: "User has no Gemini API key stored" }, 404, origin, log);
       await env.DB.prepare("UPDATE users SET gemini_api_key = NULL, gemini_model = NULL, gemini_max_wait = NULL, updated_at = ? WHERE id = ?").bind(now(), targetId).run();
@@ -7028,7 +7058,7 @@ function parseAuditDetail(raw: unknown): unknown {
       const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
       if (typeof body.verified !== "boolean") return json({ error: "verified boolean required" }, 400, origin, log);
-      const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first<any>();
+      const user = await adminUserRow(env, targetId);
       if (!user) return json({ error: "User not found" }, 404, origin, log);
       if (!user.email && body.verified) return json({ error: "User has no email address to verify" }, 400, origin, log);
       const verifiedAt = body.verified ? now() : null;

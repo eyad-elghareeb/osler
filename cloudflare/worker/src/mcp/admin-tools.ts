@@ -23,7 +23,7 @@
 
 import { generateInviteCode, inviteCodeHash, parseMintInvite } from "../access";
 import { planUndo, undoCategories, type BatchItemFacts } from "../content-batch-undo";
-import { ROLES } from "../roles";
+import { effectiveRole, parseScopes, ROLES, roleWritePlan, type Role } from "../roles";
 import { requireConfirmation, ToolError, type McpCtx, type ToolDef } from "./tools";
 
 const str = (description: string) => ({ type: "string", description });
@@ -137,8 +137,11 @@ export const ADMIN_TOOLS: ToolDef[] = [
       await requireAdminRole(ctx);
       const id = String(args?.id ?? "").trim();
       if (!id) throw new ToolError("id is required");
-      const user = await ctx.env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(id).first<any>();
+      const user = await ctx.env.DB.prepare(
+        "SELECT u.*, (SELECT group_concat(scope) FROM user_scopes WHERE user_id = u.id) AS _scopes FROM users u WHERE u.id = ?",
+      ).bind(id).first<any>();
       if (!user) throw new ToolError("User not found");
+      const currentRole = effectiveRole(user.role, parseScopes(user._scopes));
       const [sessions, content] = await Promise.all([
         ctx.env.DB.prepare("SELECT COUNT(*) AS n FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?").bind(id, Date.now()).first<{ n: number }>(),
         ctx.env.DB.prepare("SELECT id, title, status, content_type, updated_at FROM content_objects WHERE created_by = ? ORDER BY updated_at DESC LIMIT 25").bind(id).all<any>(),
@@ -173,11 +176,15 @@ export const ADMIN_TOOLS: ToolDef[] = [
       await requireAdminRole(ctx);
       const id = String(args?.id ?? "").trim();
       if (!id) throw new ToolError("id is required");
-      const user = await ctx.env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(id).first<any>();
+      const user = await ctx.env.DB.prepare(
+        "SELECT u.*, (SELECT group_concat(scope) FROM user_scopes WHERE user_id = u.id) AS _scopes FROM users u WHERE u.id = ?",
+      ).bind(id).first<any>();
       if (!user) throw new ToolError("User not found");
+      // The effective role, not the column: a content admin is a scope row.
+      const currentRole = effectiveRole(user.role, parseScopes(user._scopes));
 
       // Role first: it is the field with the blast radius.
-      let newRole: string = user.role;
+      let newRole: string = currentRole;
       if (args?.role !== undefined && args?.role !== null) {
         const wanted = String(args.role);
         if (wanted === "admin") {
@@ -186,7 +193,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
         if (!(ASSIGNABLE_ROLES as readonly string[]).includes(wanted)) {
           throw new ToolError(`role must be one of: ${ASSIGNABLE_ROLES.join(", ")}`);
         }
-        if (user.role === "admin") {
+        if (currentRole === "admin") {
           throw new ToolError("That account is an admin. Admin roles are managed in the panel, never from a token.");
         }
         if (id === ctx.userId) {
@@ -204,16 +211,24 @@ export const ADMIN_TOOLS: ToolDef[] = [
         else throw new ToolError("cohortId must be null or 1-80 characters");
       }
 
-      if (newRole === user.role && displayName === user.display_name && cohortId === (user.cohort_id?.trim() || "default")) {
+      if (newRole === currentRole && displayName === user.display_name && cohortId === (user.cohort_id?.trim() || "default")) {
         return { ok: true, unchanged: true, user: publicUser(user) };
       }
 
+      const plan = roleWritePlan(newRole as Role);
       await ctx.env.DB.prepare("UPDATE users SET role = ?, display_name = ?, cohort_id = ?, updated_at = ? WHERE id = ?")
-        .bind(newRole, displayName, cohortId, Date.now(), id)
+        .bind(plan.storedRole, displayName, cohortId, Date.now(), id)
         .run();
-      await ctx.audit("mcp_change_role", id, { from: user.role, to: newRole, displayName, cohortId, via: "mcp" });
+      if (plan.scope) {
+        await ctx.env.DB.prepare("INSERT OR IGNORE INTO user_scopes (user_id, scope, granted_at, granted_by) VALUES (?, ?, ?, ?)")
+          .bind(id, plan.scope, Date.now(), ctx.userId)
+          .run();
+      } else {
+        await ctx.env.DB.prepare("DELETE FROM user_scopes WHERE user_id = ?").bind(id).run();
+      }
+      await ctx.audit("mcp_change_role", id, { from: currentRole, to: newRole, displayName, cohortId, via: "mcp" });
       const updated = await ctx.env.DB.prepare(`SELECT ${USER_COLUMNS} FROM users WHERE id = ?`).bind(id).first<any>();
-      return { ok: true, user: publicUser(updated), changed: { role: newRole !== user.role, displayName: displayName !== user.display_name, cohortId: cohortId !== (user.cohort_id?.trim() || "default") } };
+      return { ok: true, user: publicUser(updated), changed: { role: newRole !== currentRole, displayName: displayName !== user.display_name, cohortId: cohortId !== (user.cohort_id?.trim() || "default") } };
     },
   },
   {
