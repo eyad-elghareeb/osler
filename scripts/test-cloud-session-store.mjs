@@ -94,6 +94,9 @@ const {
   subscribeSessionChanges,
   sessionNeedsRefresh,
   REFRESH_AHEAD_MS,
+  sessionEpochNow,
+  trackRefreshRequest,
+  releaseRefreshRequest,
 } = store;
 
 const SESSION_KEY = "osler-cloud-session-v1";
@@ -235,6 +238,39 @@ reset();
 sessionStorage.setItem(SESSION_KEY, JSON.stringify(session()));
 check("a live access session is returned", readCloudSession()?.token === "access-token-1");
 check("account scope set on read", dispatched.includes("osler-account-scope-changed"), JSON.stringify(dispatched));
+
+// ─── rotation epoch and abort ───────────────────────────────────────────────
+// `persistRotatedSession` refuses to write when the epoch moved while its
+// request was in flight, and `clearCloudSession` aborts what is still running.
+// Between them, a rotation that lands after a sign-out cannot restore the
+// session the user just ended - the bug that showed up as "the login page is
+// showing while the bearer is still in storage".
+console.log("rotation epoch");
+reset();
+const epochAtStart = sessionEpochNow();
+saveCloudSession(session());
+check("a real sign-in moves the epoch", sessionEpochNow() > epochAtStart, `${epochAtStart} -> ${sessionEpochNow()}`);
+const epochAfterLogin = sessionEpochNow();
+saveCloudSession(session(), { silent: true });
+check("a silent rotation does not move it", sessionEpochNow() === epochAfterLogin);
+
+const rotation = new AbortController();
+trackRefreshRequest(rotation);
+check("a tracked refresh starts unaborted", rotation.signal.aborted === false);
+releaseRefreshRequest(rotation);
+clearCloudSession();
+check("an untracked refresh is not aborted by sign-out", rotation.signal.aborted === false);
+
+const inFlight = new AbortController();
+trackRefreshRequest(inFlight);
+clearCloudSession();
+check("sign-out aborts the refresh in flight", inFlight.signal.aborted === true);
+check("sign-out moves the epoch", sessionEpochNow() > epochAfterLogin);
+
+const epochAfterLogout = sessionEpochNow();
+saveCloudSession(session());
+check("signing back in moves it again", sessionEpochNow() > epochAfterLogout,
+  "a rotation started before the new sign-in must not write over it");
 
 if (failures.length) {
   console.error(`\ntest:cloud-session-store - FAILED (${failures.length})`);

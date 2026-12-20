@@ -17,6 +17,48 @@ export const DIRTY_KINDS_STORAGE_KEY = "osler-dirty-sync-kinds";
 
 export const REFRESH_AHEAD_MS = 6 * 60 * 60 * 1000;
 
+/**
+ * Changes whenever the identity behind the stored session changes: a sign-out,
+ * or a fresh sign-in (a silent rotation is neither - it is the same identity
+ * continuing). A background rotation reads this before its request and checks
+ * it again before writing, so a rotation that lands after the user has signed
+ * out cannot restore the session it was rotating.
+ *
+ * Without it the clear does run and then something undoes it: `logout()` clears
+ * the bearer synchronously, an in-flight `POST /v1/auth/refresh` resolves a
+ * moment later, and `persistRotatedSession` writes a fresh session over the
+ * top. The tab is signed out in React state and signed in in storage, which is
+ * the state a reload restores - and the token the server was just told to
+ * revoke keeps working on that device.
+ */
+let sessionEpoch = 0;
+
+export function sessionEpochNow(): number {
+  return sessionEpoch;
+}
+
+/** Refresh requests in flight, so a sign-out can abort them. */
+const refreshAborts = new Set<AbortController>();
+
+export function trackRefreshRequest(controller: AbortController): void {
+  refreshAborts.add(controller);
+}
+
+export function releaseRefreshRequest(controller: AbortController): void {
+  refreshAborts.delete(controller);
+}
+
+function abandonRefreshRequests(): void {
+  for (const controller of refreshAborts) {
+    try {
+      controller.abort();
+    } catch {
+      // An already-aborted controller throws on some runtimes; nothing to do.
+    }
+  }
+  refreshAborts.clear();
+}
+
 /** True when the session is expired or close enough to expiry that a refresh
  *  should be attempted now (sliding rotation keeps active users signed in). */
 export function sessionNeedsRefresh(session: CloudSession | null): boolean {
@@ -135,6 +177,11 @@ export function readCloudSession(): CloudSession | null {
  */
 export function saveCloudSession(session: CloudSession | AuthResponse, opts?: { silent?: boolean; deviceWide?: boolean }): void {
   if (typeof window === "undefined") return;
+  // A real sign-in is a new identity: anything still in flight for the previous
+  // one must not be able to write over it. A silent save is a rotation of the
+  // same identity and must not move the epoch, or its own write would be
+  // dropped by the check it just passed.
+  if (!opts?.silent) sessionEpoch += 1;
   const { refreshToken, refreshExpiresAt, ...pure } = session as AuthResponse;
   writeSession(SESSION_STORAGE_KEY, JSON.stringify(pure));
   removeLocal(SESSION_STORAGE_KEY);
@@ -178,6 +225,10 @@ export function readRefreshToken(): string | null {
 
 export function clearCloudSession(opts?: { notify?: "logout" | "expired" | "none" }): void {
   if (typeof window === "undefined") return;
+  // Signing out moves the epoch and abandons anything in flight, so a rotation
+  // that is mid-request either never writes or writes into a check that fails.
+  sessionEpoch += 1;
+  abandonRefreshRequests();
   removeSession(SESSION_STORAGE_KEY);
   removeLocal(SESSION_STORAGE_KEY);
   removeLocal(REFRESH_TOKEN_KEY);

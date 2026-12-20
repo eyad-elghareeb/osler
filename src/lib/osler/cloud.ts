@@ -3,6 +3,7 @@ import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import { annotationsStore } from "./annotations-store";
 import { getConfig, loadConfig } from "@/lib/osler/config";
 import {
+  DEFAULT_REQUEST_TIMEOUT_MS,
   fetchTextWithTimeout,
   RequestTimeoutError,
   type TimedTextResponse,
@@ -244,6 +245,9 @@ export {
 } from "./cloud/session-store";
 import {
   DIRTY_KINDS_STORAGE_KEY,
+  sessionEpochNow,
+  trackRefreshRequest,
+  releaseRefreshRequest,
   sessionNeedsRefresh,
   readStoredCloudSession,
   readCloudSession,
@@ -409,8 +413,13 @@ export async function consumeGoogleLogin(ticket: string): Promise<CloudSession> 
  * broadcast to other tabs / the session provider via
  * `osler-cloud-session-refreshed`.
  */
-function persistRotatedSession(next: CloudSession | AuthResponse): CloudSession | null {
+function persistRotatedSession(next: CloudSession | AuthResponse, epoch: number): CloudSession | null {
   if (!next?.token || typeof next.expiresAt !== "number" || !next?.user) return null;
+  // The session changed while this rotation was in flight - a sign-out, or a
+  // different account signing in. Writing now would restore a session the user
+  // ended, and the bearer would be one the server has just been asked to
+  // revoke. Drop it: the rotation is for an identity that no longer exists.
+  if (epoch !== sessionEpochNow()) return null;
   saveCloudSession(next, { silent: true });
   const pure: CloudSession = { token: next.token, expiresAt: next.expiresAt, user: next.user };
   try {
@@ -423,8 +432,22 @@ function persistRotatedSession(next: CloudSession | AuthResponse): CloudSession 
 
 /** Throwing core of the access-token rotation (see `refreshCloudSession`). */
 async function rotateSessionOrThrow(session: CloudSession): Promise<CloudSession | null> {
-  const next = await request<AuthResponse>("/v1/auth/refresh", { method: "POST", body: "{}" }, session.token);
-  return persistRotatedSession(next);
+  const epoch = sessionEpochNow();
+  const controller = new AbortController();
+  trackRefreshRequest(controller);
+  try {
+    const next = await request<AuthResponse>(
+      "/v1/auth/refresh",
+      // A caller-supplied signal replaces the request's own deadline, so the
+      // deadline travels with it: cancelling on sign-out must not also mean
+      // "wait forever if the network hangs".
+      { method: "POST", body: "{}", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(DEFAULT_REQUEST_TIMEOUT_MS)]) },
+      session.token,
+    );
+    return persistRotatedSession(next, epoch);
+  } finally {
+    releaseRefreshRequest(controller);
+  }
 }
 
 export async function refreshCloudSession(session: CloudSession): Promise<CloudSession | null> {
@@ -445,9 +468,18 @@ export async function refreshCloudSession(session: CloudSession): Promise<CloudS
  * window — instead of wrongly declaring the device dead.
  */
 async function rotateViaRefreshTokenOrThrow(refreshToken: string, retried = false): Promise<CloudSession | null> {
+  // The refresh-token path is the device's re-auth route and it is reached at
+  // boot and on 401s, so it is the likeliest thing to be in flight when a
+  // sign-out happens. Same two guards as the access-token rotation.
+  const epoch = sessionEpochNow();
+  const controller = new AbortController();
+  trackRefreshRequest(controller);
   try {
-    const next = await request<AuthResponse>("/v1/auth/refresh-token", { method: "POST", body: JSON.stringify({ refreshToken }) });
-    return persistRotatedSession(next);
+    const next = await request<AuthResponse>(
+      "/v1/auth/refresh-token",
+      { method: "POST", body: JSON.stringify({ refreshToken }), signal: AbortSignal.any([controller.signal, AbortSignal.timeout(DEFAULT_REQUEST_TIMEOUT_MS)]) },
+    );
+    return persistRotatedSession(next, epoch);
   } catch (error) {
     if (!retried && error instanceof CloudApiError && error.status === 401) {
       const current = readRefreshToken();
@@ -461,6 +493,8 @@ async function rotateViaRefreshTokenOrThrow(refreshToken: string, retried = fals
       if (latest && latest !== refreshToken) return rotateViaRefreshTokenOrThrow(latest, true);
     }
     throw error;
+  } finally {
+    releaseRefreshRequest(controller);
   }
 }
 
