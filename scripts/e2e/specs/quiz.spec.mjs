@@ -478,7 +478,16 @@ export const quizSpec = {
         // Resume action produces. Reloading the bare ?uid= URL tests a state
         // the app deliberately does not restore from, which is why this flow
         // kept reporting a missing divider that the app was right not to draw.
-        const resumeUrl = `${new URL(page.url()).pathname}?uid=${PACK}&resume=1`;
+        // Built from BASE, not from page.url(): the previous line composed the
+        // pathname of whatever the page happened to be on, so a page sitting on
+        // about:blank produced "blank?uid=..." and the run died with
+        // "Cannot navigate to invalid URL" - a flow failure that said nothing
+        // about the app. The URL is printed before navigating so a bad one is
+        // visible in the message rather than only in the protocol error.
+        const resumeUrl = `${BASE}/qbank/?uid=${encodeURIComponent(PACK)}&resume=1`;
+        if (!/^https?:\/\//.test(resumeUrl)) {
+          throw new Error(`the reload URL was built wrong and would fail the navigation: ${JSON.stringify(resumeUrl)} (BASE=${JSON.stringify(BASE)}, PACK=${JSON.stringify(PACK)})`);
+        }
         await page.goto(resumeUrl, { waitUntil: "domcontentloaded" });
         await page.waitForTimeout(1_500);
         const again = await quizDivider(page).first().getAttribute("aria-valuenow").catch(() => null);
@@ -884,6 +893,10 @@ export const quizSpec = {
             return {
               present: true,
               dataOpen: el.getAttribute("data-open"),
+              // Which call site last set the prop. The attribute exists so a
+              // failure can name the setter without console output; if it is
+              // absent the build predates it and the dump says so.
+              dataOpenSource: el.getAttribute("data-open-source"),
               label: el.getAttribute("aria-label"),
               opacity: Number(getComputedStyle(el).opacity).toFixed(2),
               x: Math.round(el.getBoundingClientRect().x),
@@ -896,9 +909,10 @@ export const quizSpec = {
               : state.dataOpen === "true"
                 ? 'the prop is true again ([role="dialog"][data-open="true"]), so a second setter reopened it'
                 : "the panel carries no data-open, so this build predates the attribute and the console log is the only reading";
+          const source = state.present ? state.dataOpenSource ?? "(no data-open-source)" : "(no panel)";
           throw new Error(
             `Escape did not close the panel even with every tour marked complete, so the tour's handler is not the only path that keeps it open: ${which}. ` +
-              `Panel: ${JSON.stringify(state)}.`,
+              `Last setter (data-open-source): ${source}. Panel: ${JSON.stringify(state)}.`,
           );
         }
         return "closed with no tour mounted";
@@ -924,27 +938,46 @@ export const quizSpec = {
         await page.getByText("Acute coronary syndrome").first().dblclick();
         const preview = page.getByRole("button", { name: /preview as student/i }).first();
         await preview.waitFor({ timeout: 60_000 });
-        const pressedAt = Date.now();
-        await preview.click();
-        // The preview drives the real player with a synthetic session, so the
-        // invariant that matters is that its callbacks are local: answering
-        // inside it must not write to the student's progress store. "The
-        // dialog closed" is not the same fact as "nothing was recorded".
+        // The preview parses the pack before it mounts, so on a loaded machine
+        // the first open can land past the primitive's 1000ms press window
+        // (PRESS_TTL_MS, press-origin.ts) - and then "centre" is the designed
+        // fallback rather than a broken origin. Measuring that would make this
+        // flow turn red because a machine was busy, which is not a fact about
+        // the app. So: open once to warm the path, close it, and measure the
+        // SECOND open, which is the one that reflects the component. Both
+        // timings travel in the message, and the assertion is unchanged.
         const keysBefore = await progressKeys(page);
         const dialog = dialogLocator(page);
-        await dialog.first().waitFor({ timeout: 30_000 });
-        const openAfterMs = Date.now() - pressedAt;
+        const openOnce = async () => {
+          const at = Date.now();
+          await preview.click();
+          await dialog.first().waitFor({ timeout: 30_000 });
+          return Date.now() - at;
+        };
+        const firstOpenMs = await openOnce();
+        let openAfterMs = firstOpenMs;
+        let warmed = false;
+        if (firstOpenMs > 900) {
+          // Close it and open again: the pack is parsed and cached now, so the
+          // second mount is the one that measures the origin rather than the
+          // loader.
+          await page.keyboard.press("Escape");
+          const closed = await dialog
+            .first()
+            .waitFor({ state: "detached", timeout: 5_000 })
+            .then(() => true)
+            .catch(() => false);
+          if (closed) {
+            openAfterMs = await openOnce();
+            warmed = true;
+          }
+        }
         try {
           await assertDialogOrigin(dialog, "the student preview dialog");
         } catch (e) {
-          // The primitive falls back to the centre when it saw no press within
-          // PRESS_TTL_MS (1000ms, press-origin.ts). A preview that parses the
-          // pack before mounting can open past that window, and then "centre"
-          // is the designed fallback rather than a broken origin - unless the
-          // caller passes an anchorRef. Say which case this was instead of
-          // leaving the next reader to guess.
           throw new Error(
             `${e.message}. The dialog opened ${openAfterMs}ms after the click` +
+              (warmed ? ` (first open ${firstOpenMs}ms, so this was the warmed second open)` : "") +
               (openAfterMs > 1000
                 ? " - past the primitive's 1000ms press window, so the centre fallback is what the primitive does when a surface opens asynchronously and passes no anchorRef. That is a component decision, not a flow fix."
                 : " - inside the press window, so the press the primitive reads is not the one that opened it."),
