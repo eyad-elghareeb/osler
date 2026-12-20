@@ -332,6 +332,16 @@ export function answer(route, url, world, role, overrides = {}) {
   if (path.endsWith("/content/edit-events")) return jsonBody(route, 200, JSON.stringify({ events: [] }));
 
   // ── Real content, served from the files the app ships ──
+  // The /pdfs flows need a document; the shipped manifest is empty on purpose.
+  // Both the manifest and the file are served from the e2e fixture, so nothing
+  // about the shipped content changes.
+  if (path === "/v1/content/pdf/manifest.json") {
+    return jsonBody(route, 200, JSON.stringify({ type: "pdf", items: [PDF_SAMPLE_MANIFEST_ITEM] }));
+  }
+  if (path === `/v1/content/pdf/${PDF_SAMPLE_UID}` || path === `/v1/content/pdf/${PDF_SAMPLE_UID}.pdf`) {
+    return route.fulfill({ status: 200, contentType: "application/pdf", body: Buffer.from(PDF_SAMPLE_BASE64, "base64") });
+  }
+
   if (path.startsWith("/v1/content-manifests/")) {
     const rest = path.replace("/v1/content-manifests/", "");
     const file = contentFile(rest);

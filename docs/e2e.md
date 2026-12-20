@@ -305,3 +305,26 @@ carries no data-origin" - true of the element it read, false of the confirm.
 `aria-modal="true"`, and never matches `aria-modal="false"`. When no modal is
 open it says so in those words rather than "no dialog matched".
 
+## Read the structure, not the text
+
+Three flows have now failed for the same reason, and each one reported a
+correct screen as broken:
+
+- the login flow searched the page for the words a wrong password "should"
+  produce, and the app phrased it differently;
+- the global search flow looked for the query word in a page that shows the
+  question the result opens;
+- the NBME smoke flow counted standalone text nodes matching `/^[A-H]$/`, while
+  `nbme-screen.tsx` renders each option as `<input type="radio" aria-label="A.
+  …">` inside a radiogroup - so it found zero on a preview that draws five
+  options.
+
+The rule: assert the element the app actually renders - its role, its
+attribute, its label - not the shape the words happen to take on screen. A
+check that reads text is a check that fails whenever the app phrases something
+differently, which is not a defect.
+
+A corollary worth keeping: when a check finds nothing, the message must say what
+it looked for AND what was there instead. "Rendered without its lettered answer
+options (0 found)" sent a reader to the component; "0 radios in a radiogroup,
+expected 4" would have sent them to the flow.

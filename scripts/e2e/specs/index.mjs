@@ -15,5 +15,6 @@ import { accountSpec } from "./account.spec.mjs";
 import { routesSpec } from "./routes.spec.mjs";
 import { settingsSpec } from "./settings.spec.mjs";
 import { shellSpec } from "./shell.spec.mjs";
+import { studioSpec } from "./studio.spec.mjs";
 
-export const specs = [routesSpec, authSpec, shellSpec, settingsSpec, qbankSpec, quizSpec, motionSpec, accountSpec, editorSpec];
+export const specs = [routesSpec, authSpec, shellSpec, settingsSpec, qbankSpec, quizSpec, motionSpec, accountSpec, studioSpec, editorSpec];

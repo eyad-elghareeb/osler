@@ -14,8 +14,6 @@
     "/admin/tickets",
     "/admin/users",
     "/mcp-authorize",
-    "/nbme",
-    "/osce",
-    "/pdfs"
+    "/nbme"
   ]
 }
