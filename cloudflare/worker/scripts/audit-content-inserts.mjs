@@ -26,7 +26,30 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MIGRATIONS = join(ROOT, "migrations");
-const SOURCES = ["src/index.ts", "src/mcp/tools.ts", "src/mcp/index.ts"];
+/**
+ * Every product source file, not a hand-kept list of three.
+ *
+ * This audit used to read index.ts, mcp/tools.ts and mcp/index.ts by name. When
+ * the index-seams refactor moved the shared registry-writing INSERT out of
+ * index.ts into its own module, the audit stopped seeing one of the three and
+ * its floor caught it - the same blindness the other eight worker-source guards
+ * had, in the one script nobody had repointed. Reading the tree means a
+ * statement that moves is still found, and the `rel` in every message stays
+ * accurate because each file is still read on its own.
+ *
+ * Tests are excluded deliberately: they build SQL fixtures, and a fixture is
+ * not a statement that ships.
+ */
+function sourceFiles() {
+  const out = [];
+  for (const dir of ["src", "src/mcp"]) {
+    for (const f of readdirSync(join(ROOT, dir))) {
+      if (f.endsWith(".ts") && !f.endsWith(".test.ts") && !f.endsWith(".d.ts")) out.push(`${dir}/${f}`);
+    }
+  }
+  return out.sort();
+}
+const SOURCES = sourceFiles();
 
 const failures = [];
 const fail = (msg) => failures.push(msg);
