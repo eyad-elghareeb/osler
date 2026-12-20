@@ -97,6 +97,67 @@ export const accountSpec = {
       },
     },
     {
+      name: "a study-tracker card is created, stored, and survives a reload",
+      covers: ["/study-tracker"],
+      route: "/study-tracker",
+      async run({ page }) {
+        const marker = `E2E task ${Date.now()}`;
+        // The tracker keeps its own store, so this cannot ride the progress
+        // fixture: the flow creates a card through the UI, which is also the
+        // only way to test the write path. The silent failure here is a card
+        // that appears in a column and is gone after a refresh.
+        await page.goto(`${BASE}/study-tracker/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        const newTask = page.getByRole("button", { name: /new task/i }).first();
+        await newTask.waitFor({ timeout: 60_000 });
+        await newTask.click();
+        const titleInput = page.getByLabel(/task title/i).first();
+        await titleInput.waitFor({ timeout: 20_000 });
+        await titleInput.fill(marker);
+        await page.getByRole("button", { name: /^\s*create\s*$/i }).first().click();
+        await page.waitForTimeout(1_000);
+
+        const shown = await text(page);
+        if (!shown.includes(marker)) {
+          throw new Error(`the new card never appeared on the board: ${shown.slice(0, 240)}`);
+        }
+
+        // And it must be in the store, not only in React state. The record is
+        // one of several in trackerRecords, so the check searches them for the
+        // marker rather than assuming an id.
+        const stored = await page.evaluate(async (needle) => {
+          const open = () =>
+            new Promise((resolve, reject) => {
+              const req = indexedDB.open("osler-db-v1");
+              req.onsuccess = () => resolve(req.result);
+              req.onerror = () => reject(req.error);
+            });
+          const db = await open();
+          if (!db.objectStoreNames.contains("trackerRecords")) {
+            db.close();
+            return false;
+          }
+          const values = await new Promise((resolve, reject) => {
+            const tx = db.transaction("trackerRecords", "readonly");
+            const req = tx.objectStore("trackerRecords").getAll();
+            req.onsuccess = () => resolve(req.result || []);
+            req.onerror = () => reject(req.error);
+          });
+          db.close();
+          return values.some((v) => JSON.stringify(v).includes(needle));
+        }, marker);
+        if (!stored) {
+          throw new Error("the card is on the board but no tracker record holds it: it exists only in memory and the next reload will lose it");
+        }
+
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await page.waitForTimeout(1_500);
+        if (!(await text(page)).includes(marker)) {
+          throw new Error("the card did not survive a reload");
+        }
+        return `created "${marker}", present in trackerRecords, survived a reload`;
+      },
+    },
+    {
       name: "the videos hub lists the shipped videos and opens one with its own chapters",
       covers: ["/videos"],
       route: "/videos",
