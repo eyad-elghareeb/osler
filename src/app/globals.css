@@ -2065,6 +2065,16 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
   [data-blur="off"] [class*="backdrop-blur"] {
     backdrop-filter: none !important;
   }
+  /* The floating tab bar's material is a raw backdrop-filter, not a Tailwind
+     class, so the strip above cannot reach it. A user who asked the system for
+     reduced transparency gets a solid capsule regardless of the in-app blur
+     preference — the bar stays legible either way, and the preference the
+     person actually set at the OS level is not silently ignored. */
+  .osler-tabbar {
+    background: var(--card) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
   [data-blur="off"] [class*="bg-card/"] { background-color: var(--card) !important; }
   [data-blur="off"] [class*="bg-background/"] { background-color: var(--background) !important; }
 }
