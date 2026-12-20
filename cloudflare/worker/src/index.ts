@@ -1447,7 +1447,18 @@ export async function applySyncPush(
     retiredKinds: retiredSet,
     changedKindBytes,
   });
-  if (projectedBytes > limitBytes) throw new SyncPushError(413, { error: `Sync storage limit exceeded (${Math.round(limitBytes / 1_000_000)}MB per user). Remove old progress to free space.`, limit: limitBytes });
+  // The budget is a ceiling on growth, not a lock on what is already stored.
+  // A plan that lapses or is downgraded drops the limit under a dataset the
+  // student already has, and comparing the merged total to the smaller number
+  // turned every later push into a 413 — including one that changed nothing,
+  // which froze their progress out of the server for a billing reason. The
+  // ceiling therefore never falls below what is stored today: they can
+  // converge and shrink, they cannot grow past the smaller plan.
+  const storedBytes = (sizeRows.results || [])
+    .filter((row: any) => !retiredSet.has(String(row.kind ?? "")))
+    .reduce((sum: number, row: any) => sum + (Number(row.raw_bytes) || 0), 0);
+  const ceilingBytes = Math.max(limitBytes, storedBytes);
+  if (projectedBytes > ceilingBytes) throw new SyncPushError(413, { error: `Sync storage limit exceeded (${Math.round(ceilingBytes / 1_000_000)}MB per user). Remove old progress to free space.`, limit: ceilingBytes });
   if (snapshotStatements.length || statements.length || retiredCleanup.length) {
     const results = await syncDb(env, syncShard).batch([...snapshotStatements, ...statements, ...retiredCleanup]);
     for (const claim of snapshotClaims) {
@@ -12433,7 +12444,7 @@ export default {
           // dropped entirely for authoring tokens by the host interface.
           studentSyncRead: async (e, user, kinds) => {
             const { docs, usedBytes } = await getDocumentsBatch(e as Env, user, kinds);
-            return { docs, quota: { usedBytes, limitBytes: MAX_USER_STORAGE_BYTES } };
+            return { docs, quota: { usedBytes, limitBytes: await userStorageLimit(e as Env, user) } };
           },
           studentSyncWrite: async (e, user, body, opts) =>
             applySyncPush(e as Env, user, toSyncPushBody(body), {
@@ -12587,7 +12598,7 @@ export default {
           // dropped entirely for authoring tokens by the host interface.
           studentSyncRead: async (e, user, kinds) => {
             const { docs, usedBytes } = await getDocumentsBatch(e as Env, user, kinds);
-            return { docs, quota: { usedBytes, limitBytes: MAX_USER_STORAGE_BYTES } };
+            return { docs, quota: { usedBytes, limitBytes: await userStorageLimit(e as Env, user) } };
           },
           studentSyncWrite: async (e, user, body, opts) =>
             applySyncPush(e as Env, user, toSyncPushBody(body), {
