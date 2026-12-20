@@ -113,6 +113,7 @@ import {
   useTransform,
   animate,
   type MotionValue,
+  type Transition,
 } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
@@ -328,7 +329,9 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
   const flyTo = React.useCallback(
     (
       target: number,
-      spring: { type: "spring"; stiffness: number; damping: number },
+      // Any transition: on the minimal tier the pager's spring token is a
+      // short tween, and this call has to accept both.
+      spring: Transition,
       velocity = 0,
     ) => {
       flightRef.current?.stop();

@@ -17,6 +17,7 @@
 import * as React from "react";
 import { type Variants, type Transition } from "framer-motion";
 import { createBooleanPref } from "@/lib/osler/prefs";
+import { getPerformanceTier } from "@/lib/osler/performance";
 
 /* ───────────────────────── Storage ────────────────────────────── */
 
@@ -84,18 +85,42 @@ export function useAnimationsEnabled(): boolean {
  * fades, slides, and disclosures feel like the same system.
  */
 
-export const MOTION_DURATION = {
-  /** Micro-interactions, icon pops, tooltip fades. */
-  fast: 0.15,
-  /** Quick fades, disclosure chevrons, inline feedback. */
-  quick: 0.2,
-  /** Default for cards, list items, loading states. */
-  base: 0.22,
-  /** Standard for fades and slides. */
-  normal: 0.25,
-  /** Hero, page-level, or larger surfaces. */
-  slow: 0.28,
-} as const;
+/**
+ * The tier is read once per page load: it is a boot fact, and a mid-session Low
+ * Power Mode change lands on the next load. On the minimal tier every duration
+ * is shortened and every spring becomes a short tween, so a weak device moves
+ * quickly and cheaply (transform and opacity) instead of springing exactly like
+ * a desktop — the point of the tier is that it feels smooth, not that it feels
+ * still.
+ */
+const TIER = getPerformanceTier();
+const shortMotion = TIER === "minimal";
+
+export const MOTION_DURATION = shortMotion
+  ? {
+      /** Micro-interactions, icon pops, tooltip fades. */
+      fast: 0.1,
+      /** Quick fades, disclosure chevrons, inline feedback. */
+      quick: 0.13,
+      /** Default for cards, list items, loading states. */
+      base: 0.15,
+      /** Standard for fades and slides. */
+      normal: 0.16,
+      /** Hero, page-level, or larger surfaces. */
+      slow: 0.18,
+    }
+  : {
+      /** Micro-interactions, icon pops, tooltip fades. */
+      fast: 0.15,
+      /** Quick fades, disclosure chevrons, inline feedback. */
+      quick: 0.2,
+      /** Default for cards, list items, loading states. */
+      base: 0.22,
+      /** Standard for fades and slides. */
+      normal: 0.25,
+      /** Hero, page-level, or larger surfaces. */
+      slow: 0.28,
+    };
 
 export const MOTION_EASE = {
   /** The one easing curve for all UI motion. */
@@ -105,13 +130,19 @@ export const MOTION_EASE = {
 /** MOTION_EASE.standard as a CSS cubic-bezier() string, for inline style transitions. */
 export const MOTION_EASE_CSS = `cubic-bezier(${MOTION_EASE.standard.join(", ")})`;
 
+/** A spring on every tier above minimal; a short tween on minimal. */
+const spring = (config: { stiffness: number; damping: number }): Transition =>
+  shortMotion
+    ? { duration: MOTION_DURATION.fast, ease: MOTION_EASE.standard }
+    : { type: "spring", ...config };
+
 export const MOTION_SPRING = {
   /** Layout, tab indicators, nav — snappy and precise. */
-  snappy: { type: "spring" as const, stiffness: 380, damping: 30 },
+  snappy: spring({ stiffness: 380, damping: 30 }),
   /** Cards and list items — softer settle. */
-  soft: { type: "spring" as const, stiffness: 280, damping: 26 },
+  soft: spring({ stiffness: 280, damping: 26 }),
   /** Bouncy entrances — stat tiles, disclosure icons. */
-  pop: { type: "spring" as const, stiffness: 450, damping: 24 },
+  pop: spring({ stiffness: 450, damping: 24 }),
   /**
    * Push / pop navigation (NavigationStack layers + swipe-back snap-back).
    * Critically damped (zeta ~1.0: 35 / 2*sqrt(300)), so the layer glides to
@@ -120,7 +151,7 @@ export const MOTION_SPRING = {
    * reserved for momentum-driven gestures, and a programmatic push has none.
    * Deliberately calmer than `snappy` so rapid folder drilling stays quiet.
    */
-  push: { type: "spring" as const, stiffness: 300, damping: 35 },
+  push: spring({ stiffness: 300, damping: 35 }),
   /**
    * Full-page pager snaps (VerticalSnapGallery — Reels/TikTok-style quiz
    * + flashcard paging). Critically damped (zeta ~0.9: 40 / 2*sqrt(500))
@@ -130,7 +161,7 @@ export const MOTION_SPRING = {
    * from bounce. Faster than `push` (which reads as sluggish across a full
    * page) but equally overshoot-free.
    */
-  pager: { type: "spring" as const, stiffness: 500, damping: 40 },
+  pager: spring({ stiffness: 500, damping: 40 }),
   /**
    * The proximity sidebar's reveal. Critically damped (zeta ~1.0: 45 /
    * 2*sqrt(500)), so it settles in ~220ms with zero overshoot.
@@ -143,8 +174,8 @@ export const MOTION_SPRING = {
    * §3: animate from the presentation value, and let a re-target carry the
    * velocity).
    */
-  proxReveal: { type: "spring" as const, stiffness: 500, damping: 45 },
-} as const;
+  proxReveal: spring({ stiffness: 500, damping: 45 }),
+};
 
 export const MOTION_TRANSITION = {
   fast: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.standard } as Transition,
