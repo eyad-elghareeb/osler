@@ -2022,6 +2022,13 @@ export function QBankStudio({
         )}
         <QuizSettingsPanel
           open={quizSettingsOpen}
+          // Read by withChunkBoundary (lazy-tools.tsx:68-76), not by the panel:
+          // it decides whether a FAILED dynamic import renders null or paints
+          // the offline fallback inside the studio, and flipping false -> true
+          // retries the loader. The component never declares it, which is
+          // exactly why it looks dead - nothing reads it, but the wrapper
+          // between them does.
+          boundaryOpen={quizSettingsOpen}
           examMode={sessionIsExamMode(session)}
           onClose={() => setQuizSettingsOpen(false)}
           tone="header"
