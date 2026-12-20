@@ -15,6 +15,7 @@ import { X as XIcon } from "lucide-react";
 import * as SheetPrimitive from "@radix-ui/react-dialog";
 import { SheetOverlay, SheetPortal } from "@/components/ui/sheet";
 import { m as Motion, useMotionValue, useReducedMotion } from "framer-motion";
+import { MOTION_EASE } from "@/lib/osler/motion";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
@@ -504,11 +505,18 @@ const MotionSideSheetContent = Motion.create(
 
 function swipeableSideSheetClasses(side: "left" | "right"): string {
   return cn(
-    "bg-card data-[state=open]:animate-in data-[state=closed]:animate-out fixed z-50 flex flex-col shadow-e3",
-    "data-[state=open]:duration-[280ms] data-[state=closed]:duration-200 data-[state=closed]:[animation-fill-mode:both]",
+    "bg-card fixed z-50 flex flex-col shadow-e3",
+    // Same treatment as the bottom sheet, on the x axis: the travel is a framer
+    // animation driven from the sheet's own data-state, not a keyframe. A
+    // keyframe restarts when it is interrupted, so a sheet reopened mid-exit
+    // jumped back to the edge and slid in again from there. Radix keeps the
+    // element mounted only while a CSS *animation* runs, so this no-op keyframe
+    // holds it for as long as the exit takes; its duration must stay >= the
+    // exit transition's, or the sheet pops mid-slide.
+    "data-[state=closed]:[animation:osler-sheet-hold_280ms_linear_both]",
     side === "right"
-      ? "data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right inset-y-0 right-0 h-full w-3/4 border-l sm:max-w-sm"
-      : "data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left inset-y-0 left-0 h-full w-3/4 border-r sm:max-w-sm",
+      ? "inset-y-0 right-0 h-full w-3/4 border-l sm:max-w-sm"
+      : "inset-y-0 left-0 h-full w-3/4 border-r sm:max-w-sm",
   );
 }
 
@@ -528,17 +536,40 @@ export function SwipeableSideSheetContent({
   ...props
 }: SwipeableSideSheetContentProps) {
   const { t } = useI18n();
+  const reduceMotion = useReducedMotion();
   const dismiss = useSwipeBackDismiss({
     onDismiss: onClose,
     direction: "horizontal",
     rtl,
   });
+  // The sheet's own open state, mirrored out of Radix so the surface can run
+  // its exit — Radix would otherwise unmount it the moment it closes.
+  const sheetRef = React.useRef<HTMLDivElement>(null);
+  const [isOpen, setIsOpen] = React.useState(true);
+  React.useEffect(() => {
+    const node = sheetRef.current;
+    if (!node) return;
+    const sync = () => setIsOpen(node.getAttribute("data-state") !== "closed");
+    sync();
+    const mo = new MutationObserver(sync);
+    mo.observe(node, { attributes: true, attributeFilter: ["data-state"] });
+    return () => mo.disconnect();
+  }, []);
+  const offscreen = side === "right" ? "100%" : "-100%";
+  const travel = reduceMotion ? 0 : isOpen ? 0.28 : 0.24;
 
   return (
     <SheetPortal>
       <SheetOverlay />
       <MotionSideSheetContent
+        ref={sheetRef}
         data-slot="sheet-content"
+        // A reopen mid-exit re-targets from wherever the surface is, because
+        // framer animates from the presentation value, not from the target it
+        // left from.
+        initial={{ x: offscreen }}
+        animate={{ x: isOpen ? "0%" : offscreen }}
+        transition={{ duration: travel, ease: MOTION_EASE.standard }}
         className={cn(swipeableSideSheetClasses(side), className)}
         {...dismiss}
         {...props}

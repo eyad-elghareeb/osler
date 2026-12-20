@@ -36,7 +36,12 @@ function SheetOverlay({
     <SheetPrimitive.Overlay
       data-slot="sheet-overlay"
       className={cn(
-        "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fill-mode-both data-[state=closed]:duration-200 fixed inset-0 z-50 bg-black/50",
+        // pointer-events-none while closed: the scrim is visually gone the
+        // moment it starts leaving, and a scrim that still catches clicks is a
+        // wall the user cannot see. Without this, a real click cannot reach the
+        // row behind an exiting sheet, so the surface cannot be re-opened
+        // during its own exit — only a scripted click can.
+        "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fill-mode-both data-[state=closed]:duration-200 data-[state=closed]:pointer-events-none fixed inset-0 z-50 bg-black/50",
         className
       )}
       {...props}
