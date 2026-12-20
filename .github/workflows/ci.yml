@@ -136,7 +136,12 @@ jobs:
       # change to its bearer check shipped unverified — the one package where a
       # wrong edit is an open mail relay. The check is extracted to src/auth.ts
       # so it runs here with node's own test runner: no install, no runtime.
+      # `working-directory: .` because this job defaults to cloudflare/worker,
+      # which made the prefix resolve to cloudflare/worker/cloudflare/email-worker
+      # and fail with ENOENT before a single test ran. The first run of this step
+      # was red for that reason alone.
       - name: "Email relay: bearer check"
+        working-directory: .
         run: npm test --prefix cloudflare/email-worker
 
   # The desktop app had no CI: its Rust unit tests only
