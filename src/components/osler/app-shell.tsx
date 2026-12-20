@@ -51,6 +51,7 @@ import { useI18n } from "./i18n-provider";
 import { MobileTabBar } from "./mobile-tab-bar";
 import { useImmersiveMode } from "./immersive-mode";
 import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
+import { useScrollMemory } from "@/hooks/use-scroll-memory";
 import { PwaInstallButton } from "./pwa-install-button";
 import { LightboxProvider } from "./lightbox-provider";
 import { ContentContextMenu } from "./content-context-menu";
@@ -191,6 +192,8 @@ export function AppShell({ children }: AppShellProps) {
   // as long as that pack is on screen. It stops copy, print, selection and the
   // context menu. It does not stop a screenshot, and nothing here claims to.
   usePaidProtection();
+  // Keep each route's scroll position across tab switches and back/forward.
+  useScrollMemory();
 
   // The experiment link: `?exp=annotations` turns the feature on for this
   // device and reloads, `?exp=` turns it off. A visit without the parameter
