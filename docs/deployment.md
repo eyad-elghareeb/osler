@@ -734,6 +734,24 @@ sudo -u osler nano /opt/osler/public/osler.config.json
 
 If running with the Cloudflare Worker backend, set `cloud.enabled = true` and `cloud.apiUrl = "https://osler-cloud.<your-subdomain>.workers.dev"`. If running fully offline, set `cloud.enabled = false`.
 
+**Where the engine switches are authoritative.** `public/osler.config.json` is a
+BUILD input: `next build` bakes it into the bundle and `scripts/strip-public-config.mjs`
+deletes it from `out/` as the last build step. So the file cannot be edited on a
+deployed instance to change anything, and an admin's engine toggle is not written
+back to it - the toggle lives in the Worker (`/v1/admin/config`) and reaches the
+browser as the live overlay at `GET /v1/config`.
+
+That has two consequences worth knowing:
+
+- The browser remembers the last live overlay it saw and prefers it over the baked
+  copy whenever the live fetch fails, so a Worker that is unreachable, slow or
+  erroring cannot re-enable an engine an admin turned off. Without that, "remove
+  OSCE" would hold only while the network was up.
+- A brand-new browser profile has no remembered overlay, so it starts on the baked
+  copy - which for a generated instance is the generator's defaults, every engine
+  on - until the Worker answers once. That is correct, not a bug: nothing has told
+  the browser otherwise yet.
+
 ### Step 5: Serve the static export
 
 Osler is a static export, so there is no Next.js server runtime. This runbook uses `serve` as a small static file server on localhost; systemd keeps it running and Caddy handles public TLS and reverse proxying.
