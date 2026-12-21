@@ -221,6 +221,12 @@ function sweepFlow({ role, routes, signedOut = false }) {
     role: role === "guest" ? "student" : role,
     signedOut,
     async run({ page, base }) {
+      // The harness seeds the session with an init script, so it exists only
+      // once the page has navigated to the app's origin - reading it on
+      // about:blank reports "unknown" for every role, which is a check that
+      // fails for the wrong reason.
+      await page.goto(`${base}/`, { waitUntil: "domcontentloaded", timeout: 90_000 }).catch(() => {});
+      await page.waitForTimeout(600);
       const actual = await sessionRole(page);
       const expected = signedOut ? "signed-out" : role;
       if (actual !== expected) {
