@@ -161,10 +161,16 @@ try {
       configDoc.status === 404,
       `a navigation to /osler.config.json returned ${configDoc.status}: the instance config is being served`,
     );
+    // What makes a body the config document is its schema marker, not the
+    // site name: the assets layer answers a missing path with the app's own
+    // 404 page, and that page is rendered inside the same shell, so its title
+    // and flight data carry the site name while serving no config at all. The
+    // site-name assertion was therefore failing a correct 404 - the guard was
+    // red for the wrong reason, which is worse than not having it.
     check(
-      "config-document-body-is-not-the-app",
-      !configDoc.body.includes('"schemaVersion"') && !configDoc.body.includes(siteName),
-      "the response body still looks like the config document or the app shell, so something is answering for it",
+      "config-document-body-is-not-the-config",
+      !configDoc.body.includes('"schemaVersion"'),
+      "the response body still carries the config document's schemaVersion marker, so something is answering for it",
     );
 
     // The same path asked for as a program: it must not be served either, and
