@@ -7,6 +7,7 @@
  * the question bank - then the rest.
  */
 import { authSpec } from "./auth.spec.mjs";
+import { engineGateSpec } from "./engine-gate.spec.mjs";
 import { editorSpec } from "./editor.spec.mjs";
 import { qbankSpec } from "./qbank.spec.mjs";
 import { quizSpec } from "./quiz.spec.mjs";
@@ -17,4 +18,4 @@ import { settingsSpec } from "./settings.spec.mjs";
 import { shellSpec } from "./shell.spec.mjs";
 import { studioSpec } from "./studio.spec.mjs";
 
-export const specs = [routesSpec, authSpec, shellSpec, settingsSpec, qbankSpec, quizSpec, motionSpec, accountSpec, studioSpec, editorSpec];
+export const specs = [routesSpec, authSpec, engineGateSpec, shellSpec, settingsSpec, qbankSpec, quizSpec, motionSpec, accountSpec, studioSpec, editorSpec];

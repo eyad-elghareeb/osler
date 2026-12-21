@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### A disabled engine stays disabled when the Worker cannot answer
+
+The engine switches live in the Worker; `public/osler.config.json` is a build input
+that is baked into the bundle and stripped from `out/`, so it cannot be updated on a
+deployed instance and every engine in it reads `enabled: true`. When `GET /v1/config`
+failed - a timeout, a 5xx, an offline boot - the app used that baked copy, the engine
+gate opened, and the content loader fell back to bundled `/osler-content/` packs. A
+student could reach OSCE on an instance whose owner had removed it.
+
+This is the load-bearing half of the feature, not a hardening nicety: without a
+remembered overlay, "remove OSCE" is a request the product honours only while the
+network is up.
+
+- The last live overlay is remembered in localStorage (`osler-config-overlay:v1`)
+  and preferred over the baked copy whenever the live fetch fails.
+- No expiry, deliberately: a stale overlay can only be wrong in the direction of
+  showing something that was later disabled, which is the direction this prevents.
+- A fresh profile has no overlay and starts on the baked copy, which is correct.
+- Two browser flows cover both directions: offline with the overlay saying off must
+  refuse the route, and a Worker answering "on" over a stale "off" must win.
+
 ### The instance config is no longer public
 
 `GET /v1/config` returned the whole admin config document to anyone,
