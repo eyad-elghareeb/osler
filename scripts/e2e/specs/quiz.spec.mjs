@@ -1371,13 +1371,46 @@ export const quizSpec = {
           // confirm the state actually flipped instead of assuming the click
           // landed on the control we meant.
           const flip = async (labelRe) => {
-            const row = page.locator("label, [data-slot='field'], div").filter({ hasText: labelRe }).last();
-            const sw = row.locator("[data-slot='switch']").first();
-            if (!(await sw.count())) return false;
-            const before = await sw.getAttribute("aria-checked");
-            await sw.click({ timeout: 10_000 });
-            await page.waitForTimeout(250);
-            const after = await sw.getAttribute("aria-checked");
+            // The switch has no accessible name of its own (the label is a
+            // sibling), and the row it lives in is not the first ancestor that
+            // matches the text - so walk UP from the label text to the first
+            // ancestor that actually contains a [data-slot=switch], click it,
+            // and confirm aria-checked changed. A click that lands nowhere
+            // must read as "not flipped", not as a pass.
+            const before = await page.evaluate((source) => {
+              const re = new RegExp(source, "i");
+              const label = [...document.querySelectorAll("label, span, p, div")].find(
+                (el) => el.children.length === 0 && re.test((el.textContent || "").trim()),
+              );
+              if (!label) return "no-label";
+              let node = label;
+              for (let depth = 0; depth < 10 && node; depth += 1) {
+                const sw = node.querySelector?.('[data-slot="switch"]');
+                if (sw) {
+                  const state = sw.getAttribute("aria-checked");
+                  sw.click();
+                  return state;
+                }
+                node = node.parentElement;
+              }
+              return "no-switch";
+            }, labelRe.source);
+            if (before === "no-label" || before === "no-switch") return false;
+            await page.waitForTimeout(300);
+            const after = await page.evaluate((source) => {
+              const re = new RegExp(source, "i");
+              const label = [...document.querySelectorAll("label, span, p, div")].find(
+                (el) => el.children.length === 0 && re.test((el.textContent || "").trim()),
+              );
+              if (!label) return null;
+              let node = label;
+              for (let depth = 0; depth < 10 && node; depth += 1) {
+                const sw = node.querySelector?.('[data-slot="switch"]');
+                if (sw) return sw.getAttribute("aria-checked");
+                node = node.parentElement;
+              }
+              return null;
+            }, labelRe.source);
             return before !== after;
           };
           try {
