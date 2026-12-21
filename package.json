@@ -46,6 +46,8 @@
     "audit:rtl-logical": "node scripts/audit-rtl-logical.mjs",
     "audit:image-loading": "node scripts/audit-image-loading.mjs",
     "report:chunks": "node scripts/report-chunks.mjs",
+    "perf:serve": "node scripts/perf/serve-out.mjs --root out --port 3000",
+    "perf:lighthouse": "node scripts/perf/lighthouse.mjs",
     "audit:modal-a11y": "node scripts/audit-modal-a11y.mjs",
     "test:modal-focus": "node scripts/test-modal-focus.mjs",
     "merge:dev": "node scripts/merge-dev.mjs",

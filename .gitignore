@@ -99,3 +99,6 @@ public/vendor/mermaid.min.js
 
 # temp config written by scripts/verify-worker-hosting.mjs
 cloudflare/worker/.wrangler.verify.toml
+
+# Lighthouse artifacts from the perf job
+perf-out/

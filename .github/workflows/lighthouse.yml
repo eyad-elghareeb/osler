@@ -1,0 +1,84 @@
+name: Lighthouse
+
+# Real Lighthouse numbers on every push, measured against the built export.
+#
+# Why a served artifact and not a URL: Lighthouse measures a page, and the only
+# environment that can build this app is CI (`next build` needs an absolute
+# metadataBase and the repo's own prebuild gates). Serving `out/` on localhost
+# inside the job gives the same numbers on every push, which turns performance
+# into a trend instead of a one-off snapshot against a preview deployment.
+#
+# This is deliberately its own workflow, not a job inside ci.yml: it builds the
+# app a second time, and that must never sit on the merge-critical path. It also
+# never fails on a score — the measuring step is continue-on-error and the
+# numbers go to the job summary and to an artifact. A performance budget that
+# turns a branch red is a budget people switch off.
+
+on:
+  push:
+    branches: [dev, main]
+  workflow_dispatch:
+
+concurrency:
+  group: lighthouse-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lighthouse:
+    name: "Lighthouse: build, serve, measure"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # next build requires an absolute metadataBase; CI has no instance config.
+      NEXT_PUBLIC_SITE_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Generate content manifests
+        run: npm run generate-manifests
+
+      # Same build the Frontend job runs, so the artifact measured here is the
+      # artifact that ships.
+      - name: Build
+        run: npm run build
+
+      # Pinned: a Lighthouse upgrade can move a metric's definition, and a trend
+      # line that silently changes units is worse than no trend line.
+      - name: Install Lighthouse
+        run: npm install --global lighthouse@12
+
+      - name: Measure
+        # A red build over a performance score is how a budget gets switched
+        # off. The harness itself still exits non-zero when it cannot measure at
+        # all (no server, no Chrome), which shows up as a failed step.
+        continue-on-error: true
+        run: |
+          node scripts/perf/serve-out.mjs --root out --port 3000 &
+          SERVER_PID=$!
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:3000/ > /dev/null; then break; fi
+            sleep 1
+          done
+          node scripts/perf/lighthouse.mjs --base http://127.0.0.1:3000 --runs 3 --out perf-out
+          STATUS=$?
+          kill "$SERVER_PID" 2>/dev/null || true
+          exit $STATUS
+
+      - name: Upload the numbers
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lighthouse
+          path: perf-out
+          retention-days: 30
