@@ -2149,14 +2149,36 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
  * animation-play-state does not reach a Web Animation, so the framer half is
  * paused in JS - see hooks/use-covered-motion-pause.ts.
  *
- * Scoped to the page subtree on purpose: modals are portalled to <body>, and
- * the chrome (top bar, tab capsule) sits outside .osler-page. Those are still
- * on screen, and going inert is for what is covered, not for what is visible.
+ * Scoped to #main, the routed content subtree, rather than to .osler-page -
+ * which is where this started, and which is why the loading shimmer kept
+ * running behind a modal. Two reasons, both measured:
+ *
+ *   1. A route's loading skeleton is usually a <Suspense> fallback, and a
+ *      fallback renders ABOVE the route root, as a sibling of the component
+ *      that would have painted .osler-page (pdfs/page.tsx:19 is the shape).
+ *      The one animation this rule exists for was therefore outside its own
+ *      scope.
+ *   2. .osler-page is not a unique root: the article reader renders one inside
+ *      a portalled modal (library.tsx:1436), so the old selector also reached
+ *      into the surface the user was looking at.
+ *
+ * #main holds every route root and every fallback, and holds nothing that is
+ * portalled: Radix portals to <body>, so modal content is outside it. The
+ * chrome (top bar, tab capsule) is a sibling of #main and keeps moving, which
+ * is the same intent as before - going inert is for what is covered.
+ *
+ * Measured with a real Dialog open, one .osler-skeleton per position, old rule
+ * vs this one:
+ *   Suspense-fallback position   running -> paused   (the defect, fixed)
+ *   inside a route's .osler-page paused  -> paused   (unchanged)
+ *   inside a portalled .osler-page paused -> running (no longer stops what the
+ *                                                     user is looking at)
+ *   appended to <body>           running -> running  (unchanged)
  */
-html:has([data-slot="dialog-overlay"][data-state="open"]) .osler-page,
-html:has([data-slot="dialog-overlay"][data-state="open"]) .osler-page *,
-html:has([data-slot="alert-dialog-overlay"][data-state="open"]) .osler-page,
-html:has([data-slot="alert-dialog-overlay"][data-state="open"]) .osler-page * {
+html:has([data-slot="dialog-overlay"][data-state="open"]) #main,
+html:has([data-slot="dialog-overlay"][data-state="open"]) #main *,
+html:has([data-slot="alert-dialog-overlay"][data-state="open"]) #main,
+html:has([data-slot="alert-dialog-overlay"][data-state="open"]) #main * {
   animation-play-state: paused !important;
 }
 

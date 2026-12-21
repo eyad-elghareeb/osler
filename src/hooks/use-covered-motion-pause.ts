@@ -15,9 +15,13 @@ import * as React from "react";
  * on close, so the page comes back on the same frame - no restart, no jump, and
  * nothing unmounted.
  *
- * Scoped to the covered page subtree. Modals are portalled to <body> and the
- * chrome (top bar, tab capsule) sits outside .osler-page: those are still on
- * screen, and going inert is for what is covered, not for what is visible.
+ * Scoped to #main, the routed content subtree - the same scope as the CSS
+ * half, and for the same two reasons: a route's loading skeleton is a
+ * <Suspense> fallback rendered above the route root, and .osler-page also
+ * appears inside portalled surfaces (the article reader), where pausing would
+ * stop the modal's own content. #main holds every route root and every
+ * fallback and holds nothing portalled; the chrome is its sibling and keeps
+ * moving.
  *
  * Refcounted, because surfaces nest: closing one modal must not resume the page
  * while another is still up.
@@ -26,7 +30,7 @@ let pauseCount = 0;
 
 function pageAnimations(): Animation[] {
   if (typeof document === "undefined" || !document.getAnimations) return [];
-  const page = document.querySelector(".osler-page");
+  const page = document.getElementById("main");
   if (!page) return [];
   return document.getAnimations().filter((a) => {
     // KeyframeEffect carries the target; the base type does not.
