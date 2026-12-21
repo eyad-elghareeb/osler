@@ -43,6 +43,38 @@ async function counter(name: string): Promise<number> {
   return row?.n ?? 0;
 }
 
+/** Wait for the relay to reach a state, instead of sleeping a fixed time and
+ *  hoping it did.
+ *
+ *  Every assertion below depends on a frame crossing an isolate boundary and an
+ *  async storage read, and a fixed sleep is a bet on how fast the machine is.
+ *  That bet lost in CI three times on three unrelated branches - `sent[0]`
+ *  undefined, `[]` where a frame was expected - because a loaded runner can take
+ *  longer than 50 ms to deliver a frame that arrives in 5 ms here. The deadline
+ *  is a failure message, not a duration: the wait ends when the event happens.
+ *  It is deliberately generous, because a slow machine should not fail a test
+ *  and a fast one should not slow it down. */
+async function waitFor(what: string, condition: () => boolean | Promise<boolean>, deadlineMs = 5_000): Promise<void> {
+  const deadline = Date.now() + deadlineMs;
+  for (;;) {
+    if (await condition()) return;
+    if (Date.now() >= deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+/** Make the relay's own frame path take `ms` longer, which is what a loaded CI
+ *  runner does to it. Used to prove a wait is a wait and not a sleep. */
+async function slowRelay(stub: DurableObjectStub, ms: number): Promise<void> {
+  await runInDurableObject(stub, (instance: any) => {
+    const original = instance.webSocketMessage.bind(instance);
+    instance.webSocketMessage = async (ws: WebSocket, message: string | ArrayBuffer) => {
+      await new Promise((resolve) => setTimeout(resolve, ms));
+      return original(ws, message);
+    };
+  });
+}
+
 interface Harness {
   id: string;
   stub: DurableObjectStub;
@@ -68,6 +100,9 @@ async function openSession(opts: {
   modelId?: string;
   voice?: string;
   upstreamHeaders?: Record<string, string>;
+  /** Run inside the object after /prepare and before the socket is opened, to
+   *  leave instance memory dirty the way an earlier session could have. */
+  beforeOpen?: (instance: any) => void;
 } = {}): Promise<Harness> {
   const id = sessionId();
   const userId = opts.userId ?? "student-1";
@@ -119,6 +154,7 @@ async function openSession(opts: {
       instance.__peer = pair[0];
       return pair[1];
     };
+    opts.beforeOpen?.(instance);
   });
 
   const response = await stub.fetch(
@@ -164,7 +200,7 @@ describe("voice relay: opening a session", () => {
   it("builds the provider's setup message from what the client said the conversation is", async () => {
     const h = await openSession();
     h.client.send(JSON.stringify({ type: "setup", systemPrompt: "You are the patient.", transcripts: true, history: [] }));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitFor("the setup frame upstream", () => h.sent.length === 1);
     const setup = JSON.parse(h.sent[0]);
     expect(setup.setup.model).toBe("models/gemini-4-live");
     expect(setup.setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe("Charon");
@@ -175,7 +211,7 @@ describe("voice relay: opening a session", () => {
   it("translates a microphone frame into the provider's own audio frame", async () => {
     const h = await openSession();
     h.client.send(JSON.stringify({ type: "audio.in", audio: "AAECAwQ=" }));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitFor("the audio frame upstream", () => h.sent.length === 1);
     const frame = JSON.parse(h.sent[0]);
     expect(frame).toEqual({ realtimeInput: { audio: { data: "AAECAwQ=", mimeType: "audio/pcm;rate=16000" } } });
   });
@@ -211,8 +247,9 @@ describe("voice relay: enforcement", () => {
       // The client socket closing is the ordinary end of a call.
       instance.ctx.getWebSockets("client")[0].close(1000, "client_closed");
     });
-    // Let the close event run.
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // The close event is what writes the bill; wait for the bill, not for a
+    // duration that is supposed to be enough for it.
+    await waitFor("the session to be billed", async () => !!(await row(h.id))?.closed_at);
 
     const closed = await row(h.id);
     expect(closed.closed_at).toBeTruthy();
@@ -229,7 +266,7 @@ describe("voice relay: enforcement", () => {
       await instance.ctx.storage.put("session", { ...state, startedAt: Date.now() - 30_000 });
       instance.ctx.getWebSockets("client")[0].close(1000, "client_closed");
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitFor("the first bill", async () => !!(await row(h.id))?.closed_at);
     const first = await row(h.id);
     await runInDurableObject(h.stub, (instance: any) => instance.alarm());
     const second = await row(h.id);
@@ -301,7 +338,7 @@ describe("voice relay: a session on the second provider", () => {
     h.client.send(
       JSON.stringify({ type: "setup", systemPrompt: "You are the patient.", transcripts: true, history: [] }),
     );
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitFor("the session.start frame", () => h.sent.length === 1);
     const start = JSON.parse(h.sent[0]);
     expect(start.type).toBe("session.start");
     expect(start.session.model).toBe("gpt-live-1.2");
@@ -310,7 +347,7 @@ describe("voice relay: a session on the second provider", () => {
 
     // Microphone audio is forwarded as the provider's append event.
     h.client.send(JSON.stringify({ type: "audio.in", audio: "AAECAwQ=" }));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitFor("the append frame", () => h.sent.length === 2);
     expect(JSON.parse(h.sent[1])).toEqual({ type: "session.input_audio.append", audio: "AAECAwQ=" });
 
     // The provider streams fragments with no boundary; the client sees them as
@@ -323,12 +360,12 @@ describe("voice relay: a session on the second provider", () => {
       peer.send(JSON.stringify({ type: "session.output_transcript.delta", delta: "Since " }));
       peer.send(JSON.stringify({ type: "session.output_transcript.delta", delta: "when?" }));
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitFor("the two output partials", () => frames.filter((f) => f.type === "output.partial").length === 2);
     await runInDurableObject(h.stub, (instance: any) => {
       const peer = instance.__peer as WebSocket;
       peer.send(JSON.stringify({ type: "session.input_transcript.delta", delta: "Three days." }));
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitFor("the assembled turn", () => frames.some((f) => f.type === "input.partial"));
 
     expect(frames.filter((f) => f.type === "output.partial").map((f) => f.text)).toEqual(["Since ", "when?"]);
     expect(frames.find((f) => f.type === "output.final")?.text).toBe("Since when?");
@@ -349,7 +386,7 @@ describe("voice relay: a session on the second provider", () => {
       await instance.ctx.storage.put("session", { ...state, startedAt: Date.now() - 120_000 });
       instance.ctx.getWebSockets("client")[0].close(1000, "client_closed");
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitFor("the bill", async () => !!(await row(h.id))?.closed_at);
     const closed = await row(h.id);
     expect(closed.duration_ms).toBeGreaterThan(110_000);
     // Two minutes at $0.05.
@@ -366,15 +403,17 @@ describe("voice relay: frames that are junk rather than protocol errors", () => 
   // capability. Both are asserted against the provider socket, because a return
   // value from the boundary is not what a student's session is exposed to.
 
+  // A dropped frame sends nothing, so "nothing arrived" is not observable on its
+  // own - and a sleep long enough to believe it is exactly the bet that made
+  // this file flaky. Each case follows the junk with a real frame and waits for
+  // that one: what arrives proves both that the junk was dropped and that the
+  // socket survived it.
+
   it("does not forward an empty microphone frame, and keeps the session open", async () => {
     const h = await openSession();
     h.client.send(JSON.stringify({ type: "audio.in", audio: "" }));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(h.sent).toEqual([]);
-
-    // The socket is still the one it was: the next real frame goes upstream.
     h.client.send(JSON.stringify({ type: "audio.in", audio: "AAECAwQ=" }));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitFor("the real frame after the junk one", () => h.sent.length >= 1);
     expect(h.sent).toHaveLength(1);
     expect(JSON.parse(h.sent[0]).realtimeInput.audio.data).toBe("AAECAwQ=");
   });
@@ -382,11 +421,8 @@ describe("voice relay: frames that are junk rather than protocol errors", () => 
   it("does not forward a blank typed turn, and keeps the session open", async () => {
     const h = await openSession();
     h.client.send(JSON.stringify({ type: "text.in", text: "   " }));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(h.sent).toEqual([]);
-
     h.client.send(JSON.stringify({ type: "text.in", text: "Is the pain worse at night?" }));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitFor("the real turn after the blank one", () => h.sent.length >= 1);
     expect(h.sent).toHaveLength(1);
     expect(JSON.parse(h.sent[0]).clientContent.turns[0].parts[0].text).toBe("Is the pain worse at night?");
   });
@@ -394,11 +430,9 @@ describe("voice relay: frames that are junk rather than protocol errors", () => 
   it("drops an empty microphone frame on the second provider too", async () => {
     const h = await openSession({ protocol: "openai-live/1", modelId: "gpt-live-1.2", voice: "marin" });
     h.client.send(JSON.stringify({ type: "audio.in", audio: "" }));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(h.sent).toEqual([]);
-
     h.client.send(JSON.stringify({ type: "audio.in", audio: "AAECAwQ=" }));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitFor("the real frame after the junk one", () => h.sent.length >= 1);
+    expect(h.sent).toHaveLength(1);
     expect(JSON.parse(h.sent[0])).toEqual({ type: "session.input_audio.append", audio: "AAECAwQ=" });
   });
 
@@ -407,9 +441,8 @@ describe("voice relay: frames that are junk rather than protocol errors", () => 
     // osler-voice/1 at all remains a protocol error.
     const h = await openSession();
     h.client.send(JSON.stringify({ type: "audio.in", audio: 42 }));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitFor("the socket to close", () => h.client.readyState !== WebSocket.OPEN);
     expect(h.sent).toEqual([]);
-    expect(h.client.readyState).not.toBe(WebSocket.OPEN);
   });
 });
 
@@ -427,10 +460,58 @@ describe("voice relay: the Google path through the seam", () => {
       peer.send(JSON.stringify({ serverContent: { outputTranscription: { text: "when?" } } }));
       peer.send(JSON.stringify({ serverContent: { inputTranscription: { text: "Three days." } } }));
     });
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await waitFor("the three frames", () => frames.length >= 3);
 
     expect(frames.map((f) => f.type)).toEqual(["output.partial", "output.partial", "input.partial"]);
     expect(frames.find((f) => f.type === "output.final")).toBeUndefined();
     expect(frames.find((f) => f.type === "turn.end")).toBeUndefined();
+  });
+});
+
+describe("voice relay: a slow machine, and a warm object", () => {
+  it("delivers a frame when the relay's own path is slower than any fixed sleep", async () => {
+    // The proof that the file no longer bets on the clock: the relay is made to
+    // take 120 ms per frame, which is what a loaded runner did to it, and the
+    // assertion still holds because it waits for the frame rather than for a
+    // duration. A fixed sleep here would fail, which is how this file failed in
+    // CI on three unrelated branches.
+    const h = await openSession();
+    await slowRelay(h.stub, 120);
+    h.client.send(JSON.stringify({ type: "audio.in", audio: "AAECAwQ=" }));
+    await waitFor("the audio frame upstream", () => h.sent.length === 1);
+    expect(JSON.parse(h.sent[0]).realtimeInput.audio.data).toBe("AAECAwQ=");
+  });
+
+  it("starts a session with no turn state left by whatever the object was holding", async () => {
+    // outputBuffer and modelSpoke are instance memory, and a Durable Object
+    // outlives the session it served. Whatever an earlier session left there, a
+    // new one must begin empty - otherwise a student's caption could end with
+    // another student's words.
+    const h = await openSession({
+      protocol: "openai-live/1",
+      modelId: "gpt-live-1.2",
+      voice: "marin",
+      // Prepared but not yet opened: this is the object's memory between two
+      // sessions on the same name, before the second one starts.
+      beforeOpen: (instance) => {
+        instance.outputBuffer = "stale caption from an earlier session";
+        instance.modelSpoke = true;
+      },
+    });
+
+    const frames: any[] = [];
+    h.client.addEventListener("message", (event: MessageEvent) => frames.push(JSON.parse(String(event.data))));
+    await runInDurableObject(h.stub, (instance: any) => {
+      const peer = instance.__peer as WebSocket;
+      peer.send(JSON.stringify({ type: "session.output_transcript.delta", delta: "Fresh words." }));
+    });
+    await waitFor("the partial", () => frames.some((f) => f.type === "output.partial"));
+    await runInDurableObject(h.stub, (instance: any) => {
+      const peer = instance.__peer as WebSocket;
+      peer.send(JSON.stringify({ type: "session.input_transcript.delta", delta: "Go on." }));
+    });
+    await waitFor("the assembled turn", () => frames.some((f) => f.type === "output.final"));
+
+    expect(frames.find((f) => f.type === "output.final")?.text).toBe("Fresh words.");
   });
 });

@@ -145,6 +145,14 @@ export class VoiceRelay extends DurableObject<Env> {
     if (!timingSafeEqual(ticket, state.ticket)) return new Response("Invalid ticket", { status: 401 });
     if (state.startedAt) return new Response("Session already started", { status: 409 });
 
+    // A session starts with no turn state. The buffer and the flag are instance
+    // memory, and an object outlives the session it served: if a second session
+    // is ever prepared on the same name, it must not inherit the first one's
+    // captions. Nothing clears these today except finalize, and a session should
+    // not depend on how its predecessor ended.
+    this.outputBuffer = "";
+    this.modelSpoke = false;
+
     // The provider socket first: if it cannot be opened there is no session, and
     // failing before the browser sees a 101 is the honest order.
     const upstream = await this.openUpstream(state.upstreamUrl, state.upstreamHeaders);
