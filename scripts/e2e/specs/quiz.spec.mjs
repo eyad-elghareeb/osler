@@ -654,7 +654,11 @@ export const quizSpec = {
         // Approach the column and prove the pointer is inside the band.
         const approach = await approachColumn(page);
         if (await sidebarFolded(page)) {
-          throw new Error("the proximity sidebar did not open as the pointer approached it");
+          const state = await page.evaluate(() => {
+            const el = document.querySelector(".osler-qbank-split");
+            return { prox: el?.getAttribute("data-prox"), armed: el?.getAttribute("data-prox-armed") };
+          });
+          throw new Error(`the proximity sidebar did not open as the pointer approached it (approach ${approach.dx}px, split data-prox=${state.prox}, armed=${state.armed})`);
         }
 
         // Leave again, past the collapse threshold, and it must fold again.
@@ -675,7 +679,13 @@ export const quizSpec = {
         await openProximitySplit(page);
         const width = await settledAcolWidth(page);
         const panel = await markedPanelWidth(page);
-        if (width < 100) throw new Error(`the column settled at ${width}px, which is the folded rail rather than an open panel`);
+        if (width < 100) {
+          const state = await page.evaluate(() => {
+            const el = document.querySelector(".osler-qbank-split");
+            return { prox: el?.getAttribute("data-prox"), armed: el?.getAttribute("data-prox-armed") };
+          });
+          throw new Error(`the column settled at ${width}px, which is the folded rail rather than an open panel (split data-prox=${state.prox}, armed=${state.armed})`);
+        }
         if (panel === null) throw new Error("the panel left the DOM while settling");
         // The panel is a share of the split: proxPanelWidth = splitWidth *
         // (1 - splitRatio), and splitRatio is clamped to 0.30..0.75 by the

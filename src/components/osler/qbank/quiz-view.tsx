@@ -1717,6 +1717,13 @@ export function QuizView({
               "flex-1 min-h-0 osler-qbank-split [touch-action:pan-y]",
               isSplitMode ? (isMobile ? "overflow-hidden" : "flex flex-row") : "flex flex-col"
             )}
+            // Why the explanation column is 36px is a question about the hook's
+            // own state, not about the layout: "off" (setting not on), "folded"
+            // (armed, pointer outside the band) and "open" are three different
+            // answers, and a test that only measures the width cannot tell them
+            // apart. It reports which one it is instead of guessing.
+            data-prox={proximityEnabled ? (proxExpanded ? "open" : "folded") : "off"}
+            data-prox-armed={proximityEnabled && !isMobile ? "1" : "0"}
           >
             {q ? (
               <>
