@@ -615,10 +615,55 @@ export const settingsSpec = {
           const hasPanel = await panel.count();
           const section = hasPanel ? panel : page.locator('section:has-text("Cloudflare")').first();
           const path = `/tmp/e2e-ui-shots/admin-cloudflare-live-${tag}.png`;
+          // An element screenshot does not scroll the page, so anything that
+          // reveals itself on intersection stays unpainted while its box still
+          // reserves the height - which is why the first shots had a blank
+          // lower half with the D1 tables, Turnstile, Deployments and the
+          // throttles in the DOM but not in the pixels. Walk the panel in
+          // viewport-sized steps so every block is scrolled into view once,
+          // then shoot. The paint check below is what makes this provable
+          // rather than a hope.
+          const panelBox = await section.boundingBox();
+          const step = Math.max(240, Math.floor((size.height ?? 900) * 0.75));
+          for (let y = 0; y < Math.ceil((panelBox?.height ?? 0) / step); y++) {
+            await page.evaluate((offset) => window.scrollBy(0, offset), step).catch(() => {});
+            await page.waitForTimeout(150);
+          }
           await section.scrollIntoViewIfNeeded().catch(() => {});
-          await page.waitForTimeout(600);
+          await page.waitForTimeout(500);
           await section.screenshot({ path }).catch(() => {});
           shots.push(path);
+
+          // Painted, not merely present: a block that is in the DOM at opacity
+          // 0 passes every text assertion and shows nothing to a reader.
+          const unpainted = await section.evaluate((root) => {
+            const wanted = ["analytics_events", "Analytics Daily Write Cap"];
+            const missing = [];
+            for (const text of wanted) {
+              const node = [...root.querySelectorAll("*")].find(
+                (el) => el.children.length === 0 && (el.textContent || "").includes(text),
+              );
+              if (!node) {
+                missing.push(`${text} (not in the section)`);
+                continue;
+              }
+              node.scrollIntoView({ block: "center" });
+              const rect = node.getBoundingClientRect();
+              if (rect.width === 0 || rect.height === 0) {
+                missing.push(`${text} (no box)`);
+                continue;
+              }
+              const hit = document.elementFromPoint(
+                Math.min(window.innerWidth - 1, Math.max(0, rect.left + rect.width / 2)),
+                Math.min(window.innerHeight - 1, Math.max(0, rect.top + rect.height / 2)),
+              );
+              if (!hit || !(node === hit || node.contains(hit) || hit.contains(node))) {
+                missing.push(`${text} (box present, nothing painted at its centre)`);
+              }
+            }
+            return missing;
+          }).catch((error) => [`the paint check could not run: ${String(error?.message || error)}`]);
+          for (const miss of unpainted) problems.push(`${tag}: ${miss}`);
           const sectionText = (await section.innerText().catch(() => "")).replace(/\s+/g, " ").trim();
           if (!/\bD1\b/i.test(sectionText)) {
             problems.push(`${tag}: the Cloudflare section reads: "${sectionText.slice(0, 400)}"`);
@@ -629,6 +674,15 @@ export const settingsSpec = {
           for (const needle of ["D1", "Turnstile", "Deploy", "error"]) {
             if (!new RegExp(needle, "i").test(sectionText)) problems.push(`${tag}: the panel shows no ${needle} row`);
           }
+          // Every card carries one: provenance is the difference between a live
+          // number and a fixture, so five of six is the inconsistency the panel
+          // had when the fixture's sources map used short key names.
+          const chips = await section
+            .evaluate((root) =>
+              [...root.querySelectorAll("span")].filter((el) => /^(live|estimated)$/i.test((el.textContent || "").trim())).length,
+            )
+            .catch(() => 0);
+          if (chips < 6) problems.push(`${tag}: ${chips} provenance chips across the six quota cards`);
           if (!/\blive\b/i.test(sectionText)) problems.push(`${tag}: no live provenance chip anywhere on the panel`);
           for (const number of ["3,140,552", "88,411", "1,902", "41,208"]) {
             if (!sectionText.includes(number)) problems.push(`${tag}: the panel does not show ${number}`);

@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { Badge } from "@/components/ui/badge";
+import { quotaStatusOf } from "./cloudflare-quota-status";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { haptic } from "@/lib/osler/native";
@@ -145,12 +146,12 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
   const connected = data.connected === true || hasLiveSource;
   const diag = data.diagnostics;
   const cpuLive = data.sources?.workerCpuTime === "live";
-  const isApproachingLimits =
-    metrics.workerRequests.status !== "healthy" ||
-    metrics.d1Writes.status !== "healthy" ||
-    metrics.d1Reads.status !== "healthy" ||
-    metrics.d1Storage.status !== "healthy" ||
-    metrics.r2Storage.status !== "healthy";
+  // One verdict for the whole panel. The banner and both badges read it, so
+  // they cannot disagree - which they did: "All Limits Healthy" sat above the
+  // warning banner because the badges trusted the Worker's status while the
+  // banner evaluated the cards. See cloudflare-quota-status.ts.
+  const quotaStatus = quotaStatusOf(data);
+  const isApproachingLimits = quotaStatus !== "healthy";
 
   const msToReset = Math.max(0, resetAt - Date.now());
 
@@ -169,11 +170,11 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
               </span>
               <Badge
                 variant="outline"
-                className={cn("text-xs font-medium border", getStatusColor(data.status).badge)}
+                className={cn("text-xs font-medium border", getStatusColor(quotaStatus).badge)}
               >
-                {data.status === "healthy" && <CheckCircle2 className="size-3 me-1" />}
-                {data.status !== "healthy" && <AlertTriangle className="size-3 me-1" />}
-                {t(`admin.analytics.cf.status.${data.status}`)}
+                {quotaStatus === "healthy" && <CheckCircle2 className="size-3 me-1" />}
+                {quotaStatus !== "healthy" && <AlertTriangle className="size-3 me-1" />}
+                {t(`admin.analytics.cf.status.${quotaStatus}`)}
               </Badge>
               <Badge
                 variant="outline"
@@ -302,15 +303,19 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
           icon={Database}
           extraInfo={
             <div className="mt-3 pt-2.5 border-t border-border text-2xs text-muted-foreground space-y-1">
-              <div className="flex justify-between gap-2">
+              {/* The label wraps and the number does not: at 820 the label
+                  column squeezed to "Analytics Daily / Write Cap:" over two
+                  lines while the value held its own line, which read as broken
+                  rather than compact. */}
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                 <span className="min-w-0">{t("admin.analytics.cf.analyticsCap")}:</span>
-                <span className="font-medium tabular-nums text-foreground text-end shrink-0">
+                <span className="font-medium tabular-nums text-foreground text-end whitespace-nowrap">
                   {formatNumber(caps.analyticsWriteCap.current)} / {formatNumber(caps.analyticsWriteCap.cap)} ({caps.analyticsWriteCap.percentage}%)
                 </span>
               </div>
-              <div className="flex justify-between gap-2">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                 <span className="min-w-0">{t("admin.analytics.cf.qstatsCap")}:</span>
-                <span className="font-medium tabular-nums text-foreground text-end shrink-0">
+                <span className="font-medium tabular-nums text-foreground text-end whitespace-nowrap">
                   {formatNumber(caps.qstatsWriteCap.current)} / {formatNumber(caps.qstatsWriteCap.cap)} ({caps.qstatsWriteCap.percentage}%)
                 </span>
               </div>
@@ -587,7 +592,11 @@ function QuotaCard({
             <Icon className={cn("size-4 shrink-0", colors.icon)} />
             <h4 className="text-sm font-semibold tracking-tight text-foreground truncate">{title}</h4>
           </div>
-          <p className="text-2xs text-muted-foreground mt-0.5 line-clamp-1">{subtitle}</p>
+          {/* Two lines, not one: the subtitle names the limit the card exists to
+              communicate ("10ms CPU time limit per request"), and a single clamped
+              line cut it to "10ms CPU time limit per..." at 820 - truncating the
+              one fact the card is for. */}
+          <p className="text-2xs text-muted-foreground mt-0.5 line-clamp-2">{subtitle}</p>
           {source ? (
             <span
               className={cn(

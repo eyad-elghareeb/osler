@@ -604,9 +604,13 @@ export function answer(route, url, world, role, overrides = {}) {
       timeToResetMs: 6 * 3_600_000,
       connected: true,
       liveAt: Date.now() - 40_000,
+      // The real QuotaSourceMap keys. The first version used the short names
+      // (r2ClassA, subrequests) and omitted d1Storage and workerCpuTime, so two
+      // of the six cards rendered with no provenance chip - which read as an
+      // inconsistent panel and was a fixture older than the component.
       sources: {
-        workerRequests: "live", d1Reads: "live", d1Writes: "live", r2Storage: "live",
-        r2ClassA: "live", r2ClassB: "live", subrequests: "estimated",
+        workerRequests: "live", d1Reads: "live", d1Writes: "live", d1Storage: "live",
+        r2Storage: "live", r2ClassAOps: "live", r2ClassBOps: "live", workerCpuTime: "live",
       },
       diagnostics: {
         configured: true, accountConfigured: true, tokenConfigured: true,

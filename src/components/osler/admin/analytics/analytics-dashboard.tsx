@@ -28,6 +28,7 @@ import {
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
+import { quotaStatusOf } from "./cloudflare-quota-status";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
@@ -317,7 +318,9 @@ export function AnalyticsDashboard() {
   const liveUnchecked =
     crashed.has("cloudflare") ||
     (!!data.cfLimits && (!cfSections || liveStates.some((state) => state !== "live" && state !== "empty")));
-  const cfStatus = liveUnchecked ? "unchecked" : data.cfLimits?.status ?? "healthy";
+  // The same verdict the panel computes, so the section header badge and the
+  // panel's own badges cannot say different things about the same payload.
+  const cfStatus = liveUnchecked ? "unchecked" : quotaStatusOf(data.cfLimits);
   const cfBadge = data.cfLimits ? (
     <Badge variant="outline" className={cn(
       "text-2xs font-medium border gap-1",
