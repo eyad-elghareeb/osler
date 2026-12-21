@@ -28,6 +28,7 @@ import { haptic } from "@/lib/osler/native";
 import { buildQuestionPool, type OrderMode, type PoolQuestion } from "@/lib/osler/qbank-pool";
 import { parseQuestionRefList } from "@/lib/osler/question-refs";
 import {
+  loadIndexWithin,
   loadQuestionRefIndex,
   resetQuestionRefIndexCache,
   resolveQuestionRefs,
@@ -80,19 +81,33 @@ export function IdBuilder({
   // Load the index the first time there is something to resolve. It is one
   // small content file, fetched through the same cache-busted content path as
   // the manifests, and memoized for the session.
+  // One load per paste, and it always ends. The previous version keyed the
+  // effect on indexState, so setting it to "loading" re-ran the effect, the
+  // early return skipped the work, and the CLEANUP marked the in-flight load
+  // cancelled - so the fetch could resolve, or time out, and the card stayed in
+  // "Checking IDs..." forever. That is why a fifteen-second escape hatch did
+  // nothing: the handler that would have used it had already been discarded.
+  // The deadline is now a timer that sets the state itself (loadIndexWithin),
+  // so no future failure mode - a hung connection, a promise that never
+  // settles - can leave the card loading.
+  const loadStarted = React.useRef(false);
   React.useEffect(() => {
-    if (indexState !== "idle" || parsed.refs.length === 0) return;
-    let cancelled = false;
+    if (parsed.refs.length === 0) {
+      loadStarted.current = false; // clearing the box allows a retry
+      return;
+    }
+    if (loadStarted.current) return;
+    loadStarted.current = true;
     setIndexState("loading");
-    void loadQuestionRefIndex("qbank").then((loaded) => {
-      if (cancelled) return;
-      setIndex(loaded);
-      setIndexState(loaded ? "ready" : "unavailable");
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [indexState, parsed.refs.length]);
+    return loadIndexWithin(
+      () => loadQuestionRefIndex("qbank"),
+      15_000,
+      (loaded) => {
+        setIndex(loaded);
+        setIndexState(loaded ? "ready" : "unavailable");
+      },
+    );
+  }, [parsed.refs.length]);
 
   const resolution = React.useMemo(
     () => (index && parsed.refs.length > 0 ? resolveQuestionRefs(parsed.refs, index, "qbank") : null),

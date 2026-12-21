@@ -137,6 +137,51 @@ eq(aliasOnly.get("ent/mock-01#q-e-001"), "ENT/MOCK-01#Q-E-001", "an item with no
 
 /* ── report ────────────────────────────────────────────────────────── */
 
+// The index loader's deadline, bundled from the real module: the property that
+// matters is that the card ALWAYS leaves loading, including when the fetch never
+// settles. A race cannot promise that - on 2026-12-21 the card sat in "Checking
+// IDs..." past twenty-five seconds - so this drives the loader with a promise
+// that never resolves and asserts the deadline settles it, once.
+await esbuild.build({
+  stdin: {
+    contents: 'export { loadIndexWithin } from "./src/lib/osler/question-ref-index";\n',
+    resolveDir: ".",
+    loader: "ts",
+  },
+  bundle: true,
+  platform: "node",
+  format: "cjs",
+  outfile: "out/.question-ref-index.cjs",
+  logLevel: "error",
+});
+const { loadIndexWithin } = createRequire(import.meta.url)("../out/.question-ref-index.cjs");
+
+{
+  const calls = [];
+  const cancel = loadIndexWithin(() => new Promise(() => {}), 25, (index) => calls.push(index));
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  cancel();
+  eq(calls.length, 1, "a fetch that never settles still reaches the deadline, exactly once");
+  eq(calls[0], null, "the deadline reports could-not-check rather than a fabricated index");
+}
+{
+  const calls = [];
+  const index = { version: 1, entries: {} };
+  const cancel = loadIndexWithin(() => Promise.resolve(index), 5_000, (loaded) => calls.push(loaded));
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  cancel();
+  eq(calls.length, 1, "a fetch that answers settles the loader once");
+  eq(calls[0] === index, true, "and hands back the index it answered with");
+}
+{
+  const calls = [];
+  const cancel = loadIndexWithin(() => Promise.reject(new Error("boom")), 5_000, (loaded) => calls.push(loaded));
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  cancel();
+  eq(calls.length, 1, "a rejected fetch settles the loader once");
+  eq(calls[0], null, "and reports could-not-check");
+}
+
 if (failures.length > 0) {
   console.error(`\n✗ question-refs: ${failures.length} failure(s)\n`);
   for (const failure of failures) console.error(`  - ${failure}`);

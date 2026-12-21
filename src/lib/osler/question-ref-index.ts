@@ -71,6 +71,38 @@ export async function loadQuestionRefIndex(category = "qbank"): Promise<Question
   return promise;
 }
 
+/**
+ * Load the index with a deadline that does not depend on the fetch settling.
+ *
+ * This is not a race, and the difference is the whole point. `loadQuestionRefIndex`
+ * races its fetch against a 15s reject, which is only a guarantee if BOTH
+ * branches settle - and on 2026-12-21 the card sat in "Checking IDs..." past
+ * twenty-five seconds in the e2e run, so one of them did not. A race cannot give
+ * you the property "the card always leaves loading"; a timer that sets the state
+ * itself can, because it does not wait for anything.
+ *
+ * `onSettle` is called exactly once: by the fetch if it answers first, otherwise
+ * by the deadline, and never twice. Returns a cancel for unmount.
+ */
+export function loadIndexWithin(
+  load: () => Promise<QuestionRefIndex | null>,
+  timeoutMs: number,
+  onSettle: (index: QuestionRefIndex | null) => void,
+): () => void {
+  let settled = false;
+  const settle = (index: QuestionRefIndex | null) => {
+    if (settled) return;
+    settled = true;
+    onSettle(index);
+  };
+  const timer = setTimeout(() => settle(null), timeoutMs);
+  load().then(
+    (index) => settle(index),
+    () => settle(null),
+  );
+  return () => clearTimeout(timer);
+}
+
 /** Test seam: drop the memo so a caller can load a different index. */
 export function resetQuestionRefIndexCache(): void {
   indexMemo.clear();
