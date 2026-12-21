@@ -18,6 +18,7 @@ import { ContentFolderBrowser } from "@/components/osler/content-folder-browser"
 import { Checkbox } from "@/components/ui/checkbox";
 
 import { TestMode, PackEntry, findNodeByUid, Lightbulb, SummaryRow, countQuestions } from "./shared";
+import { IdBuilder } from "./id-builder";
 import type { AutoBlockRun } from "@/lib/osler/session-options";
 import { Switch } from "@/components/ui/switch";
 
@@ -632,6 +633,19 @@ export function CreateTestTab({
             )}
           </Motion.div>
         </OslerCard>
+
+        {/* Build a test from a pasted list of question IDs. Same session
+            callback as the source picker, so mode/timer/engine rules stay in
+            one place; the ID format and the lookup live behind
+            lib/osler/question-refs and question-ref-index. */}
+        <IdBuilder
+          tree={filteredTree}
+          onLoadPack={onLoadPack}
+          testMode={testMode}
+          timerMinutes={testMode === "timed" ? Math.max(1, Math.min(720, parseInt(timerMinutes, 10) || desiredCount)) : undefined}
+          order={order}
+          onStartCustomSession={onStartCustomSession}
+        />
 
         {/* Tag filter (P2-3) — question-level tags from selected sources */}
         {availableTags.length > 0 && (

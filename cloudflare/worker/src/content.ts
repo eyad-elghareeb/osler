@@ -22,6 +22,7 @@ import { checkLiveDivergence, liveDivergenceMessage, sha1Hex } from "./publish-g
 import { CATEGORY_TYPE_MAP, ROUNDTRIP_ASSET_FILE_BYTES, ROUNDTRIP_MAX_ASSETS, assertImportAssetShape, assertNoSilentMove, folderNodeTitle, guessImageContentType, isArticleMetaFileName, resolvePublishDestination } from "./r2-keys";
 import { MAX_REALTIME_POKE_FANOUT } from "./realtime-hub";
 import { resyncFromManifest, syncPublishedState } from "./search-index";
+import { QID_INDEX_FILE } from "./qid-index";
 import { r2Get } from "./shared/r2";
 import { base64ToBytes } from "./sync-docs";
 import { DEFAULT_COHORT } from "./tenant";
@@ -781,6 +782,12 @@ export async function regenerateManifestForCategory(env: Env, category: string, 
     const file = parts.pop();
     const folderPath = parts.join("/");
     if (file === COPY_MARKER_FILE) { unfinishedCopies.push(folderPath || "."); continue; }
+    // The category's question-reference index (qid-index.ts) sits beside the
+    // packs, not inside one: the search-index rebuild writes it there so the
+    // client can fetch it through the same content route as a pack file. It is
+    // generated, never authored, and must not make the category root look like
+    // a pack whose only data file is the index.
+    if (file === QID_INDEX_FILE) continue;
     if (!folders.has(folderPath)) folders.set(folderPath, { files: [], images: [], sizes: {}, etags: {} });
     const f = folders.get(folderPath)!;
     if (file) {

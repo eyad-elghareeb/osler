@@ -14,6 +14,7 @@ import {
   searchContent,
   searchStatus,
 } from "../search-index";
+import { buildQidIndex, collectQuestionRefs } from "../qid-index";
 
 /**
  * The index, against a real D1 with a real FTS5 table in the Workers runtime —
@@ -690,5 +691,109 @@ describe("snippets", () => {
     const snippet = makeSnippet("a".repeat(300), ["zzz"], 50);
     expect(snippet.endsWith("…")).toBe(true);
     expect(snippet.length).toBeLessThanOrEqual(51);
+  });
+});
+
+/* ── the question-reference index (qid-index.ts) ───────────────────── */
+
+const QID_KEY = `content-files/${CATEGORY}/qid-index.json`;
+
+async function readQidIndex(): Promise<{ version: number; entries: Record<string, [string, string]> } | null> {
+  const object = await env.CONTENT.get(QID_KEY);
+  if (!object) return null;
+  return JSON.parse(await object.text());
+}
+
+describe("the question-reference index", () => {
+  it("keys every question by the path-qualified alias until the content carries an id", async () => {
+    await env.CONTENT.delete(QID_KEY);
+    await publish([STEM_PACK]);
+    const result = await refreshCategory(env, CATEGORY);
+    expect(result.complete).toBe(true);
+    expect(result.refs).toBe(3);
+
+    const index = await readQidIndex();
+    expect(index).not.toBeNull();
+    expect(index!.version).toBe(1);
+    expect(index!.entries["CARDIOLOGY/ACUTE-CORONARY#Q-AC-001"]).toEqual(["cardiology/acute-coronary", "q-ac-001"]);
+    await env.CONTENT.delete(QID_KEY);
+  });
+
+  it("prefers a stored question id over the alias, and covers prompts, EMQ stems and passage questions", async () => {
+    await env.CONTENT.delete(QID_KEY);
+    const mixed: PackSpec = {
+      uid: "quiz-ent-mock-01",
+      title: "ENT 01",
+      path: "ent/mock-01/",
+      file: "questions.json",
+      data: {
+        type: "questions",
+        questions: [{ id: "q-e-001", qid: "Q-1042", question: "A patient has vertigo.", options: ["a", "b"], correct: 0, explanation: "BPPV is positional." }],
+        prompts: [{ id: "w1", prompt: "Outline the management of epistaxis." }],
+        emqs: [{ id: "emq1", theme: "Dizziness", stems: [{ id: "e1", question: "Spinning sensation on turning the head." }] }],
+        passages: [{ id: "p1", content: "A passage.", questions: [{ id: "pq1", question: "Which nerve is affected?" }] }],
+      },
+    };
+    await publish([mixed]);
+    const result = await refreshCategory(env, CATEGORY);
+    expect(result.complete).toBe(true);
+
+    const index = await readQidIndex();
+    expect(index!.entries["Q-1042"]).toEqual(["ent/mock-01", "q-e-001"]);
+    expect(index!.entries["ENT/MOCK-01#Q-E-001"]).toBeUndefined();
+    expect(index!.entries["ENT/MOCK-01#W1"]).toEqual(["ent/mock-01", "w1"]);
+    expect(index!.entries["ENT/MOCK-01#E1"]).toEqual(["ent/mock-01", "e1"]);
+    expect(index!.entries["ENT/MOCK-01#PQ1"]).toEqual(["ent/mock-01", "pq1"]);
+
+    await env.CONTENT.delete(`content-files/${CATEGORY}/${mixed.path}${mixed.file}`);
+    await env.CONTENT.delete(QID_KEY);
+  });
+
+  it("agrees with the manifest on every pack path, and a partial pass leaves the file alone", async () => {
+    await env.CONTENT.delete(QID_KEY);
+    await publish([STEM_PACK, ARABIC_PACK]);
+    const complete = await refreshCategory(env, CATEGORY);
+    expect(complete.complete).toBe(true);
+
+    const manifest = JSON.parse(await (await env.CONTENT.get(MANIFEST_KEY))!.text());
+    const packPaths = new Set<string>();
+    const walk = (nodes: any[]) => {
+      for (const node of nodes) {
+        if (Array.isArray(node.items) && node.items.length > 0) walk(node.items);
+        else if (Array.isArray(node.files) && node.files.length > 0) packPaths.add(String(node.path ?? "").replace(/\/+$/, ""));
+      }
+    };
+    walk(manifest.items);
+
+    const index = await readQidIndex();
+    const indexedPaths = new Set(Object.values(index!.entries).map(([path]) => path));
+    for (const path of indexedPaths) expect(packPaths.has(path)).toBe(true);
+    for (const path of packPaths) expect(indexedPaths.has(path)).toBe(true);
+
+    // A pass that could not reach every pack must not replace the file: a
+    // partial index answers "not found" for questions that exist, and the
+    // panel cannot tell that apart from an ID typed wrong.
+    const before = await (await env.CONTENT.get(QID_KEY))!.text();
+    const partial = await refreshCategory(env, CATEGORY, { wall: 1 });
+    expect(partial.complete).toBe(false);
+    const after = await (await env.CONTENT.get(QID_KEY))!.text();
+    expect(after).toBe(before);
+
+    await env.CONTENT.delete(QID_KEY);
+  });
+});
+
+describe("question-reference collection", () => {
+  it("skips items with no id rather than inventing a positional key", () => {
+    const refs = collectQuestionRefs({ questions: [{ id: "q1" }, { question: "no id" }] }, "pack/");
+    expect(refs).toEqual([{ ref: "PACK#Q1", path: "pack", id: "q1" }]);
+  });
+
+  it("is deterministic when two packs claim the same id", () => {
+    const index = buildQidIndex([
+      { ref: "Q-1", path: "b", id: "q1" },
+      { ref: "Q-1", path: "a", id: "q2" },
+    ]);
+    expect(index.entries["Q-1"]).toEqual(["a", "q2"]);
   });
 });

@@ -9,6 +9,9 @@ import { BASE } from "../lib/harness.mjs";
 import { assertDialogOrigin, dialogLocator } from "../lib/dialogs.mjs";
 import { CONTENT_FIXTURE, seedContent } from "../lib/fixtures.mjs";
 
+/** Which qid-index path the no-index flow's override actually caught. */
+const qidIndexHits = [];
+
 const PACK = "quiz-cardiology-acute-coronary";
 
 /**
@@ -257,10 +260,212 @@ const tabStripFlow = {
   },
 };
 
+/**
+ * Wait for the Build from IDs card to reach a terminal state, and say which.
+ *
+ * The card resolves pasted refs against an index it fetches on first use, and
+ * that fetch has a fifteen-second timeout of its own. Reading the card after a
+ * fixed 900ms measured the "Checking IDs…" state and called it a missing
+ * summary - the card was never wrong, the flow simply read it before its own
+ * wait could finish. So: poll for a terminal state with a budget ABOVE the
+ * card's timeout, and if neither state arrives, fail naming what was on screen
+ * rather than reporting the first thing that did not match.
+ *
+ * Terminal states, from src/components/osler/qbank/id-builder.tsx and its i18n:
+ *   summary     - "{matched} of {total} IDs matched"   (indexState ready)
+ *   unavailable - "This instance has no question index yet…"  (indexState unavailable)
+ */
+async function waitForIdsCardTerminal(card, { budgetMs = 25_000, label = "the Build from IDs card" } = {}) {
+  const deadline = Date.now() + budgetMs;
+  let text = "";
+  let slowSeen = false;
+  while (Date.now() < deadline) {
+    text = (await card.innerText().catch(() => "")).replace(/\s+/g, " ");
+    if (/\d+ of \d+ IDs matched/i.test(text)) return { kind: "summary", text };
+    if (/no question index yet/i.test(text)) return { kind: "unavailable", text };
+    if (/taking longer than usual/i.test(text)) slowSeen = true;
+    await card.page().waitForTimeout(250);
+  }
+  const stuck = slowSeen ? " (it reached the slow-lookup state and stayed there)" : "";
+  throw new Error(
+    `${label} reached neither a summary nor a could-not-check state within ${Math.round(budgetMs / 1000)}s${stuck}; it read: ${text.slice(0, 260)}`,
+  );
+}
+
 export const qbankSpec = {
   name: "qbank",
   role: "student",
   flows: [
+    {
+      name: "the Create tab offers Build from IDs, and says when the instance has no index",
+      covers: ["/qbank"],
+      role: "student",
+      route: "/qbank",
+      async run({ page }) {
+        // The card is new, so this is the first time it is seen at all: the
+        // picture at both widths is the point, plus the honest state for an
+        // instance whose content predates the index.
+        const problems = [];
+        const shots = [];
+        for (const [tag, size] of [["desktop", { width: 1280, height: 900 }], ["phone", { width: 390, height: 844 }]]) {
+          await page.setViewportSize(size);
+          await page.goto(`${BASE}/qbank/?tab=create`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+          const card = page.locator('[data-walkthrough="qbank-create-ids"]').first();
+          const found = await card.waitFor({ timeout: 60_000 }).then(() => true).catch(() => false);
+          if (!found) {
+            const text = (await page.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 240);
+            problems.push(`${tag}: no Build from IDs card on the Create tab: ${text}`);
+            continue;
+          }
+          await card.scrollIntoViewIfNeeded().catch(() => {});
+          await page.waitForTimeout(400);
+          const path = `/tmp/e2e-ui-shots/qbank-ids-card-${tag}.png`;
+          await page.screenshot({ path }).catch(() => {});
+          shots.push(path);
+
+          const text = (await card.innerText()).replace(/\s+/g, " ");
+          if (!/build from ids/i.test(text)) problems.push(`${tag}: the card does not say "Build from IDs"`);
+          const box = card.locator("textarea").first();
+          if (!(await box.count())) problems.push(`${tag}: the card has no paste box`);
+
+          // A real ref from the generated index, so the summary is exercised.
+          await box.fill("cardiology/acute-coronary#q-ac-001\nnot-a-real-id");
+          // Wait for the card's own terminal state, not a fixed pause: its index
+          // fetch may take up to fifteen seconds before it can say anything.
+          const settled = await waitForIdsCardTerminal(card, { label: `${tag}: the Build from IDs card` });
+          const after = settled.text;
+          if (settled.kind === "unavailable") {
+            // Not a card defect and not a summary mismatch: the index the flow
+            // resolves against is not being served, so the fixture route is the
+            // problem and this flow cannot say anything about matching.
+            problems.push(`${tag}: the card could not check anything - the index is not being served: ${after.slice(0, 200)}`);
+            continue;
+          }
+          // One of the two pasted refs is a real key in the generated index, so
+          // the summary has to report at least one match: "0 of 2 IDs matched"
+          // is the shape a broken fixture produces, and it would otherwise
+          // satisfy a summary check that only looks for the sentence.
+          if (!/[1-9]\d* of 2 IDs matched/i.test(after)) problems.push(`${tag}: the real ref did not resolve against the shipped index: ${after.slice(0, 200)}`);
+          if (!/not found|not an id/i.test(after)) problems.push(`${tag}: an unresolvable entry was not reported: ${after.slice(0, 200)}`);
+          const path2 = `/tmp/e2e-ui-shots/qbank-ids-card-${tag}-pasted.png`;
+          await page.screenshot({ path: path2 }).catch(() => {});
+          shots.push(path2);
+        }
+        if (problems.length) throw new Error(`the Build from IDs card did not render: ${problems.join("; ")}`);
+        return `card renders and resolves refs; ${shots.join(", ")}`;
+      },
+    },
+    {
+      name: "Build from IDs says there is no index when a bare id needs one",
+      covers: ["/qbank"],
+      role: "student",
+      route: "/qbank",
+      overrides: {
+        // His live instance has no index yet: the generator runs at repo build
+        // time only. The card must say so, not look like it found nothing.
+        //
+        // The key has to be the path the card actually asks for. It fetches
+        // contentFileUrl("qbank", "qid-index.json") - `/v1/content/qbank/qid-index.json`
+        // on a cloud-enabled instance, `/osler-content/qbank/qid-index.json` as
+        // the local fallback - and the old key, "/qbank/qid-index.json",
+        // matched neither. The override never fired, the flow read the SHIPPED
+        // index and then complained the card showed a summary instead of saying
+        // it could not check: a fixture pointed at a URL the page does not use.
+        "/v1/content/qbank/qid-index.json": (route) => {
+          qidIndexHits.push("/v1/content");
+          return route.fulfill({ status: 404, body: "not found" });
+        },
+        "/osler-content/qbank/qid-index.json": (route) => {
+          qidIndexHits.push("/osler-content");
+          return route.fulfill({ status: 404, body: "not found" });
+        },
+      },
+      async run({ page }) {
+        qidIndexHits.length = 0;
+        // `overrides` only reaches /v1 paths - the world installs its routes on
+        // `**/v1/**` - so the local fallback the card tries next has to be
+        // stubbed on the page itself. Without this the index arrived from
+        // /osler-content/qbank/qid-index.json and the card resolved the bare id
+        // from the shipped file: the run that first showed "0 of 1 IDs matched"
+        // instead of "no index" was this, not the card.
+        await page.route("**/osler-content/qbank/qid-index.json*", (route) =>
+          route.fulfill({ status: 404, body: "not found" }),
+        );
+        // Every request that could be the index, whatever path it takes. The
+        // first version of this flow stubbed two paths and still watched the
+        // card match an id, which means the index arrived from somewhere
+        // neither of them covers - so the flow records what it asked for and
+        // says so, instead of guessing a third time.
+        const indexRequests = [];
+        page.on("request", (request) => {
+          const url = request.url();
+          if (url.includes("qid-index")) indexRequests.push(url.replace(/^https?:\/\/[^/]+/, ""));
+        });
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await page.goto(`${BASE}/qbank/?tab=create`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        const card = page.locator('[data-walkthrough="qbank-create-ids"]').first();
+        await card.waitFor({ timeout: 60_000 });
+        const box = card.locator("textarea").first();
+        // A BARE id, not a path: "12-0042" carries no location, so the only
+        // way to resolve it is the index. The path form is tested in the flow
+        // above, which resolves from the content tree whether or not the index
+        // answers - both are real things a person pastes, and they take
+        // different paths through the card.
+        await box.fill("12-0042");
+        // Same terminal-state wait as the flow above, for the same reason: the
+        // index fetch has its own fifteen-second timeout, and this flow's
+        // override answers 404 immediately but the card still has to reach the
+        // state that says so.
+        const settled = await waitForIdsCardTerminal(card, { label: "the Build from IDs card with no index" });
+        const path = "/tmp/e2e-ui-shots/qbank-ids-card-no-index.png";
+        await page.screenshot({ path }).catch(() => {});
+        // An override that never fires is a fixture that tests nothing, so the
+        // flow proves it was hit before it believes anything the card says.
+        if (!qidIndexHits.length) {
+          throw new Error("the no-index override never fired: the card did not request either qid-index path this flow stubs, so the flow was reading whatever index the build ships");
+        }
+        if (settled.kind !== "unavailable") {
+          throw new Error(
+            `with the index route answering 404 the card showed a summary instead of saying it could not check: ${settled.text.slice(0, 260)}. ` +
+              `Index requests seen: ${indexRequests.join(" ; ") || "none"}. Overrides that fired: ${qidIndexHits.join(" ; ") || "none"}.`,
+          );
+        }
+        return `no-index state says it plainly; ${path}`;
+      },
+    },
+    {
+      name: "a self-describing ref resolves from the tree even with no index",
+      covers: ["/qbank"],
+      role: "student",
+      route: "/qbank",
+      overrides: {
+        "/v1/content/qbank/qid-index.json": (route) => {
+          qidIndexHits.push("/v1/content");
+          return route.fulfill({ status: 404, body: "not found" });
+        },
+        "/osler-content/qbank/qid-index.json": (route) => {
+          qidIndexHits.push("/osler-content");
+          return route.fulfill({ status: 404, body: "not found" });
+        },
+      },
+      async run({ page }) {
+        qidIndexHits.length = 0;
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await page.goto(`${BASE}/qbank/?tab=create`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        const card = page.locator('[data-walkthrough="qbank-create-ids"]').first();
+        await card.waitFor({ timeout: 60_000 });
+        await card.locator("textarea").first().fill("cardiology/acute-coronary#q-ac-001");
+        const settled = await waitForIdsCardTerminal(card, { label: "the Build from IDs card with a path ref and no index" });
+        // The counterpart to the bare-id flow: this ref carries its own
+        // location, so it resolves from the content tree whether or not the
+        // index answers. If it ever starts reporting "could not check", the
+        // card has begun requiring the index for a ref that does not need it.
+        if (settled.kind !== "summary" || !/1 of 1 IDs matched/i.test(settled.text)) {
+          throw new Error(`a path ref did not resolve without the index: ${settled.text.slice(0, 260)}`);
+        }
+        return `path ref resolved with the index unavailable (${qidIndexHits.length} index override(s) fired): ${settled.text.slice(0, 120)}`;
+      },
+    },
     tabStripFlow,
     {
       name: "the hub lists the packs the instance ships",

@@ -1,0 +1,257 @@
+{
+  "version": 1,
+  "entries": {
+    "ARABIC-CLINICAL-QUIZ#AR-Q-001": [
+      "arabic-clinical-quiz",
+      "ar-q-001"
+    ],
+    "ARABIC-CLINICAL-QUIZ#AR-Q-002": [
+      "arabic-clinical-quiz",
+      "ar-q-002"
+    ],
+    "ARABIC-CLINICAL-QUIZ#AR-Q-003": [
+      "arabic-clinical-quiz",
+      "ar-q-003"
+    ],
+    "ARABIC-CLINICAL-QUIZ#AR-Q-004": [
+      "arabic-clinical-quiz",
+      "ar-q-004"
+    ],
+    "ARABIC-CLINICAL-QUIZ#AR-Q-005": [
+      "arabic-clinical-quiz",
+      "ar-q-005"
+    ],
+    "ARABIC-CLINICAL-QUIZ#AR-Q-006": [
+      "arabic-clinical-quiz",
+      "ar-q-006"
+    ],
+    "ARABIC-CLINICAL-QUIZ#AR-Q-007": [
+      "arabic-clinical-quiz",
+      "ar-q-007"
+    ],
+    "ARABIC-CLINICAL-QUIZ#AR-Q-008": [
+      "arabic-clinical-quiz",
+      "ar-q-008"
+    ],
+    "CARDIOLOGY/ACUTE-CORONARY#Q-AC-001": [
+      "cardiology/acute-coronary",
+      "q-ac-001"
+    ],
+    "CARDIOLOGY/ACUTE-CORONARY#Q-AC-002": [
+      "cardiology/acute-coronary",
+      "q-ac-002"
+    ],
+    "CARDIOLOGY/ACUTE-CORONARY#Q-AC-003": [
+      "cardiology/acute-coronary",
+      "q-ac-003"
+    ],
+    "CARDIOLOGY/ACUTE-CORONARY#Q-AC-004": [
+      "cardiology/acute-coronary",
+      "q-ac-004"
+    ],
+    "CARDIOLOGY/ACUTE-CORONARY#Q-AC-005": [
+      "cardiology/acute-coronary",
+      "q-ac-005"
+    ],
+    "CARDIOLOGY/ACUTE-CORONARY#Q-AC-006": [
+      "cardiology/acute-coronary",
+      "q-ac-006"
+    ],
+    "CARDIOLOGY/ARRHYTHMIAS#BQ-ARR-001": [
+      "cardiology/arrhythmias",
+      "bq-arr-001"
+    ],
+    "CARDIOLOGY/ARRHYTHMIAS#BQ-ARR-002": [
+      "cardiology/arrhythmias",
+      "bq-arr-002"
+    ],
+    "CARDIOLOGY/ARRHYTHMIAS#BQ-ARR-003": [
+      "cardiology/arrhythmias",
+      "bq-arr-003"
+    ],
+    "CARDIOLOGY/ARRHYTHMIAS#BQ-ARR-004": [
+      "cardiology/arrhythmias",
+      "bq-arr-004"
+    ],
+    "CARDIOLOGY/ARRHYTHMIAS#BQ-ARR-005": [
+      "cardiology/arrhythmias",
+      "bq-arr-005"
+    ],
+    "CARDIOLOGY/ARRHYTHMIAS#BQ-ARR-006": [
+      "cardiology/arrhythmias",
+      "bq-arr-006"
+    ],
+    "CLINICAL-VIGNETTES#BQ-001": [
+      "clinical-vignettes",
+      "bq-001"
+    ],
+    "CLINICAL-VIGNETTES#BQ-002": [
+      "clinical-vignettes",
+      "bq-002"
+    ],
+    "CLINICAL-VIGNETTES#BQ-003": [
+      "clinical-vignettes",
+      "bq-003"
+    ],
+    "CLINICAL-VIGNETTES#BQ-004": [
+      "clinical-vignettes",
+      "bq-004"
+    ],
+    "CLINICAL-VIGNETTES#BQ-005": [
+      "clinical-vignettes",
+      "bq-005"
+    ],
+    "CLINICAL-VIGNETTES#BQ-006": [
+      "clinical-vignettes",
+      "bq-006"
+    ],
+    "CLINICAL-VIGNETTES#BQ-007": [
+      "clinical-vignettes",
+      "bq-007"
+    ],
+    "CLINICAL-VIGNETTES#BQ-008": [
+      "clinical-vignettes",
+      "bq-008"
+    ],
+    "CLINICAL-VIGNETTES#BQ-009": [
+      "clinical-vignettes",
+      "bq-009"
+    ],
+    "CLINICAL-VIGNETTES#BQ-010": [
+      "clinical-vignettes",
+      "bq-010"
+    ],
+    "CLINICAL-WRITTEN#W-001": [
+      "clinical-written",
+      "w-001"
+    ],
+    "CLINICAL-WRITTEN#W-002": [
+      "clinical-written",
+      "w-002"
+    ],
+    "CLINICAL-WRITTEN#W-003": [
+      "clinical-written",
+      "w-003"
+    ],
+    "CLINICAL-WRITTEN#W-004": [
+      "clinical-written",
+      "w-004"
+    ],
+    "CLINICAL-WRITTEN#W-005": [
+      "clinical-written",
+      "w-005"
+    ],
+    "CLINICAL-WRITTEN#W-006": [
+      "clinical-written",
+      "w-006"
+    ],
+    "MULTISYSTEM-QUIZ#Q-001": [
+      "multisystem-quiz",
+      "q-001"
+    ],
+    "MULTISYSTEM-QUIZ#Q-002": [
+      "multisystem-quiz",
+      "q-002"
+    ],
+    "MULTISYSTEM-QUIZ#Q-003": [
+      "multisystem-quiz",
+      "q-003"
+    ],
+    "MULTISYSTEM-QUIZ#Q-004": [
+      "multisystem-quiz",
+      "q-004"
+    ],
+    "MULTISYSTEM-QUIZ#Q-005": [
+      "multisystem-quiz",
+      "q-005"
+    ],
+    "MULTISYSTEM-QUIZ#Q-006": [
+      "multisystem-quiz",
+      "q-006"
+    ],
+    "MULTISYSTEM-QUIZ#Q-007": [
+      "multisystem-quiz",
+      "q-007"
+    ],
+    "MULTISYSTEM-QUIZ#Q-008": [
+      "multisystem-quiz",
+      "q-008"
+    ],
+    "MULTISYSTEM-QUIZ#Q-009": [
+      "multisystem-quiz",
+      "q-009"
+    ],
+    "MULTISYSTEM-QUIZ#Q-010": [
+      "multisystem-quiz",
+      "q-010"
+    ],
+    "MULTISYSTEM-QUIZ#Q-011": [
+      "multisystem-quiz",
+      "q-011"
+    ],
+    "MULTISYSTEM-QUIZ#Q-012": [
+      "multisystem-quiz",
+      "q-012"
+    ],
+    "MULTISYSTEM-QUIZ#Q-013": [
+      "multisystem-quiz",
+      "q-013"
+    ],
+    "MULTISYSTEM-QUIZ#Q-014": [
+      "multisystem-quiz",
+      "q-014"
+    ],
+    "MULTISYSTEM-QUIZ#Q-015": [
+      "multisystem-quiz",
+      "q-015"
+    ],
+    "NEPHROLOGY/ACUTE-KIDNEY-INJURY#W-AKI-001": [
+      "nephrology/acute-kidney-injury",
+      "w-aki-001"
+    ],
+    "NEPHROLOGY/ACUTE-KIDNEY-INJURY#W-AKI-002": [
+      "nephrology/acute-kidney-injury",
+      "w-aki-002"
+    ],
+    "NEPHROLOGY/ACUTE-KIDNEY-INJURY#W-AKI-003": [
+      "nephrology/acute-kidney-injury",
+      "w-aki-003"
+    ],
+    "NEUROLOGY/SEIZURES#W-SEIZ-001": [
+      "neurology/seizures",
+      "w-seiz-001"
+    ],
+    "NEUROLOGY/SEIZURES#W-SEIZ-002": [
+      "neurology/seizures",
+      "w-seiz-002"
+    ],
+    "NEUROLOGY/SEIZURES#W-SEIZ-003": [
+      "neurology/seizures",
+      "w-seiz-003"
+    ],
+    "NEUROLOGY/STROKE#Q-STR-001": [
+      "neurology/stroke",
+      "q-str-001"
+    ],
+    "NEUROLOGY/STROKE#Q-STR-002": [
+      "neurology/stroke",
+      "q-str-002"
+    ],
+    "NEUROLOGY/STROKE#Q-STR-003": [
+      "neurology/stroke",
+      "q-str-003"
+    ],
+    "NEUROLOGY/STROKE#Q-STR-004": [
+      "neurology/stroke",
+      "q-str-004"
+    ],
+    "NEUROLOGY/STROKE#Q-STR-005": [
+      "neurology/stroke",
+      "q-str-005"
+    ],
+    "NEUROLOGY/STROKE#Q-STR-006": [
+      "neurology/stroke",
+      "q-str-006"
+    ]
+  }
+}

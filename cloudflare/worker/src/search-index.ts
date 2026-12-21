@@ -25,6 +25,7 @@
  */
 
 import { foldAligned, foldText, closestTerms, fuzzyAnchor, indexText, parseQuery } from "./search-normalise";
+import { buildQidIndex, collectQuestionRefs, qidIndexKey, type QuestionRef } from "./qid-index";
 import { ledgerFrom, opReserve, type OpLedger } from "./backfill-scope";
 import { DEFAULT_COHORT } from "./tenant";
 import { packIdFromContentPath } from "./entitlements";
@@ -652,6 +653,11 @@ export interface RefreshResult {
    *  partially. Non-zero means part of those packs is not searchable, and the
    *  state row records it rather than reporting a clean sweep. */
   cappedPacks: number;
+  /** Question references written to the category's qid index by this pass.
+   *  Zero on a partial pass: the index is only written when the pass reached
+   *  every pack, because a half-built index answers "not found" for questions
+   *  that do exist. */
+  refs?: number;
   error?: string;
 }
 
@@ -844,6 +850,9 @@ export async function refreshCategory(
     }
     const packs = manifestPacks(manifest, category);
     const seen = new Set<string>();
+    // Question references for the category's qid index, collected from the
+    // pack bodies this pass reads anyway (see qid-index.ts).
+    const refs: QuestionRef[] = [];
 
     // The op budget is a hard wall — 40 subrequests on the free plan — so a
     // category with more packs than one pass can read would re-read the same
@@ -886,6 +895,7 @@ export async function refreshCategory(
       if (extracted.capped) result.cappedPacks += 1;
       result.packs += 1;
       result.documents += await replacePackDocs(db, cohort, category, pack.uid, extracted.docs, nowMs);
+      refs.push(...collectQuestionRefs(data, pack.path));
       seen.add(pack.uid);
     }
 
@@ -910,6 +920,18 @@ export async function refreshCategory(
         .prepare(`SELECT COUNT(*) AS n FROM search_docs WHERE cohort_id = ? AND category = ?`)
         .bind(cohort, category)
         .first<{ n: number }>();
+      // The question-reference index, written only on a pass that reached
+      // every pack. A partial index is worse than a stale one: it answers
+      // "not found" for questions that exist, and the panel has no way to tell
+      // that apart from an ID that was typed wrong. The put runs before the
+      // state write, so a failure here leaves the category dirty and the next
+      // sweep rebuilds it instead of claiming a clean pass.
+      const index = buildQidIndex(refs);
+      ledger.used += 1;
+      await env.CONTENT.put(qidIndexKey(category), JSON.stringify(index, null, 2), {
+        httpMetadata: { contentType: "application/json" },
+      });
+      result.refs = Object.keys(index.entries).length;
       await writeState(db, cohort, category, nowMs, Number(finalCount?.n ?? 0), null, false, version, result.cappedPacks);
     } else {
       // Partial: what landed is real, but the category is still stale and the
