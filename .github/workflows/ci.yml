@@ -246,9 +246,11 @@ jobs:
       - name: Install
         run: npm ci
 
-      # It cannot fail for a route's sake: a route that throws, redirects or
-      # renders nothing is captured and named in the manifest. The only failure
-      # is capturing nothing at all.
+      # It does not fail for a route's sake: a route that throws, redirects or
+      # returns 500 is captured and named in the manifest. It DOES fail on its
+      # own coverage - a route it photographed and found unpainted (no painted
+      # block, or under 1.5% ink against the page's own background) is reported
+      # UNVERIFIED and named, because that is a route it cannot vouch for.
       - name: Photograph every route
         timeout-minutes: 20
         env:
@@ -264,7 +266,7 @@ jobs:
           # painted block's opening words - so a page of blank shots cannot look
           # like a success from a count.
           path: |
-            /tmp/e2e-ui-sweep.json
+            /tmp/e2e-ui-sweep*.json
             /tmp/e2e-ui-shots
           if-no-files-found: ignore
 

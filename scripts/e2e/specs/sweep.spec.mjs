@@ -1,35 +1,61 @@
 /**
- * The visual sweep: every route, every width, photographed - and no verdicts.
+ * The visual sweep: every route, every width, photographed - and it says so
+ * when a page did not paint.
  *
  * The visual round had no rendered evidence: every screenshot that existed came
  * from a failing flow or from a flow that shot on purpose, so the set said
  * nothing about the screens that pass quietly, and no admin surface or error
- * state appeared in any run. A sweep makes the evidence exist on every run for
- * the cost of one flow.
+ * state appeared in any run.
  *
- * IT MUST NOT FAIL. It produces evidence, not verdicts. A route that throws, a
- * page that redirects, a screen that renders nothing: all of those are captured
- * and named in the report, because a sweep that fails is a sweep somebody turns
- * off, and then there is no evidence at all. The one thing it does assert is
- * that it captured what it says it captured.
+ * WHAT WENT WRONG THE FIRST TIME, because it is the reason this file is shaped
+ * the way it is. The first version ran every route in ONE session - the student
+ * one - and passed a `role` label to `shoot()` that only named the file. So the
+ * twenty admin routes were photographed as a student, each one an empty admin
+ * shell of 67 characters, and the manifest reported `missed: []` and `thin: []`
+ * because the thin bar was `chars < 60`. Sixty of a hundred and eight shots were
+ * blank pages and the job was green.
  *
- * THE CAPTURE SCROLLS, and that is not a detail. An element or fullPage
- * screenshot does not scroll, so anything that reveals on intersection stays
- * unpainted while its box reserves the height - the Cloudflare panel looked
- * blank below the fold with four blocks in the DOM until the capture learned to
- * walk the page first. Every shot here is taken after a walk, and each route
- * records how many sections it painted, so a page of identical blank shots
- * cannot read as a success from a count.
+ * Two checks that could not fail, fixed by changing the unit rather than the
+ * number:
  *
- * Sizing: 34 routes x 3 widths is 102 shots, roughly 7 MB at these sizes, which
- * fits one artifact. The cost is wall-clock, which is why this runs as its own
- * CI job rather than on the suite's critical path.
+ *   - ONE FLOW PER SESSION. Student, admin and guest each photograph their own
+ *     routes in their own session, so a route cannot be shot in the wrong
+ *     session by construction - and each shot records the session it actually
+ *     ran in, read from the page's own session storage, which the flow asserts
+ *     against the role it declared. A mismatch names both.
+ *   - PAINTED, NOT COUNTED. A route that records no painted block is
+ *     UNVERIFIED, not green: that is a fact with no middle ground, unlike a
+ *     character threshold that gets recalibrated until it sits just under the
+ *     thing it exists to catch. On top of that, each shot's own pixels are
+ *     sampled against the page background taken from the same image, with a
+ *     floor calibrated on real shots - the panel that rendered blank measured
+ *     0.8% differing pixels, a region carrying content measured 11.4%, and the
+ *     floor is 1.5%. Pixels catch the page that has text but renders it
+ *     invisibly; blocks catch the page that has nothing at all.
+ *
+ * IT STILL DOES NOT FAIL FOR A ROUTE'S SAKE. A route that throws, redirects or
+ * returns 500 is captured and named in the manifest, because a sweep that fails
+ * is a sweep somebody switches off. What it does fail on is its own coverage:
+ * a route it photographed and found unpainted is a route it cannot vouch for,
+ * and saying "unverified" is the honest report.
+ *
+ * THE CAPTURE SCROLLS, and that is not a detail. A fullPage screenshot does not
+ * scroll, so anything that reveals on intersection stays unpainted while its box
+ * reserves the height - the Cloudflare panel looked blank below the fold with
+ * four blocks in the DOM until the capture learned to walk the page first.
  */
+import { readFileSync, writeFileSync } from "node:fs";
+import { PNG } from "pngjs";
+import { SESSION_KEY } from "../lib/harness.mjs";
+
 const WIDTHS = [
   ["phone", { width: 390, height: 844 }],
   ["ipad", { width: 820, height: 1180 }],
   ["desktop", { width: 1280, height: 900 }],
 ];
+
+/** The share of differing pixels below which a shot is treated as unpainted. */
+const INK_FLOOR = 0.015;
 
 /** Routes that are the same screen for a guest; the rest need a session. */
 const GUEST_ROUTES = ["/", "/login", "/library", "/pdfs", "/videos", "/qbank"];
@@ -79,18 +105,18 @@ const ADMIN_ROUTES = [
 /**
  * Walk the page in viewport-sized steps so every block that reveals on
  * intersection is given its chance to paint, then come back to the top.
- * Returns the number of steps taken, which is the sweep's own proof that it
- * scrolled rather than shot the first viewport.
  */
 async function walk(page, height) {
   const step = Math.max(240, Math.floor(height * 0.75));
   let steps = 0;
   for (let i = 0; i < 24; i++) {
-    const atBottom = await page.evaluate(() => {
-      const before = window.scrollY;
-      window.scrollBy(0, Math.max(240, Math.floor(window.innerHeight * 0.75)));
-      return window.scrollY === before;
-    }).catch(() => true);
+    const atBottom = await page
+      .evaluate((by) => {
+        const before = window.scrollY;
+        window.scrollBy(0, by);
+        return window.scrollY === before;
+      }, step)
+      .catch(() => true);
     steps += 1;
     await page.waitForTimeout(90);
     if (atBottom) break;
@@ -101,38 +127,183 @@ async function walk(page, height) {
 }
 
 /**
- * What the page actually painted: text length, and each block's own opening
- * words.
+ * The session the page is actually running in, read from its own storage.
  *
- * A count alone is not evidence - a page of twelve blank blocks still counts
- * twelve - so every painted block records the first words it carries. Two pages
- * can only produce the same number by coincidence if they carry the same words,
- * which is what makes the manifest reviewable instead of decorative.
+ * This is what makes "the right session" observable rather than intended: the
+ * harness seeds the session before the app boots, so whatever role is in
+ * storage is the role the app is rendering for.
+ */
+async function sessionRole(page) {
+  return page
+    .evaluate((key) => {
+      try {
+        const raw = sessionStorage.getItem(key);
+        if (!raw) return "signed-out";
+        const parsed = JSON.parse(raw);
+        return String(parsed?.user?.role || "unknown");
+      } catch {
+        return "unknown";
+      }
+    }, SESSION_KEY)
+    .catch(() => "unknown");
+}
+
+/**
+ * What the page painted: text length and each block's own opening words.
+ *
+ * The first version also asked `document.elementFromPoint` whether a block was
+ * hit-testable, which an opacity-0 block answers yes to - the same check that
+ * passed on a blank panel in the Cloudflare flow. Presence of words is the
+ * honest measure; whether anything is visible is answered by the pixels.
  */
 async function painted(page) {
-  return page.evaluate(() => {
-    const text = (document.body.innerText || "").replace(/\s+/g, " ").trim();
-    const seen = [];
-    for (const el of document.querySelectorAll("main section, main [data-section], main > div > div")) {
-      const rect = el.getBoundingClientRect();
-      if (rect.width < 8 || rect.height < 8) continue;
-      const hit = document.elementFromPoint(
-        Math.min(window.innerWidth - 1, Math.max(0, rect.left + rect.width / 2)),
-        Math.min(window.innerHeight - 1, Math.max(0, rect.top + Math.min(rect.height, 60) / 2)),
-      );
-      if (!hit) continue;
-      const words = (el.innerText || "").replace(/\s+/g, " ").trim().slice(0, 40);
-      if (words) seen.push(words);
-    }
-    return {
-      chars: text.length,
-      blocks: seen.length,
-      // What was counted, so a blank page and a painted page cannot produce the
-      // same number by coincidence.
-      blockText: seen.slice(0, 12),
-      title: document.title || "",
+  return page
+    .evaluate(() => {
+      const text = (document.body.innerText || "").replace(/\s+/g, " ").trim();
+      const seen = [];
+      for (const el of document.querySelectorAll("main section, main [data-section], main > div > div")) {
+        if (el.closest('[aria-hidden="true"]')) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 8 || rect.height < 8) continue;
+        const words = (el.innerText || "").replace(/\s+/g, " ").trim().slice(0, 40);
+        if (words) seen.push(words);
+      }
+      return {
+        chars: text.length,
+        blocks: seen.length,
+        // What was counted, so a blank page and a painted page cannot produce
+        // the same number by coincidence.
+        blockText: seen.slice(0, 12),
+        title: document.title || "",
+      };
+    })
+    .catch(() => ({ chars: 0, blocks: 0, blockText: [], title: "" }));
+}
+
+/**
+ * The share of the shot's first screen that differs from the page background.
+ *
+ * The background is sampled from the image itself rather than assumed white, and
+ * the interior is sampled a couple of pixels inside the edge so a border or a
+ * panel outline cannot count as content.
+ */
+function inkInShot(path, viewportHeight) {
+  try {
+    const png = PNG.sync.read(readFileSync(path));
+    const at = (x, y) => {
+      const i = (png.width * y + x) * 4;
+      return [png.data[i], png.data[i + 1], png.data[i + 2]];
     };
-  }).catch(() => ({ chars: 0, blocks: 0, blockText: [], title: "" }));
+    const bg = at(Math.min(2, png.width - 1), Math.min(2, png.height - 1));
+    const y1 = Math.min(png.height - 1, Math.max(1, Math.round(viewportHeight)));
+    let differing = 0;
+    let total = 0;
+    for (let y = 2; y < y1; y += 2) {
+      for (let x = 2; x < png.width - 2; x += 2) {
+        const [r, g, b] = at(x, y);
+        total += 1;
+        if (Math.abs(r - bg[0]) + Math.abs(g - bg[1]) + Math.abs(b - bg[2]) > 24) differing += 1;
+      }
+    }
+    return total ? differing / total : 0;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * One flow per session, so a route can only be photographed in the session it
+ * was declared for.
+ */
+function sweepFlow({ role, routes, signedOut = false }) {
+  return {
+    name: `every ${role} route is photographed at 390, 820 and 1280`,
+    role: role === "guest" ? "student" : role,
+    signedOut,
+    async run({ page, base }) {
+      const actual = await sessionRole(page);
+      const expected = signedOut ? "signed-out" : role;
+      if (actual !== expected) {
+        throw new Error(
+          `this flow photographs the ${expected} routes, but the page is a ${actual} session - a shot taken in the wrong session is a wrong observation, not a photograph`,
+        );
+      }
+
+      const captured = [];
+      const missed = [];
+      const unpainted = [];
+      const started = Date.now();
+
+      for (const [widthName, size] of WIDTHS) {
+        for (const route of routes) {
+          const slug = `${role}${route.replace(/[^a-z0-9]+/gi, "-") || "-root"}-${widthName}`;
+          const path = `/tmp/e2e-ui-shots/sweep-${slug}.png`;
+          try {
+            await page.setViewportSize(size);
+            const response = await page.goto(`${base}${route}`, { waitUntil: "domcontentloaded", timeout: 45_000 });
+            const status = response ? response.status() : 0;
+            await page.waitForTimeout(900);
+            const steps = await walk(page, size.height);
+            const paint = await painted(page);
+            await page.screenshot({ path, fullPage: true }).catch(() => {});
+            const ink = inkInShot(path, size.height);
+            captured.push({
+              route,
+              width: widthName,
+              role,
+              session: actual,
+              status,
+              steps,
+              ink,
+              ...paint,
+              path,
+            });
+            if (status >= 400) missed.push(`${role} ${route} at ${widthName}: HTTP ${status}`);
+            if (paint.blocks === 0 || (ink !== null && ink < INK_FLOOR)) {
+              unpainted.push(
+                `${role} ${route} at ${widthName}: ${paint.blocks} painted block(s), ${ink === null ? "no pixel reading" : `${(ink * 100).toFixed(1)}% ink`}`,
+              );
+            }
+          } catch (error) {
+            missed.push(`${role} ${route} at ${widthName}: ${String(error?.message || error).split("\n")[0].slice(0, 120)}`);
+          }
+        }
+      }
+
+      const seconds = Math.round((Date.now() - started) / 1000);
+      const manifest = {
+        captured: captured.length,
+        missed,
+        unpainted,
+        seconds,
+        widths: WIDTHS.map(([name, size]) => `${name} ${size.width}x${size.height}`),
+        roles: { [role]: routes },
+        inkFloor: INK_FLOOR,
+        shots: captured,
+      };
+      try {
+        writeFileSync(`/tmp/e2e-ui-sweep-${role}.json`, JSON.stringify(manifest, null, 2));
+      } catch {
+        // The artifact carries the shots; the manifest is a convenience.
+      }
+
+      if (captured.length === 0) {
+        const error = new Error(`the ${role} sweep captured nothing at all - every route failed to load`);
+        error.unverified = true;
+        throw error;
+      }
+      if (unpainted.length) {
+        // Not a failure of a route's sake: the sweep cannot vouch for what it
+        // photographed, and the routes are named so somebody can look.
+        const error = new Error(
+          `${unpainted.length} of ${captured.length} ${role} shots did not paint: ${unpainted.slice(0, 6).join("; ")}${unpainted.length > 6 ? `; and ${unpainted.length - 6} more` : ""}`,
+        );
+        error.unverified = true;
+        throw error;
+      }
+      return `${captured.length} ${role} shots in ${seconds}s (${missed.length} could not be captured, all painted above ${INK_FLOOR * 100}% ink)`;
+    },
+  };
 }
 
 export const sweepSpec = {
@@ -141,81 +312,8 @@ export const sweepSpec = {
   // No `covers`: this spec photographs routes, it does not test them, and the
   // coverage guard should keep treating an unflowed route as uncovered.
   flows: [
-    {
-      name: "every route is photographed at 390, 820 and 1280",
-      role: "student",
-      async run({ page, world, base }) {
-        const captured = [];
-        const missed = [];
-        const thin = [];
-        const started = Date.now();
-
-        const shoot = async (route, widthName, size, role) => {
-          const slug = `${role}${route.replace(/[^a-z0-9]+/gi, "-") || "-root"}-${widthName}`;
-          const path = `/tmp/e2e-ui-shots/sweep-${slug}.png`;
-          try {
-            await page.setViewportSize(size);
-            const response = await page.goto(`${base}${route}`, { waitUntil: "domcontentloaded", timeout: 45_000 });
-            const status = response ? response.status() : 0;
-            // Give the screen its data before judging what it painted, but never
-            // wait so long that one slow route eats the sweep.
-            await page.waitForTimeout(900);
-            const steps = await walk(page, size.height);
-            const paint = await painted(page);
-            await page.screenshot({ path, fullPage: true }).catch(() => {});
-            captured.push({ route, width: widthName, role, status, steps, ...paint, path });
-            if (paint.chars < 60) thin.push(`${role} ${route} at ${widthName}: ${paint.chars} chars`);
-            if (status >= 400) missed.push(`${role} ${route} at ${widthName}: HTTP ${status}`);
-          } catch (error) {
-            missed.push(`${role} ${route} at ${widthName}: ${String(error?.message || error).split("\n")[0].slice(0, 120)}`);
-          }
-        };
-
-        for (const [widthName, size] of WIDTHS) {
-          for (const route of STUDENT_ROUTES) await shoot(route, widthName, size, "student");
-        }
-        for (const [widthName, size] of WIDTHS) {
-          for (const route of ADMIN_ROUTES) await shoot(route, widthName, size, "admin");
-        }
-
-        const seconds = Math.round((Date.now() - started) / 1000);
-        const manifest = {
-          captured: captured.length,
-          missed,
-          thin,
-          seconds,
-          widths: WIDTHS.map(([name, size]) => `${name} ${size.width}x${size.height}`),
-          routes: { student: STUDENT_ROUTES, admin: ADMIN_ROUTES, guest: GUEST_ROUTES },
-          shots: captured,
-        };
-        await page
-          .evaluate((json) => {
-            // The report rides out in the artifact; the runner's own report file
-            // is the suite's, and the sweep is not a suite result.
-            const blob = document.createElement("pre");
-            blob.id = "sweep-manifest";
-            blob.textContent = json;
-            blob.style.display = "none";
-            document.body.appendChild(blob);
-          }, JSON.stringify(manifest))
-          .catch(() => {});
-        try {
-          const { writeFileSync } = await import("node:fs");
-          writeFileSync("/tmp/e2e-ui-sweep.json", JSON.stringify(manifest, null, 2));
-        } catch {
-          // Writing the manifest is a convenience; the artifact carries the shots.
-        }
-
-        // Never throws for a route's sake. The one thing it reports is coverage
-        // of its own work, so a sweep that shot nothing cannot look like a sweep
-        // that shot everything.
-        if (captured.length === 0) {
-          const error = new Error("the sweep captured nothing at all - every route failed to load");
-          error.unverified = true;
-          throw error;
-        }
-        return `${captured.length} shots in ${seconds}s (${missed.length} routes could not be captured, ${thin.length} rendered thin)`;
-      },
-    },
+    sweepFlow({ role: "student", routes: STUDENT_ROUTES }),
+    sweepFlow({ role: "admin", routes: ADMIN_ROUTES }),
+    sweepFlow({ role: "guest", routes: GUEST_ROUTES, signedOut: true }),
   ],
 };
