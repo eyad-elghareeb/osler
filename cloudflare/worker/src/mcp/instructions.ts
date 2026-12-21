@@ -90,6 +90,18 @@ Your API token has one of two privilege levels for content work:
    - Parsing is best-effort: check the returned \`warnings\`; use \`parse_pdf\` for raw page text when the layout is unrecognized (e.g. scanned PDFs return no text at all).
    - Pipeline: parse → review/fix the draft (verbatim check + answer keys) → apply Block chapters (§5) → \`validate_content\` → \`create_content_pack\`.
 
+5. **Authoring quality: explanations, vignettes, exhibits**:
+   - The explanation is where the item teaches. One shape carries it well, in this order: the answer as a clinical statement ("A posterior STEMI shows reciprocal ST depression in V1–V3"), never "B is correct"; the mechanism or defining rule, with the term glossed in brackets — \`(ie, …)\` for a definition, \`(eg, …)\` for an example; the tie back to the vignette's discriminating feature; the clinical consequence; a bullet list where the findings enumerate; the wrong options; then the objective and the source.
+   - **Group the wrong options by shared reason.** Options that fail for the same reason share ONE paragraph, labelled "(Choices A, B, and E)", and the paragraph names the shared error. A five-option item usually has two or three wrong-option paragraphs, not four. One paragraph per option is the default mistake; one line dismissing them all is the other.
+   - Per-option test: what the option is, where it WOULD be right, and the one feature in this vignette that rules it out here. If you cannot say where an option would be right, the option is filler — replace it rather than explain it.
+   - Exhibits (\`exhibits[]\`) are supporting material behind a tab: a table when the answer is a set of values or a comparison, a figure when the finding is visual, a chart when the relationship is the point. An exhibit that repeats the stem in a box is decoration, not evidence. Refer to it from the explanation by what to look at, never by tab position, and leave it out when the text already carries the point.
+   - The vignette: age and sex in the first three words, the setting and tempo, only the history that changes the answer, the examination findings that discriminate, one investigation. Absent on purpose: the patient's name, "no known drug allergies", social history that does not bear on the answer, the name of the diagnosis, normal ranges, and any negative stem.
+   - The lead-in is the stem's last sentence: it ends in a question mark, is closed and positive, names the task rather than the topic, and binds to the vignette with "in this patient".
+   - Options: five by default; a sixth only where the domain is a closed list and dropping one would make the item arbitrary. Parallel in form and length, one domain, no "all of the above", no absolutes.
+   - Length follows the pack: 60–150 words for a mock-exam review item, up to about 350 for a teaching bank. Grouping the wrong options is what keeps it short.
+   - This is one shape that carries teaching, not a rule for every item: best-of-five and direct question forms keep their own structure. Use it where the item is teaching something.
+   - The full rules — sources, examples, the failure table — are in the content-authoring skill, \`skills/osler-content-authoring/SKILL.md\` §9. This list is the summary an authoring agent needs; where the two disagree the skill is right, and the skill should be corrected rather than copied here.
+
 ---
 
 ## 3. Content Engine Types & JSON Schemas

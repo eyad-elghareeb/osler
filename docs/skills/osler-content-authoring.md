@@ -536,7 +536,7 @@ It is worth the discipline because a question bank is a learning intervention, n
 3. **Cover test.** With the five options covered, a prepared learner must be able to answer from the stem and lead-in alone. If the item is only answerable once the options are visible, it is cueing recognition, not testing knowledge. *(NBME Rule 3; BMJ.)*
 4. **Representative case, nothing decorative.** Build the vignette from a typical presentation for the learner's level, in a fixed order (age and sex, presenting complaint, history, examination, investigations), with every detail needed by some option and no detail included only because real life has it. Do not build an item around an atypical one-off patient: the item stops generalising. *(NBME Rule 2; BMJ stem structure; Gottlieb et al. on succinctness and cognitive load.)*
 5. **Closed, positive, single-question lead-in.** "Which of the following is the most likely diagnosis?" not "The diagnosis is:". No "EXCEPT", no "least likely", no "which statement is correct": negatives add cognitive load and usually fail the cover test. *(NBME Rules 3 and 5; BMJ; Gottlieb et al.)*
-6. **Five options, one domain, parallel form.** All options answer the same question (all diagnoses, or all next steps), in the same grammar, voice and tense, at similar length and specificity. The house count is five, the schema's standard and the format the mocks rehearse; write the fifth as a real misconception, never as filler. If a fifth genuinely plausible option cannot be written, ship four and say so in the review note: the evidence says three options cost almost nothing psychometrically, so plausibility is the constraint and the count is not. *(NBME Rule 4; BMJ; Rodriguez 2005 via Gottlieb et al.)*
+6. **Five options, one domain, parallel form.** All options answer the same question (all diagnoses, or all next steps), in the same grammar, voice and tense, at similar length and specificity. The house count is five, the schema's standard and the format the mocks rehearse; write the fifth as a real misconception, never as filler. A sixth is allowed only where the domain is a closed list and dropping one would make the item arbitrary (§9 G) - a longer list that is merely possible is worse than five. If a fifth genuinely plausible option cannot be written, ship four and say so in the review note: the evidence says three options cost almost nothing psychometrically, so plausibility is the constraint and the count is not. *(NBME Rule 4; BMJ; Rodriguez 2005 via Gottlieb et al.)*
 7. **One unambiguously best answer, defensible from the curriculum or a current guideline.** If two options are defensible, the item is broken, not hard. Never silently re-key a verbatim import: flag it (§3 #4). *(BMJ.)*
 8. **No technical flaws.** Every item is re-read once for the flaw table below before it is submitted. Flaws add difficulty that has nothing to do with the testing point, or let a testwise learner answer without knowing the content. *(NBME Ch. 3; BMJ; Naidoo 2023.)*
 
@@ -554,7 +554,7 @@ It is worth the discipline because a question bank is a learning intervention, n
    | Negative stem ("Each of the following EXCEPT") | Rewrite positive |
 
 9. **Key position carries no information.** Order options alphabetically or numerically (or in one logical order the whole pack follows), spread the key across positions, and never place the key where a testwise learner expects it (middle of a numeric list, the longest option, the opposite pair). When the same item is served again, randomise option order. *(BMJ; Gottlieb et al.)*
-10. **The explanation teaches.** Structure it as: why the key is right, tied to the discriminating feature in the vignette; why each distractor is wrong, in option order; the rule or guideline that settles it; and a book-cropped figure wherever a figure carries the point better than words. Aim the explanation at the next question on the topic, not at this one. *(Gottlieb et al.; BMJ explanation structure; UWorld's per-option rationale is the commercial convention.)* An explanation is not decoration: practice without feedback can strengthen the wrong option, and multiple-choice practice without feedback has been shown to increase later intrusions of the false alternatives (Butler & Roediger 2008, summarised in Dunlosky et al. 2013).
+10. **The explanation teaches.** Structure it as: why the key is right, tied to the discriminating feature in the vignette; why the wrong options fail, grouped by the reason they share (§9 B 6); the rule or guideline that settles it; and a book-cropped figure wherever a figure carries the point better than words. Aim the explanation at the next question on the topic, not at this one. *(Gottlieb et al.; BMJ explanation structure; UWorld's per-option rationale is the commercial convention.)* An explanation is not decoration: practice without feedback can strengthen the wrong option, and multiple-choice practice without feedback has been shown to increase later intrusions of the false alternatives (Butler & Roediger 2008, summarised in Dunlosky et al. 2013).
 
 ### B. Difficulty: easy, medium and hard
 
@@ -743,38 +743,44 @@ The explanation is the part of the item the student actually learns from: it is 
 
 - **Review card**: the explanation text, then `explanationImages` below it, then the item's tags.
 - **UWorld-style view**: the same text in the Explanation tab, with `explanationImages` above it.
-- There is no separate objective, rationale or "why the others are wrong" field. The explanation field carries all of it, in markdown (§7), at 14px in a card.
+- There is no separate objective, rationale or "why the others are wrong" field: the explanation field carries all of it — the objective included (§9 B 7) — in markdown (§7), at 14px in a card.
 - No length limit exists in the code. Length is a reading-cost decision, not a technical one.
 
-### B. The structure that teaches
+### B. The sequence that teaches
 
-1. **First sentence: the teaching point.** The rule the item exists to test, stated so it stands alone ("A posterior STEMI shows reciprocal ST depression in V1–V3, not ST elevation"). A student who reads only this sentence should have gained the concept.
-2. **Why the key is right, tied to the vignette.** Name the discriminating feature in the stem that makes the key correct, not the key's general merits. "ST depression in V1–V3 with tall R waves localises the injury posteriorly" teaches; "C is the correct answer" does not.
-3. **Why each distractor is wrong, in option order.** One clause each, naming the misconception it tests: "A would fit an anterior infarct, which would show ST elevation in V1–V4; here the finding is reciprocal." This is what turns the key check into a tutorial, and it is what the item-writing literature asks for: an explanation covers why the correct answer is correct and why each foil is incorrect, aimed at the next question on the topic, not at this one (Gottlieb et al. 2023; BMJ).
-4. **The rule or guideline that settles it, with its source.** One line: the guideline, the book and page, or the mechanism. If the answer depends on a guideline that can change, name the guideline so the item can be re-checked (§6 C).
-5. **The trap, when there is one.** One line on what makes the item hard ("the near-normal lactate is the trap: it does not exclude mesenteric ischaemia this early"). Optional, and never longer than the teaching point.
+One shape carries an explanation well, in this order. It is a tool for teaching banks rather than a rule for every item (§9 G): best-of-five questions and direct questions keep their own structure, so use the sequence where the item is teaching something, not on every item.
+
+1. **The answer as a clinical statement.** "A posterior STEMI shows reciprocal ST depression in V1–V3, not ST elevation." Never "B is correct": that restates the reveal and teaches nothing.
+2. **The mechanism or defining rule**, with the term glossed in brackets — `(ie, …)` for a definition, `(eg, …)` for an example. A student who does not know the term cannot use the rule.
+3. **The tie back to the vignette's discriminating feature.** Name the finding in *this* stem that makes the answer the answer, not the answer's general merits. "ST depression in V1–V3 with tall R waves localises the injury posteriorly" teaches; "C is the correct answer" does not.
+4. **The clinical consequence.** What happens to the patient, or what the wrong answer would have cost. It is what makes the rule stick.
+5. **A bullet list where the findings enumerate.** Three or more parallel findings read as bullets, not as a paragraph held together with semicolons.
+6. **The wrong options, grouped by shared reason** (§9 C). One paragraph per *reason*, labelled "(Choices A, B, and E)", naming the shared error. A five-option item usually has two or three of these paragraphs, not four. The per-option test, applied to each option the paragraph covers: what it is, where it *would* be right, and the one feature here that rules it out. An option whose "where it would be right" you cannot state is filler: replace it rather than explain it. This is what turns a key check into a tutorial, and it is what the item-writing literature asks for (Gottlieb et al. 2023; BMJ).
+7. **The objective and the source.** One to three sentences stating the transferable rule — readable on its own, without the vignette, and not this patient's answer — then the guideline, the book and page, or the mechanism. If the answer depends on a guideline that can change, name the guideline so the item can be re-checked (§6 C).
 
 Bold the teaching point or the discriminating phrase, not whole sentences (§7 B). A table is the right shape for a differential, a drug list or a set of lab values; a figure is the right shape for a finding.
 
 ### C. Length
 
-- **House band: 60–150 words for a five-option item.** That is one sentence of teaching point, one to three for the key, a clause per distractor, one for the rule.
-- **Go longer only when the content needs a table or a figure**, and never past roughly 250 words. The card has no truncation, so a wall of text simply gets skipped, which loses the feedback entirely.
-- **UWorld's paragraph-per-option convention is not the house standard.** It suits a subscription bank read once; a mock-exam review is read after every question in one sitting, and the third page of prose is where students stop reading.
+- **The band follows the pack, not the item.** A **mock-exam review pack** stays at **60–150 words for a five-option item**: one sentence of teaching point, one to three for the key, a clause per distractor, one for the rule. A **teaching bank** may go to about **350 words**, because its job is to teach the topic rather than to close a question.
+- **Grouping the wrong options by shared reason is what keeps the length down.** Options that fail for the same reason are explained once, together, and labelled "(Choices A, B, and E)" — that is the commercial convention, not a paragraph per option — so a long explanation covers each *reason* once instead of restating itself five times. One clause per reason, not per option, whenever several options share one.
+- **Go longer only when the content needs a table or a figure**, and never past the band's own ceiling: roughly 150 words in a mock-exam pack, 350 in a teaching bank. The card has no truncation, so a wall of text simply gets skipped, which loses the feedback entirely.
 - **A figure does not replace text.** It supports the sentence that points at it.
+- **The sequence in §9 B is a tool for teaching banks, not a rule for every item.** Best-of-five questions and direct questions keep their own structure; what they need is the teaching point and why the alternatives fail, not the full sequence.
 
 ### D. Figures inside an explanation
 
 - **One figure, in `explanationImages`**, when it shows the discriminating feature: the book's figure, the ECG, the slide. It renders below the text in the review card and above it in the UWorld view, so refer to it by subject, never by position (§8 E).
 - **Caption it with the source and the point to look at** ("Fig. 12-4, Harrison's 21e. Note the reciprocal depression in V1–V3.").
 - **A figure the text never mentions is noise**: say why it is there in the sentence that introduces it.
+- **An exhibit is supporting material, not the finding.** `exhibits[]` sits behind a tab the student can miss: a table when the answer is a set of values or a comparison, a figure when the finding is visual, a chart when the relationship is the point. An exhibit that repeats the stem in a box is decoration. Refer to it by what to look at, never by tab position (§8 E).
 
 ### E. Failure modes
 
 | Failure | Why it matters | Fix |
 |---|---|---|
 | Restating the answer ("C is correct because C…") | Teaches nothing the student did not just learn from the reveal | Lead with the teaching point |
-| Dismissing the distractors in one line ("the others are incorrect") | The distractors are where the misconceptions live | One clause per distractor, in option order |
+| Dismissing the distractors in one line ("the others are incorrect") | The distractors are where the misconceptions live | One clause per reason, grouped by the options that share it (§9 C) |
 | The right key explained with the wrong mechanism | Worse than no explanation: it installs a false rule | Check the mechanism against the source before writing |
 | A distractor that is correct in another context, unaddressed | The student leaves believing two answers are right | Say why it is wrong *here* |
 | A tangent beyond the curriculum | Teaches material the exam will not ask, and it is out of scope (§6 D) | Keep to what the item tests |
@@ -787,6 +793,15 @@ Bold the teaching point or the discriminating phrase, not whole sentences (§7 B
 ### F. EMQ stems
 
 Each stem needs its own explanation even though the options are shared: why the chosen option fits *this* stem, and why the nearest other shared option does not. The set's shared options are a differential by design, so the explanation is where the discrimination between them is taught.
+
+### G. The vignette, the lead-in and the options
+
+The explanation is only as good as the item around it, and these are the parts an authoring agent gets wrong more often than the explanation itself.
+
+- **The vignette.** Age and sex in the first three words ("A 58-year-old man…"), then the setting and tempo, then only the history that changes the answer, the examination findings that discriminate, and one investigation. Deliberately absent: the patient's name, "no known drug allergies", social history that does not bear on the answer, the name of the diagnosis, normal ranges, and any negative stem.
+- **The lead-in** is the stem's last sentence: it ends in a question mark, is closed and positive, names the task rather than the topic, and binds to the vignette with "in this patient".
+- **The options.** Five by default; a sixth only where the domain is a closed list and dropping one would make the item arbitrary. Parallel in form and length, one domain throughout, no "all of the above", no absolutes ("always", "never").
+- **The objective.** One to three sentences stating the transferable rule, readable without the vignette — not a restatement of this patient's answer.
 
 ---
 
