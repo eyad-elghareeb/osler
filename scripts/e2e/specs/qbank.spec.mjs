@@ -360,9 +360,25 @@ export const qbankSpec = {
       overrides: {
         // His live instance has no index yet: the generator runs at repo build
         // time only. The card must say so, not look like it found nothing.
-        "/qbank/qid-index.json": (route) => route.fulfill({ status: 404, body: "not found" }),
+        //
+        // The key has to be the path the card actually asks for. It fetches
+        // contentFileUrl("qbank", "qid-index.json") - `/v1/content/qbank/qid-index.json`
+        // on a cloud-enabled instance, `/osler-content/qbank/qid-index.json` as
+        // the local fallback - and the old key, "/qbank/qid-index.json",
+        // matched neither. The override never fired, the flow read the SHIPPED
+        // index and then complained the card showed a summary instead of saying
+        // it could not check: a fixture pointed at a URL the page does not use.
+        "/v1/content/qbank/qid-index.json": (route) => {
+          qidIndexHits.push("/v1/content");
+          return route.fulfill({ status: 404, body: "not found" });
+        },
+        "/osler-content/qbank/qid-index.json": (route) => {
+          qidIndexHits.push("/osler-content");
+          return route.fulfill({ status: 404, body: "not found" });
+        },
       },
       async run({ page }) {
+        qidIndexHits.length = 0;
         await page.setViewportSize({ width: 1280, height: 900 });
         await page.goto(`${BASE}/qbank/?tab=create`, { waitUntil: "domcontentloaded", timeout: 120_000 });
         const card = page.locator('[data-walkthrough="qbank-create-ids"]').first();
@@ -376,6 +392,11 @@ export const qbankSpec = {
         const settled = await waitForIdsCardTerminal(card, { label: "the Build from IDs card with no index" });
         const path = "/tmp/e2e-ui-shots/qbank-ids-card-no-index.png";
         await page.screenshot({ path }).catch(() => {});
+        // An override that never fires is a fixture that tests nothing, so the
+        // flow proves it was hit before it believes anything the card says.
+        if (!qidIndexHits.length) {
+          throw new Error("the no-index override never fired: the card did not request either qid-index path this flow stubs, so the flow was reading whatever index the build ships");
+        }
         if (settled.kind !== "unavailable") {
           throw new Error(`with the index route answering 404 the card showed a summary instead of saying it could not check: ${settled.text.slice(0, 260)}`);
         }
