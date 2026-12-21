@@ -86,7 +86,10 @@ async function reqInner<T>(path: string, method: string = "GET", body?: unknown,
   const res = await fetch(`${base}${requested}`, init);
   // Every admin response carries this; record it before the status check so a
   // refused read also stops the panel showing the previous answer.
-  recordCohortEcho(path, res.headers.get("x-osler-cohort"));
+  // The page is recorded with the read: the label has to say whether THIS screen
+  // asked, and the API path cannot answer that (/v1/admin/users is not
+  // /admin/users). Read here because this is where the request is sent.
+  recordCohortEcho(path, res.headers.get("x-osler-cohort"), typeof window === "undefined" ? null : window.location.pathname);
   const data = await res.json().catch(() => ({})) as T & { error?: string };
   if (!res.ok) throw new AdminApiError(res.status, data.error ?? "Request failed");
   return data;

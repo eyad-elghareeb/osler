@@ -15,7 +15,13 @@
  * selection is only sent to the reads that honour it, and the Worker echoes the
  * header at one dispatch point and exposes it to the browser.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdtempSync } from "node:fs";
+import { join, resolve, dirname } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { tmpdir } from "node:os";
+import { build } from "esbuild";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const CONTROL = "src/components/osler/admin/cohort-control.tsx";
 const API = "src/components/osler/admin/admin-api.ts";
@@ -70,8 +76,44 @@ check(!/\|stats\||\|audit\||\|health\|/.test(cohortModule),
   "a read that ignores the parameter must not be given the selection");
 check(/const requested = withCohortSelection\(path, selection\);/.test(transport),
   "the selection must be applied to the request path, once");
-check(/recordCohortEcho\(path, res\.headers\.get\("x-osler-cohort"\)\)/.test(transport),
-  "every admin response's echo must be recorded");
+check(/recordCohortEcho\(path, res\.headers\.get\("x-osler-cohort"\),/.test(transport),
+  "every admin response's echo must be recorded, with the page it was made on");
+// The page is the fact the label needs; an echo recorded without it reads as
+// "another screen's answer" everywhere, which is the defect this file now also
+// asserts behaviourally below.
+check(/window\.location\.pathname/.test(transport),
+  "the echo must record the page the read was made on, not only the API path");
+check(/cohortAnswerFor\(echo, pathname\)/.test(control),
+  "the control must decide whose answer it is through cohortAnswerFor, not by comparing the API path");
+
+/* ── 6. The label decision, executed ──────────────────────────────────────── */
+// Source matching cannot see whether the control says "another screen's
+// answer" about its own read, so the decision is bundled and run: the two
+// facts are separate, and this is the assertion that keeps them so.
+const outfile = join(mkdtempSync(join(tmpdir(), "cohort-echo-")), "cohort.mjs");
+await build({
+  entryPoints: [join(ROOT, COHORT)],
+  bundle: true,
+  format: "esm",
+  outfile,
+  logLevel: "silent",
+});
+const { cohortAnswerFor } = await import(pathToFileURL(outfile).href);
+const echo = (page, cohort = "cohort-a") => ({ path: "/v1/admin/users", page, cohort, at: 1 });
+const labelCases = [
+  ["its own read on the same screen answers with that cohort", echo("/admin/users"), "/admin/users", "cohort-a"],
+  ["a nested route counts as the same screen", echo("/admin/users/123"), "/admin/users", "cohort-a"],
+  ["a trailing slash on either side is the same screen", echo("/admin/users/"), "/admin/users", "cohort-a"],
+  ["a read made on another screen is not this screen's answer", echo("/admin/exams"), "/admin/users", null],
+  ["an echo with no page recorded cannot be claimed", echo(null), "/admin/users", null],
+  ["no echo at all is not this screen's answer", null, "/admin/users", null],
+  ["the server answering all is reachable", echo("/admin/users", "all"), "/admin/users", "all"],
+  ["the server answering instance is reachable", echo("/admin/users", "instance"), "/admin/users", "instance"],
+];
+for (const [label, e, pathname, expected] of labelCases) {
+  const actual = cohortAnswerFor(e, pathname);
+  check(actual === expected, `${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+}
 
 /* ── 5. The Worker echoes it, once, and the browser can read it ───────────── */
 check(read(WORKER).includes("adminResponse.headers.set(COHORT_ECHO_HEADER"),
