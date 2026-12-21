@@ -127,7 +127,10 @@ const voicePanelFlow = {
 
     // 2. The station readback: minutes and a dollar figure, from the catalog.
     const body = (await page.locator("body").innerText()).replace(/\s+/g, " ");
-    const station = body.match(/One station at this ceiling:\s*(\d+(?:\.\d+)?)\s*minutes?,\s*(\$[\d.]+)/i);
+    // The money capture stops at the sentence's own full stop: `[\d.]+` swallowed
+    // it and the assertion then compared "$2.00." with "$2.00" - a red that said
+    // the panel was wrong when the panel was right.
+    const station = body.match(/One station at this ceiling:\s*(\d+(?:\.\d+)?)\s*minutes?,\s*(\$\d+(?:\.\d{1,2})?)/i);
     if (!station) {
       throw new Error(`the panel states no station cost: ${body.slice(body.indexOf("Voice sessions"), body.indexOf("Voice sessions") + 300)}`);
     }
@@ -210,11 +213,39 @@ const voiceSaveFlow = {
     await page.waitForTimeout(400);
     const save = page.getByRole("button", { name: /^\s*save\s*$/i }).first();
     if (!(await save.count())) throw new Error("the voice panel has no Save control");
+    // What actually left the page, so a save that does nothing says so with its
+    // own evidence instead of one sentence that could mean three different bugs.
+    const writes = [];
+    const recordWrite = (request) => {
+      if (request.method() === "GET") return;
+      try {
+        const target = new URL(request.url());
+        writes.push(`${request.method()} ${target.pathname}${target.search}`);
+      } catch { writes.push(`${request.method()} (unparsable url)`); }
+    };
+    page.on("request", recordWrite);
     await save.click();
     await page.waitForTimeout(1_200);
+    page.off("request", recordWrite);
 
     if (!world.configSaves.length) {
-      throw new Error("saving sent no config PUT carrying an ai.voice block, so nothing was persisted");
+      const alerts = await page.evaluate(() =>
+        [...document.querySelectorAll('[role="alert"], .osler-form-field__error')]
+          .map((el) => (el.textContent || "").replace(/\s+/g, " ").trim())
+          .filter(Boolean)
+          .slice(0, 5),
+      ).catch(() => []);
+      const saveName = (await save.evaluate((el) => ({
+        text: (el.textContent || "").replace(/\s+/g, " ").trim(),
+        disabled: el.disabled,
+        inForm: Boolean(el.closest("form")),
+      })).catch(() => null));
+      throw new Error(
+        `saving sent no config PUT carrying an ai.voice block, so nothing was persisted. ` +
+          `Non-GET requests the page made: ${writes.join(", ") || "(none)"}. ` +
+          `The Save control clicked: ${JSON.stringify(saveName)}. ` +
+          `Panel alerts: ${alerts.join(" | ") || "(none)"}.`,
+      );
     }
     const saved = world.configSaves[world.configSaves.length - 1];
     if (saved.priceMicrosPerMin !== 500_000) {
