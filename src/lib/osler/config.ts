@@ -50,6 +50,7 @@
 
 import type { EngineType } from "./types";
 import { resolveSameOriginApiUrl } from "./same-origin";
+import { readLocal, writeLocal } from "./local";
 import type { UiLang, ContentLangFilter } from "./i18n/languages";
 
 /* ─────────────────────────── Types ────────────────────────────────── */
@@ -1394,18 +1395,20 @@ async function fetchCloudConfigOverlay(bundledRaw: unknown, base: OslerConfig): 
   try {
     if (!base.cloud?.enabled || !base.cloud.apiUrl) return base;
     const apiBase = base.cloud.apiUrl.replace(/\/$/, "");
-    // Bounded so an unreachable Worker never stalls boot — the baked copy
-    // stands in until the next page load retries.
+    // Bounded so an unreachable Worker never stalls boot. What stands in while
+    // it is unreachable is decided below, and it is NOT the baked copy when a
+    // live overlay has been seen before.
     const res = await fetch(`${apiBase}/v1/config`, {
       headers: { accept: "application/json" },
       signal: AbortSignal.timeout(4000),
     });
-    if (!res.ok) return base;
+    if (!res.ok) return overlayOrBase(bundledRaw, base);
     const cloudRaw = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    rememberOverlay(cloudRaw);
     const baseRaw = (bundledRaw && typeof bundledRaw === "object" && !Array.isArray(bundledRaw)
       ? bundledRaw
       : {}) as Record<string, unknown>;
-    if (!cloudRaw || typeof cloudRaw !== "object" || Array.isArray(cloudRaw)) return base;
+    if (!cloudRaw || typeof cloudRaw !== "object" || Array.isArray(cloudRaw)) return overlayOrBase(bundledRaw, base);
     const layered: Record<string, unknown> = { ...baseRaw };
     for (const [key, val] of Object.entries(cloudRaw)) {
       const prev = layered[key];
@@ -1417,9 +1420,74 @@ async function fetchCloudConfigOverlay(bundledRaw: unknown, base: OslerConfig): 
     }
     return mergeConfig(layered);
   } catch {
-    // keep the baked config
-    return base;
+    return overlayOrBase(bundledRaw, base);
   }
+}
+
+/**
+ * The last live overlay this browser saw, so a failed fetch cannot re-enable an
+ * engine an admin turned off.
+ *
+ * THE RULE: a failed fetch must never re-enable something an admin turned off.
+ * The baked config is a BUILD-TIME document and every engine in it reads
+ * `enabled: true`; the admin's toggles live in the Worker. So falling back to
+ * the baked copy on a timeout, a 5xx or an offline boot silently restored an
+ * engine the owner had removed - the OSCE route opened, and the loader served
+ * bundled /osler-content/ packs, which is the one thing "remove OSCE" promises
+ * cannot happen.
+ *
+ * DELIBERATELY NO EXPIRY. A stale overlay can only be wrong in the direction of
+ * showing something that was later disabled, and that direction is the one this
+ * exists to prevent; any expiry added here would have to fall back to the
+ * last-known-good overlay rather than the baked config, at which point it is the
+ * same value with more moving parts. A fresh install has no overlay, and there
+ * the baked copy is the correct first answer - the only case where it wins.
+ *
+ * Storage failures are not errors: a private-mode browser with no localStorage
+ * behaves exactly as it did before this existed, on the baked copy.
+ */
+const OVERLAY_KEY = "osler-config-overlay:v1";
+
+function rememberOverlay(raw: unknown): void {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+  // A browser with no storage keeps the live fetch for this page load and
+  // nothing more, which is what it did before this existed.
+  writeLocal(OVERLAY_KEY, JSON.stringify(raw));
+}
+
+function storedOverlay(): Record<string, unknown> | null {
+  try {
+    const raw = readLocal(OVERLAY_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What to serve when the live overlay could not be read: the last one this
+ * browser saw, merged over the baked copy the same way a fresh one would be,
+ * or the baked copy when there has never been one.
+ */
+function overlayOrBase(bundledRaw: unknown, base: OslerConfig): OslerConfig {
+  const stored = storedOverlay();
+  if (!stored) return base;
+  const baseRaw = (bundledRaw && typeof bundledRaw === "object" && !Array.isArray(bundledRaw)
+    ? bundledRaw
+    : {}) as Record<string, unknown>;
+  const layered: Record<string, unknown> = { ...baseRaw };
+  for (const [key, val] of Object.entries(stored)) {
+    const prev = layered[key];
+    layered[key] =
+      val && typeof val === "object" && !Array.isArray(val) &&
+      prev && typeof prev === "object" && !Array.isArray(prev)
+        ? { ...(prev as Record<string, unknown>), ...(val as Record<string, unknown>) }
+        : val;
+  }
+  return mergeConfig(layered);
 }
 
 /**
