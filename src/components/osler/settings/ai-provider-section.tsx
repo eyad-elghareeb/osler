@@ -93,6 +93,21 @@ function providerLabel(provider: string): string {
   }
 }
 
+/**
+ * The same object, key order and all.
+ *
+ * `ai` is rebuilt by patches (`{...prev.voice, ...patch}`), so its keys can come
+ * back in a different order than the object the server sent. A plain
+ * JSON.stringify comparison would then call an untouched screen dirty and light
+ * the Save for a change nobody made.
+ */
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+    return Object.fromEntries(Object.entries(item as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)));
+  });
+}
+
 /** Dollars, at the precision a cap is written in. */
 function money(value: number): string {
   return `$${value.toFixed(2)}`;
@@ -120,6 +135,8 @@ export function AiProviderSettingsSection() {
   const [error, setError] = React.useState<string | null>(null);
   const [voiceModels, setVoiceModels] = React.useState<VoiceModelRow[]>([]);
   const [voiceModelsFailed, setVoiceModelsFailed] = React.useState(false);
+  /** The ai section as the server last confirmed it, for the dirty check. */
+  const [baseline, setBaseline] = React.useState<string>("");
 
   React.useEffect(() => {
     let cancelled = false;
@@ -143,6 +160,10 @@ export function AiProviderSettingsSection() {
             ? section
             : { ...section, voice: { ...voiceCatalog.value.settings } },
         );
+        const loaded = section.voice || !voiceCatalog.ok
+          ? section
+          : { ...section, voice: { ...voiceCatalog.value.settings } };
+        setBaseline(stableJson(loaded));
         if (voiceCatalog.ok) setVoiceModels(voiceCatalog.value.models ?? []);
         setVoiceModelsFailed(!voiceCatalog.ok);
         setInstanceKeysFailed(!keys.ok);
@@ -163,6 +184,8 @@ export function AiProviderSettingsSection() {
   }, [reloadKey]);
 
   const order = ai.providers?.length ? ai.providers : ["deepseek"];
+  /** True when the screen holds something the server has not confirmed. */
+  const dirty = baseline !== "" && stableJson(ai) !== baseline;
 
   const setFeature = (feature: string, patch: FeatureSettings) => {
     setAi((prev) => ({
@@ -179,6 +202,7 @@ export function AiProviderSettingsSection() {
     try {
       await aiApi.putConfig(updated);
       setConfig(updated);
+      setBaseline(stableJson(ai));
       toast({ title: t("admin.ai.saved") });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -334,10 +358,6 @@ export function AiProviderSettingsSection() {
             />
           </FormField>
         </div>
-        <Button onClick={save} disabled={saving} className="w-full sm:w-auto">
-          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
-          <span className="ms-2">{t("admin.ai.save")}</span>
-        </Button>
       </Card>
 
       <Card className="p-6 space-y-4">
@@ -620,6 +640,22 @@ export function AiProviderSettingsSection() {
       </Card>
 
       {error ? <p className="text-xs text-destructive">{error}</p> : null}
+      {/* One Save for one config object, at the end of the stack: that is where a
+          person finishes reading the screen. It used to sit inside the allowance
+          card, so editing a voice rate meant scrolling up past two cards to press
+          a button that lived in a third. A second Save on the voice card would
+          have been the wrong fix - two buttons writing one object, each looking
+          authoritative for its own card while PUTting the whole thing. */}
+      <div className="sticky bottom-2 z-10 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card/95 p-3 shadow-e2 backdrop-blur">
+        <p className="text-xs text-muted-foreground">
+          {dirty ? t("admin.ai.unsaved") : t("admin.ai.noChanges")}
+        </p>
+        <Button onClick={save} disabled={saving || !dirty} className="w-full sm:w-auto">
+          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+          <span className="ms-2">{dirty ? t("admin.ai.saveChanges") : t("admin.ai.savedClean")}</span>
+        </Button>
+      </div>
+
     </div>
   );
 }

@@ -211,42 +211,29 @@ const voiceSaveFlow = {
     const rate = page.getByLabel(/Metered rate/i).first();
     await rate.fill("500000");
     await page.waitForTimeout(400);
-    // Which Save saves THIS card? The AI providers section stacks several cards,
-    // and the first button named "Save" on the page is not necessarily the one
-    // that carries the rate. Two controls with one name is how the panel's route
-    // was misnamed twice tonight; here it would mean the flow proved a different
-    // card and called it the voice panel's save.
+    // One config object, one Save. The screen's Save sits at the end of the card
+    // stack, and the flow asserts that there is exactly one: two buttons writing
+    // one object each look authoritative for their own card while PUTting the
+    // whole thing, which is how a screen ends up with two answers to one value.
     const saves = await page.evaluate(() => {
-      const field = document.querySelector("#ai-voice-model");
       const nameOf = (b) => ((b.getAttribute("aria-label") || b.textContent || "").replace(/\s+/g, " ").trim().toLowerCase());
-      const all = [...document.querySelectorAll("button")].filter((b) => nameOf(b) === "save");
-      const nearest = field
-        ? all.findIndex((b) => {
-            let el = field;
-            while (el) { if (el.contains(b)) return true; el = el.parentElement; }
-            return false;
-          })
-        : -1;
-      return {
-        count: all.length,
-        nearest,
-        headings: all.map((b) => {
-          let el = b;
-          while (el && !el.querySelector("h3")) el = el.parentElement;
-          return (el?.querySelector("h3")?.textContent || "(no heading)").replace(/\s+/g, " ").trim();
-        }),
-      };
+      const all = [...document.querySelectorAll("button")].filter((b) => nameOf(b).startsWith("save"));
+      return { count: all.length, labels: all.map(nameOf), disabled: all.map((b) => b.disabled) };
     });
     if (!saves.count) throw new Error("the voice panel has no Save control");
-    if (saves.nearest === -1) {
+    if (saves.count > 1) {
       throw new Error(
-        `no Save control belongs to the card that holds the Voice model field, so the rate has no save path. ` +
-          `${saves.count} Save control(s) on the page, under: ${saves.headings.join(" | ")}`,
+        `the screen has ${saves.count} Save controls (${saves.labels.join(", ")}) for one config object: ` +
+          `each one looks authoritative for its own card while saving all of them`,
       );
     }
-    const save = page.getByRole("button", { name: /^\s*save\s*$/i }).nth(saves.nearest);
-    // What actually left the page: method, URL and body. A PUT that carried the
-    // wrong block is a different bug from a PUT that never went out.
+    const save = page.getByRole("button", { name: /^\s*save/i }).first();
+    if (saves.disabled[0]) {
+      throw new Error(
+        "the rate was changed and the screen's Save is still disabled: the button is not tracking the edit, " +
+          "so an admin cannot tell whether his change is pending",
+      );
+    }
     const writes = [];
     const recordWrite = (request) => {
       if (request.method() === "GET") return;
