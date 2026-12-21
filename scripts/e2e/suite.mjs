@@ -48,8 +48,9 @@ import { dialogOrigins, resetDialogOrigins } from "./lib/dialogs.mjs";
 // runner before any flow ran, and the job would come back green with "0 of 0".
 // A run that executes nothing must never look like a run that passed.
 let specs = [];
+let optInSpecs = [];
 try {
-  ({ specs } = await import("./specs/index.mjs"));
+  ({ specs, optInSpecs } = await import("./specs/index.mjs"));
 } catch (e) {
   const detail = String(e && (e.stack || e.message) || e);
   console.error(`\nFAIL  the spec registry did not load, so NO FLOW RAN: ${detail.split("\n").slice(0, 6).join(" | ")}`);
@@ -124,7 +125,12 @@ function matches(name) {
   return onlyParts.some((part) => haystack.includes(part.toLowerCase()));
 }
 
-const selected = specs
+// An opt-in spec (the visual sweep) runs only when --only names it. Without
+// this it would either run on every push - minutes of wall-clock on the suite's
+// critical path - or sit in the registry as dead code.
+const runnable = onlyParts ? [...specs, ...optInSpecs] : specs;
+
+const selected = runnable
   .map((spec) => ({
     ...spec,
     flows: spec.flows.filter((f) => matches(`${spec.name} ${f.name}`) && (!routeFilter || spec.name !== "routes" || (f.covers || []).some((c) => routeFilter.includes(c)))),
@@ -134,7 +140,7 @@ const selected = specs
 if (flag("--list")) {
   for (const spec of selected) {
     console.log(`${spec.name}  (${spec.role || "admin"})`);
-    for (const flow of spec.flows) console.log(`  ${flow.name}  covers ${flow.covers.join(", ")}`);
+    for (const flow of spec.flows) console.log(`  ${flow.name}  covers ${(flow.covers || []).join(", ") || "(no routes: this spec photographs, it does not test)"}`);
   }
   process.exit(0);
 }

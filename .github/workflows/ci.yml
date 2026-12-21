@@ -218,6 +218,56 @@ jobs:
             /tmp/e2e-ui-shots
           if-no-files-found: ignore
 
+  sweep:
+    # THE VISUAL SWEEP. Every route, photographed at 390, 820 and 1280, as a
+    # student and as an admin - and no verdicts, which is why it is its own job.
+    # The suite's shots only exist for flows that failed or shot on purpose, so
+    # no admin surface, no error state and no permission state appeared in any
+    # run, and the screens that pass quietly were never looked at. This makes the
+    # evidence exist on every run.
+    #
+    # Parallel with the UI job on purpose: the cost is wall-clock, not bytes, and
+    # putting it on the suite's critical path would make it the first thing
+    # somebody turns off. If the runner has no capacity for two Chrome jobs the
+    # two serialise - that is a fact to measure, not to assume.
+    name: "Sweep: every route photographed"
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      NEXT_PUBLIC_SITE_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      # It cannot fail for a route's sake: a route that throws, redirects or
+      # renders nothing is captured and named in the manifest. The only failure
+      # is capturing nothing at all.
+      - name: Photograph every route
+        timeout-minutes: 20
+        env:
+          E2E_SERVER: prod
+        run: npm run test:ui:sweep
+
+      - name: Sweep manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-sweep
+          # The manifest says what was captured and what could not be, with each
+          # painted block's opening words - so a page of blank shots cannot look
+          # like a success from a count.
+          path: |
+            /tmp/e2e-ui-sweep.json
+            /tmp/e2e-ui-shots
+          if-no-files-found: ignore
+
   worker:
     name: "Worker: typecheck, tests"
     runs-on: ubuntu-latest
