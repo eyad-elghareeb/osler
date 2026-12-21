@@ -2147,6 +2147,54 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
   animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
+/* ── A tag row that cannot push the screen ────────────────────────────────
+ * The Custom tab's tag filter renders one chip per tag in the selected packs,
+ * and a big pack carries hundreds. The row used to wrap without a bound, so
+ * the rest of the tab was pushed off the bottom of the screen.
+ *
+ * Three rows of pills is the cap (~8.5rem at the default pill height and gap).
+ * A short list never reaches it, so nothing scrolls and no fade appears - the
+ * containment only exists where the data actually grows.
+ *
+ * The fade is a mask on the scroller, and it is applied only in the direction
+ * there is more to scroll (the class is toggled from scrollTop). A shadow was
+ * the obvious alternative and is wrong: inside a scrolling box it travels with
+ * the content and vanishes exactly at the bottom edge, which is the moment the
+ * affordance is most needed. Same treatment as .osler-page--fade-* above.
+ */
+.osler-tag-scroll {
+  max-height: 8.5rem;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding-inline-end: 2px;
+}
+.osler-tag-scroll--fade-bottom {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent 100%);
+}
+.osler-tag-scroll--fade-top {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 28px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 28px);
+}
+/* One mask when both edges are active, so the two never fight over the
+ * property - the same reason the page scroller pairs its classes. */
+.osler-tag-scroll--fade-top.osler-tag-scroll--fade-bottom {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 28px,
+    #000 calc(100% - 28px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 28px,
+    #000 calc(100% - 28px),
+    transparent 100%
+  );
+}
+
 /* ── Covered content stops ────────────────────────────────────────────────
  * While a modal is up, the page under it holds its frame instead of carrying
  * on: animations pause, so nothing behind the overlay keeps moving while the
