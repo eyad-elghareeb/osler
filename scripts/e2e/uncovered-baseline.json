@@ -10,7 +10,6 @@
     "/admin/notifications",
     "/admin/pipeline",
     "/admin/review",
-    "/admin/settings",
     "/admin/tickets",
     "/admin/users",
     "/mcp-authorize",
