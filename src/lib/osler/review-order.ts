@@ -8,7 +8,7 @@
  *   1. what the student got wrong or marked themselves (their own signal, and
  *      the only tier that is never weighted — a student's mistake outranks any
  *      admin's priority);
- *   2. questions from a file an admin gave a weight to, heaviest file first;
+ *   2. questions from a weighted file, heaviest file first;
  *   3. questions never seen;
  *   4. everything else, in pack order.
  *
@@ -17,6 +17,16 @@
  * clock, and the weak-topic set, so this module can be pinned by a test and so
  * a review list can never disagree with the Tracker about what "wrong" means.
  *
+ * The second tier is `weightedFile`, and the name is the whole point: a
+ * question in it is here because the FILE carries a weight, not because that
+ * question appeared on a past exam. Nothing in this app knows per-question
+ * provenance - the weight is one number an admin set on a file, usually from a
+ * subject-level statistic such as how often that subject's final recycles
+ * earlier questions, and a question inherits it by sitting in the file. The
+ * tier used to be called "past exam", which claimed a per-question fact that
+ * does not exist: do not reintroduce that name, and do not add a field here
+ * that pretends to know where a question was asked before.
+ *
  * Scores are integers in bands. A tier's base is high enough that no bonus can
  * lift an item past the tier above it — the invariant is asserted as a property
  * over the tables in `scripts/test-review-order.mjs`, so changing a weight
@@ -24,14 +34,14 @@
  * interleaving the tiers.
  */
 
-export type ReviewTier = "wrong" | "pastExam" | "unseen" | "rest";
+export type ReviewTier = "wrong" | "weightedFile" | "unseen" | "rest";
 
 /** Tier bases, highest first. Order of this list is the reading order. */
-export const REVIEW_TIER_ORDER: readonly ReviewTier[] = ["wrong", "pastExam", "unseen", "rest"] as const;
+export const REVIEW_TIER_ORDER: readonly ReviewTier[] = ["wrong", "weightedFile", "unseen", "rest"] as const;
 
 export const REVIEW_TIER_BASE: Readonly<Record<ReviewTier, number>> = {
   wrong: 1000,
-  pastExam: 600,
+  weightedFile: 600,
   unseen: 300,
   rest: 100,
 };
@@ -76,7 +86,7 @@ export const RECENCY_BANDS: ReadonlyArray<{ withinDays: number; points: number }
  *  the maximum is the better of them. */
 export const REVIEW_TIER_BONUS_MAX: Readonly<Record<ReviewTier, number>> = {
   wrong: 320,
-  pastExam: 215,
+  weightedFile: 215,
   unseen: 15,
   rest: 0,
 };
@@ -124,7 +134,7 @@ export interface RankedReview {
   reason: ReviewReason;
 }
 
-export type ReviewReasonKey = "wrong" | "flagged" | "pastExam" | "unseen" | "rest" | "dismissed";
+export type ReviewReasonKey = "wrong" | "flagged" | "weightedFile" | "unseen" | "rest" | "dismissed";
 
 export interface ReviewReason {
   key: ReviewReasonKey;
@@ -181,7 +191,7 @@ export function hasWeakTopic(candidate: ReviewCandidate, weakTopics?: ReadonlySe
  */
 export function tierOf(candidate: ReviewCandidate): ReviewTier {
   if (candidate.wrong || candidate.flagged) return "wrong";
-  if (normalizeWeight(candidate.fileWeight) > 0) return "pastExam";
+  if (normalizeWeight(candidate.fileWeight) > 0) return "weightedFile";
   if (isUnseen(candidate)) return "unseen";
   return "rest";
 }
@@ -199,7 +209,7 @@ export function bonusPoints(candidate: ReviewCandidate, context: ReviewContext):
     if (candidate.flagged && !candidate.wrong) points += FLAG_POINTS;
     return points;
   }
-  if (tier === "pastExam") {
+  if (tier === "weightedFile") {
     points += normalizeWeight(candidate.fileWeight) * REVIEW_WEIGHT_POINTS_PER_UNIT;
   }
   if (hasWeakTopic(candidate, context.weakTopics)) points += WEAK_TOPIC_POINTS;
@@ -219,7 +229,7 @@ export function reasonFor(candidate: ReviewCandidate, context: ReviewContext): R
     if (candidate.wrong) return { key: "wrong", params: { n: Math.max(1, wrongCount(candidate)) } };
     return { key: "flagged", params: {} };
   }
-  if (tier === "pastExam") return { key: "pastExam", params: {} };
+  if (tier === "weightedFile") return { key: "weightedFile", params: {} };
   if (tier === "unseen") return { key: "unseen", params: {} };
   return { key: "rest", params: {} };
 }
@@ -256,7 +266,7 @@ export function rankReview(candidates: readonly ReviewCandidate[], context: Revi
 
 /** Count per tier, for the section headers. */
 export function reviewTierCounts(ranked: readonly RankedReview[]): Record<ReviewTier, number> {
-  const counts: Record<ReviewTier, number> = { wrong: 0, pastExam: 0, unseen: 0, rest: 0 };
+  const counts: Record<ReviewTier, number> = { wrong: 0, weightedFile: 0, unseen: 0, rest: 0 };
   for (const item of ranked) counts[item.tier] += 1;
   return counts;
 }

@@ -113,7 +113,7 @@ function answerParts(question: PoolQuestion): { labels: string; text: string } {
 export function ReviewTab() {
   const { t } = useI18n();
   const [state, setState] = React.useState<"loading" | "ready" | "empty">("loading");
-  const [data, setData] = React.useState<ReviewLoad>({ rows: [], packs: 0, failedPacks: 0, counts: { wrong: 0, pastExam: 0, unseen: 0, rest: 0 }, seen: 0 });
+  const [data, setData] = React.useState<ReviewLoad>({ rows: [], packs: 0, failedPacks: 0, counts: { wrong: 0, weightedFile: 0, unseen: 0, rest: 0 }, seen: 0 });
   const [mode, setMode] = React.useState<"order" | "topic">("order");
   const [cursor, setCursor] = React.useState(0);
   const rowRefs = React.useRef<Map<string, HTMLElement>>(new Map());
@@ -259,8 +259,8 @@ export function ReviewTab() {
         return t("review.reason.wrong", { n: reason.params.n ?? 1 });
       case "flagged":
         return t("review.reason.flagged");
-      case "pastExam":
-        return t("review.reason.pastExam", { file: packTitle });
+      case "weightedFile":
+        return t("review.reason.weightedFile", { file: packTitle });
       case "unseen":
         return t("review.reason.unseen");
       case "dismissed":
@@ -279,7 +279,7 @@ export function ReviewTab() {
             {t("review.counts", {
               total: data.rows.length,
               wrong: data.counts.wrong,
-              weighted: data.counts.pastExam,
+              weighted: data.counts.weightedFile,
               unseen: data.counts.unseen,
             })}
           </p>

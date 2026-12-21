@@ -95,7 +95,7 @@ const computedMax = {
   // question that is here for the flag alone, so the maximum is the better of
   // the two paths rather than their sum.
   wrong: Math.max(WRONG_REPEAT_POINTS * WRONG_REPEAT_CAP + maxRecency, maxRecency + FLAG_POINTS),
-  pastExam: REVIEW_WEIGHT_MAX * REVIEW_WEIGHT_POINTS_PER_UNIT + WEAK_TOPIC_POINTS,
+  weightedFile: REVIEW_WEIGHT_MAX * REVIEW_WEIGHT_POINTS_PER_UNIT + WEAK_TOPIC_POINTS,
   unseen: WEAK_TOPIC_POINTS,
   rest: 0,
 };
@@ -128,7 +128,7 @@ const allBonuses = {
     candidate({ wrong: true, attempts: 9, correctCount: 4, lastTouched: NOW - 1000, flagged: true }),
     candidate({ wrong: true, attempts: 9, correctCount: 4, lastTouched: NOW - 1000 }),
   ],
-  pastExam: [candidate({ fileWeight: REVIEW_WEIGHT_MAX, tags: ["weak"] })],
+  weightedFile: [candidate({ fileWeight: REVIEW_WEIGHT_MAX, tags: ["weak"] })],
   unseen: [candidate({ tags: ["weak"] })],
   rest: [candidate({ attempts: 1, correctCount: 1, lastTouched: NOW - 40 * DAY })],
 };
@@ -162,8 +162,8 @@ for (const { c, score } of example) {
 const ranked = rankReview(example.map((e) => e.c), { now: NOW, weakTopics });
 eq(ranked.map((r) => r.candidate.id), ["a", "b", "c", "d", "e", "f"], "the worked example ranks in the expected order");
 eq(ranked.map((r) => r.score), [1240, 1120, 795, 680, 315, 100], "the ranked scores are the worked example's");
-eq(ranked.map((r) => r.tier), ["wrong", "wrong", "pastExam", "pastExam", "unseen", "rest"], "each item lands in its tier");
-eq(reviewTierCounts(ranked), { wrong: 2, pastExam: 2, unseen: 1, rest: 1 }, "tier counts match the list");
+eq(ranked.map((r) => r.tier), ["wrong", "wrong", "weightedFile", "weightedFile", "unseen", "rest"], "each item lands in its tier");
+eq(reviewTierCounts(ranked), { wrong: 2, weightedFile: 2, unseen: 1, rest: 1 }, "tier counts match the list");
 
 /* ── tiers never interleave, whatever the input ─────────────────────── */
 
@@ -226,7 +226,7 @@ const cold = [
 ];
 const coldRanked = rankReview(cold, { now: NOW });
 eq(coldRanked.map((r) => r.candidate.id), ["heavy", "light", "none-2", "none"], "with no history, weighted files lead by weight and the rest keep pack order");
-eq(coldRanked.map((r) => r.reason.key), ["pastExam", "pastExam", "unseen", "unseen"], "cold-start reasons are the file and unseen");
+eq(coldRanked.map((r) => r.reason.key), ["weightedFile", "weightedFile", "unseen", "unseen"], "cold-start reasons are the file and unseen");
 
 const noWeights = cold.map((c) => candidate({ ...c, fileWeight: 0 }));
 eq(rankReview(noWeights, { now: NOW }).map((r) => r.reason.key), ["unseen", "unseen", "unseen", "unseen"], "with no weights at all, nothing is exam material");
@@ -240,7 +240,7 @@ eq(normalizeWeight(-5), 0, "a negative weight is zero");
 eq(normalizeWeight(40), 40, "a weight in range is kept");
 eq(normalizeWeight(500), REVIEW_WEIGHT_MAX, "a weight above the scale is clamped");
 eq(scoreCandidate(candidate({ fileWeight: 500 }), { now: NOW }), scoreCandidate(candidate({ fileWeight: REVIEW_WEIGHT_MAX }), { now: NOW }), "a clamped weight scores like the maximum");
-eq(tierOf(candidate({ fileWeight: 0.5 })), "pastExam", "any positive weight makes the file exam material");
+eq(tierOf(candidate({ fileWeight: 0.5 })), "weightedFile", "any positive weight makes the file exam material");
 
 /* ── a dismissed question is not a mistake ──────────────────────────── */
 
