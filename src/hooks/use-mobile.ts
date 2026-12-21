@@ -17,11 +17,19 @@ export function useIsMobile() {
 
   React.useEffect(() => {
     const mql = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`)
-    const onChange = () => {
-      setIsMobile(window.innerWidth < MOBILE_BREAKPOINT)
-    }
+    // `mql.matches`, not `window.innerWidth`. The initialiser above may read
+    // innerWidth because nothing else exists on the first render and the phone
+    // must paint its layout immediately; a LISTENER may not, because the value
+    // it would read is whatever the browser has got round to updating. On iOS
+    // during an orientation change the media-query change can be delivered
+    // while innerWidth still reports the old width, so a listener that
+    // re-derived from it stored the old answer - and since the query never
+    // changed again, nothing corrected it until a reload. That was the stuck
+    // split/swipe mode on his iPad. The query's own `matches` is the answer the
+    // browser keeps consistent, so it is the only thing a listener may write.
+    const onChange = () => setIsMobile(mql.matches)
     mql.addEventListener("change", onChange)
-    setIsMobile(window.innerWidth < MOBILE_BREAKPOINT)
+    setIsMobile(mql.matches)
     return () => mql.removeEventListener("change", onChange)
   }, [])
 
@@ -40,11 +48,11 @@ export function useIsTablet() {
 
   React.useEffect(() => {
     const mql = window.matchMedia(`(min-width: ${MOBILE_BREAKPOINT}px) and (max-width: ${TABLET_MAX_BREAKPOINT - 1}px)`)
-    const onChange = () => {
-      setIsTablet(window.innerWidth >= MOBILE_BREAKPOINT && window.innerWidth < TABLET_MAX_BREAKPOINT)
-    }
+    // Same rule as useIsMobile above: the listener writes the query's answer,
+    // never a fresh innerWidth read.
+    const onChange = () => setIsTablet(mql.matches)
     mql.addEventListener("change", onChange)
-    setIsTablet(window.innerWidth >= MOBILE_BREAKPOINT && window.innerWidth < TABLET_MAX_BREAKPOINT)
+    setIsTablet(mql.matches)
     return () => mql.removeEventListener("change", onChange)
   }, [])
 

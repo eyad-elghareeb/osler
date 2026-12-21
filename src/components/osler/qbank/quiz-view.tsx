@@ -456,15 +456,26 @@ export function QuizView({
   const cellWidthRef = React.useRef(0);
   const [cellTick, setCellTick] = React.useState(0);
   const [fontsTick, setFontsTick] = React.useState(0);
+  // The viewport width, read from the element that actually has the width
+  // rather than from `window.innerWidth`. The initialiser may read innerWidth
+  // because the first render has nothing else; the observer may not, because on
+  // iOS during an orientation change `innerWidth` can still report the old
+  // width when the change is delivered, and a stored value written from it
+  // never gets corrected (see the note in hooks/use-mobile.ts - the same bug
+  // held the split/swipe mode on his iPad). A ResizeObserver reports the box as
+  // it is, so there is no stale read to store.
   const [windowW, setWindowW] = React.useState(() => (typeof window === "undefined" ? 1200 : window.innerWidth));
   React.useEffect(() => {
     let mounted = true;
-    window.addEventListener("resize", () => setWindowW(window.innerWidth));
+    const el = document.documentElement;
+    const observer = new ResizeObserver(() => setWindowW(el.clientWidth));
+    observer.observe(el);
     document.fonts?.ready.then(() => {
       if (mounted) setFontsTick(1);
     });
     return () => {
       mounted = false;
+      observer.disconnect();
     };
   }, []);
   // The rows wrapper mounts with its ref by the time this runs: measure the
@@ -846,10 +857,15 @@ export function QuizView({
   // ref timing issues with measuring a parent element.
   React.useEffect(() => {
     if (!mobileTabsActive) { setCarouselWidth(0); return; }
-    const measure = () => setCarouselWidth(window.innerWidth);
+    // Measured from the element, not from `window.innerWidth`: the same stale
+    // read that latched the split/swipe mode on iOS would also leave this
+    // carousel a rotation behind. A ResizeObserver reports the box as it is.
+    const el = document.documentElement;
+    const measure = () => setCarouselWidth(el.clientWidth);
     measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [mobileTabsActive]);
 
   // Glide to the active tab position when tab changes (button tap or swipe

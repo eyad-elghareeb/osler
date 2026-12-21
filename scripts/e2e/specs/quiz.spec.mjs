@@ -1254,13 +1254,13 @@ export const quizSpec = {
         if (start.layout !== "split") problems.push(`landscape at the start is "${start.layout}" (${start.viewport}), not "split"`);
 
         await page.setViewportSize(PORTRAIT);
-        await page.waitForTimeout(700);
+        await page.waitForTimeout(1_200);
         const portrait = await read(page);
         await shot("portrait");
         if (portrait.layout !== "tabs") problems.push(`portrait is "${portrait.layout}" (${portrait.viewport}), not "tabs" - a phone or a portrait tablet must swipe, never split`);
 
         await page.setViewportSize(LANDSCAPE);
-        await page.waitForTimeout(700);
+        await page.waitForTimeout(1_200);
         const back = await read(page);
         await shot("landscape-2");
         if (back.layout !== "split") {
@@ -1270,8 +1270,32 @@ export const quizSpec = {
           problems.push(`the question column is ${back.questionWidth}px wide after the rotation, ${start.questionWidth}px before it`);
         }
 
+        // Second pass, rotating BEFORE any answer. He said the swipe appears
+        // whichever order he does it in, so the mode must not depend on the
+        // answer - and the settle is a second per step, because a coalesced
+        // change notification is the other way this could latch.
+        await page.setViewportSize(LANDSCAPE);
+        await startSession(page);
+        await page.waitForTimeout(1_200);
+        const pre = [await read(page)];
+        await page.setViewportSize(PORTRAIT);
+        await page.waitForTimeout(1_200);
+        pre.push(await read(page));
+        await page.setViewportSize(LANDSCAPE);
+        await page.waitForTimeout(1_200);
+        pre.push(await read(page));
+        const expected = ["split", "tabs", "split"];
+        pre.forEach((state, i) => {
+          if (state.layout !== expected[i]) {
+            problems.push(`before answering, step ${i + 1} is "${state.layout}" (${state.viewport}), not "${expected[i]}"`);
+          }
+        });
+        const preShot = "/tmp/e2e-ui-shots/quiz-rotation-before-answering.png";
+        await page.screenshot({ path: preShot }).catch(() => {});
+        shots.push(preShot);
+
         if (problems.length) throw new Error(`the rotation does not return: ${problems.join("; ")}`);
-        return `split -> tabs -> split, question column ${start.questionWidth}px both times; ${shots.join(", ")}`;
+        return `split -> tabs -> split with and without an answer, question column ${start.questionWidth}px both times; ${shots.join(", ")}`;
       },
     },
     {
