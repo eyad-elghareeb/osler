@@ -44,7 +44,12 @@ export const studioSpec = {
       async run({ page }) {
         // The fixture PDF has two pages, so page 2 is a real destination and
         // page 1 is what a reader that ignored the parameter would show.
-        await page.goto(`${BASE}/pdfs/?article=${encodeURIComponent(PDF_UID)}&page=2`, {
+        // The reader is addressed by `?article=<file>` (an exact PDF file) or
+        // `?uid=<pack uid>` (a library pack that files one) - see the header of
+        // src/app/(app)/pdfs/page.tsx. PDF_UID is a uid, so it goes in `uid`:
+        // passed as `article` it addressed a file that does not exist and the
+        // page stayed on the library, which read as "the reader never mounted".
+        await page.goto(`${BASE}/pdfs/?uid=${encodeURIComponent(PDF_UID)}&page=2`, {
           waitUntil: "domcontentloaded",
           timeout: 120_000,
         });
