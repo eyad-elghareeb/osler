@@ -150,9 +150,29 @@ export const accountSpec = {
         }
 
         await page.reload({ waitUntil: "domcontentloaded" });
-        await page.waitForTimeout(1_800);
-        if (!(await text(page)).includes(marker)) {
-          throw new Error("the note did not survive a reload");
+        // The store holds it (checked above), so this half is about what the
+        // screen shows after a reload. Wait for the note to appear rather than
+        // for a fixed sleep, and when it does not, say what the list does show:
+        // a note filed somewhere the reload does not open is a different bug
+        // from a list that never reads the store, and the message has to tell
+        // them apart.
+        let shown = false;
+        const deadline = Date.now() + 10_000;
+        while (Date.now() < deadline) {
+          if ((await text(page)).includes(marker)) { shown = true; break; }
+          await page.waitForTimeout(500);
+        }
+        if (!shown) {
+          const listed = await page.evaluate(() =>
+            [...document.querySelectorAll("[data-note-title], li, [role='option'], button")]
+              .map((el) => (el.textContent || "").replace(/\s+/g, " ").trim())
+              .filter(Boolean)
+              .slice(0, 20),
+          );
+          throw new Error(
+            `the note is in the store but the screen does not show it after a reload. ` +
+              `The page lists: ${listed.join(" | ") || "(nothing)"}`,
+          );
         }
         return `created "${marker}", found in the notes store, survived a reload`;
       },
