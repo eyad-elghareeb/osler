@@ -23,7 +23,6 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
 import { haptic } from "@/lib/osler/native";
 import { usePlatform } from "@/hooks/use-platform";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
@@ -37,6 +36,7 @@ import {
 import {
   SettingsSection as Section,
   SettingsField as Field,
+  SettingsSwitch,
   TypographyControls,
   TypographyIcon as TypeIcon,
 } from "./settings-controls";
@@ -312,7 +312,7 @@ export function QuizSettingsPanel({
               description={t("qbank.settings.applyToChoices.desc")}
               row
             >
-              <Switch
+              <SettingsSwitch
                 checked={settings.textAffectsChoices}
                 onCheckedChange={(v) => update({ textAffectsChoices: v })}
               />
@@ -333,7 +333,7 @@ export function QuizSettingsPanel({
               description={t("qbank.settings.autoSubmit.desc")}
               row
             >
-              <Switch
+              <SettingsSwitch
                 checked={settings.autoSubmit}
                 onCheckedChange={(v) => update({ autoSubmit: v })}
               />
@@ -346,7 +346,7 @@ export function QuizSettingsPanel({
               description={t("qbank.settings.autoAdvance.desc")}
               row
             >
-              <Switch
+              <SettingsSwitch
                 checked={settings.autoAdvance ?? false}
                 onCheckedChange={(v) => update({ autoAdvance: v })}
               />
@@ -359,7 +359,7 @@ export function QuizSettingsPanel({
               description={t("qbank.settings.allowRetry.desc")}
               row
             >
-              <Switch
+              <SettingsSwitch
                 checked={settings.allowRetry ?? false}
                 onCheckedChange={(v) => update({ allowRetry: v })}
               />
@@ -372,7 +372,7 @@ export function QuizSettingsPanel({
               description={t("qbank.settings.confirmFinish.desc")}
               row
             >
-              <Switch
+              <SettingsSwitch
                 checked={settings.confirmFinish ?? true}
                 onCheckedChange={(v) => update({ confirmFinish: v })}
               />
@@ -384,7 +384,7 @@ export function QuizSettingsPanel({
               description={t("qbank.settings.scrolling.desc")}
               row
             >
-              <Switch
+              <SettingsSwitch
                 checked={settings.scrolling ?? false}
                 onCheckedChange={(v) => update({ scrolling: v })}
               />

@@ -14,6 +14,7 @@ import { Minus, Plus, Type } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
+import { Switch } from "@/components/ui/switch";
 
 export type SettingsFontFamily = "system" | "serif" | "sans" | "mono";
 
@@ -64,6 +65,27 @@ export function SettingsSection({
   );
 }
 
+/**
+ * The id of the label `SettingsField` just rendered, for the control inside it.
+ *
+ * A switch sits BESIDE its label, not inside it, so nothing ties the two
+ * together and a screen reader announces every switch in these panels as
+ * "switch" - auto-submit, retry and auto-advance all sound the same. The field
+ * publishes its label's id here and `SettingsSwitch` reads it, so the accessible
+ * name is the visible label itself and not a second copy of the words that can
+ * drift away from what a sighted user sees.
+ */
+const FieldLabelId = React.createContext<string | undefined>(undefined);
+
+/** A switch that takes its accessible name from the field's own label element. */
+export function SettingsSwitch({
+  className,
+  ...props
+}: React.ComponentProps<typeof Switch>) {
+  const labelId = React.useContext(FieldLabelId);
+  return <Switch aria-labelledby={labelId} className={className} {...props} />;
+}
+
 /** Labelled control slot. `row` lays the control out beside the label, for
  *  switches; the default stacks it under, for grids and steppers. */
 export function SettingsField({
@@ -79,25 +101,32 @@ export function SettingsField({
   row?: boolean;
   children: React.ReactNode;
 }) {
+  const labelId = React.useId();
   if (row) {
     return (
       <div className="flex items-start justify-between gap-3">
         <div className="flex-1 min-w-0 space-y-1">
-          <label className="text-2xs font-semibold text-foreground block">{label}</label>
+          <label id={labelId} className="text-2xs font-semibold text-foreground block">
+            {label}
+          </label>
           {description && (
             <p className="text-2xs text-muted-foreground leading-relaxed">
               {description}
             </p>
           )}
         </div>
-        <div className="shrink-0 pt-0.5">{children}</div>
+        <div className="shrink-0 pt-0.5">
+          <FieldLabelId.Provider value={labelId}>{children}</FieldLabelId.Provider>
+        </div>
       </div>
     );
   }
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2">
-        <label className="text-2xs font-semibold text-foreground">{label}</label>
+        <label id={labelId} className="text-2xs font-semibold text-foreground">
+          {label}
+        </label>
         {hint && (
           <span className="text-2xs font-mono tabular-nums text-muted-foreground">
             {hint}
@@ -109,7 +138,9 @@ export function SettingsField({
           {description}
         </p>
       )}
-      <div>{children}</div>
+      <div>
+        <FieldLabelId.Provider value={labelId}>{children}</FieldLabelId.Provider>
+      </div>
     </div>
   );
 }
