@@ -584,11 +584,17 @@ export const settingsSpec = {
           // The Cloudflare section lives on the Performance tab, not on the
           // default Platform usage tab: looking for it there is why the first
           // run reported "no Cloudflare section" with the page rendering fine.
-          const perfTab = page.getByRole("tab", { name: /performance|الأداء/i }).first();
-          const perfButton = page.getByRole("button", { name: /^\s*performance|الأداء/i }).first();
-          if (await perfTab.count()) await perfTab.click({ timeout: 15_000 }).catch(() => {});
-          else if (await perfButton.count()) await perfButton.click({ timeout: 15_000 }).catch(() => {});
-          await page.waitForTimeout(800);
+          // The tab strip is a SegmentedControl: a role=radiogroup of
+          // role=radio buttons, so neither getByRole("tab") nor
+          // getByRole("button", {name}) matches it - the first version clicked
+          // nothing and reported the panel missing.
+          const perfTab = page.getByRole("radio", { name: /performance|الأداء/i }).first();
+          const clicked = await perfTab.click({ timeout: 15_000 }).then(() => true).catch(() => false);
+          if (!clicked) {
+            problems.push(`${tag}: the Performance tab could not be selected, so the Cloudflare section was never mounted`);
+            continue;
+          }
+          await page.waitForTimeout(1200);
           const heading = page.getByText(/cloudflare/i).first();
           const found = await heading.waitFor({ timeout: 60_000 }).then(() => true).catch(() => false);
           if (!found) {
