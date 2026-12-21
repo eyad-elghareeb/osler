@@ -19,6 +19,19 @@
  */
 import { verdictFor, BEHAVIOUR_VERBS, NOT_VERBS } from "./lib/claim.mjs";
 
+const CLAIM = "runs: the claim rule over its own corpus, and the ratchet over its own count";
+
+/**
+ * The corpus below is source text handed to the rule, so it has to spell the
+ * marker the rule looks for. Written literally, this file's own cases read as
+ * this file's own CLAIM - audit:claim-text picked the first one up and failed
+ * this script for a claim it never made, which is the audit working: a fixture
+ * that looks like an assignment is indistinguishable from one. The marker is
+ * therefore assembled, so the only `const CLAIM =` in this file is the line
+ * above, and each case still reaches the rule as the real thing.
+ */
+const sample = (expr) => "const CLAIM" + " = " + expr;
+
 const failures = [];
 const eq = (actual, expected, label) => {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -29,20 +42,20 @@ const eq = (actual, expected, label) => {
 /** [label, source, expected ok, expected matched verb] */
 const cases = [
   // ── must go red ──
-  ["the baseline behaviour claim", 'const CLAIM = "source: the panel closes on Escape";', false, "closes"],
-  ["a capitalised verb mid-sentence", 'const CLAIM = "source: Escape Closes the dock";', false, "closes"],
-  ["a verb inside a template with a placeholder", 'const CLAIM = `source: the dock closes when ${key} is pressed`;', false, "closes"],
-  ["a claim split by concatenation", 'const CLAIM = "source: the dock cl" + "oses";', false, "closes"],
+  ["the baseline behaviour claim", sample('"source: the panel closes on Escape";'), false, "closes"],
+  ["a capitalised verb mid-sentence", sample('"source: Escape Closes the dock";'), false, "closes"],
+  ["a verb inside a template with a placeholder", sample('`source: the dock closes when ${key} is pressed`;'), false, "closes"],
+  ["a claim split by concatenation", sample('"source: the dock cl" + "oses";'), false, "closes"],
   ["no claim at all", "// this check says nothing about itself", false, null],
-  ["two claims, one dirty", 'const CLAIM = "source: the handler is declared once";\nconst CLAIM = "source: the panel closes";', false, "closes"],
-  ["a claim that is not a literal", "const CLAIM = someFunction();", false, null],
-  ["a claim with no prefix", 'const CLAIM = "the panel closes on Escape";', false, null],
+  ["two claims, one dirty", sample('"source: the handler is declared once";\n' + "const CLAIM" + ' = "source: the panel closes";'), false, "closes"],
+  ["a claim that is not a literal", sample("someFunction();"), false, null],
+  ["a claim with no prefix", sample('"the panel closes on Escape";'), false, null],
 
   // ── must stay green ──
-  ["the false-positive guard: a source fact", 'const CLAIM = "source: the handler is declared exactly once";', true, null],
-  ["calls is not a behaviour verb", 'const CLAIM = "source: the effect registers a keydown listener and calls onClose()";', true, null],
-  ["any runs: claim", 'const CLAIM = "runs: the panel closes on Escape";', true, null],
-  ["a source claim about a selector", 'const CLAIM = "source: the modal selector is [role=dialog][aria-modal=true]";', true, null],
+  ["the false-positive guard: a source fact", sample('"source: the handler is declared exactly once";'), true, null],
+  ["calls is not a behaviour verb", sample('"source: the effect registers a keydown listener and calls onClose()";'), true, null],
+  ["any runs: claim", sample('"runs: the panel closes on Escape";'), true, null],
+  ["a source claim about a selector", sample('"source: the modal selector is [role=dialog][aria-modal=true]";'), true, null],
 ];
 
 for (const [label, source, expectedOk, expectedVerb] of cases) {
@@ -58,7 +71,7 @@ for (const [label, source, expectedOk, expectedVerb] of cases) {
  * grew and somebody should say why.
  */
 for (const verb of ["dismisses", "tears", "lands", "settles"]) {
-  const verdict = verdictFor(`const CLAIM = "source: the panel ${verb} on Escape";`);
+  const verdict = verdictFor(sample(`"source: the panel ${verb} on Escape";`));
   eq(verdict.ok, true, `"${verb}" is a documented gap and must not be silently enforced`);
 }
 
