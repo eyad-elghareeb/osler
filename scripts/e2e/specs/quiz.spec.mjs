@@ -58,6 +58,35 @@ const pageText = async (page) => (await page.locator("body").innerText()).replac
  * one-column assertion for entirely the wrong reason.
  */
 async function startSession(page) {
+  // Flows in this file share one browser context, so an in-progress session
+  // left by an earlier flow is resumed instead of the fixture pack being
+  // started - which is how the action-bar flow failed on dev with a different
+  // pack's question on screen ("2/2") while it passed on its own branch. Drop
+  // the active session before starting, and only that key: progress records
+  // are the flows' own business and are left alone.
+  await page.goto(`${BASE}/qbank/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+  await page.evaluate(async () => {
+    const dbs = (await indexedDB.databases?.()) ?? [];
+    for (const { name } of dbs) {
+      if (!name) continue;
+      await new Promise((resolve) => {
+        const req = indexedDB.open(name);
+        req.onsuccess = () => {
+          const db = req.result;
+          try {
+            if (db.objectStoreNames.contains("sessions")) {
+              db.transaction("sessions", "readwrite").objectStore("sessions").delete("session:__active__");
+            }
+          } catch {
+            /* a store this flow does not own */
+          }
+          db.close();
+          resolve(true);
+        };
+        req.onerror = () => resolve(false);
+      });
+    }
+  });
   await page.goto(`${BASE}/qbank/?uid=${PACK}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
   const start = page.getByRole("button", { name: /^\s*(start quiz|start session|start|ابدأ)\s*$/i }).first();
   await start.waitFor({ timeout: 90_000 });
