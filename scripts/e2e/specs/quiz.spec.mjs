@@ -1240,24 +1240,67 @@ export const quizSpec = {
           const count = await svgs.count();
           if (count < 2) problems.push(`${tag}: expected two panels (with and without tilt), got ${count}`);
           const boxes = [];
+          const thickness = [];
           for (let i = 0; i < count; i += 1) {
             const path = svgs.nth(i).locator("path").first();
             if (!(await path.count())) {
               boxes.push(null);
+              thickness.push(null);
               continue;
             }
             boxes.push(await path.boundingBox());
+            // The box is amplitude-dominated: both strokes follow the same
+            // sine, so a wider nib moves the box by about a pixel and the
+            // comparison reads "+1%" for a stroke that is visibly thicker.
+            // Rasterise the SVG in the page and measure the ink itself - mean
+            // vertical thickness per column that carries any - so the number
+            // is the width a reader would point at.
+            thickness.push(
+              await svgs.nth(i).evaluate(async (svg) => {
+                const xml = new XMLSerializer().serializeToString(svg);
+                const img = new Image();
+                img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml);
+                await img.decode();
+                const w = Math.max(1, Math.round(svg.clientWidth));
+                const h = Math.max(1, Math.round(svg.clientHeight));
+                const c = document.createElement("canvas");
+                c.width = w;
+                c.height = h;
+                const ctx = c.getContext("2d");
+                if (!ctx) return null;
+                ctx.drawImage(img, 0, 0, w, h);
+                const d = ctx.getImageData(0, 0, w, h).data;
+                let cols = 0;
+                let ink = 0;
+                for (let x = 0; x < w; x += 1) {
+                  let col = 0;
+                  for (let y = 0; y < h; y += 1) if (d[(y * w + x) * 4 + 3] > 16) col += 1;
+                  if (col) {
+                    cols += 1;
+                    ink += col;
+                  }
+                }
+                return cols ? ink / cols : null;
+              }),
+            );
           }
-          if (boxes[0] && boxes[1]) {
-            const leaning = boxes[0].height;
-            const flat = boxes[1].height;
-            const pct = flat > 0 ? ((leaning - flat) / flat) * 100 : 0;
-            measured.push(`${tag}: leaning ${leaning.toFixed(1)}px vs flat ${flat.toFixed(1)}px (${pct >= 0 ? "+" : ""}${pct.toFixed(0)}%)`);
-            if (!(leaning > flat + 1)) {
-              problems.push(`${tag}: the leaning stroke is ${leaning.toFixed(1)}px tall and the flat one ${flat.toFixed(1)}px - tilt changed nothing`);
+          if (boxes[0] && boxes[1] && thickness[0] && thickness[1]) {
+            const lean = thickness[0];
+            const flat = thickness[1];
+            const pct = flat > 0 ? ((lean - flat) / flat) * 100 : 0;
+            measured.push(
+              `${tag}: mean stroke thickness ${lean.toFixed(2)}px leaning vs ${flat.toFixed(2)}px flat` +
+                ` (${pct >= 0 ? "+" : ""}${pct.toFixed(0)}%; path boxes ${boxes[0].height.toFixed(1)}px vs ${boxes[1].height.toFixed(1)}px)`,
+            );
+            // 5% of the flat stroke, not a pixel: the box comparison this
+            // replaced passed on a 1.8px difference that was almost all
+            // amplitude, so the threshold has to be in the same units as the
+            // claim ("the lean widens the stroke").
+            if (!(pct >= 5)) {
+              problems.push(`${tag}: the leaning stroke measures ${lean.toFixed(2)}px against ${flat.toFixed(2)}px flat (${pct.toFixed(0)}%) - under 5%, so tilt is not visibly widening it`);
             }
           } else {
-            problems.push(`${tag}: a panel rendered no path, so there is no height to compare (leaning ${boxes[0] ? "drawn" : "missing"}, flat ${boxes[1] ? "drawn" : "missing"})`);
+            problems.push(`${tag}: a panel rendered no measurable ink (leaning ${boxes[0] && thickness[0] ? "drawn" : "missing"}, flat ${boxes[1] && thickness[1] ? "drawn" : "missing"})`);
           }
           const path = `/tmp/e2e-ui-shots/ink-preview-${tag}.png`;
           await page.screenshot({ path, fullPage: true }).catch(() => {});
