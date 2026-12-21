@@ -28,7 +28,6 @@ import type {
 
 interface Props {
   sections?: CloudflareLiveSections;
-  loading?: boolean;
 }
 
 type RowState = CloudflareSectionState | "stale_worker";
@@ -52,6 +51,57 @@ function percent(part: number, whole: number): string {
   return (Math.round((part / whole) * 1000) / 10).toLocaleString("en-US", { maximumFractionDigits: 1 });
 }
 
+/**
+ * One row of the card. Module scope on purpose: a component declared inside
+ * another component is a new type on every render, which React sees as a
+ * remount (and the lint rule for it fails the build). Everything it shows
+ * arrives as a prop, including the already-translated state label, so the row
+ * itself needs no hook.
+ */
+function LiveRow({
+  icon: Icon,
+  title,
+  state,
+  stateLabel,
+  value,
+  hintText,
+  extra,
+}: {
+  icon: React.ElementType;
+  title: string;
+  state: RowState;
+  stateLabel: string;
+  value: React.ReactNode;
+  hintText: string | null;
+  extra?: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-start gap-3 py-3">
+      <Icon
+        className={cn(
+          "size-4 shrink-0 mt-0.5",
+          state === "live"
+            ? "text-success"
+            : state === "timeout" || state === "http_error"
+              ? "text-destructive"
+              : "text-muted-foreground",
+        )}
+      />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-medium text-foreground">{title}</span>
+          <span className={cn("rounded-md border px-1.5 py-0.5 text-2xs font-medium tabular-nums", STATE_TONE[state])}>
+            {stateLabel}
+          </span>
+        </div>
+        <div className="text-xs text-muted-foreground mt-0.5 tabular-nums">{value}</div>
+        {hintText ? <p className="text-2xs text-warning mt-1 leading-relaxed">{hintText}</p> : null}
+        {extra}
+      </div>
+    </div>
+  );
+}
+
 export function CloudflareLiveActivity({ sections }: Props) {
   const { t, lang } = useI18n();
 
@@ -64,7 +114,10 @@ export function CloudflareLiveActivity({ sections }: Props) {
     return t(`admin.analytics.cf.live.state.${state}` as never);
   }
 
-  function hint(state: RowState, opts: { permission?: string; variable?: string; status?: number | null }): string | null {
+  function hint(
+    state: RowState,
+    opts: { permission?: string; variable?: string; status?: number | null },
+  ): string | null {
     switch (state) {
       case "live":
       case "empty":
@@ -91,48 +144,6 @@ export function CloudflareLiveActivity({ sections }: Props) {
     return hash ? hash.slice(0, 7) : t("admin.analytics.cf.live.deploy.noCommit");
   }
 
-  function Row({
-    icon: Icon,
-    title,
-    state,
-    value,
-    hintText,
-    extra,
-  }: {
-    icon: React.ElementType;
-    title: string;
-    state: RowState;
-    value: React.ReactNode;
-    hintText: string | null;
-    extra?: React.ReactNode;
-  }) {
-    return (
-      <div className="flex items-start gap-3 py-3">
-        <Icon
-          className={cn(
-            "size-4 shrink-0 mt-0.5",
-            state === "live" ? "text-success" : state === "timeout" || state === "http_error" ? "text-destructive" : "text-muted-foreground",
-          )}
-        />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm font-medium text-foreground">{title}</span>
-            <span
-              className={cn("rounded-md border px-1.5 py-0.5 text-2xs font-medium tabular-nums", STATE_TONE[state])}
-            >
-              {label(state)}
-            </span>
-          </div>
-          <div className="text-xs text-muted-foreground mt-0.5 tabular-nums">{value}</div>
-          {hintText ? (
-            <p className="text-2xs text-warning mt-1 leading-relaxed">{hintText}</p>
-          ) : null}
-          {extra}
-        </div>
-      </div>
-    );
-  }
-
   const errors: CloudflareWorkerErrors | undefined = sections?.workerErrors;
   const turnstile: CloudflareTurnstile | undefined = sections?.turnstile;
   const deploy: CloudflareDeployments | undefined = sections?.deployments;
@@ -143,6 +154,15 @@ export function CloudflareLiveActivity({ sections }: Props) {
 
   const errorsLive = errorsState === "live" && errors;
   const turnstileLive = turnstileState === "live" && turnstile;
+
+  const deployPermission =
+    deploy?.pagesState === "forbidden"
+      ? t("admin.analytics.cf.live.perm.pages")
+      : t("admin.analytics.cf.live.perm.worker");
+  const deployVariable =
+    deploy?.pagesState === "not_configured"
+      ? t("admin.analytics.cf.live.var.pages")
+      : t("admin.analytics.cf.live.var.worker");
 
   return (
     <section className="rounded-xl border border-border bg-card p-4">
@@ -157,11 +177,15 @@ export function CloudflareLiveActivity({ sections }: Props) {
       <div className="divide-y divide-border">
         {/* Worker errors: the quota cards say how busy the Worker is, never
             whether it is answering with failures. */}
-        <Row
+        <LiveRow
           icon={AlertTriangle}
           title={t("admin.analytics.cf.live.errors.title")}
           state={errorsState}
-          hintText={hint(errorsState, { permission: t("admin.analytics.cf.live.perm.analytics"), status: errors?.status })}
+          stateLabel={label(errorsState)}
+          hintText={hint(errorsState, {
+            permission: t("admin.analytics.cf.live.perm.analytics"),
+            status: errors?.status,
+          })}
           value={
             errorsLive
               ? errors.errors === 0
@@ -197,11 +221,15 @@ export function CloudflareLiveActivity({ sections }: Props) {
 
         {/* Turnstile: a solve-rate drop is what a guest lockout looks like
             before anyone files a ticket. */}
-        <Row
+        <LiveRow
           icon={ShieldCheck}
           title={t("admin.analytics.cf.live.turnstile.title")}
           state={turnstileState}
-          hintText={hint(turnstileState, { permission: t("admin.analytics.cf.live.perm.analytics"), status: turnstile?.status })}
+          stateLabel={label(turnstileState)}
+          hintText={hint(turnstileState, {
+            permission: t("admin.analytics.cf.live.perm.analytics"),
+            status: turnstile?.status,
+          })}
           value={
             turnstileLive
               ? (turnstile.issued ?? 0) === 0
@@ -217,45 +245,39 @@ export function CloudflareLiveActivity({ sections }: Props) {
 
         {/* Deployments: the pipeline panel says a publish was accepted here;
             only Cloudflare can say what is actually serving. */}
-        <Row
+        <LiveRow
           icon={CloudUpload}
           title={t("admin.analytics.cf.live.deploy.title")}
           state={deployState}
-          hintText={
-            hint(deployState === "forbidden" ? "forbidden" : deployState, {
-              permission:
-                deploy?.pagesState === "forbidden"
-                  ? t("admin.analytics.cf.live.perm.pages")
-                  : t("admin.analytics.cf.live.perm.worker"),
-              variable: deploy?.pagesState === "not_configured" ? t("admin.analytics.cf.live.var.pages") : t("admin.analytics.cf.live.var.worker"),
-              status: deploy?.status,
-            })
-          }
+          stateLabel={label(deployState)}
+          hintText={hint(deployState, { permission: deployPermission, variable: deployVariable, status: deploy?.status })}
           value={
-            deploy
-              ? [
-                  deploy.pages ? (
-                    <div key="pages">
-                      {t("admin.analytics.cf.live.deploy.pages", {
-                        stage: deploy.pages.stage ?? "—",
-                        commit: shortCommit(deploy.pages.commitHash),
-                        when: formatWhen(deploy.pages.createdOn),
-                      })}
-                    </div>
-                  ) : null,
-                  deploy.worker ? (
-                    <div key="worker">
-                      {t("admin.analytics.cf.live.deploy.worker", {
-                        stage: deploy.worker.stage ?? "—",
-                        when: formatWhen(deploy.worker.createdOn),
-                      })}
-                    </div>
-                  ) : null,
-                  !deploy.pages && !deploy.worker && deployState !== "stale_worker"
-                    ? <div key="none">{t("admin.analytics.cf.live.deploy.none")}</div>
-                    : null,
-                ]
-              : "—"
+            deploy ? (
+              <>
+                {deploy.pages ? (
+                  <div>
+                    {t("admin.analytics.cf.live.deploy.pages", {
+                      stage: deploy.pages.stage ?? "—",
+                      commit: shortCommit(deploy.pages.commitHash),
+                      when: formatWhen(deploy.pages.createdOn),
+                    })}
+                  </div>
+                ) : null}
+                {deploy.worker ? (
+                  <div>
+                    {t("admin.analytics.cf.live.deploy.worker", {
+                      stage: deploy.worker.stage ?? "—",
+                      when: formatWhen(deploy.worker.createdOn),
+                    })}
+                  </div>
+                ) : null}
+                {!deploy.pages && !deploy.worker && deployState !== "stale_worker" ? (
+                  <div>{t("admin.analytics.cf.live.deploy.none")}</div>
+                ) : null}
+              </>
+            ) : (
+              "—"
+            )
           }
         />
       </div>
