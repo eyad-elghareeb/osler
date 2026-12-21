@@ -1,0 +1,62 @@
+/**
+ * Question reference index — the fetch half.
+ *
+ * Content is authored as JSON packs and published to R2, so a question's
+ * identity has to travel with the content rather than live in one database.
+ * The index is generated next to each category manifest by
+ * `scripts/generate-content-manifests.js` (and by the Worker's manifest
+ * builder on cloud instances) and served as a plain content file:
+ *
+ *   { "version": 1, "entries": { "<REF>": ["<pack path>", "<item id>"] } }
+ *
+ * The entry key is the question's site-wide ID when the content carries one.
+ * Until the corpus has IDs, the key is the path-qualified item id
+ * (`cardiology/acute-coronary#q-ac-001`), which is already unique across packs
+ * and needs no content change. The parsing and resolution rules live in
+ * question-refs.ts (pure, unit-tested); this module only gets the file here.
+ */
+
+import { fetchWithLocalFallback } from "./content";
+import { contentFileUrl } from "./content-url";
+import type { QuestionRefIndex } from "./question-refs";
+
+export type { QuestionRefIndex, QuestionRefResolution, QuestionRefTarget } from "./question-refs";
+export { resolveQuestionRefs } from "./question-refs";
+
+const INDEX_FILE = "qid-index.json";
+const indexMemo = new Map<string, Promise<QuestionRefIndex | null>>();
+
+/**
+ * Load (and memoize) the index for one category.
+ *
+ * Returns null when the index is absent or unreadable: an instance whose
+ * content predates the index should show "no question index yet", not an
+ * error state. The memo is per browser session; a publish bumps the content
+ * version, which changes the cache-busted URL on the next full load.
+ */
+export async function loadQuestionRefIndex(category = "qbank"): Promise<QuestionRefIndex | null> {
+  const existing = indexMemo.get(category);
+  if (existing) return existing;
+
+  const promise = (async (): Promise<QuestionRefIndex | null> => {
+    const primary = contentFileUrl(category, INDEX_FILE);
+    const fallback = `/osler-content/${category}/${INDEX_FILE}`;
+    try {
+      const res = await fetchWithLocalFallback(primary, fallback);
+      if (!res.ok) return null;
+      const data = (await res.json()) as Partial<QuestionRefIndex>;
+      if (!data || typeof data !== "object" || !data.entries || typeof data.entries !== "object") return null;
+      return { version: Number(data.version) || 1, entries: data.entries as QuestionRefIndex["entries"] };
+    } catch {
+      return null;
+    }
+  })();
+
+  indexMemo.set(category, promise);
+  return promise;
+}
+
+/** Test seam: drop the memo so a caller can load a different index. */
+export function resetQuestionRefIndexCache(): void {
+  indexMemo.clear();
+}

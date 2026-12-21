@@ -21,6 +21,8 @@ const path = require("path");
 const CONTENT_DIR = path.resolve(__dirname, "..", "public", "osler-content");
 const CONFIG_PATH = path.resolve(__dirname, "..", "public", "osler.config.json");
 const MANIFEST_NAME = "manifest.json";
+/** Question-reference index written next to each manifest (see collectQuestionRefs). */
+const QID_INDEX_NAME = "qid-index.json";
 
 /**
  * Manual display order, keyed by `<category>/<relative path>` — the same map
@@ -362,7 +364,7 @@ function inferTypeFromFolder(dirPath) {
   if (!fs.existsSync(dirPath)) return null;
   const entries = fs.readdirSync(dirPath, { withFileTypes: true });
   for (const entry of entries) {
-    if (entry.isFile() && entry.name.endsWith(".json") && entry.name !== MANIFEST_NAME) {
+    if (entry.isFile() && entry.name.endsWith(".json") && entry.name !== MANIFEST_NAME && entry.name !== QID_INDEX_NAME) {
       const type = inferTypeFromData(path.join(dirPath, entry.name));
       if (type) return type;
     }
@@ -393,7 +395,7 @@ function buildUid(type, segments) {
 function getDataFileNames(dirPath) {
   if (!fs.existsSync(dirPath)) return [];
   return fs.readdirSync(dirPath, { withFileTypes: true })
-    .filter((e) => e.isFile() && (e.name.endsWith(".json") || e.name.endsWith(".md") || e.name.endsWith(".pdf") || e.name.endsWith(".html") || e.name.endsWith(".epub")) && e.name !== MANIFEST_NAME)
+    .filter((e) => e.isFile() && (e.name.endsWith(".json") || e.name.endsWith(".md") || e.name.endsWith(".pdf") || e.name.endsWith(".html") || e.name.endsWith(".epub")) && e.name !== MANIFEST_NAME && e.name !== QID_INDEX_NAME)
     .map((e) => e.name)
     .filter((name) => !isArticleMetaFile(name))
     .sort();
@@ -440,7 +442,7 @@ function scanDirectory(dirPath, relativePath, parentType, category = "") {
 
   const relOf = (name) => (relativePath ? `${relativePath}/${name}` : name);
   const entries = fs.readdirSync(dirPath, { withFileTypes: true })
-    .filter((e) => !e.name.startsWith(".") && e.name !== MANIFEST_NAME)
+    .filter((e) => !e.name.startsWith(".") && e.name !== MANIFEST_NAME && e.name !== QID_INDEX_NAME)
     .sort((a, b) => {
       // Only directories become ordered nodes here; data files at this level
       // are folded into a single pack/root node, so their order is irrelevant.
@@ -484,7 +486,7 @@ function scanDirectory(dirPath, relativePath, parentType, category = "") {
     const childRelative = relativePath ? `${relativePath}/${dir.name}` : dir.name;
 
     const childEntries = fs.readdirSync(childPath, { withFileTypes: true })
-      .filter((e) => !e.name.startsWith(".") && e.name !== MANIFEST_NAME);
+      .filter((e) => !e.name.startsWith(".") && e.name !== MANIFEST_NAME && e.name !== QID_INDEX_NAME);
 
     const grandSubdirs = childEntries.filter((e) => e.isDirectory() && !ASSET_FOLDERS.has(e.name));
 
@@ -547,6 +549,72 @@ function scanDirectory(dirPath, relativePath, parentType, category = "") {
   return nodes.sort(compareByOrder);
 }
 
+/* ── Question reference index ───────────────────────────────────────── */
+
+/**
+ * Scored item ids inside one pack body. Mirrors the pool the QBank builds
+ * (`contentToQuestions`): flat questions, written prompts, passage
+ * sub-questions and EMQ stems. Passages, EMQ sets and chapters are containers,
+ * not questions, so they are not addressable.
+ */
+function scoredItemsOf(data) {
+  const out = [];
+  const push = (item) => {
+    if (!item || typeof item !== "object") return;
+    if (typeof item.id !== "string" || !item.id.trim()) return;
+    const qid = typeof item.qid === "string" && item.qid.trim() ? item.qid.trim() : undefined;
+    out.push({ id: item.id, qid });
+  };
+  if (Array.isArray(data.questions)) data.questions.forEach(push);
+  if (Array.isArray(data.prompts)) data.prompts.forEach(push);
+  if (Array.isArray(data.passages)) {
+    for (const passage of data.passages) {
+      if (Array.isArray(passage?.questions)) passage.questions.forEach(push);
+    }
+  }
+  if (Array.isArray(data.emqs)) {
+    for (const set of data.emqs) {
+      if (Array.isArray(set?.stems)) set.stems.forEach(push);
+    }
+  }
+  return out;
+}
+
+/**
+ * Build the `<ref> → [pack path, item id]` map for one leaf pack.
+ *
+ * A question's site-wide ID (`qid`) wins when the content carries one. Until
+ * the corpus has IDs, the key is the path-qualified item id — already unique
+ * across packs and needing no content change — so the lookup works today and
+ * keeps working when the format lands.
+ */
+function collectQuestionRefs(category, node) {
+  const entries = {};
+  const packPath = String(node.path || "").replace(/\/+$/, "");
+  const dir = path.join(CONTENT_DIR, category, packPath);
+  for (const fileName of (node.files || []).filter((name) => name.endsWith(".json"))) {
+    let data;
+    try {
+      data = JSON.parse(fs.readFileSync(path.join(dir, fileName), "utf-8"));
+    } catch {
+      continue;
+    }
+    for (const item of scoredItemsOf(data)) {
+      const ref = (item.qid ? item.qid : `${packPath}#${item.id}`).toUpperCase();
+      entries[ref] = [packPath, item.id];
+    }
+  }
+  return entries;
+}
+
+/** Walk every leaf (pack) node in a category tree. */
+function forEachLeaf(items, visit) {
+  for (const item of items) {
+    if (item.items && item.items.length > 0) forEachLeaf(item.items, visit);
+    else visit(item);
+  }
+}
+
 function generate() {
   const categories = fs.readdirSync(CONTENT_DIR, { withFileTypes: true })
     .filter((e) => e.isDirectory() && !e.name.startsWith("."))
@@ -576,6 +644,23 @@ function generate() {
     const manifestPath = path.join(categoryPath, MANIFEST_NAME);
     fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), "utf-8");
     console.log(`✓ Generated ${category}/manifest.json (${countLeaves(items)} leaf items)`);
+
+    // Question reference index — the lookup behind "build a test from IDs".
+    // Written beside the manifest so it ships with the content it describes.
+    // Keys are sorted so a regeneration only diffs when a question changed.
+    const refEntries = {};
+    forEachLeaf(items, (leaf) => Object.assign(refEntries, collectQuestionRefs(category, leaf)));
+    const refKeys = Object.keys(refEntries).sort();
+    if (refKeys.length > 0) {
+      const sorted = {};
+      for (const key of refKeys) sorted[key] = refEntries[key];
+      fs.writeFileSync(
+        path.join(categoryPath, QID_INDEX_NAME),
+        JSON.stringify({ version: 1, entries: sorted }, null, 2),
+        "utf-8",
+      );
+      console.log(`✓ Generated ${category}/${QID_INDEX_NAME} (${refKeys.length} question refs)`);
+    }
   }
 
   fs.writeFileSync(
