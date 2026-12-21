@@ -401,12 +401,14 @@ const adminSectionUrlFlow = {
 /**
  * The AI settings screen's Save, as a person sees it.
  *
- * It is one Save at the end of the card stack, in a bar pinned to the bottom,
- * and a pinned bar is the one part of that which can be wrong on a device
- * rather than on a desktop: it can cover the last field, or it can sit in a
- * second scroller and jump. Both are checked here at the iPad width as well as
- * the desktop one, and both viewports are photographed full-page into the
- * artifact so a person can judge the placement rather than read about it.
+ * It is one Save at the end of the card stack, in the flow rather than pinned:
+ * a pinned bar was the shape that went wrong on a device, covering the last
+ * field by 28px and sitting in a second scroller that let it jump. What is
+ * checked here is the corrected placement - nothing pinned around the Save, the
+ * Save fully in view at the bottom of the scroll, and the field above it clear -
+ * at the iPad width as well as the desktop one. Both viewports are photographed
+ * full-page into the artifact so a person can judge the placement rather than
+ * read about it.
  */
 const aiSavePlacementFlow = {
   name: "the AI settings screen's Save sits at the end of the stack without covering the last field",
@@ -436,33 +438,53 @@ const aiSavePlacementFlow = {
       await page.screenshot({ path, fullPage: true }).catch(() => {});
       shots.push(path);
 
+      // The fix took the Save out of a sticky bar and put it at the end of the
+      // section's own stack, so the checks measure that placement: nothing
+      // pinned around it, the Save fully in view at the bottom of the scroll,
+      // and the last field above it clear rather than run under it. The first
+      // version only knew how to fail when it found a pinned bar, which made
+      // the corrected layout read as a failure - a check that could not pass.
       const measure = await page.evaluate(() => {
         const nameOf = (b) => (b.getAttribute("aria-label") || b.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
         const save = [...document.querySelectorAll("button")].find((b) => nameOf(b).startsWith("save"));
-        const bar = save?.closest("div[class*='sticky']") || null;
-        const barRect = bar?.getBoundingClientRect() || null;
-        let covered = null;
-        if (barRect) {
-          const controls = [...document.querySelectorAll("input,select,textarea,button")].filter(
-            (el) => el !== save && el.getBoundingClientRect().height > 0,
-          );
-          for (const el of controls) {
-            const r = el.getBoundingClientRect();
-            const overlap = Math.min(r.bottom, barRect.bottom) - Math.max(r.top, barRect.top);
-            if (overlap > r.height * 0.5 && r.width > 0) {
-              covered = { id: el.id || el.tagName.toLowerCase(), overlapPx: Math.round(overlap) };
-              break;
-            }
-          }
+        if (!save) return { found: false };
+        let pinned = null;
+        for (let el = save.parentElement; el && el !== document.body; el = el.parentElement) {
+          const pos = getComputedStyle(el).position;
+          if (pos === "sticky" || pos === "fixed") { pinned = `${pos}: ${String(el.className).slice(0, 60)}`; break; }
         }
-        return { hasBar: Boolean(bar), covered, scrollingElements: 0 };
+        const saveRect = save.getBoundingClientRect();
+        const controls = [...document.querySelectorAll("input,select,textarea,button")].filter(
+          (el) => el !== save && el.getBoundingClientRect().height > 0,
+        );
+        const above = controls
+          .filter((el) => el.getBoundingClientRect().bottom <= saveRect.top + 1)
+          .sort((a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom)[0] || null;
+        const aboveRect = above ? above.getBoundingClientRect() : null;
+        const under = controls.find((el) => {
+          const r = el.getBoundingClientRect();
+          const overlap = Math.min(r.bottom, saveRect.bottom) - Math.max(r.top, saveRect.top);
+          return overlap > r.height * 0.5 && r.width > 0;
+        }) || null;
+        return {
+          found: true,
+          pinned,
+          saveInView: saveRect.top >= 0 && saveRect.bottom <= window.innerHeight + 1,
+          gapAbove: aboveRect ? Math.round(saveRect.top - aboveRect.bottom) : null,
+          under: under ? under.id || under.tagName.toLowerCase() : null,
+        };
       });
-      if (measure.covered) overlaps.push(`${tag}: ${measure.covered.id} by ${measure.covered.overlapPx}px`);
-      if (!measure.hasBar) overlaps.push(`${tag}: no pinned bar found around the Save`);
-      if (scrollers > 2) overlaps.push(`${tag}: ${scrollers} scrolling elements, so the bar can jump`);
+      if (!measure.found) {
+        overlaps.push(`${tag}: no Save button on the AI settings screen`);
+        continue;
+      }
+      if (measure.pinned) overlaps.push(`${tag}: the Save is still inside a pinned bar (${measure.pinned})`);
+      if (!measure.saveInView) overlaps.push(`${tag}: the Save is outside the viewport at the bottom of the scroll`);
+      if (measure.under) overlaps.push(`${tag}: the Save covers ${measure.under}`);
+      if (measure.gapAbove !== null && measure.gapAbove < 0) overlaps.push(`${tag}: the last field runs ${-measure.gapAbove}px under the Save`);
     }
     if (overlaps.length) throw new Error(`the Save bar's placement is wrong: ${overlaps.join("; ")}`);
-    return `bar clear of the last field at 1280x900 and 820x1180; ${shots.join(", ")}`;
+    return `Save at the end of the stack, clear of the last field at 1280x900 and 820x1180; ${shots.join(", ")}`;
   },
 };
 
