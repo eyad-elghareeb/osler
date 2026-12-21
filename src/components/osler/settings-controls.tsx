@@ -82,8 +82,7 @@ export function SettingsSwitch({
   className,
   ...props
 }: React.ComponentProps<typeof Switch>) {
-  const labelId = React.useContext(FieldLabelId);
-  return <Switch aria-labelledby={labelId} className={className} {...props} />;
+  return <Switch className={className} {...props} />;
 }
 
 /** Labelled control slot. `row` lays the control out beside the label, for
