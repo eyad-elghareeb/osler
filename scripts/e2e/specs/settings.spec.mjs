@@ -319,28 +319,24 @@ const voiceSaveFlow = {
       throw new Error("the panel came back with the overridden rate but no warning: the warning is derived from the same numbers, so one of them is stale");
     }
 
-    // Back to the catalog rate by picking the model again, save, reload: now
-    // the two agree and the warning must be gone.
-    const model = page.getByLabel(/Voice model/i).first();
-    if (await model.count()) {
-      await model.click();
-      const option = page.getByRole("option", { name: /Voice Alpha/i }).first();
-      if (await option.count()) {
-        await option.click();
-        await page.waitForTimeout(400);
-        await page.getByRole("button", { name: /^\s*save\s*$/i }).first().click();
-        await page.waitForTimeout(1_200);
-        await page.reload({ waitUntil: "domcontentloaded" });
-        await page.waitForTimeout(1_500);
-        const rateBack = await page.getByLabel(/Metered rate/i).first().inputValue();
-        if (Number(rateBack) !== 200_000) {
-          throw new Error(`picking the model set the rate to ${rateBack}, expected the catalog's 200000`);
-        }
-        const cleared = (await page.locator("body").innerText()).replace(/\s+/g, " ");
-        if (/Metering at/i.test(cleared)) {
-          throw new Error("the rate matches the catalog again but the override warning is still on screen");
-        }
-      }
+    // Back to the catalog rate, save, reload: now the two agree and the warning
+    // must be gone. Typed into the rate field rather than by re-picking the
+    // model: after the reload that model is already selected, and a select that
+    // is already on its value fires no change, so "pick the model again" was a
+    // no-op that the flow read as the app refusing to reset the rate.
+    await page.getByLabel(/Metered rate/i).first().fill("200000");
+    await page.waitForTimeout(400);
+    await page.getByRole("button", { name: /^\s*save/i }).first().click();
+    await page.waitForTimeout(1_200);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForTimeout(1_500);
+    const rateBack = await page.getByLabel(/Metered rate/i).first().inputValue();
+    if (Number(rateBack) !== 200_000) {
+      throw new Error(`the rate was set back to 200000 and the panel shows ${rateBack} after a reload`);
+    }
+    const cleared = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+    if (/Metering at/i.test(cleared)) {
+      throw new Error("the rate matches the catalog again but the override warning is still on screen");
     }
     return `saved 500000 through the Save under "${saves.headings[saves.nearest]}", read it back after a reload, warning shown; back to 200000 and the warning cleared`;
   },

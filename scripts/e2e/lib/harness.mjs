@@ -384,6 +384,20 @@ export async function openSession(browser, {
       if (localStorage.getItem(onboardingKey) === null) localStorage.setItem(onboardingKey, "1");
     } catch {}
   }, [ONBOARDING_KEY]);
+  // The first-visit walkthroughs are marked per tour, and a fresh profile is a
+  // first visit: the quiz screen's guide paints a dimming layer over the page
+  // ("QUIZ GUIDE 1 of 14") that intercepts the first click. That is why the
+  // Tracker tab never opened, the flag control was never found and the
+  // explanation panel's column read 36px - three "layout defects" that were one
+  // overlay. A returning student has these set, so the flows seed them; a flow
+  // that wants to test the guide can clear them itself.
+  await context.addInitScript(([prefix, tours]) => {
+    try {
+      for (const tour of tours) {
+        if (localStorage.getItem(`${prefix}${tour}`) === null) localStorage.setItem(`${prefix}${tour}`, "1");
+      }
+    } catch {}
+  }, ["osler-walkthrough-v2-", ["dashboard", "qbank-hub", "qbank-session", "library", "osce", "flashcards"]]);
   // The realtime socket is not what any of these flows test, and the stub has
   // no ws server behind it. Left alone, a mint that succeeds opens a socket
   // that cannot connect, the module lands in "backoff", and `evaluate()`
