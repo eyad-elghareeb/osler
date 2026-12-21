@@ -356,7 +356,7 @@ export const qbankSpec = {
       },
     },
     {
-      name: "Build from IDs says there is no index instead of showing an empty list",
+      name: "Build from IDs says there is no index when a bare id needs one",
       covers: ["/qbank"],
       role: "student",
       route: "/qbank",
@@ -397,7 +397,12 @@ export const qbankSpec = {
         const card = page.locator('[data-walkthrough="qbank-create-ids"]').first();
         await card.waitFor({ timeout: 60_000 });
         const box = card.locator("textarea").first();
-        await box.fill("cardiology/acute-coronary#q-ac-001");
+        // A BARE id, not a path: "12-0042" carries no location, so the only
+        // way to resolve it is the index. The path form is tested in the flow
+        // above, which resolves from the content tree whether or not the index
+        // answers - both are real things a person pastes, and they take
+        // different paths through the card.
+        await box.fill("12-0042");
         // Same terminal-state wait as the flow above, for the same reason: the
         // index fetch has its own fifteen-second timeout, and this flow's
         // override answers 404 immediately but the card still has to reach the
@@ -417,6 +422,39 @@ export const qbankSpec = {
           );
         }
         return `no-index state says it plainly; ${path}`;
+      },
+    },
+    {
+      name: "a self-describing ref resolves from the tree even with no index",
+      covers: ["/qbank"],
+      role: "student",
+      route: "/qbank",
+      overrides: {
+        "/v1/content/qbank/qid-index.json": (route) => {
+          qidIndexHits.push("/v1/content");
+          return route.fulfill({ status: 404, body: "not found" });
+        },
+        "/osler-content/qbank/qid-index.json": (route) => {
+          qidIndexHits.push("/osler-content");
+          return route.fulfill({ status: 404, body: "not found" });
+        },
+      },
+      async run({ page }) {
+        qidIndexHits.length = 0;
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await page.goto(`${BASE}/qbank/?tab=create`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        const card = page.locator('[data-walkthrough="qbank-create-ids"]').first();
+        await card.waitFor({ timeout: 60_000 });
+        await card.locator("textarea").first().fill("cardiology/acute-coronary#q-ac-001");
+        const settled = await waitForIdsCardTerminal(card, { label: "the Build from IDs card with a path ref and no index" });
+        // The counterpart to the bare-id flow: this ref carries its own
+        // location, so it resolves from the content tree whether or not the
+        // index answers. If it ever starts reporting "could not check", the
+        // card has begun requiring the index for a ref that does not need it.
+        if (settled.kind !== "summary" || !/1 of 1 IDs matched/i.test(settled.text)) {
+          throw new Error(`a path ref did not resolve without the index: ${settled.text.slice(0, 260)}`);
+        }
+        return `path ref resolved with the index unavailable (${qidIndexHits.length} index override(s) fired): ${settled.text.slice(0, 120)}`;
       },
     },
     tabStripFlow,
