@@ -127,6 +127,46 @@ import { FolderTreeNav } from "@/components/osler/folder-tree-nav";
 
 
 
+/**
+ * A slot as wide as its widest possible label.
+ *
+ * The primary action's label changes with the session's state - "Next
+ * Question" for most of a tutor run, "End test" at the end - and each change
+ * used to resize the button and shove every control to its left. The slot
+ * renders the button once per possible label, all in the same grid cell, all
+ * invisible except the real one; the cell is therefore always as wide as the
+ * widest, and the label can change without the bar moving. The invisible
+ * copies are disabled and hidden from the accessibility tree, so they are
+ * layout only.
+ */
+function PrimaryActionSlot({
+  hook,
+  sizers,
+  children,
+}: {
+  hook: string;
+  sizers: React.ReactNode[];
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="grid shrink-0" data-walkthrough={hook}>
+      {sizers.map((content, i) => (
+        <Button
+          key={i}
+          size="sm"
+          aria-hidden
+          tabIndex={-1}
+          disabled
+          className="invisible col-start-1 row-start-1 h-9 rounded-lg pointer-events-none"
+        >
+          {content}
+        </Button>
+      ))}
+      <div className="col-start-1 row-start-1 flex [&>*]:flex-1">{children}</div>
+    </div>
+  );
+}
+
 export function QuizView({
   session,
   activeItem: activeItemProp,
@@ -235,6 +275,7 @@ export function QuizView({
   const isMCQ = q ? q.correct >= 0 : false;
   const canSubmit = isMCQ ? selected.length >= (q?.multiple ? q.minSelect ?? 1 : 1) : true;
   const qIsWritten = q ? (q.correct == null || q.correct < 0) && (!!q.rubric?.length || !!q.modelAnswer || !!q.examWritten) : false;
+
   const isPausedOrLocked = session.examPaused;
   const { t, rtl } = useI18n();
   // Blend the OS-drawn overlay region carrying the window controls into
@@ -280,6 +321,24 @@ export function QuizView({
   const highlightColor = tool !== null && tool !== ERASER_TOOL ? tool : color;
   // Live quiz settings (font, weight, line height, auto-submit, layout, alignment)
   const { settings: quizSettingsState, update: updateQuizSettings } = useQuizSettings();
+
+  // ── The action bar's shape, held still ──────────────────────────────
+  // The bar used to change shape the moment an answer went in: the submit
+  // button left, retry arrived, and the primary's label grew from "Next" to
+  // "Next Question". Every one of those changes moved each control to its
+  // left, which is the jitter the student reported. Three rules now hold the
+  // bar still: submit stays mounted and greys out instead of leaving, retry is
+  // mounted from the first question and greys until there is an answer to
+  // retry, and the primary sits in a slot as wide as its widest label.
+  const tutorMode = !isExamMode && session.mode === "tutor";
+  const showSubmitAction = !isExamMode && (isMCQ ? !(quizSettingsState.autoSubmit && tutorMode) : !qIsWritten);
+  const submitActionLabel = isMCQ
+    ? t("qbank.session.submitAnswer")
+    : session.engine === "flashcard"
+      ? t("qbank.session.revealAnswer")
+      : t("qbank.session.submitSelfGrade");
+  const showRetryAction = tutorMode && quizSettingsState.allowRetry;
+  const nextActionLabel = tutorMode ? t("qbank.session.nextQuestion") : t("common.next");
   // Question navigation mode. ON (the default): the vertical snap gallery —
   // one question per page, swiped or wheeled through. OFF: one question on
   // screen and the next/previous buttons as the only way through it.
@@ -2066,18 +2125,32 @@ export function QuizView({
               <>
                 <div className="h-5 w-px bg-border mx-1 hidden sm:block" aria-hidden="true" />
 
-                {!isExamMode && !submitted && isMCQ && !(quizSettingsState.autoSubmit && session.mode === "tutor") && (
-                  <Button size="sm" onClick={submitWithHaptic} disabled={!canSubmit} className="h-9 rounded-lg">
-                    {t("qbank.session.submitAnswer")}
+                {/* Both state actions are mounted in both states so the bar
+                    never reflows. Submit is live until the answer is in and
+                    then disabled with the reason on it; retry is here from the
+                    first question and disabled until there is an answer to
+                    retry. A control that appears or leaves moves everything to
+                    its left, which is exactly what the student noticed. */}
+                {showSubmitAction && (
+                  <Button
+                    size="sm" onClick={submitWithHaptic}
+                    disabled={!canSubmit || submitted}
+                    data-walkthrough="qbank-submit"
+                    className="h-9 rounded-lg"
+                    title={submitted ? t("qbank.session.alreadyAnswered") : undefined}
+                  >
+                    {submitActionLabel}
                   </Button>
                 )}
-                {!isExamMode && !submitted && !isMCQ && !qIsWritten && (
-                  <Button size="sm" onClick={submitWithHaptic} className="h-9 rounded-lg">
-                    {session.engine === "flashcard" ? t("qbank.session.revealAnswer") : t("qbank.session.submitSelfGrade")}
-                  </Button>
-                )}
-                {submitted && session.mode === "tutor" && quizSettingsState.allowRetry && (
-                  <Button variant="outline" size="sm" onClick={onRetry} className="h-9 rounded-lg" title={withKey(t("qbank.session.retryQuestion"), "qbank.retry")}>
+                {showRetryAction && (
+                  <Button
+                    variant="outline" size="sm" onClick={onRetry}
+                    disabled={!submitted}
+                    data-walkthrough="qbank-retry"
+                    className="h-9 rounded-lg"
+                    title={submitted ? withKey(t("qbank.session.retryQuestion"), "qbank.retry") : t("qbank.session.retryLocked")}
+                    aria-label={submitted ? t("qbank.session.retryQuestion") : t("qbank.session.retryLocked")}
+                  >
                     <RotateCcw className="size-4 me-1" />
                     <span className="hidden sm:inline">{t("qbank.session.retry")}</span>
                   </Button>
@@ -2099,22 +2172,27 @@ export function QuizView({
               </Button>
             )}
 
-            <Button
-              size="sm" onClick={goNext} data-walkthrough="qbank-next"
-              className="h-9 rounded-lg"
-              variant={readonly ? "default" : isLast ? "destructive" : "default"}
-              title={isLast && !readonly ? withKey(t("qbank.session.endTest"), "qbank.endTest") : undefined}
+            <PrimaryActionSlot
+              hook="qbank-next-slot"
+              sizers={readonly
+                ? [<>{t("common.next")} <NextChevron className="size-4 ms-1" /></>, <>{t("qbank.review.exit")} <NextChevron className="size-4 ms-1" /></>]
+                : [<>{nextActionLabel} <NextChevron className="size-4 ms-1" /></>, <>{t("qbank.session.endTest")} <NextChevron className="size-4 ms-1" /></>]}
             >
-              {readonly ? (
-                <>{isLast ? t("qbank.review.exit") : t("common.next")} <NextChevron className="size-4 ms-1" /></>
-              ) : isLast ? (
-                <>{t("qbank.session.endTest")} <NextChevron className="size-4 ms-1" /></>
-              ) : submitted && session.mode === "tutor" ? (
-                <>{t("qbank.session.nextQuestion")} <NextChevron className="size-4 ms-1" /></>
-              ) : (
-                <>{t("common.next")} <NextChevron className="size-4 ms-1" /></>
-              )}
-            </Button>
+              <Button
+                size="sm" onClick={goNext} data-walkthrough="qbank-next"
+                className="h-9 rounded-lg"
+                variant={readonly ? "default" : isLast ? "destructive" : "default"}
+                title={isLast && !readonly ? withKey(t("qbank.session.endTest"), "qbank.endTest") : undefined}
+              >
+                {readonly ? (
+                  <>{isLast ? t("qbank.review.exit") : t("common.next")} <NextChevron className="size-4 ms-1" /></>
+                ) : isLast ? (
+                  <>{t("qbank.session.endTest")} <NextChevron className="size-4 ms-1" /></>
+                ) : (
+                  <>{nextActionLabel} <NextChevron className="size-4 ms-1" /></>
+                )}
+              </Button>
+            </PrimaryActionSlot>
           </footer>
 
           {/* Bottom action bar — touch (phones + tablets, full tool parity
@@ -2331,11 +2409,7 @@ export function QuizView({
                 data-walkthrough="qbank-next"
                 className="flex-1 h-10 rounded-lg osler-touch-target"
               >
-                {isLast
-                  ? t("qbank.session.endTest")
-                  : submitted && session.mode === "tutor"
-                  ? t("qbank.session.nextQuestion")
-                  : t("common.next")}
+                {isLast ? t("qbank.session.endTest") : nextActionLabel}
                 <NextChevron className="size-4 ms-1" />
               </Button>
             )}

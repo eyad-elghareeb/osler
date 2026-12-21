@@ -1206,5 +1206,94 @@ export const quizSpec = {
         return `preview rendered ${options} option(s), answering it wrote nothing`;
       },
     },
+    {
+      name: "the action bar does not move when the answer goes in",
+      covers: ["/qbank"],
+      role: "student",
+      route: "/qbank",
+      async run({ page }) {
+        // The bar's shape used to change the moment an answer landed: the
+        // submit button left, retry arrived, and the primary's label grew from
+        // "Next" to "Next Question". Each of those moved every control to its
+        // left. This measures the controls' boxes before and after the answer
+        // and fails on any shift, so "nothing moved" is a number.
+        const problems = [];
+        const shots = [];
+        const WATCH = ["qbank-tools", "qbank-flag", "qbank-reporting", "qbank-submit", "qbank-retry", "qbank-next", "qbank-next-slot"];
+        const measure = (page) =>
+          page.evaluate((ids) => {
+            const out = {};
+            for (const id of ids) {
+              const el = document.querySelector(`[data-walkthrough="${id}"]`);
+              if (!el) {
+                out[id] = null;
+                continue;
+              }
+              const r = el.getBoundingClientRect();
+              out[id] = {
+                x: Math.round(r.x * 10) / 10,
+                w: Math.round(r.width * 10) / 10,
+                disabled: el.disabled === true || el.getAttribute("aria-disabled") === "true",
+                label: (el.textContent || "").replace(/\s+/g, " ").trim(),
+              };
+            }
+            return out;
+          }, WATCH);
+
+        for (const [tag, size] of [["desktop", { width: 1280, height: 900 }], ["phone", { width: 390, height: 844 }]]) {
+          await page.setViewportSize(size);
+          await startSession(page);
+          const before = await measure(page);
+          const beforeShot = `/tmp/e2e-ui-shots/quiz-action-bar-${tag}-before.png`;
+          await page.screenshot({ path: beforeShot }).catch(() => {});
+          shots.push(beforeShot);
+
+          const group = page.getByRole("radiogroup").first();
+          await group.locator('[role="radio"]').first().click();
+          const submit = page.locator('[data-walkthrough="qbank-submit"]');
+          if ((await submit.count()) && !(await submit.isDisabled())) await submit.click();
+          await page.waitForTimeout(800);
+
+          const after = await measure(page);
+          const afterShot = `/tmp/e2e-ui-shots/quiz-action-bar-${tag}-after.png`;
+          await page.screenshot({ path: afterShot }).catch(() => {});
+          shots.push(afterShot);
+
+          for (const id of WATCH) {
+            const a = before[id];
+            const b = after[id];
+            if (!a && !b) continue;
+            if (!a || !b) {
+              // A control that exists in one state and not the other IS the
+              // defect: it is what moved its neighbours.
+              problems.push(`${tag}: ${id} exists ${a ? "before" : "after"} the answer only`);
+              continue;
+            }
+            if (Math.abs(a.x - b.x) > 1) problems.push(`${tag}: ${id} moved ${(b.x - a.x).toFixed(1)}px horizontally`);
+            if (Math.abs(a.w - b.w) > 1) problems.push(`${tag}: ${id} resized ${(b.w - a.w).toFixed(1)}px`);
+          }
+
+          // The primary keeps one label in tutor mode, whatever the state.
+          if (before["qbank-next"] && after["qbank-next"] && before["qbank-next"].label !== after["qbank-next"].label) {
+            problems.push(`${tag}: the primary's label changed from "${before["qbank-next"].label}" to "${after["qbank-next"].label}"`);
+          }
+
+          // Retry is in the bar from the first question, unavailable until the
+          // answer lands, and genuinely disabled rather than merely dim.
+          if (after["qbank-retry"] && before["qbank-retry"]) {
+            if (!before["qbank-retry"].disabled) problems.push(`${tag}: retry was live before the answer`);
+            if (after["qbank-retry"].disabled) problems.push(`${tag}: retry stayed disabled after the answer`);
+            const focusable = await page.evaluate(() => {
+              const el = document.querySelector('[data-walkthrough="qbank-retry"]');
+              return !!el && (el.tabIndex >= 0 || el.getAttribute("tabindex") !== "-1");
+            });
+            if (!focusable) problems.push(`${tag}: retry is not focusable even when it is live`);
+          }
+        }
+
+        if (problems.length) throw new Error(`the action bar moved: ${problems.join("; ")}`);
+        return `nothing moved: ${shots.join(", ")}`;
+      },
+    },
   ],
 };

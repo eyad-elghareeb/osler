@@ -810,6 +810,8 @@ export const ar = {
     "qbank.session.revealAnswer": "إظهار الإجابة",
     "qbank.session.submitSelfGrade": "الإرسال والتقييم الذاتي",
     "qbank.session.retry": "إعادة المحاولة",
+    "qbank.session.retryLocked": "أجب على السؤال أولًا",
+    "qbank.session.alreadyAnswered": "تمت الإجابة",
     "qbank.session.retryQuestion": "إعادة محاولة هذا السؤال",
     "qbank.session.endTest": "إنهاء الاختبار",
     "qbank.session.nextQuestion": "السؤال التالي",
