@@ -19,6 +19,8 @@
 import { createRequire } from "node:module";
 import esbuild from "esbuild";
 
+const CLAIM = "runs: the paste rules and the resolver through the real question-refs module, bundled with esbuild the way the card bundles it";
+
 const OUT = "out/.question-refs.cjs";
 await esbuild.build({
   stdin: {
