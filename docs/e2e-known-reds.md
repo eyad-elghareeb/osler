@@ -1,0 +1,70 @@
+# Known reds in the UI suite
+
+State as of 21 December 2026, from run 50706918549 (91 flows: 75 ok, 14 fail,
+2 unverified). Read this before re-triaging any of them; several have already
+been triaged twice and the second reading was wrong.
+
+The four layout items cannot be fixed by reading: they need the rendered page.
+The suite serves a static export and drives real Chrome in CI, and every
+failing flow now writes its screen at 1280x900 and 820x1180 plus the computed
+widths of the panels on it into the `ui-report` artifact. Look there first.
+
+## A bug class worth knowing before you trust a green
+
+`world.mjs` answers `/v1/**` from one long `if` chain, so an early generic
+branch silently swallows a specific route. It has happened twice:
+
+- `/v1/health` was matched by a generic `endsWith("/health")` and the admin
+  health page threw on the wrong shape.
+- `endsWith("/config")` matched `/v1/admin/config` for **every method**, so the
+  AI providers panel never received a config: it showed the voice catalog's
+  defaults as if they were the instance's settings, and its Save PUT was
+  answered and discarded by the same branch. The panel looked configured and
+  the save looked saved. Every earlier green and red about that panel was
+  measured against `{ok:true}`.
+
+When a stub answer looks too clean, check which branch answered. `apiMisses`
+only records routes nothing matched, so a wrongly-matched route is invisible
+there.
+
+## Real app defects
+
+| Flow | Cause |
+| --- | --- |
+| quiz › the explanation panel settles at the split's own width | The column renders at 36px, the folded rail width, and stays there. Needs the rendered page. |
+| quiz › the collapsed panel stays mounted and inert at its own width | Same component: 36px open and 36px collapsed, so the width is never applied. |
+| quiz › the proximity sidebar folds when the pointer leaves and opens when it returns | The open half of the behaviour does not happen. |
+| account › a note is autosaved to the store and survives a reload | The note reaches IndexedDB, the page after a reload shows "Unfiled · 1 note" and no title. Cause not yet known: an empty stored title and a title filed one level down look identical from outside. The flow now prints the record's title, folder, body-marker and row count. **Not data loss** - the store holds the row. |
+| editor › opening a draft loads its body into the editor | The stub serves the real pack (`public/osler-content/qbank/cardiology/acute-coronary/questions.json`, which contains the 52-year-old stem) and the editor renders an empty body. |
+| editor › a content admin can save but never publishes | The saved item never appears in the studio list. Needs a look at which list the studio reads. |
+| qbank › the studio tabs switch to the tracker and exams | Probably the first-visit coach-mark (`components/osler/walkthrough/spotlight-walkthrough.tsx`) painting a dimming layer over the Tracker tab, which the harness hits because it uses a fresh profile. Verify before calling it an app defect. |
+| qbank › flagging a question writes the flag to the progress store | Blocked behind the same pane; the control is never found. |
+| qbank › the three tracker-sheet gestures | Blocked behind the same pane. They have failed every run, so they are not noise, but they cannot be judged until the pane opens. |
+
+## Flow claims that were wrong
+
+| Flow | Cause |
+| --- | --- |
+| settings › a saved voice rate comes back from the endpoint | Was reading the stub's `world.configSaves`, which the shadowed `/config` branch never filled. Now asserts on the PUT the page records itself. Unconfirmed as green at the time of writing. |
+| studio › an OSCE station opens with its task and takes an answer | Asks for a station titled exactly "Acute Chest Pain"; the shipped station is "Acute Chest Pain - Aortic Dissection" (`osce-card-001`) inside the Cardiology folder, and the hub lists folders. Fix: open the folder, then the station by id. |
+| studio › a PDF opens on the page the link names | `/pdfs` takes `?article=<file>` for a file and `?uid=<pack uid>` for a pack. The flow passes a uid as `article`. Changed to `?uid=`; still does not mount the reader, so the claim or the param needs one more look. |
+
+## Not yet tests
+
+| Flow | Why |
+| --- | --- |
+| quiz › Escape dismisses a dialog stacked above the settings dock | Unverified: it needs an uploaded photo to produce a thumbnail to open, and the harness upload yields none. It reports what it could not find rather than passing. |
+| motion › animations behind a modal pause and resume | Unverified: nothing animates at rest on any of the four surfaces (0 animations in the document), so the pause cannot be observed. It measures nothing and says so. |
+
+## Fixed tonight, for the record
+
+- `audit:form-labels` walks the admin settings surfaces and fails on any form
+  control with no accessible name. It found 17 controls across six files, two
+  of which (the voice panel's fields and the caps card) had been shipped
+  unlabelled. Widening it past admin settings is todo-01MAAYB1WZNBK5WD6BRJQH36Q.
+- The admin settings section lives in the URL: linked, reloaded, stepped back.
+- One Save for the AI settings screen, at the end of the card stack, tracking
+  whether the screen is dirty.
+- The e2e coverage audit is part of prebuild; it refuses a route that is
+  covered while still listed in `uncovered-baseline.json`, which failed a run
+  before any flow started.
