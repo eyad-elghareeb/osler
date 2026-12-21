@@ -382,6 +382,15 @@ export const qbankSpec = {
       },
       async run({ page }) {
         qidIndexHits.length = 0;
+        // `overrides` only reaches /v1 paths - the world installs its routes on
+        // `**/v1/**` - so the local fallback the card tries next has to be
+        // stubbed on the page itself. Without this the index arrived from
+        // /osler-content/qbank/qid-index.json and the card resolved the bare id
+        // from the shipped file: the run that first showed "0 of 1 IDs matched"
+        // instead of "no index" was this, not the card.
+        await page.route("**/osler-content/qbank/qid-index.json*", (route) =>
+          route.fulfill({ status: 404, body: "not found" }),
+        );
         // Every request that could be the index, whatever path it takes. The
         // first version of this flow stubbed two paths and still watched the
         // card match an id, which means the index arrived from somewhere
