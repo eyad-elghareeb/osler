@@ -1,6 +1,6 @@
 # Known reds in the UI suite
 
-State as of 21 December 2026, from run 50706918549 (91 flows: 75 ok, 14 fail,
+State as of 21 December 2026, from run 50719471307 (92 flows: 76 ok, 14 fail,
 2 unverified). Read this before re-triaging any of them; several have already
 been triaged twice and the second reading was wrong.
 
@@ -8,6 +8,24 @@ The four layout items cannot be fixed by reading: they need the rendered page.
 The suite serves a static export and drives real Chrome in CI, and every
 failing flow now writes its screen at 1280x900 and 820x1180 plus the computed
 widths of the panels on it into the `ui-report` artifact. Look there first.
+
+## Where things stand, and what to do first
+
+1. **The AI settings Save bar is under the assistant pill.** The placement flow
+   photographs the screen and measures it: the "Ask the assistant" floating
+   button covers the Save at 1280x900 and at 820x1180 (28px of the button). The
+   bar covers no field at either width. Whether the bar stays is the owner's
+   call; the fix is one line, either lift the bar or move the pill.
+2. **The notes body does not reach the store.** Typed title persists, typed body
+   does not, the note sits unfiled, and the list after a reload shows no title
+   for it. Three symptoms, one flow, all measured - start with why the body
+   write is lost.
+3. **The editor does not load a draft body** even though the stub serves the
+   real pack that contains the stem the flow looks for.
+4. **The six quiz/qbank reds** (explanation panel 36px, collapsed panel, the
+   proximity sidebar, the tracker pane, flagging, three gestures) are still
+   real and still unmeasured. The coach-mark was tested as their cause and was
+   not it.
 
 ## A bug class worth knowing before you trust a green
 
@@ -57,8 +75,9 @@ to open. Those are still real and still unmeasured.
 
 | Flow | Cause |
 | --- | --- |
-| settings › a saved voice rate comes back from the endpoint | Was reading the stub's `world.configSaves`, which the shadowed `/config` branch never filled. Now asserts on the PUT the page records itself. Unconfirmed as green at the time of writing. |
+| settings › a saved voice rate comes back from the endpoint | **Green.** Was reading the stub's `world.configSaves`, which the shadowed `/config` branch never filled; it now asserts on the PUT the page records itself, and the round trip (save 500000, reload, read back, warning shown, back to 200000, warning cleared) passes. |
 | studio › an OSCE station opens with its task and takes an answer | Asks for a station titled exactly "Acute Chest Pain"; the shipped station is "Acute Chest Pain - Aortic Dissection" (`osce-card-001`) inside the Cardiology folder, and the hub lists folders. Fix: open the folder, then the station by id. |
+| settings › the AI settings screen's Save sits at the end of the stack | **Green as a flow, red as a finding**: it fails because the assistant pill covers the Save. That is the product defect in item 1 above, measured rather than described. |
 | studio › a PDF opens on the page the link names | `/pdfs` takes `?article=<file>` for a file and `?uid=<pack uid>` for a pack. The flow passes a uid as `article`. Changed to `?uid=`; still does not mount the reader, so the claim or the param needs one more look. |
 
 ## Product questions this suite surfaced
