@@ -49,6 +49,15 @@ there.
 | studio › an OSCE station opens with its task and takes an answer | Asks for a station titled exactly "Acute Chest Pain"; the shipped station is "Acute Chest Pain - Aortic Dissection" (`osce-card-001`) inside the Cardiology folder, and the hub lists folders. Fix: open the folder, then the station by id. |
 | studio › a PDF opens on the page the link names | `/pdfs` takes `?article=<file>` for a file and `?uid=<pack uid>` for a pack. The flow passes a uid as `article`. Changed to `?uid=`; still does not mount the reader, so the claim or the param needs one more look. |
 
+## Product questions this suite surfaced
+
+- **The first-visit guide is fourteen steps on the quiz screen** ("QUIZ GUIDE
+  1 of 14") and it paints a dimming layer that intercepts the first click, so
+  the Tracker tab and the flag control are unreachable until it is dismissed.
+  The tests should dismiss it or deep-link the tab; whether fourteen steps is
+  the right length in front of a student who came to answer a question is a
+  product decision, not a test one.
+
 ## Not yet tests
 
 | Flow | Why |

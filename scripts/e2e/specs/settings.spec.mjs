@@ -207,7 +207,14 @@ const voiceSaveFlow = {
       throw new Error("the voice panel never rendered on /admin/settings");
     }
 
-    // Override, then save.
+    // Override, then save. The line must FLIP on the edit: a screen that says
+    // "no changes" while a change sits on it is the same lie as a Save that
+    // will not press, only friendlier, so both directions are asserted.
+    const statusLine = async () => (await page.locator("body").innerText()).replace(/\s+/g, " ");
+    const beforeEdit = await statusLine();
+    if (/unsaved changes/i.test(beforeEdit)) {
+      throw new Error(`the screen says it has unsaved changes before anything was edited: ${beforeEdit.slice(0, 240)}`);
+    }
     const rate = page.getByLabel(/Metered rate/i).first();
     await rate.fill("500000");
     await page.waitForTimeout(400);
@@ -234,9 +241,12 @@ const voiceSaveFlow = {
     if (saves.disabled[0]) {
       throw new Error("the screen's Save is disabled, so a wrong dirty check would make saving impossible");
     }
-    const pending = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+    const pending = await statusLine();
     if (!/unsaved changes/i.test(pending)) {
-      throw new Error(`the rate was changed and the screen does not say anything is pending: ${pending.slice(0, 240)}`);
+      throw new Error(
+        `the rate was changed and the screen still says everything is saved, so the dirty comparison is wrong: ` +
+          `${pending.slice(0, 240)}`,
+      );
     }
     const writes = [];
     const recordWrite = (request) => {
