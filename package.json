@@ -269,7 +269,8 @@
     "audit:chunk-eval": "node scripts/audit-chunk-eval.mjs",
     "test:chunk-eval-scan": "node scripts/test-chunk-eval-scan.mjs",
     "test:plan-card": "node scripts/test-plan-card.mjs",
-    "audit:realtime-revocation": "node scripts/audit-realtime-revocation.mjs"
+    "audit:realtime-revocation": "node scripts/audit-realtime-revocation.mjs",
+    "verify:worker-hosting": "node scripts/verify-worker-hosting.mjs"
   },
   "dependencies": {
     "@milkdown/crepe": "^7.22.1",

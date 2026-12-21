@@ -107,6 +107,45 @@ jobs:
       - name: Report bundle sizes
         run: npm run report:chunks
 
+  # Worker-only hosting, verified by serving the real build rather than by
+  # reading it. `check-built-config.mjs` proves the artifact carries the baked
+  # config and not the config document; this proves the Worker can *serve* that
+  # artifact: `/` answers 200 with the instance's site name, a navigation to
+  # `/osler.config.json` answers 404 with a body that is not the app (so a
+  # catch-all cannot pass by accident), the same path asked for as a program is
+  # not served either, and `/v1/health` answers, which is what shows the Worker
+  # script is serving and not an assets-only server.
+  #
+  # No Cloudflare credential and no deploy: `wrangler dev` runs the Worker
+  # locally. It reuses the build the frontend job already uploaded, so this is a
+  # served request, not a second build - and `needs` plus the script's own
+  # build-artifact-present assertion mean a job that built nothing cannot read
+  # green.
+  worker-hosting:
+    name: "Worker-only hosting: served artifact"
+    needs: [frontend]
+    if: needs.frontend.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Download the built site
+        uses: actions/download-artifact@v4
+        with:
+          name: osler-out
+          path: out
+
+      - name: Install the Worker's dependencies
+        working-directory: cloudflare/worker
+        run: npm ci
+
+      - name: Serve the build through the Worker and check it
+        run: node scripts/verify-worker-hosting.mjs --summary-file "$GITHUB_STEP_SUMMARY"
+
   ui:
     name: "UI: every screen"
     runs-on: ubuntu-latest
