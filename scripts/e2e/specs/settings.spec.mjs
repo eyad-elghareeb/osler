@@ -601,27 +601,29 @@ export const settingsSpec = {
             problems.push(`${tag}: no Cloudflare section on /admin/analytics`);
             continue;
           }
-          await heading.scrollIntoViewIfNeeded().catch(() => {});
-          await page.waitForTimeout(600);
+          // The admin shell scrolls inside its own container, so a fullPage
+          // screenshot is still one viewport tall and the section sits below
+          // it. Photograph the section element itself: Playwright scrolls it
+          // into view and captures exactly the panel.
+          const section = page.locator('section:has-text("Cloudflare")').last();
+          const hasSection = await section.count();
           const path = `/tmp/e2e-ui-shots/admin-cloudflare-live-${tag}.png`;
-          // fullPage, because the section sits under two tall panels at 820 and
-          // a viewport shot of the top of the page is not a picture of it.
-          await page.screenshot({ path, fullPage: true }).catch(() => {});
+          if (hasSection) {
+            await section.scrollIntoViewIfNeeded().catch(() => {});
+            await page.waitForTimeout(600);
+            await section.screenshot({ path }).catch(() => {});
+          } else {
+            await heading.scrollIntoViewIfNeeded().catch(() => {});
+            await page.waitForTimeout(400);
+            await page.screenshot({ path }).catch(() => {});
+          }
           shots.push(path);
+          const sectionText = hasSection ? (await section.innerText().catch(() => "")).replace(/\s+/g, " ").trim() : "";
+          if (hasSection && !/\bD1\b/i.test(sectionText)) {
+            problems.push(`${tag}: the Cloudflare section reads: "${sectionText.slice(0, 400)}"`);
+          }
 
           const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
-          // What the section itself says, so a failure names the state it found
-          // (empty, failed, or loaded with other numbers) instead of listing
-          // every needle that was missing.
-          const sectionText = await page.evaluate(() => {
-            const all = [...document.querySelectorAll("h2, h3, section, div")];
-            const head = all.find((el) => /cloudflare/i.test(el.textContent || "") && el.children.length <= 3);
-            const box = head?.closest("section") ?? head?.parentElement ?? null;
-            return (box?.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 400);
-          });
-          if (sectionText && !/\bD1\b/i.test(sectionText)) {
-            problems.push(`${tag}: the Cloudflare section reads: "${sectionText}"`);
-          }
           for (const needle of ["D1", "Turnstile", "Deploy", "error"]) {
             if (!new RegExp(needle, "i").test(text)) problems.push(`${tag}: the panel shows no ${needle} row`);
           }
