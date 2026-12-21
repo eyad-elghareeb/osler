@@ -89,6 +89,30 @@ to open. Those are still real and still unmeasured.
   the right length in front of a student who came to answer a question is a
   product decision, not a test one.
 
+## Fixture gaps that look like defects
+
+Five times tonight a hole in the stub read as a bug in the product. Before you
+believe a screen is broken, check `apiMisses` in the report - it names every
+request nothing answered.
+
+| What the screen says | The missing stub |
+| --- | --- |
+| "Could not load the instance keys. This list may be out of date." on the AI providers card | `GET /v1/admin/ai/instance-key` (also `/v1/admin/ai/caps` and `/v1/admin/ai/usage/daily`) |
+| "the videos hub does not list the shipped ECG video" | nothing missing - the hub lists folders and the video is one level down |
+| "the OSCE hub does not list the shipped station" | the station ships as "Acute Chest Pain - Aortic Dissection" inside the Cardiology folder; the flow asked for a title that never existed |
+| "a content admin can save but never publishes" | the stub records the save but never adds the item to the content list it serves |
+
+## Handoff
+
+Start with the four items under "Where things stand". Two of them (the assistant
+pill over the Save, and whether the bar stays at all) are the owner's decisions,
+so ask before changing either.
+
+Do not trust: `world.configSaves` (untrusted, see above); any green on a flow
+whose screenshot shows the QUIZ GUIDE; and any claim that a route, a card or a
+list is wrong without the element that renders it - four of tonight's reds were
+content looked for one level up.
+
 ## Not yet tests
 
 | Flow | Why |
