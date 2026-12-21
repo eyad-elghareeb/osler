@@ -1415,6 +1415,7 @@ export const ar = {
     "qbank.ids.invalid": "ليس معرّفًا",
     "qbank.ids.duplicates": "{n} معرّف مكرر تم تجاهله",
     "qbank.ids.indexLoading": "جارٍ التحقق من المعرّفات…",
+    "qbank.ids.indexSlow": "يستغرق هذا وقتًا أطول من المعتاد - ما زال التحقق جاريًا.",
     "qbank.ids.indexUnavailable": "لا يوجد فهرس أسئلة على هذه النسخة بعد، لذلك لا يمكن مطابقة المعرّفات الملصقة.",
     "qbank.ids.start": "أنشئ اختبارًا من هذه المعرّفات",
     "qbank.ids.noneMatchedTitle": "لا توجد أسئلة مطابقة",

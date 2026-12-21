@@ -27,10 +27,13 @@ const INDEX_FILE = "qid-index.json";
 /**
  * A content fetch that never settles is worse than one that fails: the reader
  * gets a spinner with no end and no way to tell a slow Worker from a 500 from
- * a dead network. Eight seconds is long enough for a cold Worker on a phone
- * and short enough that nobody waits on a spinner forever.
+ * a dead network. Fifteen seconds, not eight: these readers are on phones in
+ * Egypt against a cold Worker, and a timeout that fires on a slow-but-working
+ * connection is worse than the spinner, because it says the check failed when
+ * it did not. The card says "this is taking longer than usual" well before
+ * this fires.
  */
-const INDEX_TIMEOUT_MS = 8_000;
+const INDEX_TIMEOUT_MS = 15_000;
 const indexMemo = new Map<string, Promise<QuestionRefIndex | null>>();
 
 /**

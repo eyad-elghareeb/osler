@@ -63,6 +63,17 @@ export function IdBuilder({
   const [index, setIndex] = React.useState<QuestionRefIndex | null>(null);
   const [indexState, setIndexState] = React.useState<"idle" | "loading" | "ready" | "unavailable">("idle");
   const [busy, setBusy] = React.useState(false);
+  // "Checking" alone is a lie once it has been a while: say the wait is longer
+  // than usual rather than let a slow fetch look like a stuck one.
+  const [slowLookup, setSlowLookup] = React.useState(false);
+  React.useEffect(() => {
+    if (indexState !== "loading") {
+      setSlowLookup(false);
+      return;
+    }
+    const timer = setTimeout(() => setSlowLookup(true), 6_000);
+    return () => clearTimeout(timer);
+  }, [indexState]);
 
   const parsed = React.useMemo(() => parseQuestionRefList(text), [text]);
 
@@ -202,7 +213,10 @@ export function IdBuilder({
               </p>
             )}
             {(indexState === "loading" || indexState === "idle") && (
-              <p className="text-muted-foreground">{t("qbank.ids.indexLoading")}</p>
+              <p className="text-muted-foreground">
+                {t("qbank.ids.indexLoading")}
+                {slowLookup && indexState === "loading" ? ` ${t("qbank.ids.indexSlow")}` : ""}
+              </p>
             )}
 
             {indexState === "unavailable" && (

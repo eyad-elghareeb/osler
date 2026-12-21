@@ -1415,6 +1415,7 @@ export const en = {
     "qbank.ids.invalid": "Not an ID",
     "qbank.ids.duplicates": "{n} duplicate IDs ignored",
     "qbank.ids.indexLoading": "Checking IDs…",
+    "qbank.ids.indexSlow": "This is taking longer than usual - still checking.",
     "qbank.ids.indexUnavailable": "This instance has no question index yet, so pasted IDs cannot be matched.",
     "qbank.ids.start": "Build test from these IDs",
     "qbank.ids.noneMatchedTitle": "No matching questions",
