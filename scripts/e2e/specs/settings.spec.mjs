@@ -581,6 +581,14 @@ export const settingsSpec = {
         for (const [tag, size] of [["desktop", { width: 1280, height: 900 }], ["tablet", { width: 820, height: 1180 }]]) {
           await page.setViewportSize(size);
           await page.goto(`${BASE}/admin/analytics`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+          // The Cloudflare section lives on the Performance tab, not on the
+          // default Platform usage tab: looking for it there is why the first
+          // run reported "no Cloudflare section" with the page rendering fine.
+          const perfTab = page.getByRole("tab", { name: /performance|الأداء/i }).first();
+          const perfButton = page.getByRole("button", { name: /^\s*performance|الأداء/i }).first();
+          if (await perfTab.count()) await perfTab.click({ timeout: 15_000 }).catch(() => {});
+          else if (await perfButton.count()) await perfButton.click({ timeout: 15_000 }).catch(() => {});
+          await page.waitForTimeout(800);
           const heading = page.getByText(/cloudflare/i).first();
           const found = await heading.waitFor({ timeout: 60_000 }).then(() => true).catch(() => false);
           if (!found) {
