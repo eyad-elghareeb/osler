@@ -31,6 +31,7 @@ import {
   speedWidthFactor,
   strokeOutline,
   strokeUnder,
+  tiltWidthFactor,
   strokesInPolygon,
   velocityPressure,
   type Point,
@@ -336,14 +337,53 @@ function pathFor(mark: InkMark, box: PageBox, nibAngle: number): string {
   const count = Math.floor(points.length / 2);
   if (!count) return "";
   const size = Math.max(1, mark.width * box.width);
+  // The lean of the pen widens the mark, per sample. getStroke takes ONE size
+  // for the whole stroke and varies width only through the pressure it is
+  // handed, so tilt has to arrive as width: `tiltWidthFactor` (the same
+  // function the chisel's outline uses) turns an altitude into a multiplier,
+  // and the product is what the stroke is drawn at. Without this the tilts
+  // recorded on every sample were stored and never read, which is why a pencil
+  // could not look like a pencil however hard it leaned.
+  const tiltGain = tiltGainFor(mark.tool);
+  const tiltAt = (i: number) =>
+    tiltGain && mark.tilts && mark.tilts.length > i ? tiltWidthFactor(mark.tilts[i], tiltGain) : 1;
   const samples: [number, number, number][] = [];
+  const pointsOut: { x: number; y: number }[] = [];
+  const pressuresOut: number[] = [];
   for (let i = 0; i < count; i += 1) {
     const pressure = pressures && pressures.length > i ? pressures[i] : 0.5;
     // Speed thins the body, not only the ends: a fast sample is a lighter one.
     const speed = mark.speeds && mark.speeds.length > i ? mark.speeds[i] : 0;
-    samples.push([points[i * 2] * box.width, points[i * 2 + 1] * box.height, pressure * speedWidthFactor(speed)]);
+    const width = Math.min(1, Math.max(0.02, pressure * speedWidthFactor(speed) * tiltAt(i)));
+    samples.push([points[i * 2] * box.width, points[i * 2 + 1] * box.height, width]);
+    pointsOut.push({ x: points[i * 2] * box.width, y: points[i * 2 + 1] * box.height });
+    pressuresOut.push(width);
   }
   if (samples.length === 1) samples.push([samples[0][0] + 0.01, samples[0][1] + 0.01, samples[0][2]]);
+
+  // The chisel is a FLAT edge held at one angle, and a round stroke cannot be
+  // one: getStroke offsets along the path's normal, so a chisel drawn through
+  // it is only a fatter pen. `strokeOutline` takes the nib's angle and offsets
+  // every sample along that fixed direction - pulling along the nib draws thin,
+  // pulling across it draws broad, which is what a chisel does.
+  if (mark.tool === "chisel" && nibAngle !== undefined && pointsOut.length > 1) {
+    const outline = strokeOutline(
+      pointsOut,
+      pressuresOut,
+      size,
+      0.35,
+      1.6,
+      1,
+      mark.tapered !== false,
+      nibAngle,
+      mark.tilts,
+      0,
+    );
+    if (outline.length < 3) return "";
+    let d = `M ${outline[0].x.toFixed(2)} ${outline[0].y.toFixed(2)} `;
+    for (let i = 1; i < outline.length; i += 1) d += `L ${outline[i].x.toFixed(2)} ${outline[i].y.toFixed(2)} `;
+    return `${d}Z`;
+  }
   const taper = mark.tool === "pen" || !mark.tool
     ? { start: TAPER_START_NIBS, end: TAPER_END_NIBS }
     : OTHER_TAPER_NIBS;
@@ -488,8 +528,10 @@ export function InkLayer(props: InkLayerProps) {
       : current;
     path.setAttribute("d", pathFor(preview, box, nibAngleRef.current));
     path.setAttribute("fill", current.colour);
-    path.setAttribute("stroke", current.colour);
-    path.setAttribute("stroke-width", "0.75");
+    // No stroke: the committed mark is a filled outline with no outline of its
+    // own, and a 0.75px stroke on the wet path made a stroke look heavier while
+    // it was being drawn than it did the moment the pencil lifted.
+    path.setAttribute("stroke", "none");
     path.setAttribute("opacity", String(current.opacity));
   }, [pages]);
 
