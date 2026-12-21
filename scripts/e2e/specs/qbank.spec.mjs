@@ -244,6 +244,12 @@ const tabStripFlow = {
       else {
         if (strip.rows !== 1) problems.push(`${tag}: the tabs sit on ${strip.rows} rows (${strip.labels.join(" | ")})`);
         if (strip.wrapped) problems.push(`${tag}: the strip grew taller than one row (${strip.height}px, wrapped)`);
+        // The strip's hard case is the Review tab being there at all: the gate
+        // is "some file in the tree carries a weight", and a fixture without
+        // one draws four tabs and tests nothing about five.
+        if (!strip.labels.some((label) => /review/i.test(label))) {
+          problems.push(`${tag}: the strip has no Review tab, so the five-tab case was never drawn (${strip.labels.join(" | ")})`);
+        }
       }
     }
     if (problems.length) throw new Error(`the tab strip does not fit: ${problems.join("; ")}`);

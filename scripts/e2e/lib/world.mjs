@@ -307,6 +307,10 @@ export const UI_FIXTURE_PACK = {
     questionCount: 2,
     itemCount: 2,
     tags: [],
+    // A weight, so the Review tab exists: the gate is "some file in the tree
+    // carries one", and without it the hub shows four tabs and the strip's
+    // five-tab case - the one that can wrap at phone width - is never drawn.
+    reviewWeight: 3,
   },
   questions: {
     type: "quiz",
