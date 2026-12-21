@@ -39,11 +39,13 @@ function buildSources(live: {
   r2ClassAOpsMonth: number | null;
   r2ClassBOpsMonth: number | null;
   cpuP50Ms: number | null;
+  /** d1AnalyticsAdaptiveGroups answered for today. */
+  d1RowsLive?: boolean;
 }): Sources {
   return {
     workerRequests: live.workersRequestsToday !== null ? "live" : "estimated",
-    d1Writes: "estimated",
-    d1Reads: "estimated",
+    d1Writes: live.d1RowsLive ? "live" : "estimated",
+    d1Reads: live.d1RowsLive ? "live" : "estimated",
     d1Storage: live.d1Databases !== null ? "live" : "estimated",
     r2Storage: live.r2Bytes !== null || live.listedR2Bytes !== null ? "live" : "estimated",
     r2ClassAOps: live.r2ClassAOpsMonth !== null ? "live" : "estimated",
@@ -108,13 +110,18 @@ describe("quota sources vs connected", () => {
     }
   });
 
-  it("keeps the two metrics that have no usage API permanently estimated", () => {
-    // D1 row counts are not exposed by any Cloudflare usage endpoint; they
-    // stay estimates no matter how good the token is, so they must not be
-    // able to flip the badge.
-    const sources = buildSources({ ...NONE, workersRequestsToday: 5 });
-    expect(sources.d1Writes).toBe("estimated");
-    expect(sources.d1Reads).toBe("estimated");
+  it("keeps D1 row counts estimated until the metering query answers", () => {
+    // d1AnalyticsAdaptiveGroups is the one source for metered rows, and it can
+    // fail on its own (a token without Account Analytics Read, a schema
+    // change, a timeout). When it does, both counters fall back together and
+    // the panel says "estimated" rather than showing a number nobody measured.
+    const without = buildSources({ ...NONE, workersRequestsToday: 5 });
+    expect(without.d1Writes).toBe("estimated");
+    expect(without.d1Reads).toBe("estimated");
+
+    const withRows = buildSources({ ...NONE, workersRequestsToday: 5, d1RowsLive: true });
+    expect(withRows.d1Writes).toBe("live");
+    expect(withRows.d1Reads).toBe("live");
   });
 });
 

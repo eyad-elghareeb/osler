@@ -113,6 +113,14 @@ export interface Env {
   CLOUDFLARE_API_TOKEN?: string;
   CF_API_TOKEN?: string;
   CLOUDFLARE_ANALYTICS_TOKEN?: string;
+  /** Pages project whose deployments the admin panel shows. Optional: when
+   *  absent it is read from a `*.pages.dev` ALLOWED_ORIGIN, where the
+   *  subdomain is the project name. Needs Cloudflare Pages Read. */
+  CF_PAGES_PROJECT?: string;
+  /** Worker script whose deployments the admin panel shows (default
+   *  "osler-cloud", the name wrangler.toml ships). Needs Workers Scripts
+   *  Read. */
+  CF_WORKER_SCRIPT?: string;
   /** R2 bucket name for live ops/storage queries (default "osler-content"). */
   CF_R2_BUCKET?: string;
   CLOUDFLARE_R2_BUCKET?: string;

@@ -969,6 +969,81 @@ export type QuotaSourceMap = Record<
   QuotaSource
 >;
 
+/**
+ * One live probe's verdict. `live` and `empty` are successes; every other
+ * value names a DIFFERENT failure with a different fix, which is the point:
+ * a missing token, an expired one, one without the scope, a dataset the
+ * account's schema does not carry, and a Worker too old to send the field all
+ * used to render as the same grey badge.
+ */
+export type CloudflareSectionState =
+  | "live"
+  | "missing_token"
+  | "bad_account"
+  | "unauthorized"
+  | "forbidden"
+  | "timeout"
+  | "http_error"
+  | "schema"
+  | "not_configured"
+  | "empty";
+
+export interface CloudflareSectionBase {
+  state: CloudflareSectionState;
+  /** HTTP status behind the state, when one came back. */
+  status: number | null;
+}
+
+/** D1 row metering for today, as Cloudflare bills it (account-wide). */
+export interface CloudflareD1Rows extends CloudflareSectionBase {
+  rowsRead: number | null;
+  rowsWritten: number | null;
+  readQueries: number | null;
+  writeQueries: number | null;
+}
+
+export interface CloudflareWorkerErrors extends CloudflareSectionBase {
+  requests: number | null;
+  errors: number | null;
+  byStatus: Array<{ status: string; requests: number; errors: number }>;
+}
+
+export interface CloudflareTurnstile extends CloudflareSectionBase {
+  issued: number | null;
+  solved: number | null;
+  byAction: Array<{ action: string; issued: number; solved: number }>;
+  /** Dimension names the schema probe found; empty when it could not read
+   *  the beta schema at all. */
+  dimensions: string[];
+}
+
+export interface CloudflareDeployment {
+  id: string;
+  environment: string | null;
+  stage: string | null;
+  createdOn: string | null;
+  commitHash: string | null;
+  commitMessage: string | null;
+  branch: string | null;
+  url: string | null;
+}
+
+export interface CloudflareDeployments extends CloudflareSectionBase {
+  pages: CloudflareDeployment | null;
+  pagesState: CloudflareSectionState;
+  pagesProject: string | null;
+  worker: CloudflareDeployment | null;
+  workerState: CloudflareSectionState;
+  workerScript: string | null;
+}
+
+export interface CloudflareLiveSections {
+  d1Rows: CloudflareD1Rows;
+  workerErrors: CloudflareWorkerErrors;
+  turnstile: CloudflareTurnstile;
+  deployments: CloudflareDeployments;
+}
+
 export interface CloudflareLimitsData {
   status: "healthy" | "warning" | "critical" | "exceeded";
   resetAt: number;
@@ -997,6 +1072,13 @@ export interface CloudflareLimitsData {
     status: number | null;
     error: string | null;
   };
+  /**
+   * D1 row metering, Worker errors, Turnstile outcomes and deployments, each
+   * with its own verdict. Absent on a Worker older than these fields — the
+   * panel says "update the Worker" rather than showing an empty section,
+   * because an empty section and a missing token are not the same problem.
+   */
+  sections?: CloudflareLiveSections;
   metrics: {
     workerRequests: CloudflareLimitMetric;
     d1Writes: CloudflareLimitMetric;

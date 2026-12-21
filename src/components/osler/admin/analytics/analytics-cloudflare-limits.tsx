@@ -25,6 +25,7 @@ import { Progress } from "@/components/ui/progress";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
 import type { CloudflareLimitsData, CloudflareLimitMetric } from "@/components/osler/admin/admin-api";
+import { CloudflareLiveActivity } from "./analytics-cloudflare-live";
 import { EmptyState, LoadingState } from "@/components/osler/ui-primitives";
 
 interface AnalyticsCloudflareLimitsProps {
@@ -277,6 +278,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {/* 1. Workers Daily Requests */}
         <QuotaCard
+          source={data.sources?.workerRequests}
           title={t("admin.analytics.cf.workerReqs")}
           subtitle={t("admin.analytics.cf.workerReqsDesc")}
           current={formatNumber(metrics.workerRequests.current)}
@@ -289,6 +291,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
 
         {/* 2. D1 Database Writes */}
         <QuotaCard
+          source={data.sources?.d1Writes}
           title={t("admin.analytics.cf.d1Writes")}
           subtitle={t("admin.analytics.cf.d1WritesDesc")}
           current={formatNumber(metrics.d1Writes.current)}
@@ -317,6 +320,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
 
         {/* 3. D1 Database Reads */}
         <QuotaCard
+          source={data.sources?.d1Reads}
           title={t("admin.analytics.cf.d1Reads")}
           subtitle={t("admin.analytics.cf.d1ReadsDesc")}
           current={formatNumber(metrics.d1Reads.current)}
@@ -329,6 +333,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
 
         {/* 4. D1 Database Storage */}
         <QuotaCard
+          source={data.sources?.d1Storage}
           title={t("admin.analytics.cf.d1Storage")}
           subtitle={t("admin.analytics.cf.d1StorageDesc")}
           current={formatBytes(metrics.d1Storage.current)}
@@ -347,6 +352,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
 
         {/* 5. R2 Object Storage */}
         <QuotaCard
+          source={data.sources?.r2Storage}
           title={t("admin.analytics.cf.r2Storage")}
           subtitle={t("admin.analytics.cf.r2StorageDesc")}
           current={formatBytes(metrics.r2Storage.current)}
@@ -375,6 +381,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
 
         {/* 6. Worker Execution CPU & Subrequests */}
         <QuotaCard
+          source={data.sources?.workerCpuTime}
           title={t("admin.analytics.cf.cpuLimit")}
           subtitle={t("admin.analytics.cf.cpuLimitDesc")}
           current={cpuLive ? `${metrics.workerCpuTime.current} ms` : `${data.executionLatency.p50 ?? "—"} ms`}
@@ -402,6 +409,10 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
           }
         />
       </div>
+
+      {/* The three questions the quota cards cannot answer: is it failing,
+          are visitors being turned away, did the deploy land. */}
+      <CloudflareLiveActivity sections={data.sections} />
 
       {/* D1 Tables & Safety Throttles Row */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 min-w-0">
@@ -547,6 +558,10 @@ interface QuotaCardProps {
   /** Overrides the `{percentage}%` badge — used when the headline number has
    *  no quota to percent against (e.g. client-measured latency). */
   badgeText?: string;
+  /** Where this number came from. Each card states it, because "estimated"
+   *  on the D1 write counter is a different risk from "estimated" on R2
+   *  storage and the one global badge could not say which card it meant. */
+  source?: "live" | "estimated";
 }
 
 function QuotaCard({
@@ -559,7 +574,9 @@ function QuotaCard({
   icon: Icon,
   extraInfo,
   badgeText,
+  source,
 }: QuotaCardProps) {
+  const { t } = useI18n();
   const colors = getStatusColor(status);
 
   return (
@@ -571,6 +588,18 @@ function QuotaCard({
             <h4 className="text-sm font-semibold tracking-tight text-foreground truncate">{title}</h4>
           </div>
           <p className="text-2xs text-muted-foreground mt-0.5 line-clamp-1">{subtitle}</p>
+          {source ? (
+            <span
+              className={cn(
+                "inline-block mt-1 rounded border px-1 py-px text-2xs font-medium",
+                source === "live"
+                  ? "border-success/30 bg-success-soft text-success"
+                  : "border-border bg-muted/60 text-muted-foreground",
+              )}
+            >
+              {t(source === "live" ? "admin.analytics.cf.chip.live" : "admin.analytics.cf.chip.estimated")}
+            </span>
+          ) : null}
         </div>
         <Badge
           variant="outline"
