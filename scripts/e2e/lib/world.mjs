@@ -424,7 +424,15 @@ export function answer(route, url, world, role, overrides = {}) {
   // AdminInstanceHealth shape below. The generic handler answered first and the
   // page threw "reading 'ok'" - a stub-ordering bug that reads as an app bug.
   if (path.endsWith("/v1/health")) return jsonBody(route, 200, JSON.stringify({ ok: true, googleEnabled: false, turnstileEnabled: false }));
-  if (path.endsWith("/config")) return jsonBody(route, 200, JSON.stringify({ ok: true }));
+  // NOT a bare endsWith("/config"): that also matches /v1/admin/config, whose
+  // handler further down returns the instance config and records the voice
+  // block on a PUT. The generic answer came first, so every admin config read
+  // got `{ok:true}` - the AI panel then showed the catalog defaults as if they
+  // were the instance's settings, and every save went nowhere while looking
+  // saved. Exactly the /health bug the line above describes, one route over.
+  if (path.endsWith("/config") && !path.endsWith("/admin/config")) {
+    return jsonBody(route, 200, JSON.stringify({ ok: true }));
+  }
   if (path.endsWith("/media/token")) return jsonBody(route, 200, JSON.stringify({ token: "media-token", expiresAt: Date.now() + 900_000 }));
 
   // ── Content studio ──
