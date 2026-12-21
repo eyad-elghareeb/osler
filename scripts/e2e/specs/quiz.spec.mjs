@@ -146,7 +146,10 @@ async function settingsWriterLog(page) {
 }
 
 /** The quiz settings panel's trigger. */
-const settingsTrigger = (page) => page.getByRole("button", { name: /quiz settings|إعدادات/i }).first();
+// Anchored: the panel's own close button is named "Close quiz settings", so an
+// unanchored /quiz settings/ matches it too, and once the panel is open
+// `.first()` can be the close control rather than the opener.
+const settingsTrigger = (page) => page.getByRole("button", { name: /^\s*(quiz settings|إعدادات)\s*$/i }).first();
 
 /** Open the settings panel and pick the split explanation layout. */
 async function enableSplit(page) {
@@ -1322,6 +1325,11 @@ export const quizSpec = {
         const problems = [];
         const notes = [];
         const shots = [];
+        // The four numbers the reader asked for, carried in the flow's own
+        // result: first option y and status row y, before and after the answer,
+        // at each width. A flow that says "nothing moved" and prints no
+        // coordinates asks the reader to trust it.
+        const measured = [];
         const WATCH = ["qbank-tools", "qbank-flag", "qbank-reporting", "qbank-submit", "qbank-retry", "qbank-next", "qbank-next-slot", "qbank-choices-status", "qbank-verdict", "qbank-time-spent", "qbank-option-first"];
         const measure = (page) =>
           page.evaluate((ids) => {
@@ -1366,12 +1374,30 @@ export const quizSpec = {
             if (await autoToggle.count()) {
               if ((await autoToggle.getAttribute("aria-checked")) === "true") await autoToggle.click();
             } else settingsNotes.push(`${tag}: no auto-advance toggle in the panel`);
-            await page.keyboard.press("Escape");
+            // Escape is NOT a way to close this panel: the quiz session binds
+            // Escape to qbank.goHome (src/lib/osler/shortcuts.ts:64), so it
+            // opens "Exit this session?" and the dialog aria-hides the page
+            // behind it - every choice group then reads as hidden and the flow
+            // dies on "no visible choice group to answer" instead of on the
+            // thing it was measuring. Use the panel's own close control.
+            const closeSettings = page.getByRole("button", { name: /^\s*close quiz settings|إغلاق إعدادات/i }).first();
+            if (await closeSettings.count()) await closeSettings.click({ timeout: 10_000 });
+            else settingsNotes.push(`${tag}: no close control on the settings panel`);
             await page.waitForTimeout(500);
           } catch (e) {
             settingsNotes.push(`${tag}: settings panel not driven (${String(e.message).split("\n")[0].slice(0, 80)})`);
           }
           notes.push(...settingsNotes);
+
+          // Nothing modal may be standing when the boxes are measured: a dialog
+          // marks the page behind it aria-hidden, which turns every later
+          // visibility test into a false "not there".
+          const blocking = await page.evaluate(() => {
+            const d = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].find((el) => el.getClientRects().length);
+            if (!d) return null;
+            return (d.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80);
+          });
+          if (blocking) throw new Error(`${tag}: a dialog was open before the answer and it would hide the page behind it: "${blocking}"`);
           const before = await measure(page);
           const beforeShot = `/tmp/e2e-ui-shots/quiz-action-bar-${tag}-before.png`;
           await page.screenshot({ path: beforeShot }).catch(() => {});
@@ -1420,6 +1446,12 @@ export const quizSpec = {
             if (Math.abs(a.h - b.h) > 1) problems.push(`${tag}: ${id} changed height ${(b.h - a.h).toFixed(1)}px`);
           }
 
+          const yOf = (m, id) => (m[id] ? m[id].y.toFixed(1) : "absent");
+          measured.push(
+            `${tag}: first option y ${yOf(before, "qbank-option-first")} -> ${yOf(after, "qbank-option-first")}` +
+              `; status row y ${yOf(before, "qbank-choices-status")} -> ${yOf(after, "qbank-choices-status")}`,
+          );
+
           // The primary keeps one label in tutor mode, whatever the state.
           if (before["qbank-next"] && after["qbank-next"] && before["qbank-next"].label !== after["qbank-next"].label) {
             problems.push(`${tag}: the primary's label changed from "${before["qbank-next"].label}" to "${after["qbank-next"].label}"`);
@@ -1438,8 +1470,9 @@ export const quizSpec = {
           }
         }
 
-        if (problems.length) throw new Error(`the action bar moved: ${problems.join("; ")}`);
-        return `nothing moved${notes.length ? ` (${notes.join("; ")})` : ""}: ${shots.join(", ")}`;
+        if (problems.length) throw new Error(`the action bar moved: ${problems.join("; ")}. Measured: ${measured.join("; ")}`);
+        if (measured.length !== 2) throw new Error(`the action bar was measured at ${measured.length} of 2 widths: ${measured.join("; ") || "none"}`);
+        return `nothing moved. ${measured.join("; ")}${notes.length ? ` (${notes.join("; ")})` : ""}; ${shots.join(", ")}`;
       },
     },
   ],
