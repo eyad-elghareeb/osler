@@ -238,6 +238,7 @@ function sweepFlow({ role, routes, signedOut = false }) {
       const captured = [];
       const missed = [];
       const unpainted = [];
+      const unreadableByScan = [];
       const started = Date.now();
 
       for (const [widthName, size] of WIDTHS) {
@@ -265,9 +266,19 @@ function sweepFlow({ role, routes, signedOut = false }) {
               path,
             });
             if (status >= 400) missed.push(`${role} ${route} at ${widthName}: HTTP ${status}`);
-            if (paint.blocks === 0 || (ink !== null && ink < INK_FLOOR)) {
+            // Two different questions, two different answers. The pixels say
+            // whether anything appeared; the block scan says whether the page
+            // has the shape this scan knows how to read. /nbme at all three
+            // widths measured 90% ink with zero blocks - a page that plainly
+            // painted in markup the scan does not cover - and calling that
+            // "unpainted" would be a check failing for the wrong reason.
+            if (ink === null || ink < INK_FLOOR) {
               unpainted.push(
                 `${role} ${route} at ${widthName}: ${paint.blocks} painted block(s), ${ink === null ? "no pixel reading" : `${(ink * 100).toFixed(1)}% ink`}`,
+              );
+            } else if (paint.blocks === 0) {
+              unreadableByScan.push(
+                `${role} ${route} at ${widthName}: ${(ink * 100).toFixed(1)}% ink but no block the scan can read`,
               );
             }
           } catch (error) {
@@ -281,6 +292,7 @@ function sweepFlow({ role, routes, signedOut = false }) {
         captured: captured.length,
         missed,
         unpainted,
+        unreadableByScan,
         seconds,
         widths: WIDTHS.map(([name, size]) => `${name} ${size.width}x${size.height}`),
         roles: { [role]: routes },
@@ -307,7 +319,10 @@ function sweepFlow({ role, routes, signedOut = false }) {
         error.unverified = true;
         throw error;
       }
-      return `${captured.length} ${role} shots in ${seconds}s (${missed.length} could not be captured, all painted above ${INK_FLOOR * 100}% ink)`;
+      return (
+        `${captured.length} ${role} shots in ${seconds}s (${missed.length} could not be captured, all painted above ${INK_FLOOR * 100}% ink)` +
+        (unreadableByScan.length ? `; ${unreadableByScan.length} painted in markup the block scan cannot read: ${unreadableByScan.slice(0, 3).join("; ")}` : "")
+      );
     },
   };
 }
