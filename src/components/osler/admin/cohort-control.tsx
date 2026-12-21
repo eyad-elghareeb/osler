@@ -33,7 +33,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import {
   adminApi,
 } from "@/components/osler/admin/admin-api";
-import { cohortSelectionFromSearch, onCohortEcho, type CohortEcho } from "@/components/osler/admin/admin-api/cohort";
+import { cohortAnswerFor, cohortSelectionFromSearch, onCohortEcho, type CohortEcho } from "@/components/osler/admin/admin-api/cohort";
 
 const ALL = "all";
 
@@ -73,7 +73,10 @@ export function CohortControl() {
     router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
   };
 
-  const answered = echo && (echo.path === pathname || echo.path.startsWith(`${pathname}/`)) ? echo.cohort : null;
+  // Which screen asked, from the page the read was made on - not from the API
+  // path, which never matched the route and left `answered` null on every
+  // screen, so this control said "another screen's answer" about its own read.
+  const answered = cohortAnswerFor(echo, pathname);
   const answeredLabel = !echo
     ? t("admin.cohort.answerUnknown")
     : answered === ALL
