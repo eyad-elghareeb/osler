@@ -1,7 +1,9 @@
 # Known reds in the UI suite
 
-State as of 21 December 2026, from run 50719471307 (92 flows: 76 ok, 14 fail,
-2 unverified). Read this before re-triaging any of them; several have already
+State as of 21 December 2026, from run 50721673330 (92 flows: 77 ok, 13 fail,
+2 unverified). The quiz admin-preview flow, red in earlier runs, passed here -
+its options were on the page but outside the dialog node the flow queried, so
+treat that red as a scoping flake rather than a defect unless it returns. Read this before re-triaging any of them; several have already
 been triaged twice and the second reading was wrong.
 
 The four layout items cannot be fixed by reading: they need the rendered page.
