@@ -1286,6 +1286,7 @@ export const quizSpec = {
         // left. This measures the controls' boxes before and after the answer
         // and fails on any shift, so "nothing moved" is a number.
         const problems = [];
+        const notes = [];
         const shots = [];
         const WATCH = ["qbank-tools", "qbank-flag", "qbank-reporting", "qbank-submit", "qbank-retry", "qbank-next", "qbank-next-slot", "qbank-choices-status", "qbank-verdict", "qbank-time-spent", "qbank-option-first"];
         const measure = (page) =>
@@ -1315,16 +1316,48 @@ export const quizSpec = {
         for (const [tag, size] of [["desktop", { width: 1280, height: 900 }], ["phone", { width: 390, height: 844 }]]) {
           await page.setViewportSize(size);
           await startSession(page);
+          // The default settings hide the case he reported: auto-submit on means
+          // there is no submit button, and retry off means there is no retry
+          // button either, so nothing was there to appear. Turn retry on and
+          // auto-submit off through the panel; when the panel does not offer
+          // them, the result says so instead of quietly testing the easy case.
+          const settingsNotes = [];
+          try {
+            await settingsTrigger(page).click({ timeout: 10_000 });
+            const retryToggle = page.getByRole("switch", { name: /allow retrying a question|السماح بإعادة/i }).first();
+            if (await retryToggle.count()) {
+              if ((await retryToggle.getAttribute("aria-checked")) !== "true") await retryToggle.click();
+            } else settingsNotes.push(`${tag}: no retry toggle in the panel`);
+            const autoToggle = page.getByRole("switch", { name: /auto-advance to next question/i }).first();
+            if (await autoToggle.count()) {
+              if ((await autoToggle.getAttribute("aria-checked")) === "true") await autoToggle.click();
+            } else settingsNotes.push(`${tag}: no auto-advance toggle in the panel`);
+            await page.keyboard.press("Escape");
+            await page.waitForTimeout(500);
+          } catch (e) {
+            settingsNotes.push(`${tag}: settings panel not driven (${String(e.message).split("\n")[0].slice(0, 80)})`);
+          }
+          notes.push(...settingsNotes);
           const before = await measure(page);
           const beforeShot = `/tmp/e2e-ui-shots/quiz-action-bar-${tag}-before.png`;
           await page.screenshot({ path: beforeShot }).catch(() => {});
           shots.push(beforeShot);
 
-          const group = page.getByRole("radiogroup").first();
-          await group.locator('[role="radio"]').first().click();
+          // Click the choice in the group the student is looking at. In
+          // scrolling mode the first radiogroup in the document is the PREVIOUS
+          // question's (an aria-hidden carousel neighbour), and clicking it
+          // times out - which is how this flow first failed at 390px.
+          const picked = await page.evaluate(() => {
+            const group = [...document.querySelectorAll('[role="radiogroup"]')].find((g) => !g.closest('[aria-hidden="true"]'));
+            const radio = group?.querySelector('[role="radio"]');
+            if (!radio) return false;
+            radio.click();
+            return true;
+          });
+          if (!picked) throw new Error(`${tag}: no visible choice group to answer`);
           const submit = page.locator('[data-walkthrough="qbank-submit"]');
           if ((await submit.count()) && !(await submit.isDisabled())) await submit.click();
-          await page.waitForTimeout(800);
+          await page.waitForTimeout(900);
 
           const after = await measure(page);
           const afterShot = `/tmp/e2e-ui-shots/quiz-action-bar-${tag}-after.png`;
@@ -1372,7 +1405,7 @@ export const quizSpec = {
         }
 
         if (problems.length) throw new Error(`the action bar moved: ${problems.join("; ")}`);
-        return `nothing moved: ${shots.join(", ")}`;
+        return `nothing moved${notes.length ? ` (${notes.join("; ")})` : ""}: ${shots.join(", ")}`;
       },
     },
   ],
