@@ -307,8 +307,13 @@ export const accountSpec = {
           if (/ECG Interpretation|Heart Failure|All Videos/i.test(body)) break;
           await page.waitForTimeout(500);
         }
-        if (!/ECG Interpretation/i.test(body)) {
-          throw new Error(`the videos hub does not list the shipped ECG video: ${body.slice(0, 240)}`);
+        // The hub lists FOLDERS, not videos: the shipped ECG video
+        // (ecg-basic-interpretation, public/osler-content/videos/cardiology/
+        // clinical-skills/videos.json) lives under Cardiology > Clinical
+        // Skills. The flow used to look for the video title on the hub and
+        // reported a missing video for a hub that was doing its job.
+        if (!/Cardiology/i.test(body)) {
+          throw new Error(`the videos hub does not list the shipped Cardiology folder: ${body.slice(0, 240)}`);
         }
         await page.goto(`${BASE}/videos/?video=ecg-basic-interpretation`, { waitUntil: "domcontentloaded", timeout: 120_000 });
         await page.waitForTimeout(2_000);
