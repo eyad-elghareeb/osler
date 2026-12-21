@@ -918,6 +918,8 @@ export const quizSpec = {
     },
     {
       name: "Escape with a tour mounted closes the settings panel the tour opened",
+      // This flow exists to test the guide, so it starts on a first visit.
+      tours: "unseen",
       covers: ["/qbank"],
       route: "/qbank",
       viewport: { width: 1400, height: 900 },

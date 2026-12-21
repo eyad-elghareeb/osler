@@ -338,6 +338,9 @@ async function runFlow(index) {
       viewport: flow.viewport || spec.viewport,
       world,
       overrides: flow.overrides || {},
+      // Default is a returning student, whose walkthroughs are done. A flow
+      // that tests the guide itself says `tours: "unseen"`.
+      tours: flow.tours || "seen",
     });
     if (flow.route) await warmRoute(flow.route, { timeout: 180_000 });
     const detail = await flow.run({ ...ctx, ...session, world, base: BASE });

@@ -138,6 +138,8 @@ export const shellSpec = {
     },
     {
       name: "the Quick Guide leaves the page underneath it usable",
+      // This flow exists to test the guide, so it starts on a first visit.
+      tours: "unseen",
       covers: ["/"],
       route: "/",
       async run({ page }) {

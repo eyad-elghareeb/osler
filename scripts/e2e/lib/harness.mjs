@@ -359,6 +359,7 @@ export async function openSession(browser, {
   world = makeWorld(),
   overrides = {},
   seedSession = true,
+  tours = "seen",
 } = {}) {
   // Service workers bypass Playwright's route interception, so a PWA-served
   // fetch reaches the static server instead of the stub - which is exactly how
@@ -391,13 +392,15 @@ export async function openSession(browser, {
   // explanation panel's column read 36px - three "layout defects" that were one
   // overlay. A returning student has these set, so the flows seed them; a flow
   // that wants to test the guide can clear them itself.
-  await context.addInitScript(([prefix, tours]) => {
-    try {
-      for (const tour of tours) {
-        if (localStorage.getItem(`${prefix}${tour}`) === null) localStorage.setItem(`${prefix}${tour}`, "1");
-      }
-    } catch {}
-  }, ["osler-walkthrough-v2-", ["dashboard", "qbank-hub", "qbank-session", "library", "osce", "flashcards"]]);
+  if (tours === "seen") {
+    await context.addInitScript(([prefix, ids]) => {
+      try {
+        for (const tour of ids) {
+          if (localStorage.getItem(`${prefix}${tour}`) === null) localStorage.setItem(`${prefix}${tour}`, "1");
+        }
+      } catch {}
+    }, ["osler-walkthrough-v2-", ["dashboard", "qbank-hub", "qbank-session", "library", "osce", "flashcards"]]);
+  }
   // The realtime socket is not what any of these flows test, and the stub has
   // no ws server behind it. Left alone, a mint that succeeds opens a socket
   // that cannot connect, the module lands in "backoff", and `evaluate()`
