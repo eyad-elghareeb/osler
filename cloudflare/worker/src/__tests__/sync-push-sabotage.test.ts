@@ -15,13 +15,14 @@
 // SEGMENTED_KINDS, which is the day that dead branch becomes live again.
 
 import { describe, expect, it } from "vitest";
+import { sourceMap } from "./source-text";
 import { SEGMENTED_KINDS } from "../sync-orchestrator";
 import { SYNC_KINDS } from "../sync-docs";
 import { splitValidPushKinds } from "../sync-store";
 /** Every source file, not sync-store.ts: these two refusals moved there from
  *  index.ts once already, and a guard pinned to the file they happen to live in
  *  goes red on the next move without the behaviour it protects changing. */
-const ALL_SOURCES = import.meta.glob("../*.ts", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const ALL_SOURCES = sourceMap(import.meta.glob("../*.ts", { query: "?raw", import: "default", eager: true }));
 const storeSource = Object.values(ALL_SOURCES).join("\n");
 
 describe("every sync kind is segmented", () => {

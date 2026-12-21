@@ -1,0 +1,9 @@
+# Every text file is LF in the repository, on every checkout.
+#
+# A Windows checkout defaults to core.autocrlf=true, which converts line endings
+# on the way out and hands tests that read source as text a `\r\n` they do not
+# expect. Four Worker tests failed on exactly that while CI was green on the same
+# commit. This makes the repository LF so a fresh clone on any platform matches
+# what CI reads; the tests that read text normalise anyway, so existing checkouts
+# need no renormalisation.
+* text=auto eol=lf
