@@ -1501,59 +1501,38 @@ export const quizSpec = {
           // them, the result says so instead of quietly testing the easy case.
           const settingsNotes = [];
           const dock = () => page.getByRole("dialog", { name: /quiz settings|إعدادات/i }).first();
-          // A switch inside a Field has no accessible name of its own - the
-          // label is a sibling - so getByRole("switch", {name}) finds nothing.
-          // Find the row by its text and click the switch inside it, then
-          // confirm the state actually flipped instead of assuming the click
-          // landed on the control we meant.
-          const flip = async (labelRe) => {
-            // The switch has no accessible name of its own (the label is a
-            // sibling), and the row it lives in is not the first ancestor that
-            // matches the text - so walk UP from the label text to the first
-            // ancestor that actually contains a [data-slot=switch], click it,
-            // and confirm aria-checked changed. A click that lands nowhere
-            // must read as "not flipped", not as a pass.
-            const before = await page.evaluate((source) => {
-              const re = new RegExp(source, "i");
-              const label = [...document.querySelectorAll("label, span, p, div")].find(
-                (el) => el.children.length === 0 && re.test((el.textContent || "").trim()),
+          // The switch is named by the label beside it, so the flow asks for the
+          // words on screen. Before that was true this walked up from the label
+          // text to the first ancestor holding a [data-slot=switch] and clicked
+          // it, and when the walk found nothing it returned false into a note -
+          // both switches were silently skipped and the flow reported the easy
+          // case. A flow that cannot find a control by name now FAILS, naming the
+          // control, because a check that skips what it came to check cannot fail
+          // for the reason it was written.
+          const flip = async (labelRe, what) => {
+            const sw = page.getByRole("switch", { name: labelRe }).first();
+            if (!(await sw.count())) {
+              const hard = new Error(
+                `${tag}: no switch is named "${what}" - the panel has the control, but its accessible name does not carry the words on screen, so a screen reader announces it as "switch"`,
               );
-              if (!label) return "no-label";
-              let node = label;
-              for (let depth = 0; depth < 10 && node; depth += 1) {
-                const sw = node.querySelector?.('[data-slot="switch"]');
-                if (sw) {
-                  const state = sw.getAttribute("aria-checked");
-                  sw.click();
-                  return state;
-                }
-                node = node.parentElement;
-              }
-              return "no-switch";
-            }, labelRe.source);
-            if (before === "no-label" || before === "no-switch") return false;
+              hard.hard = true;
+              throw hard;
+            }
+            const before = await sw.getAttribute("aria-checked");
+            await sw.click({ timeout: 10_000 });
             await page.waitForTimeout(300);
-            const after = await page.evaluate((source) => {
-              const re = new RegExp(source, "i");
-              const label = [...document.querySelectorAll("label, span, p, div")].find(
-                (el) => el.children.length === 0 && re.test((el.textContent || "").trim()),
-              );
-              if (!label) return null;
-              let node = label;
-              for (let depth = 0; depth < 10 && node; depth += 1) {
-                const sw = node.querySelector?.('[data-slot="switch"]');
-                if (sw) return sw.getAttribute("aria-checked");
-                node = node.parentElement;
-              }
-              return null;
-            }, labelRe.source);
-            return before !== after;
+            const after = await sw.getAttribute("aria-checked");
+            if (before === after) {
+              const hard = new Error(`${tag}: the "${what}" switch did not change state when clicked (still ${after})`);
+              hard.hard = true;
+              throw hard;
+            }
           };
           try {
             await settingsTrigger(page).click({ timeout: 10_000 });
             await dock().waitFor({ timeout: 20_000 });
-            if (!(await flip(/allow retrying a question|السماح بإعادة/i))) settingsNotes.push(`${tag}: the retry switch was not flipped`);
-            if (!(await flip(/auto-advance to next question|الانتقال التلقائي/i))) settingsNotes.push(`${tag}: the auto-advance switch was not flipped`);
+            await flip(/allow retrying a question|السماح بإعادة/i, "Allow retrying a question");
+            await flip(/auto-advance to next question|الانتقال التلقائي/i, "Auto-advance to next question");
             const closeSettings = page.getByRole("button", { name: /^\s*close quiz settings|إغلاق إعدادات/i }).first();
             if (await closeSettings.count()) await closeSettings.click({ timeout: 10_000 });
             else settingsNotes.push(`${tag}: no close control on the settings panel`);
@@ -1565,6 +1544,9 @@ export const quizSpec = {
               else settingsNotes.push(`${tag}: the panel closed on the trigger, not on its close control`);
             }
           } catch (e) {
+            // A missing accessible name is the defect this flow now exists to
+            // catch, so it leaves the flow red instead of becoming a note.
+            if (e && e.hard) throw e;
             settingsNotes.push(`${tag}: settings panel not driven (${String(e.message).split("\n")[0].slice(0, 80)})`);
           }
           notes.push(...settingsNotes);
