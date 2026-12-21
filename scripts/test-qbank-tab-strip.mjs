@@ -39,8 +39,58 @@ if (missing.length) {
 // The conditional tabs are what make five possible: if either stops being
 // conditional, the strip is fixed-width and the guard is unnecessary rather
 // than wrong, so this only warns.
-for (const gate of ["reviewEnabled", "examsEnabled"]) {
+for (const gate of ["showsReviewTab", "examsEnabled"]) {
   if (!src.includes(gate)) console.log(`  note: ${gate} is no longer a condition on the strip; recheck whether five tabs can still happen`);
 }
 
-console.log("  ok tab strip: min-w-0 + whitespace-nowrap + osler-scroll-x on the nav");
+// ── The fallback rule, executed rather than read ────────────────────────
+// A cold deep link to ?tab=review must not paint Content while the gate's
+// manifest read is still in flight. That case is three-valued, so it is tested
+// by running the rule instead of grepping for it: a future edit that folds
+// `pending` back into `disabled` fails here by name.
+const { createRequire } = await import("node:module");
+const path = await import("node:path");
+const fsx = (await import("node:fs")).default;
+const require2 = createRequire(import.meta.url);
+let tabsMod = null;
+try {
+  const esbuild = (await import("esbuild")).default;
+  fsx.mkdirSync("out", { recursive: true });
+  await esbuild.build({
+    entryPoints: ["src/lib/osler/qbank-tabs.ts"],
+    bundle: true,
+    format: "cjs",
+    platform: "node",
+    outfile: "out/.qbank-tabs.cjs",
+    logLevel: "silent",
+  });
+  tabsMod = require2(path.resolve("out/.qbank-tabs.cjs"));
+} catch (e) {
+  console.log("  FAIL qbank-tabs module missing or unbuildable:", String(e.message).split("\n")[0]);
+  process.exit(1);
+}
+const { resolveHomeTab, showsReviewTab } = tabsMod;
+const cases = [
+  // requested, examsEnabled, reviewGate, expected tab, expected review tab shown
+  ["review", false, "enabled", "review", true],
+  ["review", false, "pending", "review", true],   // the cold deep link: keep it
+  ["review", false, "disabled", "content", false], // a real "no" still falls back
+  ["content", false, "pending", "content", false], // no flicker in the common case
+  ["content", false, "enabled", "content", true],
+  ["exams", false, "enabled", "content", true],
+  ["exams", true, "enabled", "exams", true],
+  ["tracker", false, "pending", "tracker", false],
+];
+const bad = [];
+for (const [requested, examsEnabled, reviewGate, wantTab, wantShown] of cases) {
+  const gotTab = resolveHomeTab(requested, { examsEnabled, reviewGate });
+  const gotShown = showsReviewTab(requested, reviewGate);
+  if (gotTab !== wantTab) bad.push(`${requested}/exams=${examsEnabled}/gate=${reviewGate} → tab ${gotTab}, wanted ${wantTab}`);
+  if (gotShown !== wantShown) bad.push(`${requested}/gate=${reviewGate} → review tab ${gotShown ? "shown" : "hidden"}, wanted ${wantShown ? "shown" : "hidden"}`);
+}
+if (bad.length) {
+  console.log(`  FAIL the tab fallback rule is wrong:\n    ${bad.join("\n    ")}`);
+  process.exit(1);
+}
+
+console.log("  ok tab strip: min-w-0 + whitespace-nowrap + osler-scroll-x on the nav, and the pending gate keeps the requested tab");

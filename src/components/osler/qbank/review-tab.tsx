@@ -20,6 +20,7 @@ import {
   type ReviewTier,
 } from "@/lib/osler/review-order";
 import { buildReviewCandidates, recordIndex, treeHasWeightedFile, type ReviewPack } from "@/lib/osler/review-build";
+import type { ReviewGateState } from "@/lib/osler/qbank-tabs";
 
 /**
  * Review — the questions on this device, ordered by what to look at next.
@@ -68,18 +69,25 @@ export async function loadReviewGate(): Promise<boolean> {
   }
 }
 
-export function useReviewGate(): boolean {
-  const [enabled, setEnabled] = React.useState(false);
+/** The gate as the hub has to read it: not "yes or no" but "not yet".
+ *
+ *  The manifest read is async, and collapsing "not yet" into "no" painted the
+ *  Content tab for a frame on a cold deep link to `?tab=review` - the tab the
+ *  URL asked for, briefly replaced by the one it did not. `pending` lets the
+ *  hub keep the requested tab while the answer is on its way and only fall
+ *  back when the answer is actually "no". */
+export function useReviewGate(): ReviewGateState {
+  const [state, setState] = React.useState<ReviewGateState>("pending");
   React.useEffect(() => {
     let cancelled = false;
     void loadReviewGate().then((value) => {
-      if (!cancelled) setEnabled(value);
+      if (!cancelled) setState(value ? "enabled" : "disabled");
     });
     return () => {
       cancelled = true;
     };
   }, []);
-  return enabled;
+  return state;
 }
 
 /** Tags whose accuracy is under the weak threshold, from the same metrics the

@@ -21,6 +21,7 @@ import { ContentTab } from "./content-tab";
 import { CreateTestTab } from "./create-test-tab";
 import { TrackerTab } from "./tracker-tab";
 import { ReviewTab, useReviewGate } from "./review-tab";
+import { resolveHomeTab, showsReviewTab } from "@/lib/osler/qbank-tabs";
 import { withChunkBoundary } from "@/components/osler/lazy-tools";
 import { resilientImport } from "@/lib/osler/dynamic-import";
 
@@ -167,11 +168,12 @@ export function HomeView({
   // Review is gated on the instance having a weighted file: an unconfigured
   // Review is worse than none, so the tab does not exist until an admin has
   // said which material matters. Same shape as the exam plugin's gate.
-  const reviewEnabled = useReviewGate();
-  const activeTab: HomeTab =
-    homeTab === "exams" && !examsEnabled ? "content"
-      : homeTab === "review" && !reviewEnabled ? "content"
-        : homeTab;
+  const reviewGate = useReviewGate();
+  // A cold deep link to ?tab=review used to paint Content for a frame, because
+  // "the gate has not answered yet" and "the gate said no" were the same
+  // boolean. The rule lives in qbank-tabs.ts so the pending case is pinned by a
+  // test rather than by this comment.
+  const activeTab = resolveHomeTab(homeTab, { examsEnabled, reviewGate });
 
   const loadTreeData = React.useCallback(() => {
     setTreeError(false);
@@ -334,7 +336,7 @@ export function HomeView({
                 { id: "content" as const, label: t("qbank.home.tabContent"), icon: Grid3x3 },
                 { id: "create" as const, label: t("qbank.home.tabCreate"), icon: Plus },
                 { id: "tracker" as const, label: t("qbank.home.tabTracker"), icon: Activity },
-                ...(reviewEnabled ? [{ id: "review" as const, label: t("qbank.home.tabReview"), icon: Zap }] : []),
+                ...(showsReviewTab(homeTab, reviewGate) ? [{ id: "review" as const, label: t("qbank.home.tabReview"), icon: Zap }] : []),
                 ...(examsEnabled ? [{ id: "exams" as const, label: t("qbank.home.tabExams"), icon: FileBadge }] : []),
               ].map((tab) => {
                 const Icon = tab.icon;
