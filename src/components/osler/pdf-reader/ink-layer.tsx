@@ -332,7 +332,7 @@ const OTHER_TAPER_NIBS = { start: 0.35, end: 1.0 };
  *  tool is untouched. */
 const PEN_WIDTH_SCALE = 1.2;
 
-function pathFor(mark: InkMark, box: PageBox, nibAngle: number): string {
+function pathFor(mark: InkMark, box: { width: number; height: number }, nibAngle: number): string {
   const { points, pressures } = mark;
   const count = Math.floor(points.length / 2);
   if (!count) return "";
@@ -405,6 +405,49 @@ function pathFor(mark: InkMark, box: PageBox, nibAngle: number): string {
   let d = `M ${outline[0][0].toFixed(2)} ${outline[0][1].toFixed(2)} `;
   for (let i = 1; i < outline.length; i += 1) d += `L ${outline[i][0].toFixed(2)} ${outline[i][1].toFixed(2)} `;
   return `${d}Z`;
+}
+
+/**
+ * The real renderer, exposed for the ink preview page.
+ *
+ * The preview has to draw with the SAME function the app draws with - a copy of
+ * the maths would be a picture of the maths, not of the app - so this renders
+ * `pathFor` over a list of marks and nothing else. It is the component's own
+ * `<svg><path d=...>` markup, minus the pages, gestures and PDF behind it, so a
+ * stroke drawn here is a stroke the reader would draw.
+ *
+ * Deliberately dumb: no state, no effects, no measurement. The preview page
+ * owns the stroke it feeds in.
+ */
+export function InkStrokePreview({
+  marks,
+  width,
+  height,
+  background = "transparent",
+}: {
+  marks: InkMark[];
+  width: number;
+  height: number;
+  background?: string;
+}) {
+  return (
+    <svg
+      width={width}
+      height={height}
+      viewBox={`0 0 ${width} ${height}`}
+      style={{ background, display: "block" }}
+      data-walkthrough="ink-preview-svg"
+    >
+      {marks.map((mark) => (
+        <path
+          key={mark.id}
+          d={pathFor(mark, { width, height }, mark.nib ?? 0)}
+          fill={mark.colour}
+          opacity={mark.opacity}
+        />
+      ))}
+    </svg>
+  );
 }
 
 /** One finished mark.

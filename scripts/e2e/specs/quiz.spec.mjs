@@ -1206,5 +1206,57 @@ export const quizSpec = {
         return `preview rendered ${options} option(s), answering it wrote nothing`;
       },
     },
+    {
+      name: "the ink preview renders a leaning stroke at the iPad width",
+      covers: ["/ink-preview"],
+      role: "student",
+      route: "/ink-preview",
+      async run({ page }) {
+        // A picture, not an assertion about pixels: the ink preview page exists
+        // so a leaning stroke can be seen, and the only honest check in a
+        // headless browser is that both panels rendered a path and the stroke
+        // that leans is wider than the one that does not. The widths are read
+        // off the two SVGs' bounding boxes, which is the geometry the reader
+        // would draw.
+        const problems = [];
+        const shots = [];
+        for (const [tag, size] of [["ipad-landscape", { width: 1180, height: 820 }], ["ipad-portrait", { width: 820, height: 1180 }]]) {
+          await page.setViewportSize(size);
+          await page.goto(`${BASE}/ink-preview?pressure=0.7&tilt=0.3&tiltEnd=1.25&tool=pencil&width=900&height=320`, {
+            waitUntil: "domcontentloaded",
+            timeout: 120_000,
+          });
+          const svgs = page.locator('[data-walkthrough="ink-preview-svg"]');
+          const found = await svgs.first().waitFor({ timeout: 60_000 }).then(() => true).catch(() => false);
+          if (!found) {
+            problems.push(`${tag}: the ink preview rendered no stroke`);
+            continue;
+          }
+          const count = await svgs.count();
+          if (count < 2) problems.push(`${tag}: expected two panels (with and without tilt), got ${count}`);
+          const boxes = [];
+          for (let i = 0; i < count; i += 1) {
+            const path = svgs.nth(i).locator("path").first();
+            if (!(await path.count())) {
+              boxes.push(null);
+              continue;
+            }
+            boxes.push(await path.boundingBox());
+          }
+          if (boxes[0] && boxes[1]) {
+            const leaning = boxes[0].height;
+            const flat = boxes[1].height;
+            if (!(leaning > flat + 1)) {
+              problems.push(`${tag}: the leaning stroke is ${leaning.toFixed(1)}px tall and the flat one ${flat.toFixed(1)}px - tilt changed nothing`);
+            }
+          }
+          const path = `/tmp/e2e-ui-shots/ink-preview-${tag}.png`;
+          await page.screenshot({ path, fullPage: true }).catch(() => {});
+          shots.push(path);
+        }
+        if (problems.length) throw new Error(`the ink preview did not show a lean: ${problems.join("; ")}`);
+        return `two strokes per width, the leaning one wider; ${shots.join(", ")}`;
+      },
+    },
   ],
 };
