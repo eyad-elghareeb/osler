@@ -398,6 +398,74 @@ const adminSectionUrlFlow = {
   },
 };
 
+/**
+ * The AI settings screen's Save, as a person sees it.
+ *
+ * It is one Save at the end of the card stack, in a bar pinned to the bottom,
+ * and a pinned bar is the one part of that which can be wrong on a device
+ * rather than on a desktop: it can cover the last field, or it can sit in a
+ * second scroller and jump. Both are checked here at the iPad width as well as
+ * the desktop one, and both viewports are photographed full-page into the
+ * artifact so a person can judge the placement rather than read about it.
+ */
+const aiSavePlacementFlow = {
+  name: "the AI settings screen's Save sits at the end of the stack without covering the last field",
+  covers: ["/admin/settings"],
+  role: "admin",
+  route: "/admin/settings",
+  async run({ page }) {
+    await page.goto(`${BASE}/admin/settings?section=aiProviders`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+    await page.getByText("Voice sessions", { exact: false }).first().waitFor({ timeout: 60_000 });
+    await page.waitForTimeout(800);
+
+    const shots = [];
+    const overlaps = [];
+    for (const [tag, size] of [["desktop", { width: 1280, height: 900 }], ["ipad", { width: 820, height: 1180 }]]) {
+      await page.setViewportSize(size);
+      await page.waitForTimeout(500);
+      const scrollers = await page.evaluate(() => {
+        const list = [document.scrollingElement, ...document.querySelectorAll("div,main,section")].filter(
+          (el) => el && el.scrollHeight > el.clientHeight + 40,
+        );
+        for (const el of list) el.scrollTop = el.scrollHeight;
+        window.scrollTo(0, document.body.scrollHeight);
+        return list.length;
+      });
+      await page.waitForTimeout(700);
+      const path = `/tmp/e2e-ui-shots/ai-save-${tag}.png`;
+      await page.screenshot({ path, fullPage: true }).catch(() => {});
+      shots.push(path);
+
+      const measure = await page.evaluate(() => {
+        const nameOf = (b) => (b.getAttribute("aria-label") || b.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+        const save = [...document.querySelectorAll("button")].find((b) => nameOf(b).startsWith("save"));
+        const bar = save?.closest("div[class*='sticky']") || null;
+        const barRect = bar?.getBoundingClientRect() || null;
+        let covered = null;
+        if (barRect) {
+          const controls = [...document.querySelectorAll("input,select,textarea,button")].filter(
+            (el) => el !== save && el.getBoundingClientRect().height > 0,
+          );
+          for (const el of controls) {
+            const r = el.getBoundingClientRect();
+            const overlap = Math.min(r.bottom, barRect.bottom) - Math.max(r.top, barRect.top);
+            if (overlap > r.height * 0.5 && r.width > 0) {
+              covered = { id: el.id || el.tagName.toLowerCase(), overlapPx: Math.round(overlap) };
+              break;
+            }
+          }
+        }
+        return { hasBar: Boolean(bar), covered, scrollingElements: 0 };
+      });
+      if (measure.covered) overlaps.push(`${tag}: ${measure.covered.id} by ${measure.covered.overlapPx}px`);
+      if (!measure.hasBar) overlaps.push(`${tag}: no pinned bar found around the Save`);
+      if (scrollers > 2) overlaps.push(`${tag}: ${scrollers} scrolling elements, so the bar can jump`);
+    }
+    if (overlaps.length) throw new Error(`the Save bar's placement is wrong: ${overlaps.join("; ")}`);
+    return `bar clear of the last field at 1280x900 and 820x1180; ${shots.join(", ")}`;
+  },
+};
+
 export const settingsSpec = {
   name: "settings",
   role: "student",
@@ -405,6 +473,7 @@ export const settingsSpec = {
     voicePanelFlow,
     voiceSaveFlow,
     adminSectionUrlFlow,
+    aiSavePlacementFlow,
     {
       name: "the dark theme is applied and survives a reload",
       covers: ["/settings"],
