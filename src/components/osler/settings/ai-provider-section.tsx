@@ -646,7 +646,12 @@ export function AiProviderSettingsSection() {
           a button that lived in a third. A second Save on the voice card would
           have been the wrong fix - two buttons writing one object, each looking
           authoritative for its own card while PUTting the whole thing. */}
-      <div className="sticky bottom-2 z-10 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card/95 p-3 shadow-e2 backdrop-blur">
+      {/* A footer card, not a fixed bar. The "Ask the assistant" pill already
+          floats on every screen, and a second fixed element competing with it
+          is worse than a card you scroll to - and a sticky bar sits over the
+          last field, which is exactly what he circled. Placement only: if he
+          wants it back at the bottom of the viewport this is one className. */}
+      <div className="mt-1 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-3 shadow-e1">
         <p className="text-xs text-muted-foreground">
           {dirty ? t("admin.ai.unsaved") : t("admin.ai.noChanges")}
         </p>
