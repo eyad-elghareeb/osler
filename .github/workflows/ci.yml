@@ -170,7 +170,13 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ui-report
-          path: /tmp/e2e-ui-report.json
+          # The report carries each failure's text; the shots directory carries
+          # the screen at 1280x900 and 820x1180 plus the computed widths of the
+          # panels on it. A layout defect argued in prose cost a whole night;
+          # these are the pixels and the numbers instead.
+          path: |
+            /tmp/e2e-ui-report.json
+            /tmp/e2e-ui-shots
           if-no-files-found: ignore
 
   worker:

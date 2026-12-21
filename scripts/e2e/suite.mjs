@@ -71,6 +71,19 @@ const routeFilter = value("--routes")?.split(",").map((r) => r.trim()).filter(Bo
 const noServer = flag("--no-server") || Boolean(process.env.E2E_BASE_URL);
 const strict = flag("--strict");
 const reportPath = value("--report") || "/tmp/e2e-ui-report.json";
+/**
+ * Where a failing flow's screenshots and measurements go.
+ *
+ * The job log prints console arguments as "%o", so a failure's evidence exists
+ * only if it is written to a file, and CI uploads the report's directory. A
+ * layout defect cannot be argued about in prose: the artifact carries the
+ * pixels and the computed widths at two viewports, which is the difference
+ * between "the panel looks wrong" and "the column is 36px at 1280 and 36px at
+ * 820".
+ */
+const shotDir = process.env.E2E_SHOT_DIR || "/tmp/e2e-ui-shots";
+mkdirSync(shotDir, { recursive: true });
+const slug = (label) => label.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase().slice(0, 80);
 const logPath = value("--log");
 /**
  * How many flows run at once.
@@ -259,6 +272,50 @@ const retire = (index, label, ms, detail) => {
   results[index] = { label, status: "UNVERIFIED", ms, detail };
 };
 
+/**
+ * The failing screen at both viewports, with the computed widths of anything
+ * that looks like a panel, a column, a rail, a sheet or a sidebar.
+ *
+ * A screenshot alone says "this looks wrong". The rects say which element and
+ * by how much, which is what a fix needs and what a reader can check.
+ */
+async function captureFailure(page, label) {
+  const base = slug(label);
+  const shots = [];
+  for (const [tag, size] of [["desktop", { width: 1280, height: 900 }], ["ipad", { width: 820, height: 1180 }]]) {
+    await page.setViewportSize(size).catch(() => {});
+    await page.waitForTimeout(400);
+    const path = `${shotDir}/${base}-${tag}.png`;
+    await page.screenshot({ path }).catch(() => {});
+    const rects = await page
+      .evaluate(() => {
+        const wanted = /panel|sidebar|rail|column|split|sheet|tracker|dialog|sheet/i;
+        return [...document.querySelectorAll("div,section,aside,[role],[data-testid]")]
+          .filter((el) => wanted.test(`${el.className || ""} ${el.getAttribute?.("role") || ""} ${el.getAttribute?.("data-testid") || ""}`))
+          .map((el) => {
+            const r = el.getBoundingClientRect();
+            return {
+              tag: el.tagName.toLowerCase(),
+              role: el.getAttribute?.("role") || null,
+              id: el.id || null,
+              cls: String(el.className || "").slice(0, 90),
+              w: Math.round(r.width),
+              h: Math.round(r.height),
+              x: Math.round(r.x),
+              y: Math.round(r.y),
+            };
+          })
+          .filter((r) => r.w > 0 && r.h > 0)
+          .slice(0, 14);
+      })
+      .catch(() => []);
+    shots.push({ tag, path, rects });
+  }
+  const url = page.url();
+  writeFileSync(`${shotDir}/${base}.json`, JSON.stringify({ label, url, shots }, null, 2));
+  return shots.map((s) => s.path);
+}
+
 async function runFlow(index) {
   const { spec, flow, label } = planned[index];
   if (logPath) appendFileSync(logPath, `> ${label}\n`);
@@ -308,7 +365,9 @@ async function runFlow(index) {
       say(`  FAIL  ${label}  (${ms}ms)  ${message.split("\n")[0]}`);
       if (session) {
         const png = await shot(session.page, label);
+        const evidence = await captureFailure(session.page, label).catch(() => []);
         say(`        screen shot: ${png}`);
+        if (evidence.length) say(`        layout evidence: ${evidence.join(", ")}`);
         const text = await bodyText(session.page).catch(() => "");
         say(`        screen: ${text.slice(0, 300)}`);
       }
