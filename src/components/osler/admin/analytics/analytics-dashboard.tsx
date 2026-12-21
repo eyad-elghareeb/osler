@@ -105,13 +105,14 @@ const TAB_SECTIONS: Record<TabId, SectionId[]> = {
   progress: ["content", "qstats", "ai"],
 };
 
-function StatusDot({ status }: { status: "healthy" | "warning" | "critical" | "exceeded" }) {
+function StatusDot({ status }: { status: "healthy" | "warning" | "critical" | "exceeded" | "unchecked" }) {
   return (
     <span className={cn(
       "inline-block size-2 rounded-full shrink-0",
       status === "healthy" && "bg-success",
       status === "warning" && "bg-warning",
       (status === "critical" || status === "exceeded") && "bg-destructive animate-pulse",
+      status === "unchecked" && "bg-muted-foreground/50",
     )} />
   );
 }
@@ -293,13 +294,30 @@ export function AnalyticsDashboard() {
       )}
     </SectionBoundary>
   );
-  const cfStatus = data.cfLimits?.status ?? "healthy";
+  // The badge summarises the section, so it may only claim "healthy" when the
+  // rows it summarises are actually readable. A green "All Limits Healthy"
+  // over a section whose live readings failed to render asserts a conclusion
+  // nothing on screen supports - the same defect as a grey badge that meant two
+  // different things, only inverted.
+  const sectionState = (value: unknown): string | null => {
+    if (!value || typeof value !== "object") return null;
+    const state = (value as Record<string, unknown>).state;
+    return typeof state === "string" ? state : null;
+  };
+  const cfSections = data.cfLimits?.sections;
+  const liveStates = cfSections
+    ? [sectionState(cfSections.d1Rows), sectionState(cfSections.workerErrors), sectionState(cfSections.turnstile)]
+    : [];
+  const liveUnchecked =
+    !!data.cfLimits && (!cfSections || liveStates.some((state) => state !== "live" && state !== "empty"));
+  const cfStatus = liveUnchecked ? "unchecked" : data.cfLimits?.status ?? "healthy";
   const cfBadge = data.cfLimits ? (
     <Badge variant="outline" className={cn(
       "text-2xs font-medium border gap-1",
       cfStatus === "healthy" && "bg-success-soft text-success border-success/30",
       cfStatus === "warning" && "bg-warning-soft text-warning border-warning/30",
       (cfStatus === "critical" || cfStatus === "exceeded") && "bg-destructive-soft text-destructive border-destructive/30",
+      cfStatus === "unchecked" && "bg-muted text-muted-foreground border-border",
     )}>
       <StatusDot status={cfStatus} />
       {t(`admin.analytics.cf.status.${cfStatus}`)}

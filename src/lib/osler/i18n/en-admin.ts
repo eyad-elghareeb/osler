@@ -1837,6 +1837,7 @@ export const enAdmin = {
     "admin.analytics.section.ai": "AI Adoption",
     "admin.analytics.section.ai.desc": "Gemini key coverage, saved models, and proxied AI usage; counts only, no key material.",
     "admin.analytics.cf.status.healthy": "All Limits Healthy",
+    "admin.analytics.cf.status.unchecked": "Live readings not checked",
     "admin.analytics.cf.status.warning": "Approaching Quota Limit",
     "admin.analytics.cf.status.critical": "Critical Quota Pressure",
     "admin.analytics.cf.status.exceeded": "Limit Exceeded",

@@ -1836,6 +1836,7 @@ export const arAdmin = {
     "admin.analytics.section.qstats.desc": "حجم بيانات الإجابات المجمّعة عبر الحزم.",
     "admin.analytics.section.ai": "تبنّي الذكاء الاصطناعي",
     "admin.analytics.section.ai.desc": "تغطية مفاتيح Gemini والنماذج المحفوظة واستخدام الذكاء الاصطناعي؛ إحصاءات فقط.",
+    "admin.analytics.cf.status.unchecked": "لم يتم التحقق من القراءات الحية",
     "admin.analytics.cf.status.healthy": "جميع الحدود سليمة",
     "admin.analytics.cf.status.warning": "اقتراب من حد الحصة",
     "admin.analytics.cf.status.critical": "ضغط حرج على الحصة",
