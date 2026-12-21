@@ -90,10 +90,23 @@ export function collectQuestionRefs(data: unknown, packPath: string): QuestionRe
  * First writer wins for a repeated key: two packs carrying the same qid is a
  * content mistake (a copied pack that should have been re-stamped), and the
  * index must still be deterministic rather than let the last pack read win.
+ *
+ * "First" has to mean first in a fixed order, not first in whatever order R2
+ * listed the packs - sorting by the key alone leaves two packs that claim the
+ * same qid tied, and a tie is resolved by scan order, which is the very thing
+ * this is meant not to depend on. The sort below is the guarantee: key, then
+ * pack path, then item id, so the winner of a collision is a property of the
+ * content. search-index.test.ts "is deterministic when two packs claim the
+ * same id" holds it to that.
  */
 export function buildQidIndex(refs: QuestionRef[]): QidIndex {
   const entries: Record<string, [string, string]> = {};
-  const sorted = [...refs].sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0));
+  const byKeyThenPath = (a: QuestionRef, b: QuestionRef) =>
+    a.ref < b.ref ? -1 : a.ref > b.ref ? 1
+    : a.path < b.path ? -1 : a.path > b.path ? 1
+    : a.id < b.id ? -1 : a.id > b.id ? 1
+    : 0;
+  const sorted = [...refs].sort(byKeyThenPath);
   for (const { ref, path, id } of sorted) {
     if (!ref || !id) continue;
     if (!entries[ref]) entries[ref] = [path, id];
