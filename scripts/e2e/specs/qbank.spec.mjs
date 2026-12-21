@@ -261,6 +261,79 @@ export const qbankSpec = {
   name: "qbank",
   role: "student",
   flows: [
+    {
+      name: "the Create tab offers Build from IDs, and says when the instance has no index",
+      covers: ["/qbank"],
+      role: "student",
+      route: "/qbank",
+      async run({ page }) {
+        // The card is new, so this is the first time it is seen at all: the
+        // picture at both widths is the point, plus the honest state for an
+        // instance whose content predates the index.
+        const problems = [];
+        const shots = [];
+        for (const [tag, size] of [["desktop", { width: 1280, height: 900 }], ["phone", { width: 390, height: 844 }]]) {
+          await page.setViewportSize(size);
+          await page.goto(`${BASE}/qbank/?tab=create`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+          const card = page.locator('[data-walkthrough="qbank-create-ids"]').first();
+          const found = await card.waitFor({ timeout: 60_000 }).then(() => true).catch(() => false);
+          if (!found) {
+            const text = (await page.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 240);
+            problems.push(`${tag}: no Build from IDs card on the Create tab: ${text}`);
+            continue;
+          }
+          await card.scrollIntoViewIfNeeded().catch(() => {});
+          await page.waitForTimeout(400);
+          const path = `/tmp/e2e-ui-shots/qbank-ids-card-${tag}.png`;
+          await page.screenshot({ path }).catch(() => {});
+          shots.push(path);
+
+          const text = (await card.innerText()).replace(/\s+/g, " ");
+          if (!/build from ids/i.test(text)) problems.push(`${tag}: the card does not say "Build from IDs"`);
+          const box = card.locator("textarea").first();
+          if (!(await box.count())) problems.push(`${tag}: the card has no paste box`);
+
+          // A real ref from the generated index, so the summary is exercised.
+          await box.fill("cardiology/acute-coronary#q-ac-001\nnot-a-real-id");
+          await page.waitForTimeout(900);
+          const after = (await card.innerText()).replace(/\s+/g, " ");
+          if (!/matched/i.test(after)) problems.push(`${tag}: pasting refs showed no match summary: ${after.slice(0, 200)}`);
+          if (!/not found|not an id/i.test(after)) problems.push(`${tag}: an unresolvable entry was not reported: ${after.slice(0, 200)}`);
+          const path2 = `/tmp/e2e-ui-shots/qbank-ids-card-${tag}-pasted.png`;
+          await page.screenshot({ path: path2 }).catch(() => {});
+          shots.push(path2);
+        }
+        if (problems.length) throw new Error(`the Build from IDs card did not render: ${problems.join("; ")}`);
+        return `card renders and resolves refs; ${shots.join(", ")}`;
+      },
+    },
+    {
+      name: "Build from IDs says there is no index instead of showing an empty list",
+      covers: ["/qbank"],
+      role: "student",
+      route: "/qbank",
+      overrides: {
+        // His live instance has no index yet: the generator runs at repo build
+        // time only. The card must say so, not look like it found nothing.
+        "/qbank/qid-index.json": (route) => route.fulfill({ status: 404, body: "not found" }),
+      },
+      async run({ page }) {
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await page.goto(`${BASE}/qbank/?tab=create`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        const card = page.locator('[data-walkthrough="qbank-create-ids"]').first();
+        await card.waitFor({ timeout: 60_000 });
+        const box = card.locator("textarea").first();
+        await box.fill("cardiology/acute-coronary#q-ac-001");
+        await page.waitForTimeout(1200);
+        const text = (await card.innerText()).replace(/\s+/g, " ");
+        const path = "/tmp/e2e-ui-shots/qbank-ids-card-no-index.png";
+        await page.screenshot({ path }).catch(() => {});
+        if (!/no question index yet/i.test(text)) {
+          throw new Error(`without an index the card did not say so: ${text.slice(0, 260)}`);
+        }
+        return `no-index state says it plainly; ${path}`;
+      },
+    },
     tabStripFlow,
     {
       name: "the hub lists the packs the instance ships",
