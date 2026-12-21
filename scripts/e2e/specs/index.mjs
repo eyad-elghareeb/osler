@@ -17,5 +17,17 @@ import { routesSpec } from "./routes.spec.mjs";
 import { settingsSpec } from "./settings.spec.mjs";
 import { shellSpec } from "./shell.spec.mjs";
 import { studioSpec } from "./studio.spec.mjs";
+import { sweepSpec } from "./sweep.spec.mjs";
 
 export const specs = [routesSpec, authSpec, engineGateSpec, shellSpec, settingsSpec, qbankSpec, quizSpec, motionSpec, accountSpec, studioSpec, editorSpec];
+
+/**
+ * Specs that run only when asked for by name.
+ *
+ * The sweep photographs every route at three widths. It is evidence, not a
+ * verdict, and it costs minutes of wall-clock, so it runs as its own CI job
+ * (`npm run test:ui:sweep`) rather than on the suite's critical path - and it
+ * never runs as part of the suite, so it can never be the reason a red suite
+ * gets switched off.
+ */
+export const optInSpecs = [sweepSpec];
