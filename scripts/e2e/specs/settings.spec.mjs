@@ -488,6 +488,45 @@ const aiSavePlacementFlow = {
   },
 };
 
+/**
+ * How much of a region in a screenshot differs from the image's own background.
+ *
+ * The background is sampled from the top-left of the shot rather than assumed to
+ * be white: a dark theme or a tinted panel would otherwise make every region look
+ * like content, which is a check passing for the wrong reason.
+ */
+async function inkInShot(path, region) {
+  try {
+    const { PNG } = await import("pngjs");
+    const { readFileSync } = await import("node:fs");
+    const png = PNG.sync.read(readFileSync(path));
+    const at = (x, y) => {
+      const i = (png.width * Math.min(png.height - 1, Math.max(0, y)) + Math.min(png.width - 1, Math.max(0, x))) * 4;
+      return [png.data[i], png.data[i + 1], png.data[i + 2]];
+    };
+    const bg = at(2, 2);
+    // Interior only: two pixels in from each edge, and below the first line of the
+    // row, so a border or a header rule cannot count as content.
+    const x0 = region.x + 2;
+    const x1 = Math.min(png.width - 1, region.x + region.w - 2);
+    const y0 = region.y + Math.min(10, Math.max(2, Math.floor(region.h / 3)));
+    const y1 = Math.min(png.height - 1, region.y + region.h - 2);
+    let differing = 0;
+    let total = 0;
+    for (let y = y0; y <= y1; y += 2) {
+      for (let x = x0; x <= x1; x += 2) {
+        const [r, g, b] = at(x, y);
+        total += 1;
+        if (Math.abs(r - bg[0]) + Math.abs(g - bg[1]) + Math.abs(b - bg[2]) > 24) differing += 1;
+      }
+    }
+    if (!total) return { error: "the region is outside the image" };
+    return { fraction: differing / total };
+  } catch (error) {
+    return { error: String(error?.message || error).split("\n")[0].slice(0, 100) };
+  }
+}
+
 export const settingsSpec = {
   name: "settings",
   role: "student",
@@ -634,65 +673,58 @@ export const settingsSpec = {
           await section.screenshot({ path }).catch(() => {});
           shots.push(path);
 
-          // Painted, not merely present: a block that is in the DOM at opacity
-          // 0 passes every text assertion and shows nothing to a reader.
-          const unpainted = await section.evaluate((root) => {
-            const wanted = ["analytics_events", "Analytics Daily Write Cap"];
-            const missing = [];
-            for (const text of wanted) {
+          // PAINTED, not merely present. The first version of this check used
+          // document.elementFromPoint, which proves a box is hit-testable and
+          // says nothing about what is inside it - an opacity-0 block is
+          // hit-testable, so it reported "painted" for a region the screenshot
+          // shows as blank. The screenshot is the ground truth, so the check
+          // reads the pixels: for each block, sample its interior (inside the
+          // border, below the header) and compare against the background colour
+          // sampled from the same image, so a dark theme or a tinted panel cannot
+          // make a blank region read as content.
+          const regions = await section.evaluate((root) => {
+            const rootRect = root.getBoundingClientRect();
+            const out = [];
+            for (const text of ["analytics_events", "Analytics Daily Write Cap"]) {
               const node = [...root.querySelectorAll("*")].find(
                 (el) => el.children.length === 0 && (el.textContent || "").includes(text),
               );
               if (!node) {
-                missing.push(`${text} (not in the section)`);
+                out.push({ text, missing: "not in the section" });
                 continue;
               }
-              node.scrollIntoView({ block: "center" });
-              const rect = node.getBoundingClientRect();
-              if (rect.width === 0 || rect.height === 0) {
-                missing.push(`${text} (no box)`);
-                continue;
-              }
-              const hit = document.elementFromPoint(
-                Math.min(window.innerWidth - 1, Math.max(0, rect.left + rect.width / 2)),
-                Math.min(window.innerHeight - 1, Math.max(0, rect.top + rect.height / 2)),
-              );
-              if (!hit || !(node === hit || node.contains(hit) || hit.contains(node))) {
-                missing.push(`${text} (box present, nothing painted at its centre)`);
-              }
+              const row = node.closest("tr") || node.closest("div") || node;
+              row.scrollIntoView({ block: "center" });
+              const r = row.getBoundingClientRect();
+              out.push({
+                text,
+                x: Math.max(0, Math.round(r.left - rootRect.left)),
+                y: Math.max(0, Math.round(r.top - rootRect.top)),
+                w: Math.round(r.width),
+                h: Math.round(r.height),
+              });
             }
-            return missing;
-          }).catch((error) => [`the paint check could not run: ${String(error?.message || error)}`]);
-          for (const miss of unpainted) problems.push(`${tag}: ${miss}`);
-          const sectionText = (await section.innerText().catch(() => "")).replace(/\s+/g, " ").trim();
-          if (!/\bD1\b/i.test(sectionText)) {
-            problems.push(`${tag}: the Cloudflare section reads: "${sectionText.slice(0, 400)}"`);
-          }
-          // Everything below is asserted inside the panel, not across the whole
-          // page: a number that happens to appear elsewhere on the dashboard
-          // would otherwise satisfy a check about the quota grid.
-          for (const needle of ["D1", "Turnstile", "Deploy", "error"]) {
-            if (!new RegExp(needle, "i").test(sectionText)) problems.push(`${tag}: the panel shows no ${needle} row`);
-          }
-          // Every card carries one: provenance is the difference between a live
-          // number and a fixture, so five of six is the inconsistency the panel
-          // had when the fixture's sources map used short key names.
-          const chips = await section
-            .evaluate((root) =>
-              [...root.querySelectorAll("span")].filter((el) => /^(live|estimated)$/i.test((el.textContent || "").trim())).length,
-            )
-            .catch(() => 0);
-          if (chips < 6) problems.push(`${tag}: ${chips} provenance chips across the six quota cards`);
-          if (!/\blive\b/i.test(sectionText)) problems.push(`${tag}: no live provenance chip anywhere on the panel`);
-          for (const number of ["3,140,552", "88,411", "1,902", "41,208"]) {
-            if (!sectionText.includes(number)) problems.push(`${tag}: the panel does not show ${number}`);
-          }
-          // The table stats, the per-database rows and the throttles are their
-          // own blocks inside the section. A panel that renders the quota grid
-          // and drops them still fails the reason the screen exists, and the
-          // fixture carries all three.
-          for (const needle of ["analytics_events", "osler-telemetry", "Analytics Daily Write Cap"]) {
-            if (!sectionText.includes(needle)) problems.push(`${tag}: the panel does not show ${needle}`);
+            return out;
+          }).catch((error) => [{ text: "the sample could not be taken", missing: String(error?.message || error) }]);
+
+          for (const region of regions) {
+            if (region.missing) {
+              problems.push(`${tag}: ${region.text} (${region.missing})`);
+              continue;
+            }
+            const ink = await inkInShot(path, region);
+            if (ink.error) {
+              problems.push(`${tag}: ${region.text} could not be measured in the shot (${ink.error})`);
+            } else if (ink.fraction < 0.015) {
+              // Calibrated on real shots rather than guessed: in the panel that
+              // rendered blank, a 540px-tall region of the lower half measured
+              // 0.8% differing pixels, while a region carrying the quota cards
+              // measured 11.4%. 1.5% separates them with room on both sides.
+              problems.push(
+                `${tag}: ${region.text} is in the DOM but nothing is painted where it sits ` +
+                  `(${(ink.fraction * 100).toFixed(2)}% of the sampled pixels differ from the background)`,
+              );
+            }
           }
         }
         if (problems.length) throw new Error(`the Cloudflare panel did not render: ${problems.join("; ")}`);

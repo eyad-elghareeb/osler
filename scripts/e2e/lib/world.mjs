@@ -629,7 +629,12 @@ export function answer(route, url, world, role, overrides = {}) {
         r2Storage: metric(1_240_000_000, 10_000_000_000, "bytes", "storage"),
         r2ClassAOps: metric(2_118, 1_000_000, "ops/month", "monthly"),
         r2ClassBOps: metric(41_902, 10_000_000, "ops/month", "monthly"),
-        workerCpuTime: metric(1_902, 30_000_000, "ms/day", "daily"),
+        // Per request, against the 10 ms per-request cap the card states - not a
+        // daily total. The Worker's own payload compares cpuCurrent to
+        // LIMITS.workerCpuTimeMs (10), so a daily 1,902 ms rendered as "1902 ms /
+        // 10 ms CPU" at 0%, which is a fixture supplying a quantity the card
+        // cannot mean.
+        workerCpuTime: metric(3, 10, "ms/request", "per_request"),
         workerSubrequests: metric(12_400, 50_000, "subrequests/day", "daily"),
       },
       caps: {
