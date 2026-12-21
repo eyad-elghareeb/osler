@@ -179,6 +179,12 @@ export function makeWorld() {
   const world = {
     calls: [],
     /** Voice blocks the app saved, in order - what a PUT actually carried. */
+    // NOT TRUSTED as an oracle: on 2026-12-21 a PUT that provably left the page
+    // (it is in the flow's own request recording, with the right body) never
+    // reached this list. Nothing reads it any more - the settings save flow
+    // asserts on the request it records itself - and until someone explains why
+    // the push at the /admin/config handler can be skipped, a flow that reads it
+    // can go red on a save that worked.
     configSaves: [],
     /** Draft saves the app sent, in order: {id, body, at}. */
     saves: [],

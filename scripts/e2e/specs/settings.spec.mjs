@@ -237,36 +237,59 @@ const voiceSaveFlow = {
     const writes = [];
     const recordWrite = (request) => {
       if (request.method() === "GET") return;
-      const body = (request.postData() || "").replace(/\s+/g, " ");
-      writes.push(`${request.method()} ${request.url()} body=${body.slice(0, 300) || "(empty)"}`);
+      writes.push({ method: request.method(), url: request.url(), body: request.postData() || "" });
     };
+    const shown = () =>
+      writes.map((w) => `${w.method} ${w.url} body=${w.body.replace(/\s+/g, " ").slice(0, 300) || "(empty)"}`).join(" || ") || "(none)";
     page.on("request", recordWrite);
     await save.click();
     await page.waitForTimeout(1_200);
     page.off("request", recordWrite);
 
-    if (!world.configSaves.length) {
-      const alerts = await page.evaluate(() =>
-        [...document.querySelectorAll('[role="alert"], .osler-form-field__error')]
-          .map((el) => (el.textContent || "").replace(/\s+/g, " ").trim())
-          .filter(Boolean)
-          .slice(0, 5),
-      ).catch(() => []);
-      const saveName = (await save.evaluate((el) => ({
-        text: (el.textContent || "").replace(/\s+/g, " ").trim(),
-        disabled: el.disabled,
-        inForm: Boolean(el.closest("form")),
-      })).catch(() => null));
+    // The claim is "the rate reached the API", and it is read from the request
+    // the page made. It used to be read from the stub's own `world.configSaves`,
+    // which stayed empty while the PUT was provably on the wire - a check that
+    // could not see a save it had just recorded, and so could never pass.
+    const configPuts = writes.filter((w) => w.method === "PUT" && w.url.includes("/admin/config"));
+    const alerts = async () =>
+      page
+        .evaluate(() =>
+          [...document.querySelectorAll('[role="alert"], .osler-form-field__error')]
+            .map((el) => (el.textContent || "").replace(/\s+/g, " ").trim())
+            .filter(Boolean)
+            .slice(0, 5),
+        )
+        .catch(() => []);
+    if (!configPuts.length) {
+      const saveName = await save
+        .evaluate((el) => ({
+          text: (el.textContent || "").replace(/\s+/g, " ").trim(),
+          disabled: el.disabled,
+          inForm: Boolean(el.closest("form")),
+        }))
+        .catch(() => null);
       throw new Error(
-        `saving sent no config PUT carrying an ai.voice block, so nothing was persisted. ` +
-          `Non-GET requests the page made: ${writes.join(" || ") || "(none)"}. ` +
+        `pressing Save sent no PUT to /admin/config, so nothing was persisted. ` +
+          `Non-GET requests the page made: ${shown()}. ` +
           `The Save control clicked: ${JSON.stringify(saveName)}. ` +
-          `Panel alerts: ${alerts.join(" | ") || "(none)"}.`,
+          `Panel alerts: ${(await alerts()).join(" | ") || "(none)"}.`,
       );
     }
-    const saved = world.configSaves[world.configSaves.length - 1];
+    const voiceBlocks = configPuts
+      .map((w) => {
+        try {
+          return JSON.parse(w.body)?.ai?.voice ?? null;
+        } catch {
+          return null;
+        }
+      })
+      .filter(Boolean);
+    if (!voiceBlocks.length) {
+      throw new Error(`the PUT to /admin/config carried no ai.voice block, so the rate was not in it. Requests: ${shown()}`);
+    }
+    const saved = voiceBlocks[voiceBlocks.length - 1];
     if (saved.priceMicrosPerMin !== 500_000) {
-      throw new Error(`the saved voice block carries priceMicrosPerMin ${saved.priceMicrosPerMin}, not the 500000 the flow typed`);
+      throw new Error(`the saved voice block carries priceMicrosPerMin ${saved.priceMicrosPerMin}, not the 500000 the flow typed. Requests: ${shown()}`);
     }
 
     // Re-read from the endpoint: a reload is the honest way to ask "what does
@@ -309,12 +332,69 @@ const voiceSaveFlow = {
   },
 };
 
+/**
+ * The admin settings section lives in the URL, and these are the three
+ * consequences a person would notice if it did not: a link opens the panel it
+ * names, a reload keeps the panel, and the back button steps back through the
+ * panels visited. Anything else about the rail is design, not this.
+ */
+const adminSectionUrlFlow = {
+  name: "an admin settings panel can be linked, survives a reload, and steps back with the browser",
+  covers: ["/admin/settings"],
+  role: "admin",
+  route: "/admin/settings",
+  async run({ page }) {
+    const voice = page.getByText("Voice sessions", { exact: false }).first();
+    const sectionIn = () => new URL(page.url()).searchParams.get("section");
+
+    // 1. A link opens the panel it names.
+    await page.goto(`${BASE}/admin/settings?section=aiProviders`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+    if (!(await voice.waitFor({ timeout: 60_000 }).then(() => true).catch(() => false))) {
+      throw new Error(`?section=aiProviders did not open the AI providers panel; the page reads ${page.url()}`);
+    }
+
+    // 2. A reload keeps it.
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForTimeout(1_200);
+    if (!(await voice.count())) {
+      throw new Error(`a reload lost the panel: the URL is ${page.url()}`);
+    }
+
+    // 3. Choosing another panel, then going back, steps through them.
+    await page.goto(`${BASE}/admin/settings?section=appearance`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+    await page.waitForTimeout(600);
+    await page.getByRole("button", { name: /AI providers|مزوّدو الذكاء/i }).first().click();
+    await page.waitForTimeout(800);
+    if (sectionIn() !== "aiProviders") {
+      throw new Error(`choosing a panel did not put it in the URL: ${page.url()}`);
+    }
+    await page.goBack({ waitUntil: "domcontentloaded" });
+    await page.waitForTimeout(900);
+    if (sectionIn() !== "appearance") {
+      throw new Error(`the back button did not step back to the previous panel: ${page.url()}`);
+    }
+
+    // 4. A section that does not exist drops the parameter instead of rendering
+    //    nothing, which is what a stale bookmark looks like.
+    await page.goto(`${BASE}/admin/settings?section=nonsense`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+    await page.waitForTimeout(1_200);
+    if (sectionIn() !== null) {
+      throw new Error(`an unknown section stayed in the URL: ${page.url()}`);
+    }
+    const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+    if (text.trim().length < 40) throw new Error("an unknown section rendered an empty screen instead of the default panel");
+
+    return "linked ?section=aiProviders, kept it across a reload, stepped back with the browser, dropped an unknown section";
+  },
+};
+
 export const settingsSpec = {
   name: "settings",
   role: "student",
   flows: [
     voicePanelFlow,
     voiceSaveFlow,
+    adminSectionUrlFlow,
     {
       name: "the dark theme is applied and survives a reload",
       covers: ["/settings"],

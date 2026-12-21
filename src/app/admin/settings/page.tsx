@@ -2,6 +2,8 @@
 
 import { isAdminRole } from "@/lib/osler/roles";
 import * as React from "react";
+import { Suspense } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { m as Motion } from "framer-motion";
 import {
   Settings as SettingsIcon,
@@ -133,7 +135,21 @@ function renderSection(id: string) {
   }
 }
 
+/**
+ * The admin settings hub, section-addressed like the student one: the panel is
+ * `?section=<id>`, so a reload keeps it, the back button steps back through the
+ * panels a person visited, and a panel can be linked. `useSearchParams` needs a
+ * Suspense boundary to prerender cleanly, which is what the wrapper is for.
+ */
 export default function AdminSettingsPage() {
+  return (
+    <Suspense fallback={null}>
+      <AdminSettingsView />
+    </Suspense>
+  );
+}
+
+function AdminSettingsView() {
   const { t, rtl } = useI18n();
   const isMobile = useIsMobile();
   const identity = useAdminIdentity();
@@ -145,18 +161,47 @@ export default function AdminSettingsPage() {
     [identity.user.role],
   );
 
-  const [section, setSection] = React.useState<string>("appearance");
-  const [mobileHome, setMobileHome] = React.useState<boolean>(true);
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+
+  // The section is read from the URL, checked against the same catalog the rail
+  // renders: a section added there is linkable without a second list to keep in
+  // step, and a section the rail would not offer is not reachable by URL either.
+  const requested = searchParams.get("section");
+  const linkable = React.useMemo(() => new Set(sections.map((s) => s.id)), [sections]);
+  const linked = Boolean(requested && linkable.has(requested));
+  const section = linked ? (requested as string) : "appearance";
+  const mobileHome = !linked;
+
+  const goToSection = React.useCallback(
+    (id: string | null, mode: "push" | "replace" = "push") => {
+      const params = new URLSearchParams(searchParams.toString());
+      if (id) params.set("section", id);
+      else params.delete("section");
+      const query = params.toString();
+      const target = query ? `${pathname}?${query}` : pathname;
+      if (mode === "replace") router.replace(target, { scroll: false });
+      else router.push(target, { scroll: false });
+    },
+    [pathname, router, searchParams],
+  );
 
   const pickSection = (id: string) => {
     haptic("selection");
-    setSection(id);
-    setMobileHome(false);
+    goToSection(id);
   };
   const goHome = () => {
     haptic("selection");
-    setMobileHome(true);
+    goToSection(null);
   };
+
+  // A URL naming a section that does not exist, or one this role cannot open,
+  // drops the parameter and lands on the default panel rather than rendering
+  // nothing at all.
+  React.useEffect(() => {
+    if (requested && !linkable.has(requested)) goToSection(null, "replace");
+  }, [requested, linkable, goToSection]);
 
   const activeMeta = sections.find((s) => s.id === section);
 
