@@ -16,7 +16,7 @@ name: Lighthouse
 
 on:
   push:
-    branches: [dev, main, perf/lighthouse-ci]
+    branches: [dev, main]
   workflow_dispatch:
 
 concurrency:
