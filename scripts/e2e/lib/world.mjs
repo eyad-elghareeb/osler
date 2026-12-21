@@ -612,15 +612,27 @@ export function answer(route, url, world, role, overrides = {}) {
         configured: true, accountConfigured: true, tokenConfigured: true,
         accountIdValid: true, status: 200, error: null,
       },
+      // Every key the panel reads, named as CloudflareLimitsData names them.
+      // The first version of this fixture used shorter names (r2ClassA,
+      // subrequests) and no caps block, so the quota grid threw on
+      // caps.analyticsWriteCap and the whole section came out empty - a
+      // fixture older than the component, not a route that was missing.
       metrics: {
         workerRequests: metric(41_208, 100_000, "requests/day", "daily"),
         d1Reads: metric(3_140_552, 5_000_000, "rows read/day", "daily"),
         d1Writes: metric(88_411, 100_000, "rows written/day", "daily"),
+        d1Storage: metric(240_000_000, 5_000_000_000, "bytes", "storage"),
         r2Storage: metric(1_240_000_000, 10_000_000_000, "bytes", "storage"),
-        r2ClassA: metric(2_118, 1_000_000, "ops/month", "monthly"),
-        r2ClassB: metric(41_902, 10_000_000, "ops/month", "monthly"),
-        subrequests: metric(12_400, 50_000, "subrequests/day", "daily"),
+        r2ClassAOps: metric(2_118, 1_000_000, "ops/month", "monthly"),
+        r2ClassBOps: metric(41_902, 10_000_000, "ops/month", "monthly"),
+        workerCpuTime: metric(1_902, 30_000_000, "ms/day", "daily"),
+        workerSubrequests: metric(12_400, 50_000, "subrequests/day", "daily"),
       },
+      caps: {
+        analyticsWriteCap: { current: 1_902, cap: 100_000, percentage: 2 },
+        qstatsWriteCap: { current: 41, cap: 100_000, percentage: 0 },
+      },
+      executionLatency: { p50: 12, p95: 41, max: 180 },
       sections: {
         d1Rows: section({ rowsRead: 3_140_552, rowsWritten: 88_411, readQueries: 21_903, writeQueries: 3_112 }),
         workerErrors: section({

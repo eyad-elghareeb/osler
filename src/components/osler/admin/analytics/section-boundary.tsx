@@ -23,6 +23,9 @@ interface SectionBoundaryProps {
   label: string;
   /** Re-runs the section's loader. */
   onRetry?: () => void;
+  /** Told when this section's render threw, so a summary in the page header
+   *  can stop claiming the section is fine. */
+  onError?: (error: Error) => void;
   children: React.ReactNode;
 }
 
@@ -35,6 +38,10 @@ export class SectionBoundary extends React.Component<SectionBoundaryProps, Secti
 
   static getDerivedStateFromError(error: Error): SectionBoundaryState {
     return { error };
+  }
+
+  componentDidCatch(error: Error) {
+    this.props.onError?.(error);
   }
 
   private retry = () => {

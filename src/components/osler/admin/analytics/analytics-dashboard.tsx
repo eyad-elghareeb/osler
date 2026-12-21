@@ -136,6 +136,8 @@ export function AnalyticsDashboard() {
   /** The message behind a failed section, so the failure line names the
    *  request and the status instead of saying only that something went wrong. */
   const [failedDetail, setFailedDetail] = useState<Map<SectionId, string>>(() => new Map());
+  /** Sections whose render threw, so a heading badge cannot claim otherwise. */
+  const [crashed, setCrashed] = useState<Set<SectionId>>(() => new Set());
 
   const failSection = useCallback((err: unknown, id: SectionId) => {
     const status = err instanceof AdminApiError ? err.status : 0;
@@ -286,7 +288,11 @@ export function AnalyticsDashboard() {
    *  the panels below treat `data == null && !loading` as "there is no data",
    *  which is a different claim from "we could not find out". */
   const gate = (id: SectionId, node: React.ReactNode) => (
-    <SectionBoundary label={t(`admin.analytics.section.${id}`)} onRetry={() => void loadSections([id], range)}>
+    <SectionBoundary
+      label={t(`admin.analytics.section.${id}`)}
+      onRetry={() => void loadSections([id], range)}
+      onError={() => setCrashed((prev) => (prev.has(id) ? prev : new Set(prev).add(id)))}
+    >
       {failed.has(id) && !pending.has(id) ? (
         <LoadFailedState onRetry={() => void loadSections([id], range)} detail={failedDetail.get(id) ?? null} />
       ) : (
@@ -309,7 +315,8 @@ export function AnalyticsDashboard() {
     ? [sectionState(cfSections.d1Rows), sectionState(cfSections.workerErrors), sectionState(cfSections.turnstile)]
     : [];
   const liveUnchecked =
-    !!data.cfLimits && (!cfSections || liveStates.some((state) => state !== "live" && state !== "empty"));
+    crashed.has("cloudflare") ||
+    (!!data.cfLimits && (!cfSections || liveStates.some((state) => state !== "live" && state !== "empty")));
   const cfStatus = liveUnchecked ? "unchecked" : data.cfLimits?.status ?? "healthy";
   const cfBadge = data.cfLimits ? (
     <Badge variant="outline" className={cn(
