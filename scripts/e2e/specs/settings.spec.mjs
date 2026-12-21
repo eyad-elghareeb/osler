@@ -338,7 +338,7 @@ const voiceSaveFlow = {
     if (/Metering at/i.test(cleared)) {
       throw new Error("the rate matches the catalog again but the override warning is still on screen");
     }
-    return `saved 500000 through the Save under "${saves.headings[saves.nearest]}", read it back after a reload, warning shown; back to 200000 and the warning cleared`;
+    return `saved 500000 through the screen's one Save, read it back after a reload, warning shown; back to 200000 and the warning cleared`;
   },
 };
 

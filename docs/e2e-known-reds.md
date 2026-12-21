@@ -27,6 +27,18 @@ When a stub answer looks too clean, check which branch answered. `apiMisses`
 only records routes nothing matched, so a wrongly-matched route is invisible
 there.
 
+## The coach-mark was tested and it was not the cause
+
+The first-visit guide paints a dimming layer over the quiz screen and the
+screenshot of the "36px" explanation panel shows it up at step 1 of 14. That
+made "one overlay, six reds" the obvious reading. Seeding the walkthrough keys
+for every flow tested it: the six flows did not move, and the two flows that
+exist to test the guide went red because the guide could not open. So the
+guide is a real condition the tests must account for (the harness now starts
+as a returning student, and the two guide flows ask for `tours: "unseen"`),
+but it is not what makes the explanation panel 36px or the tracker pane fail
+to open. Those are still real and still unmeasured.
+
 ## Real app defects
 
 | Flow | Cause |
