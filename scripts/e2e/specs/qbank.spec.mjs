@@ -257,6 +257,38 @@ const tabStripFlow = {
   },
 };
 
+/**
+ * Wait for the Build from IDs card to reach a terminal state, and say which.
+ *
+ * The card resolves pasted refs against an index it fetches on first use, and
+ * that fetch has a fifteen-second timeout of its own. Reading the card after a
+ * fixed 900ms measured the "Checking IDs…" state and called it a missing
+ * summary - the card was never wrong, the flow simply read it before its own
+ * wait could finish. So: poll for a terminal state with a budget ABOVE the
+ * card's timeout, and if neither state arrives, fail naming what was on screen
+ * rather than reporting the first thing that did not match.
+ *
+ * Terminal states, from src/components/osler/qbank/id-builder.tsx and its i18n:
+ *   summary     - "{matched} of {total} IDs matched"   (indexState ready)
+ *   unavailable - "This instance has no question index yet…"  (indexState unavailable)
+ */
+async function waitForIdsCardTerminal(card, { budgetMs = 25_000, label = "the Build from IDs card" } = {}) {
+  const deadline = Date.now() + budgetMs;
+  let text = "";
+  let slowSeen = false;
+  while (Date.now() < deadline) {
+    text = (await card.innerText().catch(() => "")).replace(/\s+/g, " ");
+    if (/\d+ of \d+ IDs matched/i.test(text)) return { kind: "summary", text };
+    if (/no question index yet/i.test(text)) return { kind: "unavailable", text };
+    if (/taking longer than usual/i.test(text)) slowSeen = true;
+    await card.page().waitForTimeout(250);
+  }
+  const stuck = slowSeen ? " (it reached the slow-lookup state and stayed there)" : "";
+  throw new Error(
+    `${label} reached neither a summary nor a could-not-check state within ${Math.round(budgetMs / 1000)}s${stuck}; it read: ${text.slice(0, 260)}`,
+  );
+}
+
 export const qbankSpec = {
   name: "qbank",
   role: "student",
@@ -295,9 +327,22 @@ export const qbankSpec = {
 
           // A real ref from the generated index, so the summary is exercised.
           await box.fill("cardiology/acute-coronary#q-ac-001\nnot-a-real-id");
-          await page.waitForTimeout(900);
-          const after = (await card.innerText()).replace(/\s+/g, " ");
-          if (!/matched/i.test(after)) problems.push(`${tag}: pasting refs showed no match summary: ${after.slice(0, 200)}`);
+          // Wait for the card's own terminal state, not a fixed pause: its index
+          // fetch may take up to fifteen seconds before it can say anything.
+          const settled = await waitForIdsCardTerminal(card, { label: `${tag}: the Build from IDs card` });
+          const after = settled.text;
+          if (settled.kind === "unavailable") {
+            // Not a card defect and not a summary mismatch: the index the flow
+            // resolves against is not being served, so the fixture route is the
+            // problem and this flow cannot say anything about matching.
+            problems.push(`${tag}: the card could not check anything - the index is not being served: ${after.slice(0, 200)}`);
+            continue;
+          }
+          // One of the two pasted refs is a real key in the generated index, so
+          // the summary has to report at least one match: "0 of 2 IDs matched"
+          // is the shape a broken fixture produces, and it would otherwise
+          // satisfy a summary check that only looks for the sentence.
+          if (!/[1-9]\d* of 2 IDs matched/i.test(after)) problems.push(`${tag}: the real ref did not resolve against the shipped index: ${after.slice(0, 200)}`);
           if (!/not found|not an id/i.test(after)) problems.push(`${tag}: an unresolvable entry was not reported: ${after.slice(0, 200)}`);
           const path2 = `/tmp/e2e-ui-shots/qbank-ids-card-${tag}-pasted.png`;
           await page.screenshot({ path: path2 }).catch(() => {});
@@ -324,12 +369,15 @@ export const qbankSpec = {
         await card.waitFor({ timeout: 60_000 });
         const box = card.locator("textarea").first();
         await box.fill("cardiology/acute-coronary#q-ac-001");
-        await page.waitForTimeout(1200);
-        const text = (await card.innerText()).replace(/\s+/g, " ");
+        // Same terminal-state wait as the flow above, for the same reason: the
+        // index fetch has its own fifteen-second timeout, and this flow's
+        // override answers 404 immediately but the card still has to reach the
+        // state that says so.
+        const settled = await waitForIdsCardTerminal(card, { label: "the Build from IDs card with no index" });
         const path = "/tmp/e2e-ui-shots/qbank-ids-card-no-index.png";
         await page.screenshot({ path }).catch(() => {});
-        if (!/no question index yet/i.test(text)) {
-          throw new Error(`without an index the card did not say so: ${text.slice(0, 260)}`);
+        if (settled.kind !== "unavailable") {
+          throw new Error(`with the index route answering 404 the card showed a summary instead of saying it could not check: ${settled.text.slice(0, 260)}`);
         }
         return `no-index state says it plainly; ${path}`;
       },
