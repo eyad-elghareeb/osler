@@ -1373,6 +1373,15 @@ export function QuizView({
       className={cn(preview ? "absolute inset-0" : "fixed inset-0 z-50", "bg-background flex flex-col safe-px")}
       dir={contentRtl ? "rtl" : "ltr"}
       lang={activeItem.lang ?? (contentRtl ? "ar" : "en")}
+      // The explanation's layout, named for what it is, so a test can assert
+      // it after a rotation instead of inferring it from a divider's presence.
+      // "split" = two panes side by side, "tabs" = the stacked question/answer
+      // switcher on a phone or a tablet in portrait, "stacked" = everything
+      // else. The bug this exists to catch: the mode not coming back after the
+      // viewport returned to its original width.
+      data-walkthrough="qbank-session"
+      data-layout={desktopSplit ? "split" : mobileTabsActive ? "tabs" : "stacked"}
+      data-viewport={isPhone ? "phone" : isTablet ? "tablet" : "desktop"}
       data-suppress-ctx-longpress
     >
       {/* Outer owns only the landscape insets: the header grows its own

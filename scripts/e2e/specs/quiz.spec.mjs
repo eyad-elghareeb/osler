@@ -1207,6 +1207,74 @@ export const quizSpec = {
       },
     },
     {
+      name: "the split explanation survives a rotation and comes back",
+      covers: ["/qbank"],
+      role: "student",
+      route: "/qbank",
+      async run({ page }) {
+        // His report: on the iPad, at the start of a session, landscape shows the
+        // explanation as a proper split pane; rotating to portrait and back to
+        // landscape leaves it as a swipe instead of returning to the split. A
+        // viewport resize is what a rotation delivers to the page, so the cycle
+        // is testable here: landscape, portrait, landscape, asserting the layout
+        // after each step and the question column's width at the end against the
+        // start.
+        const LANDSCAPE = { width: 1180, height: 820 };
+        const PORTRAIT = { width: 820, height: 1180 };
+        const read = (page) =>
+          page.evaluate(() => {
+            const el = document.querySelector('[data-walkthrough="qbank-session"]');
+            const group = [...document.querySelectorAll('[role="radiogroup"]')].find((g) => !g.closest('[aria-hidden="true"]'));
+            return {
+              layout: el?.getAttribute("data-layout") ?? null,
+              viewport: el?.getAttribute("data-viewport") ?? null,
+              questionWidth: group ? Math.round(group.getBoundingClientRect().width) : 0,
+            };
+          });
+
+        await page.setViewportSize(LANDSCAPE);
+        await startSession(page);
+        // Answer, so the explanation exists in both layouts.
+        const group = page.getByRole("radiogroup").first();
+        await group.locator('[role="radio"]').first().click();
+        const submit = page.locator('[data-walkthrough="qbank-submit"]');
+        if ((await submit.count()) && !(await submit.isDisabled())) await submit.click();
+        await page.waitForTimeout(900);
+
+        const start = await read(page);
+        const shots = [];
+        const shot = async (tag) => {
+          const path = `/tmp/e2e-ui-shots/quiz-rotation-${tag}.png`;
+          await page.screenshot({ path }).catch(() => {});
+          shots.push(path);
+        };
+        await shot("landscape-1");
+
+        const problems = [];
+        if (start.layout !== "split") problems.push(`landscape at the start is "${start.layout}" (${start.viewport}), not "split"`);
+
+        await page.setViewportSize(PORTRAIT);
+        await page.waitForTimeout(700);
+        const portrait = await read(page);
+        await shot("portrait");
+        if (portrait.layout !== "tabs") problems.push(`portrait is "${portrait.layout}" (${portrait.viewport}), not "tabs" - a phone or a portrait tablet must swipe, never split`);
+
+        await page.setViewportSize(LANDSCAPE);
+        await page.waitForTimeout(700);
+        const back = await read(page);
+        await shot("landscape-2");
+        if (back.layout !== "split") {
+          problems.push(`back in landscape the layout is "${back.layout}" (${back.viewport}), not "split" - the rotation did not come back`);
+        }
+        if (start.questionWidth && Math.abs(back.questionWidth - start.questionWidth) > 2) {
+          problems.push(`the question column is ${back.questionWidth}px wide after the rotation, ${start.questionWidth}px before it`);
+        }
+
+        if (problems.length) throw new Error(`the rotation does not return: ${problems.join("; ")}`);
+        return `split -> tabs -> split, question column ${start.questionWidth}px both times; ${shots.join(", ")}`;
+      },
+    },
+    {
       name: "the action bar does not move when the answer goes in",
       covers: ["/qbank"],
       role: "student",
