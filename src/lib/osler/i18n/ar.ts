@@ -237,6 +237,7 @@ export const ar = {
     "studyTracker.editor.desc": "تُحفظ التعديلات فور كتابتها.",
     "studyTracker.editor.title": "عنوان المهمة",
     "studyTracker.editor.titlePlaceholder": "مهمة بلا عنوان",
+    "studyTracker.editor.titleLabel": "عنوان المهمة",
     "studyTracker.editor.status": "الحالة",
     "studyTracker.editor.subject": "المادة",
     "studyTracker.editor.noSubject": "بلا مادة",

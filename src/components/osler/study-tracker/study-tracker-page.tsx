@@ -576,7 +576,7 @@ function CreateDialog({
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder={t("studyTracker.editor.titlePlaceholder")}
-            aria-label={t("studyTracker.create.title")}
+            aria-label={t("studyTracker.editor.titleLabel")}
             autoFocus
           />
           <label className="flex items-center gap-2 text-xs text-muted-foreground">

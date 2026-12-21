@@ -237,6 +237,7 @@ export const en = {
     "studyTracker.editor.desc": "Edits save as you type.",
     "studyTracker.editor.title": "Task title",
     "studyTracker.editor.titlePlaceholder": "Untitled task",
+    "studyTracker.editor.titleLabel": "Task title",
     "studyTracker.editor.status": "Status",
     "studyTracker.editor.subject": "Subject",
     "studyTracker.editor.noSubject": "No subject",
