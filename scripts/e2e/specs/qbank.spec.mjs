@@ -9,6 +9,9 @@ import { BASE } from "../lib/harness.mjs";
 import { assertDialogOrigin, dialogLocator } from "../lib/dialogs.mjs";
 import { CONTENT_FIXTURE, seedContent } from "../lib/fixtures.mjs";
 
+/** Which qid-index path the no-index flow's override actually caught. */
+const qidIndexHits = [];
+
 const PACK = "quiz-cardiology-acute-coronary";
 
 /**
