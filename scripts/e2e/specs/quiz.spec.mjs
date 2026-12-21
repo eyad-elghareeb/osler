@@ -146,7 +146,10 @@ async function settingsWriterLog(page) {
 }
 
 /** The quiz settings panel's trigger. */
-const settingsTrigger = (page) => page.getByRole("button", { name: /quiz settings|إعدادات/i }).first();
+// Anchored: the panel's own close button is named "Close quiz settings", so an
+// unanchored /quiz settings/ matches it too, and once the panel is open
+// `.first()` can be the close control rather than the opener.
+const settingsTrigger = (page) => page.getByRole("button", { name: /^\s*(quiz settings|إعدادات)\s*$/i }).first();
 
 /** Open the settings panel and pick the split explanation layout. */
 async function enableSplit(page) {
@@ -654,7 +657,11 @@ export const quizSpec = {
         // Approach the column and prove the pointer is inside the band.
         const approach = await approachColumn(page);
         if (await sidebarFolded(page)) {
-          throw new Error("the proximity sidebar did not open as the pointer approached it");
+          const state = await page.evaluate(() => {
+            const el = document.querySelector(".osler-qbank-split");
+            return { prox: el?.getAttribute("data-prox"), armed: el?.getAttribute("data-prox-armed") };
+          });
+          throw new Error(`the proximity sidebar did not open as the pointer approached it (approach ${approach.dx}px, split data-prox=${state.prox}, armed=${state.armed})`);
         }
 
         // Leave again, past the collapse threshold, and it must fold again.
@@ -675,7 +682,13 @@ export const quizSpec = {
         await openProximitySplit(page);
         const width = await settledAcolWidth(page);
         const panel = await markedPanelWidth(page);
-        if (width < 100) throw new Error(`the column settled at ${width}px, which is the folded rail rather than an open panel`);
+        if (width < 100) {
+          const state = await page.evaluate(() => {
+            const el = document.querySelector(".osler-qbank-split");
+            return { prox: el?.getAttribute("data-prox"), armed: el?.getAttribute("data-prox-armed") };
+          });
+          throw new Error(`the column settled at ${width}px, which is the folded rail rather than an open panel (split data-prox=${state.prox}, armed=${state.armed})`);
+        }
         if (panel === null) throw new Error("the panel left the DOM while settling");
         // The panel is a share of the split: proxPanelWidth = splitWidth *
         // (1 - splitRatio), and splitRatio is clamped to 0.30..0.75 by the
@@ -1311,6 +1324,297 @@ export const quizSpec = {
           throw new Error(`the ink preview measured ${measured.length} of 2 viewports: ${measured.join("; ") || "none"}`);
         }
         return `two strokes per width, the leaning one wider. ${measured.join("; ")}; ${shots.join(", ")}`;
+      },
+    },
+    {
+      name: "the split explanation survives a rotation and comes back",
+      covers: ["/qbank"],
+      role: "student",
+      route: "/qbank",
+      async run({ page }) {
+        // His report: on the iPad, at the start of a session, landscape shows the
+        // explanation as a proper split pane; rotating to portrait and back to
+        // landscape leaves it as a swipe instead of returning to the split. A
+        // viewport resize is what a rotation delivers to the page, so the cycle
+        // is testable here: landscape, portrait, landscape, asserting the layout
+        // after each step and the question column's width at the end against the
+        // start.
+        const LANDSCAPE = { width: 1180, height: 820 };
+        const PORTRAIT = { width: 820, height: 1180 };
+        const read = (page) =>
+          page.evaluate(() => {
+            const el = document.querySelector('[data-walkthrough="qbank-session"]');
+            const group = [...document.querySelectorAll('[role="radiogroup"]')].find((g) => !g.closest('[aria-hidden="true"]'));
+            return {
+              layout: el?.getAttribute("data-layout") ?? null,
+              viewport: el?.getAttribute("data-viewport") ?? null,
+              questionWidth: group ? Math.round(group.getBoundingClientRect().width) : 0,
+            };
+          });
+
+        await page.setViewportSize(LANDSCAPE);
+        await startSession(page);
+        // Answer, so the explanation exists in both layouts.
+        const group = page.getByRole("radiogroup").first();
+        await group.locator('[role="radio"]').first().click();
+        const submit = page.locator('[data-walkthrough="qbank-submit"]');
+        if ((await submit.count()) && !(await submit.isDisabled())) await submit.click();
+        await page.waitForTimeout(900);
+
+        const start = await read(page);
+        const shots = [];
+        const shot = async (tag) => {
+          const path = `/tmp/e2e-ui-shots/quiz-rotation-${tag}.png`;
+          await page.screenshot({ path }).catch(() => {});
+          shots.push(path);
+        };
+        await shot("landscape-1");
+
+        const problems = [];
+        if (start.layout !== "split") problems.push(`landscape at the start is "${start.layout}" (${start.viewport}), not "split"`);
+
+        await page.setViewportSize(PORTRAIT);
+        await page.waitForTimeout(1_200);
+        const portrait = await read(page);
+        await shot("portrait");
+        if (portrait.layout !== "tabs") problems.push(`portrait is "${portrait.layout}" (${portrait.viewport}), not "tabs" - a phone or a portrait tablet must swipe, never split`);
+
+        await page.setViewportSize(LANDSCAPE);
+        await page.waitForTimeout(1_200);
+        const back = await read(page);
+        await shot("landscape-2");
+        if (back.layout !== "split") {
+          problems.push(`back in landscape the layout is "${back.layout}" (${back.viewport}), not "split" - the rotation did not come back`);
+        }
+        if (start.questionWidth && Math.abs(back.questionWidth - start.questionWidth) > 2) {
+          problems.push(`the question column is ${back.questionWidth}px wide after the rotation, ${start.questionWidth}px before it`);
+        }
+
+        // Second pass, rotating BEFORE any answer. He said the swipe appears
+        // whichever order he does it in, so the mode must not depend on the
+        // answer - and the settle is a second per step, because a coalesced
+        // change notification is the other way this could latch.
+        await page.setViewportSize(LANDSCAPE);
+        await startSession(page);
+        await page.waitForTimeout(1_200);
+        const pre = [await read(page)];
+        await page.setViewportSize(PORTRAIT);
+        await page.waitForTimeout(1_200);
+        pre.push(await read(page));
+        await page.setViewportSize(LANDSCAPE);
+        await page.waitForTimeout(1_200);
+        pre.push(await read(page));
+        const expected = ["split", "tabs", "split"];
+        pre.forEach((state, i) => {
+          if (state.layout !== expected[i]) {
+            problems.push(`before answering, step ${i + 1} is "${state.layout}" (${state.viewport}), not "${expected[i]}"`);
+          }
+        });
+        const preShot = "/tmp/e2e-ui-shots/quiz-rotation-before-answering.png";
+        await page.screenshot({ path: preShot }).catch(() => {});
+        shots.push(preShot);
+
+        if (problems.length) throw new Error(`the rotation does not return: ${problems.join("; ")}`);
+        return `split -> tabs -> split with and without an answer, question column ${start.questionWidth}px both times; ${shots.join(", ")}`;
+      },
+    },
+    {
+      name: "the action bar does not move when the answer goes in",
+      covers: ["/qbank"],
+      role: "student",
+      route: "/qbank",
+      async run({ page }) {
+        // The bar's shape used to change the moment an answer landed: the
+        // submit button left, retry arrived, and the primary's label grew from
+        // "Next" to "Next Question". Each of those moved every control to its
+        // left. This measures the controls' boxes before and after the answer
+        // and fails on any shift, so "nothing moved" is a number.
+        const problems = [];
+        const notes = [];
+        const shots = [];
+        // The four numbers the reader asked for, carried in the flow's own
+        // result: first option y and status row y, before and after the answer,
+        // at each width. A flow that says "nothing moved" and prints no
+        // coordinates asks the reader to trust it.
+        const measured = [];
+        const WATCH = ["qbank-tools", "qbank-flag", "qbank-reporting", "qbank-submit", "qbank-retry", "qbank-next", "qbank-next-slot", "qbank-choices-status", "qbank-verdict", "qbank-time-spent", "qbank-option-first"];
+        const measure = (page) =>
+          page.evaluate((ids) => {
+            const out = {};
+            for (const id of ids) {
+              const el = id === "qbank-option-first"
+                ? [...document.querySelectorAll('[role="radiogroup"] [role="radio"]')].find((r) => !r.closest('[aria-hidden="true"]'))
+                : document.querySelector(`[data-walkthrough="${id}"]`);
+              if (!el) {
+                out[id] = null;
+                continue;
+              }
+              const r = el.getBoundingClientRect();
+              out[id] = {
+                x: Math.round(r.x * 10) / 10,
+                y: Math.round(r.y * 10) / 10,
+                w: Math.round(r.width * 10) / 10,
+                h: Math.round(r.height * 10) / 10,
+                disabled: el.disabled === true || el.getAttribute("aria-disabled") === "true",
+                label: (el.textContent || "").replace(/\s+/g, " ").trim(),
+              };
+            }
+            return out;
+          }, WATCH);
+
+        for (const [tag, size] of [["desktop", { width: 1280, height: 900 }], ["phone", { width: 390, height: 844 }]]) {
+          await page.setViewportSize(size);
+          await startSession(page);
+          // The default settings hide the case he reported: auto-submit on means
+          // there is no submit button, and retry off means there is no retry
+          // button either, so nothing was there to appear. Turn retry on and
+          // auto-submit off through the panel; when the panel does not offer
+          // them, the result says so instead of quietly testing the easy case.
+          const settingsNotes = [];
+          const dock = () => page.getByRole("dialog", { name: /quiz settings|إعدادات/i }).first();
+          // A switch inside a Field has no accessible name of its own - the
+          // label is a sibling - so getByRole("switch", {name}) finds nothing.
+          // Find the row by its text and click the switch inside it, then
+          // confirm the state actually flipped instead of assuming the click
+          // landed on the control we meant.
+          const flip = async (labelRe) => {
+            // The switch has no accessible name of its own (the label is a
+            // sibling), and the row it lives in is not the first ancestor that
+            // matches the text - so walk UP from the label text to the first
+            // ancestor that actually contains a [data-slot=switch], click it,
+            // and confirm aria-checked changed. A click that lands nowhere
+            // must read as "not flipped", not as a pass.
+            const before = await page.evaluate((source) => {
+              const re = new RegExp(source, "i");
+              const label = [...document.querySelectorAll("label, span, p, div")].find(
+                (el) => el.children.length === 0 && re.test((el.textContent || "").trim()),
+              );
+              if (!label) return "no-label";
+              let node = label;
+              for (let depth = 0; depth < 10 && node; depth += 1) {
+                const sw = node.querySelector?.('[data-slot="switch"]');
+                if (sw) {
+                  const state = sw.getAttribute("aria-checked");
+                  sw.click();
+                  return state;
+                }
+                node = node.parentElement;
+              }
+              return "no-switch";
+            }, labelRe.source);
+            if (before === "no-label" || before === "no-switch") return false;
+            await page.waitForTimeout(300);
+            const after = await page.evaluate((source) => {
+              const re = new RegExp(source, "i");
+              const label = [...document.querySelectorAll("label, span, p, div")].find(
+                (el) => el.children.length === 0 && re.test((el.textContent || "").trim()),
+              );
+              if (!label) return null;
+              let node = label;
+              for (let depth = 0; depth < 10 && node; depth += 1) {
+                const sw = node.querySelector?.('[data-slot="switch"]');
+                if (sw) return sw.getAttribute("aria-checked");
+                node = node.parentElement;
+              }
+              return null;
+            }, labelRe.source);
+            return before !== after;
+          };
+          try {
+            await settingsTrigger(page).click({ timeout: 10_000 });
+            await dock().waitFor({ timeout: 20_000 });
+            if (!(await flip(/allow retrying a question|السماح بإعادة/i))) settingsNotes.push(`${tag}: the retry switch was not flipped`);
+            if (!(await flip(/auto-advance to next question|الانتقال التلقائي/i))) settingsNotes.push(`${tag}: the auto-advance switch was not flipped`);
+            const closeSettings = page.getByRole("button", { name: /^\s*close quiz settings|إغلاق إعدادات/i }).first();
+            if (await closeSettings.count()) await closeSettings.click({ timeout: 10_000 });
+            else settingsNotes.push(`${tag}: no close control on the settings panel`);
+            await page.waitForTimeout(500);
+            if (await dock().count()) {
+              await settingsTrigger(page).click({ timeout: 10_000 }).catch(() => {});
+              await page.waitForTimeout(500);
+              if (await dock().count()) settingsNotes.push(`${tag}: the settings panel stayed open`);
+              else settingsNotes.push(`${tag}: the panel closed on the trigger, not on its close control`);
+            }
+          } catch (e) {
+            settingsNotes.push(`${tag}: settings panel not driven (${String(e.message).split("\n")[0].slice(0, 80)})`);
+          }
+          notes.push(...settingsNotes);
+
+          const before = await measure(page);
+          const beforeShot = `/tmp/e2e-ui-shots/quiz-action-bar-${tag}-before.png`;
+          await page.screenshot({ path: beforeShot }).catch(() => {});
+          shots.push(beforeShot);
+
+          // Click the choice in the group the student is looking at. In
+          // scrolling mode the first radiogroup in the document is the PREVIOUS
+          // question's (an aria-hidden carousel neighbour), and clicking it
+          // times out - which is how this flow first failed at 390px.
+          const picked = await page.evaluate(() => {
+            const group = [...document.querySelectorAll('[role="radiogroup"]')].find((g) => !g.closest('[aria-hidden="true"]'));
+            const radio = group?.querySelector('[role="radio"]');
+            if (!radio) return false;
+            radio.click();
+            return true;
+          });
+          if (!picked) throw new Error(`${tag}: no visible choice group to answer`);
+          const submit = page.locator('[data-walkthrough="qbank-submit"]');
+          if ((await submit.count()) && !(await submit.isDisabled())) await submit.click();
+          await page.waitForTimeout(900);
+
+          const after = await measure(page);
+          const afterShot = `/tmp/e2e-ui-shots/quiz-action-bar-${tag}-after.png`;
+          await page.screenshot({ path: afterShot }).catch(() => {});
+          shots.push(afterShot);
+
+          for (const id of WATCH) {
+            const a = before[id];
+            const b = after[id];
+            if (!a && !b) continue;
+            if (!a || !b) {
+              // The verdict is the one thing that legitimately appears with the
+              // answer - it is text inside the status row, not a box of its
+              // own, so the row's height is unchanged. Everything else that
+              // exists in one state only is the defect: it is what moved its
+              // neighbours.
+              if (id === "qbank-verdict" && !a && b) continue;
+              problems.push(`${tag}: ${id} exists ${a ? "before" : "after"} the answer only`);
+              continue;
+            }
+            if (Math.abs(a.x - b.x) > 1) problems.push(`${tag}: ${id} moved ${(b.x - a.x).toFixed(1)}px horizontally`);
+            // Vertically matters as much: the status box that appeared with the
+            // answer pushed every option down, and that is the shift he circled.
+            if (Math.abs(a.y - b.y) > 1) problems.push(`${tag}: ${id} moved ${(b.y - a.y).toFixed(1)}px vertically`);
+            if (Math.abs(a.w - b.w) > 1) problems.push(`${tag}: ${id} resized ${(b.w - a.w).toFixed(1)}px`);
+            if (Math.abs(a.h - b.h) > 1) problems.push(`${tag}: ${id} changed height ${(b.h - a.h).toFixed(1)}px`);
+          }
+
+          const yOf = (m, id) => (m[id] ? m[id].y.toFixed(1) : "absent");
+          measured.push(
+            `${tag}: first option y ${yOf(before, "qbank-option-first")} -> ${yOf(after, "qbank-option-first")}` +
+              `; status row y ${yOf(before, "qbank-choices-status")} -> ${yOf(after, "qbank-choices-status")}`,
+          );
+
+          // The primary keeps one label in tutor mode, whatever the state.
+          if (before["qbank-next"] && after["qbank-next"] && before["qbank-next"].label !== after["qbank-next"].label) {
+            problems.push(`${tag}: the primary's label changed from "${before["qbank-next"].label}" to "${after["qbank-next"].label}"`);
+          }
+
+          // Retry is in the bar from the first question, unavailable until the
+          // answer lands, and genuinely disabled rather than merely dim.
+          if (after["qbank-retry"] && before["qbank-retry"]) {
+            if (!before["qbank-retry"].disabled) problems.push(`${tag}: retry was live before the answer`);
+            if (after["qbank-retry"].disabled) problems.push(`${tag}: retry stayed disabled after the answer`);
+            const focusable = await page.evaluate(() => {
+              const el = document.querySelector('[data-walkthrough="qbank-retry"]');
+              return !!el && (el.tabIndex >= 0 || el.getAttribute("tabindex") !== "-1");
+            });
+            if (!focusable) problems.push(`${tag}: retry is not focusable even when it is live`);
+          }
+        }
+
+        if (problems.length) throw new Error(`the action bar moved: ${problems.join("; ")}. Measured: ${measured.join("; ")}`);
+        if (measured.length !== 2) throw new Error(`the action bar was measured at ${measured.length} of 2 widths: ${measured.join("; ") || "none"}`);
+        return `nothing moved. ${measured.join("; ")}${notes.length ? ` (${notes.join("; ")})` : ""}; ${shots.join(", ")}`;
       },
     },
   ],

@@ -810,6 +810,8 @@ export const en = {
     "qbank.session.revealAnswer": "Reveal Answer",
     "qbank.session.submitSelfGrade": "Submit & Self-Grade",
     "qbank.session.retry": "Retry",
+    "qbank.session.retryLocked": "Answer the question first",
+    "qbank.session.alreadyAnswered": "Already answered",
     "qbank.session.retryQuestion": "Retry this question",
     "qbank.session.endTest": "End Test",
     "qbank.session.nextQuestion": "Next Question",
