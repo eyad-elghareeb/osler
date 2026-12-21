@@ -15,7 +15,8 @@
  * test visible in the output; it does not turn an audit into a test.
  *
  * THE RATCHET: the chain's existing scripts have no claim yet, so a baseline file
- * lists them by path. A script in the baseline is reported and not failed; a
+ * lists them by path AND carries its own length, so growth fails instead of
+ * silently eroding the rule. A script in the baseline is reported and not failed; a
  * script NOT in the baseline that has no claim fails. A baselined script that
  * gains a claim is reported so its entry can be deleted - the list can only
  * shrink, which is the point of a ratchet.
@@ -63,7 +64,31 @@ const all = [...new Set([...inPrebuild, ...inBuild])];
 
 const baselinePath = resolve(ROOT, BASELINE);
 const baseline = existsSync(baselinePath) ? JSON.parse(readFileSync(baselinePath, "utf8")) : { pending: [] };
-const pending = new Set(baseline.pending || []);
+const pendingList = baseline.pending || [];
+const pending = new Set(pendingList);
+
+/**
+ * THE RATCHET IS A NUMBER, not an intention.
+ *
+ * "This list can only shrink" is a property of the build only if something fails
+ * when it grows - otherwise a new unclaimed script is added to the file instead of
+ * being given a claim, and the build stays green while the rule erodes. So the
+ * baseline carries its own length as `expectedCount`, and any growth fails with
+ * the names of the entries that were added.
+ */
+const expectedCount = typeof baseline.expectedCount === "number" ? baseline.expectedCount : null;
+if (expectedCount === null) {
+  failures.push(`${BASELINE}: expectedCount is missing - the ratchet needs a number to hold it`);
+} else if (pendingList.length > expectedCount) {
+  const added = pendingList.slice(expectedCount);
+  failures.push(
+    `${BASELINE}: grew from ${expectedCount} to ${pendingList.length}. A new check needs a CLAIM, not a baseline entry: ${added.join(", ")}`,
+  );
+} else if (pendingList.length < expectedCount) {
+  failures.push(
+    `${BASELINE}: shrank from ${expectedCount} to ${pendingList.length} - lower expectedCount to ${pendingList.length} so the ratchet keeps its grip`,
+  );
+}
 
 const failures = [];
 const stale = [];
@@ -112,7 +137,9 @@ if (stale.length) {
 
 // The two lines this rule exists to make possible: a reader can tell how much of
 // the chain executes the thing and how much only reads it.
+console.log(`audits: ${counts.source} source invariants`);
+console.log(`tests: ${counts.runs} executed`);
 console.log(
-  `audit:claim-text - ok (audits: ${counts.source} source invariants, tests: ${counts.runs} executed, ${counts.pending} awaiting a claim in the baseline)`,
+  `audit:claim-text - ok (${counts.pending} of ${expectedCount ?? pendingList.length} baselined checks still awaiting a claim; the baseline can only shrink)`,
 );
 console.log(`  claimed over ${all.length} scripts in the build and prebuild chains (${relative(ROOT, baselinePath)})`);
