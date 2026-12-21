@@ -1380,10 +1380,28 @@ export const quizSpec = {
             // behind it - every choice group then reads as hidden and the flow
             // dies on "no visible choice group to answer" instead of on the
             // thing it was measuring. Use the panel's own close control.
+            // Two ways out, both the user's own: the panel's close control,
+            // then the trigger itself, which toggles. The dock is a role=dialog
+            // sheet, so leaving it open also leaves the page behind it
+            // aria-hidden and every later visibility test blind.
             const closeSettings = page.getByRole("button", { name: /^\s*close quiz settings|إغلاق إعدادات/i }).first();
             if (await closeSettings.count()) await closeSettings.click({ timeout: 10_000 });
             else settingsNotes.push(`${tag}: no close control on the settings panel`);
             await page.waitForTimeout(500);
+            const stillOpen = await page.evaluate(() => {
+              const dock = [...document.querySelectorAll('[role="dialog"]')].find((el) => /quiz settings/i.test(el.getAttribute("aria-label") || el.textContent || "") && el.getClientRects().length);
+              return !!dock;
+            });
+            if (stillOpen) {
+              await settingsTrigger(page).click({ timeout: 10_000 }).catch(() => {});
+              await page.waitForTimeout(500);
+              const stubborn = await page.evaluate(() => {
+                const dock = [...document.querySelectorAll('[role="dialog"]')].find((el) => /quiz settings/i.test(el.getAttribute("aria-label") || el.textContent || "") && el.getClientRects().length);
+                return !!dock;
+              });
+              if (stubborn) settingsNotes.push(`${tag}: the settings panel would not close from its own controls`);
+              else settingsNotes.push(`${tag}: the settings panel closed on the trigger, not on its close control`);
+            }
           } catch (e) {
             settingsNotes.push(`${tag}: settings panel not driven (${String(e.message).split("\n")[0].slice(0, 80)})`);
           }
@@ -1393,7 +1411,10 @@ export const quizSpec = {
           // marks the page behind it aria-hidden, which turns every later
           // visibility test into a false "not there".
           const blocking = await page.evaluate(() => {
-            const d = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].find((el) => el.getClientRects().length);
+            // A MODAL is what blinds the page: it sets aria-hidden on everything
+            // behind it. The settings dock is also role=dialog but is not modal,
+            // so it is not this flow's business.
+            const d = [...document.querySelectorAll('[aria-modal="true"], [role="alertdialog"]')].find((el) => el.getClientRects().length);
             if (!d) return null;
             return (d.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80);
           });
