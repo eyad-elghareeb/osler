@@ -26,12 +26,17 @@ import type { Funding } from "./contract.ts";
 // import.
 export {
   buildSetup,
-  encodeClientFrame,
+  historyFrame,
   parseFrame,
   readClientFrame,
+  setupFrame,
   usageFromMetadata,
+  voiceProtocol,
+  VOICE_PROTOCOLS,
   type VoiceClientFrame,
   type VoiceEvent,
+  type VoiceProtocol,
+  type VoiceSetupFrame,
   type VoiceSetupTarget,
 } from "../../worker/src/voice-protocol.ts";
 

@@ -34,8 +34,15 @@ export interface VoiceEvent {
  *  conversation is - the prompt, whether transcripts were asked for, and the
  *  turns already spoken - because the provider's setup message is the worker's
  *  to build, not the app's. */
+export type VoiceSetupFrame = {
+  type: "setup";
+  systemPrompt: string;
+  transcripts: boolean;
+  history: Array<{ role: "user" | "model"; text: string }>;
+};
+
 export type VoiceClientFrame =
-  | { type: "setup"; systemPrompt: string; transcripts: boolean; history: Array<{ role: "user" | "model"; text: string }> }
+  | VoiceSetupFrame
   | { type: "audio.in"; audio: string }
   | { type: "text.in"; text: string }
   | { type: "interrupt" };
@@ -107,16 +114,43 @@ export function parseFrame(raw: string): VoiceEvent[] {
   return events;
 }
 
+/**
+ * One protocol, as a value.
+ *
+ * A provider brings three things to this seam: a catalog row (its rates, voices
+ * and price), a branch that creates a session, and - here - a mapping between
+ * `osler-voice/1` and its own frames. This interface is that third piece, so a
+ * new provider adds an object to the registry below rather than a branch in the
+ * relay: the relay holds a socket and asks the protocol what to send.
+ *
+ * Gemini is the only implementation today. Adding OpenAI means writing
+ * `openai-live/1` here and nothing in voice-relay.ts.
+ */
+export interface VoiceProtocol {
+  /** The id a session's `connect` advertises and the relay looks up. */
+  id: string;
+  /** The provider's setup message for a client's `setup` frame. */
+  setup(target: VoiceSetupTarget, frame: VoiceSetupFrame): Record<string, unknown> | null;
+  /** The conversation so far, once the provider has acknowledged the setup. */
+  history(frame: VoiceSetupFrame): Record<string, unknown> | null;
+  /** One microphone frame. */
+  audio(base64: string, inputRate: number): Record<string, unknown> | null;
+  /** One typed turn. */
+  text(text: string): Record<string, unknown> | null;
+  /** The student cut the model off. Null when the provider has no such frame. */
+  interrupt(): Record<string, unknown> | null;
+  /** One upstream frame in, zero or more normalized events out. */
+  parse(raw: string): VoiceEvent[];
+}
+
 /** The provider's setup message for a client's `setup` frame. */
-export function setupFrame(target: VoiceSetupTarget, frame: Extract<VoiceClientFrame, { type: "setup" }>): Record<string, unknown> {
+export function setupFrame(target: VoiceSetupTarget, frame: VoiceSetupFrame): Record<string, unknown> {
   return buildSetup(target, frame.systemPrompt, { transcripts: frame.transcripts });
 }
 
 /** The conversation so far, as one upstream frame. Sent after the provider
  *  acknowledges the setup, so a reconnecting session keeps its context. */
-export function historyFrame(
-  frame: Extract<VoiceClientFrame, { type: "setup" }>,
-): Record<string, unknown> | null {
+export function historyFrame(frame: VoiceSetupFrame): Record<string, unknown> | null {
   if (!frame.history.length) return null;
   return {
     clientContent: {
@@ -126,24 +160,25 @@ export function historyFrame(
   };
 }
 
-/** One normalized client frame in, one upstream frame out (or null when the
- *  frame is not something the provider understands). */
-export function encodeClientFrame(frame: VoiceClientFrame, inputRate: number): Record<string, unknown> | null {
-  if (frame.type === "audio.in") {
-    if (typeof frame.audio !== "string" || !frame.audio) return null;
-    return { realtimeInput: { audio: { data: frame.audio, mimeType: `audio/pcm;rate=${inputRate}` } } };
-  }
-  if (frame.type === "text.in") {
-    if (typeof frame.text !== "string" || !frame.text.trim()) return null;
-    return { clientContent: { turns: [{ role: "user", parts: [{ text: frame.text }] }], turnComplete: true } };
-  }
-  if (frame.type === "interrupt") {
-    // Gemini has no client-side cancel frame: playback stops when the app drops
-    // its queue, and the model yields on the next input. Saying so explicitly
-    // would be inventing a provider call.
-    return null;
-  }
-  return null;
+const GEMINI_LIVE: VoiceProtocol = {
+  id: "gemini-live/1",
+  setup: setupFrame,
+  history: historyFrame,
+  audio: (base64, inputRate) => ({ realtimeInput: { audio: { data: base64, mimeType: `audio/pcm;rate=${inputRate}` } } }),
+  text: (text) => ({ clientContent: { turns: [{ role: "user", parts: [{ text }] }], turnComplete: true } }),
+  // Gemini has no client-side cancel frame: playback stops when the app drops
+  // its queue, and the model yields on the next input. Saying so explicitly
+  // would be inventing a provider call.
+  interrupt: () => null,
+  parse: parseFrame,
+};
+
+export const VOICE_PROTOCOLS: Record<string, VoiceProtocol> = {
+  [GEMINI_LIVE.id]: GEMINI_LIVE,
+};
+
+export function voiceProtocol(id: string): VoiceProtocol | null {
+  return VOICE_PROTOCOLS[id] ?? null;
 }
 
 /** A client frame from the wire, or null when it is not one we accept. */

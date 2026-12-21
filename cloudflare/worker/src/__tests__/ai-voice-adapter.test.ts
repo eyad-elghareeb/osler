@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   buildSetup,
-  encodeClientFrame,
   findVoiceModel,
   geminiTokenWindows,
   GEMINI_TOKEN_MAX_MS,
@@ -9,6 +8,7 @@ import {
   planVoiceSession,
   usageFromMetadata,
 } from "../../../ai-worker/src/voice.ts";
+import { VOICE_PROTOCOLS } from "../voice-protocol";
 
 // The seam's two halves, against a recorded Gemini Live handshake: the setup
 // message a relay would send, and the frames it would receive. Pure functions,
@@ -112,10 +112,16 @@ describe("voice adapter: what a relay sends", () => {
   });
 
   it("encodes one audio frame at the descriptor's input rate", () => {
-    expect(encodeClientFrame({ type: "audio.in", audio: "AAECAwQ=" }, 16_000)).toEqual({
+    const gemini = VOICE_PROTOCOLS["gemini-live/1"];
+    expect(gemini.audio("AAECAwQ=", 16_000)).toEqual({
       realtimeInput: { audio: { data: "AAECAwQ=", mimeType: "audio/pcm;rate=16000" } },
     });
-    expect(encodeClientFrame({ type: "interrupt" }, 16_000)).toBeNull();
+    // Gemini has no client-side cancel frame; the adapter says so rather than
+    // inventing one.
+    expect(gemini.interrupt()).toBeNull();
+    expect(gemini.text("hello")).toEqual({
+      clientContent: { turns: [{ role: "user", parts: [{ text: "hello" }] }], turnComplete: true },
+    });
   });
 });
 

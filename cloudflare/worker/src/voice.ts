@@ -297,6 +297,7 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
           priceMicrosPerMin,
           ticket,
           upstreamUrl: plan.upstreamUrl,
+          protocol: plan.protocol ?? "gemini-live/1",
           inputRate: plan.descriptor.inputRate ?? 16_000,
           modelId: plan.descriptor.modelId ?? "",
           voice: plan.descriptor.voice ?? "",

@@ -20,14 +20,13 @@ import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./env";
 import { bumpDailyCounter } from "./shared/daily";
 import {
-  encodeClientFrame,
-  historyFrame,
-  parseFrame,
   readClientFrame,
-  setupFrame,
   voiceCounters,
+  voiceProtocol,
   type VoiceClientFrame,
   type VoiceEvent,
+  type VoiceProtocol,
+  type VoiceSetupFrame,
 } from "./voice-protocol";
 
 /** How long a prepared session may wait for its socket. A browser prompts for
@@ -51,6 +50,8 @@ export interface RelaySession {
   ticket: string;
   /** The provider socket to open, credential included. Never leaves the server. */
   upstreamUrl: string;
+  /** Which `osler-voice/1` mapping the far end speaks. */
+  protocol: string;
   /** Hz the client sends at. */
   inputRate: number;
   /** What the provider's setup message needs. */
@@ -87,6 +88,10 @@ export class VoiceRelay extends DurableObject<Env> {
       if (!body?.sessionId || !body.userId || !body.ticket || !body.upstreamUrl) {
         return new Response("Bad session", { status: 400 });
       }
+      // Refuse a protocol this build cannot speak here rather than opening a
+      // socket that would forward frames nobody understands.
+      const protocolId = String(body.protocol ?? "");
+      if (!voiceProtocol(protocolId)) return new Response("Unknown voice protocol", { status: 400 });
       const existing = await this.ctx.storage.get<RelaySession>(STATE_KEY);
       // A second prepare for a live session is a bug or an attack; the first
       // one owns the object.
@@ -99,6 +104,7 @@ export class VoiceRelay extends DurableObject<Env> {
         priceMicrosPerMin: Math.max(0, Math.floor(Number(body.priceMicrosPerMin) || 0)),
         ticket: String(body.ticket),
         upstreamUrl: String(body.upstreamUrl),
+        protocol: protocolId,
         inputRate: Math.floor(Number(body.inputRate) || 16_000),
         modelId: String(body.modelId ?? ""),
         voice: String(body.voice ?? ""),
@@ -158,6 +164,11 @@ export class VoiceRelay extends DurableObject<Env> {
     }
   }
 
+  /** The protocol this session speaks, for the two handlers above. */
+  private protocolFor(state: RelaySession): VoiceProtocol | null {
+    return voiceProtocol(state.protocol);
+  }
+
   /** Browser → provider. Anything that is not a frame we accept closes the
    *  socket: an unrecognised message is a protocol error, not something to
    *  forward hopefully. */
@@ -178,20 +189,25 @@ export class VoiceRelay extends DurableObject<Env> {
         return;
       }
       const upstream = this.ctx.getWebSockets(TAG_UPSTREAM)[0];
-      if (!upstream) return;
+      const protocol = voiceProtocol(state.protocol);
+      if (!upstream || !protocol) return;
       // `setup` is the one frame that is not a straight translation: the
-      // provider's setup message is built here, from what the client said the
-      // conversation is.
+      // provider's setup message is built from what the client said the
+      // conversation is. Everything else is the protocol's own mapping.
       const encoded = frame.type === "setup"
-        ? setupFrame({ modelId: state.modelId, voice: state.voice }, frame)
-        : encodeClientFrame(frame, state.inputRate);
+        ? protocol.setup({ modelId: state.modelId, voice: state.voice }, frame)
+        : frame.type === "audio.in"
+          ? protocol.audio(frame.audio, state.inputRate)
+          : frame.type === "text.in"
+            ? protocol.text(frame.text)
+            : protocol.interrupt();
       if (!encoded) return;
       try {
         upstream.send(JSON.stringify(encoded));
         if (frame.type === "setup") {
           // Kept for the provider's acknowledgement: history can only be sent
           // after it, and the socket may outlive this wake.
-          await this.ctx.storage.put(SETUP_KEY, frame);
+          await this.ctx.storage.put(SETUP_KEY, frame as VoiceSetupFrame);
         }
       } catch {
         await this.finalize("upstream_error");
@@ -200,11 +216,13 @@ export class VoiceRelay extends DurableObject<Env> {
     }
 
     if (tags.includes(TAG_UPSTREAM)) {
-      const events = parseFrame(raw);
+      const protocol = voiceProtocol(state.protocol);
+      if (!protocol) return;
+      const events = protocol.parse(raw);
       if (!events.length) return;
       if (events.some((event) => event.type === "ready")) {
-        const setup = await this.ctx.storage.get<Extract<VoiceClientFrame, { type: "setup" }>>(SETUP_KEY);
-        const history = setup ? historyFrame(setup) : null;
+        const setup = await this.ctx.storage.get<VoiceSetupFrame>(SETUP_KEY);
+        const history = setup ? protocol.history(setup) : null;
         const upstream = this.ctx.getWebSockets(TAG_UPSTREAM)[0];
         if (history && upstream) {
           try {
