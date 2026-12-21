@@ -382,6 +382,16 @@ export const qbankSpec = {
       },
       async run({ page }) {
         qidIndexHits.length = 0;
+        // Every request that could be the index, whatever path it takes. The
+        // first version of this flow stubbed two paths and still watched the
+        // card match an id, which means the index arrived from somewhere
+        // neither of them covers - so the flow records what it asked for and
+        // says so, instead of guessing a third time.
+        const indexRequests = [];
+        page.on("request", (request) => {
+          const url = request.url();
+          if (url.includes("qid-index")) indexRequests.push(url.replace(/^https?:\/\/[^/]+/, ""));
+        });
         await page.setViewportSize({ width: 1280, height: 900 });
         await page.goto(`${BASE}/qbank/?tab=create`, { waitUntil: "domcontentloaded", timeout: 120_000 });
         const card = page.locator('[data-walkthrough="qbank-create-ids"]').first();
@@ -401,7 +411,10 @@ export const qbankSpec = {
           throw new Error("the no-index override never fired: the card did not request either qid-index path this flow stubs, so the flow was reading whatever index the build ships");
         }
         if (settled.kind !== "unavailable") {
-          throw new Error(`with the index route answering 404 the card showed a summary instead of saying it could not check: ${settled.text.slice(0, 260)}`);
+          throw new Error(
+            `with the index route answering 404 the card showed a summary instead of saying it could not check: ${settled.text.slice(0, 260)}. ` +
+              `Index requests seen: ${indexRequests.join(" ; ") || "none"}. Overrides that fired: ${qidIndexHits.join(" ; ") || "none"}.`,
+          );
         }
         return `no-index state says it plainly; ${path}`;
       },
