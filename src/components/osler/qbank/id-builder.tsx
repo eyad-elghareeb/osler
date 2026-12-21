@@ -29,6 +29,7 @@ import { buildQuestionPool, type OrderMode, type PoolQuestion } from "@/lib/osle
 import { parseQuestionRefList } from "@/lib/osler/question-refs";
 import {
   loadQuestionRefIndex,
+  resetQuestionRefIndexCache,
   resolveQuestionRefs,
   type QuestionRefIndex,
 } from "@/lib/osler/question-ref-index";
@@ -205,10 +206,26 @@ export function IdBuilder({
             )}
 
             {indexState === "unavailable" && (
-              <p className="flex items-start gap-1.5 text-muted-foreground">
-                <AlertCircle className="size-3.5 mt-0.5 shrink-0" />
-                {t("qbank.ids.indexUnavailable")}
-              </p>
+              <div className="flex items-start gap-2">
+                <p className="flex items-start gap-1.5 text-muted-foreground">
+                  <AlertCircle className="size-3.5 mt-0.5 shrink-0" />
+                  {t("qbank.ids.indexUnavailable")}
+                </p>
+                {/* A failed or timed-out load is memoized for the session, so
+                    without this the reader would have to reload the page to
+                    try again. */}
+                <button
+                  type="button"
+                  className="shrink-0 rounded border border-border px-2 py-0.5 text-2xs hover:bg-muted"
+                  onClick={() => {
+                    resetQuestionRefIndexCache();
+                    setIndex(null);
+                    setIndexState("idle");
+                  }}
+                >
+                  {t("common.retry")}
+                </button>
+              </div>
             )}
 
             {missing.length > 0 && (

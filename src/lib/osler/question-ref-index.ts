@@ -24,6 +24,13 @@ export type { QuestionRefIndex, QuestionRefResolution, QuestionRefTarget } from 
 export { resolveQuestionRefs } from "./question-refs";
 
 const INDEX_FILE = "qid-index.json";
+/**
+ * A content fetch that never settles is worse than one that fails: the reader
+ * gets a spinner with no end and no way to tell a slow Worker from a 500 from
+ * a dead network. Eight seconds is long enough for a cold Worker on a phone
+ * and short enough that nobody waits on a spinner forever.
+ */
+const INDEX_TIMEOUT_MS = 8_000;
 const indexMemo = new Map<string, Promise<QuestionRefIndex | null>>();
 
 /**
@@ -42,7 +49,12 @@ export async function loadQuestionRefIndex(category = "qbank"): Promise<Question
     const primary = contentFileUrl(category, INDEX_FILE);
     const fallback = `/osler-content/${category}/${INDEX_FILE}`;
     try {
-      const res = await fetchWithLocalFallback(primary, fallback);
+      const res = await Promise.race([
+        fetchWithLocalFallback(primary, fallback),
+        new Promise<never>((_, reject) => {
+          setTimeout(() => reject(new Error("qid-index fetch timed out")), INDEX_TIMEOUT_MS);
+        }),
+      ]);
       if (!res.ok) return null;
       const data = (await res.json()) as Partial<QuestionRefIndex>;
       if (!data || typeof data !== "object" || !data.entries || typeof data.entries !== "object") return null;
