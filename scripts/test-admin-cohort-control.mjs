@@ -15,6 +15,13 @@
  * selection is only sent to the reads that honour it, and the Worker echoes the
  * header at one dispatch point and exposes it to the browser.
  */
+/**
+ * source: the cohort control's default, its URL-carried selection and its
+ * answered-label wiring are matched in the control's source, and
+ * cohortAnswerFor is executed over the eight cases below.
+ */
+const CLAIM =
+  "source: the cohort control's default, selection and answered-label wiring are matched in source, and cohortAnswerFor is executed over eight cases";
 import { readFileSync, mkdtempSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
