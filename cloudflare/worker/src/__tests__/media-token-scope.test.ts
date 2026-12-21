@@ -1,6 +1,10 @@
 import { describe, it, expect } from "vitest";
-import indexSource from "../index.ts?raw";
-import accessSource from "../pack-access.ts?raw";
+import rawIndexSource from "../index.ts?raw";
+import rawAccessSource from "../pack-access.ts?raw";
+import { sourceMap, sourceText } from "./source-text";
+
+const indexSource = sourceText(rawIndexSource);
+const accessSource = sourceText(rawAccessSource);
 
 /**
  * A media token is the weakest credential the worker issues: it lives in a URL,
@@ -43,7 +47,7 @@ function functionBody(source: string, name: string): string {
 /** Every Worker source file that could plausibly carry a credential check —
  *  the route handlers and the MCP server. Test files are excluded: they drive
  *  the verifier directly to prove it works, which is not an acceptance path. */
-const workerSources = import.meta.glob(["../*.ts", "../mcp/*.ts", "../shared/*.ts"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const workerSources = sourceMap(import.meta.glob(["../*.ts", "../mcp/*.ts", "../shared/*.ts"], { query: "?raw", import: "default", eager: true }));
 
 function filesMatching(needle: RegExp): string[] {
   return Object.entries(workerSources)

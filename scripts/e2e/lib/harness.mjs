@@ -134,7 +134,7 @@ function buildProduction() {
     // 59 of 69 flows failed on an environment that does not exist in
     // production. A suite that runs a different build from production is
     // testing a different program.
-    const child = spawn("npm", ["run", "build"], {
+    const child = spawn(npmCmd, ["run", "build"], {
       stdio: ["ignore", "pipe", "pipe"],
       env: {
         ...process.env,
@@ -287,7 +287,7 @@ export async function ensureServer({ reuse = false } = {}) {
       },
     };
   }
-  const child = spawn("npx", ["next", "dev", "-p", String(PORT)], {
+  const child = spawn(npxCmd, ["next", "dev", "-p", String(PORT)], {
     stdio: ["ignore", "pipe", "pipe"],
     detached: false,
     // The box this suite is developed on has 2GB, shared with Chrome. Left
@@ -352,6 +352,15 @@ export async function warmRoute(route, { timeout = 150_000 } = {}) {
  * reached the API and what it carried - the point of driving the real UI is
  * that a screen which looks saved and did not POST is the bug.
  */
+/**
+ * `npm` and `npx` are `.cmd` shims on Windows, and spawn does not resolve them
+ * without a shell - so the harness could not run at all on a Windows checkout,
+ * which is why the line-ending failures there were the first thing anybody saw.
+ * Resolving the command per platform keeps `shell: false` on POSIX.
+ */
+const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
+const npxCmd = process.platform === "win32" ? "npx.cmd" : "npx";
+
 export async function openSession(browser, {
   role = "admin",
   signedOut = false,
@@ -420,8 +429,20 @@ export async function openSession(browser, {
       addEventListener() {}
       removeEventListener() {}
     }
+    // Scoped, not wholesale. Replacing the class outright also stubbed every
+    // other socket address the app might open, so the harness could hide a real
+    // socket behaviour it was never meant to touch - the same family of mistake
+    // as a stub matching the wrong route: the fixture reaching further than the
+    // thing it is testing. Only /v1/realtime gets the double.
+    const Real = window.WebSocket;
+    function ScopedWebSocket(url, protocols) {
+      if (String(url).includes("/v1/realtime")) return new NeverOpens();
+      return protocols === undefined ? new Real(url) : new Real(url, protocols);
+    }
+    ScopedWebSocket.prototype = Real.prototype;
+    for (const key of ["CONNECTING", "OPEN", "CLOSING", "CLOSED"]) ScopedWebSocket[key] = Real[key];
     // @ts-ignore - a test double, not the DOM type.
-    window.WebSocket = NeverOpens;
+    window.WebSocket = ScopedWebSocket;
   });
   // Every write to the session key, with a stack. A sign-out that clears the
   // bearer and something that puts it back are the same symptom from outside;
