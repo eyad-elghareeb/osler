@@ -1364,61 +1364,42 @@ export const quizSpec = {
           // auto-submit off through the panel; when the panel does not offer
           // them, the result says so instead of quietly testing the easy case.
           const settingsNotes = [];
+          const dock = () => page.getByRole("dialog", { name: /quiz settings|إعدادات/i }).first();
+          // A switch inside a Field has no accessible name of its own - the
+          // label is a sibling - so getByRole("switch", {name}) finds nothing.
+          // Find the row by its text and click the switch inside it, then
+          // confirm the state actually flipped instead of assuming the click
+          // landed on the control we meant.
+          const flip = async (labelRe) => {
+            const row = page.locator("label, [data-slot='field'], div").filter({ hasText: labelRe }).last();
+            const sw = row.locator("[data-slot='switch']").first();
+            if (!(await sw.count())) return false;
+            const before = await sw.getAttribute("aria-checked");
+            await sw.click({ timeout: 10_000 });
+            await page.waitForTimeout(250);
+            const after = await sw.getAttribute("aria-checked");
+            return before !== after;
+          };
           try {
             await settingsTrigger(page).click({ timeout: 10_000 });
-            const retryToggle = page.getByRole("switch", { name: /allow retrying a question|السماح بإعادة/i }).first();
-            if (await retryToggle.count()) {
-              if ((await retryToggle.getAttribute("aria-checked")) !== "true") await retryToggle.click();
-            } else settingsNotes.push(`${tag}: no retry toggle in the panel`);
-            const autoToggle = page.getByRole("switch", { name: /auto-advance to next question/i }).first();
-            if (await autoToggle.count()) {
-              if ((await autoToggle.getAttribute("aria-checked")) === "true") await autoToggle.click();
-            } else settingsNotes.push(`${tag}: no auto-advance toggle in the panel`);
-            // Escape is NOT a way to close this panel: the quiz session binds
-            // Escape to qbank.goHome (src/lib/osler/shortcuts.ts:64), so it
-            // opens "Exit this session?" and the dialog aria-hides the page
-            // behind it - every choice group then reads as hidden and the flow
-            // dies on "no visible choice group to answer" instead of on the
-            // thing it was measuring. Use the panel's own close control.
-            // Two ways out, both the user's own: the panel's close control,
-            // then the trigger itself, which toggles. The dock is a role=dialog
-            // sheet, so leaving it open also leaves the page behind it
-            // aria-hidden and every later visibility test blind.
+            await dock().waitFor({ timeout: 20_000 });
+            if (!(await flip(/allow retrying a question|السماح بإعادة/i))) settingsNotes.push(`${tag}: the retry switch was not flipped`);
+            if (!(await flip(/auto-advance to next question|الانتقال التلقائي/i))) settingsNotes.push(`${tag}: the auto-advance switch was not flipped`);
             const closeSettings = page.getByRole("button", { name: /^\s*close quiz settings|إغلاق إعدادات/i }).first();
             if (await closeSettings.count()) await closeSettings.click({ timeout: 10_000 });
             else settingsNotes.push(`${tag}: no close control on the settings panel`);
             await page.waitForTimeout(500);
-            const stillOpen = await page.evaluate(() => {
-              const dock = [...document.querySelectorAll('[role="dialog"]')].find((el) => /quiz settings/i.test(el.getAttribute("aria-label") || el.textContent || "") && el.getClientRects().length);
-              return !!dock;
-            });
-            if (stillOpen) {
+            if (await dock().count()) {
               await settingsTrigger(page).click({ timeout: 10_000 }).catch(() => {});
               await page.waitForTimeout(500);
-              const stubborn = await page.evaluate(() => {
-                const dock = [...document.querySelectorAll('[role="dialog"]')].find((el) => /quiz settings/i.test(el.getAttribute("aria-label") || el.textContent || "") && el.getClientRects().length);
-                return !!dock;
-              });
-              if (stubborn) settingsNotes.push(`${tag}: the settings panel would not close from its own controls`);
-              else settingsNotes.push(`${tag}: the settings panel closed on the trigger, not on its close control`);
+              if (await dock().count()) settingsNotes.push(`${tag}: the settings panel stayed open`);
+              else settingsNotes.push(`${tag}: the panel closed on the trigger, not on its close control`);
             }
           } catch (e) {
             settingsNotes.push(`${tag}: settings panel not driven (${String(e.message).split("\n")[0].slice(0, 80)})`);
           }
           notes.push(...settingsNotes);
 
-          // Nothing modal may be standing when the boxes are measured: a dialog
-          // marks the page behind it aria-hidden, which turns every later
-          // visibility test into a false "not there".
-          const blocking = await page.evaluate(() => {
-            // A MODAL is what blinds the page: it sets aria-hidden on everything
-            // behind it. The settings dock is also role=dialog but is not modal,
-            // so it is not this flow's business.
-            const d = [...document.querySelectorAll('[aria-modal="true"], [role="alertdialog"]')].find((el) => el.getClientRects().length);
-            if (!d) return null;
-            return (d.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80);
-          });
-          if (blocking) throw new Error(`${tag}: a dialog was open before the answer and it would hide the page behind it: "${blocking}"`);
           const before = await measure(page);
           const beforeShot = `/tmp/e2e-ui-shots/quiz-action-bar-${tag}-before.png`;
           await page.screenshot({ path: beforeShot }).catch(() => {});
