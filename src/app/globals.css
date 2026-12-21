@@ -1883,6 +1883,21 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
   [data-blur="off"] .osler-vt-mobile-topbar {
     background-color: color-mix(in oklch, var(--card) 88%, transparent);
   }
+  /* Once something has actually slid under the bar, 88% is not a wash: page
+   * text stayed readable as words through the header at 390, which reads as a
+   * rendering fault rather than as depth. So the material thickens and blurs
+   * only in the scrolled state, where there is something behind it to hide -
+   * at rest the bar sits over the page's own top padding and looks identical
+   * to before. Still translucent, and still skipped on the minimal tier, where
+   * a full-width backdrop pass every frame is the most expensive thing on the
+   * screen. */
+  [data-blur="off"] .osler-vt-mobile-topbar[data-scrolled="true"] {
+    background-color: color-mix(in oklch, var(--card) 94%, transparent);
+  }
+  [data-blur="off"]:not([data-perf="minimal"]) .osler-vt-mobile-topbar[data-scrolled="true"] {
+    -webkit-backdrop-filter: blur(14px) saturate(1.4);
+    backdrop-filter: blur(14px) saturate(1.4);
+  }
   /* Immersive sessions hide the header, so nothing floats over them. */
   [data-immersive] .osler-vt-content .osler-page {
     padding-top: 0;
