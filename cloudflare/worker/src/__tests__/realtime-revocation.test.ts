@@ -13,7 +13,7 @@
  * poke reaches nobody.
  */
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { env as testEnv } from "cloudflare:test";
+import { env as testEnv, runInDurableObject } from "cloudflare:test";
 import { resetCacheFlags } from "../caching";
 import { invalidateWorkerPlan, __setWorkerPlanForTests } from "../worker-plan";
 import { ACCESS_OPEN } from "../access";
@@ -118,6 +118,35 @@ async function openSocket(): Promise<Socket> {
 const poke = () => testEnv.USER_SYNC_HUB.getByName(USER).notify("", ["flashcards"]);
 const settle = () => new Promise((resolve) => setTimeout(resolve, 25));
 
+/** Make the hub's close take `ms` longer than it does on an idle machine.
+ *
+ *  The close a revocation issues travels through waitUntil, the hub, the socket
+ *  and the runtime's event loop before the test's close listener fires. On a
+ *  loaded CI runner that path is slower than any fixed sleep, which is the only
+ *  thing that made this file fail there; this makes that slowness explicit so a
+ *  sleep cannot be mistaken for a wait again. */
+async function slowClose(ms: number): Promise<() => Promise<void>> {
+  // The hub's methods are reached as RPC, which resolves them on the class
+  // prototype rather than on the instance, so the prototype is what is patched -
+  // and restored, because it is shared by every test in this file.
+  await runInDurableObject(testEnv.USER_SYNC_HUB.getByName(USER) as any, (instance: any) => {
+    const proto = Object.getPrototypeOf(instance);
+    const original = proto.closeSession;
+    proto.closeSession = async function (this: any, sid: string) {
+      await new Promise((resolve) => setTimeout(resolve, ms));
+      return original.call(this, sid);
+    };
+    (instance as any).__restoreClose = () => {
+      proto.closeSession = original;
+    };
+  });
+  return async () => {
+    await runInDurableObject(testEnv.USER_SYNC_HUB.getByName(USER) as any, (instance: any) => {
+      instance.__restoreClose?.();
+    });
+  };
+}
+
 /** Wait for a condition instead of sleeping a fixed time.
  *
  *  `settle()` is fine for "let the frames arrive", but the close event travels
@@ -146,8 +175,11 @@ describe("a revoked session's live socket", () => {
 
     // On the unpatched base this socket stayed open and the poke below landed:
     // a signed-out device kept watching the account.
-    await waitFor(() => socket.closed != null);
+    expect(await waitFor(() => socket.closed != null)).toBe(true);
     expect(socket.closed?.code).toBe(1008);
+    // Here a settle is the right shape and the only one available: the assertion
+    // is that nothing arrives, and a closed socket cannot deliver a frame, so
+    // there is no event to wait for - only a short window to let one try.
     await poke();
     await settle();
     expect(socket.frames).toHaveLength(1);
@@ -160,11 +192,12 @@ describe("a revoked session's live socket", () => {
     expect(socket.status).toBe(101);
     const revoked = await call("POST", "/v1/account/sessions/revoke-others", {});
     expect(revoked.status).toBe(200);
-    await settle();
-    expect(socket.closed).toBeNull();
+    // A frame arriving is a stronger statement than "no close yet": it proves the
+    // socket was still usable after the revocation, with no timing assumption.
     await poke();
-    await settle();
+    await waitFor(() => socket.frames.length === 1);
     expect(socket.frames).toHaveLength(1);
+    expect(socket.closed).toBeNull();
   });
 
   it("is closed when that one session is revoked by id", async () => {
@@ -172,8 +205,29 @@ describe("a revoked session's live socket", () => {
     expect(socket.status).toBe(101);
     const revoked = await call("DELETE", `/v1/account/sessions/${sessionId}`);
     expect(revoked.status).toBe(200);
-    await settle();
+    // The route hands the close to waitUntil, so the response can land before the
+    // socket is closed. Waiting 25 ms here failed in CI (run 50808566657) with
+    // `expected undefined to be 1008`, which reads like a revocation that did not
+    // happen; it is a close that had not arrived yet.
+    expect(await waitFor(() => socket.closed != null)).toBe(true);
     expect(socket.closed?.code).toBe(1008);
+  });
+
+  it("closes by id even when the hub's close is slower than any fixed sleep", async () => {
+    // The proof that the wait above is a wait: slow the hub's close past the
+    // 25 ms the old assertion allowed, and the socket still has to close. Put a
+    // fixed sleep back in the test above and this one fails the same way CI did.
+    const socket = await openSocket();
+    expect(socket.status).toBe(101);
+    const restore = await slowClose(120);
+    try {
+      const revoked = await call("DELETE", `/v1/account/sessions/${sessionId}`);
+      expect(revoked.status).toBe(200);
+      expect(await waitFor(() => socket.closed != null)).toBe(true);
+      expect(socket.closed?.code).toBe(1008);
+    } finally {
+      await restore();
+    }
   });
 
   // Account deletion is deliberately not asserted here: the deletion pipeline
