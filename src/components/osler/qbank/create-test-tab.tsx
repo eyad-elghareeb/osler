@@ -140,6 +140,25 @@ export function CreateTestTab({
   const [selectedSourceUids, setSelectedSourceUids] = React.useState<string[]>([]);
   // Tag filter operates on question-level tags (P2-3).
   const [selectedTags, setSelectedTags] = React.useState<string[]>([]);
+  // Tag row containment: capped height, vertical scroll, fade only where there
+  // is more to see. data-scrollable is the handle a flow can target without
+  // walking the DOM.
+  const tagScrollRef = React.useRef<HTMLDivElement | null>(null);
+  const [tagFade, setTagFade] = React.useState("");
+  const updateTagFade = React.useCallback(() => {
+    const el = tagScrollRef.current;
+    if (!el) return;
+    const scrollable = el.scrollHeight > el.clientHeight + 2;
+    const atTop = el.scrollTop <= 2;
+    const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 2;
+    const cls = !scrollable
+      ? ""
+      : [atTop ? "" : "osler-tag-scroll--fade-top", atEnd ? "" : "osler-tag-scroll--fade-bottom"]
+          .filter(Boolean)
+          .join(" ");
+    el.dataset.scrollable = scrollable ? "true" : "false";
+    setTagFade((prev) => (prev === cls ? prev : cls));
+  }, []);
   // Progress filters are combined as a union; "all" clears the selection.
   // Default to "all" so finished packs can always start a new cycle — a
   // "new only" default filters to zero matches after the first full pass and
@@ -620,7 +639,23 @@ export function CreateTestTab({
             <SectionHeading number={3} icon={Tag} description={t("qbank.home.tagsTopics")}>
               {t("qbank.create.tagQuestionLevel")}
             </SectionHeading>
-            <div className="mt-4 flex flex-wrap gap-2">
+            {/* Capped at about three rows and scrolled, not grown. A pack can
+                carry hundreds of tags and this block used to push the rest of
+                the tab off the bottom of the screen. The cap is harmless for a
+                short list - a dozen chips never reach it, so nothing scrolls
+                and no fade is shown - and the fade only appears while there is
+                more to scroll, in the direction there is more.
+                The mask is the affordance, not a shadow: a shadow inside a
+                scrolling box travels with the content and disappears exactly
+                at the bottom, which is when it is least needed. Same treatment
+                as the page's scroll edge (globals.css, .osler-page--fade-*). */}
+            <div
+              ref={tagScrollRef}
+              data-slot="custom-tags"
+              data-scrollable="false"
+              onScroll={updateTagFade}
+              className={cn("mt-4 flex flex-wrap gap-2 osler-tag-scroll", tagFade)}
+            >
               {availableTags.map((tag) => (
                 <Pill
                   key={tag}
