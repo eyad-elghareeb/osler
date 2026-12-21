@@ -13,7 +13,6 @@
 import {
   AdminApiError,
   MULTIPART_PART_ATTEMPTS,
-  MULTIPART_PART_BYTES,
   MULTIPART_CONCURRENCY,
   MULTIPART_THRESHOLD_BYTES,
   getApiBase,
@@ -24,6 +23,7 @@ import {
   sleep,
 } from "./transport";
 import { cloudEnabled, readCloudSession } from "@/lib/osler/cloud";
+import { planUpload } from "@/lib/osler/upload-limits";
 import { readLocal, removeLocal, writeLocal } from "@/lib/osler/local";
 import type {
   BundleImportItemResult,
@@ -122,7 +122,12 @@ export const contentApi = {
     const enabled = await cloudEnabled();
     if (!enabled) throw new AdminApiError(503, "Cloud features are disabled");
 
-    if (file.size <= MULTIPART_THRESHOLD_BYTES) {
+    // Decide before the first byte leaves: too big for the instance is refused
+    // here with both numbers, rather than after every part has been uploaded
+    // and `complete` says no.
+    const plan = planUpload(file.size, { threshold: MULTIPART_THRESHOLD_BYTES });
+
+    if (plan.path === "single") {
       const body = opts.smallBody ?? await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result));
@@ -135,13 +140,11 @@ export const contentApi = {
     const base = await getApiBase();
     const session = readCloudSession();
     const auth: Record<string, string> = session?.token ? { authorization: `Bearer ${session.token}` } : {};
-    // Floor: a malformed init (partBytes 0/negative from an old worker) must
-    // not produce partSize 0 — Math.ceil(size/0) is Infinity and the upload
-    // loop never terminates.
-    const sanePartSize = (n: unknown, fallback: number): number => {
-      const v = typeof n === "number" && Number.isFinite(n) ? Math.trunc(n) : fallback;
-      return Math.max(1024 * 1024, v);
-    };
+    // The part size is no longer decided here: planUpload clamps the server's
+    // request into the floor and ceiling it will accept, so a malformed init
+    // (partBytes 0, negative, or above the per-part maximum) cannot produce a
+    // part size of zero - Math.ceil(size/0) is Infinity and the upload loop
+    // never terminates.
     // Crash-resume ledger (localStorage, NOT the storage singleton: this is
     // ephemeral operational state — part etags for an in-flight upload — that
     // must survive the exact event (tab crash) the singleton's in-memory
@@ -228,14 +231,14 @@ export const contentApi = {
           "/v1/admin/content/upload-multipart", "POST", { key, size: file.size },
         );
         uploadId = init.uploadId;
-        partSize = sanePartSize(Math.max(init.partBytes ?? MULTIPART_PART_BYTES, init.minPartBytes ?? 0), MULTIPART_PART_BYTES);
+        partSize = plan.partSize;
       }
     } else {
       const init = await req<{ uploadId: string; partBytes?: number; minPartBytes?: number }>(
         "/v1/admin/content/upload-multipart", "POST", { key, size: file.size },
       );
       uploadId = init.uploadId;
-      partSize = sanePartSize(Math.max(init.partBytes ?? MULTIPART_PART_BYTES, init.minPartBytes ?? 0), MULTIPART_PART_BYTES);
+      partSize = plan.partSize;
     }
     const etags: Record<string, string> = {};
     for (const p of parts) etags[String(p.partNumber)] = p.etag;

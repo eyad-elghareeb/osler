@@ -13,6 +13,7 @@
  * consumers importing them rather than holding a copy.
  */
 import { readCloudSession, cloudEnabled } from "@/lib/osler/cloud";
+import { MULTIPART_DEFAULT_PART_BYTES } from "@/lib/osler/upload-limits.generated";
 import { getConfig } from "@/lib/osler/config";
 import { cohortSelectionFromSearch, recordCohortEcho, withCohortSelection } from "./cohort";
 
@@ -107,11 +108,14 @@ export async function reqBinary(path: string): Promise<Blob> {
   return res.blob();
 }
 
-/** Part size for the multipart path. R2 requires every part except the last to
- *  be at least 5 MB, so this floor is fixed by the protocol; 8 MB keeps the
- *  round-trip count low (a 100 MB file is 13 parts) while leaving each request
- *  an order of magnitude below the server's per-part ceiling. */
-export const MULTIPART_PART_BYTES = 8 * 1024 * 1024;
+/** Part size for the multipart path, as the server asks for it.
+ *
+ *  Not a client decision: the Worker names the part size it wants and the floor
+ *  and ceiling it will accept (cloudflare/worker/src/upload-multipart.ts), and
+ *  the generated copy next door carries those numbers. This used to be the same
+ *  8 MB written out again here, which is how the client came to know the part
+ *  size but not the assembled ceiling above it. */
+export const MULTIPART_PART_BYTES = MULTIPART_DEFAULT_PART_BYTES;
 /** Below this size the single-request JSON path wins: one round trip, no part
  *  bookkeeping, no base64 expansion worth worrying about. Above it the old path
  *  cannot work at all — base64 inflates the body by a third and the server caps
