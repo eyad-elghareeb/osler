@@ -197,10 +197,65 @@ async function observedVelocity(page) {
   });
 }
 
+/**
+ * The Q-Bank tab strip at phone width.
+ *
+ * Cram became a Review tab inside the hub, so the strip can now carry five
+ * tabs: the base three plus Review (when a weighted file exists) and Exams
+ * (when the engine is on). At 390px five of them run past the container, and
+ * the failure mode is a label wrapping to a second line - which changes the
+ * strip's height and breaks the scroll-away reserve underneath it. The static
+ * guard (test:qbank-tab-strip) pins the classes; this pins what the browser
+ * actually did with them, and photographs it at the width where it matters.
+ */
+const tabStripFlow = {
+  name: "the qbank tab strip stays one row at phone width",
+  covers: ["/qbank"],
+  role: "student",
+  route: "/qbank",
+  async run({ page }) {
+    const shots = [];
+    const problems = [];
+    for (const [tag, size] of [["phone", { width: 390, height: 844 }], ["desktop", { width: 1280, height: 900 }]]) {
+      await page.setViewportSize(size);
+      await page.goto(`${BASE}/qbank/?tab=review`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+      await page.waitForTimeout(1_200);
+      const path = `/tmp/e2e-ui-shots/qbank-tab-strip-${tag}.png`;
+      await page.screenshot({ path }).catch(() => {});
+      shots.push(path);
+
+      const strip = await page.evaluate(() => {
+        const nav = document.querySelector('nav[data-walkthrough="qbank-tabs"]');
+        if (!nav) return { missing: true };
+        const tabs = [...nav.querySelectorAll("button, a")].filter((el) => el.getBoundingClientRect().height > 0);
+        const tops = tabs.map((el) => Math.round(el.getBoundingClientRect().top));
+        return {
+          missing: false,
+          tabs: tabs.length,
+          labels: tabs.map((el) => (el.textContent || "").replace(/\s+/g, " ").trim()),
+          rows: new Set(tops).size,
+          wrapped: nav.scrollHeight > nav.clientHeight + 1,
+          scrolls: nav.scrollWidth > nav.clientWidth + 1,
+          height: Math.round(nav.getBoundingClientRect().height),
+        };
+      });
+
+      if (strip.missing) problems.push(`${tag}: no nav[data-walkthrough="qbank-tabs"] on the hub`);
+      else {
+        if (strip.rows !== 1) problems.push(`${tag}: the tabs sit on ${strip.rows} rows (${strip.labels.join(" | ")})`);
+        if (strip.wrapped) problems.push(`${tag}: the strip grew taller than one row (${strip.height}px, wrapped)`);
+      }
+    }
+    if (problems.length) throw new Error(`the tab strip does not fit: ${problems.join("; ")}`);
+    return `one row at 390px and 1280px; ${shots.join(", ")}`;
+  },
+};
+
 export const qbankSpec = {
   name: "qbank",
   role: "student",
   flows: [
+    tabStripFlow,
     {
       name: "the hub lists the packs the instance ships",
       covers: ["/qbank"],
