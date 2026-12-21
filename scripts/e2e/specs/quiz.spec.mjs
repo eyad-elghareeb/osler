@@ -1220,6 +1220,11 @@ export const quizSpec = {
         // would draw.
         const problems = [];
         const shots = [];
+        // The numbers go into the flow's own result line. A check that passes
+        // without printing what it measured is how three breaks got through
+        // before: the reader has to be able to see the two heights in the run
+        // log, not take "wider" on trust.
+        const measured = [];
         for (const [tag, size] of [["ipad-landscape", { width: 1180, height: 820 }], ["ipad-portrait", { width: 820, height: 1180 }]]) {
           await page.setViewportSize(size);
           await page.goto(`${BASE}/ink-preview?pressure=0.7&tilt=0.3&tiltEnd=1.25&tool=pencil&width=900&height=320`, {
@@ -1246,16 +1251,23 @@ export const quizSpec = {
           if (boxes[0] && boxes[1]) {
             const leaning = boxes[0].height;
             const flat = boxes[1].height;
+            const pct = flat > 0 ? ((leaning - flat) / flat) * 100 : 0;
+            measured.push(`${tag}: leaning ${leaning.toFixed(1)}px vs flat ${flat.toFixed(1)}px (${pct >= 0 ? "+" : ""}${pct.toFixed(0)}%)`);
             if (!(leaning > flat + 1)) {
               problems.push(`${tag}: the leaning stroke is ${leaning.toFixed(1)}px tall and the flat one ${flat.toFixed(1)}px - tilt changed nothing`);
             }
+          } else {
+            problems.push(`${tag}: a panel rendered no path, so there is no height to compare (leaning ${boxes[0] ? "drawn" : "missing"}, flat ${boxes[1] ? "drawn" : "missing"})`);
           }
           const path = `/tmp/e2e-ui-shots/ink-preview-${tag}.png`;
           await page.screenshot({ path, fullPage: true }).catch(() => {});
           shots.push(path);
         }
         if (problems.length) throw new Error(`the ink preview did not show a lean: ${problems.join("; ")}`);
-        return `two strokes per width, the leaning one wider; ${shots.join(", ")}`;
+        if (measured.length !== 2) {
+          throw new Error(`the ink preview measured ${measured.length} of 2 viewports: ${measured.join("; ") || "none"}`);
+        }
+        return `two strokes per width, the leaning one wider. ${measured.join("; ")}; ${shots.join(", ")}`;
       },
     },
   ],
