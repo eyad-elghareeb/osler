@@ -262,20 +262,37 @@ export function voiceProtocol(id: string): VoiceProtocol | null {
   return VOICE_PROTOCOLS[id] ?? null;
 }
 
-/** A client frame from the wire, or null when it is not one we accept. */
-export function readClientFrame(raw: string): VoiceClientFrame | null {
-  if (typeof raw !== "string" || raw.length > 2_000_000) return null;
+/**
+ * What the wire-acceptance boundary decided about one client message.
+ *
+ * Three outcomes, not two, because there are two kinds of bad frame. A frame
+ * that is not a shape we speak at all is a protocol error and the socket goes
+ * with it. An empty microphone frame or a blank typed turn is junk that any
+ * provider would reject or bill for, and it used to be dropped in the browser
+ * before it was ever sent; now that the relay is the boundary, it is dropped
+ * here, and the session carries on. Closing a student's exam call because one
+ * capture frame came out empty would be a worse bug than forwarding it.
+ */
+export type ClientFrameRead =
+  | { kind: "frame"; frame: VoiceClientFrame }
+  | { kind: "drop" }
+  | { kind: "reject" };
+
+/** A client frame from the wire. This is the one place a client's message is
+ *  judged, so a provider added later inherits every guard here. */
+export function readClientFrame(raw: string): ClientFrameRead {
+  if (typeof raw !== "string" || raw.length > 2_000_000) return { kind: "reject" };
   let data: Record<string, unknown>;
   try {
     data = JSON.parse(raw) as Record<string, unknown>;
   } catch {
-    return null;
+    return { kind: "reject" };
   }
-  if (!data || typeof data !== "object") return null;
+  if (!data || typeof data !== "object") return { kind: "reject" };
   const type = data.type;
   if (type === "setup") {
     const prompt = typeof data.systemPrompt === "string" ? data.systemPrompt : "";
-    if (!prompt || prompt.length > 20_000) return null;
+    if (!prompt || prompt.length > 20_000) return { kind: "reject" };
     const history = Array.isArray(data.history)
       ? data.history
           .filter((turn): turn is { role: "user" | "model"; text: string } =>
@@ -283,12 +300,23 @@ export function readClientFrame(raw: string): VoiceClientFrame | null {
             ((turn as any).role === "user" || (turn as any).role === "model"))
           .slice(-60)
       : [];
-    return { type, systemPrompt: prompt, transcripts: data.transcripts === true, history };
+    return { kind: "frame", frame: { type, systemPrompt: prompt, transcripts: data.transcripts === true, history } };
   }
-  if (type === "audio.in" && typeof data.audio === "string") return { type, audio: data.audio };
-  if (type === "text.in" && typeof data.text === "string") return { type, text: data.text };
-  if (type === "interrupt") return { type };
-  return null;
+  if (type === "audio.in") {
+    if (typeof data.audio !== "string") return { kind: "reject" };
+    // An empty frame carries no samples: no provider can use it, and some will
+    // end the session over it.
+    if (!data.audio) return { kind: "drop" };
+    return { kind: "frame", frame: { type, audio: data.audio } };
+  }
+  if (type === "text.in") {
+    if (typeof data.text !== "string") return { kind: "reject" };
+    // Whitespace is not a turn: it would start one and say nothing.
+    if (!data.text.trim()) return { kind: "drop" };
+    return { kind: "frame", frame: { type, text: data.text } };
+  }
+  if (type === "interrupt") return { kind: "frame", frame: { type } };
+  return { kind: "reject" };
 }
 
 /** Token usage from a Gemini frame, in the shape the ledger already speaks. */

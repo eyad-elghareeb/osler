@@ -500,6 +500,45 @@ Then the second provider:
 - The funding provider follows the selected model: an OpenAI model on an
   instance with only a Google key is refused, not silently run on Google.
 
+### The wire-acceptance boundary moved, and took two guards with it
+
+Before the relay, the browser was the boundary: the capture worklet's handler
+skipped a frame with no `data`, so an empty microphone frame never left the
+page, and there was no typed turn on the socket at all. The relay is the
+boundary now, and its first cut accepted any string - `""` is a string - so
+those two shapes went upstream to Google where they had never gone before. That
+is a change to Google's path, and it was found before merge rather than after.
+
+`readClientFrame` now answers with three outcomes instead of two:
+
+| Outcome | Shapes | What the relay does |
+|---|---|---|
+| `frame` | a well-formed `setup`, `audio.in`, `text.in`, `interrupt` | translates it and sends it |
+| `drop` | `audio.in` with empty `audio`, `text.in` with blank `text` | sends nothing upstream, keeps the socket open |
+| `reject` | not JSON, unknown `type`, non-string payloads, a `setup` with no prompt | closes the socket (1008) |
+
+Dropping rather than rejecting is deliberate: an empty capture frame is junk any
+provider would refuse or bill for, and closing a student's exam call over one
+would be a worse bug than the one being fixed. The guards sit in the one
+function every provider's frames pass through, so GPT-Live inherits them on the
+day someone wires its audio.
+
+The three junk tests were proved to fail without the guards (both guards
+disabled, three tests red, provider socket holding the frame), then pass with
+them, so they are a test of the fix and not a description of it.
+
+### For the PR body
+
+Two things in this diff look like regressions and are not:
+
+- `ai_voice_sessions.provider` now records the model's real provider. Rows
+  written before this branch say `google`; rows written after say what ran.
+  Nothing reads that column back, so the difference is records catching up, not
+  a behaviour change.
+- A student with their own Google key on an instance whose admin selected
+  GPT-Live still gets a Google session on their own key. That is their key and
+  their bill, and the admin's model only governs what the instance pays for.
+
 What is proved, and by what:
 
 | Claim | Proved by |

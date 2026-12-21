@@ -357,3 +357,80 @@ describe("voice relay: a session on the second provider", () => {
     expect(closed.cost_micros).toBeLessThan(105_000);
   });
 });
+
+describe("voice relay: frames that are junk rather than protocol errors", () => {
+  // These two shapes reached the provider on this branch's first cut. Before the
+  // relay existed the browser dropped them before sending - the capture worklet
+  // handler skipped a falsy frame, and there was no typed turn on the socket at
+  // all - so forwarding them was a change to what Google saw, not a new
+  // capability. Both are asserted against the provider socket, because a return
+  // value from the boundary is not what a student's session is exposed to.
+
+  it("does not forward an empty microphone frame, and keeps the session open", async () => {
+    const h = await openSession();
+    h.client.send(JSON.stringify({ type: "audio.in", audio: "" }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(h.sent).toEqual([]);
+
+    // The socket is still the one it was: the next real frame goes upstream.
+    h.client.send(JSON.stringify({ type: "audio.in", audio: "AAECAwQ=" }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(h.sent).toHaveLength(1);
+    expect(JSON.parse(h.sent[0]).realtimeInput.audio.data).toBe("AAECAwQ=");
+  });
+
+  it("does not forward a blank typed turn, and keeps the session open", async () => {
+    const h = await openSession();
+    h.client.send(JSON.stringify({ type: "text.in", text: "   " }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(h.sent).toEqual([]);
+
+    h.client.send(JSON.stringify({ type: "text.in", text: "Is the pain worse at night?" }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(h.sent).toHaveLength(1);
+    expect(JSON.parse(h.sent[0]).clientContent.turns[0].parts[0].text).toBe("Is the pain worse at night?");
+  });
+
+  it("drops an empty microphone frame on the second provider too", async () => {
+    const h = await openSession({ protocol: "openai-live/1", modelId: "gpt-live-1.2", voice: "marin" });
+    h.client.send(JSON.stringify({ type: "audio.in", audio: "" }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(h.sent).toEqual([]);
+
+    h.client.send(JSON.stringify({ type: "audio.in", audio: "AAECAwQ=" }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(JSON.parse(h.sent[0])).toEqual({ type: "session.input_audio.append", audio: "AAECAwQ=" });
+  });
+
+  it("still closes the socket on a frame no provider speaks", async () => {
+    // The guard is narrow on purpose: junk is dropped, but a frame that is not
+    // osler-voice/1 at all remains a protocol error.
+    const h = await openSession();
+    h.client.send(JSON.stringify({ type: "audio.in", audio: 42 }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(h.sent).toEqual([]);
+    expect(h.client.readyState).not.toBe(WebSocket.OPEN);
+  });
+});
+
+describe("voice relay: the Google path through the seam", () => {
+  it("passes fragments straight through, because Gemini ends its own turns", async () => {
+    // Gemini declares neither flag, so emit() must be a no-op: no assembly into
+    // an output.final, and no invented turn.end when the student speaks next.
+    const h = await openSession();
+    const frames: any[] = [];
+    h.client.addEventListener("message", (event: MessageEvent) => frames.push(JSON.parse(String(event.data))));
+
+    await runInDurableObject(h.stub, (instance: any) => {
+      const peer = instance.__peer as WebSocket;
+      peer.send(JSON.stringify({ serverContent: { outputTranscription: { text: "Since " } } }));
+      peer.send(JSON.stringify({ serverContent: { outputTranscription: { text: "when?" } } }));
+      peer.send(JSON.stringify({ serverContent: { inputTranscription: { text: "Three days." } } }));
+    });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+
+    expect(frames.map((f) => f.type)).toEqual(["output.partial", "output.partial", "input.partial"]);
+    expect(frames.find((f) => f.type === "output.final")).toBeUndefined();
+    expect(frames.find((f) => f.type === "turn.end")).toBeUndefined();
+  });
+});

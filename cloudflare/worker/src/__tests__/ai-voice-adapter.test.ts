@@ -4,9 +4,13 @@ import {
   findVoiceModel,
   geminiTokenWindows,
   GEMINI_TOKEN_MAX_MS,
+  historyFrame,
   parseFrame,
   planVoiceSession,
+  readClientFrame,
+  setupFrame,
   usageFromMetadata,
+  voiceProtocol,
 } from "../../../ai-worker/src/voice.ts";
 import { VOICE_PROTOCOLS } from "../voice-protocol";
 // Transcribed from OpenAI's published event shapes on 21 Dec 2026, not captured
@@ -282,5 +286,106 @@ describe("voice adapter: GPT-Live", () => {
     // relay must not assemble a second one.
     expect(gemini.assemblesOutput).toBeUndefined();
     expect(gemini.turnEndsOnInput).toBeUndefined();
+  });
+});
+
+describe("voice adapter: the wire-acceptance boundary", () => {
+  // One place judges a client message, so a provider wired later inherits these
+  // without its own copy of them.
+
+  it("drops an empty microphone frame and a blank typed turn", () => {
+    expect(readClientFrame(JSON.stringify({ type: "audio.in", audio: "" }))).toEqual({ kind: "drop" });
+    expect(readClientFrame(JSON.stringify({ type: "text.in", text: "" }))).toEqual({ kind: "drop" });
+    expect(readClientFrame(JSON.stringify({ type: "text.in", text: "   \n\t " }))).toEqual({ kind: "drop" });
+  });
+
+  it("accepts the frames a session actually sends", () => {
+    expect(readClientFrame(JSON.stringify({ type: "audio.in", audio: "AAECAwQ=" }))).toEqual({
+      kind: "frame",
+      frame: { type: "audio.in", audio: "AAECAwQ=" },
+    });
+    expect(readClientFrame(JSON.stringify({ type: "text.in", text: "Does it hurt now?" }))).toEqual({
+      kind: "frame",
+      frame: { type: "text.in", text: "Does it hurt now?" },
+    });
+    expect(readClientFrame(JSON.stringify({ type: "interrupt" }))).toEqual({
+      kind: "frame",
+      frame: { type: "interrupt" },
+    });
+  });
+
+  it("rejects a shape no provider speaks, rather than dropping it quietly", () => {
+    expect(readClientFrame("not json")).toEqual({ kind: "reject" });
+    expect(readClientFrame(JSON.stringify({ type: "audio.in" }))).toEqual({ kind: "reject" });
+    expect(readClientFrame(JSON.stringify({ type: "text.in", text: 42 }))).toEqual({ kind: "reject" });
+    expect(readClientFrame(JSON.stringify({ type: "setup", systemPrompt: "" }))).toEqual({ kind: "reject" });
+    expect(readClientFrame(JSON.stringify({ type: "nope" }))).toEqual({ kind: "reject" });
+  });
+});
+
+describe("voice adapter: Google's path is the wire it was", () => {
+  // Golden frames, taken from what osce-studio/index.tsx sent before the seam
+  // existed (dev 3f21aa7: ws.onopen, and the setupComplete handler). The seam
+  // moved this construction; it was not allowed to change it.
+  const target = { modelId: "gemini-4-live", voice: "Aoede" };
+  const frame = (transcripts: boolean, history: Array<{ role: "user" | "model"; text: string }> = []) =>
+    ({ type: "setup" as const, systemPrompt: "You are the patient.", transcripts, history });
+
+  it("builds the setup frame the component built, transcripts off", () => {
+    expect(VOICE_PROTOCOLS["gemini-live/1"].setup(target, frame(false))).toEqual({
+      setup: {
+        model: "models/gemini-4-live",
+        generationConfig: {
+          responseModalities: ["AUDIO"],
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Aoede" } } },
+          temperature: 1.0,
+        },
+        systemInstruction: { parts: [{ text: "You are the patient." }] },
+      },
+    });
+  });
+
+  it("adds the transcription objects only when transcripts were asked for", () => {
+    const setup = VOICE_PROTOCOLS["gemini-live/1"].setup(target, frame(true)) as any;
+    // Same order the component wrote them in, so the frame is identical on the
+    // wire and not merely equivalent.
+    expect(Object.keys(setup.setup)).toEqual([
+      "model",
+      "generationConfig",
+      "systemInstruction",
+      "inputAudioTranscription",
+      "outputAudioTranscription",
+    ]);
+  });
+
+  it("builds the history frame the setupComplete handler built", () => {
+    expect(
+      VOICE_PROTOCOLS["gemini-live/1"].history(
+        frame(true, [
+          { role: "user", text: "It hurts here." },
+          { role: "model", text: "Since when?" },
+        ]),
+      ),
+    ).toEqual({
+      clientContent: {
+        turns: [
+          { role: "user", parts: [{ text: "It hurts here." }] },
+          { role: "model", parts: [{ text: "Since when?" }] },
+        ],
+        turnComplete: false,
+      },
+    });
+    // The component sent nothing at all when there was no history.
+    expect(VOICE_PROTOCOLS["gemini-live/1"].history(frame(true))).toBeNull();
+  });
+
+  it("dispatches to the same functions, not copies of them", () => {
+    const gemini = VOICE_PROTOCOLS["gemini-live/1"];
+    expect(gemini.setup).toBe(setupFrame);
+    expect(gemini.history).toBe(historyFrame);
+    expect(gemini.parse).toBe(parseFrame);
+    // And the relay reaches them through the registry, so this identity is what
+    // a session actually runs.
+    expect(voiceProtocol("gemini-live/1")).toBe(gemini);
   });
 });

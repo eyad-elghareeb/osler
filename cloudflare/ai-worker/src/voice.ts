@@ -30,6 +30,7 @@ export {
   parseFrame,
   readClientFrame,
   setupFrame,
+  type ClientFrameRead,
   usageFromMetadata,
   voiceProtocol,
   VOICE_PROTOCOLS,

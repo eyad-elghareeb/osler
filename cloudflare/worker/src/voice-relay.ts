@@ -190,8 +190,8 @@ export class VoiceRelay extends DurableObject<Env> {
     const raw = typeof message === "string" ? message : new TextDecoder().decode(message);
 
     if (tags.includes(TAG_CLIENT)) {
-      const frame = readClientFrame(raw);
-      if (!frame) {
+      const read = readClientFrame(raw);
+      if (read.kind === "reject") {
         try {
           ws.close(1008, "unexpected frame");
         } catch {
@@ -199,6 +199,10 @@ export class VoiceRelay extends DurableObject<Env> {
         }
         return;
       }
+      // Junk we drop rather than reject: nothing goes upstream and the session
+      // stays up. See readClientFrame for why an empty frame is not an error.
+      if (read.kind === "drop") return;
+      const frame = read.frame;
       const upstream = this.ctx.getWebSockets(TAG_UPSTREAM)[0];
       const protocol = voiceProtocol(state.protocol);
       if (!upstream || !protocol) return;
