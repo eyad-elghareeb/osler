@@ -566,5 +566,47 @@ export const settingsSpec = {
         return `${walked.length} sections rendered`;
       },
     },
+    {
+      name: "the Cloudflare panel shows live readings, each with its provenance",
+      covers: ["/admin/analytics"],
+      role: "admin",
+      route: "/admin/analytics",
+      async run({ page }) {
+        // The screen exists to save him a tab, so the evidence is the picture and
+        // the numbers in it. The payload is a fixture (world.mjs) standing in for
+        // his account's readings: this proves the layout and the provenance
+        // chips, never that his instance reports these figures.
+        const problems = [];
+        const shots = [];
+        for (const [tag, size] of [["desktop", { width: 1280, height: 900 }], ["tablet", { width: 820, height: 1180 }]]) {
+          await page.setViewportSize(size);
+          await page.goto(`${BASE}/admin/analytics`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+          const heading = page.getByText(/cloudflare/i).first();
+          const found = await heading.waitFor({ timeout: 60_000 }).then(() => true).catch(() => false);
+          if (!found) {
+            problems.push(`${tag}: no Cloudflare section on /admin/analytics`);
+            continue;
+          }
+          await heading.scrollIntoViewIfNeeded().catch(() => {});
+          await page.waitForTimeout(600);
+          const path = `/tmp/e2e-ui-shots/admin-cloudflare-live-${tag}.png`;
+          await page.screenshot({ path }).catch(() => {});
+          shots.push(path);
+
+          const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+          for (const needle of ["D1", "Turnstile", "Deploy", "error"]) {
+            if (!new RegExp(needle, "i").test(text)) problems.push(`${tag}: the panel shows no ${needle} row`);
+          }
+          if (!/\blive\b/i.test(text)) problems.push(`${tag}: no live provenance chip anywhere on the panel`);
+          // The numbers the fixture carries, so a panel that renders the rows
+          // but not their values fails here rather than looking right.
+          for (const number of ["3,140,552", "88,411", "1,902", "41,208"]) {
+            if (!text.includes(number)) problems.push(`${tag}: the panel does not show ${number}`);
+          }
+        }
+        if (problems.length) throw new Error(`the Cloudflare panel did not render: ${problems.join("; ")}`);
+        return `live panel with its chips and numbers; ${shots.join(", ")}`;
+      },
+    },
   ],
 };

@@ -586,6 +586,71 @@ export function answer(route, url, world, role, overrides = {}) {
   if (path.endsWith("/v1/ai/keys")) return jsonBody(route, 200, JSON.stringify({ providers: [], instanceProviders: [] }));
   // Four different shapes behind one prefix: a single empty object satisfies
   // none of them and the page reports a failed load.
+  // The Cloudflare quota panel, with a live payload rather than the generic
+  // analytics fallback: the point of the screen is the numbers and the
+  // provenance chips, and an empty object renders neither. This is fixture
+  // data standing in for his account's readings - it proves the layout, never
+  // that his instance is reporting these figures.
+  if (path.endsWith("/admin/analytics/cloudflare-limits")) {
+    const metric = (current, limit, unit, period) => ({
+      current, limit, unit, period,
+      percentage: Math.round((current / limit) * 100),
+      status: current / limit > 0.9 ? "critical" : current / limit > 0.75 ? "warning" : "healthy",
+    });
+    const section = (extra) => ({ state: "live", status: 200, ...extra });
+    return jsonBody(route, 200, JSON.stringify({
+      status: "healthy",
+      resetAt: Date.now() + 6 * 3_600_000,
+      timeToResetMs: 6 * 3_600_000,
+      connected: true,
+      liveAt: Date.now() - 40_000,
+      sources: {
+        workerRequests: "live", d1Reads: "live", d1Writes: "live", r2Storage: "live",
+        r2ClassA: "live", r2ClassB: "live", subrequests: "estimated",
+      },
+      diagnostics: {
+        configured: true, accountConfigured: true, tokenConfigured: true,
+        accountIdValid: true, status: 200, error: null,
+      },
+      metrics: {
+        workerRequests: metric(41_208, 100_000, "requests/day", "daily"),
+        d1Reads: metric(3_140_552, 5_000_000, "rows read/day", "daily"),
+        d1Writes: metric(88_411, 100_000, "rows written/day", "daily"),
+        r2Storage: metric(1_240_000_000, 10_000_000_000, "bytes", "storage"),
+        r2ClassA: metric(2_118, 1_000_000, "ops/month", "monthly"),
+        r2ClassB: metric(41_902, 10_000_000, "ops/month", "monthly"),
+        subrequests: metric(12_400, 50_000, "subrequests/day", "daily"),
+      },
+      sections: {
+        d1Rows: section({ rowsRead: 3_140_552, rowsWritten: 88_411, readQueries: 21_903, writeQueries: 3_112 }),
+        workerErrors: section({
+          requests: 41_208, errors: 118,
+          byStatus: [{ status: "200", requests: 40_902, errors: 0 }, { status: "500", requests: 118, errors: 118 }],
+        }),
+        turnstile: section({
+          issued: 1_902, solved: 1_864,
+          byAction: [{ action: "guest-login", issued: 1_902, solved: 1_864 }],
+          dimensions: ["action", "outcome"],
+        }),
+        deployments: section({
+          pages: {
+            id: "dpl_8f21", environment: "production", stage: "success",
+            createdOn: new Date(Date.now() - 3 * 3_600_000).toISOString(),
+            commitHash: "9d94599f", commitMessage: "fix(voice): drop junk client frames at the boundary",
+            branch: "main", url: "https://osler.pages.dev",
+          },
+          pagesState: "live", pagesProject: "osler",
+          worker: {
+            id: "wkr_41c9", environment: "production", stage: "success",
+            createdOn: new Date(Date.now() - 3 * 3_600_000).toISOString(),
+            commitHash: "9d94599f", commitMessage: "fix(voice): drop junk client frames at the boundary",
+            branch: "main", url: null,
+          },
+          workerState: "live", workerScript: "osler-api",
+        }),
+      },
+    }));
+  }
   if (path.includes("/admin/analytics/")) {
     const range = url.searchParams.get("range") || "24h";
     if (path.endsWith("/overview")) {
