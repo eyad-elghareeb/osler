@@ -480,6 +480,15 @@ export function answer(route, url, world, role, overrides = {}) {
     world.deletes.push(decodeURIComponent(deleteMatch[1]));
     return jsonBody(route, 200, JSON.stringify({ ok: true }));
   }
+  // A collection route, not an object id. The item handler below matches any
+  // single segment, so it swallowed "batches" and answered with a content
+  // object - /admin/pipeline then read a batch list that was never there and
+  // the flow reported a 404 the app had not caused. The Worker serves this
+  // route (cloudflare/worker/src/admin.ts:1620 GET /v1/admin/content/batches),
+  // so the harness was the thing that did not.
+  if (path === "/v1/admin/content/batches" && method === "GET") {
+    return jsonBody(route, 200, JSON.stringify({ batches: world.batches }));
+  }
   const itemMatch = path.match(/^\/v1\/admin\/content\/([^/]+)$/);
   if (itemMatch && method === "GET") {
     const id = decodeURIComponent(itemMatch[1]);
@@ -513,7 +522,6 @@ export function answer(route, url, world, role, overrides = {}) {
     world.batches = [{ id: "batch-1", actor_id: USERS.admin.id, created_at: Math.floor(Date.now() / 1000), files: keys.length, published: keys.length, failed: 0, status: "open", undone_at: null }];
     return jsonBody(route, 200, JSON.stringify({ ok: true, batchId: "batch-1", published: keys, failed: 0, failedKeys: [], skippedKeys: [], remaining: 0, complete: true, categories: ["qbank"] }));
   }
-  if (path.endsWith("/batches")) return jsonBody(route, 200, JSON.stringify({ batches: world.batches }));
   if (path.endsWith("/undo")) {
     world.batches = world.batches.map((b) => ({ ...b, status: "undone", undone_at: Math.floor(Date.now() / 1000) }));
     return jsonBody(route, 200, JSON.stringify({ ok: true, batchId: "batch-1", verdict: "clean", restored: [], deleted: [], conflicts: [], skipped: [], remaining: 0 }));
