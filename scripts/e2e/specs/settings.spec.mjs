@@ -633,6 +633,13 @@ export const settingsSpec = {
           for (const number of ["3,140,552", "88,411", "1,902", "41,208"]) {
             if (!text.includes(number)) problems.push(`${tag}: the panel does not show ${number}`);
           }
+          // The table stats, the per-database rows and the throttles are their
+          // own blocks inside the section. A panel that renders the quota grid
+          // and drops them still fails the reason the screen exists, and the
+          // fixture carries all three.
+          for (const needle of ["analytics_events", "osler-telemetry", "Analytics Daily Write Cap"]) {
+            if (!text.includes(needle)) problems.push(`${tag}: the panel does not show ${needle}`);
+          }
         }
         if (problems.length) throw new Error(`the Cloudflare panel did not render: ${problems.join("; ")}`);
         return `live panel with its chips and numbers; ${shots.join(", ")}`;

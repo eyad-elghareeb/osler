@@ -633,6 +633,43 @@ export function answer(route, url, world, role, overrides = {}) {
         qstatsWriteCap: { current: 41, cap: 100_000, percentage: 0 },
       },
       executionLatency: { p50: 12, p95: 41, max: 180 },
+      // The D1 table stats and the safety throttles are required arrays on
+      // CloudflareLimitsData, not optional ones: the panel maps both without a
+      // guard, and the real Worker always sends them. A fixture without them
+      // crashed the section on `d1Tables.map` - the same class of gap as the
+      // missing caps block before it, a fixture that answers the route but not
+      // the shape. Row counts and byte estimates are per-row from the Worker's
+      // own table list, so the totals below are their sums.
+      d1Tables: [
+        { table: "analytics_events", shard: "telemetry", rowCount: 412_208, estimatedBytes: 412_208 * 220, retention: "30 days" },
+        { table: "progress_documents", shard: "sync", rowCount: 8_411, estimatedBytes: 8_411 * 1_024, retention: "Active" },
+        { table: "question_choice_stats", shard: "telemetry", rowCount: 88_411, estimatedBytes: 88_411 * 128, retention: "90 days" },
+        { table: "admin_audit", shard: "core", rowCount: 1_902, estimatedBytes: 1_902 * 280, retention: "365 days" },
+        { table: "sessions", shard: "core", rowCount: 3_902, estimatedBytes: 3_902 * 160, retention: "Active (max 12/user)" },
+        { table: "users", shard: "core", rowCount: 1_240, estimatedBytes: 1_240 * 256, retention: "Permanent" },
+        { table: "content_objects", shard: "core", rowCount: 640, estimatedBytes: 640 * 512, retention: "Managed" },
+        { table: "support_tickets", shard: "core", rowCount: 118, estimatedBytes: 118 * 350, retention: "Active" },
+        { table: "auth_identities", shard: "core", rowCount: 1_240, estimatedBytes: 1_240 * 120, retention: "Permanent" },
+        { table: "webhooks", shard: "core", rowCount: 12, estimatedBytes: 12 * 180, retention: "Config" },
+        { table: "password_reset_tokens", shard: "core", rowCount: 34, estimatedBytes: 34 * 120, retention: "1 hour" },
+        { table: "email_verify_tokens", shard: "core", rowCount: 51, estimatedBytes: 51 * 120, retention: "1 hour" },
+      ],
+      totalD1Rows: 518_169,
+      totalD1EstimatedBytes: 112_619_692,
+      d1MeasuredBytes: 112_619_692,
+      d1Databases: [
+        { name: "osler-core", role: "core", bytes: 12_400_000 },
+        { name: "osler-sync", role: "sync", bytes: 9_600_000 },
+        { name: "osler-telemetry", role: "telemetry", bytes: 90_619_692 },
+      ],
+      d1DatabaseLimitBytes: 10_000_000_000,
+      d1Shards: 3,
+      safetyThrottles: [
+        { name: "Analytics Daily Write Cap", threshold: "100,000 / day", status: "active", protectedQuota: "D1 Database Writes (100k/day)" },
+        { name: "QBank Choice Stats Write Cap", threshold: "100,000 / day", status: "active", protectedQuota: "D1 Database Writes (100k/day)" },
+        { name: "Per-IP Analytics Ingest Rate Limit", threshold: "12 batches / min", status: "active", protectedQuota: "Worker Requests & D1 Writes" },
+        { name: "Automated Data Pruning Crons", threshold: "30-day analytics / 90-day qstats", status: "active", protectedQuota: "D1 Storage & Row Budgets" },
+      ],
       sections: {
         d1Rows: section({ rowsRead: 3_140_552, rowsWritten: 88_411, readQueries: 21_903, writeQueries: 3_112 }),
         workerErrors: section({
