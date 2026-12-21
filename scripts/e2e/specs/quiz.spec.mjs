@@ -1287,12 +1287,14 @@ export const quizSpec = {
         // and fails on any shift, so "nothing moved" is a number.
         const problems = [];
         const shots = [];
-        const WATCH = ["qbank-tools", "qbank-flag", "qbank-reporting", "qbank-submit", "qbank-retry", "qbank-next", "qbank-next-slot"];
+        const WATCH = ["qbank-tools", "qbank-flag", "qbank-reporting", "qbank-submit", "qbank-retry", "qbank-next", "qbank-next-slot", "qbank-choices-status", "qbank-verdict", "qbank-time-spent", "qbank-option-first"];
         const measure = (page) =>
           page.evaluate((ids) => {
             const out = {};
             for (const id of ids) {
-              const el = document.querySelector(`[data-walkthrough="${id}"]`);
+              const el = id === "qbank-option-first"
+                ? [...document.querySelectorAll('[role="radiogroup"] [role="radio"]')].find((r) => !r.closest('[aria-hidden="true"]'))
+                : document.querySelector(`[data-walkthrough="${id}"]`);
               if (!el) {
                 out[id] = null;
                 continue;
@@ -1300,7 +1302,9 @@ export const quizSpec = {
               const r = el.getBoundingClientRect();
               out[id] = {
                 x: Math.round(r.x * 10) / 10,
+                y: Math.round(r.y * 10) / 10,
                 w: Math.round(r.width * 10) / 10,
+                h: Math.round(r.height * 10) / 10,
                 disabled: el.disabled === true || el.getAttribute("aria-disabled") === "true",
                 label: (el.textContent || "").replace(/\s+/g, " ").trim(),
               };
@@ -1332,13 +1336,21 @@ export const quizSpec = {
             const b = after[id];
             if (!a && !b) continue;
             if (!a || !b) {
-              // A control that exists in one state and not the other IS the
-              // defect: it is what moved its neighbours.
+              // The verdict is the one thing that legitimately appears with the
+              // answer - it is text inside the status row, not a box of its
+              // own, so the row's height is unchanged. Everything else that
+              // exists in one state only is the defect: it is what moved its
+              // neighbours.
+              if (id === "qbank-verdict" && !a && b) continue;
               problems.push(`${tag}: ${id} exists ${a ? "before" : "after"} the answer only`);
               continue;
             }
             if (Math.abs(a.x - b.x) > 1) problems.push(`${tag}: ${id} moved ${(b.x - a.x).toFixed(1)}px horizontally`);
+            // Vertically matters as much: the status box that appeared with the
+            // answer pushed every option down, and that is the shift he circled.
+            if (Math.abs(a.y - b.y) > 1) problems.push(`${tag}: ${id} moved ${(b.y - a.y).toFixed(1)}px vertically`);
             if (Math.abs(a.w - b.w) > 1) problems.push(`${tag}: ${id} resized ${(b.w - a.w).toFixed(1)}px`);
+            if (Math.abs(a.h - b.h) > 1) problems.push(`${tag}: ${id} changed height ${(b.h - a.h).toFixed(1)}px`);
           }
 
           // The primary keeps one label in tutor mode, whatever the state.

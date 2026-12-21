@@ -188,12 +188,53 @@ export function QuestionContent({
       {/* Choices (MCQ only) */}
       {qIsMCQ ? (
         <div className="mt-6 space-y-3" data-walkthrough="qbank-options">
-          <div id={choicesLabelId} className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
-            {qSubmitted
-              ? t("qbank.session.readOnly")
-              : question.multiple
-                ? t("qbank.session.selectMany")
-                : t("qbank.session.selectOne")}
+          {/* One line, in every state.
+              This used to be two: a caption ("Select one" / "READ ONLY
+              REVIEW"), then a bordered status box that only existed once the
+              answer landed - so submitting pushed every option down by the
+              box's height. The caption and the verdict are one row now, the
+              time is pinned to its end, and the row's height is fixed, so
+              nothing below it can move. Same rule as the action bar: the
+              state changes the words, never the geometry. The time block is
+              rendered in every state and only hidden (invisible, so it keeps
+              its space) before there is a time to show. */}
+          <div
+            data-walkthrough="qbank-choices-status"
+            className="mb-2 flex h-7 items-center justify-between gap-2 text-xs text-muted-foreground"
+          >
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span
+                id={choicesLabelId}
+                className="truncate font-semibold uppercase tracking-wider"
+              >
+                {qSubmitted
+                  ? t("qbank.session.readOnly")
+                  : question.multiple
+                    ? t("qbank.session.selectMany")
+                    : t("qbank.session.selectOne")}
+              </span>
+              {qSubmitted && (
+                <>
+                  <span aria-hidden className="shrink-0 opacity-40">·</span>
+                  <span
+                    data-walkthrough="qbank-verdict"
+                    className={`flex shrink-0 items-center gap-1 font-semibold ${questionIsCorrect(session, question, qIdx) ? "text-success" : "text-destructive"}`}
+                  >
+                    {questionIsCorrect(session, question, qIdx)
+                      ? <><Check className="size-3.5" />{t("qbank.session.correct")}</>
+                      : <><X className="size-3.5" />{t("qbank.session.incorrect")}</>}
+                  </span>
+                </>
+              )}
+            </div>
+            <span
+              data-walkthrough="qbank-time-spent"
+              className={`flex shrink-0 items-center gap-1 font-mono tabular-nums ${qTimeMs == null ? "invisible" : ""}`}
+            >
+              <Timer className="size-3.5" />
+              {qTimeMs != null ? formatMs(qTimeMs) : "0s"}
+              <span className="hidden font-sans opacity-60 sm:inline">{t("qbank.session.timeSpent")}</span>
+            </span>
           </div>
           {qSubmitted && (
             <p role="status" className="sr-only">
@@ -203,26 +244,6 @@ export function QuestionContent({
                   .join(", "),
               })}
             </p>
-          )}
-          {qSubmitted && (
-            <div className="mb-3 flex items-center gap-4 text-xs text-muted-foreground bg-muted/30 rounded-lg px-3 py-2 border border-border">
-              <div className="flex items-center gap-1.5">
-                {questionIsCorrect(session, question, qIdx) ? (
-                  <><Check className="size-3.5 text-success" /><span className="text-success font-semibold">{t("qbank.session.correct")}</span></>
-                ) : (
-                  <><X className="size-3.5 text-destructive" /><span className="text-destructive font-semibold">{t("qbank.session.incorrect")}</span></>
-                )}
-              </div>
-              <div className="flex items-center gap-1.5">
-                <Timer className="size-3.5" />
-                {qTimeMs != null ? (
-                  <span className="font-mono tabular-nums">{formatMs(qTimeMs)}</span>
-                ) : (
-                  <span className="font-mono tabular-nums opacity-60">—</span>
-                )}
-                <span className="opacity-60">{t("qbank.session.timeSpent")}</span>
-              </div>
-            </div>
           )}
           {(() => {
             const qTwoCol = twoColMap[qIdx] ?? false;
