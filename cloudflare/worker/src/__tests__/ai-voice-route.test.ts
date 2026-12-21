@@ -18,7 +18,12 @@ interface Harness {
   prepared: any[];
 }
 
-function harness(options: { config?: Record<string, unknown>; providers?: string[]; userId?: string } = {}): Harness {
+function harness(options: {
+  config?: Record<string, unknown>;
+  providers?: string[];
+  userId?: string;
+  plan?: Record<string, unknown>;
+} = {}): Harness {
   const ledger = new Map<string, number>();
   const upstream: any[] = [];
   const providers = options.providers ?? ["google"];
@@ -37,6 +42,7 @@ function harness(options: { config?: Record<string, unknown>; providers?: string
             protocol: "gemini-live/1",
             upstreamUrl: "wss://provider.example/session?access_token=secret-token",
             credential: "secret-token",
+            ...(options.plan ?? {}),
             descriptor: {
               provider: "google",
               model: "google/gemini-4-live",
@@ -150,6 +156,35 @@ describe("POST /v1/ai/voice/session", () => {
     );
     expect(response!.status).toBe(200);
     expect(h.upstream[0].model).toBe("google/gemini-4-live");
+  });
+
+  it("funds the session from the selected model's provider", async () => {
+    // An OpenAI model with an OpenAI key: the route must ask for that provider,
+    // not for Google.
+    const h = harness({
+      providers: ["openai"],
+      config: { voice: { model: "openai/gpt-live-1.2", priceMicrosPerMin: 50_000 } },
+      plan: { protocol: "openai-live/1", upstreamUrl: "wss://api.openai.com/v1/live/sessions" },
+    });
+    const response = await handleVoiceRoutes(withBody(h.ctx, "/v1/ai/voice/session", {}));
+    expect(response!.status).toBe(200);
+    const body = (await response!.json()) as any;
+    expect(body.funding).toBe("instance");
+    expect(h.upstream[0].model).toBe("openai/gpt-live-1.2");
+    expect(h.upstream[0].legacyKey).toBeUndefined();
+  });
+
+  it("refuses an OpenAI model on an instance that only has a Google key", async () => {
+    const h = harness({
+      providers: ["google"],
+      config: { voice: { model: "openai/gpt-live-1.2", priceMicrosPerMin: 50_000 } },
+    });
+    const response = await handleVoiceRoutes(withBody(h.ctx, "/v1/ai/voice/session", {}));
+    // No OpenAI key anywhere and no Google legacy column fallback for an OpenAI
+    // session: voice is off for this student rather than silently Google.
+    expect(response!.status).toBe(403);
+    expect(((await response!.json()) as any).code).toBe("ai_off");
+    expect(h.upstream).toHaveLength(0);
   });
 
   it("refuses when the admin turned voice off", async () => {

@@ -141,6 +141,12 @@ export interface VoiceProtocol {
   interrupt(): Record<string, unknown> | null;
   /** One upstream frame in, zero or more normalized events out. */
   parse(raw: string): VoiceEvent[];
+  /** True when the provider sends no end-of-turn event, so the relay ends the
+   *  turn when the student's next turn begins. */
+  turnEndsOnInput?: boolean;
+  /** True when the provider streams transcript fragments with no final, so the
+   *  relay assembles them into one final per turn. */
+  assemblesOutput?: boolean;
 }
 
 /** The provider's setup message for a client's `setup` frame. */
@@ -173,8 +179,83 @@ const GEMINI_LIVE: VoiceProtocol = {
   parse: parseFrame,
 };
 
+/**
+ * GPT-Live, over its WebSocket surface.
+ *
+ * Two facts decide the shape of this mapping. The project key is held by our
+ * relay, never by the browser, so the session is a relay like Gemini's - the
+ * difference is that the provider authenticates the socket with a bearer header
+ * instead of a minted token. And the model is full duplex: it sends no
+ * interruption event and no end-of-turn event, only transcript fragments, so
+ * the relay assembles a turn and decides when one ended (`turnEndsOnInput`,
+ * `assemblesOutput`).
+ */
+export function parseOpenAiFrame(raw: string): VoiceEvent[] {
+  let data: Record<string, unknown>;
+  try {
+    data = JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return [];
+  }
+  if (!data || typeof data !== "object") return [];
+  const type = typeof data.type === "string" ? data.type : "";
+  const delta = typeof data.delta === "string" ? data.delta : "";
+  switch (type) {
+    case "session.started":
+      return [{ type: "ready" }];
+    case "session.input_transcript.delta":
+      return delta ? [{ type: "input.partial", text: delta }] : [];
+    case "session.output_transcript.delta":
+      return delta ? [{ type: "output.partial", text: delta }] : [];
+    case "session.output_audio.delta":
+      // 24 kHz PCM16, base64, with no timing fields and no done event.
+      return delta ? [{ type: "audio.out", audio: delta, mimeType: "audio/pcm;rate=24000" }] : [];
+    case "error": {
+      const error = data.error as { message?: unknown } | null;
+      return [{ type: "error", message: typeof error?.message === "string" ? error.message : "Voice provider error" }];
+    }
+    default:
+      // session.closed, delegation and context events: the relay's own close and
+      // the app's own state cover them, and inventing an event here would be
+      // saying the provider said something it did not.
+      return [];
+  }
+}
+
+const OPENAI_LIVE: VoiceProtocol = {
+  id: "openai-live/1",
+  setup: (target, frame) => ({
+    type: "session.start",
+    session: {
+      model: target.modelId,
+      instructions: frame.systemPrompt,
+      audio: {
+        format: { type: "audio/pcm", rate: 24_000 },
+        output: { voice: target.voice },
+      },
+      // No backend: an OSCE patient needs no tools, and `null` selects client
+      // delegation with nothing to delegate.
+      delegation: null,
+    },
+  }),
+  // GPT-Live takes added context as `session.instructions.append` and
+  // `session.thinking.append` during a session; there is no replay frame, so a
+  // reconnecting session starts clean and the app keeps its own transcript.
+  history: () => null,
+  audio: (base64) => ({ type: "session.input_audio.append", audio: base64 }),
+  // No documented client event sends a typed user turn on this surface.
+  text: () => null,
+  // Full duplex: the model yields on its own, and the app stops its playback
+  // queue. There is no cancel frame to send.
+  interrupt: () => null,
+  parse: parseOpenAiFrame,
+  turnEndsOnInput: true,
+  assemblesOutput: true,
+};
+
 export const VOICE_PROTOCOLS: Record<string, VoiceProtocol> = {
   [GEMINI_LIVE.id]: GEMINI_LIVE,
+  [OPENAI_LIVE.id]: OPENAI_LIVE,
 };
 
 export function voiceProtocol(id: string): VoiceProtocol | null {

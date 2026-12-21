@@ -48,8 +48,10 @@ export interface RelaySession {
   priceMicrosPerMin: number;
   /** Single-use ticket the upgrade must present. */
   ticket: string;
-  /** The provider socket to open, credential included. Never leaves the server. */
+  /** The provider socket to open. Never leaves the server. */
   upstreamUrl: string;
+  /** Headers the socket needs, when the provider authenticates it directly. */
+  upstreamHeaders?: Record<string, string>;
   /** Which `osler-voice/1` mapping the far end speaks. */
   protocol: string;
   /** Hz the client sends at. */
@@ -71,6 +73,12 @@ function timingSafeEqual(a: string, b: string): boolean {
 }
 
 export class VoiceRelay extends DurableObject<Env> {
+  /** Output text the provider streams as fragments, kept until the turn ends.
+   *  In memory only: a hibernation mid-turn loses a caption, never a bill. */
+  private outputBuffer = "";
+  /** Whether the model has produced anything this turn, for the protocols that
+   *  have no end-of-turn event of their own. */
+  private modelSpoke = false;
   /** `/prepare` stores what the socket will need. `/stream` (an upgrade) opens
    *  the provider socket and pairs it with the browser. Nothing else exists:
    *  there is no read route, so a session's material has one way in and one way
@@ -104,6 +112,9 @@ export class VoiceRelay extends DurableObject<Env> {
         priceMicrosPerMin: Math.max(0, Math.floor(Number(body.priceMicrosPerMin) || 0)),
         ticket: String(body.ticket),
         upstreamUrl: String(body.upstreamUrl),
+        ...(body.upstreamHeaders && typeof body.upstreamHeaders === "object"
+          ? { upstreamHeaders: body.upstreamHeaders as Record<string, string> }
+          : {}),
         protocol: protocolId,
         inputRate: Math.floor(Number(body.inputRate) || 16_000),
         modelId: String(body.modelId ?? ""),
@@ -136,7 +147,7 @@ export class VoiceRelay extends DurableObject<Env> {
 
     // The provider socket first: if it cannot be opened there is no session, and
     // failing before the browser sees a 101 is the honest order.
-    const upstream = await this.openUpstream(state.upstreamUrl);
+    const upstream = await this.openUpstream(state.upstreamUrl, state.upstreamHeaders);
     if (!upstream) return new Response("The voice provider refused the session", { status: 502 });
 
     const pair = new WebSocketPair();
@@ -155,9 +166,9 @@ export class VoiceRelay extends DurableObject<Env> {
   /** Open the provider socket. A method rather than an inline call so the
    *  enforcement paths below can be driven without a provider: a test swaps
    *  this for a pair whose far end it holds. */
-  async openUpstream(url: string): Promise<WebSocket | null> {
+  async openUpstream(url: string, headers?: Record<string, string>): Promise<WebSocket | null> {
     try {
-      const response = await fetch(url, { headers: { Upgrade: "websocket" } });
+      const response = await fetch(url, { headers: { Upgrade: "websocket", ...(headers ?? {}) } });
       return (response as Response & { webSocket?: WebSocket | null }).webSocket ?? null;
     } catch {
       return null;
@@ -233,7 +244,7 @@ export class VoiceRelay extends DurableObject<Env> {
         }
         await this.ctx.storage.delete(SETUP_KEY).catch(() => undefined);
       }
-      for (const event of events) this.toClient(event);
+      for (const event of events) this.emit(event, protocol);
       if (events.some((event) => event.type === "error")) await this.finalize("provider_error");
     }
   }
@@ -272,6 +283,9 @@ export class VoiceRelay extends DurableObject<Env> {
     const durationMs = Math.max(0, Math.min(ceiling, Date.now() - startedAt));
     const costMicros = Math.round((state.priceMicrosPerMin * durationMs) / 60_000);
 
+    // Whatever the model had said by the time the session ended is still part
+    // of the conversation.
+    this.flushTurn();
     for (const ws of this.ctx.getWebSockets()) {
       try {
         ws.close(reason === "ceiling" ? 1000 : 1001, reason);
@@ -303,6 +317,42 @@ export class VoiceRelay extends DurableObject<Env> {
 
     await this.ctx.storage.deleteAlarm().catch(() => undefined);
     await this.ctx.storage.delete(STATE_KEY).catch(() => undefined);
+  }
+
+  /** One normalized event out, with the two things a protocol can leave to us:
+   *  assembling fragments into a turn's final text, and ending a turn when the
+   *  student speaks again. Both are no-ops for a provider that sends its own
+   *  boundaries, which is why they are flags on the protocol rather than
+   *  behaviour of the relay. */
+  private emit(event: VoiceEvent, protocol: VoiceProtocol): void {
+    if (event.type === "output.partial") {
+      this.modelSpoke = true;
+      if (protocol.assemblesOutput) this.outputBuffer += event.text ?? "";
+      this.toClient(event);
+      return;
+    }
+    if (event.type === "turn.end") {
+      this.flushTurn();
+      this.toClient(event);
+      return;
+    }
+    if (event.type === "input.partial" && protocol.turnEndsOnInput && this.modelSpoke) {
+      // The student's next turn means the model's turn is over.
+      this.flushTurn();
+      this.toClient({ type: "turn.end" });
+      this.toClient(event);
+      return;
+    }
+    if (event.type === "audio.out") this.modelSpoke = true;
+    this.toClient(event);
+  }
+
+  /** Emit the turn's assembled text as one final, if there is any. */
+  private flushTurn(): void {
+    const text = this.outputBuffer.trim();
+    this.outputBuffer = "";
+    this.modelSpoke = false;
+    if (text) this.toClient({ type: "output.final", text });
   }
 
   private toClient(event: VoiceEvent): void {

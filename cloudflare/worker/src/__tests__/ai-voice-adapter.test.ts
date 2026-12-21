@@ -9,6 +9,10 @@ import {
   usageFromMetadata,
 } from "../../../ai-worker/src/voice.ts";
 import { VOICE_PROTOCOLS } from "../voice-protocol";
+// Transcribed from OpenAI's published event shapes on 21 Dec 2026, not captured
+// from a live session: there is no OpenAI key in this environment. Every frame
+// here is one the docs show; the file says so in each entry's note.
+import openAiFixture from "./fixtures/openai-live-1.2.documented.json";
 
 // The seam's two halves, against a recorded Gemini Live handshake: the setup
 // message a relay would send, and the frames it would receive. Pure functions,
@@ -189,5 +193,94 @@ describe("voice adapter: usage", () => {
 
   it("answers zeros rather than throwing on a frame with no usage", () => {
     expect(usageFromMetadata({})).toEqual({ input: 0, output: 0, cachedInput: 0 });
+  });
+});
+
+/* ── The second provider ────────────────────────────────────────────────── */
+
+describe("voice adapter: GPT-Live", () => {
+  const entry = findVoiceModel("openai/gpt-live-1.2")!;
+  const request = { userId: "u1", funding: "instance" as const, feature: "voice", model: entry.id, maxSeconds: 600 };
+
+  it("is a catalog row with its own rate, voices and transport", () => {
+    expect(entry).toBeTruthy();
+    expect(entry.provider).toBe("openai");
+    expect(entry.model).toBe("gpt-live-1.2");
+    // $0.05/minute, and 24 kHz in both directions.
+    expect(entry.priceMicrosPerMin).toBe(50_000);
+    expect(entry.inputRate).toBe(24_000);
+    expect(entry.outputRate).toBe(24_000);
+    expect(entry.voices.length).toBeGreaterThan(0);
+    expect(entry.transport).toBe("relay");
+  });
+
+  it("plans a relay session that authenticates the socket, without minting anything", async () => {
+    let fetched = 0;
+    const fakeFetch = (async () => {
+      fetched += 1;
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const plan = await planVoiceSession(entry, "sk-test-key", request, fakeFetch);
+
+    // No token to mint: the key authenticates the socket the relay opens.
+    expect(fetched).toBe(0);
+    expect(plan.transport).toBe("relay");
+    expect(plan.protocol).toBe("openai-live/1");
+    expect(plan.upstreamUrl).toBe("wss://api.openai.com/v1/live/sessions");
+    expect(plan.upstreamHeaders?.authorization).toBe("Bearer sk-test-key");
+    expect(plan.descriptor).toMatchObject({ inputRate: 24_000, outputRate: 24_000, voice: "marin" });
+    // The key itself is not part of anything the browser receives.
+    expect(JSON.stringify(plan.descriptor)).not.toContain("sk-test-key");
+  });
+
+  it("refuses a provider with no adapter instead of guessing", async () => {
+    const orphan = { ...entry, provider: "workers-ai" as const, id: "workers-ai/some-live-model" };
+    await expect(planVoiceSession(orphan, "k", { ...request, model: orphan.id }, fetch as unknown as typeof fetch)).rejects.toThrow(
+      "workers-ai: no voice adapter",
+    );
+  });
+
+  it("maps the provider's documented frames to normalized events", () => {
+    const openai = VOICE_PROTOCOLS["openai-live/1"];
+    for (const entryOfFixture of openAiFixture) {
+      expect(openai.parse(entryOfFixture.frame), entryOfFixture.note).toEqual(entryOfFixture.expect);
+    }
+  });
+
+  it("builds the setup message the provider's own example shows", () => {
+    const openai = VOICE_PROTOCOLS["openai-live/1"];
+    const frame = openai.setup(
+      { modelId: "gpt-live-1.2", voice: "marin" },
+      { type: "setup", systemPrompt: "You are the patient.", transcripts: true, history: [] },
+    ) as any;
+    expect(frame.type).toBe("session.start");
+    expect(frame.session.model).toBe("gpt-live-1.2");
+    expect(frame.session.instructions).toBe("You are the patient.");
+    expect(frame.session.audio.format).toEqual({ type: "audio/pcm", rate: 24_000 });
+    expect(frame.session.audio.output.voice).toBe("marin");
+    // No backend: client delegation with nothing to delegate.
+    expect(frame.session.delegation).toBeNull();
+  });
+
+  it("sends microphone audio and declines frames this surface has no event for", () => {
+    const openai = VOICE_PROTOCOLS["openai-live/1"];
+    expect(openai.audio("AAECAwQ=", 24_000)).toEqual({ type: "session.input_audio.append", audio: "AAECAwQ=" });
+    // No typed-turn event and no cancel frame are documented; saying so is
+    // better than inventing one.
+    expect(openai.text("hello")).toBeNull();
+    expect(openai.interrupt()).toBeNull();
+    expect(openai.history({ type: "setup", systemPrompt: "p", transcripts: true, history: [{ role: "user", text: "hi" }] })).toBeNull();
+  });
+
+  it("tells the relay that this provider leaves turn assembly to us", () => {
+    const openai = VOICE_PROTOCOLS["openai-live/1"];
+    const gemini = VOICE_PROTOCOLS["gemini-live/1"];
+    expect(openai.assemblesOutput).toBe(true);
+    expect(openai.turnEndsOnInput).toBe(true);
+    // Gemini sends its own turnComplete and its own finished transcript, so the
+    // relay must not assemble a second one.
+    expect(gemini.assemblesOutput).toBeUndefined();
+    expect(gemini.turnEndsOnInput).toBeUndefined();
   });
 });

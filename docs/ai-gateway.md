@@ -153,6 +153,15 @@ client sends. Voice writes the same counters as chat
 (`ai_calls_inst`, `ai_cost_micros_inst`) plus `ai_voice_ms_inst`, so the caps
 and the usage chart cannot disagree.
 
+**Two providers, one seam.** `google/gemini-4-live` and `openai/gpt-live-1.2`
+are both catalog rows, both relayed, and both chosen the same way - the admin's
+`ai.voice.model` decides, and the provider is that model's provider. They differ
+in exactly one place: Gemini authenticates the socket with a token this worker
+mints, GPT-Live authenticates it with the instance's own project key, which the
+relay holds and the browser never sees. Adding a third means a catalog row, a
+branch in `planVoiceSession`, and a mapping in `voice-protocol.ts` - the relay
+does not change.
+
 **The transport is a relay, and that is what makes the ceiling real.** The
 browser connects to `/v1/ai/voice/:id/stream?ticket=…` on this worker; a Durable
 Object (`voice-relay.ts`) holds the provider socket and translates both ways. It
@@ -165,7 +174,16 @@ the server.
 What the browser speaks over that socket is `osler-voice/1`
 (`voice-protocol.ts`): `setup`, `audio.in`, `text.in`, `interrupt` out;
 `ready`, `input.*`, `output.*`, `audio.out`, `interrupted`, `turn.end`, `error`
-back. No provider name, host or event name reaches the app.
+back. No provider name, host or event name reaches the app. The mapping is a
+`VoiceProtocol` object in a registry, keyed by the id the session advertises, so
+the relay asks the session's protocol rather than importing a provider's
+functions.
+
+A protocol can leave two things to the relay, and GPT-Live leaves both: it sends
+transcript fragments with no final, and no end-of-turn event at all. So
+`assemblesOutput` makes the relay assemble one final per turn, and
+`turnEndsOnInput` makes it end the turn when the student speaks again. Gemini
+sends its own, so both flags are absent there and nothing changes.
 
 **Voice has its own budget.** `ai.voice.usdPerDay`, `usdPerDayPerStudent` and
 `minutesPerDayPerStudent` are separate from the chat caps and are written to

@@ -88,6 +88,29 @@ const GEMINI_LIVE = (model: string, label: string, id = `google/${model}`): Voic
   transport: "relay",
 });
 
+/** GPT-Live, priced and shaped from OpenAI's own pages (read 21 Dec 2026).
+ *  The video rate is $0.07/minute; video is not wired, so it is recorded here
+ *  and nowhere else. Voices: `marin` is the one the provider's own examples use;
+ *  the list is short because it is the list we have seen, not the list that
+ *  exists. */
+const OPENAI_LIVE_ENTRY: VoiceModelEntry = {
+  id: "openai/gpt-live-1.2",
+  provider: "openai",
+  model: "gpt-live-1.2",
+  label: "GPT-Live-1.2",
+  // PCM16 at 24 kHz in both directions, per the provider's own example.
+  inputRate: 24_000,
+  outputRate: 24_000,
+  voices: ["marin"],
+  // Transcript deltas arrive on every session; there is no opt-in flag.
+  transcripts: "always",
+  // $0.05/minute active audio. With video it is $0.07.
+  priceMicrosPerMin: 50_000,
+  // Relayed: the project key cannot be handed to a browser, so our worker holds
+  // the socket exactly as it does for Gemini.
+  transport: "relay",
+};
+
 export const VOICE_CATALOG: readonly VoiceModelEntry[] = [
   GEMINI_LIVE("gemini-4-live", "Gemini 4 Live"),
   GEMINI_LIVE("gemini-4-live-translate", "Gemini 4 Live Translate"),
@@ -95,6 +118,7 @@ export const VOICE_CATALOG: readonly VoiceModelEntry[] = [
   GEMINI_LIVE("gemini-3.8-live-extended-thinking", "Gemini 3.8 Live Extended Thinking"),
   GEMINI_LIVE("gemini-3.1-flash-live-preview", "Gemini 3.1 Flash Live"),
   GEMINI_LIVE("gemini-2.5-flash-native-audio-preview-12-2025", "Gemini 2.5 Flash Native Audio"),
+  OPENAI_LIVE_ENTRY,
 ];
 
 export const DEFAULT_VOICE_MODEL = "google/gemini-4-live";
@@ -136,6 +160,10 @@ export interface VoicePlan {
   /** The credential on its own, for a caller that has to hand it to something
    *  other than a browser (the legacy token route). */
   credential?: string;
+  /** Headers the relay must send when it opens `upstreamUrl`. A provider that
+   *  authenticates the socket itself (rather than with a minted token) puts its
+   *  credential here, which never leaves the server. */
+  upstreamHeaders?: Record<string, string>;
   descriptor: VoiceDescriptor;
   expiresAt: string;
 }
@@ -241,7 +269,21 @@ export async function planVoiceSession(
       expiresAt,
     };
   }
-  // Nothing else ships yet. Reaching here means a catalog row was added without
-  // an adapter, which is a build-time mistake rather than a user error.
+  if (entry.provider === "openai") {
+    // No mint: the project key authenticates the socket, and the relay is the
+    // only thing that ever holds it. The session's life is the ceiling, so the
+    // "expiry" is the ceiling plus a minute of clock slack.
+    const lifetime = Math.min(60 * 60 * 1000, Math.max(60_000, request.maxSeconds * 1000 + 60_000));
+    return {
+      transport: entry.transport,
+      protocol: "openai-live/1",
+      upstreamUrl: "wss://api.openai.com/v1/live/sessions",
+      upstreamHeaders: { authorization: `Bearer ${key}` },
+      descriptor,
+      expiresAt: new Date(Date.now() + lifetime).toISOString(),
+    };
+  }
+  // A catalog row without an adapter is a build-time mistake rather than a user
+  // error, and it says so instead of guessing.
   throw new VoiceUnavailable("unsupported_model", `${entry.provider}: no voice adapter`);
 }

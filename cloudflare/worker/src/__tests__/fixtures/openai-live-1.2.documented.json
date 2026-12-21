@@ -1,0 +1,42 @@
+[
+  {
+    "note": "session accepted; the resolved configuration and id come back with it",
+    "frame": "{\"type\":\"session.started\",\"session\":{\"id\":\"sess_01\",\"model\":\"gpt-live-1.2\",\"audio\":{\"format\":{\"type\":\"audio/pcm\",\"rate\":24000}}}}",
+    "expect": [{ "type": "ready" }]
+  },
+  {
+    "note": "the caller's speech, as fragments with timeline positions",
+    "frame": "{\"type\":\"session.input_transcript.delta\",\"event_id\":\"event_transcript_1\",\"delta\":\"I have had the pain for\",\"start_ms\":1000,\"end_ms\":1200}",
+    "expect": [{ "type": "input.partial", "text": "I have had the pain for" }]
+  },
+  {
+    "note": "the assistant's speech, as fragments; there is no final and no turn boundary",
+    "frame": "{\"type\":\"session.output_transcript.delta\",\"event_id\":\"event_transcript_2\",\"delta\":\"Since when exactly?\",\"start_ms\":1500,\"end_ms\":1800}",
+    "expect": [{ "type": "output.partial", "text": "Since when exactly?" }]
+  },
+  {
+    "note": "spoken audio: base64 PCM16 at 24 kHz, with no timing fields and no done event",
+    "frame": "{\"type\":\"session.output_audio.delta\",\"event_id\":\"event_audio_1\",\"delta\":\"AAECAwQ=\"}",
+    "expect": [{ "type": "audio.out", "audio": "AAECAwQ=", "mimeType": "audio/pcm;rate=24000" }]
+  },
+  {
+    "note": "a provider error arrives as an event, not as a close",
+    "frame": "{\"type\":\"error\",\"error\":{\"message\":\"Incorrect API key provided\"}}",
+    "expect": [{ "type": "error", "message": "Incorrect API key provided" }]
+  },
+  {
+    "note": "final usage arrives only here; the relay bills from its own clock, so it maps to nothing",
+    "frame": "{\"type\":\"session.closed\",\"usage\":{\"audio\":{\"input_ms\":480000,\"output_ms\":210000}}}",
+    "expect": []
+  },
+  {
+    "note": "an empty fragment is not a caption",
+    "frame": "{\"type\":\"session.output_transcript.delta\",\"event_id\":\"event_transcript_3\",\"delta\":\"\",\"start_ms\":1900,\"end_ms\":1900}",
+    "expect": []
+  },
+  {
+    "note": "anything that is not JSON is dropped rather than guessed at",
+    "frame": "ping",
+    "expect": []
+  }
+]

@@ -488,8 +488,36 @@ Then the admin screen:
   one that binds first, with `scripts/test-voice-budget.mjs` in the build chain.
 - The admin's model wins over a student's local pick whenever the instance pays.
 
+Then the second provider:
+
+- `voice-protocol.ts` became a registry of `VoiceProtocol` objects
+  (`gemini-live/1`, `openai-live/1`), so a new provider is a mapping and not a
+  branch in the relay.
+- `openai/gpt-live-1.2` is a catalog row: 24 kHz both ways, $0.05/minute,
+  transport `relay`, protocol `openai-live/1`. The plan needs no mint - the
+  project key authenticates the socket the relay opens, and the key never leaves
+  the server.
+- The funding provider follows the selected model: an OpenAI model on an
+  instance with only a Google key is refused, not silently run on Google.
+
+What is proved, and by what:
+
+| Claim | Proved by |
+|---|---|
+| GPT-Live is selectable and planned | adapter tests: catalog row, plan with a bearer header and no mint |
+| A model with no adapter is refused | adapter test: `workers-ai` entry throws `unsupported_model` |
+| The frame mapping is right | a fixture transcribed from the provider's documented event shapes, **not captured** - there is no key here |
+| A session on the second provider opens, maps and bills | relay tests against a real Durable Object with the provider socket standing in |
+| The price is the row's, and an override is visible | `scripts/test-voice-budget.mjs` |
+
+What a live OpenAI key would prove that no fixture can: that `gpt-live-1.2`
+accepts our `session.start` - model id, 24 kHz format, `delegation: null` - and
+that our frame names are the wire's, so a real conversation starts, speaks and
+closes.
+
 Deliberately not yet: the `kind: chat | live` unification of the two catalogs,
-and a rendered look at the new panel (no app runtime in this environment).
+video input, and a rendered look at the panel (no app runtime in this
+environment).
 
 ### The check this branch cannot close: a person has to hear it
 

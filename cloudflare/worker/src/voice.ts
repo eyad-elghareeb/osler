@@ -85,6 +85,7 @@ interface VoicePlanResponse {
   transport?: "websocket" | "relay" | "webrtc";
   protocol?: string;
   upstreamUrl?: string;
+  upstreamHeaders?: Record<string, string>;
   descriptor?: {
     provider?: string;
     model?: string;
@@ -127,16 +128,37 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
   const body = await ctx.readJson(request);
   const requestedModel = typeof body?.model === "string" ? body.model.trim() : "";
 
-  // ── Who pays ──
-  // Instance first: the instance's own key is what the owner configured, and it
-  // is what makes voice work for a student who has no key of their own. The
-  // student's legacy Gemini column is the fallback that keeps voice working for
-  // anyone who set it up before voice was instance-funded; it disappears when
-  // that column is retired into the router's key store.
-  const instanceKeyed = await instanceHasProvider(env, "google");
-  const legacyKey = instanceKeyed ? null : await legacyGeminiKey(env, userId);
-  const funding: Funding = instanceKeyed ? "instance" : legacyKey ? "student" : "instance";
-  if (!instanceKeyed && !legacyKey) {
+  // ── Who pays, and therefore which provider ──
+  //
+  // The instance pays for the model the admin configured, so the provider is
+  // that model's provider - not a fixed one. If the instance has no key for it,
+  // the only fallback is the student's own Google key in the legacy column,
+  // which can only fund a Google session. Anything else is off, rather than
+  // quietly running a different provider than the one the admin selected.
+  const adminProvider = (voice.model.split("/")[0] || "google").trim();
+  const instanceKeyed = await instanceHasProvider(env, adminProvider);
+  let funding: Funding;
+  let model: string;
+  let legacyKey: string | null = null;
+  if (instanceKeyed) {
+    funding = "instance";
+    // A student's local pick must not move the instance's bill onto another
+    // model; the admin's choice wins whenever the instance pays.
+    model = voice.model;
+  } else if (adminProvider === "google" || requestedModel.startsWith("google/")) {
+    legacyKey = await legacyGeminiKey(env, userId);
+    if (!legacyKey) {
+      return ctx.json(
+        { error: "Voice is not available for this account", code: "ai_off", canAddKey: false },
+        403,
+        origin,
+        log,
+      );
+    }
+    // The student's own key, the student's own model.
+    funding = "student";
+    model = requestedModel || voice.model;
+  } else {
     return ctx.json(
       { error: "Voice is not available for this account", code: "ai_off", canAddKey: false },
       403,
@@ -144,12 +166,7 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
       log,
     );
   }
-
-  // Which model runs is the admin's decision whenever the instance pays: a
-  // student's local pick must not move the instance's bill onto a different
-  // model. It still applies when the student funds the session with their own
-  // key, because then it is their bill.
-  const model = funding === "student" && requestedModel ? requestedModel : voice.model;
+  const provider = (model.split("/")[0] || "google").trim();
 
   if (!(await ctx.rateLimitUser(userId, "ai:voice"))) {
     return ctx.json({ error: "Too many voice sessions" }, 429, origin, log);
@@ -231,7 +248,7 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
        (id, user_id, provider, model, funding, started_at, max_seconds, price_micros_per_min)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   )
-    .bind(id, userId, "google", model, funding, startedAt, voice.maxSecondsPerSession, priceMicrosPerMin)
+    .bind(id, userId, provider, model, funding, startedAt, voice.maxSecondsPerSession, priceMicrosPerMin)
     .run();
 
   const upstream = await callAiWorker(env, "/voice/session", {
@@ -297,6 +314,7 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
           priceMicrosPerMin,
           ticket,
           upstreamUrl: plan.upstreamUrl,
+          ...(plan.upstreamHeaders ? { upstreamHeaders: plan.upstreamHeaders } : {}),
           protocol: plan.protocol ?? "gemini-live/1",
           inputRate: plan.descriptor.inputRate ?? 16_000,
           modelId: plan.descriptor.modelId ?? "",

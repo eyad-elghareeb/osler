@@ -52,6 +52,9 @@ interface Harness {
   upstream: WebSocket;
   /** The browser end of the relay socket. */
   client: WebSocket;
+  /** What the object passed to openUpstream, so a provider's own auth is
+   *  observable. */
+  openArgs: Array<{ url: string; headers?: Record<string, string> }>;
 }
 
 /** Prepare a session and open it, with the provider socket replaced by a pair
@@ -61,6 +64,10 @@ async function openSession(opts: {
   priceMicrosPerMin?: number;
   funding?: "student" | "instance";
   userId?: string;
+  protocol?: string;
+  modelId?: string;
+  voice?: string;
+  upstreamHeaders?: Record<string, string>;
 } = {}): Promise<Harness> {
   const id = sessionId();
   const userId = opts.userId ?? "student-1";
@@ -88,10 +95,11 @@ async function openSession(opts: {
         priceMicrosPerMin,
         ticket,
         upstreamUrl: "wss://provider.invalid/session",
-        protocol: "gemini-live/1",
+        ...(opts.upstreamHeaders ? { upstreamHeaders: opts.upstreamHeaders } : {}),
+        protocol: opts.protocol ?? "gemini-live/1",
         inputRate: 16_000,
-        modelId: "gemini-4-live",
-        voice: "Charon",
+        modelId: opts.modelId ?? "gemini-4-live",
+        voice: opts.voice ?? "Charon",
       }),
     }),
   );
@@ -100,8 +108,10 @@ async function openSession(opts: {
   // Swap the provider socket for a pair the object can accept and the test can
   // hold the other end of. Everything stays inside the object's isolate.
   let upstream: WebSocket | null = null;
+  const openArgs: Array<{ url: string; headers?: Record<string, string> }> = [];
   await runInDurableObject(stub, (instance: any) => {
-    instance.openUpstream = async () => {
+    instance.openUpstream = async (url: string, headers?: Record<string, string>) => {
+      openArgs.push({ url, headers });
       const pair = new WebSocketPair();
       // The far end is kept, not accepted: accepting it here would claim the
       // pair and the object could not accept the other end.
@@ -124,7 +134,7 @@ async function openSession(opts: {
     peer.accept();
     peer.addEventListener("message", (event: MessageEvent) => sent.push(String(event.data)));
   });
-  return { id, stub, sent, upstream: upstream as unknown as WebSocket, client };
+  return { id, stub, sent, upstream: upstream as unknown as WebSocket, client, openArgs };
 }
 
 async function row(id: string) {
@@ -272,5 +282,78 @@ describe("voice relay: the ticket window", () => {
   it("is short enough that an abandoned prepare cannot hold a session for long", () => {
     expect(VOICE_TICKET_TTL_MS).toBeLessThanOrEqual(5 * 60_000);
     expect(VOICE_TICKET_TTL_MS).toBeGreaterThan(60_000);
+  });
+});
+
+describe("voice relay: a session on the second provider", () => {
+  it("opens the provider socket with its own auth and maps its frames", async () => {
+    const h = await openSession({
+      protocol: "openai-live/1",
+      modelId: "gpt-live-1.2",
+      voice: "marin",
+      upstreamHeaders: { authorization: "Bearer sk-test-key" },
+    });
+
+    // The project key is on the socket the object opened, and nowhere else.
+    expect(h.openArgs[0].headers?.authorization).toBe("Bearer sk-test-key");
+
+    // The client's setup becomes the provider's session.start.
+    h.client.send(
+      JSON.stringify({ type: "setup", systemPrompt: "You are the patient.", transcripts: true, history: [] }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const start = JSON.parse(h.sent[0]);
+    expect(start.type).toBe("session.start");
+    expect(start.session.model).toBe("gpt-live-1.2");
+    expect(start.session.audio.format).toEqual({ type: "audio/pcm", rate: 24_000 });
+    expect(start.session.delegation).toBeNull();
+
+    // Microphone audio is forwarded as the provider's append event.
+    h.client.send(JSON.stringify({ type: "audio.in", audio: "AAECAwQ=" }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(JSON.parse(h.sent[1])).toEqual({ type: "session.input_audio.append", audio: "AAECAwQ=" });
+
+    // The provider streams fragments with no boundary; the client sees them as
+    // partials, and one assembled final when the student speaks again.
+    const frames: any[] = [];
+    h.client.addEventListener("message", (event: MessageEvent) => frames.push(JSON.parse(String(event.data))));
+
+    await runInDurableObject(h.stub, (instance: any) => {
+      const peer = instance.__peer as WebSocket;
+      peer.send(JSON.stringify({ type: "session.output_transcript.delta", delta: "Since " }));
+      peer.send(JSON.stringify({ type: "session.output_transcript.delta", delta: "when?" }));
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await runInDurableObject(h.stub, (instance: any) => {
+      const peer = instance.__peer as WebSocket;
+      peer.send(JSON.stringify({ type: "session.input_transcript.delta", delta: "Three days." }));
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(frames.filter((f) => f.type === "output.partial").map((f) => f.text)).toEqual(["Since ", "when?"]);
+    expect(frames.find((f) => f.type === "output.final")?.text).toBe("Since when?");
+    const finalIndex = frames.findIndex((f) => f.type === "output.final");
+    expect(frames[finalIndex + 1].type).toBe("turn.end");
+    expect(frames[finalIndex + 2]).toEqual({ type: "input.partial", text: "Three days." });
+  });
+
+  it("still bills a session on the second provider at its own rate", async () => {
+    const h = await openSession({
+      protocol: "openai-live/1",
+      modelId: "gpt-live-1.2",
+      priceMicrosPerMin: 50_000,
+      maxSeconds: 600,
+    });
+    await runInDurableObject(h.stub, async (instance: any) => {
+      const state = await instance.ctx.storage.get("session");
+      await instance.ctx.storage.put("session", { ...state, startedAt: Date.now() - 120_000 });
+      instance.ctx.getWebSockets("client")[0].close(1000, "client_closed");
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const closed = await row(h.id);
+    expect(closed.duration_ms).toBeGreaterThan(110_000);
+    // Two minutes at $0.05.
+    expect(closed.cost_micros).toBeGreaterThan(95_000);
+    expect(closed.cost_micros).toBeLessThan(105_000);
   });
 });
