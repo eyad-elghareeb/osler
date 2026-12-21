@@ -488,6 +488,45 @@ const aiSavePlacementFlow = {
   },
 };
 
+/**
+ * How much of a region in a screenshot differs from the image's own background.
+ *
+ * The background is sampled from the top-left of the shot rather than assumed to
+ * be white: a dark theme or a tinted panel would otherwise make every region look
+ * like content, which is a check passing for the wrong reason.
+ */
+async function inkInShot(path, region) {
+  try {
+    const { PNG } = await import("pngjs");
+    const { readFileSync } = await import("node:fs");
+    const png = PNG.sync.read(readFileSync(path));
+    const at = (x, y) => {
+      const i = (png.width * Math.min(png.height - 1, Math.max(0, y)) + Math.min(png.width - 1, Math.max(0, x))) * 4;
+      return [png.data[i], png.data[i + 1], png.data[i + 2]];
+    };
+    const bg = at(2, 2);
+    // Interior only: two pixels in from each edge, and below the first line of the
+    // row, so a border or a header rule cannot count as content.
+    const x0 = region.x + 2;
+    const x1 = Math.min(png.width - 1, region.x + region.w - 2);
+    const y0 = region.y + Math.min(10, Math.max(2, Math.floor(region.h / 3)));
+    const y1 = Math.min(png.height - 1, region.y + region.h - 2);
+    let differing = 0;
+    let total = 0;
+    for (let y = y0; y <= y1; y += 2) {
+      for (let x = x0; x <= x1; x += 2) {
+        const [r, g, b] = at(x, y);
+        total += 1;
+        if (Math.abs(r - bg[0]) + Math.abs(g - bg[1]) + Math.abs(b - bg[2]) > 24) differing += 1;
+      }
+    }
+    if (!total) return { error: "the region is outside the image" };
+    return { fraction: differing / total };
+  } catch (error) {
+    return { error: String(error?.message || error).split("\n")[0].slice(0, 100) };
+  }
+}
+
 export const settingsSpec = {
   name: "settings",
   role: "student",
@@ -564,6 +603,132 @@ export const settingsSpec = {
         const hard = hardErrors();
         if (hard.length) throw new Error(`console errors while walking settings: ${hard.slice(0, 2).join(" | ")}`);
         return `${walked.length} sections rendered`;
+      },
+    },
+    {
+      name: "the Cloudflare panel shows live readings, each with its provenance",
+      covers: ["/admin/analytics"],
+      role: "admin",
+      route: "/admin/analytics",
+      async run({ page }) {
+        // The screen exists to save him a tab, so the evidence is the picture and
+        // the numbers in it. The payload is a fixture (world.mjs) standing in for
+        // his account's readings: this proves the layout and the provenance
+        // chips, never that his instance reports these figures.
+        const problems = [];
+        const shots = [];
+        for (const [tag, size] of [["desktop", { width: 1280, height: 900 }], ["tablet", { width: 820, height: 1180 }]]) {
+          await page.setViewportSize(size);
+          await page.goto(`${BASE}/admin/analytics`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+          // The Cloudflare section lives on the Performance tab, not on the
+          // default Platform usage tab: looking for it there is why the first
+          // run reported "no Cloudflare section" with the page rendering fine.
+          // The tab strip is a SegmentedControl: a role=radiogroup of
+          // role=radio buttons, so neither getByRole("tab") nor
+          // getByRole("button", {name}) matches it - the first version clicked
+          // nothing and reported the panel missing.
+          const perfTab = page.getByRole("radio", { name: /performance|الأداء/i }).first();
+          const clicked = await perfTab.click({ timeout: 15_000 }).then(() => true).catch(() => false);
+          if (!clicked) {
+            problems.push(`${tag}: the Performance tab could not be selected, so the Cloudflare section was never mounted`);
+            continue;
+          }
+          await page.waitForTimeout(1200);
+          const heading = page.getByText(/cloudflare/i).first();
+          const found = await heading.waitFor({ timeout: 60_000 }).then(() => true).catch(() => false);
+          if (!found) {
+            problems.push(`${tag}: no Cloudflare section on /admin/analytics`);
+            continue;
+          }
+          // The panel is the dashboard section that carries BOTH the quota title
+          // and the D1 rows. Taking the LAST section that mentions Cloudflare
+          // picked the inner "three things the quota numbers cannot tell you"
+          // block, so the section text had no D1 row while the page did, and the
+          // flow failed on its own locator rather than on the panel. `.first()`
+          // is the outer section in document order.
+          const panel = page
+            .locator("section")
+            .filter({ hasText: /Free Tier & Quotas/i })
+            .filter({ hasText: /\bD1\b/ })
+            .first();
+          const hasPanel = await panel.count();
+          const section = hasPanel ? panel : page.locator('section:has-text("Cloudflare")').first();
+          const path = `/tmp/e2e-ui-shots/admin-cloudflare-live-${tag}.png`;
+          // An element screenshot does not scroll the page, so anything that
+          // reveals itself on intersection stays unpainted while its box still
+          // reserves the height - which is why the first shots had a blank
+          // lower half with the D1 tables, Turnstile, Deployments and the
+          // throttles in the DOM but not in the pixels. Walk the panel in
+          // viewport-sized steps so every block is scrolled into view once,
+          // then shoot. The paint check below is what makes this provable
+          // rather than a hope.
+          const panelBox = await section.boundingBox();
+          const step = Math.max(240, Math.floor((size.height ?? 900) * 0.75));
+          for (let y = 0; y < Math.ceil((panelBox?.height ?? 0) / step); y++) {
+            await page.evaluate((offset) => window.scrollBy(0, offset), step).catch(() => {});
+            await page.waitForTimeout(150);
+          }
+          await section.scrollIntoViewIfNeeded().catch(() => {});
+          await page.waitForTimeout(500);
+          await section.screenshot({ path }).catch(() => {});
+          shots.push(path);
+
+          // PAINTED, not merely present. The first version of this check used
+          // document.elementFromPoint, which proves a box is hit-testable and
+          // says nothing about what is inside it - an opacity-0 block is
+          // hit-testable, so it reported "painted" for a region the screenshot
+          // shows as blank. The screenshot is the ground truth, so the check
+          // reads the pixels: for each block, sample its interior (inside the
+          // border, below the header) and compare against the background colour
+          // sampled from the same image, so a dark theme or a tinted panel cannot
+          // make a blank region read as content.
+          const regions = await section.evaluate((root) => {
+            const rootRect = root.getBoundingClientRect();
+            const out = [];
+            for (const text of ["analytics_events", "Analytics Daily Write Cap"]) {
+              const node = [...root.querySelectorAll("*")].find(
+                (el) => el.children.length === 0 && (el.textContent || "").includes(text),
+              );
+              if (!node) {
+                out.push({ text, missing: "not in the section" });
+                continue;
+              }
+              const row = node.closest("tr") || node.closest("div") || node;
+              row.scrollIntoView({ block: "center" });
+              const r = row.getBoundingClientRect();
+              out.push({
+                text,
+                x: Math.max(0, Math.round(r.left - rootRect.left)),
+                y: Math.max(0, Math.round(r.top - rootRect.top)),
+                w: Math.round(r.width),
+                h: Math.round(r.height),
+              });
+            }
+            return out;
+          }).catch((error) => [{ text: "the sample could not be taken", missing: String(error?.message || error) }]);
+
+          for (const region of regions) {
+            if (region.missing) {
+              problems.push(`${tag}: ${region.text} (${region.missing})`);
+              continue;
+            }
+            const ink = await inkInShot(path, region);
+            if (ink.error) {
+              problems.push(`${tag}: ${region.text} could not be measured in the shot (${ink.error})`);
+            } else if (ink.fraction < 0.015) {
+              // Calibrated on real shots rather than guessed: in the panel that
+              // rendered blank, a 540px-tall region of the lower half measured
+              // 0.8% differing pixels, while a region carrying the quota cards
+              // measured 11.4%. 1.5% separates them with room on both sides.
+              problems.push(
+                `${tag}: ${region.text} is in the DOM but nothing is painted where it sits ` +
+                  `(${(ink.fraction * 100).toFixed(2)}% of the sampled pixels differ from the background)`,
+              );
+            }
+          }
+        }
+        if (problems.length) throw new Error(`the Cloudflare panel did not render: ${problems.join("; ")}`);
+        return `live panel with its chips and numbers; ${shots.join(", ")}`;
       },
     },
   ],

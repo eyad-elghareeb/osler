@@ -1623,10 +1623,12 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
  * Each query is isolated (own try/catch): a schema drift in one dataset
  * degrades that section to the estimate instead of failing the endpoint.
  * Results are cached in-isolate for 5 minutes; one panel load costs at most
- * 4 GraphQL subrequests + 1 REST GET (D1 file sizes). D1 row metering has
- * no confirmed per-database GraphQL schema, so D1 reads/writes stay
- * estimated from real table counts — check the dashboard (Workers & Pages →
- * D1 → Metrics) for the billed numbers. Full setup: docs/cloudflare-analytics.md.
+ * 4 GraphQL subrequests + 1 REST GET (D1 file sizes) for the gauges, plus the
+ * separate probes in ./cloudflare-live for D1 row metering, Worker errors,
+ * Turnstile outcomes and deployments. D1 rows read/written come from
+ * d1AnalyticsAdaptiveGroups (Cloudflare's own metered numbers); the per-table
+ * estimates stay as the fallback when that query cannot answer.
+ * Full setup: docs/cloudflare-analytics.md.
  */
 
 /* ── Cloudflare Free Tier Analytics & Quota Limits ── */
@@ -1768,9 +1770,15 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
     // heuristic (analytics batches ×2, sessions ×5 — public reads included).
     const estimatedWorkerRequestsToday = Math.max(analyticsToday * 2, sessionsToday * 5, 1);
     const workerRequestsToday = live.workersRequestsToday ?? estimatedWorkerRequestsToday;
-    // D1 reads have no confirmed per-database usage API — estimated from
-    // telemetry volume (no confirmed schema yet; see block comment above).
+    // D1 row reads/writes: Cloudflare's own metered numbers for today when the
+    // d1AnalyticsAdaptiveGroups query answered, else the estimate. This is the
+    // pair that hard-fails every query when it trips, so a live reading is
+    // never blended with an estimate — one or the other, and `sources` says
+    // which.
     const estimatedD1ReadsToday = Math.max(analyticsToday * 4, sessionsToday * 20, 10);
+    const d1RowsLive = live.sections?.d1Rows?.state === "live";
+    const d1WritesToday = d1RowsLive ? (live.sections.d1Rows.rowsWritten ?? 0) : estimatedD1WritesToday;
+    const d1ReadsToday = d1RowsLive ? (live.sections.d1Rows.rowsRead ?? 0) : estimatedD1ReadsToday;
 
     // R2 storage: GraphQL gauge → real list() sum → content-object estimate.
     const totalContentObjects = Number(contentRow?.total) || 0;
@@ -1810,19 +1818,19 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
         period: "daily" as const,
       },
       d1Writes: {
-        current: estimatedD1WritesToday,
+        current: d1WritesToday,
         limit: LIMITS.d1DailyWrites,
         unit: "writes/day",
-        percentage: Math.min(100, Math.round((estimatedD1WritesToday / LIMITS.d1DailyWrites) * 1000) / 10),
-        status: calcStatus(estimatedD1WritesToday, LIMITS.d1DailyWrites),
+        percentage: Math.min(100, Math.round((d1WritesToday / LIMITS.d1DailyWrites) * 1000) / 10),
+        status: calcStatus(d1WritesToday, LIMITS.d1DailyWrites),
         period: "daily" as const,
       },
       d1Reads: {
-        current: estimatedD1ReadsToday,
+        current: d1ReadsToday,
         limit: LIMITS.d1DailyReads,
         unit: "reads/day",
-        percentage: Math.min(100, Math.round((estimatedD1ReadsToday / LIMITS.d1DailyReads) * 1000) / 10),
-        status: calcStatus(estimatedD1ReadsToday, LIMITS.d1DailyReads),
+        percentage: Math.min(100, Math.round((d1ReadsToday / LIMITS.d1DailyReads) * 1000) / 10),
+        status: calcStatus(d1ReadsToday, LIMITS.d1DailyReads),
         period: "daily" as const,
       },
       d1Storage: {
@@ -1900,8 +1908,8 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
     // means the boolean cannot contradict the map.
     const sources = {
       workerRequests: live.workersRequestsToday !== null ? "live" : "estimated",
-      d1Writes: "estimated",
-      d1Reads: "estimated",
+      d1Writes: d1RowsLive ? "live" : "estimated",
+      d1Reads: d1RowsLive ? "live" : "estimated",
       d1Storage: live.d1Databases !== null ? "live" : "estimated",
       r2Storage: live.r2Bytes !== null || listedR2Bytes !== null ? "live" : "estimated",
       r2ClassAOps: live.r2ClassAOpsMonth !== null ? "live" : "estimated",
@@ -1924,6 +1932,11 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
       // unset var, a typo'd account id, a 401, a missing scope — rendered as
       // the same "connect API" badge with no way to tell them apart.
       diagnostics: liveDiag,
+      // D1 row metering, Worker errors, Turnstile outcomes and deployments.
+      // Each carries a state code (`live`, `forbidden`, `missing_token`,
+      // `schema`, `not_configured`, ...) so the panel can say which failure
+      // it is looking at instead of one grey "estimated" badge.
+      sections: live.sections,
       metrics,
       caps: {
         analyticsWriteCap: {

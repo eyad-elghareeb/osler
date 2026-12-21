@@ -16,6 +16,7 @@ import { now } from "./core";
 import { json } from "./http";
 import { cohortOf } from "./tenant";
 import { measureR2Bytes } from "./r2-size";
+import { fetchCfLiveSections, CF_SECTIONS_NONE, type CfLiveSections } from "./cloudflare-live";
 
 export const CF_GRAPHQL_URL = "https://api.cloudflare.com/client/v4/graphql";
 export const CF_LIVE_TTL_MS = 5 * 60 * 1000;
@@ -34,6 +35,10 @@ export interface CfLiveUsage {
    *  to also carry D1 Read). Null when the query failed or the token lacks
    *  the permission. */
   d1Databases: D1DbUsage[] | null;
+  /** The reads that are not quota gauges - D1 row metering, Worker errors,
+   *  Turnstile outcomes and deployments. Each carries its own verdict so the
+   *  panel can name the failure instead of showing a grey badge. */
+  sections: CfLiveSections;
 }
 
 /**
@@ -63,6 +68,9 @@ export const CF_LIVE_NONE: CfLiveUsage = {
   connected: false, at: null, workersRequestsToday: null, cpuP50Ms: null,
   r2ClassAOpsMonth: null, r2ClassBOpsMonth: null, r2Bytes: null,
   d1Databases: null,
+  // No token means every section reports `missing_token`, which is a
+  // different sentence from "this Worker does not have that field yet".
+  sections: CF_SECTIONS_NONE,
 };
 export let cfLiveCache: { at: number; data: { usage: CfLiveUsage; diag: CfLiveDiag } } | null = null;
 
@@ -376,6 +384,12 @@ export async function fetchCfLiveUsage(
   // plain null check degrades the section like every other live query.
   if (d1Dbs.data !== null) { out.d1Databases = d1Dbs.data; out.connected = true; }
   else noteFailure(d1Dbs);
+  out.sections = await fetchCfLiveSections(env, {
+    dayStartIso,
+    // The D1 dataset filters on a Date, not a timestamp.
+    dayStartDate: dayStartIso.slice(0, 10),
+    nowIso,
+  });
   out.at = t;
   const diag: CfLiveDiag = {
     configured: true,

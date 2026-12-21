@@ -28,6 +28,7 @@ import {
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
+import { quotaStatusOf } from "./cloudflare-quota-status";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
@@ -61,6 +62,7 @@ import { AnalyticsQuestionStatsPanel } from "./analytics-question-stats";
 import { AnalyticsQuestionQualityPanel } from "./analytics-question-quality";
 import { AnalyticsCloudflareLimitsPanel } from "./analytics-cloudflare-limits";
 import { LoadFailedState } from "@/components/osler/admin/load-failed-state";
+import { SectionBoundary } from "./section-boundary";
 import { AnalyticsAiPanel } from "./analytics-ai";
 
 interface AnalyticsState {
@@ -104,13 +106,14 @@ const TAB_SECTIONS: Record<TabId, SectionId[]> = {
   progress: ["content", "qstats", "ai"],
 };
 
-function StatusDot({ status }: { status: "healthy" | "warning" | "critical" | "exceeded" }) {
+function StatusDot({ status }: { status: "healthy" | "warning" | "critical" | "exceeded" | "unchecked" }) {
   return (
     <span className={cn(
       "inline-block size-2 rounded-full shrink-0",
       status === "healthy" && "bg-success",
       status === "warning" && "bg-warning",
       (status === "critical" || status === "exceeded") && "bg-destructive animate-pulse",
+      status === "unchecked" && "bg-muted-foreground/50",
     )} />
   );
 }
@@ -131,8 +134,20 @@ export function AnalyticsDashboard() {
   const rangeRef = useRef(range);
   rangeRef.current = range;
 
+  /** The message behind a failed section, so the failure line names the
+   *  request and the status instead of saying only that something went wrong. */
+  const [failedDetail, setFailedDetail] = useState<Map<SectionId, string>>(() => new Map());
+  /** Sections whose render threw, so a heading badge cannot claim otherwise. */
+  const [crashed, setCrashed] = useState<Set<SectionId>>(() => new Set());
+
   const failSection = useCallback((err: unknown, id: SectionId) => {
     const status = err instanceof AdminApiError ? err.status : 0;
+    const message = err instanceof Error ? err.message : String(err);
+    setFailedDetail((prev) => {
+      const next = new Map(prev);
+      next.set(id, status ? `${status} ${message}` : message);
+      return next;
+    });
     toast({
       title: t(status === 503 ? "admin.analytics.error.unavailableTitle" : "admin.analytics.error.title"),
       description: err instanceof Error ? err.message : undefined,
@@ -273,19 +288,46 @@ export function AnalyticsDashboard() {
   /** A section whose request failed renders its failure, not its empty state:
    *  the panels below treat `data == null && !loading` as "there is no data",
    *  which is a different claim from "we could not find out". */
-  const gate = (id: SectionId, node: React.ReactNode) =>
-    failed.has(id) && !pending.has(id) ? (
-      <LoadFailedState onRetry={() => void loadSections([id], range)} />
-    ) : (
-      node
-    );
-  const cfStatus = data.cfLimits?.status ?? "healthy";
+  const gate = (id: SectionId, node: React.ReactNode) => (
+    <SectionBoundary
+      label={t(`admin.analytics.section.${id}`)}
+      onRetry={() => void loadSections([id], range)}
+      onError={() => setCrashed((prev) => (prev.has(id) ? prev : new Set(prev).add(id)))}
+    >
+      {failed.has(id) && !pending.has(id) ? (
+        <LoadFailedState onRetry={() => void loadSections([id], range)} detail={failedDetail.get(id) ?? null} />
+      ) : (
+        node
+      )}
+    </SectionBoundary>
+  );
+  // The badge summarises the section, so it may only claim "healthy" when the
+  // rows it summarises are actually readable. A green "All Limits Healthy"
+  // over a section whose live readings failed to render asserts a conclusion
+  // nothing on screen supports - the same defect as a grey badge that meant two
+  // different things, only inverted.
+  const sectionState = (value: unknown): string | null => {
+    if (!value || typeof value !== "object") return null;
+    const state = (value as Record<string, unknown>).state;
+    return typeof state === "string" ? state : null;
+  };
+  const cfSections = data.cfLimits?.sections;
+  const liveStates = cfSections
+    ? [sectionState(cfSections.d1Rows), sectionState(cfSections.workerErrors), sectionState(cfSections.turnstile)]
+    : [];
+  const liveUnchecked =
+    crashed.has("cloudflare") ||
+    (!!data.cfLimits && (!cfSections || liveStates.some((state) => state !== "live" && state !== "empty")));
+  // The same verdict the panel computes, so the section header badge and the
+  // panel's own badges cannot say different things about the same payload.
+  const cfStatus = liveUnchecked ? "unchecked" : quotaStatusOf(data.cfLimits);
   const cfBadge = data.cfLimits ? (
     <Badge variant="outline" className={cn(
       "text-2xs font-medium border gap-1",
       cfStatus === "healthy" && "bg-success-soft text-success border-success/30",
       cfStatus === "warning" && "bg-warning-soft text-warning border-warning/30",
       (cfStatus === "critical" || cfStatus === "exceeded") && "bg-destructive-soft text-destructive border-destructive/30",
+      cfStatus === "unchecked" && "bg-muted text-muted-foreground border-border",
     )}>
       <StatusDot status={cfStatus} />
       {t(`admin.analytics.cf.status.${cfStatus}`)}

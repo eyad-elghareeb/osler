@@ -162,3 +162,60 @@ Other symptoms:
   (REST `file_size` sum — D1 SQL cannot report its own file size; pragma
   queries for it are rejected with SQLITE_AUTH). The billed source of truth
   for row quotas remains the dashboard's D1 Metrics page.
+
+## Live sections beside the quotas
+
+Under the quota grid, **Live from Cloudflare** answers the three questions a
+gauge cannot: is it failing right now, are visitors being turned away, and is
+the deploy that just went out the one serving.
+
+| Row | Source | Token permission |
+| --- | --- | --- |
+| Worker errors today (rate + failing statuses) | GraphQL `workersInvocationsAdaptive` (`sum.errors`, `dimensions.status`) | Account Analytics Read |
+| Turnstile challenges today (issued / solved) | GraphQL `turnstileAdaptiveGroups` | Account Analytics Read |
+| Deployments (Pages + Worker) | REST `GET /accounts/{id}/pages/projects/{project}/deployments`, `GET /accounts/{id}/workers/scripts/{script}/deployments` | Cloudflare Pages Read, Workers Scripts Read |
+
+D1 rows read and rows written are now **live** too, from
+`d1AnalyticsAdaptiveGroups` (`sum.rowsRead`, `sum.rowsWritten`), and they feed
+the two D1 quota cards. That pair is the cap that hard-fails every query when
+it trips, so it is never blended: the card shows Cloudflare's metered number or
+the estimate, and its own chip says which.
+
+Configuration: `CF_ACCOUNT_ID` and `CF_ANALYTICS_TOKEN` as before, plus two
+optional vars for the deployment row. `CF_PAGES_PROJECT` defaults to the
+subdomain of a `*.pages.dev` `ALLOWED_ORIGIN` (on Cloudflare that subdomain is
+the project name); `CF_WORKER_SCRIPT` defaults to `osler-cloud`, the name
+`wrangler.toml` ships.
+
+### Why every row names its own failure
+
+Each probe returns a state code, not a number with a hole in it:
+
+| State | What it means | Fix |
+| --- | --- | --- |
+| `live` | the query answered | none |
+| `missing_token` | no token or account id on the Worker | set `CF_ANALYTICS_TOKEN` |
+| `bad_account` | `CF_ACCOUNT_ID` is not 32 hex characters | copy it from the dashboard sidebar |
+| `unauthorized` (401) | token invalid or expired | re-issue it |
+| `forbidden` (403) | token lacks that row's permission | add the permission named on the row |
+| `timeout` | no answer inside 8s | reload |
+| `http_error` | another status came back | the status is shown |
+| `schema` | the account's API has no such dataset, or the beta shape changed | nothing to do; the row says so instead of showing zeros |
+| `not_configured` | the row needs its own var | set `CF_PAGES_PROJECT` |
+| `empty` | the query answered, there is nothing yet | none |
+
+A Worker older than these fields sends no `sections` at all, and the panel says
+"update the Worker" rather than rendering an empty section - that is a
+different problem from a missing token, and it has a different fix.
+
+### Turnstile is discovered, not assumed
+
+`turnstileAdaptiveGroups` is beta, so its shape is read from the schema at
+runtime: the account type is introspected for the dataset, then the group type
+for `count` and its dimension names. The query is built from what came back. If
+no row can be classified as issued or solved, the row reports `schema` instead
+of a rate - a fabricated 100% solve rate is indistinguishable from a healthy
+widget, which is the one outcome this row must never produce.
+
+Cost: two extra GraphQL queries and two REST GETs per clean load, cached five
+minutes per isolate; the schema probes run at most once an hour.

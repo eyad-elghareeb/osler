@@ -586,6 +586,129 @@ export function answer(route, url, world, role, overrides = {}) {
   if (path.endsWith("/v1/ai/keys")) return jsonBody(route, 200, JSON.stringify({ providers: [], instanceProviders: [] }));
   // Four different shapes behind one prefix: a single empty object satisfies
   // none of them and the page reports a failed load.
+  // The Cloudflare quota panel, with a live payload rather than the generic
+  // analytics fallback: the point of the screen is the numbers and the
+  // provenance chips, and an empty object renders neither. This is fixture
+  // data standing in for his account's readings - it proves the layout, never
+  // that his instance is reporting these figures.
+  if (path.endsWith("/admin/analytics/cloudflare-limits")) {
+    const metric = (current, limit, unit, period) => ({
+      current, limit, unit, period,
+      percentage: Math.round((current / limit) * 100),
+      status: current / limit > 0.9 ? "critical" : current / limit > 0.75 ? "warning" : "healthy",
+    });
+    const section = (extra) => ({ state: "live", status: 200, ...extra });
+    return jsonBody(route, 200, JSON.stringify({
+      status: "healthy",
+      resetAt: Date.now() + 6 * 3_600_000,
+      timeToResetMs: 6 * 3_600_000,
+      connected: true,
+      liveAt: Date.now() - 40_000,
+      // The real QuotaSourceMap keys. The first version used the short names
+      // (r2ClassA, subrequests) and omitted d1Storage and workerCpuTime, so two
+      // of the six cards rendered with no provenance chip - which read as an
+      // inconsistent panel and was a fixture older than the component.
+      sources: {
+        workerRequests: "live", d1Reads: "live", d1Writes: "live", d1Storage: "live",
+        r2Storage: "live", r2ClassAOps: "live", r2ClassBOps: "live", workerCpuTime: "live",
+      },
+      diagnostics: {
+        configured: true, accountConfigured: true, tokenConfigured: true,
+        accountIdValid: true, status: 200, error: null,
+      },
+      // Every key the panel reads, named as CloudflareLimitsData names them.
+      // The first version of this fixture used shorter names (r2ClassA,
+      // subrequests) and no caps block, so the quota grid threw on
+      // caps.analyticsWriteCap and the whole section came out empty - a
+      // fixture older than the component, not a route that was missing.
+      metrics: {
+        workerRequests: metric(41_208, 100_000, "requests/day", "daily"),
+        d1Reads: metric(3_140_552, 5_000_000, "rows read/day", "daily"),
+        d1Writes: metric(88_411, 100_000, "rows written/day", "daily"),
+        d1Storage: metric(240_000_000, 5_000_000_000, "bytes", "storage"),
+        r2Storage: metric(1_240_000_000, 10_000_000_000, "bytes", "storage"),
+        r2ClassAOps: metric(2_118, 1_000_000, "ops/month", "monthly"),
+        r2ClassBOps: metric(41_902, 10_000_000, "ops/month", "monthly"),
+        // Per request, against the 10 ms per-request cap the card states - not a
+        // daily total. The Worker's own payload compares cpuCurrent to
+        // LIMITS.workerCpuTimeMs (10), so a daily 1,902 ms rendered as "1902 ms /
+        // 10 ms CPU" at 0%, which is a fixture supplying a quantity the card
+        // cannot mean.
+        workerCpuTime: metric(3, 10, "ms/request", "per_request"),
+        workerSubrequests: metric(12_400, 50_000, "subrequests/day", "daily"),
+      },
+      caps: {
+        analyticsWriteCap: { current: 1_902, cap: 100_000, percentage: 2 },
+        qstatsWriteCap: { current: 41, cap: 100_000, percentage: 0 },
+      },
+      executionLatency: { p50: 12, p95: 41, max: 180 },
+      // The D1 table stats and the safety throttles are required arrays on
+      // CloudflareLimitsData, not optional ones: the panel maps both without a
+      // guard, and the real Worker always sends them. A fixture without them
+      // crashed the section on `d1Tables.map` - the same class of gap as the
+      // missing caps block before it, a fixture that answers the route but not
+      // the shape. Row counts and byte estimates are per-row from the Worker's
+      // own table list, so the totals below are their sums.
+      d1Tables: [
+        { table: "analytics_events", shard: "telemetry", rowCount: 412_208, estimatedBytes: 412_208 * 220, retention: "30 days" },
+        { table: "progress_documents", shard: "sync", rowCount: 8_411, estimatedBytes: 8_411 * 1_024, retention: "Active" },
+        { table: "question_choice_stats", shard: "telemetry", rowCount: 88_411, estimatedBytes: 88_411 * 128, retention: "90 days" },
+        { table: "admin_audit", shard: "core", rowCount: 1_902, estimatedBytes: 1_902 * 280, retention: "365 days" },
+        { table: "sessions", shard: "core", rowCount: 3_902, estimatedBytes: 3_902 * 160, retention: "Active (max 12/user)" },
+        { table: "users", shard: "core", rowCount: 1_240, estimatedBytes: 1_240 * 256, retention: "Permanent" },
+        { table: "content_objects", shard: "core", rowCount: 640, estimatedBytes: 640 * 512, retention: "Managed" },
+        { table: "support_tickets", shard: "core", rowCount: 118, estimatedBytes: 118 * 350, retention: "Active" },
+        { table: "auth_identities", shard: "core", rowCount: 1_240, estimatedBytes: 1_240 * 120, retention: "Permanent" },
+        { table: "webhooks", shard: "core", rowCount: 12, estimatedBytes: 12 * 180, retention: "Config" },
+        { table: "password_reset_tokens", shard: "core", rowCount: 34, estimatedBytes: 34 * 120, retention: "1 hour" },
+        { table: "email_verify_tokens", shard: "core", rowCount: 51, estimatedBytes: 51 * 120, retention: "1 hour" },
+      ],
+      totalD1Rows: 518_169,
+      totalD1EstimatedBytes: 112_619_692,
+      d1MeasuredBytes: 112_619_692,
+      d1Databases: [
+        { name: "osler-core", role: "core", bytes: 12_400_000 },
+        { name: "osler-sync", role: "sync", bytes: 9_600_000 },
+        { name: "osler-telemetry", role: "telemetry", bytes: 90_619_692 },
+      ],
+      d1DatabaseLimitBytes: 10_000_000_000,
+      d1Shards: 3,
+      safetyThrottles: [
+        { name: "Analytics Daily Write Cap", threshold: "100,000 / day", status: "active", protectedQuota: "D1 Database Writes (100k/day)" },
+        { name: "QBank Choice Stats Write Cap", threshold: "100,000 / day", status: "active", protectedQuota: "D1 Database Writes (100k/day)" },
+        { name: "Per-IP Analytics Ingest Rate Limit", threshold: "12 batches / min", status: "active", protectedQuota: "Worker Requests & D1 Writes" },
+        { name: "Automated Data Pruning Crons", threshold: "30-day analytics / 90-day qstats", status: "active", protectedQuota: "D1 Storage & Row Budgets" },
+      ],
+      sections: {
+        d1Rows: section({ rowsRead: 3_140_552, rowsWritten: 88_411, readQueries: 21_903, writeQueries: 3_112 }),
+        workerErrors: section({
+          requests: 41_208, errors: 118,
+          byStatus: [{ status: "200", requests: 40_902, errors: 0 }, { status: "500", requests: 118, errors: 118 }],
+        }),
+        turnstile: section({
+          issued: 1_902, solved: 1_864,
+          byAction: [{ action: "guest-login", issued: 1_902, solved: 1_864 }],
+          dimensions: ["action", "outcome"],
+        }),
+        deployments: section({
+          pages: {
+            id: "dpl_8f21", environment: "production", stage: "success",
+            createdOn: new Date(Date.now() - 3 * 3_600_000).toISOString(),
+            commitHash: "9d94599f", commitMessage: "fix(voice): drop junk client frames at the boundary",
+            branch: "main", url: "https://osler.pages.dev",
+          },
+          pagesState: "live", pagesProject: "osler",
+          worker: {
+            id: "wkr_41c9", environment: "production", stage: "success",
+            createdOn: new Date(Date.now() - 3 * 3_600_000).toISOString(),
+            commitHash: "9d94599f", commitMessage: "fix(voice): drop junk client frames at the boundary",
+            branch: "main", url: null,
+          },
+          workerState: "live", workerScript: "osler-api",
+        }),
+      },
+    }));
+  }
   if (path.includes("/admin/analytics/")) {
     const range = url.searchParams.get("range") || "24h";
     if (path.endsWith("/overview")) {
