@@ -292,7 +292,12 @@ export function HomeView({
             headerCollapsed && "pointer-events-none",
           )}
         >
-          <div className="px-4 md:px-6 lg:px-8 w-full max-w-7xl mx-auto pt-3 md:pt-4 pb-2">
+          {/* pt: below the floating phone bar. The bar is absolute and 53px
+              tall at <md, and this hub scrolls inside itself rather than on
+              .osler-page, so the reserve .osler-page gets does not reach it -
+              at 390 the title sat at y=12 under a bar ending at 53 and the
+              subtitle's first line was cut by its edge. */}
+          <div className="px-4 md:px-6 lg:px-8 w-full max-w-7xl mx-auto pt-[calc(var(--osler-mobile-header-h,53px)+0.75rem)] md:pt-4 pb-2">
             <PageHeader
               inline
               inlineIcon={activeTab === "exams" ? FileBadge : ClipboardCheck}
