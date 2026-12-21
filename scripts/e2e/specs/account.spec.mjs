@@ -143,7 +143,18 @@ export const accountSpec = {
           });
           db.close();
           const hit = rows.find((r) => JSON.stringify(r).includes(needle));
-          return { found: Boolean(hit), count: rows.length };
+          // The marker is in the BODY the flow typed, so `found` proves the body
+          // reached the store and says nothing about the title. Report what the
+          // record actually holds, and where it is filed: a note whose title is
+          // empty and a note filed in a bucket the list does not open look the
+          // same from the outside, and they are different defects.
+          return {
+            found: Boolean(hit),
+            count: rows.length,
+            title: hit ? String(hit.title ?? "") : null,
+            folderId: hit ? (hit.folderId ?? null) : null,
+            bodyHasMarker: hit ? String(hit.body ?? "").includes(needle) : false,
+          };
         }, marker);
         if (!stored.found) {
           throw new Error(`the editor shows the note but the notes store does not hold it (${stored.count ?? 0} row(s)): it will be gone after a refresh`);
@@ -171,6 +182,8 @@ export const accountSpec = {
           );
           throw new Error(
             `the note is in the store but the screen does not show it after a reload. ` +
+              `Stored record: title=${JSON.stringify(stored.title)} folder=${JSON.stringify(stored.folderId)} ` +
+              `bodyHasMarker=${stored.bodyHasMarker} of ${stored.count} row(s). ` +
               `The page lists: ${listed.join(" | ") || "(nothing)"}`,
           );
         }
