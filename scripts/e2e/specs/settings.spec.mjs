@@ -601,44 +601,44 @@ export const settingsSpec = {
             problems.push(`${tag}: no Cloudflare section on /admin/analytics`);
             continue;
           }
-          // The admin shell scrolls inside its own container, so a fullPage
-          // screenshot is still one viewport tall and the section sits below
-          // it. Photograph the section element itself: Playwright scrolls it
-          // into view and captures exactly the panel.
-          const section = page.locator('section:has-text("Cloudflare")').last();
-          const hasSection = await section.count();
+          // The panel is the dashboard section that carries BOTH the quota title
+          // and the D1 rows. Taking the LAST section that mentions Cloudflare
+          // picked the inner "three things the quota numbers cannot tell you"
+          // block, so the section text had no D1 row while the page did, and the
+          // flow failed on its own locator rather than on the panel. `.first()`
+          // is the outer section in document order.
+          const panel = page
+            .locator("section")
+            .filter({ hasText: /Free Tier & Quotas/i })
+            .filter({ hasText: /\bD1\b/ })
+            .first();
+          const hasPanel = await panel.count();
+          const section = hasPanel ? panel : page.locator('section:has-text("Cloudflare")').first();
           const path = `/tmp/e2e-ui-shots/admin-cloudflare-live-${tag}.png`;
-          if (hasSection) {
-            await section.scrollIntoViewIfNeeded().catch(() => {});
-            await page.waitForTimeout(600);
-            await section.screenshot({ path }).catch(() => {});
-          } else {
-            await heading.scrollIntoViewIfNeeded().catch(() => {});
-            await page.waitForTimeout(400);
-            await page.screenshot({ path }).catch(() => {});
-          }
+          await section.scrollIntoViewIfNeeded().catch(() => {});
+          await page.waitForTimeout(600);
+          await section.screenshot({ path }).catch(() => {});
           shots.push(path);
-          const sectionText = hasSection ? (await section.innerText().catch(() => "")).replace(/\s+/g, " ").trim() : "";
-          if (hasSection && !/\bD1\b/i.test(sectionText)) {
+          const sectionText = (await section.innerText().catch(() => "")).replace(/\s+/g, " ").trim();
+          if (!/\bD1\b/i.test(sectionText)) {
             problems.push(`${tag}: the Cloudflare section reads: "${sectionText.slice(0, 400)}"`);
           }
-
-          const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+          // Everything below is asserted inside the panel, not across the whole
+          // page: a number that happens to appear elsewhere on the dashboard
+          // would otherwise satisfy a check about the quota grid.
           for (const needle of ["D1", "Turnstile", "Deploy", "error"]) {
-            if (!new RegExp(needle, "i").test(text)) problems.push(`${tag}: the panel shows no ${needle} row`);
+            if (!new RegExp(needle, "i").test(sectionText)) problems.push(`${tag}: the panel shows no ${needle} row`);
           }
-          if (!/\blive\b/i.test(text)) problems.push(`${tag}: no live provenance chip anywhere on the panel`);
-          // The numbers the fixture carries, so a panel that renders the rows
-          // but not their values fails here rather than looking right.
+          if (!/\blive\b/i.test(sectionText)) problems.push(`${tag}: no live provenance chip anywhere on the panel`);
           for (const number of ["3,140,552", "88,411", "1,902", "41,208"]) {
-            if (!text.includes(number)) problems.push(`${tag}: the panel does not show ${number}`);
+            if (!sectionText.includes(number)) problems.push(`${tag}: the panel does not show ${number}`);
           }
           // The table stats, the per-database rows and the throttles are their
           // own blocks inside the section. A panel that renders the quota grid
           // and drops them still fails the reason the screen exists, and the
           // fixture carries all three.
           for (const needle of ["analytics_events", "osler-telemetry", "Analytics Daily Write Cap"]) {
-            if (!text.includes(needle)) problems.push(`${tag}: the panel does not show ${needle}`);
+            if (!sectionText.includes(needle)) problems.push(`${tag}: the panel does not show ${needle}`);
           }
         }
         if (problems.length) throw new Error(`the Cloudflare panel did not render: ${problems.join("; ")}`);
