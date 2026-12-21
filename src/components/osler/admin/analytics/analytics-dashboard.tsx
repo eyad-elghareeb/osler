@@ -61,6 +61,7 @@ import { AnalyticsQuestionStatsPanel } from "./analytics-question-stats";
 import { AnalyticsQuestionQualityPanel } from "./analytics-question-quality";
 import { AnalyticsCloudflareLimitsPanel } from "./analytics-cloudflare-limits";
 import { LoadFailedState } from "@/components/osler/admin/load-failed-state";
+import { SectionBoundary } from "./section-boundary";
 import { AnalyticsAiPanel } from "./analytics-ai";
 
 interface AnalyticsState {
@@ -131,8 +132,18 @@ export function AnalyticsDashboard() {
   const rangeRef = useRef(range);
   rangeRef.current = range;
 
+  /** The message behind a failed section, so the failure line names the
+   *  request and the status instead of saying only that something went wrong. */
+  const [failedDetail, setFailedDetail] = useState<Map<SectionId, string>>(() => new Map());
+
   const failSection = useCallback((err: unknown, id: SectionId) => {
     const status = err instanceof AdminApiError ? err.status : 0;
+    const message = err instanceof Error ? err.message : String(err);
+    setFailedDetail((prev) => {
+      const next = new Map(prev);
+      next.set(id, status ? `${status} ${message}` : message);
+      return next;
+    });
     toast({
       title: t(status === 503 ? "admin.analytics.error.unavailableTitle" : "admin.analytics.error.title"),
       description: err instanceof Error ? err.message : undefined,
@@ -273,12 +284,15 @@ export function AnalyticsDashboard() {
   /** A section whose request failed renders its failure, not its empty state:
    *  the panels below treat `data == null && !loading` as "there is no data",
    *  which is a different claim from "we could not find out". */
-  const gate = (id: SectionId, node: React.ReactNode) =>
-    failed.has(id) && !pending.has(id) ? (
-      <LoadFailedState onRetry={() => void loadSections([id], range)} />
-    ) : (
-      node
-    );
+  const gate = (id: SectionId, node: React.ReactNode) => (
+    <SectionBoundary label={t(`admin.analytics.section.${id}`)} onRetry={() => void loadSections([id], range)}>
+      {failed.has(id) && !pending.has(id) ? (
+        <LoadFailedState onRetry={() => void loadSections([id], range)} detail={failedDetail.get(id) ?? null} />
+      ) : (
+        node
+      )}
+    </SectionBoundary>
+  );
   const cfStatus = data.cfLimits?.status ?? "healthy";
   const cfBadge = data.cfLimits ? (
     <Badge variant="outline" className={cn(
