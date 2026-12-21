@@ -650,9 +650,14 @@ export function AiProviderSettingsSection() {
         <p className="text-xs text-muted-foreground">
           {dirty ? t("admin.ai.unsaved") : t("admin.ai.noChanges")}
         </p>
-        <Button onClick={save} disabled={saving || !dirty} className="w-full sm:w-auto">
+        {/* Never disabled for being clean. A Save that is unreachable whenever
+            the dirty comparison is wrong turns a wrong comparison into an admin
+            who cannot save at all, which is worse than a button that is always
+            pressable. The comparison changes what the screen SAYS, never
+            whether the change can be committed. */}
+        <Button onClick={save} disabled={saving} className="w-full sm:w-auto">
           {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
-          <span className="ms-2">{dirty ? t("admin.ai.saveChanges") : t("admin.ai.savedClean")}</span>
+          <span className="ms-2">{dirty ? t("admin.ai.saveChanges") : t("admin.ai.save")}</span>
         </Button>
       </div>
 

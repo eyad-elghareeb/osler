@@ -228,11 +228,15 @@ const voiceSaveFlow = {
       );
     }
     const save = page.getByRole("button", { name: /^\s*save/i }).first();
+    // The button must never be disabled for being clean (a wrong dirty
+    // comparison would then be an admin who cannot save at all). What the
+    // screen owes is to SAY that something is pending.
     if (saves.disabled[0]) {
-      throw new Error(
-        "the rate was changed and the screen's Save is still disabled: the button is not tracking the edit, " +
-          "so an admin cannot tell whether his change is pending",
-      );
+      throw new Error("the screen's Save is disabled, so a wrong dirty check would make saving impossible");
+    }
+    const pending = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+    if (!/unsaved changes/i.test(pending)) {
+      throw new Error(`the rate was changed and the screen does not say anything is pending: ${pending.slice(0, 240)}`);
     }
     const writes = [];
     const recordWrite = (request) => {
