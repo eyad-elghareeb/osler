@@ -1497,6 +1497,8 @@ export const ar = {
     "flash.session.complete": "اكتملت الرزمة!",
     "flash.session.exit": "خروج من الرزمة",
     "flash.home.subdecks": "{n} رزم فرعية",
+    "flash.home.oneSubdeck": "رزمة فرعية واحدة",
+    "flash.home.oneCard": "بطاقة واحدة",
     "flash.home.studyAll": "ذاكر الكل",
     "flash.home.allDecks": "كل الرزم",
 
@@ -1944,6 +1946,7 @@ export const ar = {
     "videos.nextTitle": "الفيديو التالي (N)",
     "videos.allFolders": "كل المجلدات",
     "videos.subfolders": "{n} مجلدات",
+    "videos.oneSubfolder": "مجلد واحد",
     "videos.openFolder": "فتح المجلد",
     "videos.emptyDesc": "لا توجد فيديوهات مطابقة لفلتر لغة المحتوى الحالي.",
     "videos.watched": "تمت مشاهدته",

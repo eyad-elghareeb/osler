@@ -1497,6 +1497,8 @@ export const en = {
     "flash.session.complete": "Deck complete",
     "flash.session.exit": "Exit deck",
     "flash.home.subdecks": "{n} subdecks",
+    "flash.home.oneSubdeck": "1 subdeck",
+    "flash.home.oneCard": "1 card",
     "flash.home.studyAll": "Study All",
     "flash.home.allDecks": "All Decks",
 
@@ -1944,6 +1946,7 @@ export const en = {
     "videos.nextTitle": "Next video (N)",
     "videos.allFolders": "All folders",
     "videos.subfolders": "{n} folders",
+    "videos.oneSubfolder": "1 folder",
     "videos.openFolder": "Open folder",
     "videos.emptyDesc": "No videos match the current content-language filter.",
     "videos.watched": "Watched",
