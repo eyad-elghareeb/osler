@@ -29,6 +29,28 @@ import { visit } from "../lib/harness.mjs";
  * store, so one of them names the suffix.
  */
 async function seedExam(page) {
+  // IndexedDB is per-origin, and a spec's first call runs on about:blank, where
+  // Chrome denies it outright: "access to the Indexed Database API is denied in
+  // this context". The by-hand flow navigated first and waited; the port has to
+  // do the same, or the flow dies before it reaches a single assertion.
+  await visit(page, "/");
+  // The store is created by the app's own boot, so wait for it rather than
+  // racing it: a profile that has not finished starting has no settings store
+  // to write into.
+  await page
+    .waitForFunction(
+      async () => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open("osler-db-v1");
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        return db.objectStoreNames.contains("settings");
+      },
+      null,
+      { timeout: 30_000 },
+    )
+    .catch(() => {});
   const seeded = await page.evaluate(async () => {
     const db = await new Promise((resolve, reject) => {
       const request = indexedDB.open("osler-db-v1");
@@ -125,7 +147,7 @@ export const floatingSpec = {
         // the same offset was wrong there too - the button is just narrower.
         for (const width of [820, 1280]) {
           await page.setViewportSize({ width, height: 1000 });
-          await seedExam(page);
+          await seedExam(page);   // navigates to the app origin first
           await visit(page, "/qbank/?examLaunch=1");
           const radio = page.locator('[role="radio"]').first();
           await radio.waitFor({ timeout: 60_000 });
