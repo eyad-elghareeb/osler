@@ -10,6 +10,7 @@ import { SwipeableSheetContent } from "@/components/osler/ui-primitives";
 import { Progress } from "@/components/ui/progress";
 import { SessionData } from "./shared";
 import { questionIsCorrect, questionIsAnswered } from "./results-analytics";
+import { formatPercent } from "@/lib/number-format";
 
 
 
@@ -93,7 +94,7 @@ interface QuestionNavigatorSheetProps {
 }
 
 export function QuestionNavigatorSheet(p: QuestionNavigatorSheetProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { session, readonly = false } = p;
   const total = session.questions.length;
   const unansweredCount = total - p.answeredCount;
@@ -142,7 +143,7 @@ export function QuestionNavigatorSheet(p: QuestionNavigatorSheetProps) {
         <div className="px-4 py-3 flex flex-col gap-2.5 border-b border-border bg-muted/20">
           <div className="flex items-center justify-between text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
             <span>{t("qbank.home.progress")}</span>
-            <span className="tabular-nums">{p.progressPct}%</span>
+            <span className="tabular-nums">{formatPercent(lang, p.progressPct)}</span>
           </div>
           <Progress value={p.progressPct} className="h-1.5" />
 

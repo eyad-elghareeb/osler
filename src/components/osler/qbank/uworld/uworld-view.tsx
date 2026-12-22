@@ -40,6 +40,7 @@ import { cn } from "@/lib/utils";
 import { AR_DATE_LOCALE } from "@/lib/osler/i18n";
 import { UwCalculator, UwFlag, UwLabPanel, UwIco, UwModal, UwMoreMenu } from "./uworld-ui";
 import "./uworld.css";
+import { formatPercent } from "@/lib/number-format";
 
 type Props = React.ComponentProps<typeof QuizView>;
 
@@ -192,7 +193,7 @@ export function UWorldQuizView(props: Props) {
     preview = false,
   } = props;
 
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { settings: quizPrefs, update: updateQuizPrefs } = useQuizSettings();
   const explResize = useResizableSidebar({
     storageKey: "osler-uworld-explanation-width",
@@ -591,7 +592,7 @@ export function UWorldQuizView(props: Props) {
       {isMCQ && showPeerStats && (
         <div className="res-s">
           <BarChart3 className="size-6 text-[#777]" aria-hidden="true" />
-          <div><b>{peerCorrectPct !== null ? `${peerCorrectPct}%` : questionIsCorrect(session, q, idx) ? "100%" : "0%"}</b><small>{t("uworld.answeredCorrectly")}</small></div>
+          <div><b>{peerCorrectPct !== null ? formatPercent(lang, peerCorrectPct) : questionIsCorrect(session, q, idx) ? formatPercent(lang, 100) : formatPercent(lang, 0)}</b><small>{t("uworld.answeredCorrectly")}</small></div>
         </div>
       )}
       <div className="res-s">
@@ -840,7 +841,7 @@ export function UWorldQuizView(props: Props) {
                             highlights={[]}
                             target={`choice-${c}`}
                           />
-                          {pct !== null ? ` (${pct}%)` : ""}
+                          {pct !== null ? ` (${formatPercent(lang, pct)})` : ""}
                         </span>
                         {imageListOf(q.choiceImages?.[c]).length > 0 && (
                           <span className="uw-choice-images">

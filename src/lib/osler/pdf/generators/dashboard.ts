@@ -3,6 +3,7 @@
  * pack-by-pack breakdown.
  */
 import { hasArabic } from "@/lib/osler/arabic";
+import { formatPercent } from "@/lib/number-format";
 import type { jsPDF } from "jspdf";
 import { C } from "../tokens";
 import { sp } from "../layout";
@@ -98,10 +99,10 @@ export function generateDashboardPdf(cfg: DashboardPdfConfig): jsPDF {
         d.text(doc.formatDate(pack.lastAttempt), L.ms + L.fw, rowY, { align: "right" });
       }
 
-      d.setFont(F.Hn, hs("normal"));
+      d.setFont(lang === "ar" ? F.Ar : F.Hn, hs("normal"));
       d.setFontSize(6.6 * ts);
       d.setTextColor(...C.MUTED);
-      d.text(tlabel(`${pack.attempted} ${t("pdf.tpl.attempted")}  ·  ${pack.correct} ${t("pdf.tpl.correct")}  ·  ${acc}%`), L.ms + 27, rowY + 4.6);
+      d.text(tlabel(`${pack.attempted} ${t("pdf.tpl.attempted")}  ·  ${pack.correct} ${t("pdf.tpl.correct")}  ·  ${formatPercent(lang, acc, { isolate: false })}`), L.ms + 27, rowY + 4.6);
 
       const barY = rowY + 7.4;
       const barW = L.fw - 27;

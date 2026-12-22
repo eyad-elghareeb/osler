@@ -15,6 +15,7 @@ import { EmptyState, ComingSoonState, SkeletonCard, MetricBar } from "@/componen
 import { PackEntry, ENGINE_ICONS, countQuestions, setLastFolderUid } from "./shared";
 import { routeFor } from "@/lib/osler/navigation";
 import { ctxLinkAttrs } from "@/lib/osler/deep-link";
+import { formatPercent } from "@/lib/number-format";
 
 
 
@@ -96,7 +97,7 @@ export const PackCard = React.memo(function PackCard({
   onLoadPack: (node: ContentTreeNode) => Promise<AnyContent | null>;
   onOpenPack?: (item: ContentTreeNode) => void;
 }) {
-  const { t, rtl } = useI18n();
+  const { t, rtl, lang } = useI18n();
   const meta = ENGINE_META[node.type as EngineType];
   const Icon = ENGINE_ICONS[node.type as EngineType] ?? ListChecks;
   const count = content ? countQuestions(content) : node.questionCount ?? 0;
@@ -175,7 +176,7 @@ export const PackCard = React.memo(function PackCard({
             <div className="flex items-center justify-between text-xs mb-1">
               <span className="text-muted-foreground">{t("osce.home.progress")}</span>
               <span className="text-primary font-semibold tabular-nums">
-                {Math.round((packProgress.attempted / count) * 100)}%
+                {formatPercent(lang, Math.round((packProgress.attempted / count) * 100))}
               </span>
             </div>
             <MetricBar
@@ -224,7 +225,7 @@ export function ContentTab({
   /** Deep-link target (?folder=<uid>) — opens the subfolder view at this node. */
   folderUid?: string | null;
 }) {
-  const { t, rtl, contentFilter } = useI18n();
+  const { t, rtl, contentFilter, lang } = useI18n();
   const [selectedFolders, setSelectedFolders] = React.useState<ContentTreeNode[]>([]);
 
   // Build a uid → content map for O(1) lookup when computing per-folder stats.
@@ -412,7 +413,7 @@ export function ContentTab({
                     {t("qbank.home.questions", { n: fs.questions })}
                     {fs.attempted > 0 && (
                       <span className="text-success font-medium">
-                        {" · "}{acc}% {t("qbank.tracker.accuracy").toLowerCase()}
+                        {" · "}{formatPercent(lang, acc)} {t("qbank.tracker.accuracy").toLowerCase()}
                       </span>
                     )}
                   </p>
@@ -425,7 +426,7 @@ export function ContentTab({
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between text-xs mb-1">
                           <span className="text-muted-foreground">{t("osce.home.progress")}</span>
-                          <span className="text-primary font-semibold tabular-nums">{pct}%</span>
+                          <span className="text-primary font-semibold tabular-nums">{formatPercent(lang, pct)}</span>
                         </div>
                         <MetricBar value={pct} color="primary" label={t("osce.home.progress")} />
                       </div>
@@ -491,7 +492,7 @@ export function ContentTab({
             {fs.attempted > 0 && (
               <>
                 {" · "}
-                <span className="text-success font-medium tabular-nums">{acc}%</span>{" "}
+                <span className="text-success font-medium tabular-nums">{formatPercent(lang, acc)}</span>{" "}
                 {t("dash.accuracy")}
               </>
             )}
@@ -541,7 +542,7 @@ export function ContentTab({
                       {t("qbank.home.questions", { n: cfs.questions })}
                       {cfs.attempted > 0 && (
                         <span className="text-success font-medium">
-                          {" · "}{cacc}% {t("qbank.tracker.accuracy").toLowerCase()}
+                          {" · "}{formatPercent(lang, cacc)} {t("qbank.tracker.accuracy").toLowerCase()}
                         </span>
                       )}
                     </p>
@@ -550,7 +551,7 @@ export function ContentTab({
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center justify-between text-xs mb-1">
                             <span className="text-muted-foreground">{t("osce.home.progress")}</span>
-                            <span className="text-primary font-semibold tabular-nums">{cpct}%</span>
+                            <span className="text-primary font-semibold tabular-nums">{formatPercent(lang, cpct)}</span>
                           </div>
                           <MetricBar value={cpct} color="primary" label={t("osce.home.progress")} />
                         </div>

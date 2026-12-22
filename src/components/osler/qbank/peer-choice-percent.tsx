@@ -2,6 +2,7 @@
 
 import { useI18n } from "@/components/osler/i18n-provider";
 import type { QuestionChoiceStats } from "@/lib/osler/question-stats";
+import { formatPercent } from "@/lib/number-format";
 
 /**
  * UWorld-style "% of test-takers chose this" label for one choice row.
@@ -20,7 +21,7 @@ export function PeerChoicePercent({
   idx: number;
   optionsCount: number;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   if (!stat || !stat.t || stat.c.length === 0) return null;
   if (stat.oc > 0 && stat.oc !== optionsCount) return null;
   // Use the worker's precomputed percentage when present; derive it locally
@@ -32,7 +33,7 @@ export function PeerChoicePercent({
       className="shrink-0 self-center ps-1 text-xs font-medium tabular-nums text-muted-foreground"
       aria-label={t("qbank.stats.chosenBy", { n: pct })}
     >
-      {pct}%
+      {formatPercent(lang, pct)}
     </div>
   );
 }

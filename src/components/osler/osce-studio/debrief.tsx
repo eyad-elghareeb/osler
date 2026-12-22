@@ -10,6 +10,7 @@ import { AiMarkdown } from "../ai-markdown";
 import { useI18n } from "../i18n-provider";
 import { EXAM_TIME, userTurnCount, type ExamResult, type TranscriptEntry } from "../osce/gemini";
 import { buildAchievements } from "../osce/session-utils";
+import { formatPercent } from "@/lib/number-format";
 
 /**
  * The station debrief: score, domains, covered/missed criteria, feedback and
@@ -37,7 +38,7 @@ export function OsceDebrief({
   onRetry,
   onAllScenarios,
 }: OsceDebriefProps) {
-  const { t, rtl } = useI18n();
+  const { t, rtl, lang } = useI18n();
     const isDataInterp = activeCase.type === "data-interp";
     const stationDuration = activeCase.time || EXAM_TIME;
     const turnCount = userTurnCount(transcript);
@@ -125,7 +126,7 @@ export function OsceDebrief({
             {/* Stats row */}
             <div className="grid grid-cols-4 gap-3">
               {[
-                { val: timeUsedPct + "%", label: t("osce.debrief.stat.timeUsed"), color: "text-success" },
+                { val: formatPercent(lang, timeUsedPct), label: t("osce.debrief.stat.timeUsed"), color: "text-success" },
                 { val: String(turnCount), label: t("osce.debrief.stat.turns"), color: "text-primary" },
                 { val: String(result.asked.length), label: t("osce.debrief.stat.covered"), color: "text-success" },
                 { val: String(result.missed.length), label: t("osce.debrief.stat.missed"), color: "text-destructive" },

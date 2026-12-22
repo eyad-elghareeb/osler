@@ -35,6 +35,7 @@ import {
 } from "@/components/osler/admin/admin-api";
 import { studentPathOf, contentTypeToFolder } from "@/components/osler/admin/content-studio/types";
 import { flattenTree, loadCategoryTrees } from "@/lib/osler/content";
+import { formatPercent } from "@/lib/number-format";
 
 const MIN_SAMPLE = 5;
 
@@ -123,7 +124,7 @@ export function ContentQuestionStatsDialog({
   parsed,
   onFixQuestion,
 }: ContentQuestionStatsDialogProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [detail, setDetail] = React.useState<AdminQuestionStatsDetail | null>(null);
@@ -223,7 +224,7 @@ export function ContentQuestionStatsDialog({
             <>
               <div className="grid grid-cols-3 gap-2">
                 <StatTile compact label={t("admin.content.qstats.withData")} value={withData.length} icon={BarChart3} />
-                <StatTile compact label={t("admin.content.qstats.avgCorrect")} value={avgCorrect == null ? "—" : `${avgCorrect}%`} icon={Target} color="success" />
+                <StatTile compact label={t("admin.content.qstats.avgCorrect")} value={avgCorrect == null ? "—" : formatPercent(lang, avgCorrect)} icon={Target} color="success" />
                 <StatTile compact label={t("admin.content.qstats.flagged")} value={flagged.length} icon={AlertTriangle} color={flagged.length ? "warning" : "primary"} />
               </div>
 
@@ -264,7 +265,7 @@ export function ContentQuestionStatsDialog({
                           "w-12 shrink-0 text-xs font-semibold tabular-nums",
                           row.correctPct === 0 ? "text-destructive" : "text-success",
                         )}>
-                          {row.correctPct}%
+                          {formatPercent(lang, row.correctPct)}
                         </span>
                         <MetricBar
                           value={row.correctPct}
@@ -282,7 +283,7 @@ export function ContentQuestionStatsDialog({
                             "tabular-nums",
                             i === row.correct && "border-success/30 bg-success-soft text-success",
                           )}>
-                            {choiceLetter(i, obj?.language === "ar" ? "ar" : "en")} {pct}%
+                            {choiceLetter(i, obj?.language === "ar" ? "ar" : "en")} {formatPercent(lang, pct)}
                           </Badge>
                         ))}
                       </div>

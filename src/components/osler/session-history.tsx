@@ -70,6 +70,7 @@ import {
 } from "./ui-primitives";
 import { cn } from "@/lib/utils";
 import { dateLocale } from "@/lib/osler/i18n";
+import { formatPercent } from "@/lib/number-format";
 
 /* ─────────────────────────────────────────────────────────────────────────
  * SessionHistoryView — full-page version of the Tracker tab's "Recent
@@ -846,7 +847,7 @@ function SessionRow({
               : "bg-destructive/15 text-destructive",
         )}
       >
-        {pct}%
+        {formatPercent(lang, pct)}
       </div>
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 mb-1 flex-wrap">

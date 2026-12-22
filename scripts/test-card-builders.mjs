@@ -82,6 +82,9 @@ eq(examEmpty.statRows, [], "no results means no rows, not a row of blanks");
 const examHalf = specFromExamTop3({ siteName: "Osler", examTitle: "Half", top3: [{ name: "Solo", score: 0 }], labels: examLabels });
 eq(examHalf.statRows, [{ rank: 1, label: "Solo", value: "0%", accent: true }], "a single zero score is still a row, reading 0%");
 
+const examAr = specFromExamTop3({ lang: "ar", siteName: "Osler", examTitle: "Cardiology midterm", top3: [{ name: "Layla", score: 96.4 }], labels: examLabels });
+eq(examAr.statRows.map((r) => r.value), ["٪96"], "an Arabic card puts the percent sign before the score");
+
 // --- top users -------------------------------------------------------------
 const userLabels = { eyebrow: "Learners", title: "Most active", support: "Support line", unknown: "Someone", attemptUnit: "{n} attempts" };
 const users = specFromTopUsers({

@@ -34,6 +34,7 @@ import { reportLiveClose, reportLiveErrorFrame } from "@/lib/osler/osce/live-err
 import { DataTablesRenderer, DataImagesRenderer, PrintedMaterialsModal, LiveVoiceOverlay } from "../osce/renderers";
 import { LabValuesSidebar } from "../lazy-tools";
 import { reportVoiceUsage, voiceSession, VoiceSessionRefusal } from "@/lib/osler/gemini-transport";
+import { formatPercent } from "@/lib/number-format";
 
 
 /** Sample rate the capture worklet resamples to, and its frame size in
@@ -104,7 +105,7 @@ function OsceStudioInner({
   const isPhone = useIsMobile();
   const isTablet = useIsTablet();
   const isMobile = isPhone || isTablet;
-  const { t, rtl, contentFilter } = useI18n();
+  const { t, rtl, contentFilter, lang } = useI18n();
 
   /* ── State ── */
   const [allPacks, setAllPacks] = React.useState<Array<{ node: ContentTreeNode; content: OsceContent | null }>>([]);
@@ -2251,7 +2252,7 @@ function OsceStudioInner({
                 </div>
                 <div className="flex justify-between text-2xs">
                   <span className="text-muted-foreground">{t("osce.session.timeUsed")}</span>
-                  <span className="font-semibold tabular-nums">{timeUsedPct}%</span>
+                  <span className="font-semibold tabular-nums">{formatPercent(lang, timeUsedPct)}</span>
                 </div>
               </div>
 

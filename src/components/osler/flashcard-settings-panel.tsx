@@ -58,6 +58,7 @@ import {
   SettingsStepper,
   TypographyControls,
 } from "./settings-controls";
+import { formatPercent } from "@/lib/number-format";
 
 const ALIGN_OPTIONS: Array<{
   id: CardTextAlign;
@@ -119,7 +120,7 @@ export function FlashcardSettingsPanel({
   variant?: "overlay" | "inline";
 }) {
   const platform = usePlatform();
-  const { t, rtl } = useI18n();
+  const { t, rtl, lang } = useI18n();
   const { isDark, setVariant } = useOslerTheme();
   const { settings, update, reset } = useFlashcardSettings();
   const inline = variant === "inline";
@@ -320,14 +321,14 @@ export function FlashcardSettingsPanel({
 
               <SettingsField
                 label={t("flash.settings.imageScale")}
-                hint={`${Math.round(settings.imageScale * 100)}%`}
+                hint={formatPercent(lang, Math.round(settings.imageScale * 100))}
               >
                 <SettingsStepper
                   value={settings.imageScale}
                   min={FLASH_IMAGE_SCALE_MIN}
                   max={FLASH_IMAGE_SCALE_MAX}
                   step={0.1}
-                  format={(v) => `${Math.round(v * 100)}%`}
+                  format={(v) => formatPercent(lang, Math.round(v * 100))}
                   onDec={() => update({ imageScale: Math.max(FLASH_IMAGE_SCALE_MIN, +(settings.imageScale - 0.1).toFixed(2)) })}
                   onInc={() => update({ imageScale: Math.min(FLASH_IMAGE_SCALE_MAX, +(settings.imageScale + 0.1).toFixed(2)) })}
                 />
@@ -375,7 +376,7 @@ export function FlashcardSettingsPanel({
                     label={t(f.label)}
                     hint={
                       f.key === "fuzzPercent"
-                        ? `${Math.round(value * 100)}%`
+                        ? formatPercent(lang, Math.round(value * 100))
                         : f.hint
                           ? t(f.hint)
                           : undefined

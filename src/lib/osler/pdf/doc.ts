@@ -10,6 +10,7 @@ import { registerPdfFonts } from "../pdf-fonts";
 import { bidiReorder, fallbackArabicPres, hasArabic, shapeArabicLetters } from "@/lib/osler/arabic";
 import type { StringKey } from "@/lib/osler/i18n";
 import { AR_DATE_LOCALE } from "@/lib/osler/i18n";
+import { formatPercent } from "@/lib/number-format";
 import { C, DOC_THEMES, R, edge, type PdfDocTheme, type RGB, type SectionKey, type ThemePalette } from "./tokens";
 import { computeLayout, lh, sp, type Layout, type PdfPageConfig, type StyleMode } from "./layout";
 import { choiceLetter, clamp, makeT, normalizeText, ordinalSuffix, stripMd, tracked, tlabel, trunc } from "./text";
@@ -2134,10 +2135,12 @@ export class PdfDoc {
     d.setTextColor(...C.MUTED);
     d.text(tlabel(this.t("pdf.tpl.yourScore")), cx, this.y + cardH * 0.22, { align: "center" });
 
-    d.setFont(F.H, hs("bold"));
+    // Cairo for Arabic: it is the only registered family carrying the
+    // Arabic percent sign (U+066A) — Poppins/helvetica would drop it.
+    d.setFont(this.lang === "ar" ? F.Ar : F.H, hs("bold"));
     d.setFontSize(25 * ts);
     d.setTextColor(...scoreCol);
-    d.text(`${score.pct}%`, cx, this.y + cardH * 0.6, { align: "center" });
+    d.text(formatPercent(this.lang, score.pct, { isolate: false }), cx, this.y + cardH * 0.6, { align: "center" });
 
     d.setFont(F.Hn, hs("normal"));
     d.setFontSize(6.6 * ts);

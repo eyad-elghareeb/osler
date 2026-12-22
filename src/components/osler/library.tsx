@@ -71,6 +71,7 @@ import { EpubChapterFooter, EpubChaptersPopover, EpubChaptersSheet } from "./epu
 import type { EpubReaderControls, EpubReaderState } from "@/lib/osler/epub";
 import { applyHighlightsToHtml } from "@/lib/osler/article-highlights";
 import { setArticleViewContext, clearArticleViewContext } from "@/lib/osler/article-view-registry";
+import { formatPercent } from "@/lib/number-format";
 
 /**
  * The read-only renderer carries the ~1MB Milkdown editor (Crepe +
@@ -1842,7 +1843,7 @@ function DisplayMenu({
   buttonClassName?: string;
 }) {
   const [open, setOpen] = React.useState(false);
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   // Reading width is a desktop-only control — on phones the column is the
   // viewport, so the option does nothing.
   const isMobile = useIsMobile();
@@ -1914,7 +1915,7 @@ function DisplayMenu({
               className="flex-1 h-7 rounded-md text-xs font-mono tabular-nums hover:bg-muted text-muted-foreground hover:text-foreground transition-colors disabled:hover:bg-transparent"
               title={t("library.zoomReset")}
             >
-              {display.zoom}%
+              {formatPercent(lang, display.zoom)}
             </button>
             <StepperButton
               onClick={() => { haptic("selection"); onChange({ zoom: Math.min(140, display.zoom + 10) }); }}

@@ -75,6 +75,7 @@ import { NavigationStack } from "@/components/osler/navigation-stack";
 import { ENGINE_META } from "@/lib/osler/content";
 import { useOslerRouter } from "@/lib/osler/navigation";
 import { AR_DATE_LOCALE } from "@/lib/osler/i18n";
+import { formatPercent } from "@/lib/number-format";
 
 type ViewMode = "list" | "result";
 
@@ -688,7 +689,7 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
             )}
             <Badge variant="outline" className={cn("gap-1", !provisional && passed === true ? "text-success" : !provisional && passed === false ? "text-destructive" : undefined)}>
               <CheckCircle2 className="size-3" />
-              {r.scorePercent != null ? `${Math.round(r.scorePercent * 10) / 10}%` : "—"}
+              {r.scorePercent != null ? formatPercent(lang, Math.round(r.scorePercent * 10) / 10) : "—"}
               {!provisional && passed === true && ` · ${t("exam.hub.passed")}`}
               {!provisional && passed === false && ` · ${t("exam.hub.failed")}`}
             </Badge>

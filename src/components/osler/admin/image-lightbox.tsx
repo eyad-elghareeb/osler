@@ -27,6 +27,7 @@ import { formatBytes } from "./editors/image-upload";
 import { AdminAssetImage } from "./use-asset-url";
 import { ZoomIn, ZoomOut, Maximize2 } from "lucide-react";
 import { MOTION_DURATION, MOTION_EASE_CSS } from "@/lib/osler/motion";
+import { formatPercent } from "@/lib/number-format";
 
 export interface ImageLightboxProps {
   open: boolean;
@@ -49,7 +50,7 @@ function clampScale(s: number) {
 }
 
 export function ImageLightbox({ open, onOpenChange, src, alt, fileName, sizeBytes }: ImageLightboxProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [dims, setDims] = React.useState<{ width: number; height: number } | null>(null);
   const [scale, setScale] = React.useState(1);
   const [pan, setPan] = React.useState({ x: 0, y: 0 });
@@ -169,7 +170,7 @@ export function ImageLightbox({ open, onOpenChange, src, alt, fileName, sizeByte
               <ZoomOut className="size-3.5" />
             </Button>
             <span className="text-2xs tabular-nums text-muted-foreground w-9 text-center">
-              {Math.round(scale * 100)}%
+              {formatPercent(lang, Math.round(scale * 100))}
             </span>
             <Button type="button" variant="ghost" size="icon" onClick={() => zoomBy(0.4)} disabled={scale >= MAX_SCALE} aria-label={t("admin.preview.zoomIn")} title={t("admin.preview.zoomIn")}>
               <ZoomIn className="size-3.5" />

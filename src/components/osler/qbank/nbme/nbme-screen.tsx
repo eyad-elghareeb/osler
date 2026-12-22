@@ -6,6 +6,7 @@ import { ArrowLeft, ArrowRight, Calculator, FlaskConical, Lock, Pencil, RotateCc
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useModalFocus } from "@/lib/osler/use-modal-focus";
 import styles from "./nbme.module.css";
+import { formatPercent } from "@/lib/number-format";
 
 /**
  * The NBME skin: one page with the original's regions in the same places.
@@ -78,7 +79,7 @@ export function NbmeScreen({
   theme = "default",
   zoom = 100,
 }: NbmeScreenProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [index, setIndex] = React.useState(Math.min(Math.max(startIndex, 0), Math.max(items.length - 1, 0)));
   const [selected, setSelected] = React.useState<Record<string, string>>({});
   const [struck, setStruck] = React.useState<Record<string, string[]>>({});
@@ -210,7 +211,7 @@ export function NbmeScreen({
               className={zoomNow === level ? `${styles.menuRow} ${styles.menuRowOn}` : styles.menuRow}
               onClick={() => { setZoomNow(level); setSubmenu(null); }}
             >
-              {level}%
+              {formatPercent(lang, level)}
             </button>
           ))}
         </div>

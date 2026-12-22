@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Arabic percentages put the sign before the number
+
+Every percentage in the Arabic UI now reads `٪50` — the Arabic percent
+sign before the digits — instead of the Latin `50%` most surfaces used to
+print (a couple of strings already used `٪`, after the number). English
+is unchanged. One helper, `formatPercent` in `src/lib/number-format.ts`,
+owns the rule for code-built figures (scores, accuracy, zoom, quotas,
+deltas, count-up stats, the PDF score summary and share cards), the
+Arabic dictionary writes the sign before its placeholder (`٪{n}`), and
+the translation runtime isolates sign and digits together so the bidi
+algorithm cannot separate them inside an Arabic sentence. The decision
+is recorded in `docs/numerals.md`.
+
 ### The proximity sidebar respects keyboard, touch and reduced motion
 
 The proximity explanation sidebar's manual toggle now pins the panel open or

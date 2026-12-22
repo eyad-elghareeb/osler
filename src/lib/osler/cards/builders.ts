@@ -8,6 +8,7 @@
  */
 
 import type { CardChip, CardPaletteId, CardSizeId, CardSpec, CardStatRow } from "./types";
+import { formatPercent } from "@/lib/number-format";
 
 export interface BaseCardInput {
   siteName: string;
@@ -42,6 +43,8 @@ export function baseSpec(input: BaseCardInput): CardSpec {
 }
 
 export interface ExamTop3Input {
+  /** UI language for the score figures (`٪50` in Arabic, `50%` otherwise). */
+  lang?: string;
   siteName: string;
   examTitle: string;
   top3: Array<{ name: string; score: number }>;
@@ -58,7 +61,7 @@ export function specFromExamTop3(input: ExamTop3Input): CardSpec {
   const statRows: CardStatRow[] = input.top3.slice(0, 3).map((row, index) => ({
     rank: index + 1,
     label: row.name || input.labels.unknown,
-    value: `${Math.round(row.score)}%`,
+    value: formatPercent(input.lang ?? "en", Math.round(row.score), { isolate: false }),
     accent: index === 0,
   }));
   return baseSpec({

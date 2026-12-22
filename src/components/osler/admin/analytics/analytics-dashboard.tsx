@@ -64,6 +64,7 @@ import { AnalyticsCloudflareLimitsPanel } from "./analytics-cloudflare-limits";
 import { LoadFailedState } from "@/components/osler/admin/load-failed-state";
 import { SectionBoundary } from "./section-boundary";
 import { AnalyticsAiPanel } from "./analytics-ai";
+import { formatPercent } from "@/lib/number-format";
 
 interface AnalyticsState {
   overview: AnalyticsOverview | null;
@@ -119,7 +120,7 @@ function StatusDot({ status }: { status: "healthy" | "warning" | "critical" | "e
 }
 
 export function AnalyticsDashboard() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { toast } = useToast();
   const [range, setRange] = useState<AnalyticsRange>("24h");
   const [tab, setTab] = useState<TabId>("usage");
@@ -355,7 +356,7 @@ export function AnalyticsDashboard() {
   ] : [
     { label: t("admin.analytics.progress.learners"), value: content?.totalUsers ?? null, icon: Users, color: "primary" as const },
     { label: t("admin.analytics.progress.attempts"), value: content?.totalAttempts ?? null, icon: BarChart3, color: "info" as const },
-    { label: t("admin.analytics.progress.accuracy"), value: content?.avgAccuracy != null ? `${Math.round(content.avgAccuracy)}%` : null, icon: Activity, color: "success" as const },
+    { label: t("admin.analytics.progress.accuracy"), value: content?.avgAccuracy != null ? formatPercent(lang, Math.round(content.avgAccuracy)) : null, icon: Activity, color: "success" as const },
     { label: t("admin.analytics.progress.packs"), value: data.qstatsPacks?.length ?? null, icon: BookOpen, color: "warning" as const },
   ];
 

@@ -54,6 +54,7 @@ import { dateLocale } from "@/lib/osler/i18n";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { formatPercent } from "@/lib/number-format";
 
 import { withChunkBoundary } from "./lazy-tools";
 import { resilientImport } from "@/lib/osler/dynamic-import";
@@ -92,7 +93,7 @@ export function Profile({
   onViewChange: propOnViewChange,
   onOpenSettingsSection: propOnOpenSettingsSection,
 }: ProfileProps = {}) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const session = useOslerSession();
   const { navigate } = useOslerRouter();
 
@@ -333,7 +334,7 @@ export function Profile({
           />
           <StatTile
             label={t("dash.accuracy")}
-            value={`${accuracy}%`}
+            value={formatPercent(lang, accuracy)}
             icon={Zap}
             color="warning"
             playOnceKey="profile-tile-accuracy"
@@ -567,7 +568,7 @@ const CALLOUT_TONES = {
 type CalloutTone = keyof typeof CALLOUT_TONES;
 
 const PerformanceInsights = React.memo(function PerformanceInsights({ metrics }: { metrics: MetricsSummary }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
 
   const weak = React.useMemo(
     () => weakestTopics(metrics.topicStats),
@@ -659,7 +660,7 @@ const PerformanceInsights = React.memo(function PerformanceInsights({ metrics }:
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <StatTile
               label={t("profile.insights.firstTry")}
-              value={metrics.firstTryAccuracy != null ? `${metrics.firstTryAccuracy}%` : "—"}
+              value={metrics.firstTryAccuracy != null ? formatPercent(lang, metrics.firstTryAccuracy) : "—"}
               icon={Gauge}
               color="primary"
               playOnceKey="profile-tile-first-try"
@@ -675,7 +676,7 @@ const PerformanceInsights = React.memo(function PerformanceInsights({ metrics }:
               label={t("profile.insights.reviewGain")}
               value={
                 metrics.repeatGain != null
-                  ? `${metrics.repeatGain > 0 ? "+" : ""}${metrics.repeatGain}%`
+                  ? formatPercent(lang, `${metrics.repeatGain > 0 ? "+" : ""}${metrics.repeatGain}`)
                   : "—"
               }
               icon={Repeat2}
@@ -725,7 +726,7 @@ const PerformanceInsights = React.memo(function PerformanceInsights({ metrics }:
                             s.accuracy != null && s.accuracy < 50 ? "text-destructive" : "text-warning",
                           )}
                         >
-                          {s.accuracy}%
+                          {s.accuracy != null ? formatPercent(lang, s.accuracy) : "—"}
                         </span>
                       </div>
                       <div className="h-1.5 rounded-full bg-muted/40 overflow-hidden">
@@ -955,7 +956,7 @@ const ProfileStreakSection = React.memo(function ProfileStreakSection() {
             </div>
             <div className="text-2xl font-extrabold tabular-nums flex items-baseline gap-1">
               <span>{activeDaysCount}</span>
-              <span className="text-xs font-normal text-muted-foreground">/ {t("dash.streak.windowShort", { n: PROFILE_STREAK_DAYS })} ({Math.round((activeDaysCount / PROFILE_STREAK_DAYS) * 100)}%)</span>
+              <span className="text-xs font-normal text-muted-foreground">/ {t("dash.streak.windowShort", { n: PROFILE_STREAK_DAYS })} ({formatPercent(lang, Math.round((activeDaysCount / PROFILE_STREAK_DAYS) * 100))})</span>
             </div>
           </div>
 

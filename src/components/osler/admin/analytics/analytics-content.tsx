@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { formatNumber } from "@/lib/number-format";
+import { formatNumber, formatPercent } from "@/lib/number-format";
 import type { ReactNode } from "react";
 import {
   BookOpenCheck, Flag, Gauge, Layers, Share2, Target, Timer, Users, Zap,
@@ -87,7 +87,7 @@ function BarListRow({ label, value, max, color, unit }: {
 }
 
 export function AnalyticsContentPanel({ data, loading }: AnalyticsContentPanelProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [cardOpen, setCardOpen] = React.useState(false);
   const [cardSpec, setCardSpec] = React.useState<CardSpec | null>(null);
 
@@ -246,14 +246,14 @@ export function AnalyticsContentPanel({ data, loading }: AnalyticsContentPanelPr
             <StatTile
               compact
               label={t("admin.analytics.content.kpi.avgAccuracy")}
-              value={data.avgAccuracy != null ? `${data.avgAccuracy}%` : "—"}
+              value={data.avgAccuracy != null ? formatPercent(lang, data.avgAccuracy) : "—"}
               icon={Gauge}
               color={data.avgAccuracy != null && data.avgAccuracy < 50 ? "destructive" : "success"}
             />
             <StatTile
               compact
               label={t("admin.analytics.content.kpi.firstTry")}
-              value={data.firstTryRate != null ? `${data.firstTryRate}%` : "—"}
+              value={data.firstTryRate != null ? formatPercent(lang, data.firstTryRate) : "—"}
               icon={Zap}
               color="info"
             />
@@ -325,7 +325,7 @@ export function AnalyticsContentPanel({ data, loading }: AnalyticsContentPanelPr
                       <span className="truncate">{info.label}</span>
                     </span>
                     <span className="font-mono tabular-nums text-muted-foreground shrink-0">
-                      {formatNumber(e.attempts)}×{e.accuracy != null ? ` · ${e.accuracy}%` : ""}
+                      {formatNumber(e.attempts)}×{e.accuracy != null ? ` · ${formatPercent(lang, e.accuracy)}` : ""}
                     </span>
                   </div>
                 );
@@ -418,9 +418,9 @@ export function AnalyticsContentPanel({ data, loading }: AnalyticsContentPanelPr
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
                           <span>{t("admin.analytics.content.col.users")}: {formatNumber(p.users)}</span>
                           <span>{t("admin.analytics.content.col.questions")}: {formatNumber(p.questions)}</span>
-                          <span>{t("admin.analytics.content.col.accuracy")}: {p.accuracy != null ? `${p.accuracy}%` : "—"}</span>
+                          <span>{t("admin.analytics.content.col.accuracy")}: {p.accuracy != null ? formatPercent(lang, p.accuracy) : "—"}</span>
                           {p.firstTryRate != null && (
-                            <span>{t("admin.analytics.content.col.firstTry")}: {p.firstTryRate}%</span>
+                            <span>{t("admin.analytics.content.col.firstTry")}: {formatPercent(lang, p.firstTryRate)}</span>
                           )}
                           {p.avgTimeMs != null && (
                             <span>{t("admin.analytics.content.col.avgTime")}: {fmtDuration(p.avgTimeMs)}</span>
@@ -441,7 +441,7 @@ export function AnalyticsContentPanel({ data, loading }: AnalyticsContentPanelPr
                               <div key={u.username} className="flex items-center justify-between gap-3 text-xs">
                                 <span className="truncate">{u.username}</span>
                                 <span className="font-mono tabular-nums shrink-0">
-                                  {formatNumber(u.attempts)}× {u.accuracy != null ? `· ${u.accuracy}%` : ""}
+                                  {formatNumber(u.attempts)}× {u.accuracy != null ? `· ${formatPercent(lang, u.accuracy)}` : ""}
                                 </span>
                               </div>
                             ))}
@@ -479,7 +479,7 @@ export function AnalyticsContentPanel({ data, loading }: AnalyticsContentPanelPr
                           "inline-flex items-center rounded-full border px-2 py-0.5 text-2xs font-medium font-mono tabular-nums shrink-0",
                           ACCURACY_COLORS[r],
                         )}>
-                          {u.accuracy != null ? `${u.accuracy}%` : "—"}
+                          {u.accuracy != null ? formatPercent(lang, u.accuracy) : "—"}
                         </span>
                       </div>
                       <div className="mt-2 ms-8 space-y-1.5">

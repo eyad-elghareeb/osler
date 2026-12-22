@@ -45,6 +45,7 @@ import type { ExamResultSummary } from "@/lib/osler/cloud";
 import { useOslerSession } from "@/lib/osler/session-context";
 import { AR_DATE_LOCALE } from "@/lib/osler/i18n";
 import { RECENT_SESSION_PREVIEW_COUNT, TestMode, SessionData, PackEntry, formatTime, formatMs, sessionDurationSec, remapSessionIndexMaps } from "./shared";
+import { formatPercent } from "@/lib/number-format";
 
 
 
@@ -119,7 +120,8 @@ import { RECENT_SESSION_PREVIEW_COUNT, TestMode, SessionData, PackEntry, formatT
  *  so every TrackerTab render produced three fresh function identities and the
  *  memo never hit — re-rendering the charts on progress ticks that changed
  *  nothing about them. */
-const percentDeltaFormatter = (first: number, last: number) => `${defaultSparkDelta(first, last)}%`;
+const percentDeltaFormatter = (lang: string) => (first: number, last: number) =>
+  formatPercent(lang, defaultSparkDelta(first, last));
 const durationDeltaFormatter = (first: number, last: number) => {
   const diff = last - first;
   const sign = diff > 0 ? "+" : diff < 0 ? "\u2212" : "";
@@ -169,6 +171,9 @@ export function TrackerTab({
   onLoadPack?: (node: ContentTreeNode) => Promise<AnyContent | null>;
 }) {
   const { t, rtl, lang } = useI18n();
+  // Bound once per language so SparkTrend's memo keeps hitting (see the
+  // formatter note above).
+  const percentDelta = React.useMemo(() => percentDeltaFormatter(lang), [lang]);
   const router = useRouter();
   const { username } = useOslerSession();
   const [, force] = React.useReducer((x) => x + 1, 0);
@@ -1044,7 +1049,7 @@ export function TrackerTab({
             <SectionItem>
               <StatTile
                 label={t("qbank.tracker.accuracy")}
-                value={`${overall.accuracy}%`}
+                value={formatPercent(lang, overall.accuracy)}
                 icon={Target}
                 color="warning"
                 trend={
@@ -1053,7 +1058,7 @@ export function TrackerTab({
                     data={accuracyTrend}
                     tone="auto"
                     showDelta
-                    deltaFormatter={percentDeltaFormatter}
+                    deltaFormatter={percentDelta}
                   />
                 ) : undefined
               }
@@ -1080,7 +1085,7 @@ export function TrackerTab({
             <SectionItem>
               <StatTile
                 label={t("qbank.tracker.firstAttempt")}
-                value={timingStats.firstTryAcc > 0 ? `${timingStats.firstTryAcc}%` : "—"}
+                value={timingStats.firstTryAcc > 0 ? formatPercent(lang, timingStats.firstTryAcc) : "—"}
                 icon={Target}
                 color="info"
                 trend={
@@ -1089,7 +1094,7 @@ export function TrackerTab({
                       data={firstTryTrend}
                       tone="auto"
                       showDelta
-                      deltaFormatter={percentDeltaFormatter}
+                      deltaFormatter={percentDelta}
                     />
                   ) : undefined
                 }
@@ -1132,7 +1137,7 @@ export function TrackerTab({
               <SectionItem>
                 <StatTile
                   label={t("exam.tracker.average")}
-                  value={examAvg != null ? `${examAvg}%` : "—"}
+                  value={examAvg != null ? formatPercent(lang, examAvg) : "—"}
                   icon={Target}
                   color="success"
                   onClick={() => {
@@ -1211,7 +1216,7 @@ export function TrackerTab({
               />
               <span className="text-2xs text-muted-foreground tabular-nums whitespace-nowrap">
                 {activeAnsweredCount}/{activeSession.questions.length}{" "}
-                {t("qbank.tracker.attempted").toLowerCase()} · {activeProgressPct}%
+                {t("qbank.tracker.attempted").toLowerCase()} · {formatPercent(lang, activeProgressPct)}
               </span>
             </div>
           </div>
@@ -1331,7 +1336,7 @@ export function TrackerTab({
                             : "bg-destructive/15 text-destructive",
                       )}
                     >
-                      {pct != null ? `${pct}%` : <FileBadge className="size-5" />}
+                      {pct != null ? formatPercent(lang, pct) : <FileBadge className="size-5" />}
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1 flex-wrap">
@@ -1396,7 +1401,7 @@ export function TrackerTab({
                           : "bg-destructive/15 text-destructive",
                     )}
                   >
-                    {pct}%
+                    {formatPercent(lang, pct)}
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 mb-1 flex-wrap">

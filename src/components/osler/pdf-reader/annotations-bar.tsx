@@ -20,6 +20,8 @@
 import * as React from "react";
 import { ChevronDown, ChevronUp, Plus, Redo2, Undo2, MoreHorizontal } from "lucide-react";
 import { ICON_TRAY_LENGTH, ROW_HEIGHT, TRAY_LENGTH, ToolArt, toolSlotWidthAt, type ToolName } from "./tool-icons";
+import { formatPercent } from "@/lib/number-format";
+import { useI18n } from "@/components/osler/i18n-provider";
 
 export type BarTool = "none" | ToolName;
 export type BarEdge = "bottom" | "top" | "left" | "right";
@@ -119,6 +121,7 @@ function shade(hex: string, towards: "light" | "dark", amount: number): string {
 }
 
 export function AnnotationsBar(props: AnnotationsBarProps) {
+  const { lang } = useI18n();
   const { tool, onTool, settings, onSettings, toolColours, fingerDraws, onFingerDraws, canUndo, canRedo, onUndo, onRedo, meta, labels } = props;
   const { colour, size, opacity, pressure, nibAngle } = settings;
 
@@ -613,7 +616,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
                   <p className="px-1 pt-1 text-[9px] leading-tight text-white/45">{labels.fingerHint}</p>
                 </div>
                 <label className="flex items-center gap-2 text-[10px] text-white/60">
-                  <span className="w-7 shrink-0 tabular-nums">{Math.round(opacity * 100)}%</span>
+                  <span className="w-7 shrink-0 tabular-nums">{formatPercent(lang, Math.round(opacity * 100))}</span>
                   <input
                     type="range"
                     min={10}

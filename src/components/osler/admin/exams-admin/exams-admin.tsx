@@ -50,6 +50,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
+import { formatPercent } from "@/lib/number-format";
 
 
 
@@ -307,7 +308,7 @@ export function ExamsAdmin() {
             <StatTile compact label={t("admin.exams.statScheduled")} value={scopedExams.length} icon={FileBadge} />
             <StatTile compact label={t("admin.exams.statActive")} value={scopedActiveCount} icon={PlayCircle} />
             <StatTile compact label={t("admin.exams.statAttemptedUsers")} value={scopedStudentTotal} icon={Users} />
-            <StatTile compact label={t("admin.exams.statAvg")} value={scopedAvgAll != null ? `${Math.round(scopedAvgAll * 10) / 10}%` : "—"} icon={BarChart3} />
+            <StatTile compact label={t("admin.exams.statAvg")} value={scopedAvgAll != null ? formatPercent(lang, Math.round(scopedAvgAll * 10) / 10) : "—"} icon={BarChart3} />
             <StatTile compact label={t("admin.exams.statPendingGrading")} value={scopedPendingTotal} icon={ClipboardCheck} color={scopedPendingTotal > 0 ? "warning" : "primary"} onClick={() => scopedPendingTotal > 0 && setShowGrading(true)} />
           </div>
         )}
@@ -450,7 +451,7 @@ export function ExamsAdmin() {
                       </Badge>
                     ) : e.avgScorePercent != null ? (
                       <MetricBar
-                        label={`${Math.round(e.avgScorePercent * 10) / 10}%`}
+                        label={formatPercent(lang, Math.round(e.avgScorePercent * 10) / 10)}
                         value={e.avgScorePercent}
                         color={e.passingPercent != null && e.avgScorePercent < e.passingPercent ? "warning" : "success"}
                       />

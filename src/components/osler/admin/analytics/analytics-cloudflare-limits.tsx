@@ -2,7 +2,7 @@
 
 import { readLocal, writeLocal } from "@/lib/osler/local";
 import * as React from "react";
-import { formatNumber } from "@/lib/number-format";
+import { formatNumber, formatPercent } from "@/lib/number-format";
 import {
   Cloud,
   Clock,
@@ -94,7 +94,7 @@ function getStatusColor(status: CloudflareLimitMetric["status"]): {
 const CONNECT_BANNER_DISMISSED_KEY = "osler-cf-connect-banner-dismissed";
 
 export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloudflareLimitsProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [connectBannerDismissed, setConnectBannerDismissed] = React.useState(() => {
     try {
       return readLocal(CONNECT_BANNER_DISMISSED_KEY) === "1";
@@ -310,13 +310,13 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
               <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                 <span className="min-w-0">{t("admin.analytics.cf.analyticsCap")}:</span>
                 <span className="font-medium tabular-nums text-foreground text-end whitespace-nowrap">
-                  {formatNumber(caps.analyticsWriteCap.current)} / {formatNumber(caps.analyticsWriteCap.cap)} ({caps.analyticsWriteCap.percentage}%)
+                  {formatNumber(caps.analyticsWriteCap.current)} / {formatNumber(caps.analyticsWriteCap.cap)} ({formatPercent(lang, caps.analyticsWriteCap.percentage)})
                 </span>
               </div>
               <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                 <span className="min-w-0">{t("admin.analytics.cf.qstatsCap")}:</span>
                 <span className="font-medium tabular-nums text-foreground text-end whitespace-nowrap">
-                  {formatNumber(caps.qstatsWriteCap.current)} / {formatNumber(caps.qstatsWriteCap.cap)} ({caps.qstatsWriteCap.percentage}%)
+                  {formatNumber(caps.qstatsWriteCap.current)} / {formatNumber(caps.qstatsWriteCap.cap)} ({formatPercent(lang, caps.qstatsWriteCap.percentage)})
                 </span>
               </div>
             </div>
@@ -371,13 +371,13 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
               <div className="flex justify-between gap-2">
                 <span className="min-w-0">{t("admin.analytics.cf.r2ClassA")}:</span>
                 <span className="font-medium tabular-nums text-foreground text-end shrink-0">
-                  {formatNumber(metrics.r2ClassAOps.current)} / 1M ({metrics.r2ClassAOps.percentage}%)
+                  {formatNumber(metrics.r2ClassAOps.current)} / 1M ({formatPercent(lang, metrics.r2ClassAOps.percentage)})
                 </span>
               </div>
               <div className="flex justify-between gap-2">
                 <span className="min-w-0">{t("admin.analytics.cf.r2ClassB")}:</span>
                 <span className="font-medium tabular-nums text-foreground text-end shrink-0">
-                  {formatNumber(metrics.r2ClassBOps.current)} / 10M ({metrics.r2ClassBOps.percentage}%)
+                  {formatNumber(metrics.r2ClassBOps.current)} / 10M ({formatPercent(lang, metrics.r2ClassBOps.percentage)})
                 </span>
               </div>
             </div>
@@ -498,7 +498,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
                                 style={{ width: `${pct}%` }}
                               />
                             </div>
-                            <span className="text-2xs tabular-nums text-muted-foreground w-10 text-end">{pct}%</span>
+                            <span className="text-2xs tabular-nums text-muted-foreground w-10 text-end">{formatPercent(lang, pct)}</span>
                           </div>
                         </td>
                       </tr>
@@ -581,7 +581,7 @@ function QuotaCard({
   badgeText,
   source,
 }: QuotaCardProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const colors = getStatusColor(status);
 
   return (
@@ -614,7 +614,7 @@ function QuotaCard({
           variant="outline"
           className={cn("text-2xs font-bold tabular-nums shrink-0", colors.badge)}
         >
-          {badgeText ?? `${percentage}%`}
+          {badgeText ?? formatPercent(lang, percentage)}
         </Badge>
       </div>
 

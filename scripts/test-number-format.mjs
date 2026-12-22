@@ -18,7 +18,7 @@ runNpx(
   ["esbuild", "src/lib/number-format.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"],
 );
 
-const { formatNumber } = createRequire(import.meta.url)(`../${OUT}`);
+const { formatNumber, formatPercent } = createRequire(import.meta.url)(`../${OUT}`);
 
 const failures = [];
 const eq = (actual, expected, label) => {
@@ -58,9 +58,22 @@ eq(formatNumber(1234567), (1234567).toLocaleString("en-US"), "the helper matches
 eq(formatNumber(45.678, { maximumFractionDigits: 1 }), (45.678).toLocaleString("en-US", { maximumFractionDigits: 1 }), "options pass through to the pinned locale");
 ok(!/[\u0660-\u0669]/.test(formatNumber(45.678, { maximumFractionDigits: 1 })), "options keep Western digits");
 
+/* -- Percentages: sign after the number in English, before it in Arabic -- */
+const FSI = "\u2068";
+const PDI = "\u2069";
+eq(formatPercent("en", 50), "50%", "English keeps the sign after the number");
+eq(formatPercent("ar", 50), `${FSI}٪50${PDI}`, "Arabic puts ٪ before the number, bidi-isolated");
+eq(formatPercent("ar", 50, { isolate: false }), "٪50", "plain-text destinations get the bare Arabic form");
+eq(formatPercent("en", 85.5), "85.5%", "a fraction prints exactly, unrounded");
+eq(formatPercent("ar", "+5"), `${FSI}٪+5${PDI}`, "a signed delta keeps its sign inside the isolate");
+eq(formatPercent("ar", "−4", { isolate: false }), "٪−4", "a negative delta keeps its minus");
+eq(formatPercent("en", 45.678, { maximumFractionDigits: 1 }), "45.7%", "number options pass through");
+eq(formatPercent("ar", 45.678, { maximumFractionDigits: 1, isolate: false }), "٪45.7", "number options pass through in Arabic too");
+ok(!/[\u0660-\u0669]/.test(formatPercent("ar", 50)), "Arabic percent keeps Western digits");
+
 if (failures.length) {
   console.error(`test:number-format FAILED (${failures.length})`);
   for (const f of failures) console.error(" - " + f);
   process.exit(1);
 }
-console.log("test:number-format ok: grouping, Latin digits, non-finite values, device-locale independence");
+console.log("test:number-format ok: grouping, Latin digits, non-finite values, device-locale independence, percent sign placement");

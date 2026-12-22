@@ -57,6 +57,7 @@ import {
   SectionList,
   SectionItem,
 } from "./ui-primitives";
+import { formatPercent } from "@/lib/number-format";
 
 interface SessionStartDialogProps {
   open: boolean;
@@ -102,7 +103,7 @@ export function SessionStartDialog({
   onMoreOptions,
   onClose,
 }: SessionStartDialogProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const isBank = content.type === "bank" || content.type === "written" || content.type === "mixed";
   const chapters = React.useMemo(() => getChapters(content), [content]);
   // Chapters stay collapsed by default for bank/written/mixed packs (large
@@ -344,7 +345,7 @@ export function SessionStartDialog({
                 <div className="rounded-xl border border-border bg-muted/20 px-3.5 py-3">
                   <div className="flex items-center justify-between gap-3 text-xs">
                     <span className="font-medium text-foreground">{t("qbank.launch.coverage")}</span>
-                    <span className="tabular-nums text-muted-foreground">{progress.coverage}%</span>
+                    <span className="tabular-nums text-muted-foreground">{formatPercent(lang, progress.coverage)}</span>
                   </div>
                   <MetricBar value={progress.coverage} label={t("qbank.launch.coverage")} className="mt-2" />
                 </div>
