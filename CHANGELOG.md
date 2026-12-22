@@ -32,6 +32,16 @@ columns from 14.5rem, stacking full-width below that (~186px fields at
 768px, ~113px at 820px, ~187px at 1024px, ~315px at 1280px) — and the
 selects fill their column and truncate instead of overflowing it.
 
+### Flicking the QBank tracker sheet away now throws it off-screen
+
+The tracker preview sheet (and the session-history sheet, which shares the
+same surface) tracked a swipe at 0.7× finger speed over the whole drag, and
+on release it snapped back to rest, sat there for a few frames, then faded
+out instead of leaving in the direction it was thrown. The sheet now follows
+the finger 1:1, resisting only past its bounds, and a committed flick flies
+out along the drag direction carrying the finger's release velocity — and
+can be caught mid-exit and dragged back. Reduced-motion exits are instant.
+
 ### The proximity sidebar respects keyboard, touch and reduced motion
 
 The proximity explanation sidebar's manual toggle now pins the panel open or
