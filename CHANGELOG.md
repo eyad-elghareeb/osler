@@ -18,24 +18,32 @@ never assigned and the proximity hook read a null column forever. The ref is
 now passed unconditionally. The pointer listener also moved from the split
 element to the window: a pointer leaving for the question navigator or the
 header never crosses the split again, so the panel could open but never fold.
+
 ### AI budget fields no longer clip at tablet width
 
 The spending-cap and voice-budget grids in Admin → Settings → AI went to
 three columns at `sm`, but the card sits inside two sidebars, so at 820px
-each field was ~72px wide and its value was cut off. Both grids now run
-two columns until `lg`, where three fit again.
+each field was ~72px wide and its value was cut off. Both cards are now
+containers and their grids key off the card's own width — two columns
+from 14.5rem, three from 22.5rem, the widths at which a field reaches
+~110px — so no viewport width, sidebar state included, squeezes a field
+below that.
 
 ### Documentation catches up with the native app and the i18n split
 
 The Worker and email-relay READMEs still sent operators to the Tauri admin
-app that 0.6.0 removed; they now point at the native Instance Manager
-(Instance Generator, Run & Publish, Cloud services → Email).
+app that 0.6.0 removed; they now point at the native Instance Manager for
+what it actually does — Run & Publish → Deploy for an existing instance,
+and a local-only check under Cloud services → Email. The Instance
+Generator's pipeline is not wired up yet, so provisioning a new instance
+and publishing the email relay stay manual, and the READMEs say so.
 `docs/environment.md` no longer credits Tauri with writing
 `public/osler.config.json`. AGENTS.md and the contributing guide named a
-single `i18n.ts` dictionary that no longer exists; both now name
-`src/lib/osler/i18n/en.ts` and `ar.ts`. The restore rehearsal's expected
-output was refreshed from a real run against the current schema
-(43 migrations, 64 tables, 76 indexes).
+single `i18n.ts` dictionary that no longer exists; both now name the flat
+key→string dictionaries in `src/lib/osler/i18n/en.ts` and `ar.ts`
+(walkthrough strings in `en-walkthrough.ts` / `ar-walkthrough.ts`). The
+restore rehearsal's expected output was refreshed from a real run against
+the current schema (43 migrations, 64 tables, 76 indexes).
 
 ### Folder icons: a curated set, assigned by an admin or an agent
 
