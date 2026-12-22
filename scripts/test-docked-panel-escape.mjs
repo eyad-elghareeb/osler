@@ -40,26 +40,34 @@ for (const rel of PANELS) {
     continue;
   }
   // The effect that registers the listener, from its opening to its dep list.
-  // Two accepted shapes. `[open, onClose]` re-subscribes on every render the
-  // parent re-renders, which is a listener that detaches and re-attaches while
-  // a key can be in flight; `[open]` with the callback behind a ref subscribes
-  // once. Both close the panel, so the guard takes either - but `[open]` alone
-  // is only correct if something keeps the ref current, and that is checked
-  // below rather than assumed.
-  const match = src.match(/React\.useEffect\(\(\) => \{[\s\S]{0,1600}?\}, \[open(?:, onClose)?\]\);/);
+  // One accepted shape, the same for both docks: `[open]` (plus `inline`
+  // where the panel has that variant) with the callback behind a ref.
+  // `[open, onClose]` re-subscribes on every parent render, which is a
+  // listener that detaches and re-attaches while a key can be in flight; the
+  // quiz dock lost a key in exactly that gap. The ref must be kept current,
+  // and that is checked below rather than assumed.
+  const match = src.match(/React\.useEffect\(\(\) => \{[\s\S]{0,1600}?\}, \[open(?:, inline)?\]\);/);
   if (!match) {
-    failures.push(`${rel}: no keydown effect closed by }, [open]); or }, [open, onClose]); - the panel does not close on Escape, so a keyboard user has no way out`);
+    failures.push(`${rel}: no keydown effect closed by }, [open]); or }, [open, inline]); - the panel does not close on Escape, so a keyboard user has no way out`);
     continue;
   }
   const block = match[0];
-  if (!/addEventListener\("keydown"/.test(block)) failures.push(`${rel}: the Escape effect registers no keydown listener`);
+  // Capture phase, both docks: a bubble listener on window runs last and a
+  // handler between document and window can consume the key before it
+  // arrives. The flashcard dock was bubble while the quiz dock was capture,
+  // so the same key behaved differently on the two surfaces.
+  if (!/addEventListener\("keydown", onKey, true\)/.test(block)) failures.push(`${rel}: the Escape listener is not registered in capture phase (addEventListener("keydown", onKey, true))`);
   if (!/"Escape"/.test(block)) failures.push(`${rel}: the keydown listener never compares the key to "Escape"`);
-  if (!/onClose\(\)|onCloseRef\.current\(\)/.test(block)) failures.push(`${rel}: the Escape branch does not call onClose()`);
-  if (!/\[open, onClose\]/.test(block) && !/onCloseRef\.current = onClose/.test(src)) {
+  // Capture runs before a stacked modal's own handler, so the dock must stand
+  // down for one or a single Escape dismisses the modal and closes the dock
+  // underneath it.
+  if (!/aria-modal="true"/.test(block)) failures.push(`${rel}: the capture-phase Escape handler never stands down for a modal stacked above the dock (no aria-modal check)`);
+  if (!/onCloseRef\.current\(\)/.test(block)) failures.push(`${rel}: the Escape branch does not call onCloseRef.current()`);
+  if (!/onCloseRef\.current = onClose/.test(src)) {
     failures.push(`${rel}: the effect depends on [open] alone and nothing assigns onCloseRef.current = onClose, so the handler would close over a stale callback`);
   }
   if (!/if \(!open/.test(block)) failures.push(`${rel}: the listener is registered regardless of whether the panel is open - it would close a panel that is already shut`);
-  if (!/removeEventListener\("keydown"/.test(block)) failures.push(`${rel}: the listener is never removed, so it leaks one per open`);
+  if (!/removeEventListener\("keydown", onKey, true\)/.test(block)) failures.push(`${rel}: the capture listener is never removed with the same phase, so it leaks one per open`);
 }
 
 if (failures.length) {

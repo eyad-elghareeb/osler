@@ -133,23 +133,35 @@ export function FlashcardSettingsPanel({
     disabled: inline,
   });
 
-  // Escape closes the dock, like any dialog. These panels are not Radix
-  // dialogs - they are docked sheets sharing the screen with the surface
-  // behind them - so nothing gives them a keyboard dismissal for free, and
-  // until this existed a keyboard user had no way out at all (a mouse user
-  // had the close button and the swipe). A deeper handler wins: the
-  // written-answer photo viewer stops propagation, so its Escape dismisses the
-  // photo and never reaches this.
+  // Escape closes the dock, like any dialog — the same contract, phase and
+  // shape as the quiz settings dock (quiz-settings-panel.tsx), so the two
+  // docks cannot drift apart again. Capture phase: a bubble listener on
+  // window runs last, after every other handler on the page, and something
+  // between document and window can consume the key before it arrives. A
+  // modal stacked above the dock owns Escape while it is open, so the
+  // handler stands down for one (the dock itself is role="dialog" without
+  // aria-modal; a modal nested inside the dock is not stacked above it).
+  // `onClose` is a fresh function at call sites, so the subscription depends
+  // on `open` alone and reads the current callback through a ref — depending
+  // on it detached and re-attached the listener on every render, and a key
+  // arriving in that gap was lost.
+  const panelRef = React.useRef<HTMLDivElement | null>(null);
+  const onCloseRef = React.useRef(onClose);
+  React.useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
   React.useEffect(() => {
     if (!open || inline) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
+      const modal = document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]');
+      if (modal && !panelRef.current?.contains(modal)) return;
       e.preventDefault();
-      onClose();
+      onCloseRef.current();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open, inline]);
 
   const sched = settings.scheduler;
 
@@ -157,6 +169,7 @@ export function FlashcardSettingsPanel({
     <AnimatePresence>
       {open && (
         <Motion.div
+          ref={panelRef}
           initial={inline ? false : isPhone ? { y: "100%", opacity: 0 } : { x: rtl ? -360 : 360, opacity: 0 }}
           animate={inline ? undefined : isPhone ? { y: 0, opacity: 1 } : { x: 0, opacity: 1 }}
           exit={inline ? undefined : isPhone ? { y: "100%", opacity: 0 } : { x: rtl ? -360 : 360, opacity: 0 }}
