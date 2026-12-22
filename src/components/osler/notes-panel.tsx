@@ -475,8 +475,18 @@ export function NotesPanel({
   const inner = (
     <div className="flex flex-col h-full bg-card text-foreground">
       {/* Header — px-4 matches the toolbar below so the icon/title
-          left edge lines up with the list controls (no md:px-6 step). */}
-      <div className="flex items-center gap-3 px-4 py-3 border-b border-border bg-card shrink-0">
+          left edge lines up with the list controls (no md:px-6 step).
+          Maximised (or phone-fullscreen) the panel owns the window's top
+          edge, so the header reserves the Window Controls Overlay caption
+          column — otherwise maximise/close sit under the native window
+          buttons — and drags the window. Docked/embedded it is below the
+          session bar and stays out of the titlebar entirely. */}
+      <div
+        className={cn(
+          "flex items-center gap-3 px-4 py-3 border-b border-border bg-card shrink-0",
+          variant === "sidebar" && useFullscreen && "osler-wco-bar osler-titlebar-safe-x",
+        )}
+      >
         <div className="size-9 rounded-full bg-primary/15 text-primary flex items-center justify-center">
           <NotebookPen className="size-4" />
         </div>

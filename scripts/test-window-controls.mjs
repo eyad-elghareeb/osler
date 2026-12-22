@@ -213,6 +213,36 @@ for (const cls of ["osler-lightbox ", "osler-lightbox-close", "osler-lightbox-in
   ok(lightboxTsx.includes(cls), `the lightbox carries ${cls.trim()}`);
 }
 
+// --- the remaining full-screen surfaces reserve the caption column --------
+// The OSCE voice overlay, the maximised notes panel, and the admin quiz
+// preview each own the window's top edge with actions in the top corner.
+// Their bars must carry the same WCO pattern as the session bars (drag
+// region + reserved controls column); the notes header only while the
+// panel is fullscreen, and the quiz bar in preview too (the preview
+// dialog is full-screen). The reservation itself is physical: the caption
+// controls never mirror in RTL, so an inline-end padding would reserve
+// the wrong column in the Arabic UI.
+const readSrc = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), "utf8");
+ok(
+  globalsCss.includes('html[data-wco="on"] .osler-titlebar-safe-x {') &&
+    globalsCss.includes("padding-right: var(--osler-controls-w,") &&
+    globalsCss.includes("padding-left: var(--osler-controls-left) !important;"),
+  "the titlebar reservation is physical (right column, left on mirrored platforms)",
+);
+ok(!globalsCss.includes("padding-inline-end: var(--osler-controls-w"), "the reservation never flips with document direction");
+ok(!globalsCss.includes("margin-inline-end: var(--osler-controls-w"), "the sheet-close reservation never flips with document direction");
+ok(
+  readSrc("src/components/osler/osce/renderers.tsx").includes('className="osler-wco-bar osler-titlebar-safe-x flex items-center justify-between'),
+  "the OSCE voice overlay bar reserves the caption column",
+);
+ok(
+  readSrc("src/components/osler/notes-panel.tsx").includes('variant === "sidebar" && useFullscreen && "osler-wco-bar osler-titlebar-safe-x"'),
+  "the notes header reserves the caption column only while fullscreen",
+);
+const quizViewTsx = readSrc("src/components/osler/qbank/quiz-view.tsx");
+ok(quizViewTsx.includes('"osler-wco-bar osler-titlebar-safe-x",'), "the quiz bar reserves the caption column");
+ok(!quizViewTsx.includes('!preview && "osler-wco-bar'), "the quiz preview bar is not exempt from the reservation");
+
 if (failures.length) {
   console.error(`test:window-controls - ${failures.length} failure(s)`);
   for (const failure of failures) console.error(`  - ${failure}`);

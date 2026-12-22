@@ -415,8 +415,11 @@ export function LiveVoiceOverlay({
       aria-label={t("osce.session.voiceOverlay.title")}
     >
       {/* Top bar — speaker name + actions (padding-grown, so safe-pt only
-          extends it below the notch in standalone PWA). */}
-      <div className="flex items-center justify-between px-4 py-3 shrink-0 safe-pt">
+          extends it below the notch in standalone PWA). This overlay owns
+          the window's top edge, so under the Window Controls Overlay the
+          bar reserves the native caption column (the end-call cluster
+          would sit under minimise/maximise/close) and drags the window. */}
+      <div className="osler-wco-bar osler-titlebar-safe-x flex items-center justify-between px-4 py-3 shrink-0 safe-pt">
         <div className="min-w-0 flex items-center gap-2.5">
           <div className="size-9 rounded-full bg-gradient-to-br from-primary/15 to-primary/5 border border-primary/20 flex items-center justify-center text-primary font-semibold text-xs shrink-0">
             {speakerName?.[0] || "P"}

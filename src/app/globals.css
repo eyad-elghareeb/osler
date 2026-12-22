@@ -1476,14 +1476,17 @@ html[data-wco="on"] { --osler-top-inset: 0px; }
  * (both envs are unset outside WCO, and the calc then cancels to 0 —
  * bars keep their own padding). */
 html[data-wco="on"] .osler-titlebar-safe-x {
-  padding-inline-end: var(--osler-controls-w, calc(100vi - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vi))) !important;
+  /* Physical, not inline-end: the caption controls never mirror in RTL,
+   * so an inline-end reservation would reserve the LEFT column in the
+   * Arabic UI and leave the bar's start side under the OS buttons. */
+  padding-right: var(--osler-controls-w, calc(100vi - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vi))) !important;
 }
 /* Left-reservation ONLY for platforms that mirror the controls (the
  * subscriber sets data-wco-left exactly when the exclusion is nonzero):
  * an unconditional left padding here would zero the bars' own left
  * padding everywhere else (titlebar-area-x is 0 on right-side builds). */
 html[data-wco-left="on"] .osler-titlebar-safe-x {
-  padding-inline-start: var(--osler-controls-left) !important;
+  padding-left: var(--osler-controls-left) !important;
 }
 /* A right-docked sheet's close button sits in the window's top-right
  * corner — exactly where the native caption controls float — so under the
@@ -1492,7 +1495,11 @@ html[data-wco-left="on"] .osler-titlebar-safe-x {
  * their button where it is: their top-right is mid-window, not under the
  * controls. */
 html[data-wco="on"] [data-slot="sheet-content"][data-side="right"] .osler-sheet-close {
-  margin-inline-end: var(--osler-controls-w, calc(100vi - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vi)));
+  /* Physical margin-right, like the bars: the caption controls never
+   * mirror in RTL. The close button itself is end-4 (physical right in
+   * LTR, left in RTL), so in RTL it is already clear of the controls and
+   * a margin-inline-end would only shove it rightwards off its corner. */
+  margin-right: var(--osler-controls-w, calc(100vi - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vi)));
 }
 /* The full-screen image lightbox pins its close button to the physical
  * top-right (inline `right`, 1rem from the top) — under the overlay that
