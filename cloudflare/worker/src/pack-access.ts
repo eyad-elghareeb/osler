@@ -106,11 +106,11 @@ export function requestReader(args: {
 }): Promise<ContentReader> {
   const cached = readerCache.get(args.request);
   if (cached) return cached;
-  // No catch: a credential that does not verify resolves to anonymous inside
-  // resolveReader, so a rejection here is an infrastructure failure (the
-  // session read threw), and answering ANONYMOUS_READER would tell a signed-in
-  // reader they are signed out. Callers surface it as a failure instead —
-  // resolveRequestScope maps it to 503 scope_unavailable.
+  // No catch: a reader that cannot be resolved (D1 down, session read
+  // failed) is a failure, not an anonymous visitor. Swallowing it here
+  // dressed an outage as "sign in to buy it" / a 401, and the free half of
+  // a manifest kept serving as if nobody was signed in. Anonymous is only
+  // the answer resolveReader returns when there is genuinely no credential.
   const resolved = resolveReader(args);
   readerCache.set(args.request, resolved);
   return resolved;
@@ -327,10 +327,12 @@ export function paidGuardBucket(
   let allowed: Promise<Set<string> | null> | null = null;
   const blocked = (): Promise<Set<string> | null> => {
     if (!allowed) {
+      // No catch either: a reader/entitlement failure must surface as a
+      // failure (the route's 500), not as "every paid pack is missing".
+      // Denied-as-missing is for a reader who genuinely holds no grant.
       allowed = args
         .reader()
-        .then((reader) => blockedPacksFor({ db: args.db, reader, billing, nowMs: args.nowMs?.() }))
-        .catch(() => new Set(billing.paidPacks));
+        .then((reader) => blockedPacksFor({ db: args.db, reader, billing, nowMs: args.nowMs?.() }));
     }
     return allowed;
   };

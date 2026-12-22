@@ -21,7 +21,7 @@
  * read.
  *
  * The credentials `requestReader` does not know — MCP API tokens, the realtime
- * ticket, support access tokens — are classified centrally in
+ * ticket, the exam-asset ticket, support access tokens — are classified centrally in
  * `seam-identities.ts` (shape B): a valid one becomes the same account/guest
  * identity a session or guest credential becomes, and the batch is decided
  * here from memberships and grants, never inside the route. The one explicit
@@ -62,6 +62,16 @@ const PUBLIC_API: RegExp[] = [
   // cohort-scoped state. The identity it mints — an api_tokens row — is
   // scoped by the seam when it is used at /v1/mcp (seam-identities.ts).
   /^\/v1\/mcp\/oauth\//,
+  // Requesting access to a private instance is pre-auth by design — the
+  // person asking has no identity to scope, and the row it writes grants
+  // nothing. The exemption is safe only while the handler keeps all three
+  // of its guards: the per-IP `access:request` rate limit, the Turnstile
+  // check, and the uniform answer that never says whether the address is
+  // already known. Remove one and this line has to go with it. (The exam
+  // asset door is deliberately NOT here: its handler reads `env.CONTENT`
+  // with database keys, so its ticket is classified as an account in
+  // seam-identities.ts instead of exempted raw.)
+  /^\/v1\/access\/request$/,
 ];
 
 /**
@@ -77,14 +87,18 @@ export function isPublicPath(pathname: string): boolean {
   return PUBLIC_API.some((re) => re.test(path));
 }
 
-export type ScopeRefusal = { ok: false; code: CohortRefusalCode };
+/** `rate_limited` is the seam's own refusal, not a cohort resolution: the
+ *  per-IP classification budget (seam-identities.ts) was spent before any
+ *  identity work ran. */
+export type ScopeRefusal = { ok: false; code: CohortRefusalCode | "rate_limited" };
 
 export type RequestScope =
   | ScopeRefusal
   | { ok: true; kind: "public" }
   | { ok: true; kind: "scoped"; cohortId: string; semesterId: string | null; resolution: CohortResolutionOk; identity: ReaderIdentity };
 
-const REFUSAL_STATUS: Record<CohortRefusalCode, number> = {
+const REFUSAL_STATUS: Record<ScopeRefusal["code"], number> = {
+  rate_limited: 429,
   no_identity: 401,
   no_membership: 403,
   cohort_forbidden: 403,
@@ -98,7 +112,7 @@ const REFUSAL_STATUS: Record<CohortRefusalCode, number> = {
 /** What a refused request is told. The code is the machine-readable half: a
  *  client branches on `email_unverified` to open the verification screen, and
  *  on the others to show "ask your admin" rather than a login form. */
-export function refusalResponse(code: CohortRefusalCode, extraHeaders: Record<string, string> = {}): Response {
+export function refusalResponse(code: ScopeRefusal["code"], extraHeaders: Record<string, string> = {}): Response {
   const message =
     code === "no_identity" ? "This route needs a session or a guest credential"
     : code === "no_membership" ? "This account is not in a batch"
@@ -107,10 +121,16 @@ export function refusalResponse(code: CohortRefusalCode, extraHeaders: Record<st
     : code === "cohort_unknown" ? "No such batch"
     : code === "policy_unavailable" ? "This instance cannot read its access policy right now"
     : code === "scope_unavailable" ? "This instance cannot resolve your batch right now"
+    : code === "rate_limited" ? "Too many requests"
     : "Verify your email address to continue";
   return new Response(JSON.stringify({ error: message, code }), {
     status: REFUSAL_STATUS[code],
-    headers: { "content-type": "application/json", "cache-control": "no-store", ...extraHeaders },
+    headers: {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      ...(code === "rate_limited" ? { "retry-after": "60" } : {}),
+      ...extraHeaders,
+    },
   });
 }
 
@@ -282,6 +302,7 @@ async function resolveScope(args: {
     // route answer its own refusal to a caller who established nothing.
     const seam = await classifySeamIdentity({ request, env, url });
     if (!seam) return { ok: false, code: "no_identity" };
+    if (seam.kind === "rate-limited") return { ok: false, code: "rate_limited" };
     if (seam.kind === "route-owned") return { ok: true, kind: "public" };
     identity =
       seam.kind === "guest"

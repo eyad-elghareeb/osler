@@ -10,6 +10,9 @@
 import { describe, expect, it } from "vitest";
 import { classifySeamIdentity } from "../seam-identities";
 import { mintRealtimeTicket } from "../realtime-hub";
+import { mintExamAssetTicket } from "../exam-asset-ticket";
+import { handleSupportThreadsList, handleSupportTicketsStatus } from "../support";
+import { SUPPORT_BODY_TOKEN_MAX_ENTRIES, supportBodyTokenEntries } from "../support-token-caps";
 
 const enc = new TextEncoder();
 function b64url(bytes: ArrayBuffer | Uint8Array): string {
@@ -24,12 +27,15 @@ const JWT_SECRET = "seam-identities-test-secret";
 const MCP_TOKEN = "osler_mcp_test-token-value";
 const SUPPORT_TOKEN = "support-token-value-0123456789abcdef";
 
-/** A D1 stub answering the classifier's reads from fixed rows. */
+/** A D1 stub answering the classifier's reads from fixed rows. `reads`
+ *  counts prepare() calls so a test can pin the seam's D1 cost. */
 async function stubEnv() {
   const mcpHash = await sha256b64(MCP_TOKEN);
   const supportHash = await sha256b64(SUPPORT_TOKEN);
+  const reads = { count: 0 };
   const db = {
     prepare(sql: string) {
+      reads.count++;
       const statement = {
         args: [] as unknown[],
         bind(...args: unknown[]) {
@@ -51,11 +57,34 @@ async function stubEnv() {
           }
           return null;
         },
+        async all() {
+          if (sql.includes("support_messages")) return { results: [] };
+          if (sql.includes("support_threads")) {
+            return {
+              results: statement.args.map((id) => ({
+                id, user_id: "u-student", cohort_id: "2027", access_token_hash: supportHash, deleted_at: null,
+                source: "app", category: "bug", subject: "help", status: "open", version: 1,
+                created_at: 1, updated_at: 1, resolved_at: null, context: null, ticket_no: null,
+              })),
+            };
+          }
+          if (sql.includes("support_tickets")) {
+            return {
+              results: statement.args.map((id) => ({
+                id, thread_id: "thread-1", user_id: "u-student", cohort_id: "2027",
+                access_token_hash: supportHash, deleted_at: null, source: "app", category: "bug",
+                subject: "help", message: "m", context: null, status: "open", reply: null,
+                version: 1, created_at: 1, updated_at: 1, resolved_at: null, ticket_no: null,
+              })),
+            };
+          }
+          return { results: [] };
+        },
       };
       return statement;
     },
   };
-  return { DB: db, JWT_SECRET } as any;
+  return { DB: db, JWT_SECRET, reads } as any;
 }
 
 function classify(env: any, path: string, init: RequestInit = {}) {
@@ -133,5 +162,113 @@ describe("classifySeamIdentity", () => {
     const env = await stubEnv();
     expect(await classify(env, "/v1/content/qbank/x.json")).toBeNull();
     expect(await classify(env, "/v1/me/cohort")).toBeNull();
+  });
+
+  it("classifies an exam-asset ticket as its account, at the asset door only", async () => {
+    const env = await stubEnv();
+    const ticket = await mintExamAssetTicket(env, "exam-1", "u-student", Date.now() + 60_000, "attempt-1");
+    expect(await classify(env, `/v1/exams/exam-1/assets/images/a.png?t=${encodeURIComponent(ticket)}`))
+      .toEqual({ kind: "account", userId: "u-student", sessionId: null, via: "exam-asset-ticket" });
+    expect(await classify(env, `/c/2027/v1/exams/exam-1/assets/images/a.png?t=${encodeURIComponent(ticket)}`))
+      .toMatchObject({ kind: "account", userId: "u-student" });
+    // Forged, expired, wrong-exam and absent tickets are the route's 401.
+    expect(await classify(env, "/v1/exams/exam-1/assets/images/a.png?t=junk")).toEqual({ kind: "route-owned" });
+    expect(await classify(env, "/v1/exams/exam-1/assets/images/a.png")).toEqual({ kind: "route-owned" });
+    const expired = await mintExamAssetTicket(env, "exam-1", "u-student", Date.now() - 1_000, "attempt-1");
+    expect(await classify(env, `/v1/exams/exam-1/assets/images/a.png?t=${encodeURIComponent(expired)}`))
+      .toEqual({ kind: "route-owned" });
+    expect(await classify(env, `/v1/exams/exam-2/assets/images/a.png?t=${encodeURIComponent(ticket)}`))
+      .toEqual({ kind: "route-owned" });
+    // The ticket is not an identity anywhere else.
+    expect(await classify(env, `/v1/content/qbank/x.json?t=${encodeURIComponent(ticket)}`)).toBeNull();
+    expect(await classify(env, `/v1/exams/exam-1?t=${encodeURIComponent(ticket)}`)).toBeNull();
+  });
+
+  it("caps body-token entries the same way on the seam and the route", async () => {
+    const env = await stubEnv();
+    const junk = Object.fromEntries(
+      Array.from({ length: SUPPORT_BODY_TOKEN_MAX_ENTRIES }, (_, i) => [`junk-${i}`, "junk-token-value-0123456789"]),
+    );
+    // A valid token past the cap is honoured by NEITHER side: the seam does
+    // not scope it and the route does not answer it.
+    const pastCap = { ...junk, "thread-1": SUPPORT_TOKEN };
+    const post = (path: string, body: unknown) => new Request(`https://worker.example${path}`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    expect(await classify(env, "/v1/support/threads", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ accessTokens: pastCap }),
+    })).toEqual({ kind: "route-owned" });
+    const listPastCap = await handleSupportThreadsList(post("/v1/support/threads", { accessTokens: pastCap }), env, null, "", {} as any);
+    expect((await listPastCap.json() as any).threads).toEqual([]);
+    const statusPastCap = await handleSupportTicketsStatus(
+      post("/v1/support/tickets/status", { ids: ["ticket-1"], accessTokens: { ...junk, "ticket-1": SUPPORT_TOKEN } }),
+      env, null, "", {} as any,
+    );
+    expect((await statusPastCap.json() as any).tickets).toEqual([]);
+
+    // The same token inside the cap scopes on the seam and answers on the route.
+    const withinCap = { "thread-1": SUPPORT_TOKEN, ...junk };
+    expect(await classify(env, "/v1/support/threads", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ accessTokens: withinCap }),
+    })).toEqual({ kind: "guest", cohortId: "2027", via: "support-token" });
+    const listWithinCap = await handleSupportThreadsList(post("/v1/support/threads", { accessTokens: withinCap }), env, null, "", {} as any);
+    expect((await listWithinCap.json() as any).threads.map((t: any) => t.id)).toEqual(["thread-1"]);
+  });
+
+  it("verifies a body of junk tokens with one batched D1 read, not one per entry", async () => {
+    const env = await stubEnv();
+    const accessTokens = Object.fromEntries(
+      Array.from({ length: SUPPORT_BODY_TOKEN_MAX_ENTRIES }, (_, i) => [`thread-${i}`, "junk-token-value-0123456789"]),
+    );
+    const before = env.reads.count;
+    expect(await classify(env, "/v1/support/threads", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ accessTokens }),
+    })).toEqual({ kind: "route-owned" });
+    expect(env.reads.count - before).toBe(1);
+  });
+
+  it("refuses to read an oversized support body in the seam, before D1", async () => {
+    const env = await stubEnv();
+    const before = env.reads.count;
+    const body = JSON.stringify({ accessTokens: { "thread-1": SUPPORT_TOKEN }, padding: "x".repeat(60_000) });
+    expect(await classify(env, "/v1/support/threads", {
+      method: "POST", headers: { "content-type": "application/json" }, body,
+    })).toEqual({ kind: "route-owned" });
+    expect(env.reads.count).toBe(before);
+    // The route's own read is capped at the same bound, so the valid token
+    // inside that body is not answered unscoped either.
+    const route = await handleSupportThreadsList(new Request("https://worker.example/v1/support/threads", {
+      method: "POST", headers: { "content-type": "application/json" }, body,
+    }), env, null, "", {} as any);
+    expect((await route.json() as any).threads).toEqual([]);
+  });
+
+  it("shares one token-length window between seam and route", async () => {
+    // The entry helper both sides import: length and id caps, slice first.
+    expect(supportBodyTokenEntries({ a: "short" })).toEqual([]);
+    expect(supportBodyTokenEntries({ a: "x".repeat(513) })).toEqual([]);
+    expect(supportBodyTokenEntries({ ["i".repeat(65)]: SUPPORT_TOKEN })).toEqual([]);
+    expect(supportBodyTokenEntries({ "thread-1": SUPPORT_TOKEN })).toEqual([["thread-1", SUPPORT_TOKEN]]);
+    // A header token outside the window is not classified, however it hashes.
+    const env = await stubEnv();
+    expect(await classify(env, "/v1/support/threads/thread-1", { headers: { "x-support-token": "x".repeat(600) } }))
+      .toEqual({ kind: "route-owned" });
+  });
+
+  it("charges the per-IP classification budget before support work", async () => {
+    const env = await stubEnv();
+    const headers = { "x-support-token": SUPPORT_TOKEN, "cf-connecting-ip": "203.0.113.99" };
+    let last: unknown = null;
+    for (let i = 0; i < 121; i++) {
+      last = await classify(env, "/v1/support/threads/thread-1", { headers });
+    }
+    expect(last).toEqual({ kind: "rate-limited" });
+    // A different IP still classifies: the budget is per caller, not global.
+    expect(await classify(env, "/v1/support/threads/thread-1", {
+      headers: { "x-support-token": SUPPORT_TOKEN, "cf-connecting-ip": "203.0.113.100" },
+    })).toEqual({ kind: "guest", cohortId: "2027", via: "support-token" });
   });
 });

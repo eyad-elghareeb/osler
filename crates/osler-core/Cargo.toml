@@ -30,8 +30,13 @@ rusty-leveldb = "4"
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 base64 = "0.22"
 
-# Windows keeps standing credentials in the Credential Manager (DPAPI-encrypted
-# per user) rather than in a plaintext file — see src/secret_store.rs. Both
-# windows go through this crate, so the dependency lives here.
+# Standing credentials live in the operating system's vault — Windows
+# Credential Manager, the macOS Keychain — rather than in a plaintext file.
+# See src/secret_store.rs (deploy settings) and src/vault.rs (the instance
+# credential the upgrade runner holds). One crate, each platform's own store,
+# and no file fallback on either.
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", default-features = false, features = ["windows-native"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["apple-native"] }

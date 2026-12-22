@@ -131,10 +131,14 @@ export function QuizSettingsPanel({
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
-      // A dialog stacked above the dock owns Escape while it is open - focus is
-      // in its content, and closing the dock underneath would leave the user
-      // looking at a panel they did not ask to keep. Anywhere else the dock
-      // takes the key, including when focus is on the page behind it.
+      // A modal stacked above the dock owns Escape while it is open: capture
+      // runs before its own handler, so without this stand-down one keypress
+      // dismissed the modal AND closed the dock underneath it. The dock
+      // itself is role="dialog" without aria-modal, so any aria-modal dialog
+      // that is not nested inside the dock is stacked above it. Anywhere
+      // else the dock takes the key, including focus on the page behind it.
+      const modal = document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]');
+      if (modal && !panelRef.current?.contains(modal)) return;
       e.preventDefault();
       onCloseRef.current();
     };

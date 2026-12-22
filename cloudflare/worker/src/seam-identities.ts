@@ -2,7 +2,8 @@
  * The identities the scope seam recognises beyond session/guest/media.
  *
  * Shape B (docs/cohort-native-schema/decisions.md): the seam is taught the
- * MCP API token, the realtime ticket and the support access token HERE, in
+ * MCP API token, the realtime ticket, the exam-asset ticket and the support
+ * access token HERE, in
  * one classifier, instead of exempting their paths and letting each route
  * derive a cohort itself. A valid credential resolves to the same account /
  * guest identity a session or guest credential resolves to, so
@@ -18,7 +19,10 @@
  *    anywhere else; a support token is a guest on the support reads and
  *    nothing anywhere else. Classifying any of them globally would widen a
  *    narrow credential into a general session, so the table below binds
- *    credential to path, centrally.
+ *    credential to path, centrally. The exam-asset ticket is an account at
+ *    the asset door only, for the same reason: its handler reads
+ *    `env.CONTENT` with keys taken from the database, so exempting the path
+ *    raw would hand it an unscoped bucket.
  *
  * 2. **An absent or invalid credential is the route's refusal, not the
  *    seam's.** `route-owned` means: no identity was established, bind no
@@ -38,24 +42,47 @@
  *    the credential), registration and the authorize redirect are anonymous
  *    by design, and authorize-POST checks the web session itself. None of
  *    them reads or writes cohort-scoped state, so there is no scope to bind.
+ *    `POST /v1/access/request` sits beside them on the same terms: pre-auth
+ *    by design, and safe only while its handler keeps the Turnstile check,
+ *    the per-IP rate limit and the uniform duplicate answer.
+ *
+ * 4. **Classification is not free work for anonymous callers.** The support
+ *    doors charge a per-IP bucket before a body is read or D1 is touched —
+ *    the route's own limits run after the seam, so without this the seam
+ *    would verify body tokens at whatever rate it was asked to. Body reads
+ *    are byte-capped clones, and the entry/token caps are the shared ones
+ *    in support-token-caps.ts, so the route can never honour a credential
+ *    the seam did not check.
  */
 
 import type { Env } from "./env";
 import { sha256, timingSafeEqual } from "./core";
 import { verifyApiToken } from "./mcp/auth";
 import { verifyRealtimeTicket } from "./realtime-hub";
+import { verifyExamAssetTicket } from "./exam-asset-ticket";
+import { clientIp, readJsonBody } from "./http";
+import { rateLimit } from "./rate-limit";
+import {
+  SUPPORT_BODY_MAX_BYTES,
+  SUPPORT_FILING_BODY_MAX_BYTES,
+  SUPPORT_ID_MAX_LENGTH,
+  plausibleSupportToken,
+  supportBodyTokenEntries,
+} from "./support-token-caps";
 import { SHARED_COHORT, isCohortSlug, pathWithoutCohort } from "./cohort-context";
 
 export type SeamIdentity =
   /** An account credential: scope resolves from memberships/grants, exactly
    *  as a session's does. `sessionId` is set only for the realtime ticket,
    *  whose session row carries the active batch. */
-  | { kind: "account"; userId: string; sessionId: string | null; via: "mcp-token" | "realtime-ticket" }
+  | { kind: "account"; userId: string; sessionId: string | null; via: "mcp-token" | "realtime-ticket" | "exam-asset-ticket" }
   /** A support credential: a guest scoped to the thread's batch (or to the
    *  shared instance cohort when the thread names none — see below). */
   | { kind: "guest"; cohortId: string; via: "support-token" | "support-filing" }
   /** No identity established on a route that owns its refusal shape. */
-  | { kind: "route-owned" };
+  | { kind: "route-owned" }
+  /** The per-IP classification budget is spent; refuse before any work. */
+  | { kind: "rate-limited" };
 
 /**
  * Classify a request the session/guest/media reader left anonymous.
@@ -95,7 +122,32 @@ export async function classifySeamIdentity(args: {
     return { kind: "account", userId: verified.userId, sessionId: verified.sessionId, via: "realtime-ticket" };
   }
 
-  // Support: the access token is a guest scoped to its thread's batch.
+  // Exam assets: the ?t= ticket is the account, exactly as the realtime
+  // ticket is at the upgrade. The handler re-verifies it and checks the
+  // attempt still exists (it owns the bytes); the identity the scope needs
+  // is decided here, so `env.CONTENT` is the student's batch bucket when
+  // the handler reads it with database keys. A forged or expired ticket is
+  // the route's 401, unchanged. Verification is one HMAC — no D1, no body —
+  // so this door needs no classification budget of its own; the handler's
+  // per-IP `content` limit still runs before any byte is served.
+  const examAssetMatch = /^\/v1\/exams\/([^/]+)\/assets\/(.+)$/.exec(path);
+  if (request.method === "GET" && examAssetMatch) {
+    if (!env.JWT_SECRET) return { kind: "route-owned" };
+    const verified = await verifyExamAssetTicket(env, url.searchParams.get("t") ?? "", examAssetMatch[1]);
+    if (!verified) return { kind: "route-owned" };
+    return { kind: "account", userId: verified.userId, sessionId: null, via: "exam-asset-ticket" };
+  }
+
+  // Support: the access token is a guest scoped to its thread's batch. Every
+  // support door that reads a body or D1 charges the classification budget
+  // first (rule 4 above); the anonymous list read does neither and is free.
+  const supportDoor =
+    (request.method === "GET" && /^\/v1\/support\/threads\/[^/]+$/.test(path)) ||
+    (request.method === "POST" &&
+      (path === "/v1/support/threads" || path === "/v1/support/tickets/status" || path === "/v1/support/tickets"));
+  if (supportDoor && !rateLimit(clientIp(request), "seam:ticket")) {
+    return { kind: "rate-limited" };
+  }
   const threadMatch = /^\/v1\/support\/threads\/([^/]+)$/.exec(path);
   if (request.method === "GET" && threadMatch) {
     const token = request.headers.get("x-support-token") ?? "";
@@ -143,15 +195,11 @@ function safeDecode(value: string): string {
   }
 }
 
-function plausibleSupportToken(token: unknown): token is string {
-  return typeof token === "string" && token.length >= 16 && token.length <= 512;
-}
-
 /** The batch a support thread belongs to, or null when the token does not
  *  verify for it. The route re-verifies before answering; this read decides
  *  only the scope. */
 async function supportThreadCohortForToken(env: Env, threadId: string, token: string): Promise<string | null> {
-  if (!threadId || threadId.length > 64 || !plausibleSupportToken(token)) return null;
+  if (!threadId || threadId.length > SUPPORT_ID_MAX_LENGTH || !plausibleSupportToken(token)) return null;
   const row = await env.DB.prepare("SELECT * FROM support_threads WHERE id = ?")
     .bind(threadId)
     .first<Record<string, unknown>>();
@@ -203,43 +251,41 @@ async function firstOrMissingTable<T>(env: Env, sql: string, bind: string): Prom
 }
 
 /** The body-token reads: `{ accessTokens: { [id]: token } }`. The body is
- *  cloned, never consumed — the route reads its own copy. Checks are capped
- *  so the seam's cost stays bounded whatever the body claims; the route's
- *  own verification is the authority for what it answers. */
+ *  a byte-capped clone, never the original — the route reads its own copy
+ *  under the same cap. The entries are the shared capped set
+ *  (support-token-caps.ts) and verification is ONE batched read for the
+ *  whole set, not a read per entry: a body naming twenty junk tokens costs
+ *  the seam the same as a body naming one. The route's own verification is
+ *  still the authority for what it answers. */
 async function supportBodyTokenCohort(env: Env, request: Request, path: string): Promise<string | null> {
   let body: { accessTokens?: unknown } | null = null;
   try {
-    body = await request.clone().json();
+    body = await readJsonBody(request.clone(), SUPPORT_BODY_MAX_BYTES);
   } catch {
     return null;
   }
-  const accessTokens =
-    body?.accessTokens && typeof body.accessTokens === "object"
-      ? (body.accessTokens as Record<string, unknown>)
-      : {};
-  const entries = Object.entries(accessTokens).slice(0, 50);
+  const entries = supportBodyTokenEntries(body?.accessTokens);
+  if (!entries.length) return null;
+  // Receipt status names tickets, not threads; the ticket row carries the
+  // same token hash and its thread id.
+  const table = path === "/v1/support/threads" ? "support_threads" : "support_tickets";
+  const rows = await env.DB.prepare(
+    `SELECT * FROM ${table} WHERE id IN (${entries.map(() => "?").join(",")})`,
+  ).bind(...entries.map(([id]) => id)).all<Record<string, unknown>>();
+  const byId = new Map((rows.results ?? []).map((row) => [String(row.id), row]));
   for (const [id, token] of entries) {
-    if (!plausibleSupportToken(token) || id.length > 64) continue;
-    if (path === "/v1/support/threads") {
-      const cohortId = await supportThreadCohortForToken(env, id, token);
-      if (cohortId) return cohortId;
-    } else {
-      // Receipt status names tickets, not threads; the ticket row carries
-      // the same token hash and its thread id.
-      const row = await env.DB.prepare("SELECT * FROM support_tickets WHERE id = ?")
-        .bind(id)
+    const row = byId.get(id);
+    if (!row || row.deleted_at != null) continue;
+    if (typeof row.access_token_hash !== "string" || !row.access_token_hash) continue;
+    if (!timingSafeEqual(await sha256(token), row.access_token_hash)) continue;
+    if (table === "support_threads") return supportRowCohort(env, row);
+    if (typeof row.thread_id === "string" && row.thread_id) {
+      const thread = await env.DB.prepare("SELECT * FROM support_threads WHERE id = ?")
+        .bind(row.thread_id)
         .first<Record<string, unknown>>();
-      if (!row || row.deleted_at != null) continue;
-      if (typeof row.access_token_hash !== "string" || !row.access_token_hash) continue;
-      if (!timingSafeEqual(await sha256(token), row.access_token_hash)) continue;
-      if (typeof row.thread_id === "string" && row.thread_id) {
-        const thread = await env.DB.prepare("SELECT * FROM support_threads WHERE id = ?")
-          .bind(row.thread_id)
-          .first<Record<string, unknown>>();
-        if (thread) return supportRowCohort(env, thread);
-      }
-      return supportRowCohort(env, row);
+      if (thread) return supportRowCohort(env, thread);
     }
+    return supportRowCohort(env, row);
   }
   return null;
 }
@@ -249,7 +295,7 @@ async function supportBodyTokenCohort(env: Env, request: Request, path: string):
 async function supportFollowUpCohort(env: Env, request: Request): Promise<string | null> {
   let body: { context?: { threadId?: unknown }; threadAccessToken?: unknown } | null = null;
   try {
-    body = await request.clone().json();
+    body = await readJsonBody(request.clone(), SUPPORT_FILING_BODY_MAX_BYTES);
   } catch {
     return null;
   }

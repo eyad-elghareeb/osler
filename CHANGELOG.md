@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Q-Bank builder starts with sources, and reads lighter on phones
+
+The Custom test builder now opens with the source packs (step 1) and puts
+Test Mode below them (step 2), so the first decision is what to study.
+Step numbers follow the sections actually on screen instead of skipping
+when the conditional Tags/Chapters sections are absent. The hub subtitle,
+source hint, and Timed/Tutor descriptions are shorter in English and
+Arabic, and the builder's gaps tighten below the desktop breakpoint.
+
 ### Arabic percentages put the sign before the number
 
 Every percentage in the Arabic UI now reads `٪50` — the Arabic percent

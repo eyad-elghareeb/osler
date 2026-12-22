@@ -1,22 +1,21 @@
 // screens/upgrade.rs — one upgrade, in one order, with the plan shown first.
 //
-// The reference view asks for a plan, shows the plan and every reason it cannot
-// run, and starts the run when the plan says it can. The plan itself is the
-// shared one in `osler_core::upgrade`, moved out of the Tauri backend so both
-// windows decide the same way.
+// The plan is the shared one in `osler_core::upgrade`; gathering its facts
+// and carrying it out live in `osler_core::upgrade_run`, so this screen is
+// only the window: a version, the instance credential's home in the OS
+// vault, the plan with every refusal, the run button, and what happened.
 //
-// What this screen can gather on its own is the recorded version (through the
-// existing read-only probe), the databases the Worker declares, and whether a
-// content backup bucket is bound. What it cannot gather yet is how many files a
-// core update would change and which migrations are pending, because those come
-// from commands that still live in the Tauri backend. The run button therefore
-// stays unavailable, and NOT-WIRED.md says why.
+// The content copy is not a tick any more. The runner asks the instance to
+// copy and verify its content bucket through the admin API, authenticated
+// with the admin-scope API token saved in the vault, and stops if that does
+// not finish clean. This screen never holds the token beyond the paste
+// field, and clears that field the moment the vault has it.
 
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc};
 
-use osler_core::upgrade::{plan_upgrade_with_unknowns, Unknowns, UpgradeInput, UpgradePlan};
-use osler_core::upgrade_probe::{self, RecordedVersion};
+use osler_core::upgrade::UpgradePlan;
+use osler_core::upgrade_run::{self, StepReport, UpgradeReport};
 
 use egui::Vec2;
 use fastframe_ui::{Label, TextRole};
@@ -33,22 +32,26 @@ mod rhythm {
     pub const CARD_PAD: f32 = 20.0;
 }
 
-/// The facts the plan is built from, gathered off the window's own thread
-/// because reading the recorded version runs wrangler.
-struct Gathered {
-    from_version: Option<String>,
-    databases: Vec<String>,
-    content_backup_bound: bool,
+enum RunEvent {
+    Step(StepReport),
+    Done(Box<UpgradeReport>),
 }
 
 #[derive(Default)]
 pub struct Upgrade {
     to_version: String,
-    content_confirmed: bool,
     plan: Option<UpgradePlan>,
-    gathering: Option<mpsc::Receiver<Gathered>>,
-    /// The app's own sentence for "enter a version first", shown under the field
-    /// rather than as a toast so it cannot scroll away.
+    gathering: Option<mpsc::Receiver<UpgradePlan>>,
+    running: Option<mpsc::Receiver<RunEvent>>,
+    live_steps: Vec<StepReport>,
+    result: Option<UpgradeReport>,
+    /// The paste field. Cleared as soon as the vault accepts the token, and
+    /// never read back out of the vault into this screen.
+    credential_input: String,
+    credential_saved: Option<bool>,
+    notice: Option<(String, bool)>,
+    /// The app's own sentence for "enter a version first", shown under the
+    /// field rather than as a toast so it cannot scroll away.
     missing_version: bool,
     booted_hook: bool,
     root: Option<PathBuf>,
@@ -61,8 +64,22 @@ impl Upgrade {
             self.root = root.clone();
             self.plan = None;
             self.gathering = None;
+            self.result = None;
+            self.live_steps.clear();
+            self.credential_input.clear();
+            self.credential_saved = None;
+            self.notice = None;
         }
-        self.poll();
+        if self.credential_saved.is_none() {
+            if let Some(root) = &self.root {
+                self.credential_saved = Some(
+                    osler_core::vault::read_instance_token(root)
+                        .map(|token| token.is_some())
+                        .unwrap_or(false),
+                );
+            }
+        }
+        self.poll(ui.ctx());
         // A render hook, the same shape as OSLER_UPDATER_CHECK: open the plan
         // without a click, so a screenshot can show it.
         if !self.booted_hook && std::env::var("OSLER_UPGRADE_CHECK").is_ok() {
@@ -73,10 +90,14 @@ impl Upgrade {
             self.start_gather();
         }
 
+        let busy = self.gathering.is_some() || self.running.is_some();
+        let can_run = !busy && self.plan.as_ref().is_some_and(|plan| plan.can_run);
         let mut to_version = self.to_version.clone();
-        let mut content_confirmed = self.content_confirmed;
+        let mut credential_input = self.credential_input.clone();
         let mut check = false;
-        let can_run = self.plan.as_ref().is_some_and(|plan| plan.can_run) && self.content_confirmed;
+        let mut run = false;
+        let mut save_credential = false;
+        let mut clear_credential = false;
 
         ui.with_layout(column(lang), |ui| {
             ui.add_space(24.0);
@@ -93,7 +114,20 @@ impl Upgrade {
             );
             ui.add_space(rhythm::TITLE_TO_CARD);
 
-            // ── What is being upgraded to, and the content gate ──
+            if let Some((text, is_error)) = self.notice.clone() {
+                ui.add(
+                    Label::new(text)
+                        .font(TextRole::Subheadline)
+                        .color(if is_error {
+                            theme.palette().danger
+                        } else {
+                            theme.muted()
+                        }),
+                );
+                ui.add_space(rhythm::CARD_GAP);
+            }
+
+            // ── What is being upgraded to ──
             card(ui, lang, theme, |ui| {
                 ui.add(
                     Label::new(i18n::t(lang, "upgrade.toVersion"))
@@ -101,21 +135,7 @@ impl Upgrade {
                         .color(theme.text()),
                 );
                 ui.add_space(6.0);
-                egui::Frame::NONE
-                    .fill(theme.palette().surface_2)
-                    .stroke(egui::Stroke::new(1.0, theme.palette().border_strong))
-                    .corner_radius(metrics::RADIUS)
-                    .inner_margin(egui::Margin::symmetric(12, 6))
-                    .show(ui, |ui| {
-                        ui.add_sized(
-                            [ui.available_width() - 26.0, 20.0],
-                            egui::TextEdit::singleline(&mut to_version)
-                                .hint_text("v1.1.0")
-                                .frame(egui::Frame::NONE)
-                                .text_color(theme.text())
-                                .font(egui::FontId::monospace(13.0)),
-                        );
-                    });
+                field(ui, theme, &mut to_version, "v1.1.0", false);
                 ui.add_space(6.0);
                 ui.add(
                     Label::new(i18n::t(lang, "upgrade.toVersionHint"))
@@ -131,11 +151,6 @@ impl Upgrade {
                     );
                 }
                 ui.add_space(14.0);
-                ui.add(egui::Checkbox::new(
-                    &mut content_confirmed,
-                    egui::RichText::new(i18n::t(lang, "upgrade.contentConfirmed")).size(13.0),
-                ));
-                ui.add_space(6.0);
                 ui.add(
                     Label::new(i18n::t(lang, "upgrade.contentHint"))
                         .text_size(12.0)
@@ -147,22 +162,99 @@ impl Upgrade {
                         ui,
                         theme,
                         i18n::t(lang, "upgrade.check"),
-                    ) {
+                    ) && !busy
+                    {
                         check = true;
                     }
                     ui.add_space(8.0);
-                    // Drawn, and unavailable. The page disables it until the plan
-                    // can run and the content backup is confirmed; here it stays
-                    // unavailable because the run's own commands are still in the
-                    // Tauri backend (NOT-WIRED.md). A button that looks pressable
-                    // and does nothing is worse than one that says it cannot.
-                    run_button(ui, theme, i18n::t(lang, "upgrade.run"), can_run);
+                    if run_button(ui, theme, i18n::t(lang, "upgrade.run"), can_run) {
+                        run = true;
+                    }
+                    if busy {
+                        ui.add_space(8.0);
+                        ui.add(
+                            Label::new(i18n::t(
+                                lang,
+                                if self.running.is_some() {
+                                    "upgrade.running"
+                                } else {
+                                    "upgrade.checking"
+                                },
+                            ))
+                            .text_size(12.5)
+                            .color(theme.muted()),
+                        );
+                    }
+                });
+            });
+
+            // ── The credential, and where it lives ──
+            ui.add_space(rhythm::CARD_GAP);
+            card(ui, lang, theme, |ui| {
+                ui.add(
+                    Label::new(i18n::t(lang, "upgrade.credentialTitle"))
+                        .font(TextRole::Subheadline)
+                        .color(theme.text()),
+                );
+                ui.add_space(6.0);
+                ui.add(
+                    Label::new(i18n::t(lang, "upgrade.credentialHint"))
+                        .text_size(12.0)
+                        .color(theme.muted()),
+                );
+                ui.add_space(8.0);
+                ui.add(
+                    Label::new(i18n::t(
+                        lang,
+                        if self.credential_saved == Some(true) {
+                            "upgrade.credentialSaved"
+                        } else {
+                            "upgrade.credentialMissing"
+                        },
+                    ))
+                    .text_size(12.5)
+                    .color(theme.text()),
+                );
+                ui.add_space(8.0);
+                field(
+                    ui,
+                    theme,
+                    &mut credential_input,
+                    i18n::t(lang, "upgrade.credentialPlaceholder"),
+                    true,
+                );
+                ui.add_space(12.0);
+                row_ui(ui, lang, 34.0, |ui| {
+                    if crate::screens::configure::secondary_button_for(
+                        ui,
+                        theme,
+                        i18n::t(lang, "upgrade.credentialSave"),
+                    ) && !busy
+                    {
+                        save_credential = true;
+                    }
+                    if self.credential_saved == Some(true) {
+                        ui.add_space(8.0);
+                        if crate::screens::configure::secondary_button_for(
+                            ui,
+                            theme,
+                            i18n::t(lang, "upgrade.credentialClear"),
+                        ) && !busy
+                        {
+                            clear_credential = true;
+                        }
+                    }
                 });
             });
 
             if let Some(plan) = &self.plan {
                 ui.add_space(rhythm::CARD_GAP);
                 self.plan_card(ui, lang, theme, plan);
+            }
+
+            if !self.live_steps.is_empty() || self.result.is_some() {
+                ui.add_space(rhythm::CARD_GAP);
+                self.result_card(ui, lang, theme);
             }
 
             ui.add_space(24.0);
@@ -173,63 +265,134 @@ impl Upgrade {
             // A new target makes the old plan a statement about a different
             // upgrade, so it goes.
             self.plan = None;
+            self.result = None;
         }
-        self.content_confirmed = content_confirmed;
+        self.credential_input = credential_input;
 
+        if save_credential {
+            self.save_credential(lang);
+        }
+        if clear_credential {
+            self.clear_credential(lang);
+        }
         if check {
             if self.to_version.trim().is_empty() {
                 self.missing_version = true;
                 self.plan = None;
             } else {
                 self.missing_version = false;
+                self.result = None;
                 self.start_gather();
+            }
+        }
+        if run {
+            self.start_run();
+        }
+    }
+
+    fn save_credential(&mut self, lang: Lang) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        match osler_core::vault::write_instance_token(&root, &self.credential_input) {
+            Ok(()) => {
+                self.credential_input.clear();
+                self.credential_saved = Some(true);
+                // The plan was built without this fact; it is stale now.
+                self.plan = None;
+                self.notice = Some((
+                    i18n::t(lang, "upgrade.credentialSavedToast").to_string(),
+                    false,
+                ));
+            }
+            Err(err) => {
+                self.notice = Some((err.english(), true));
             }
         }
     }
 
-    fn poll(&mut self) {
-        let Some(rx) = self.gathering.take() else { return };
-        match rx.try_recv() {
-            Ok(facts) => {
-                self.plan = Some(plan_upgrade_with_unknowns(&UpgradeInput {
-                    from_version: facts.from_version,
-                    to_version: self.to_version.trim().to_string(),
-                    databases: facts.databases,
-                    // Unknown from this window: the commands that report them
-                    // are still in the Tauri backend.
-                    pending_migrations: Vec::new(),
-                    files_changed: 0,
-                    content_backup_bound: facts.content_backup_bound,
-                    flagged_migrations: Vec::new(),
-                }, Unknowns { pending_migrations: true, files_changed: true }));
+    fn clear_credential(&mut self, lang: Lang) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        match osler_core::vault::delete_instance_token(&root) {
+            Ok(()) => {
+                self.credential_saved = Some(false);
+                self.plan = None;
+                self.notice = Some((
+                    i18n::t(lang, "upgrade.credentialClearedToast").to_string(),
+                    false,
+                ));
             }
-            Err(mpsc::TryRecvError::Empty) => self.gathering = Some(rx),
-            Err(mpsc::TryRecvError::Disconnected) => {}
+            Err(err) => {
+                self.notice = Some((err.english(), true));
+            }
+        }
+    }
+
+    fn poll(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = self.gathering.take() {
+            match rx.try_recv() {
+                Ok(plan) => self.plan = Some(plan),
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.gathering = Some(rx);
+                    ctx.request_repaint();
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+        if let Some(rx) = self.running.take() {
+            let mut still_running = true;
+            loop {
+                match rx.try_recv() {
+                    Ok(RunEvent::Step(step)) => self.live_steps.push(step),
+                    Ok(RunEvent::Done(report)) => {
+                        self.plan = Some(report.plan.clone());
+                        self.result = Some(*report);
+                        still_running = false;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        still_running = false;
+                        break;
+                    }
+                }
+            }
+            if still_running {
+                self.running = Some(rx);
+                ctx.request_repaint();
+            }
         }
     }
 
     fn start_gather(&mut self) {
-        let Some(root) = self.root.clone() else { return };
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        let to_version = self.to_version.trim().to_string();
         let (tx, rx) = mpsc::channel();
         self.gathering = Some(rx);
         std::thread::spawn(move || {
-            let from_version = match upgrade_probe::read_recorded_version(&root) {
-                Ok(RecordedVersion::Recorded(version)) => Some(version),
-                _ => None,
-            };
-            let databases = osler_core::d1::targets(&root)
-                .map(|targets| targets.into_iter().map(|t| t.database).collect())
-                .unwrap_or_default();
-            let wrangler = std::fs::read_to_string(
-                root.join("cloudflare").join("worker").join("wrangler.toml"),
-            )
-            .unwrap_or_default();
-            let content_backup_bound = wrangler.contains("CONTENT_BACKUP");
-            let _ = tx.send(Gathered {
-                from_version,
-                databases,
-                content_backup_bound,
+            let _ = tx.send(upgrade_run::gather(&root, &to_version).plan);
+        });
+    }
+
+    fn start_run(&mut self) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        let to_version = self.to_version.trim().to_string();
+        let (tx, rx) = mpsc::channel();
+        self.running = Some(rx);
+        self.live_steps.clear();
+        self.result = None;
+        self.notice = None;
+        std::thread::spawn(move || {
+            let steps_tx = tx.clone();
+            let report = upgrade_run::run(&root, &to_version, &mut |step| {
+                let _ = steps_tx.send(RunEvent::Step(step.clone()));
             });
+            let _ = tx.send(RunEvent::Done(Box::new(report)));
         });
     }
 
@@ -254,6 +417,18 @@ impl Upgrade {
                 .text_size(13.0)
                 .color(theme.muted()),
             );
+            if let Some(address) = &plan.worker_address {
+                ui.add_space(4.0);
+                ui.add(
+                    Label::new(i18n::t_args(
+                        lang,
+                        "upgrade.planWorker",
+                        &[("address", address)],
+                    ))
+                    .text_size(12.5)
+                    .color(theme.muted()),
+                );
+            }
 
             if !plan.can_run {
                 ui.add_space(12.0);
@@ -270,7 +445,11 @@ impl Upgrade {
                         );
                         for reason in &plan.refusals {
                             ui.add_space(6.0);
-                            ui.add(Label::new(reason.as_str()).text_size(12.5).color(theme.muted()));
+                            ui.add(
+                                Label::new(reason.as_str())
+                                    .text_size(12.5)
+                                    .color(theme.muted()),
+                            );
                         }
                     });
             }
@@ -300,6 +479,118 @@ impl Upgrade {
             }
         });
     }
+
+    fn result_card(&self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+        card(ui, lang, theme, |ui| {
+            ui.add(
+                Label::new(i18n::t(lang, "upgrade.resultTitle"))
+                    .font(TextRole::Title3)
+                    .color(theme.text()),
+            );
+            ui.add_space(6.0);
+            let headline = match &self.result {
+                None => i18n::t(lang, "upgrade.running").to_string(),
+                Some(report) if !report.ran => i18n::t(lang, "upgrade.didNotRun").to_string(),
+                Some(report) if report.verified => i18n::t(lang, "upgrade.verified").to_string(),
+                Some(report) => i18n::t_args(
+                    lang,
+                    "upgrade.stoppedAt",
+                    &[("step", report.stopped_at.as_deref().unwrap_or(""))],
+                ),
+            };
+            ui.add(Label::new(headline).text_size(13.0).color(theme.muted()));
+
+            let steps: &[StepReport] = match &self.result {
+                Some(report) => &report.steps,
+                None => &self.live_steps,
+            };
+            for step in steps {
+                ui.add_space(10.0);
+                let failed = step.status == "failed";
+                egui::Frame::NONE
+                    .fill(theme.palette().surface_2)
+                    .stroke(egui::Stroke::new(
+                        1.0,
+                        if failed {
+                            theme.palette().danger
+                        } else {
+                            theme.border()
+                        },
+                    ))
+                    .corner_radius(metrics::RADIUS)
+                    .inner_margin(egui::Margin::symmetric(14, 10))
+                    .show(ui, |ui| {
+                        ui.add(
+                            Label::new(format!(
+                                "{} — {}",
+                                step.id,
+                                i18n::t(lang, &format!("upgrade.status.{}", step.status))
+                            ))
+                            .font(TextRole::Subheadline)
+                            .color(theme.text()),
+                        );
+                        if !step.detail.is_empty() {
+                            ui.add_space(4.0);
+                            ui.add(
+                                Label::new(step.detail.as_str())
+                                    .text_size(12.5)
+                                    .color(theme.muted()),
+                            );
+                        }
+                    });
+            }
+
+            if let Some(report) = &self.result {
+                if !report.rollback.commands.is_empty() || !report.rollback.snapshot_dir.is_empty()
+                {
+                    ui.add_space(14.0);
+                    ui.add(
+                        Label::new(i18n::t(lang, "upgrade.wayBack"))
+                            .font(TextRole::Subheadline)
+                            .color(theme.text()),
+                    );
+                    ui.add_space(4.0);
+                    ui.add(
+                        Label::new(report.rollback.how.as_str())
+                            .text_size(12.5)
+                            .color(theme.muted()),
+                    );
+                    for command in &report.rollback.commands {
+                        ui.add_space(4.0);
+                        crate::text::label_ltr(ui, command.clone(), 12.0, theme.text());
+                    }
+                    if !report.rollback.snapshot_dir.is_empty() {
+                        ui.add_space(4.0);
+                        crate::text::label_ltr(
+                            ui,
+                            report.rollback.snapshot_dir.clone(),
+                            12.0,
+                            theme.text(),
+                        );
+                    }
+                }
+            }
+        });
+    }
+}
+
+fn field(ui: &mut egui::Ui, theme: Theme, value: &mut String, hint: &str, password: bool) {
+    egui::Frame::NONE
+        .fill(theme.palette().surface_2)
+        .stroke(egui::Stroke::new(1.0, theme.palette().border_strong))
+        .corner_radius(metrics::RADIUS)
+        .inner_margin(egui::Margin::symmetric(12, 6))
+        .show(ui, |ui| {
+            ui.add_sized(
+                [ui.available_width() - 26.0, 20.0],
+                egui::TextEdit::singleline(value)
+                    .hint_text(hint)
+                    .password(password)
+                    .frame(egui::Frame::NONE)
+                    .text_color(theme.text())
+                    .font(egui::FontId::monospace(13.0)),
+            );
+        });
 }
 
 fn card(ui: &mut egui::Ui, lang: Lang, theme: Theme, add: impl FnOnce(&mut egui::Ui)) {
@@ -341,6 +632,7 @@ fn run_button(ui: &mut egui::Ui, theme: Theme, label: &str, enabled: bool) -> bo
         egui::Stroke::new(1.0, fill),
         egui::StrokeKind::Inside,
     );
-    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, ink);
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, ink);
     false
 }

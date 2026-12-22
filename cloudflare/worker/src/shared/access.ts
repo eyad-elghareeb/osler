@@ -38,14 +38,13 @@ export async function contentAccessGranted(request: Request, env: Env, ctx: Exec
   // token, then session bearer — the same order this check has always used,
   // and the same answer the paid verdict and the bucket guard get, so a paid
   // content request pays one session read instead of three.
-  try {
-    const reader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
-    // Staff read across cohorts; a student reads the cohort they belong to;
-    // a guest credential belongs to the cohort it was minted for. On the
-    // default cohort every student is allowed, exactly as before.
-    return readerCoversCohort(reader, current, instanceDefault);
-  } catch {
-    // A D1 failure must not turn the gate into an open door.
-    return false;
-  }
+  // No catch: a D1/session failure resolving the reader must surface as a
+  // failure (the fetch handler's 500), not as a 401 that tells a signed-in
+  // student they are a guest. It still never opens the gate — the throw
+  // happens before any content is served.
+  const reader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
+  // Staff read across cohorts; a student reads the cohort they belong to;
+  // a guest credential belongs to the cohort it was minted for. On the
+  // default cohort every student is allowed, exactly as before.
+  return readerCoversCohort(reader, current, instanceDefault);
 }

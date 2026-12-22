@@ -12,8 +12,7 @@
  * HORIZONTAL gesture (swipe left/right to flip tabs) in the exact same
  * screen region without stealing anything from the vertical one.
  *
- * It's built on the existing `useSwipe` primitive (see use-gestures.ts),
- * which is deliberately "polite":
+ * Its own recognizer is deliberately "polite":
  *   - It attaches its own PASSIVE pointer listeners directly to whatever
  *     element `tabSwipeRef` is put on.
  *   - It never calls `setPointerCapture`, `preventDefault`, or
