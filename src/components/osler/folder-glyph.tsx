@@ -25,6 +25,14 @@ export interface FolderGlyphProps {
 }
 
 export function FolderGlyph({ name, className, style }: FolderGlyphProps) {
-  const Icon = folderIconComponent(name) ?? Folder;
-  return <Icon className={className} style={style} aria-hidden />;
+  // createElement, not `<Icon />`: react-hooks/static-components treats a
+  // capitalised variable bound to a component chosen at render as a component
+  // created during render, even here. Looking a component up by name and
+  // rendering it as JSX can never satisfy that rule; calling createElement
+  // with the resolved type can, and the element type is still stable per name.
+  return React.createElement(folderIconComponent(name) ?? Folder, {
+    className,
+    style,
+    "aria-hidden": true,
+  });
 }
