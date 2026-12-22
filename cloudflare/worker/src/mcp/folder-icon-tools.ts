@@ -14,7 +14,10 @@
  */
 import { BACKFILL_CATEGORIES } from "../backfill-scope";
 import { FOLDER_ICONS, FOLDER_ICON_GROUPS, isFolderIconName } from "../folder-icons";
-import { ToolError, type McpCtx, type ToolDef } from "./tools";
+import { ToolError } from "./errors";
+// Type-only: the registry that owns these types imports this module back, so a
+// value import here is a cycle (and was a live import-time crash).
+import type { McpCtx, ToolDef } from "./tools";
 
 const str = (description: string) => ({ type: "string", description });
 

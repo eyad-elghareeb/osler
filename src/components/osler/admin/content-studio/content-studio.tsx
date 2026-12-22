@@ -209,6 +209,11 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
       updateAdminSettings("pinnedFolders", [normalized, ...pinned.filter((f) => f !== normalized)].slice(0, 30));
     }
   }, [adminSettings.pinnedFolders, updateAdminSettings]);
+  // Icon-dialog state lives above setFolderIcon because that callback reads
+  // `iconSaving` in its body and its dependency array — declaring them below
+  // is a temporal-dead-zone crash on the first render of the studio.
+  const [iconDialogOpen, setIconDialogOpen] = React.useState(false);
+  const [iconSaving, setIconSaving] = React.useState(false);
   // Assign (or clear) the open folder's icon and push it to students.
   // The config is read-modify-written because the worker's PUT replaces the
   // whole document, and the manifest rebuild is what actually carries the
@@ -289,8 +294,6 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   // in state so the tree, the toolbar control and the picker all read one
   // map, and a save updates every surface without a reload.
   const [folderIcons, setFolderIcons] = React.useState<Record<string, string>>({});
-  const [iconDialogOpen, setIconDialogOpen] = React.useState(false);
-  const [iconSaving, setIconSaving] = React.useState(false);
   // Deferred: the studio's manifest pass + full R2 listing wait for an
   // explicit click (the workspace is unusable without the tree anyway).
   const [studioPrimed, setStudioPrimed] = React.useState(false);

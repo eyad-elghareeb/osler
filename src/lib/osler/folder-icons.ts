@@ -67,7 +67,7 @@ import {
   Thermometer,
   Trophy,
   Users,
-  Virus,
+  Biohazard,
   type LucideIcon,
 } from "lucide-react";
 
@@ -102,7 +102,9 @@ export const FOLDER_ICON_COMPONENTS: Record<string, LucideIcon> = {
   bandage: Bandage,
   hospital: Hospital,
   droplet: Droplet,
-  virus: Virus,
+  // Named for the subject, not the glyph: lucide has no "virus" shape, and
+  // Biohazard is what the set draws for infectious disease.
+  virus: Biohazard,
   book: Book,
   notebook: NotebookPen,
   pencil: Pencil,

@@ -10,6 +10,11 @@
  */
 import { describe, expect, it } from "vitest";
 import { FOLDER_ICONS as APP_ICONS } from "@/lib/osler/folder-icon-names";
+// The registry itself, as source text: it imports lucide-react components,
+// which must never be evaluated inside the Worker runtime. Reading the file
+// lets the suite prove every vocabulary entry has a drawable shape without
+// pulling React into this bundle.
+import registrySource from "@/lib/osler/folder-icons?raw";
 import { FOLDER_ICONS as WORKER_ICONS, isFolderIconName } from "../folder-icons";
 import { FOLDER_ICON_TOOLS } from "../mcp/folder-icon-tools";
 
@@ -121,5 +126,29 @@ describe("set_folder_icon", () => {
     expect(result.changed).toBe(false);
     expect(calls.put).toBe(0);
     expect(calls.rebuilt).toHaveLength(0);
+  });
+});
+
+describe("every curated name has a shape", () => {
+  // Parsed once: the components map and the lucide import list it draws from.
+  const importStart = registrySource.indexOf("import {");
+  const importEnd = registrySource.indexOf('} from "lucide-react"');
+  const imported = new Set(
+    [...registrySource.slice(importStart, importEnd).matchAll(/([A-Z][A-Za-z0-9_]*),/g)].map((m) => m[1]),
+  );
+  const mapStart = registrySource.indexOf("export const FOLDER_ICON_COMPONENTS");
+  const mapBlock = registrySource.slice(mapStart, registrySource.indexOf("\n};", mapStart));
+  const entries = [...mapBlock.matchAll(/^\s{2}"?([a-z0-9-]+)"?:\s*([A-Za-z0-9_]+),$/gm)]
+    .map((m) => ({ name: m[1], component: m[2] }));
+
+  it("maps every name to a component", () => {
+    // The gap that let `virus` ship: the two lists agreed on names, and the
+    // vocabulary named a shape the app could not draw. This is the assertion
+    // that turns that into a suite failure instead of a build failure.
+    expect(entries.map((e) => e.name).sort()).toEqual(APP_ICONS.map((i) => i.name).sort());
+  });
+
+  it("binds each component to something the registry actually imports", () => {
+    expect(entries.filter((e) => !imported.has(e.component))).toEqual([]);
   });
 });
