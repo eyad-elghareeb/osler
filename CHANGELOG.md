@@ -7,23 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Folder icons: a curated set, assigned by an admin or an agent
+### A disabled engine stays disabled when the Worker cannot answer
 
-A folder and the packs inside it shared one card layout and one glyph, so a
-subject folder and the questions under it were hard to tell apart at a glance.
-Folders now carry an icon from a curated set of 45 semantic names (`heart-pulse`,
-`pill`, `graduation-cap`, ...), picked in the Content Studio or assigned over MCP
-with `set_folder_icon`. The set is closed: no uploads, and an icon the set lacks
-is a change to the set, not a sticker on one folder.
+The engine switches live in the Worker; `public/osler.config.json` is a build input
+that is baked into the bundle and stripped from `out/`, so it cannot be updated on a
+deployed instance and every engine in it reads `enabled: true`. When `GET /v1/config`
+failed - a timeout, a 5xx, an offline boot - the app used that baked copy, the engine
+gate opened, and the content loader fell back to bundled `/osler-content/` packs. A
+student could reach OSCE on an instance whose owner had removed it.
 
-- The name is the API. `list_folder_icons` returns every name with what it means
-  so an agent picks by meaning, never by position; `icon-17` would be a lottery.
-- Stored in the instance config's `folderIcons` map (same key shape as
-  `contentOrder`) and stamped onto the manifest node, which is how the student
-  app, the library and the studio all render it. Clearing an icon deletes the
-  node field rather than writing an empty one.
-- The shapes deliberately avoid the engine icons a pack already uses, so a
-  folder can never read as a pack.
+This is the load-bearing half of the feature, not a hardening nicety: without a
+remembered overlay, "remove OSCE" is a request the product honours only while the
+network is up.
+
+- The last live overlay is remembered in localStorage (`osler-config-overlay:v1`)
+  and preferred over the baked copy whenever the live fetch fails.
+- No expiry, deliberately: a stale overlay can only be wrong in the direction of
+  showing something that was later disabled, which is the direction this prevents.
+- A fresh profile has no overlay and starts on the baked copy, which is correct.
+- Two browser flows cover both directions: offline with the overlay saying off must
+  refuse the route, and a Worker answering "on" over a stale "off" must win.
 
 ### The content edge cache stores, and a replaced figure leaves it
 
@@ -96,27 +99,6 @@ land: staging, the MCP asset resolver (which both asset tools go through), and t
 HTTP import writer. Same 12,000 px / 40 MP limits, header-only, no resize and no
 re-encode, so a legal image is stored exactly as it arrived; a refusal is an
 `ImageTooLargeError` and answers 400 rather than 500.
-
-### A disabled engine stays disabled when the Worker cannot answer
-
-The engine switches live in the Worker; `public/osler.config.json` is a build input
-that is baked into the bundle and stripped from `out/`, so it cannot be updated on a
-deployed instance and every engine in it reads `enabled: true`. When `GET /v1/config`
-failed - a timeout, a 5xx, an offline boot - the app used that baked copy, the engine
-gate opened, and the content loader fell back to bundled `/osler-content/` packs. A
-student could reach OSCE on an instance whose owner had removed it.
-
-This is the load-bearing half of the feature, not a hardening nicety: without a
-remembered overlay, "remove OSCE" is a request the product honours only while the
-network is up.
-
-- The last live overlay is remembered in localStorage (`osler-config-overlay:v1`)
-  and preferred over the baked copy whenever the live fetch fails.
-- No expiry, deliberately: a stale overlay can only be wrong in the direction of
-  showing something that was later disabled, which is the direction this prevents.
-- A fresh profile has no overlay and starts on the baked copy, which is correct.
-- Two browser flows cover both directions: offline with the overlay saying off must
-  refuse the route, and a Worker answering "on" over a stale "off" must win.
 
 ### The instance config is no longer public
 
