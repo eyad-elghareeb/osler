@@ -147,10 +147,19 @@ export const DISPLAY_SANE_PIXELS = 4_000_000;
 export function imageDisplayAdvisory(dim: ImageDimensions | null): string | null {
   if (!dim) return null;
   const pixels = dim.width * dim.height;
-  if (dim.width <= DISPLAY_SANE_SIDE && dim.height <= DISPLAY_SANE_SIDE && pixels <= DISPLAY_SANE_PIXELS) return null;
+  const longSide = Math.max(dim.width, dim.height);
+  const overSide = longSide > DISPLAY_SANE_SIDE;
+  const overPixels = pixels > DISPLAY_SANE_PIXELS;
+  if (!overSide && !overPixels) return null;
+  // Name the limit that was actually crossed, with both numbers, because the
+  // caller has to know what to do next: "too large" tells an agent nothing.
+  const crossed = [
+    ...(overSide ? [`the long side is ${longSide} px against a ${DISPLAY_SANE_SIDE} px ceiling`] : []),
+    ...(overPixels ? [`it is ${(pixels / 1e6).toFixed(1)} MP against a ${DISPLAY_SANE_PIXELS / 1e6} MP budget`] : []),
+  ].join(" and ");
   return (
-    `Stored as-is at ${dim.width}×${dim.height} (${(pixels / 1e6).toFixed(1)} MP). ` +
-    `That is far above any display size (${DISPLAY_SANE_SIDE} px on the long side is enough), ` +
-    `so every student downloads and decodes the extra pixels. Consider resizing before uploading — nothing here shrinks it.`
+    `Stored as-is at ${dim.width}×${dim.height}: ${crossed}. ` +
+    `A figure is drawn at most ${DISPLAY_SANE_SIDE} px wide on a 2x display, so every student downloads and decodes the extra pixels. ` +
+    `Consider resizing to ${DISPLAY_SANE_SIDE} px on the long side before uploading — nothing here shrinks it.`
   );
 }

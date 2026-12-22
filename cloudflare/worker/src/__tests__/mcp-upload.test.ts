@@ -146,7 +146,11 @@ describe("staged uploads", () => {
     const staged = await tool(ctx, "stage_upload", { filename: "photo.png", dataUri: pngDataUri(4032, 3024) });
     const body = staged.structuredContent;
     expect(body.image).toMatchObject({ width: 4032, height: 3024, megapixels: 12.2 });
+    // The sentence names the dimension AND the limit it crossed, because an
+    // agent reading it has to know what to do next.
     expect(body.advisory).toContain("Stored as-is at 4032×3024");
+    expect(body.advisory).toContain("the long side is 4032 px against a 2560 px ceiling");
+    expect(body.advisory).toContain("it is 12.2 MP against a 4 MP budget");
   });
 
   it("says nothing extra for an image within a sane display size", async () => {
