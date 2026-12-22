@@ -1,3 +1,5 @@
+import type { RetiredQid } from "./qid";
+
 /**
  * Osler content schemas — TypeScript types matching Osler v1 content packs.
  * Each engine (quiz, bank, flashcard, written, osce) has its own content shape.
@@ -173,6 +175,14 @@ export interface Exhibit {
 
 export interface QuizQuestion {
   id: string;
+  /**
+   * Site-wide question number, authored here rather than assigned by a
+   * database at import (see `qid.ts` for the rules). Bare digits, no prefix:
+   * the word beside it ("سؤال 1042") carries the meaning. It never changes —
+   * not on edit, not on reorder, not when the item moves pack — and a number
+   * is never reissued after its item is removed.
+   */
+  qid?: string;
   question: string;
   /** Optional image(s) shown above the stem (resolved against the pack folder or direct CDN URL). */
   images?: ContentImage | ContentImage[] | string | string[];
@@ -205,6 +215,14 @@ export interface QuizQuestion {
  */
 export interface EmqStem {
   id: string;
+  /**
+   * Site-wide question number, authored here rather than assigned by a
+   * database at import (see `qid.ts` for the rules). Bare digits, no prefix:
+   * the word beside it ("سؤال 1042") carries the meaning. It never changes —
+   * not on edit, not on reorder, not when the item moves pack — and a number
+   * is never reissued after its item is removed.
+   */
+  qid?: string;
   question: string;
   /** Optional image(s) shown above the stem; falls back to the set image. */
   images?: ContentImage | ContentImage[] | string | string[];
@@ -242,6 +260,12 @@ export interface EmqSet {
 
 export interface QuizContent {
   meta: ContentMeta;
+  /**
+   * Numbers whose items are gone but whose number must never be reused.
+   * Carried on the pack root so the trace travels with the content (see
+   * `RetiredQid` in `qid.ts`).
+   */
+  retiredQids?: RetiredQid[];
   type: "quiz";
   chapters?: ContentChapter[];
   questions: QuizQuestion[];
@@ -252,6 +276,14 @@ export interface QuizContent {
 /* ── Bank (passage-based) ────────────────────────────────────────────── */
 export interface BankQuestion {
   id: string;
+  /**
+   * Site-wide question number, authored here rather than assigned by a
+   * database at import (see `qid.ts` for the rules). Bare digits, no prefix:
+   * the word beside it ("سؤال 1042") carries the meaning. It never changes —
+   * not on edit, not on reorder, not when the item moves pack — and a number
+   * is never reissued after its item is removed.
+   */
+  qid?: string;
   /** Present for passage-backed questions; omitted for flat bank questions. */
   passageId?: string;
   question: string;
@@ -285,6 +317,12 @@ export interface BankPassage {
 
 export interface BankContent {
   meta: ContentMeta;
+  /**
+   * Numbers whose items are gone but whose number must never be reused.
+   * Carried on the pack root so the trace travels with the content (see
+   * `RetiredQid` in `qid.ts`).
+   */
+  retiredQids?: RetiredQid[];
   type: "bank";
   chapters?: ContentChapter[];
   /** Passage-backed questions are optional so banks can also be flat. */
@@ -324,6 +362,12 @@ export interface MixedQuestion {
 
 export interface MixedContent {
   meta: ContentMeta;
+  /**
+   * Numbers whose items are gone but whose number must never be reused.
+   * Carried on the pack root so the trace travels with the content (see
+   * `RetiredQid` in `qid.ts`).
+   */
+  retiredQids?: RetiredQid[];
   type: "mixed";
   chapters?: ContentChapter[];
   passages?: BankPassage[];
@@ -428,6 +472,14 @@ export interface WrittenPromptChild {
 
 export interface WrittenPrompt {
   id: string;
+  /**
+   * Site-wide question number, authored here rather than assigned by a
+   * database at import (see `qid.ts` for the rules). Bare digits, no prefix:
+   * the word beside it ("سؤال 1042") carries the meaning. It never changes —
+   * not on edit, not on reorder, not when the item moves pack — and a number
+   * is never reissued after its item is removed.
+   */
+  qid?: string;
   prompt: string;
   modelAnswer?: string;
   /** Legacy plain strings (1 point each) or structured { criterion, points } rows. */
@@ -444,6 +496,12 @@ export interface WrittenPrompt {
 
 export interface WrittenContent {
   meta: ContentMeta;
+  /**
+   * Numbers whose items are gone but whose number must never be reused.
+   * Carried on the pack root so the trace travels with the content (see
+   * `RetiredQid` in `qid.ts`).
+   */
+  retiredQids?: RetiredQid[];
   type: "written";
   chapters?: ContentChapter[];
   prompts: WrittenPrompt[];

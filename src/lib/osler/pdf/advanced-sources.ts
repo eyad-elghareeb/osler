@@ -47,6 +47,7 @@ export function poolToFullQuestions(
   images?: Map<string, PdfImage[]>,
 ): FullQuestion[] {
   return pool.map((q) => ({
+    qid: q.qid,
     stem: q.stem,
     choices: q.choices ?? [],
     // Written prompts carry `correct: -1` — the PDF engine draws them as

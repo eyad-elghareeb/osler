@@ -233,6 +233,8 @@ export interface TicketUserInfo {
 /** A user-reported support ticket (see cloudflare/worker/migrations/0001_schema.sql). */
 export interface AdminSupportTicket {
   id: string;
+  /** The human-facing ticket number (bare digits), from the Worker's counter. */
+  ticketNo?: number | null;
   userId: string | null;
   username: string | null;
   source: TicketSource;

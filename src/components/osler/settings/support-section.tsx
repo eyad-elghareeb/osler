@@ -288,6 +288,11 @@ function ThreadView({ thread, onSent }: { thread: TicketThread; onSent: () => vo
               <div className="max-w-[85%] rounded-2xl rounded-ee-md bg-primary px-3 py-2 text-sm text-primary-foreground whitespace-pre-wrap break-words">
                 {ticket.message}
                 <div className="mt-1 text-2xs opacity-80 tabular-nums">
+                  {/* The number the student quotes back to us. Labelled: a
+                      bare number could be read as anything. */}
+                  {typeof ticket.ticketNo === "number" && (
+                    <span className="font-mono">{t("qid.ticket", { n: ticket.ticketNo })} · </span>
+                  )}
                   {formatTime(ticket.createdAt, lang)}
                   {!ticket.synced && ` · ${t("support.pendingSync")}`}
                 </div>

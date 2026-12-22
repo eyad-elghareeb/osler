@@ -24,6 +24,13 @@ import type { SearchResult } from "./search";
 
 export interface RemoteQuestionHit {
   kind: string;
+  /** Present on a reference hit: the number as typed, and which space it is. */
+  qid?: string;
+  ticketNo?: number;
+  ticketId?: string;
+  ticketStatus?: string;
+  refNumber?: number;
+  refKind?: "question" | "ticket";
   category: string;
   packUid: string;
   packTitle: string;
@@ -59,15 +66,31 @@ function clip(text: string, max: number): string {
 }
 
 function toResult(hit: RemoteQuestionHit): SearchResult {
+  // A typed number comes back labelled by the Worker: a ticket hit is its own
+  // kind, never folded into the question list, because "1042" can be either
+  // and the reader is the one who knows which they meant.
+  if (hit.kind === "ticket" && hit.ticketId && typeof hit.ticketNo === "number") {
+    return {
+      kind: "ticket",
+      id: `ticket:${hit.ticketId}`,
+      title: clip(hit.title, 160),
+      ticketNo: hit.ticketNo,
+      payload: { type: "ticket", ticketId: hit.ticketId, ticketNo: hit.ticketNo },
+      _haystack: `${hit.ticketNo} ${hit.title}`.toLowerCase(),
+    };
+  }
   return {
     kind: "question",
     // Stable across rebuilds: a pack uid and the question's own id.
     id: `question:${hit.packUid}:${hit.itemId ?? hit.title.slice(0, 24)}`,
     // The row shows the matching text, not the pack: the student is choosing
     // between questions, and the pack is the subtitle.
+    // An exact-number hit has no snippet: the pack is the title, and the
+    // number is shown beside it as a label rather than as the headline.
     title: clip(hit.snippet || hit.title, 160),
     subtitle: hit.packTitle,
-    payload: { type: "question", packUid: hit.packUid, itemId: hit.itemId, itemIndex: hit.itemIndex },
+    qid: hit.qid,
+    payload: { type: "question", packUid: hit.packUid, itemId: hit.itemId, itemIndex: hit.itemIndex, qid: hit.qid },
     // Kept for the panel's own filtering; the server already ranked.
     _haystack: `${hit.title} ${hit.packTitle}`.toLowerCase(),
   };
@@ -120,9 +143,19 @@ export async function searchQuestions(
       stale?: unknown;
       indexedAt?: unknown;
       corrected?: unknown;
+      /** Present on a reference lookup: what was typed, and whether every
+       *  place it could live was actually readable. */
+      exact?: { kind?: unknown; number?: unknown; incomplete?: unknown };
     };
     if (!body || !Array.isArray(body.items)) return { ok: false, reason: "failed", status: res.status };
     const items = (body.items as RemoteQuestionHit[]).map(toResult);
+    // A reference the server could not fully look up is not "no such number".
+    // On an instance whose database predates the ticket counter a ticket
+    // number has nowhere to be found yet, and saying so is the only honest
+    // answer: it keeps "we could not look" out of the results list.
+    if (body.exact && body.exact.incomplete === true && items.length === 0) {
+      return { ok: false, reason: "failed", status: res.status };
+    }
     return {
       ok: true,
       items,

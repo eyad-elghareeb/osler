@@ -504,6 +504,11 @@ export function AppShell({ children }: AppShellProps) {
       case "setting":
         navigate("settings", { section: r.payload.section });
         return;
+      case "ticket":
+        // A ticket number opens the support section, where the student's own
+        // tickets live; the number itself is on the row they clicked.
+        navigate("settings", { section: "support" });
+        return;
       case "nav":
         navigate(r.payload.view as OslerView);
         return;

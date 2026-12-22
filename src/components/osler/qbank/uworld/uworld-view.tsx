@@ -689,7 +689,12 @@ export function UWorldQuizView(props: Props) {
           )}
           <div className="tb-info">
             <b>{t("uworld.item", { n: idx + 1, total: session.questions.length })}</b>
-            <small>{t("uworld.questionId", { id: q.id })}</small>
+            {/* The site-wide number, labelled. The bare number is only
+                meaningful beside its word: "سؤال 1042" cannot be read as a
+                page or a pack-local number the way "1042" can. Content
+                published before the corpus was numbered falls back to the
+                pack-local id, which the old label already named as such. */}
+            <small>{q.qid ? t("qid.question", { n: q.qid }) : t("uworld.questionId", { id: q.id })}</small>
           </div>
           <label className="mark">
             <input type="checkbox" checked={flagged} onChange={() => { haptic("selection"); onToggleFlag(); }} />

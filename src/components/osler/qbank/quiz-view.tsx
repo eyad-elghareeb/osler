@@ -389,7 +389,11 @@ export function QuizView({
     return {
       packUid: q.sourceUid ?? session.itemId,
       packTitle: q.sourceTitle ?? session.itemTitle,
+      // The pack-local id stays where it was (older tickets resolve through
+      // it); the site-wide number rides beside it, so a ticket filed now can
+      // name the question the way a student or a commit names it.
       qid: q.id,
+      siteQid: q.qid,
       questionExcerpt: (q.stem || "").replace(/[#*`_[\]()!>]/g, " ").replace(/\s+/g, " ").trim().slice(0, 140),
       selectedAnswer: selected.length ? selected.map((n) => q.choices[n]).join(", ") : undefined,
       question: {

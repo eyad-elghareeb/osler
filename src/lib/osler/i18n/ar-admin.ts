@@ -609,6 +609,8 @@ export const arAdmin = {
     "admin.content.editor.dupCheckLibrary": "فحص الأسئلة المكررة عبر المكتبة",
     "admin.content.editor.dupWarning": "{n} زوج(أزواج) من الأسئلة المتشابهة في هذه الحزمة",
     "admin.content.editor.dupNoQuestions": "لا توجد أسئلة في هذه الحزمة للمقارنة",
+    "admin.content.qidDuplicate": "رقم السؤال {ids} مستخدم أكثر من مرة في هذه الحزمة",
+    "admin.content.qidLabel": "سؤال {n}",
     "admin.content.editor.dupScanTitle": "فحص التكرار في المكتبة",
     "admin.content.editor.dupLoading": "جارٍ تحميل حزم المكتبة…",
     "admin.content.editor.dupComparing": "جارٍ مقارنة الأسئلة…",

@@ -35,6 +35,9 @@ export function mapTicketRow(r: any) {
   const status = (TICKET_STATUSES as ReadonlySet<string>).has(String(r.status)) ? r.status : "open";
   return {
     id: r.id,
+    // The human-facing number, and the only thing worth quoting in a reply.
+    // Null on a database that predates the counter (migration 0043).
+    ticketNo: typeof r.ticket_no === "number" ? r.ticket_no : null,
     threadId: r.thread_id ?? (context && typeof context === "object" ? (context as { threadId?: string }).threadId : undefined) ?? r.id,
     version: Number.isFinite(r.version) ? r.version : 1,
     userId: r.user_id ?? null,
@@ -63,6 +66,8 @@ export function mapTicketRow(r: any) {
 
 interface SupportThreadRow {
   id: string;
+  /** The human-facing ticket number (migration 0043); null before it. */
+  ticketNo: number | null;
   userId: string | null;
   source: string;
   category: string;
@@ -81,6 +86,7 @@ function mapSupportThreadRow(r: any): SupportThreadRow {
   const status = (TICKET_STATUSES as ReadonlySet<string>).has(String(r.status)) ? r.status : "open";
   return {
     id: r.id,
+    ticketNo: typeof r.ticket_no === "number" ? r.ticket_no : null,
     userId: r.user_id ?? null,
     source: r.source,
     category: r.category,
@@ -211,6 +217,30 @@ export async function handleSupportThreadGet(request: Request, env: Env, session
   return json({ thread: mapSupportThreadRow(thread), messages: (messages.results || []).map(mapSupportMessageRow) }, 200, origin, log);
 }
 
+/**
+ * Take the next ticket number.
+ *
+ * One atomic statement: `UPDATE ... RETURNING` is serialised by D1, so two
+ * filings at the same instant cannot take the same number the way
+ * `MAX(ticket_no) + 1` would. Returns null on a database that predates the
+ * counter - the ticket still files, it just has no number yet, and the caller
+ * is told so instead of being handed a number that means nothing.
+ */
+export async function allocateTicketNumber(db: D1Database): Promise<number | null> {
+  try {
+    await db
+      .prepare("INSERT OR IGNORE INTO counters (name, next) VALUES ('ticket', COALESCE((SELECT MAX(ticket_no) + 1 FROM support_tickets), 1))")
+      .run();
+    const row = await db
+      .prepare("UPDATE counters SET next = next + 1 WHERE name = 'ticket' RETURNING next - 1 AS n")
+      .first<{ n: number }>();
+    const n = Number(row?.n);
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function handleSupportTicketCreate(request: Request, env: Env, session: Session | null, origin: string, log: Logger): Promise<Response> {
   let body: any;
   try {
@@ -252,18 +282,31 @@ export async function handleSupportTicketCreate(request: Request, env: Env, sess
     ? body.accessToken
     : session ? null : b64url(crypto.getRandomValues(new Uint8Array(32)));
   const accessTokenHash = accessToken ? await sha256(accessToken) : null;
+  const ticketNo = await allocateTicketNumber(env.DB);
   try {
+    // Built with or without the column rather than failing on a database that
+    // has not taken migration 0043 yet: filing a report must never depend on
+    // the rollout order.
+    const columns = "id, thread_id, user_id, username, source, category, subject, message, context, status, version, access_token_hash, created_at, updated_at";
+    const values = "?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 1, ?, ?, ?";
     await env.DB.prepare(
-      "INSERT INTO support_tickets (id, thread_id, user_id, username, source, category, subject, message, context, status, version, access_token_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 1, ?, ?, ?)"
-    ).bind(tid, threadId, session?.user.id ?? null, session ? String(session.user.display_name || session.user.username || "").slice(0, 80) : null, source, category, subject, message, context, accessTokenHash, t, t).run();
+      ticketNo == null
+        ? `INSERT INTO support_tickets (${columns}) VALUES (${values})`
+        : `INSERT INTO support_tickets (${columns}, ticket_no) VALUES (${values}, ?)`,
+    ).bind(
+      tid, threadId, session?.user.id ?? null, session ? String(session.user.display_name || session.user.username || "").slice(0, 80) : null, source, category, subject, message, context, accessTokenHash, t, t,
+      ...(ticketNo == null ? [] : [ticketNo]),
+    ).run();
     // Compatibility write: an unmigrated database must still accept reports.
     // The root deploy script applies 0010 first, but never make ticket filing
     // depend on that rollout ordering.
     try {
       await env.DB.batch([
         env.DB.prepare(
-          "INSERT OR IGNORE INTO support_threads (id, user_id, username, access_token_hash, source, category, subject, context, status, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', 1, ?, ?)"
-        ).bind(threadId, session?.user.id ?? null, session ? String(session.user.display_name || session.user.username || "").slice(0, 80) : null, accessTokenHash, source, category, subject, context, t, t),
+          ticketNo == null
+            ? "INSERT OR IGNORE INTO support_threads (id, user_id, username, access_token_hash, source, category, subject, context, status, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', 1, ?, ?)"
+            : "INSERT OR IGNORE INTO support_threads (id, user_id, username, access_token_hash, source, category, subject, context, status, version, created_at, updated_at, ticket_no) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', 1, ?, ?, ?)"
+        ).bind(threadId, session?.user.id ?? null, session ? String(session.user.display_name || session.user.username || "").slice(0, 80) : null, accessTokenHash, source, category, subject, context, t, t, ...(ticketNo == null ? [] : [ticketNo])),
         env.DB.prepare(
           "INSERT OR IGNORE INTO support_messages (id, thread_id, author_type, author_id, message, created_at) VALUES (?, ?, 'user', ?, ?, ?)"
         ).bind(tid + ":user", threadId, session?.user.id ?? null, message, t),
@@ -275,20 +318,42 @@ export async function handleSupportTicketCreate(request: Request, env: Env, sess
     const msg = String(error?.message || "");
     // A client retry for a ticket that already landed is success, not failure —
     // only a genuine insert error (disk, constraint other than PK) is a 500.
-    if (/UNIQUE/i.test(msg)) return json({ ok: true }, 200, origin, log);
+    if (/UNIQUE/i.test(msg)) {
+      // A client retry for a ticket that already landed. Answer with the
+      // number it already has, so the student's receipt is not blank the
+      // second time.
+      let existing: number | null = null;
+      try {
+        const row = await env.DB.prepare("SELECT ticket_no FROM support_tickets WHERE id = ?").bind(tid).first<{ ticket_no: number | null }>();
+        existing = typeof row?.ticket_no === "number" ? row.ticket_no : null;
+      } catch {
+        existing = null;
+      }
+      return json({ ok: true, ...(existing != null ? { ticketNo: existing } : {}) }, 200, origin, log);
+    }
     log.error("support ticket insert failed", { error: msg });
     return json({ error: "Could not file the ticket" }, 500, origin, log);
   }
-  return json({ ok: true, ...(accessToken ? { accessToken } : {}) }, 200, origin, log);
+  return json({ ok: true, ...(ticketNo != null ? { ticketNo } : {}), ...(accessToken ? { accessToken } : {}) }, 200, origin, log);
 }
 
 export async function handleSupportTicketsMine(env: Env, session: Session, origin: string, log: Logger): Promise<Response> {
   // Explicit columns, not SELECT *: the access_token_hash never leaves the
   // server (mapTicketRow doesn't expose it), so transferring it D1→worker
   // on every list is pure bytes. Bodies stay — the client renders them.
-  const rows = await env.DB.prepare(
-    "SELECT id, thread_id, version, user_id, username, source, category, subject, message, context, status, reply, created_at, updated_at, resolved_at, deleted_at FROM support_tickets WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 100"
-  ).bind(session.user.id).all();
+  // Explicit columns, not SELECT *: the access_token_hash never leaves the
+  // server, so transferring it D1->worker on every list is pure bytes.
+  const columns = "id, ticket_no, thread_id, version, user_id, username, source, category, subject, message, context, status, reply, created_at, updated_at, resolved_at, deleted_at";
+  const sql = (cols: string) => `SELECT ${cols} FROM support_tickets WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 100`;
+  let rows;
+  try {
+    rows = await env.DB.prepare(sql(columns)).bind(session.user.id).all();
+  } catch {
+    // A database that has not taken migration 0043 yet has no ticket_no. The
+    // student's own ticket list must still answer - a missing number is a
+    // blank, not a 500.
+    rows = await env.DB.prepare(sql(columns.replace("ticket_no, ", ""))).bind(session.user.id).all();
+  }
   return json({ tickets: (rows.results || []).map(mapTicketRow) }, 200, origin, log);
 }
 

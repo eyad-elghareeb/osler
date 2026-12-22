@@ -79,6 +79,12 @@ export interface PoolQuestionChild {
 
 export interface PoolQuestion {
   id: string;
+  /**
+   * The question's site-wide number (bare digits), straight from the content
+   * file. Absent on content published before the corpus was numbered; readers
+   * then fall back to the pack-local `id` and say so by not labelling it.
+   */
+  qid?: string;
   stem: string;
   /** Optional image(s) shown above the stem (resolved against the source pack). */
   images?: ContentImage | ContentImage[];
@@ -419,6 +425,7 @@ export function contentToQuestions(
 
     out.push({
       id: q.id,
+      qid: typeof q.qid === "string" ? q.qid : undefined,
       stem: passage?.content
         ? `${passage.content}\n\n${q.question ?? q.stem ?? ""}`
         : (q.question ?? q.stem ?? ""),
@@ -475,6 +482,7 @@ export function contentToQuestions(
 
     out.push({
       id: p.id,
+      qid: typeof p.qid === "string" ? p.qid : undefined,
       stem: p.prompt ?? p.question ?? "",
       images: normalizeContentImages(rawImages),
       choices: [],
@@ -525,6 +533,7 @@ export function contentToQuestions(
       const diff = s.difficulty ?? set.difficulty;
       out.push({
         id: s.id,
+        qid: typeof (s as any).qid === "string" ? (s as any).qid : undefined,
         stem: s.question ?? "",
         images: normalizeContentImages(s.images ?? set.images),
         choices: options,

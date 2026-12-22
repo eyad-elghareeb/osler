@@ -186,6 +186,7 @@ export const QuestionRow = React.memo(function QuestionRow({
         dragScope={dragScope}
         onDragReorder={onDragReorder}
         title={title}
+        qid={typeof q.qid === "string" ? q.qid : undefined}
         collapsible
         collapsedPreview={preview}
       >

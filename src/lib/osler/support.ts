@@ -90,6 +90,11 @@ export interface TicketContext {
 
 export interface SupportTicket {
   id: string;
+  /** The human-facing ticket number (bare digits). Present once the Worker
+   *  has accepted the ticket; absent on a queued one, and on an instance
+   *  whose database predates the counter. Always shown beside its word
+   *  ("تذكرة 1042") — a bare number reads as a page or a question. */
+  ticketNo?: number;
   source: TicketSource;
   category: TicketCategory;
   subject: string;
@@ -195,7 +200,7 @@ async function deliverTicket(ticket: SupportTicket): Promise<SupportTicket> {
   const next: SupportTicket = { ...ticket, attempts: (ticket.attempts ?? 0) + 1, lastAttemptAt: Date.now(), lastError: undefined, nextAttemptAt: undefined, dead: false };
   try {
     const result = await submitSupportTicket({ ...next, context: next.context as Record<string, unknown> | undefined });
-    return { ...next, synced: true, accessToken: result.accessToken ?? next.accessToken, lastError: undefined, nextAttemptAt: undefined };
+    return { ...next, synced: true, accessToken: result.accessToken ?? next.accessToken, ticketNo: result.ticketNo ?? next.ticketNo, lastError: undefined, nextAttemptAt: undefined };
   } catch (error) {
     const status = error instanceof CloudApiError ? error.status : 0;
     const permanent = status >= 400 && status < 500 && status !== 408 && status !== 425 && status !== 429;
@@ -230,7 +235,7 @@ async function refreshGuestReceiptStatuses(local: SupportTicket[]): Promise<bool
   for (const rec of withTokens) {
     const match = byId.get(rec.id);
     if (!match) continue;
-    for (const field of ["status", "reply", "updatedAt", "version", "threadId", "deletedAt"] as const) {
+    for (const field of ["status", "reply", "updatedAt", "version", "threadId", "deletedAt", "ticketNo"] as const) {
       if (match[field] != null && match[field] !== rec[field]) {
         (rec as any)[field] = match[field];
         modified = true;
@@ -246,6 +251,7 @@ function threadSummaryToTicket(thread: SupportThreadSummary, messages: SupportMe
   const adminReplies = messages.filter((m) => m.authorType === "admin").map((m) => m.message).filter(Boolean);
   return {
     id: thread.id,
+    ticketNo: typeof thread.ticketNo === "number" ? thread.ticketNo : undefined,
     threadId: thread.id,
     source: (thread.source || "settings") as TicketSource,
     category: (thread.category || "other") as TicketCategory,

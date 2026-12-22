@@ -279,6 +279,11 @@ function TicketRow({ ticket, threadCount, onOpen }: {
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-2">
+          {typeof ticket.ticketNo === "number" ? (
+            <span className="shrink-0 rounded bg-muted px-1.5 py-0 font-mono text-2xs tabular-nums text-muted-foreground">
+              {t("qid.ticket", { n: ticket.ticketNo })}
+            </span>
+          ) : null}
           <span className="text-sm font-medium truncate">{ticket.subject}</span>
           {threadCount > 1 && (
             <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-2xs font-medium tabular-nums text-muted-foreground">
@@ -563,6 +568,12 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
             <span className="min-w-0 break-words">{ticket.subject}</span>
           </DialogTitle>
           <DialogDescription className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            {typeof ticket.ticketNo === "number" ? (
+              <>
+                <span className="font-mono tabular-nums">{t("qid.ticket", { n: ticket.ticketNo })}</span>
+                <span>·</span>
+              </>
+            ) : null}
             <span>{ticket.username || t("support.contextGuest")}</span>
             <span>·</span>
             <span>{formatDate(ticket.createdAt, lang)}</span>
