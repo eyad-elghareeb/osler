@@ -115,6 +115,19 @@ describe("classifySeamIdentity", () => {
       .toEqual({ kind: "route-owned" });
   });
 
+  it("classifies an API token as its account at the instance endpoints only", async () => {
+    const env = await stubEnv();
+    const headers = { authorization: `Bearer ${MCP_TOKEN}` };
+    expect(await classify(env, "/v1/admin/instance/version", { headers }))
+      .toEqual({ kind: "account", userId: "u-ca", sessionId: null, via: "instance-token" });
+    expect(await classify(env, "/v1/admin/instance/content-backup", { method: "POST", headers }))
+      .toMatchObject({ kind: "account", userId: "u-ca", via: "instance-token" });
+    // Classification is not authorization: the route still refuses a
+    // non-admin token there, and the token is no identity elsewhere in admin.
+    expect(await classify(env, "/v1/admin/users", { headers })).toBeNull();
+    expect(await classify(env, "/v1/admin/instance/version")).toEqual({ kind: "route-owned" });
+  });
+
   it("classifies a realtime ticket as its account, and a forged one as route-owned", async () => {
     const env = await stubEnv();
     const { ticket } = await mintRealtimeTicket(env, "s-1", "u-student");

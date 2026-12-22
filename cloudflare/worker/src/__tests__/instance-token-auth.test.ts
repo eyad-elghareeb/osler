@@ -8,6 +8,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { env as testEnv } from "cloudflare:test";
 import worker from "../index";
+import { adoptCohortSchema, backfillCohortScope } from "./helpers/schema";
 
 const enc = new TextEncoder();
 function b64url(bytes: ArrayBuffer | Uint8Array): string {
@@ -51,10 +52,12 @@ beforeAll(async () => {
   await db.prepare(`CREATE TABLE IF NOT EXISTS user_scopes (user_id TEXT NOT NULL, scope TEXT NOT NULL, granted_at INTEGER NOT NULL, granted_by TEXT, PRIMARY KEY (user_id, scope))`).run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS api_tokens (id TEXT PRIMARY KEY, user_id TEXT, name TEXT, prefix TEXT, token_hash TEXT, scopes TEXT, created_at INTEGER, expires_at INTEGER, revoked_at INTEGER, last_used_at INTEGER)`).run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS admin_audit (id TEXT PRIMARY KEY, actor_id TEXT, action TEXT, target_id TEXT, detail TEXT, prev_hash TEXT, row_hash TEXT, created_at INTEGER)`).run();
-  await db.prepare("INSERT OR REPLACE INTO users (id, username, display_name, role, created_at, updated_at) VALUES (?,?,?,?,?,?)")
-    .bind(ADMIN_ID, `admin-${suffix}`, "Admin", "admin", t, t).run();
-  await db.prepare("INSERT OR REPLACE INTO users (id, username, display_name, role, created_at, updated_at) VALUES (?,?,?,?,?,?)")
-    .bind(CA_ID, `ca-${suffix}`, "Content Admin", "student", t, t).run();
+  await db.prepare("INSERT OR REPLACE INTO users (id, username, display_name, role, cohort_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?)")
+    .bind(ADMIN_ID, `admin-${suffix}`, "Admin", "admin", "default", t, t).run();
+  await db.prepare("INSERT OR REPLACE INTO users (id, username, display_name, role, cohort_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?)")
+    .bind(CA_ID, `ca-${suffix}`, "Content Admin", "student", "default", t, t).run();
+  await adoptCohortSchema(db);
+  await backfillCohortScope(db);
   await db.prepare("INSERT OR REPLACE INTO user_scopes (user_id, scope, granted_at) VALUES (?,?,?)")
     .bind(CA_ID, "content_admin", t).run();
   const seedToken = async (id: string, userId: string, token: string, scopes: string, revoked: number | null) => {

@@ -28,6 +28,7 @@ import { mintGuestToken } from "../guest-credential";
 import { findTool, type McpCtx } from "../mcp/tools";
 import { ledgerFrom } from "../backfill-scope";
 import worker from "../index";
+import { adoptCohortSchema, backfillCohortScope } from "./helpers/schema";
 
 const enc = new TextEncoder();
 
@@ -81,12 +82,16 @@ const QBANK_MANIFEST = JSON.stringify({
   ],
 });
 
-function makeContent(config: string = CONFIG) {
+function makeContent(config: string = CONFIG, prefix = "") {
+  // Through worker.fetch the scope binds CONTENT under tenants/<batch>/ for
+  // every batch, the default included, so the instance fixture seeds its
+  // objects there. The unit cases below drive the bucket guard and the MCP
+  // tool directly with the logical keys those layers are handed, unprefixed.
   const store = new Map<string, string>([
     ["_osler.config.json", config],
-    [`content-files/${PAID_PACK}/pack.json`, packBody("paid")],
-    [`content-files/${FREE_PACK}/pack.json`, packBody("free")],
-    ["content-manifests/qbank/manifest.json", QBANK_MANIFEST],
+    [`${prefix}content-files/${PAID_PACK}/pack.json`, packBody("paid")],
+    [`${prefix}content-files/${FREE_PACK}/pack.json`, packBody("free")],
+    [`${prefix}content-manifests/qbank/manifest.json`, QBANK_MANIFEST],
   ]);
   return {
     store,
@@ -153,6 +158,8 @@ async function seed(db: D1Database) {
   await user("u-free", "free1", "user");
   await user("u-rich", "rich1", "user");
   await user("u-staff", "staff1", "admin");
+  await adoptCohortSchema(db);
+  await backfillCohortScope(db);
 }
 
 async function sessionToken(db: D1Database, userId: string, role = "user") {
@@ -211,7 +218,7 @@ async function instance(config: string = CONFIG) {
   resetCacheFlags();
   invalidateWorkerPlan();
   clearPublishedCache();
-  const content = makeContent(config);
+  const content = makeContent(config, "tenants/default/");
   const env = makeEnv(db, content);
   await seed(db);
   return { db, content, env };
@@ -302,13 +309,13 @@ async function seedSearchIndex(db: D1Database) {
   for (const table of ["search_docs", "search_fts", "search_state"]) await db.prepare(`DROP TABLE IF EXISTS ${table}`).run();
   await db
     .prepare(
-      `CREATE TABLE search_docs (id INTEGER PRIMARY KEY, doc_key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, category TEXT NOT NULL, pack_uid TEXT NOT NULL, pack_title TEXT NOT NULL, item_id TEXT, item_index INTEGER, lang TEXT, title TEXT NOT NULL, title_fold TEXT NOT NULL, snippet TEXT NOT NULL, updated_at INTEGER NOT NULL, cohort_id TEXT NOT NULL DEFAULT 'default')`,
+      `CREATE TABLE search_docs (id INTEGER PRIMARY KEY, doc_key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, category TEXT NOT NULL, pack_uid TEXT NOT NULL, pack_title TEXT NOT NULL, item_id TEXT, item_index INTEGER, lang TEXT, title TEXT NOT NULL, title_fold TEXT NOT NULL, snippet TEXT NOT NULL, updated_at INTEGER NOT NULL, cohort_id TEXT NOT NULL DEFAULT 'default', semester_id TEXT)`,
     )
     .run();
   await db.prepare(`CREATE VIRTUAL TABLE search_fts USING fts5(title, body, tokenize = 'unicode61 remove_diacritics 2')`).run();
   await db
     .prepare(
-      `CREATE TABLE search_state (cohort_id TEXT NOT NULL DEFAULT 'default', category TEXT NOT NULL, indexed_at INTEGER, doc_count INTEGER NOT NULL DEFAULT 0, dirty INTEGER NOT NULL DEFAULT 0, last_error TEXT, content_version TEXT, capped_packs INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (cohort_id, category))`,
+      `CREATE TABLE search_state (cohort_id TEXT NOT NULL DEFAULT 'default', semester_id TEXT NOT NULL DEFAULT '', category TEXT NOT NULL, indexed_at INTEGER, doc_count INTEGER NOT NULL DEFAULT 0, dirty INTEGER NOT NULL DEFAULT 0, last_error TEXT, content_version TEXT, capped_packs INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (cohort_id, category))`,
     )
     .run();
   await db.prepare("INSERT INTO search_state (cohort_id, category, indexed_at, doc_count, dirty) VALUES ('default','qbank',?,2,0)").bind(Date.now()).run();

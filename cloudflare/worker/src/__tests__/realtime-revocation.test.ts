@@ -19,6 +19,7 @@ import { invalidateWorkerPlan, __setWorkerPlanForTests } from "../worker-plan";
 import { ACCESS_OPEN } from "../access";
 import { EMPTY_BILLING } from "../entitlements";
 import worker from "../index";
+import { adoptCohortSchema, backfillCohortScope } from "./helpers/schema";
 
 const enc = new TextEncoder();
 function b64url(bytes: ArrayBuffer | Uint8Array): string {
@@ -64,6 +65,8 @@ beforeAll(async () => {
   // fixture is about the socket, not about credentials.
   await db.prepare("INSERT OR REPLACE INTO users (id, username, display_name, role, cohort_id, sync_shard, created_at, updated_at, has_password) VALUES (?,?,?,?,?,?,?,?,0)")
     .bind(USER, USER, USER, "user", "default", 1, t, t).run();
+  await adoptCohortSchema(db);
+  await backfillCohortScope(db);
   resetCacheFlags();
   invalidateWorkerPlan();
   __setWorkerPlanForTests(false, 0, ACCESS_OPEN, { default: "default", hosts: {} } as any, new Set([ALLOWED]), null, EMPTY_BILLING);
