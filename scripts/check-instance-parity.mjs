@@ -166,7 +166,6 @@ const SHARED = [
   "src/app/admin/export/page.tsx",
   "src/components/osler/admin/export/advanced-export.tsx",
   "src/components/osler/admin/export/csv.ts",
-  "src/components/osler/admin/export/index.ts",
   "src/components/osler/admin/export/source-picker.tsx",
   "src/components/osler/admin/export/tag-filter.tsx",
   "src/components/osler/admin/export/use-export-sources.ts",
