@@ -50,7 +50,7 @@ export function AdminAssistantWindow() {
           assistant.setCollapsed(false);
           assistant.setOpen(true);
         }}
-        className="fixed bottom-4 end-4 z-50 flex size-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg"
+        className="fixed end-4 osler-float-bottom mb-4 z-50 flex size-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg"
         aria-label={t("admin.assistant.open")}
       >
         <Bot className="size-5" />
@@ -63,7 +63,7 @@ export function AdminAssistantWindow() {
       <button
         type="button"
         onClick={() => assistant.setOpen(true)}
-        className="fixed bottom-4 end-4 z-50 flex items-center gap-2 rounded-full bg-primary px-4 py-3 text-sm font-medium text-primary-foreground shadow-lg"
+        className="fixed end-4 osler-float-bottom mb-4 z-50 flex items-center gap-2 rounded-full bg-primary px-4 py-3 text-sm font-medium text-primary-foreground shadow-lg"
       >
         <Bot className="size-4" />
         {t("admin.assistant.open")}
@@ -88,7 +88,7 @@ export function AdminAssistantWindow() {
           "fixed z-50 flex flex-col border border-border bg-card shadow-2xl",
         // A sheet on a phone, a floating panel above it.
         "inset-x-0 bottom-0 h-[85dvh] rounded-t-2xl",
-        "sm:inset-x-auto sm:bottom-4 sm:end-4 sm:h-[560px] sm:w-[420px] sm:rounded-2xl",
+        "sm:inset-x-auto sm:bottom-[var(--osler-float-bottom)] sm:mb-4 sm:end-4 sm:h-[560px] sm:w-[420px] sm:rounded-2xl",
       )}
       role="dialog"
       // Not modal, and said so: the assistant floats over the page so the admin

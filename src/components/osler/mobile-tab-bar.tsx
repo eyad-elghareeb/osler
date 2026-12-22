@@ -17,6 +17,7 @@ import { MOTION_SPRING } from "@/lib/osler/motion";
 
 import { useCurrentView, useOslerRouter } from "@/lib/osler/navigation";
 import { useViewAvailable } from "./engine-gate";
+import { usePinnedBottomBar } from "@/hooks/use-pinned-bottom-bar";
 
 interface MobileTabBarProps {
   view?: OslerView;
@@ -70,6 +71,12 @@ export function MobileTabBar({ view: propView, onViewChange }: MobileTabBarProps
   // written and exams all disabled). A tab that opens a closed hub is worse
   // than no tab.
   const qbankAvailable = useViewAvailable("qbank");
+  // This bar owns the bottom edge while it is showing, so floating surfaces
+  // (toasts, the shortcut hint, pills) rest above it instead of on it. The ref
+  // rides the animated element, so the hook measures its layout height, not the
+  // collapsed scale.
+  const barRef = React.useRef<HTMLElement | null>(null);
+  usePinnedBottomBar(barRef);
 
   const [pendingView, setPendingView] = React.useState<OslerView | null>(null);
   const activeView = pendingView ?? propView ?? currentView;
@@ -143,6 +150,7 @@ export function MobileTabBar({ view: propView, onViewChange }: MobileTabBarProps
 
   return (
     <Motion.nav
+      ref={barRef}
       animate={reduceMotion ? { scale: 1, y: 0 } : { scale: collapsed ? 0.94 : 1, y: collapsed ? 2 : 0 }}
       transition={{ type: "spring", bounce: 0, duration: 0.35 }}
       style={{ transformOrigin: "50% 100%" }}

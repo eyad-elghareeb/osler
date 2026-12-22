@@ -821,7 +821,7 @@ function ShortcutSequenceHint() {
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-none fixed bottom-24 start-1/2 z-50 -translate-x-1/2 rtl:translate-x-1/2 sm:bottom-8"
+      className="pointer-events-none fixed osler-float-bottom mb-3 start-1/2 z-50 -translate-x-1/2 rtl:translate-x-1/2"
     >
       <kbd className="inline-flex items-center gap-1 rounded-lg border border-border bg-card/95 px-2.5 py-1.5 font-mono text-xs font-medium text-foreground shadow-e2 backdrop-blur-sm">
         {pending}

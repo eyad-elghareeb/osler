@@ -231,6 +231,185 @@ const FLOWS = [
       return `started, answered ${answered}, ended, result shown`;
     },
   },
+  {
+    name: "floating",
+    what: "toasts and the shortcut hint rest above the pinned action bar, at 820 and at 1280",
+    async run(page, errors) {
+      const step = (name) => { if (process.env.E2E_TRACE) console.log(`        step: ${name}`); };
+      // The rule (AGENTS.md, "Floating surfaces"): a floating surface rests
+      // ABOVE the pinned bottom bar, never on top of a control in it. This flow
+      // measures the two surfaces that were caught covering the quiz's primary
+      // button — the toast viewport and the shortcut hint — against the bar's
+      // own top edge.
+      //
+      // Geometry, not class names. A class name can be right while the offset
+      // is wrong: `bottom-0` and `sm:bottom-8` both shipped, and both were
+      // clear at 390 and covering the button at 820 and 1280. The widths are
+      // both checked for the same reason — the defect was reported at 820 and
+      // was never an 820 problem.
+      //
+      // The session is seeded into the app's own storage rather than driven
+      // from a shipped pack: the flow is about where a floating surface comes
+      // to rest on a live quiz screen, and a pack that fails to load would make
+      // it fail for a reason that has nothing to do with the rule.
+      // The setup wizard owns a fresh profile: a flow that lands on "Set up
+      // Osler" measures the wizard, not the quiz screen.
+      // This instance has cloud enabled, so the app gates on a session, and a
+      // fresh profile also owns the setup wizard. Both are the same stub the
+      // publishing flow signs in with: a flow that lands on the login screen or
+      // the wizard measures those screens, not the quiz screen.
+      await page.addInitScript((signedIn) => {
+        try {
+          sessionStorage.setItem("osler-cloud-session-v1", JSON.stringify(signedIn));
+          localStorage.setItem("osler-onboarding-complete", "1");
+          localStorage.setItem("osler_cookie_consent", "1");
+          for (const tour of ["dashboard", "qbank-hub", "qbank-session", "library", "osce", "flashcards"]) {
+            localStorage.setItem(`osler-walkthrough-v2-${tour}`, "1");
+          }
+        } catch {}
+      }, session);
+      const results = [];
+      for (const width of [820, 1280]) {
+        step(`seed a live session for ${width}`);
+        await page.setViewportSize({ width, height: 1000 });
+        await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded" });
+        await page.waitForTimeout(2500);
+        const seeded = await page.evaluate(async () => {
+          const state = {
+            examId: "e2e-floating-exam", attemptId: "e2e-floating-attempt",
+            title: "Floating surfaces", language: "en",
+            deadlineAt: Date.now() + 3_600_000, startedAt: Date.now(), attemptNumber: 1,
+            questions: [
+              {
+                id: "q1", type: "mcq",
+                question: "A 34-year-old woman presents with fatigue and palpitations. Which is the most likely diagnosis?",
+                options: ["Hyperthyroidism", "Iron deficiency anaemia", "Atrial fibrillation", "Anxiety disorder"],
+              },
+              {
+                id: "q2", type: "mcq",
+                question: "Which investigation is most appropriate first line?",
+                options: ["TSH", "Full blood count", "ECG", "Holter monitor"],
+              },
+            ],
+            assetBase: "", assetTicket: "", clockSkewMs: 0, answers: {}, flagged: {}, currentIndex: 0,
+          };
+          const raw = JSON.stringify(state);
+          const db = await new Promise((resolve, reject) => {
+            const request = indexedDB.open("osler-db-v1");
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          });
+          if (!db.objectStoreNames.contains("settings")) return "no settings store";
+          const prefs = JSON.stringify({
+            fontFamily: "system", fontSize: 17, fontWeight: 700, lineHeight: 1.7,
+            textAffectsChoices: false, autoSubmit: true, autoAdvance: false, allowRetry: false,
+            confirmFinish: true, timerWarnSec: 300, explanationMode: "split", questionAlign: "left",
+            splitRatio: 0.55, proximitySidebar: false, scrolling: true,
+            progressResolution: "override", interfaceMode: "osler",
+          });
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction("settings", "readwrite");
+            const store = tx.objectStore("settings");
+            for (const key of ["osler-exam-active-v1::account:guest", "osler-exam-active-v1::account:user:Harness", "osler-exam-active-v1::account:user:eyad", "osler-exam-active-v1::account:user:Eyad", "osler-exam-active-v1::account:user:u1"]) {
+              store.put({ key, value: raw });
+            }
+            for (const key of ["quiz-settings-v1", "quiz-settings-v1::account:guest", "quiz-settings-v1::account:user:Harness", "quiz-settings-v1::account:user:eyad", "quiz-settings-v1::account:user:Eyad", "quiz-settings-v1::account:user:u1"]) {
+              store.put({ key, value: prefs });
+            }
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+          });
+          return "seeded";
+        });
+        if (seeded !== "seeded") throw new Error(`could not seed a session: ${seeded}`);
+
+        step("open the session");
+        await page.goto(`${BASE}/qbank/?examLaunch=1`, { waitUntil: "domcontentloaded" });
+        const radio = page.locator('[role="radio"]').first();
+        await radio.waitFor({ timeout: 60_000 });
+        await radio.click();
+        await page.waitForTimeout(600);
+
+        // The bar that owns the bottom edge, found the way a student sees it:
+        // the visible footer sitting on the viewport's bottom edge.
+        const barBox = await page.evaluate(() => {
+          const bars = [...document.querySelectorAll("footer")]
+            .map((el) => el.getBoundingClientRect())
+            .filter((r) => r.height > 0 && r.bottom > window.innerHeight - 6);
+          if (!bars.length) return null;
+          const tallest = bars.sort((a, b) => b.height - a.height)[0];
+          return { top: Math.round(tallest.top), bottom: Math.round(tallest.bottom) };
+        });
+        if (!barBox) throw new Error(`no pinned action bar at the bottom of the screen at ${width}`);
+
+        // 1. The toast, through the app's own path: the report dialog's
+        //    validation toast. Not a test hook — the achievement toast rides the
+        //    same viewport, so this measures the surface that was reported.
+        step("toast: report dialog, submit it empty");
+        // Clicked through the DOM: the control is inside a footer that the
+        // session chrome animates, and Playwright's actionability check spends
+        // its whole timeout on a control that is there and clickable.
+        const reportOpened = await page.evaluate(() => {
+          const buttons = [...document.querySelectorAll('[data-walkthrough="qbank-reporting"]')];
+          const target = buttons.find((el) => {
+            const r = el.getBoundingClientRect();
+            return r.width > 0 && r.height > 0;
+          });
+          if (!target) return buttons.length ? "present but not painted" : "not in the DOM";
+          target.click();
+          return "clicked";
+        });
+        if (reportOpened !== "clicked") throw new Error(`no report control on the session screen at ${width}: ${reportOpened}`);
+        const dialog = page.getByRole("dialog").last();
+        await dialog.waitFor({ timeout: 15_000 });
+        await dialog.getByRole("button", { name: /submit|send report|إرسال/i }).first().click();
+        const toast = page.locator('[data-slot="toast"]').first();
+        await toast.waitFor({ timeout: 15_000 });
+        const toastBox = await toast.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          return { top: Math.round(r.top), bottom: Math.round(r.bottom) };
+        });
+        // Cancel, not Escape: Escape dismisses the toast too, and the toast is
+        // the thing being measured.
+        await dialog.getByRole("button", { name: /cancel|إلغاء/i }).first().click();
+        await page.waitForTimeout(400);
+
+        // 2. The shortcut hint, through the app's own path: the first key of a
+        //    chord shows the half-typed prefix.
+        step("hint: press g");
+        await page.keyboard.press("g");
+        const hint = page.locator('[role="status"] kbd').first();
+        await hint.waitFor({ timeout: 10_000 });
+        const hintBox = await hint.evaluate((el) => {
+          const r = (el.parentElement ?? el).getBoundingClientRect();
+          return { top: Math.round(r.top), bottom: Math.round(r.bottom) };
+        });
+
+        for (const [label, box] of [["toast", toastBox], ["hint", hintBox]]) {
+          if (box.bottom > barBox.top) {
+            throw new Error(
+              `${label} covers the pinned action bar at ${width}: ${label} ${box.top}-${box.bottom}, ` +
+              `bar top ${barBox.top}, overlap ${box.bottom - barBox.top}px`,
+            );
+          }
+        }
+        results.push(`${width}: toast ${toastBox.top}-${toastBox.bottom}, hint ${hintBox.top}-${hintBox.bottom}, bar top ${barBox.top}`);
+      }
+      // A resource that fails because the dev server died is the machine, not
+      // the app: the flow's own assertions decide whether the screen worked.
+      // The stub answers every /v1 call with {}, so the content manifest has no
+      // packs to read and the reader throws on the empty shape. The whole
+      // message, not the phrase "QBank manifest": a 500, a schema mismatch or a
+      // manifest that 401s after the session expires are the app's own failures
+      // and must still fail the flow.
+      const stubManifest = /Failed to load QBank manifest: TypeError: Cannot read properties of undefined \(reading 'flatMap'\)/;
+      const hard = errors.filter(
+        (e) => !/favicon|ResizeObserver|net::ERR_CONNECTION_/i.test(e) && !stubManifest.test(e),
+      );
+      if (hard.length) throw new Error(`console errors: ${hard.slice(0, 3).join(" | ")}`);
+      return results.join("; ");
+    },
+  },
 ];
 
 let server = null;

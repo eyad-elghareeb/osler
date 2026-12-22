@@ -28,6 +28,7 @@ import { useUwWindow, useUwWindowManager } from "./uworld-window";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
 import { useResizableSidebar, SidebarResizeHandle } from "@/hooks/use-resizable-sidebar";
 import { haptic } from "@/lib/osler/native";
+import { usePinnedBottomBar } from "@/hooks/use-pinned-bottom-bar";
 import { useTopSurfaceColor } from "@/lib/osler/native/top-surface";
 import { isTextInput } from "@/lib/osler/shortcuts";
 import { resolveContentAsset } from "@/lib/osler/richtext";
@@ -393,6 +394,10 @@ export function UWorldQuizView(props: Props) {
   // A display equation cannot wrap, so it is fitted to the width it has after
   // every reveal, question change and split-pane resize rather than clipped.
   const rootRef = React.useRef<HTMLDivElement | null>(null);
+  // The runner's bottom bar owns the bottom edge, so floating surfaces rest
+  // above it instead of on the primary button.
+  const bottomBarRef = React.useRef<HTMLDivElement | null>(null);
+  usePinnedBottomBar(bottomBarRef);
   useFitDisplayMath(
     rootRef,
     `${revealed ? 1 : 0}:${splitExplanation ? 1 : 0}:${explResize.width ?? 0}:${activeItem.uid}`,
@@ -921,7 +926,7 @@ export function UWorldQuizView(props: Props) {
           {lab && <UwLabPanel onClose={() => { win.setWindowOpen("labvalues", false); setLab(false); }} />}
         </div>
 
-        <div className="rt-bot">
+        <div ref={bottomBarRef} className="rt-bot">
           {showTimer && (isExam ? (
             <div className="timer"><b>{timerText}</b><small>{timerSub}</small></div>
           ) : (

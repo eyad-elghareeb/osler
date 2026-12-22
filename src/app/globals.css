@@ -1400,6 +1400,18 @@
   padding-inline:   env(safe-area-inset-left,   0px) env(safe-area-inset-right,  0px);
 }
 
+/* ── Floating surfaces ────────────────────────────────────────────────────
+ * A floating surface (toast, hint, pill) rests ABOVE the pinned bottom bar,
+ * never on top of a control in it. `--osler-float-bottom` is that resting
+ * line: the bar's height when a bar owns the edge (registered by
+ * usePinnedBottomBar), otherwise the home-indicator inset. max() rather than a
+ * sum, because a bar's own height already contains its safe-area padding.
+ * Air between the surface and the line is the surface's own margin — do not
+ * bake a gap in here, or a surface with padding of its own gets two.
+ */
+:root { --osler-float-bottom: max(var(--osler-pinned-bottom, 0px), var(--osler-bottom-inset, 0px)); }
+.osler-float-bottom { bottom: var(--osler-float-bottom); }
+
 /* ── Window Controls Overlay ─────────────────────────────────────────────
  * An installed PWA may opt into drawing inside the OS title bar
  * (display_override: "window-controls-overlay" in the manifest). The
@@ -1434,6 +1446,9 @@
   --vv-bottom: 0px;
   --vv-layout-height: 100vb;
   --keyboard-open: 0;
+  /* Height of the bar that owns the bottom edge of the screen, published by
+     usePinnedBottomBar(). 0 until a bar mounts. See "Floating surfaces". */
+  --osler-pinned-bottom: 0px;
 }
 html[data-wco="on"] { --osler-top-inset: 0px; }
 /* Reserved-area padding for WCO-aware bars (same value on and off the
