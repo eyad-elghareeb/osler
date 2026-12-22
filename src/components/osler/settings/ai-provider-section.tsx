@@ -454,8 +454,21 @@ export function AiProviderSettingsSection() {
             const numberOrNull = (raw: string): number | null => (raw.trim() === "" ? null : Number(raw));
             return (
               <>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <FormField label={t("admin.ai.voice.model")} htmlFor="ai-voice-model">
+                {/* The two-field voice rows key off the card width too,
+                    like the caps/budget grids: `sm:grid-cols-2` is a
+                    viewport breakpoint, and inside the admin (240px) and
+                    settings (220px at md, 260px at lg) sidebars the card
+                    content is only ~186px at a 768px viewport, so each
+                    field was ~87px and the metered rate clipped; 820px
+                    gives ~238px of card (~113px fields), 1024px ~386px
+                    (~187px), 1280px ~642px (~315px). Two columns from
+                    14.5rem (232px) keeps every field at ~110px or wider;
+                    below that the fields stack full-width. The triggers
+                    are w-full because SelectTrigger defaults to w-fit:
+                    the model name sized the control past its column and
+                    painted over the rate label beside it. */}
+                <div className="grid gap-3 @min-[14.5rem]:grid-cols-2">
+                  <FormField label={t("admin.ai.voice.model")} htmlFor="ai-voice-model" className="min-w-0">
                     <Select
                       value={voice.model ?? ""}
                       onValueChange={(id) => {
@@ -466,7 +479,7 @@ export function AiProviderSettingsSection() {
                         });
                       }}
                     >
-                      <SelectTrigger id="ai-voice-model"><SelectValue /></SelectTrigger>
+                      <SelectTrigger id="ai-voice-model" className="w-full min-w-0"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         {voiceModels.map((model) => (
                           <SelectItem key={model.id} value={model.id}>{model.label}</SelectItem>
@@ -474,7 +487,7 @@ export function AiProviderSettingsSection() {
                       </SelectContent>
                     </Select>
                   </FormField>
-                  <FormField label={t("admin.ai.voice.rate")} hint={t("admin.ai.voice.rateHint")} htmlFor="ai-voice-rate">
+                  <FormField label={t("admin.ai.voice.rate")} hint={t("admin.ai.voice.rateHint")} htmlFor="ai-voice-rate" className="min-w-0">
                     <Input
                       id="ai-voice-rate"
                       type="number"
@@ -505,8 +518,9 @@ export function AiProviderSettingsSection() {
                   </p>
                 ) : null}
 
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <FormField label={t("admin.ai.voice.ceiling")} htmlFor="ai-voice-ceiling">
+                {/* Same card-width step as the model/rate row above. */}
+                <div className="grid gap-3 @min-[14.5rem]:grid-cols-2">
+                  <FormField label={t("admin.ai.voice.ceiling")} htmlFor="ai-voice-ceiling" className="min-w-0">
                     <Input
                       id="ai-voice-ceiling"
                       type="number"
@@ -516,12 +530,12 @@ export function AiProviderSettingsSection() {
                       onChange={(event) => setVoice({ maxSecondsPerSession: Number(event.target.value) || 600 })}
                     />
                   </FormField>
-                  <FormField label={t("admin.ai.voice.enabled")} htmlFor="ai-voice-enabled">
+                  <FormField label={t("admin.ai.voice.enabled")} htmlFor="ai-voice-enabled" className="min-w-0">
                     <Select
                       value={voice.enabled === false ? "off" : "on"}
                       onValueChange={(value) => setVoice({ enabled: value === "on" })}
                     >
-                      <SelectTrigger id="ai-voice-enabled"><SelectValue /></SelectTrigger>
+                      <SelectTrigger id="ai-voice-enabled" className="w-full min-w-0"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="on">{t("admin.ai.voice.on")}</SelectItem>
                         <SelectItem value="off">{t("admin.ai.voice.off")}</SelectItem>
