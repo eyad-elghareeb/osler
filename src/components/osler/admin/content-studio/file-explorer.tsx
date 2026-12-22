@@ -503,7 +503,7 @@ function GridTile({
       <div className="flex w-full items-center justify-between gap-1 border-t border-border pt-1 text-2xs text-muted-foreground font-mono">
         {isFolder ? (
           <span className="tabular-nums font-sans text-muted-foreground font-medium">
-            {node.items ? `${node.items.length} items` : t("admin.studio.folder")}
+            {node.items ? t("admin.studio.items", { n: String(node.items.length) }) : t("admin.studio.folder")}
           </span>
         ) : (
           <span className="min-w-0 truncate">{node.cloudObject?.content_type ?? node.ext ?? "file"}</span>
