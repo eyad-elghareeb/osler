@@ -14,11 +14,10 @@ import * as React from "react";
 import { X as XIcon } from "lucide-react";
 import * as SheetPrimitive from "@radix-ui/react-dialog";
 import { SheetOverlay, SheetPortal } from "@/components/ui/sheet";
-import { m as Motion, useMotionValue, useReducedMotion } from "framer-motion";
-import { MOTION_EASE } from "@/lib/osler/motion";
+import { m as Motion, animate, useMotionValue, useReducedMotion } from "framer-motion";
+import { MOTION_SPRING, MOTION_TRANSITION, useAnimationsEnabled } from "@/lib/osler/motion";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
-import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { useI18n } from "../i18n-provider";
 
 /* ─── SwipeableSheetContent ───────────────────────────────────────────
@@ -492,16 +491,36 @@ export function SwipeableSheetContent({ onClose, className, children, ...props }
 }
 
 /* ─── SwipeableSideSheetContent ───────────────────────────────────────
- * Whole-shell side sheet (left/right) with the AI-assistant swipe: the
+ * Whole-shell side sheet (left/right) with the swipe-back dismiss: the
  * ENTIRE panel — border, shadow, close button and content — follows the
  * finger. Replaces a wrapper that dragged only the inner content out of a
  * parked shell, which read as broken (the shell, its shadow and its close
  * button stayed put while the body slid away).
  *
+ * The gesture is hand-rolled pointer tracking (like SwipeableSheetContent
+ * above), NOT framer's drag + useSwipeBackDismiss: that hook pins
+ * dragConstraints to {0,0} with dragElastic 0.7, so the surface tracked
+ * the finger at a constant 0.7× over the whole travel, and its
+ * dragSnapToOrigin raced the exit on release — a flicked sheet visibly
+ * snapped back to x=0, sat there a few frames, then faded out instead of
+ * leaving in the direction it was thrown. Here the surface tracks 1:1
+ * through its whole travel and only rubber-bands past its two bounds
+ * (pushed into the screen past rest, or dragged past fully-off), the
+ * release hands its velocity to the spring that either settles it home
+ * or flies it out along the drag direction, and onClose fires only once
+ * the surface is actually off-screen — so the fly-out stays grabbable:
+ * catching it mid-exit cancels the close and the sheet follows the
+ * finger again from wherever it was caught (apple-design §2, §3, §5, §9).
+ * A programmatic close (button / overlay / Esc) is the one exit that
+ * cannot be caught, because Radix already considers the dialog closed;
+ * reopening inside it still returns from the live on-screen position.
+ * Enter and exit share one path and one edge — in RTL that edge is the
+ * left, matching the drag-left-to-dismiss direction.
+ *
  * Mirrors the side recipes in @/components/ui/sheet — keep in sync. Two
  * deliberate deviations, same as SwipeableSheetContent: `transition` is
  * dropped (Tailwind's transition-property includes `transform`, which
- * would lag framer's per-frame drag updates behind the finger) and
+ * would lag the per-frame drag writes behind the finger) and
  * `fill-mode-both` is scoped to the closed state (a forwards-filling
  * ENTER animation keeps claiming `transform` while open and would mask
  * the drag offset).
@@ -522,18 +541,40 @@ const MotionSideSheetContent = Motion.create(
 function swipeableSideSheetClasses(side: "left" | "right"): string {
   return cn(
     "bg-card fixed z-50 flex flex-col shadow-e3",
-    // Same treatment as the bottom sheet, on the x axis: the travel is a framer
-    // animation driven from the sheet's own data-state, not a keyframe. A
-    // keyframe restarts when it is interrupted, so a sheet reopened mid-exit
-    // jumped back to the edge and slid in again from there. Radix keeps the
-    // element mounted only while a CSS *animation* runs, so this no-op keyframe
-    // holds it for as long as the exit takes; its duration must stay >= the
-    // exit transition's, or the sheet pops mid-slide.
-    "data-[state=closed]:[animation:osler-sheet-hold_280ms_linear_both]",
+    // The travel is a JS-driven animation on the x motion value, not a
+    // keyframe. A keyframe restarts when it is interrupted, so a sheet
+    // reopened mid-exit jumped back to the edge and slid in again from
+    // there. Radix keeps the element mounted only while a CSS *animation*
+    // runs, so this no-op keyframe holds it for as long as the exit takes;
+    // its duration must stay >= the programmatic exit's (MOTION_TRANSITION
+    // .base, 220ms), or the sheet pops mid-slide. (A gesture exit calls
+    // onClose only once off-screen, so for that path the hold is just
+    // unmount latency — keep it as short as the programmatic exit allows.)
+    "data-[state=closed]:[animation:osler-sheet-hold_240ms_linear_both]",
     side === "right"
       ? "inset-y-0 right-0 h-full w-3/4 border-l sm:max-w-sm"
       : "inset-y-0 left-0 h-full w-3/4 border-r sm:max-w-sm",
   );
+}
+
+/** Dismiss commits past this drag distance (px) or exit-ward velocity (px/s) — the useSwipeBackDismiss defaults, now measured 1:1 instead of through its 0.7 elastic. */
+const SIDE_DISMISS_DISTANCE = 80;
+const SIDE_DISMISS_VELOCITY = 550;
+/** Minimum exit-ward travel before any commit, so touch jitter can never dismiss. */
+const SIDE_MIN_OFFSET = 24;
+/**
+ * Projection horizon, in seconds (same rule as the bottom sheet): the drag
+ * is judged where the surface would come to rest under its release
+ * velocity, not where the finger left the glass.
+ */
+const SIDE_PROJECTION_S = 0.15;
+/** Horizontal travel before the gesture locks to the sheet; vertical travel past this first means the user is scrolling the body. */
+const SIDE_DRAG_LOCK_PX = 10;
+
+/** Apple's rubber-band: resistance grows the further past the bound the finger goes, instead of a constant damping factor over the whole drag. */
+function rubberBand(overshoot: number, dimension: number): number {
+  const constant = 0.55;
+  return (overshoot * dimension * constant) / (dimension + constant * Math.abs(overshoot));
 }
 
 interface SwipeableSideSheetContentProps extends SheetContentProps {
@@ -542,6 +583,19 @@ interface SwipeableSideSheetContentProps extends SheetContentProps {
   onClose: () => void;
   rtl?: boolean;
 }
+
+type SideSheetGesture = {
+  pointerId: number;
+  startClientX: number;
+  startClientY: number;
+  /** x on screen when the finger landed — a sheet caught mid-flight drags from there, never from rest. */
+  startOffset: number;
+  locked: boolean;
+  /** The gesture turned out to be a vertical scroll; stop tracking it. */
+  dead: boolean;
+  width: number;
+  samples: { t: number; x: number }[];
+};
 
 export function SwipeableSideSheetContent({
   side = "right",
@@ -552,16 +606,52 @@ export function SwipeableSideSheetContent({
   ...props
 }: SwipeableSideSheetContentProps) {
   const { t } = useI18n();
-  const reduceMotion = useReducedMotion();
-  const dismiss = useSwipeBackDismiss({
-    onDismiss: onClose,
-    direction: "horizontal",
-    rtl,
-  });
+  // Standalone animate() on the motion value bypasses MotionConfig's
+  // skipAnimations, so the in-app animations toggle is folded in here
+  // alongside the OS preference: either one makes enter/exit instant.
+  const animationsEnabled = useAnimationsEnabled();
+  const reduceMotion = useReducedMotion() || !animationsEnabled;
+  const sheetRef = React.useRef<HTMLDivElement>(null);
+  // Direct motion value in px, written 1:1 from pointermove. Framer's
+  // animate() takes over only on release (settle / fly-out), on enter, and
+  // on a programmatic close — always from the presentation value.
+  const x = useMotionValue(0);
   // The sheet's own open state, mirrored out of Radix so the surface can run
   // its exit — Radix would otherwise unmount it the moment it closes.
-  const sheetRef = React.useRef<HTMLDivElement>(null);
   const [isOpen, setIsOpen] = React.useState(true);
+  const isOpenRef = React.useRef(isOpen);
+  isOpenRef.current = isOpen;
+  const onCloseRef = React.useRef(onClose);
+  onCloseRef.current = onClose;
+  // Exit direction: toward the inline-end edge. RTL mirrors it — the sheet
+  // is dragged left to dismiss and leaves to the left, even though the
+  // shell is anchored right.
+  const sign = rtl ? -1 : side === "right" ? 1 : -1;
+  const gesture = React.useRef<SideSheetGesture | null>(null);
+  // Pending gesture fly-out. Cancelling it (the user caught the sheet)
+  // must also cancel its onClose, or the sheet would close under the finger.
+  const exitRef = React.useRef<{ cancel: () => void } | null>(null);
+  // The scrim tracks the gesture only — enter and programmatic exit keep
+  // the overlay's own CSS fade, and an inline opacity left over from a
+  // drag would fight it.
+  const scrimActive = React.useRef(false);
+  const scrimElRef = React.useRef<HTMLElement | null>(null);
+  const suppressClickUntil = React.useRef(0);
+
+  // The overlay is rendered immediately before the content in the portal.
+  const findScrim = (): HTMLElement | null => {
+    if (scrimElRef.current?.isConnected) return scrimElRef.current;
+    const sib = sheetRef.current?.previousElementSibling as HTMLElement | null;
+    if (sib?.dataset.slot === "sheet-overlay") scrimElRef.current = sib;
+    return scrimElRef.current;
+  };
+
+  const clearScrim = () => {
+    scrimActive.current = false;
+    const overlay = findScrim();
+    if (overlay) overlay.style.opacity = "";
+  };
+
   React.useEffect(() => {
     const node = sheetRef.current;
     if (!node) return;
@@ -571,24 +661,289 @@ export function SwipeableSideSheetContent({
     mo.observe(node, { attributes: true, attributeFilter: ["data-state"] });
     return () => mo.disconnect();
   }, []);
-  const offscreen = side === "right" ? "100%" : "-100%";
-  const travel = reduceMotion ? 0 : isOpen ? 0.28 : 0.24;
+
+  // Scrim opacity rides the drag (1 → 0.3 at full travel) — the iOS cue
+  // that the page behind is "letting go", in lockstep both ways.
+  React.useEffect(
+    () =>
+      x.on("change", (v) => {
+        if (!scrimActive.current) return;
+        const width = sheetRef.current?.offsetWidth ?? 0;
+        if (!width) return;
+        const progress = Math.max(0, Math.min((v * sign) / width, 1));
+        const overlay = findScrim();
+        if (overlay) overlay.style.opacity = progress <= 0 ? "" : (1 - progress * 0.7).toFixed(3);
+      }),
+    // findScrim reads refs only; sign re-subscribes on a language flip.
+    [x, sign],
+  );
+
+  // Unmount must not leave a fly-out timer behind to close a reopened sheet.
+  React.useEffect(
+    () => () => {
+      exitRef.current?.cancel();
+      exitRef.current = null;
+    },
+    [],
+  );
+
+  // Enter / reopen / programmatic exit, driven off Radix's data-state.
+  // Layout phase so the first mount can park the surface off-screen before
+  // paint and slide it in, instead of flashing at rest for one frame.
+  const firstRun = React.useRef(true);
+  const prevOpen = React.useRef(isOpen);
+  React.useLayoutEffect(() => {
+    const node = sheetRef.current;
+    if (!node) return;
+    const width = node.offsetWidth;
+    const wasOpen = prevOpen.current;
+    prevOpen.current = isOpen;
+    if (firstRun.current) {
+      firstRun.current = false;
+      // Mounted already closed (a reopen race): park off-screen and let
+      // the data-state sync settle isOpen, instead of sliding in first.
+      if (node.getAttribute("data-state") === "closed") {
+        prevOpen.current = false;
+        x.jump(sign * width);
+        return;
+      }
+      if (isOpen && !reduceMotion && width) x.jump(sign * width);
+    }
+    // A locked drag owns x; a language flip mid-drag must not yank it home.
+    if (gesture.current?.locked) return;
+    if (isOpen) {
+      // Reopened inside a programmatic exit: return along the path it left
+      // on, carrying the exit's velocity through the reversal instead of
+      // hitting a brick wall. A fresh enter has no velocity and keeps the
+      // slow tween it always had.
+      if (!wasOpen) {
+        exitRef.current?.cancel();
+        exitRef.current = null;
+        // A reused overlay may still carry the drag's inline opacity;
+        // the fade-in must land on the stylesheet's resting scrim.
+        clearScrim();
+      }
+      if (reduceMotion) {
+        x.jump(0);
+        return;
+      }
+      const velocity = x.getVelocity();
+      animate(
+        x,
+        0,
+        Math.abs(velocity) > 50
+          ? { ...MOTION_SPRING.push, velocity }
+          : MOTION_TRANSITION.slow,
+      );
+      return;
+    }
+    // Programmatic close. A gesture exit has already flown the surface
+    // off-screen before onClose, so this lands as a no-op there; a close
+    // from rest (or mid-drag via Esc) slides out from the live position.
+    gesture.current = null;
+    // Stop driving the scrim but leave its inline opacity where the drag
+    // left it: the overlay's CSS fade-out starts from that value instead
+    // of flashing back to full dim first.
+    scrimActive.current = false;
+    if (reduceMotion || !width) {
+      x.jump(sign * width);
+      return;
+    }
+    animate(x, sign * width, MOTION_TRANSITION.base);
+  }, [isOpen, reduceMotion, sign, x]);
+
+  // Release velocity from ~100-140ms of recent pointer samples (px/s,
+  // signed x). A finger that paused before lifting has no release velocity,
+  // however fast it was moving before the pause.
+  const releaseVelocity = (g: SideSheetGesture) => {
+    const last = g.samples[g.samples.length - 1];
+    if (!last || performance.now() - last.t > 80) return 0;
+    const ref = g.samples.find((s) => last.t - s.t > 100) ?? g.samples[0];
+    const dt = last.t - ref.t;
+    return dt > 0 ? ((last.x - ref.x) / dt) * 1000 : 0;
+  };
+
+  const settleHome = (velocity: number) => {
+    if (reduceMotion) {
+      x.jump(0);
+      clearScrim();
+      return;
+    }
+    animate(x, 0, { ...MOTION_SPRING.push, velocity, onComplete: clearScrim });
+  };
+
+  // Fly out along the drag direction with the release velocity handed to
+  // the spring, and only then tell the parent to close — the seam between
+  // finger and animation disappears, and until onClose fires the sheet is
+  // still open in Radix, so a re-grab can catch it (see onPointerDown).
+  const flyOut = (velocity: number, width: number) => {
+    if (reduceMotion || !width || x.get() * sign >= width - 1) {
+      x.jump(sign * width);
+      scrimActive.current = false;
+      onCloseRef.current();
+      return;
+    }
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      window.clearTimeout(timer);
+      exitRef.current = null;
+      onCloseRef.current();
+    };
+    // Aim past the edge, not at it: a spring targeted exactly at the edge
+    // decelerates into it and takes ~450ms to cover the last pixels,
+    // while a thrown sheet should still be moving when it leaves. With
+    // the overshoot target the surface crosses the edge mid-flight
+    // (~115ms from a typical flick release) and finish() fires there.
+    const controls = animate(x, sign * (width + Math.max(120, width * 0.35)), {
+      ...MOTION_SPRING.push,
+      velocity,
+      onUpdate: (v) => {
+        if (v * sign >= width - 1) finish();
+      },
+      onComplete: finish,
+    });
+    // Fallback if the spring somehow never crosses (interrupted frame
+    // loop, backgrounded tab): by now it is within a pixel of the edge.
+    const timer = window.setTimeout(finish, 450);
+    exitRef.current = {
+      cancel: () => {
+        done = true;
+        window.clearTimeout(timer);
+        controls.stop();
+      },
+    };
+  };
+
+  const endGesture = (e: React.PointerEvent, allowCommit: boolean) => {
+    const g = gesture.current;
+    if (!g || e.pointerId !== g.pointerId) return;
+    gesture.current = null;
+    if (sheetRef.current) sheetRef.current.style.userSelect = "";
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {}
+    if (!g.locked) {
+      // A tap or a scroll. If the finger had caught the sheet mid-flight
+      // (enter, settle, or fly-out) and let go without dragging, the catch
+      // wins: it settles home instead of resuming its exit.
+      if (isOpenRef.current && x.get() !== 0) settleHome(0);
+      return;
+    }
+    // The drag already acted; the click it ends with must not also press
+    // whatever row or button the finger started on.
+    suppressClickUntil.current = performance.now() + 350;
+    const velocity = allowCommit ? releaseVelocity(g) : 0;
+    const travelled = x.get() * sign;
+    const exitVelocity = velocity * sign;
+    // Judge the resting point, not the release point: a drag heading for
+    // dismissal should not snap back just because it had not arrived yet.
+    const rest = travelled + exitVelocity * SIDE_PROJECTION_S;
+    const committed =
+      allowCommit &&
+      travelled > SIDE_MIN_OFFSET &&
+      (rest > SIDE_DISMISS_DISTANCE || exitVelocity > SIDE_DISMISS_VELOCITY);
+    if (committed) {
+      haptic("selection");
+      flyOut(velocity, g.width);
+    } else {
+      settleHome(velocity);
+    }
+  };
 
   return (
     <SheetPortal>
       <SheetOverlay />
       <MotionSideSheetContent
+        {...props}
         ref={sheetRef}
         data-slot="sheet-content"
-        // A reopen mid-exit re-targets from wherever the surface is, because
-        // framer animates from the presentation value, not from the target it
-        // left from.
-        initial={{ x: offscreen }}
-        animate={{ x: isOpen ? "0%" : offscreen }}
-        transition={{ duration: travel, ease: MOTION_EASE.standard }}
+        // No permanent will-change: a permanently promoted layer around an
+        // editor makes iPadOS float the keyboard instead of docking it.
+        // Motion promotes the layer while the drag/spring actually runs.
+        // pan-y: the body keeps native vertical scrolling; horizontal
+        // travel is delivered to the pointer handlers below.
+        style={{ x, touchAction: "pan-y" }}
         className={cn(swipeableSideSheetClasses(side), className)}
-        {...dismiss}
-        {...props}
+        onPointerDown={(e) => {
+          if (e.pointerType === "mouse" && e.button !== 0) return;
+          // Closed (or leaving programmatically): Radix has already let
+          // go, so there is nothing to catch. A gesture fly-out is still
+          // open here, which is what makes it catchable.
+          if (!isOpenRef.current || gesture.current) return;
+          // Catch the surface wherever it is — mid-enter, mid-settle, or
+          // mid-fly-out — and cancel any pending close. The drag seeds
+          // from the live x, so there is no jump under the finger.
+          exitRef.current?.cancel();
+          exitRef.current = null;
+          x.stop();
+          const startOffset = x.get();
+          gesture.current = {
+            pointerId: e.pointerId,
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            startOffset,
+            locked: false,
+            dead: false,
+            width: sheetRef.current?.offsetWidth ?? 0,
+            samples: [{ t: performance.now(), x: startOffset }],
+          };
+        }}
+        onPointerMove={(e) => {
+          const g = gesture.current;
+          if (!g || e.pointerId !== g.pointerId || g.dead) return;
+          const dx = e.clientX - g.startClientX;
+          const dy = e.clientY - g.startClientY;
+          if (!g.locked) {
+            // Direction lock with hysteresis: whichever axis clearly wins
+            // first owns the gesture. Vertical means the body scrolls.
+            if (Math.abs(dy) > SIDE_DRAG_LOCK_PX && Math.abs(dy) >= Math.abs(dx)) {
+              g.dead = true;
+              return;
+            }
+            if (Math.abs(dx) <= SIDE_DRAG_LOCK_PX || Math.abs(dx) <= Math.abs(dy)) return;
+            g.locked = true;
+            scrimActive.current = true;
+            // Rebase past the lock distance so the surface starts moving
+            // from where it sits instead of jumping by the hysteresis.
+            g.startClientX += Math.sign(dx) * SIDE_DRAG_LOCK_PX;
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {}
+            if (sheetRef.current) sheetRef.current.style.userSelect = "none";
+            // Velocity samples start at the lock, so time spent deciding
+            // (or holding still before the drag) cannot dilute the flick.
+            g.samples = [{ t: performance.now(), x: x.get() }];
+            haptic("selection");
+          }
+          const raw = g.startOffset + (e.clientX - g.startClientX);
+          const travelled = raw * sign;
+          // 1:1 through the whole travel; rubber-band only past the two
+          // bounds — pushed into the screen past rest, or past fully-off.
+          const shownTravelled =
+            travelled < 0
+              ? -rubberBand(-travelled, g.width)
+              : g.width > 0 && travelled > g.width
+                ? g.width + rubberBand(travelled - g.width, g.width)
+                : travelled;
+          const shown = shownTravelled * sign;
+          // Straight to the DOM inside the pointer event so the paint
+          // lands in this frame; the motion value jumps along so release
+          // physics and the scrim read the same position.
+          if (sheetRef.current) sheetRef.current.style.transform = `translateX(${shown}px)`;
+          x.jump(shown);
+          g.samples.push({ t: performance.now(), x: shown });
+          if (g.samples.length > 14) g.samples.shift();
+        }}
+        onPointerUp={(e) => endGesture(e, true)}
+        onPointerCancel={(e) => endGesture(e, false)}
+        onClickCapture={(e) => {
+          if (performance.now() < suppressClickUntil.current) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }}
       >
         {children}
         <SheetPrimitive.Close className="ring-offset-background focus-visible:ring-ring data-[state=open]:bg-secondary absolute top-4 end-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus-visible:ring-2 focus-visible:ring-offset-2 focus:outline-hidden disabled:pointer-events-none">
