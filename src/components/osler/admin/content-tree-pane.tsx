@@ -34,6 +34,13 @@ export interface ContentTreeNode {
   name: string;
   /** "folder" (has children) or "file" (leaf) */
   kind: "folder" | "file";
+  /**
+   * The folder's own review weight, from `folder.json` via the generated
+   * manifest. Absent means the folder has no weight - which is a different
+   * state from 0, and the admin panel says so in words rather than showing a
+   * number that was never set.
+   */
+  folderWeight?: number;
   /** File extension for file nodes ("md", "json", …) */
   ext?: string;
   /** File size in bytes for file nodes */
