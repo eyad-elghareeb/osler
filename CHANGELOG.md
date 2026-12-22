@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Full-screen surfaces clear the window controls on desktop PWA
+
+In the installed desktop app (Window Controls Overlay), three more
+full-screen surfaces put their top-corner actions underneath the native
+minimise/maximise/close buttons: the OSCE voice call overlay (end call),
+the maximised notes panel (restore/close), and the admin student quiz
+preview. Their top bars now reserve the native controls column and drag
+the window like the session bars do. The reservation is also physical
+rather than direction-relative now, so in the Arabic UI it reserves the
+column the OS buttons actually occupy instead of the mirrored one.
+
 ### Image viewer clears the window controls on desktop PWA
 
 In the installed desktop app (Window Controls Overlay), the full-screen

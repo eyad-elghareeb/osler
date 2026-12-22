@@ -1460,7 +1460,10 @@ export function QuizView({
         ref={sessionBarRef}
         data-walkthrough="qbank-session-bar"
         className={cn(
-          !preview && "osler-wco-bar osler-titlebar-safe-x",
+          // Preview too: the admin student-preview dialog is full-screen,
+          // so this bar owns the window's top edge there exactly as in a
+          // real session and must reserve the WCO caption column.
+          "osler-wco-bar osler-titlebar-safe-x",
           "h-[calc(3rem+var(--osler-top-inset,0px))] flex items-center ps-3 sm:ps-4 pe-1 sm:pe-2 gap-1.5 sm:gap-2 shrink-0 border-b border-primary-foreground/10 osler-titlebar-pt",
         )}
         style={{ backgroundColor: "var(--primary)", color: "var(--primary-foreground)" }}
