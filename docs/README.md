@@ -27,6 +27,7 @@ This folder contains the complete documentation for the Osler medical study plat
 
 | Document | Audience | Description |
 | --- | --- | --- |
+| [`architecture.md`](./architecture.md) | Everyone / Developers | System architecture with Mermaid diagrams: components, data, content/qid, auth/sync and exam flows, security boundaries. |
 | [`overview.md`](./overview.md) | Everyone | Engine catalog, platform capabilities, technology stack and repository layout moved out of the root README. |
 | [`agent-setup.md`](./agent-setup.md) | AI agents & operators | Prompt-ready checklist for "set up an Osler instance for me", with guardrails and links to the canonical steps. |
 | [`hosting-costs.md`](./hosting-costs.md) | Operators | Consolidated free-vs-paid limits, ~200–300 DAU sizing, and the D1 anti-patterns that make a free instance expensive. |
