@@ -100,7 +100,11 @@ export const writtenFastSpec = {
         await grade.waitFor({ timeout: 30_000 });
         await grade.click();
 
-        const card = page.locator('[data-slot="written-verdict-rubric"]').first();
+        // The fallback is the MANUAL card, which draws under its own slot - the
+        // verdict-rubric slot belongs to the AI card. Waiting for only the AI
+        // slot is how this flow reported "the card was never drawn" against a
+        // card that was on screen under the other name.
+        const card = page.locator('[data-slot="written-verdict-rubric"], [data-slot="written-rubric"]').first();
         await card.waitFor({ timeout: 60_000 });
 
         if (asked === 0) {
