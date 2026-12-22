@@ -25,7 +25,16 @@ runNpx(
   ["esbuild", "src/lib/osler/grading.ts", "--bundle", "--platform=node", "--format=cjs", "--alias:@=./src", `--outfile=${OUT}`, "--log-level=error"],
 );
 
-const { parseJsonResponse, normalizeEvaluation, WRITTEN_PASSING_PERCENT } = createRequire(import.meta.url)(`../${OUT}`);
+const {
+  parseJsonResponse,
+  normalizeEvaluation,
+  WRITTEN_PASSING_PERCENT,
+  rubricVerdict,
+  createManualEvaluation,
+  writtenGrade,
+  WRITTEN_GRADE_BANDS,
+  DEFAULT_WRITTEN_GRADE_MODE,
+} = createRequire(import.meta.url)(`../${OUT}`);
 
 const failures = [];
 const eq = (actual, expected, label) => {
@@ -90,7 +99,16 @@ eq(normalizeEvaluation({ score: 90, passed: false }, "test").passed, true, "mode
 // --- strengths and gaps: arrays, bullet strings, or nothing ---------------
 eq(
   normalizeEvaluation({ score: 80, strengths: ["clear", "accurate"], gaps: ["no doses"] }, "test"),
-  { score: 80, passed: true, strengths: ["clear", "accurate"], gaps: ["no doses"], feedback: normalizeEvaluation({}, "test").feedback, source: "test" },
+  {
+    score: 80,
+    passed: true,
+    grade: "B",
+    rubric: null,
+    strengths: ["clear", "accurate"],
+    gaps: ["no doses"],
+    feedback: normalizeEvaluation({}, "test").feedback,
+    source: "test",
+  },
   "array lists pass through",
 );
 eq(
@@ -115,6 +133,82 @@ eq(normalizeEvaluation({ feedback: "   " }, "test").feedback, fallback, "blank f
 
 // --- source is carried through for the card's provenance label ------------
 eq(normalizeEvaluation({ score: 80 }, "Gemini x").source, "Gemini x", "source is kept");
+
+// --- rubricVerdict: the one rule a rubric-marked answer is marked by -------
+// A manual card used to say "Passed" for any answer with text in it, which is
+// what he rejected at 211811131. The rubric is now the mark, and it is the same
+// rule the rail uses, so the two cannot disagree.
+const R4 = [{ criterion: "a", points: 1 }, { criterion: "b", points: 1 }, { criterion: "c", points: 1 }, { criterion: "d", points: 1 }];
+eq(rubricVerdict(undefined, [], undefined), null, "no rubric has nothing to derive");
+eq(rubricVerdict([], [], undefined), null, "empty rubric has nothing to derive");
+eq(rubricVerdict(["a", "b"], [], 0), null, "zero maxScore has nothing to derive");
+eq(rubricVerdict([{ criterion: "a", points: 0 }, { criterion: "b", points: 0 }], [true, true], undefined), null, "a rubric worth no points has nothing to derive");
+eq(rubricVerdict(R4, [false, false, false, false], undefined), { earned: 0, total: 4, ratio: 0, score: 0, passed: false }, "nothing ticked is a fail, not a pass");
+eq(rubricVerdict(R4, [true, true, false, false], undefined), { earned: 2, total: 4, ratio: 0.5, score: 50, passed: true }, "exactly the passing percentage passes");
+eq(rubricVerdict(R4, [true, false, false, false], undefined), { earned: 1, total: 4, ratio: 0.25, score: 25, passed: false }, "below the threshold fails");
+eq(rubricVerdict(R4, [true, true, true, false], undefined).passed, true, "above the threshold passes");
+// maxScore replaces the rubric's own total, exactly as rubricScoreRatio did
+// before this rule was pulled into one function - 2 of a declared 100 is 2%.
+eq(rubricVerdict(R4, [true, true, false, false], 100).score, 2, "a declared maxScore is the denominator, not the rubric's own total");
+eq(rubricVerdict(["a", "b"], [true, false], undefined).score, 50, "string criteria are worth one point each");
+eq(rubricVerdict(R4, [true, true, true], undefined).total, 4, "a short tick row does not shrink the total");
+
+// --- createManualEvaluation: rubric mark, or the old hasContent fallback --
+const rubricMark = createManualEvaluation("some answer", false, rubricVerdict(R4, [true, false, false, false], undefined));
+eq(rubricMark.score, 25, "the saved score is the rubric's");
+eq(rubricMark.passed, false, "the saved verdict is the rubric's, not hasContent");
+eq(rubricMark.source, "Manual grade", "the card still says it was marked by hand");
+eq(/rubric/i.test(rubricMark.feedback), true, "the card says where the mark came from");
+eq(createManualEvaluation("", false, rubricVerdict(R4, [false, false, false, false], undefined)).passed, false, "an empty answer with no ticks fails");
+eq(createManualEvaluation("some answer", false, null).score, null, "without a rubric the score stays ungraded");
+eq(createManualEvaluation("some answer", false, null).passed, true, "without a rubric an attempt still passes as before");
+eq(createManualEvaluation("   ", false, null).passed, false, "without a rubric an empty answer does not pass");
+eq(createManualEvaluation("", true, null).passed, true, "a photo alone counts as an attempt when there is no rubric");
+eq(createManualEvaluation("some answer", false, rubricVerdict(undefined, [], undefined)).passed, true, "a rubric-less item keeps the fallback, not a 0%");
+
+// --- writtenGrade: the letter comes from the score, never from the model ----
+// A model that answers 82 and "A" is a contradiction nobody can arbitrate, so
+// the letter is computed here from the same number the card shows.
+eq(writtenGrade(null), null, "an ungraded answer has no letter");
+eq(writtenGrade(0), "F", "zero is an F");
+eq(writtenGrade(59), "F", "just below D is an F");
+eq(writtenGrade(60), "D", "at the D boundary");
+eq(writtenGrade(70), "C", "at the C boundary");
+eq(writtenGrade(80), "B", "at the B boundary");
+eq(writtenGrade(90), "A", "at the A boundary");
+eq(writtenGrade(100), "A", "full marks");
+eq(writtenGrade(Number.NaN), null, "a non-number has no letter");
+// The bands are the one place the thresholds live, so they have to be ordered
+// and cover every score from 0 up.
+eq(WRITTEN_GRADE_BANDS.map((b) => b.min), [90, 80, 70, 60, 0], "bands are ordered high to low and end at 0");
+eq(normalizeEvaluation({ score: 82, grade: "A" }, "test").grade, "B", "the model cannot hand out a letter that contradicts the score");
+eq(normalizeEvaluation({ score: 82 }, "test").grade, "B", "the letter is filled in when the model sends none");
+
+// --- fast mode: the verdict shape, and a rubric decision per criterion -----
+eq(DEFAULT_WRITTEN_GRADE_MODE, "fast", "fast is the default for every student");
+const fast = normalizeEvaluation({ score: 75, rubric: [{ index: 0, met: true }, { index: 1, met: false }] }, "Gemini test", "fast");
+eq(fast.score, 75, "fast keeps the score");
+eq(fast.passed, true, "fast derives passed from the score");
+eq(fast.grade, "C", "fast derives the letter");
+eq(fast.rubric, [{ index: 0, met: true }, { index: 1, met: false }], "fast keeps the per-criterion decisions");
+eq(fast.strengths, [], "fast has no strengths to show");
+eq(fast.gaps, [], "fast has no gaps to show");
+eq(fast.feedback, "", "fast carries no feedback at all, not even the full mode's fallback sentence");
+// Malformed rows are dropped rather than guessed: a decision on the wrong
+// criterion would put a tick beside a line the student did not meet.
+eq(
+  normalizeEvaluation({ score: 50, rubric: [{ index: 0, met: true }, { index: "x" }, { met: true }, { index: -1 }] }, "t").rubric,
+  [{ index: 0, met: true }],
+  "malformed rubric rows are dropped, never coerced",
+);
+eq(normalizeEvaluation({ score: 50, rubric: "none" }, "t").rubric, null, "a non-array rubric is no rubric");
+eq(normalizeEvaluation({ score: 50, rubric: [] }, "t").rubric, [], "an empty rubric stays empty");
+
+// --- full mode is a superset, not a parallel type --------------------------
+const full = normalizeEvaluation({ score: 80, passed: true, strengths: ["clear"], gaps: [], feedback: "Good." }, "t", "full");
+eq(full.strengths, ["clear"], "full keeps its prose");
+eq(full.grade, "B", "full derives the letter the same way");
+eq(full.rubric, null, "full without rubric decisions says so rather than inventing them");
 
 if (failures.length) {
   console.error(`test:grading - ${failures.length} failure(s)`);

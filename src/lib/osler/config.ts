@@ -219,6 +219,13 @@ export interface AiDefaultsConfig {
    * Empty = call Google directly (unchanged default).
    */
   gatewayUrl?: string;
+  /**
+   * What a NEW student starts with when AI marks a written answer: "fast"
+   * (score and rubric decisions, no prose) or "full" (adds strengths, gaps and
+   * feedback). A default, not a lock - the student switches it in the quiz
+   * settings panel and their own choice is what is used.
+   */
+  writtenGradeMode?: "fast" | "full";
 }
 
 /** Sync defaults. */
@@ -974,6 +981,13 @@ export const DEFAULT_CONFIG: OslerConfig = {
       enabled: true,
       temperature: 0.4,
       gatewayUrl: "",
+      /**
+       * What a NEW student starts with when AI marks a written answer: "fast"
+       * (score and rubric decisions, no prose) or "full" (adds strengths, gaps
+       * and feedback). A default, not a lock - the student switches it in the
+       * quiz settings panel, and their own choice is what is used.
+       */
+      writtenGradeMode: "fast",
     },
     sync: {
       method: "network",

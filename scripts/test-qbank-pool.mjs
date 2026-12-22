@@ -219,7 +219,13 @@ const writtenQuestions = P.contentToQuestions({
   questions: [mcq()],
 });
 eq(writtenQuestions.map((q) => q.id), ["w1", "q1"], "a written pack lists prompts then its MCQs");
-eq(writtenQuestions[0].explanation, "Self-grading rubric:\n1. names it\n2. explains it", "a rubric becomes the written explanation when none is given");
+// It used to synthesise "Self-grading rubric:\n1. …" from the criteria when a
+// prompt had no authored explanation, and this assertion pinned that. On the
+// grading card it printed the rubric twice: once as the rubric the student
+// ticks, and again as a numbered list under "Explanation" (his report, with a
+// screenshot). A generated explanation is not an explanation, so an absent one
+// now stays absent and the card renders no Explanation section at all.
+eq(writtenQuestions[0].explanation, "", "no authored explanation means none, rather than the rubric printed as prose");
 eq(writtenQuestions[0].maxScore, undefined, "no maxScore is invented");
 
 const cards = P.contentToQuestions({ type: "flashcard", cards: [{ id: "c1", front: "F", back: "B", tags: ["t"] }] });

@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { AnimatePresence, m as Motion } from "framer-motion";
-import { BarChart3, BookOpen, Check, ChevronRight, FileText, Flag, Home, Layers, ListChecks, RotateCcw, Target, Timer, Trophy, X } from "lucide-react";
+import { BarChart3, BookOpen, Check, ChevronRight, FileText, Flag, Home, Layers, ListChecks, RotateCcw, Sparkles, Target, Timer, Trophy, X } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { useCountUp } from "@/hooks/use-count-up";
@@ -260,6 +260,28 @@ function InsightRow({
 
 type ReviewFilter = "all" | "missed" | "flagged";
 
+/** What the whole-pack grading panel needs to draw itself. */
+export interface BulkGradeState {
+  status: "running" | "done";
+  graded: number;
+  total: number;
+  misses: { id: string; reason: string }[];
+  rows: { id: string; state: "waiting" | "passed" | "revision" | "failed"; reason?: string }[];
+  ignored: string[];
+}
+
+export interface BulkGradeProps {
+  state: BulkGradeState | null;
+  /** Written items in the sitting, answered or not. */
+  questions: number;
+  /** Answers that exist and could be graded. */
+  candidates: number;
+  /** Of those, the ones with no mark yet - the default target. */
+  ungraded: number;
+  onStart: (regrade: boolean) => void;
+  onStop: () => void;
+}
+
 export function ResultsView({
   session,
   item,
@@ -267,6 +289,7 @@ export function ResultsView({
   onRestart,
   onReview,
   onNextBlock,
+  bulk,
 }: {
   session: SessionData;
   item: ContentTreeNode;
@@ -274,6 +297,7 @@ export function ResultsView({
   onRestart: () => void;
   onReview: (index?: number) => void;
   onNextBlock?: () => void;
+  bulk?: BulkGradeProps;
 }) {
   const { t, lang } = useI18n();
   const [pdfDialogOpen, setPdfDialogOpen] = React.useState(false);
@@ -438,6 +462,131 @@ export function ResultsView({
       }
     : null;
 
+  /**
+   * The whole-pack grading panel.
+   *
+   * It shows what is happening per question rather than a spinner on a button:
+   * nineteen answers is a minute or two of a student watching, and in that
+   * window a hanging button is indistinguishable from a crash. Every row is a
+   * question, filled in as its verdict lands; the count is the same number the
+   * engine reports, not a second guess.
+   */
+  const renderBulkGrade = () => {
+    if (!bulk) return null;
+    const state = bulk.state;
+    const running = state?.status === "running";
+    const done = state?.status === "done";
+    const failed = state?.misses ?? [];
+    const labelFor = (row: { state: string; reason?: string }) => {
+      if (row.state === "passed") return t("qbank.bulk.rowPassed");
+      if (row.state === "revision") return t("qbank.bulk.rowRevision");
+      if (row.state === "failed") return row.reason || t("qbank.bulk.rowFailed");
+      return t("qbank.bulk.rowWaiting");
+    };
+    return (
+      <div data-slot="bulk-grade" className="rounded-xl border border-border bg-card p-4 space-y-3">
+        <div className="flex items-start gap-3">
+          <div className="size-9 rounded-full flex items-center justify-center bg-primary/10 text-primary shrink-0">
+            <Sparkles className="size-4" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <div className="text-sm font-semibold">{t("qbank.bulk.title")}</div>
+            <div className="text-xs text-muted-foreground mt-0.5">{t("qbank.bulk.desc")}</div>
+          </div>
+        </div>
+
+        {/* Nothing to grade: say so rather than showing a disabled button. */}
+        {!state && bulk.candidates === 0 && (
+          <div className="text-xs text-muted-foreground" data-slot="bulk-nothing">
+            {t("qbank.bulk.nothing")}
+          </div>
+        )}
+
+        {/* Before it starts: what it will do, and what it costs. */}
+        {!state && bulk.candidates > 0 && (
+          <>
+            <div className="text-xs text-muted-foreground" data-slot="bulk-cost">
+              {t("qbank.bulk.cost", { n: bulk.ungraded })}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                onClick={() => {
+                  haptic("selection");
+                  bulk.onStart(false);
+                }}
+                disabled={bulk.ungraded === 0}
+              >
+                {t("qbank.bulk.start", { n: bulk.ungraded })}
+              </Button>
+              {bulk.ungraded < bulk.candidates && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    haptic("selection");
+                    bulk.onStart(true);
+                  }}
+                >
+                  {t("qbank.bulk.startAll", { n: bulk.candidates })}
+                </Button>
+              )}
+            </div>
+          </>
+        )}
+
+        {/* While it runs: the count, and a Stop that keeps what landed. */}
+        {running && state && (
+          <>
+            <div className="flex items-center justify-between gap-2" data-slot="bulk-progress">
+              <div className="text-sm font-medium tabular-nums">{t("qbank.bulk.running", { done: state.graded, total: state.total })}</div>
+              <Button type="button" variant="outline" size="sm" onClick={bulk.onStop}>
+                {t("qbank.bulk.stop")}
+              </Button>
+            </div>
+            <div className="h-1.5 rounded-full bg-muted overflow-hidden">
+              <div
+                className="h-full bg-primary transition-[width] duration-300"
+                style={{ width: `${state.total ? Math.round((state.graded / state.total) * 100) : 0}%` }}
+              />
+            </div>
+          </>
+        )}
+
+        {/* The rows: one per question, filled in as it lands. */}
+        {state && state.rows.length > 0 && (
+          <ul className="space-y-1" data-slot="bulk-rows">
+            {state.rows.map((row, i) => (
+              <li key={row.id} className="flex items-start gap-2 text-xs">
+                <span className="w-5 shrink-0 text-muted-foreground tabular-nums">{i + 1}.</span>
+                {row.state === "passed" && <Check className="size-3.5 text-success shrink-0 mt-0.5" />}
+                {row.state === "revision" && <X className="size-3.5 text-destructive shrink-0 mt-0.5" />}
+                {row.state === "failed" && <Flag className="size-3.5 text-warning shrink-0 mt-0.5" />}
+                {row.state === "waiting" && <Timer className="size-3.5 text-muted-foreground shrink-0 mt-0.5" />}
+                <span className={cn("min-w-0", row.state === "waiting" && "text-muted-foreground")}>{labelFor(row)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {/* When it is over: the count, the ones that failed by name, and a retry. */}
+        {done && state && (
+          <div className="space-y-2" data-slot="bulk-summary">
+            <div className="text-sm font-medium tabular-nums">{t("qbank.bulk.done", { graded: state.graded, total: state.total })}</div>
+            {failed.length > 0 && (
+              <>
+                <div className="text-xs text-warning">{t("qbank.bulk.misses", { n: failed.length })}</div>
+                <Button type="button" variant="outline" size="sm" onClick={() => bulk.onStart(false)}>
+                  {t("qbank.bulk.retry")}
+                </Button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     // WEBKIT-FLEX-HEIGHT FIX: `flex-1 min-h-0`, not the `h-full` that
     // `.osler-page` carries — this root mounts directly under the
@@ -457,6 +606,10 @@ export function ResultsView({
         />
 
         <Stagger slow className="space-y-6">
+          {/* Rendered whenever the sitting had written items, even when there is
+              nothing to grade: a student who wrote nothing needs to see why
+              there is no button, not a card that silently is not there. */}
+          {bulk && bulk.questions > 0 && <StaggerItem variant="fadeUp">{renderBulkGrade()}</StaggerItem>}
           <StaggerItem variant="fadeUp">
             <div className="osler-surface-hero osler-card--roomy shadow-e2">
               <div className="flex flex-col items-center text-center">

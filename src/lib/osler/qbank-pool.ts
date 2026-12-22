@@ -488,11 +488,12 @@ export function contentToQuestions(
       choices: [],
       correct: -1,
       modelAnswer: p.modelAnswer,
-      explanation:
-        p.explanation ??
-        (rubricStrings && rubricStrings.length > 0
-          ? `Self-grading rubric:\n${rubricStrings.map((r, i) => `${i + 1}. ${r}`).join("\n")}`
-          : ""),
+      // An explanation comes from the authored field or not at all. It used to
+      // be synthesised from the rubric criteria when a prompt had none, which
+      // printed the criteria twice on the grading card: once as the
+      // self-grading rubric the student ticks, and again as a numbered list
+      // under "Explanation". A generated explanation is not an explanation.
+      explanation: p.explanation ?? "",
       explanationImages: normalizeContentImages(rawExplImages),
       rubric,
       maxScore: typeof p.maxScore === "number" ? p.maxScore : undefined,

@@ -3,13 +3,52 @@
  * Mirrors the grading logic from written-engine.js.
  */
 
-import type { WrittenEvaluation } from "./storage";
+import type { WrittenEvaluation, WrittenGradeMode } from "./storage";
+import { rubricEarnedPoints, rubricTotalPoints, type RubricItem } from "./types";
 import { rubricText } from "./qbank-pool";
 import { geminiRequest, hasGeminiAccess } from "./gemini-transport";
 import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 
 // Resolve at CALL time: config may load after this module is evaluated.
 export const WRITTEN_PASSING_PERCENT = 50;
+
+/**
+ * Fast or full written grading.
+ *
+ * Fast asks for the decision only - a score and, where the question has a
+ * rubric, one met/not-met per criterion - and no prose. The prose is most of
+ * the model's output, so this is the difference between roughly 62 output
+ * tokens per answer and roughly 22. Full keeps the strengths, gaps and
+ * feedback paragraph. Fast is the default for every student and the full mode
+ * is still there; the mode is a student setting (QuizSettings.writtenGradeMode)
+ * that an admin default seeds, not a lock.
+ */
+export type { WrittenGradeMode };
+export const DEFAULT_WRITTEN_GRADE_MODE: WrittenGradeMode = "fast";
+
+/**
+ * The letter grade bands, in ONE place.
+ *
+ * Derived from the score in the app, never asked of the model: a model that
+ * returns 82 and "A" is a contradiction nobody can arbitrate, and a letter
+ * computed from the number cannot disagree with it. Anything that shows a
+ * grade reads these bands, so the admin default and the student's card cannot
+ * drift apart.
+ */
+export const WRITTEN_GRADE_BANDS: ReadonlyArray<{ min: number; grade: string }> = [
+  { min: 90, grade: "A" },
+  { min: 80, grade: "B" },
+  { min: 70, grade: "C" },
+  { min: 60, grade: "D" },
+  { min: 0, grade: "F" },
+];
+
+/** The letter for a score, or null when the answer could not be assessed. */
+export function writtenGrade(score: number | null): string | null {
+  if (score === null || !Number.isFinite(score)) return null;
+  const band = WRITTEN_GRADE_BANDS.find((b) => score >= b.min);
+  return band ? band.grade : "F";
+}
 
 import { GEMINI_MODELS as GRADING_MODELS, DEFAULT_GEMINI_MODEL } from "./gemini-models";
 
@@ -52,6 +91,35 @@ const SYSTEM_PROMPT = [
   "strengths: Be concrete and specific — reference the student's actual wording.",
   "gaps: Frame constructively — 'Could also mention…', 'A stronger answer would include…'.",
   "feedback: Open with a positive observation, then point to what to review. Keep under 60 words.",
+].join("\n");
+
+/**
+ * The fast prompt: the decision, and nothing to read.
+ *
+ * Same philosophy as the full prompt - generous, reward partial understanding -
+ * but the output is a score and a verdict per rubric criterion. There is no
+ * instruction to write strengths, gaps or feedback, because asking for them and
+ * throwing them away still costs the tokens.
+ */
+const FAST_SYSTEM_PROMPT = [
+  "You are an expert medical education grading assistant. Decide how well a student's written answer covers a model answer.",
+  "",
+  "# GRADING PHILOSOPHY",
+  "This is a formative LEARNING TOOL. You are a generous grader: when uncertain whether the student covered a point, give them the benefit of the doubt, and reward partial understanding.",
+  "",
+  "# OUTPUT REQUIREMENTS",
+  "You MUST respond with a single raw JSON object and absolutely nothing else.",
+  "No markdown fences, no backticks, no preamble, no explanation, no trailing text.",
+  'The JSON object must contain exactly these keys:',
+  '  "score"  : integer 0–100, or null if the answer cannot be assessed at all',
+  '  "rubric" : array of {"index": integer, "met": boolean}, one entry for every rubric criterion you were given, using the criterion numbers you were given, or [] when no rubric was supplied',
+  "",
+  "# METHOD",
+  "Step 1. Decompose the model answer into distinct key points.",
+  "Step 2. For each key point, decide whether the student covered it. Accept synonyms, paraphrases and clinical equivalents.",
+  "Step 3. Score = (covered points ÷ total points) × 100, rounded up to the nearest multiple of 5, plus a generosity bonus of 5 capped at 100.",
+  "Step 4. For each rubric criterion, decide met or not met on the same generous standard.",
+  "Do not write any prose. The score and the rubric decisions are the whole answer.",
 ].join("\n");
 
 export function getGradingModels() {
@@ -130,7 +198,11 @@ export function parseJsonResponse(text: string): Record<string, unknown> {
   }
 }
 
-export function normalizeEvaluation(raw: Record<string, unknown>, source: string): WrittenEvaluation {
+export function normalizeEvaluation(
+  raw: Record<string, unknown>,
+  source: string,
+  mode: WrittenGradeMode = "full",
+): WrittenEvaluation {
   let rawScore = raw.score;
   let score: number | null;
   if (rawScore === null || rawScore === undefined || rawScore === "" || rawScore === "N/A") {
@@ -169,9 +241,29 @@ export function normalizeEvaluation(raw: Record<string, unknown>, source: string
   // Trim before the emptiness check: a reply of "   " used to pass the truthy
   // test and then trim to "", leaving the card with a blank feedback body.
   const feedbackText = raw.feedback ? String(raw.feedback).trim() : "";
-  const feedback = feedbackText || "Review the model answer and adjust your final mark if needed.";
+  // In fast mode there is deliberately no feedback: the fallback sentence
+  // exists for a full-mode reply that forgot one, and printing it on a fast
+  // verdict would be the card inventing prose the mode exists to avoid.
+  const feedback = mode === "fast"
+    ? ""
+    : feedbackText || "Review the model answer and adjust your final mark if needed.";
 
-  return { score, passed, strengths, gaps, feedback, source };
+  // Per-criterion decisions, when the mode asks for them. Indexed by the
+  // question's own rubric order so the panel can put a tick beside the line the
+  // student already reads. A malformed entry is dropped rather than guessed.
+  const rubric = Array.isArray(raw.rubric)
+    ? raw.rubric
+        .map((entry) => {
+          const row = entry as Record<string, unknown>;
+          const index = Number(row?.index);
+          if (!Number.isInteger(index) || index < 0) return null;
+          return { index, met: row?.met === true };
+        })
+        .filter((row): row is { index: number; met: boolean } => row !== null)
+    : null;
+
+  // `grade` is derived here, from the score, and never read from the model.
+  return { score, passed, grade: writtenGrade(score), rubric, strengths, gaps, feedback, source };
 }
 
 export interface GradeOptions {
@@ -179,6 +271,8 @@ export interface GradeOptions {
   modelAnswer?: string;
   rubric?: string[];
   userAnswer: string;
+  /** Fast asks for the decision only; full adds the prose. Defaults to fast. */
+  mode?: WrittenGradeMode;
   signal?: AbortSignal;
   onProgress?: (model: string) => void;
 }
@@ -187,6 +281,7 @@ export async function gradeWithAI(options: GradeOptions): Promise<WrittenEvaluat
   const apiKey = getApiKey();
   if (!hasGeminiAccess(apiKey)) throw new Error("No Gemini API key saved.");
   const model = getSelectedModel();
+  const mode: WrittenGradeMode = options.mode ?? DEFAULT_WRITTEN_GRADE_MODE;
 
   const userPrompt = buildUserPrompt(
     options.question,
@@ -210,8 +305,8 @@ export async function gradeWithAI(options: GradeOptions): Promise<WrittenEvaluat
     if (options.signal?.aborted) throw new DOMException("Grading cancelled.", "AbortError");
     try {
       options.onProgress?.(attempt.model);
-      const result = await callGemini(userPrompt, apiKey, attempt.model, attempt.jsonMode, options.signal);
-      return normalizeEvaluation(result, `Gemini ${attempt.model}${attempt.jsonMode ? "" : " (compat)"}`);
+      const result = await callGemini(userPrompt, apiKey, attempt.model, attempt.jsonMode, mode, options.signal);
+      return normalizeEvaluation(result, `Gemini ${attempt.model}${attempt.jsonMode ? "" : " (compat)"}`, mode);
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
       if (lastError.name === "AbortError") throw lastError;
@@ -225,27 +320,47 @@ async function callGemini(
   apiKey: string,
   model: string,
   jsonMode: boolean,
+  mode: WrittenGradeMode,
   signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
   const body: Record<string, unknown> = {
-    systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+    systemInstruction: { parts: [{ text: mode === "fast" ? FAST_SYSTEM_PROMPT : SYSTEM_PROMPT }] },
     contents: [{ parts: [{ text: userPrompt }] }],
   };
 
   const genConfig: Record<string, unknown> = { temperature: 0.1 };
   if (jsonMode) {
     genConfig.responseMimeType = "application/json";
-    genConfig.responseSchema = {
-      type: "object",
-      properties: {
-        score: { type: "integer", nullable: true },
-        passed: { type: "boolean" },
-        strengths: { type: "array", items: { type: "string" } },
-        gaps: { type: "array", items: { type: "string" } },
-        feedback: { type: "string" },
-      },
-      required: ["score", "passed", "strengths", "gaps", "feedback"],
-    };
+    // The schema follows the mode: in fast the model is not even given a field
+    // to write prose into, which is what makes the saving real rather than a
+    // request it can ignore.
+    genConfig.responseSchema = mode === "fast"
+      ? {
+          type: "object",
+          properties: {
+            score: { type: "integer", nullable: true },
+            rubric: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: { index: { type: "integer" }, met: { type: "boolean" } },
+                required: ["index", "met"],
+              },
+            },
+          },
+          required: ["score", "rubric"],
+        }
+      : {
+          type: "object",
+          properties: {
+            score: { type: "integer", nullable: true },
+            passed: { type: "boolean" },
+            strengths: { type: "array", items: { type: "string" } },
+            gaps: { type: "array", items: { type: "string" } },
+            feedback: { type: "string" },
+          },
+          required: ["score", "passed", "strengths", "gaps", "feedback"],
+        };
   }
   body.generationConfig = genConfig;
 
@@ -311,8 +426,65 @@ function combineSignals(...signals: AbortSignal[]): AbortSignal {
   return controller.signal;
 }
 
-export function createManualEvaluation(userAnswer: string, hasPhoto = false): WrittenEvaluation {
+/**
+ * A written item's mark, derived from its own rubric ticks.
+ *
+ * This is THE rule for a rubric-marked written answer. The rail colour
+ * (`questionIsCorrect`), the stored evaluation and the manual card all read
+ * it, so they cannot disagree, and `WRITTEN_PASSING_PERCENT` is the only
+ * threshold in the app: no caller may introduce a second one.
+ *
+ * Returns null when there is nothing to derive from - no rubric at all, or a
+ * rubric whose points are all zero or absent (`total <= 0`). Those items keep
+ * the old behaviour instead (createManualEvaluation's hasContent, with the
+ * Pass/Fail buttons), because a rubric that scores nothing cannot mark
+ * anything, and a silent 0% would fail a student who wrote a good answer.
+ */
+export function rubricVerdict(
+  rubric: RubricItem[] | undefined,
+  checked: boolean[] | undefined,
+  maxScore?: number,
+): { earned: number; total: number; ratio: number; score: number; passed: boolean } | null {
+  const total = maxScore ?? rubricTotalPoints(rubric);
+  if (!(total > 0)) return null;
+  const earned = rubricEarnedPoints(rubric, checked);
+  const ratio = earned / total;
+  return {
+    earned,
+    total,
+    ratio,
+    score: Math.round(ratio * 100),
+    passed: ratio >= WRITTEN_PASSING_PERCENT / 100,
+  };
+}
+
+/**
+ * The card a written answer gets when it is marked without the AI.
+ *
+ * With a rubric the mark comes from the ticks, by `rubricVerdict`, so
+ * "Passed" means the rubric's own passing percentage and not "there is some
+ * text in the box" - which is what it used to mean, and what the Pass/Fail
+ * buttons then overrode. Without a rubric (or with one that carries no
+ * points) there is nothing to derive from, so the old rule stands: an
+ * attempted answer counts as passed and the student sets the final mark with
+ * the buttons.
+ */
+export function createManualEvaluation(
+  userAnswer: string,
+  hasPhoto = false,
+  rubric?: { earned: number; total: number; score: number; passed: boolean } | null,
+): WrittenEvaluation {
   const hasContent = (userAnswer || "").trim().length > 0 || hasPhoto;
+  if (rubric) {
+    return {
+      score: rubric.score,
+      passed: rubric.passed,
+      strengths: [],
+      gaps: [],
+      feedback: `Marked from the rubric: ${rubric.earned} of ${rubric.total} points (${rubric.score}%). Tick or untick the criteria above to change the mark.`,
+      source: "Manual grade",
+    };
+  }
   return {
     score: null,
     passed: hasContent,

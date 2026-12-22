@@ -747,9 +747,24 @@ export interface HighlightItem {
 export interface WrittenEvaluation {
   score: number | null;
   passed: boolean;
-  strengths: string[];
-  gaps: string[];
-  feedback: string;
+  /**
+   * The letter for the score, derived in the app (grading.ts: writtenGrade)
+   * rather than asked of the model, so the two can never contradict.
+   */
+  grade?: string | null;
+  /**
+   * One decision per rubric criterion, indexed by the question's own rubric
+   * order. Fast grading returns these instead of prose; full grading may too.
+   */
+  rubric?: { index: number; met: boolean }[] | null;
+  /**
+   * Prose. Fast mode omits all three - it is most of the model's output - so
+   * every reader has to treat them as absent rather than empty. Full mode is a
+   * superset: same shape, with these filled in.
+   */
+  strengths?: string[];
+  gaps?: string[];
+  feedback?: string;
   source: string;
   manualVerdict?: "pass" | "fail" | null;
 }
@@ -2925,6 +2940,14 @@ export type ExplanationMode = "split" | "continuous"; // split = 2-page, continu
 /** QBank session skin — the standard Osler view or the UWorld-style runner. */
 export type QuizInterfaceMode = "osler" | "uworld";
 
+/**
+ * Fast or full written grading. Declared here rather than imported from
+ * grading.ts: grading.ts already imports this module for WrittenEvaluation, and
+ * a cycle between the two is worse than one duplicated string union. The two
+ * are checked against each other by scripts/test-grading.mjs.
+ */
+export type WrittenGradeMode = "fast" | "full";
+
 export interface QuizSettings {
   fontFamily: "system" | "serif" | "sans" | "mono";
   fontSize: number;
@@ -2957,6 +2980,14 @@ export interface QuizSettings {
   progressResolution: ProgressResolution;
   /** Session UI skin. Defaults to Osler; switching to UWorld is a user choice. */
   interfaceMode: QuizInterfaceMode;
+  /**
+   * How AI marks a written answer. "fast" asks for the score and the rubric
+   * decisions only - most of the model's output is the prose, so this is much
+   * cheaper and quicker - and "full" adds strengths, gaps and feedback. Fast is
+   * the default for every student; an unset value reads as fast, so existing
+   * students get it without a migration.
+   */
+  writtenGradeMode: WrittenGradeMode;
 }
 
 export const DEFAULT_QUIZ_SETTINGS: QuizSettings = {
@@ -2977,6 +3008,7 @@ export const DEFAULT_QUIZ_SETTINGS: QuizSettings = {
   scrolling: true,
   progressResolution: "override",
   interfaceMode: "osler",
+  writtenGradeMode: "fast",
 };
 
 function getDefaultQuestionAlign(): QuestionAlign {
@@ -3020,6 +3052,11 @@ async function hydrateQuizSettings(): Promise<void> {
     // Older saves predate the interface skin — repair to the standard view.
     if (cachedQuizSettings.interfaceMode !== "uworld") {
       cachedQuizSettings.interfaceMode = "osler";
+    }
+    // Older saves predate the fast grading mode — they read as fast, which is
+    // the default for every student.
+    if (cachedQuizSettings.writtenGradeMode !== "full") {
+      cachedQuizSettings.writtenGradeMode = "fast";
     }
     // Only now is the store hydrated. Setting this before the read meant a
     // failed read latched: the defaults below became the student's settings for

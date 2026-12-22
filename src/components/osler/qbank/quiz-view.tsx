@@ -26,7 +26,7 @@ import { haptic } from "@/lib/osler/native";
 import { useTopSurfaceColor } from "@/lib/osler/native/top-surface";
 import { QuestionContent } from "./quiz-view/question-content";
 import { MOTION_DURATION, MOTION_EASE_CSS, MOTION_SPRING, tabIndicator, useAnimationsEnabled } from "@/lib/osler/motion";
-import { gradeWithAI, createManualEvaluation, getApiKey } from "@/lib/osler/grading";
+import { gradeWithAI, createManualEvaluation, getApiKey, rubricVerdict } from "@/lib/osler/grading";
 import { hasGeminiAccess } from "@/lib/osler/gemini-transport";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useTitlebarTheme } from "@/hooks/use-native";
@@ -610,6 +610,9 @@ export function QuizView({
           modelAnswer: q.modelAnswer,
           rubric: rubricText(q.rubric),
           userAnswer: draft.text,
+          // The student's own setting: fast is the default, full keeps the
+          // prose. Read here, at the call, so grading.ts stays a pure module.
+          mode: quizSettingsState.writtenGradeMode ?? "fast",
           signal: abort.signal,
         });
         onWrittenDraftChange(q.id, {
@@ -619,7 +622,13 @@ export function QuizView({
         });
       } catch (err) {
         if ((err as Error)?.name === "AbortError") return;
-        const manual = createManualEvaluation(draft.text, (photoImages[q.id]?.length ?? 0) > 0);
+        // The AI failed, so this is a manual card - and a rubric-marked answer
+        // still gets the rubric's mark rather than "there is text".
+        const manual = createManualEvaluation(
+          draft.text,
+          (photoImages[q.id]?.length ?? 0) > 0,
+          rubricVerdict(q.rubric, session.rubricState[q.id], q.maxScore),
+        );
         onWrittenDraftChange(q.id, {
           ...draft,
           submitted: true,
@@ -630,7 +639,7 @@ export function QuizView({
         writtenAbortRef.current = null;
       }
     },
-    [isExamMode, preview, onWrittenDraftChange, photoImages],
+    [isExamMode, preview, onWrittenDraftChange, photoImages, session.rubricState, quizSettingsState.writtenGradeMode],
   );
 
   const handleWrittenChildAIGrade = React.useCallback(
@@ -648,6 +657,7 @@ export function QuizView({
           question: child.question || q.stem,
           modelAnswer: child.modelAnswer || q.modelAnswer,
           userAnswer: childAns,
+          mode: quizSettingsState.writtenGradeMode ?? "fast",
         });
         const childEvals = [...(draft.childEvaluations ?? [])];
         childEvals[childIdx] = evaluation;
@@ -661,7 +671,7 @@ export function QuizView({
         setWrittenChildGrading(null);
       }
     },
-    [isExamMode, preview, onWrittenDraftChange],
+    [isExamMode, preview, onWrittenDraftChange, quizSettingsState.writtenGradeMode],
   );
 
   // Notes panel state — replaced sticky-note floating cards. Notes are
