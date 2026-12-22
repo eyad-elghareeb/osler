@@ -695,7 +695,7 @@ export const en = {
 
     "qbank.home.title": "Q-Bank Studio",
     "qbank.home.subtitle":
-      "Build a study session from quizzes, banks, written prompts, OSCE stations, and flashcards.",
+      "Build a study session.",
     "qbank.home.tabContent": "Content",
     "qbank.home.tabCreate": "Custom",
     "qbank.home.tabTracker": "Tracker",
@@ -1405,7 +1405,7 @@ export const en = {
     /* ── Create Test additions ───────────────────────────────────────── */
     "qbank.create.sources": "Source packs",
     "qbank.create.clearSelection": "Clear selection",
-    "qbank.create.sourceHint": "Pick one or more packs from any folder. Quiz, bank, written, and mixed packs can be freely combined.",
+    "qbank.create.sourceHint": "Pick one or more packs. Types can be mixed.",
     "qbank.create.onlyMode": "Filter by progress",
     "qbank.create.onlyModeHint": "Selected categories are combined: questions matching any selected filter are included.",
     "qbank.create.onlyAll": "All",
@@ -2739,8 +2739,8 @@ export const en = {
     "qbank.home.totalAvailable": "Total Available",
     "qbank.home.timed": "Timed",
     "qbank.home.tutor": "Tutor",
-    "qbank.home.timedDesc": "Simulates actual exam conditions. The test must be completed in the allotted time.",
-    "qbank.home.tutorDesc": "Get immediate feedback and explanations after each question.",
+    "qbank.home.timedDesc": "Exam conditions, against the clock.",
+    "qbank.home.tutorDesc": "Feedback after each question.",
     "qbank.home.all": "All",
     "qbank.home.allPacks": "All Packs",
     "qbank.home.selected": "{n} selected",
