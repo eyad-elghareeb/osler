@@ -26,7 +26,7 @@
 
 12. **Do not rewrite.** Patch, harden, and consolidate in place. No restructuring, no new frameworks, no green-field rebuilds. The IIFE engine pattern is kept; add test shims if needed.
 
-13. **Always i18n-nize every new change.** Every user-facing string — labels, tooltips, toasts, aria-labels, placeholders, errors, button text — must go through `t()` from `useI18n()`. Never hardcode English in JSX. Add the key to BOTH dictionaries — `src/lib/osler/i18n/en.ts` and `src/lib/osler/i18n/ar.ts` — in the same commit. If you add a key, both languages must ship together — a missing AR translation is a blocker, not a "TODO".
+13. **Always i18n-nize every new change.** Every user-facing string — labels, tooltips, toasts, aria-labels, placeholders, errors, button text — must go through `t()` from `useI18n()`. Never hardcode English in JSX. Add the key to BOTH dictionaries — `src/lib/osler/i18n/en.ts` and `src/lib/osler/i18n/ar.ts` (admin and walkthrough keys go in their `en-`/`ar-admin.ts` and `en-`/`ar-walkthrough.ts` splits instead) — in the same commit. If you add a key, both languages must ship together — a missing AR translation is a blocker, not a "TODO".
 
 14. **Always wire native-feel features into new UI.** New screens, modals, and interactive surfaces must:
     - Fire `haptic()` from `@/lib/osler/native` on the primary action (button press, form submit, tab switch). Pick the right pattern: `selection` for nav, `light` for taps, `success`/`error`/`warning` for outcomes.
@@ -649,7 +649,7 @@ The UI language selector and the content-language filter both derive their optio
 
 ### i18n & RTL
 
-- UI translation lives in `@/lib/osler/i18n/` — flat key→string dictionaries in `en.ts` and `ar.ts` (admin strings in `en-admin.ts` / `ar-admin.ts`), behind the `index.ts` barrel
+- UI translation lives in `@/lib/osler/i18n/` — flat key→string dictionaries in `en.ts` and `ar.ts` (admin strings in `en-admin.ts` / `ar-admin.ts`, walkthrough strings in `en-walkthrough.ts` / `ar-walkthrough.ts`), behind the `index.ts` barrel
 - `useI18n()` from `@/components/osler/i18n-provider.tsx` provides `t(key)`, `tList(key)`, `rtl`, `lang`, `dir`, `contentFilter`, `setLang`, `setContentFilter`
 - UI language decoupled from content language
 - Content packs declare `lang?: ContentLang` (`"en" | "ar"`) on `ContentTreeNode` and `ContentMeta`

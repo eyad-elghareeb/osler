@@ -1073,7 +1073,7 @@ That's the full pattern. Open the PR after all 10 steps; maintainers will review
 
 ## 9. Adding new i18n strings
 
-The i18n system is a flat key→record dictionary in `src/lib/osler/i18n/`. There is no JSON resource file — strings live directly in TypeScript for type safety and tree-shaking.
+The i18n system is flat key→string dictionaries in `src/lib/osler/i18n/`. There is no JSON resource file — strings live directly in TypeScript for type safety and tree-shaking.
 
 ### The rule (one more time, because it matters)
 
