@@ -12,6 +12,7 @@
 // MCP ctx) so both surfaces can call it without a circular import.
 
 import { CATEGORY_TO_DEFAULT_TYPE, guessImageContentType } from "./r2-keys";
+import { imageDimensions, imageTooLargeMessage } from "./image-probe";
 
 export interface AdoptedFile {
   /** New content_objects id (caller generates it — keeps UUID logic local). */
@@ -317,6 +318,43 @@ export async function adoptOneBackfillFile(
     if (typeof j.title === "string" && j.title.trim()) title = j.title.trim().slice(0, 200);
   } catch {}
 
+  // Refuse a pack whose sibling images declare impossible dimensions BEFORE
+  // anything is written. Every other door refuses these at the point the bytes
+  // land (image-probe.ts); this is the door an operator drives, so without it
+  // the pack is adopted and the bomb reaches students with nobody in the loop.
+  // A refusal names the file and adopts nothing, so the operator fixes the
+  // image and re-runs — adoption is idempotent.
+  const dir = fileSegment.includes("/") ? fileSegment.slice(0, fileSegment.lastIndexOf("/") + 1) : "";
+  const imgPrefix = `${prefix}${dir}images/`;
+  const errors: string[] = [];
+  let imagesTruncated = false;
+  let imagesOverLimit = 0;
+  let probeOutOfBudget = false;
+  {
+    spend(1);
+    const probeListed: any = await r2.list({ prefix: imgPrefix, limit: imageLimit });
+    for (const probeObj of (probeListed?.objects || []) as any[]) {
+      const probeRel = String(probeObj.key).slice(imgPrefix.length);
+      if (!probeRel || probeRel.endsWith("/")) continue;
+      // One header read per image: a prefix get, never the whole body, so a
+      // bomb costs 64 bytes here instead of the pack's adoption.
+      if (!headroom(4)) { probeOutOfBudget = true; break; }
+      spend(1);
+      const head = await r2.get(probeObj.key, { range: { offset: 0, length: 64 } });
+      if (!head?.arrayBuffer) continue;
+      const refusal = imageTooLargeMessage(imageDimensions(new Uint8Array(await head.arrayBuffer())));
+      if (refusal) {
+        throw new Error(`${probeObj.key}: ${refusal} Nothing was adopted — resize the image and re-upload the pack.`);
+      }
+    }
+  }
+  if (probeOutOfBudget) {
+    // Not probed is not the same as fine: skip the insert so the next run
+    // finishes the folder, exactly like a truncated image copy.
+    errors.push(`${imgPrefix}: image check ran out of request budget — pack will be retried next run`);
+    return { objectId, r2Base, contentType, title, key, body: text, ops: ledger.used - startOps, errors, imagesTruncated: true, imagesOverLimit: 0 };
+  }
+
   spend(2);
   await Promise.all([
     r2.put(`${r2Base}/draft.json`, text, { httpMetadata: { contentType: "application/json" } }),
@@ -327,11 +365,6 @@ export async function adoptOneBackfillFile(
   // Bounded per pack and failure-tolerant: one unreadable image must not fail
   // the whole file. Stops while headroom is left instead of dying mid-loop on
   // the invocation cap. Streamed end to end — image bytes are never buffered.
-  const errors: string[] = [];
-  let imagesTruncated = false;
-  let imagesOverLimit = 0;
-  const dir = fileSegment.includes("/") ? fileSegment.slice(0, fileSegment.lastIndexOf("/") + 1) : "";
-  const imgPrefix = `${prefix}${dir}images/`;
   try {
     spend(1);
     const imgListed: any = await r2.list({ prefix: imgPrefix, limit: imageLimit + 1 });

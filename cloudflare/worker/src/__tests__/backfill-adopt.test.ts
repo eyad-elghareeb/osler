@@ -87,6 +87,46 @@ function makeFakeR2(opts: { faults?: Map<string, number>; big?: Map<string, numb
 const pack = (n: number, extra: Record<string, unknown> = {}) =>
   JSON.stringify({ questions: [{ id: `q${n}`, question: `Q${n}`, options: ["a", "b"], correct: 0, explanation: "e" }], ...extra });
 
+/** A real PNG header — enough for the probe, which reads IHDR and stops. */
+function pngBytes(width: number, height: number): Uint8Array {
+  const bytes = new Uint8Array(33);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(8, 13);
+  bytes.set([0x49, 0x48, 0x44, 0x52], 12);
+  view.setUint32(16, width);
+  view.setUint32(20, height);
+  return bytes;
+}
+
+// ─── The pixel ceiling at adopt time ─────────────────────────────────────
+
+describe("the pixel ceiling at adopt time", () => {
+  it("refuses a pack whose image declares gigapixels, and adopts nothing", async () => {
+    const fake = makeFakeR2();
+    fake.put("content-files/qbank/bomb/pack.json", JSON.stringify({ questions: [{ id: "q1" }] }));
+    fake.put("content-files/qbank/bomb/images/bomb.png", pngBytes(100_000, 100_000));
+    await expect(
+      adoptOneBackfillFile(fake, "id-bomb", "content-files/qbank/bomb/pack.json", "content-files/qbank/bomb/", "qbank"),
+    ).rejects.toThrow(/100000×100000/);
+    // Refused before any write: no working copy is left behind to serve or
+    // clean up, and the operator fixes the image and re-runs (adopt is
+    // idempotent).
+    expect([...fake.stored.keys()].filter((k) => k.startsWith("content/"))).toEqual([]);
+  });
+
+  it("adopts a pack whose images are legal, copying them byte-for-byte", async () => {
+    const fake = makeFakeR2();
+    fake.put("content-files/qbank/ok/pack.json", JSON.stringify({ questions: [{ id: "q1" }] }));
+    fake.put("content-files/qbank/ok/images/fig.png", pngBytes(1600, 1200));
+    const a = await adoptOneBackfillFile(fake, "id-ok", "content-files/qbank/ok/pack.json", "content-files/qbank/ok/", "qbank");
+    expect(a.errors).toEqual([]);
+    expect(a.imagesTruncated).toBe(false);
+    const copied = fake.stored.get(`${a.r2Base}/images/fig.png`);
+    expect(copied).toEqual(pngBytes(1600, 1200));
+  });
+});
+
 // ─── Type inference ──────────────────────────────────────────────────────
 
 describe("adoptOneBackfillFile type inference", () => {

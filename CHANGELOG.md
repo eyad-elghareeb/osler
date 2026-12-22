@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### The pixel ceiling reaches the rclone door
+
+rclone uploads land in `content-files/` and are adopted afterwards, so the
+operator-driven door had no probe at all: a pack whose image declares gigapixels
+was adopted and served with nobody in the loop. Adoption now reads each sibling
+image's header (a 64-byte prefix get, never the body) before it writes anything,
+and refuses the pack by name when one breaks the same 12,000 px / 40 MP ceiling
+the other doors apply. Nothing is adopted, so there is no half-working copy to
+clean up; adoption is idempotent, so fixing the image and re-running finishes it.
+A probe that runs out of request budget skips the insert instead of adopting
+unchecked.
+
 ### An image stored as-is says how big it is
 
 The MCP door refuses the absurd now, but a legal 12 MP phone photo was still
