@@ -19,6 +19,7 @@
  * The module is bundled with esbuild the way the app and the other script tests
  * load it, so this runs the real source rather than a copy.
  */
+const CLAIM = "runs: the Decisions API request builder, its answer mapping and its failure classifier, over stubbed responses";
 import esbuild from "esbuild";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -31,10 +31,21 @@ describe("webhook dispatch does not follow redirects", () => {
 
 describe("the Gemini proxy endpoint is an allowlist", () => {
   it("accepts exactly the endpoints the app calls", () => {
-    for (const endpoint of ["generateContent", "streamGenerateContent", "countTokens", "embedContent"]) {
+    for (const endpoint of ["generateContent", "streamGenerateContent", "countTokens", "embedContent", "decisions"]) {
       expect(geminiEndpointAllowed(endpoint)).toBe(true);
     }
-    expect([...GEMINI_ENDPOINTS]).toHaveLength(4);
+    // The count is pinned on purpose: this list is the whole set a caller may
+    // reach upstream with a user's key attached, so growing it has to be a
+    // deliberate edit that changes this line. `decisions` was added for the
+    // Decisions API, which is `POST {base}/decisions` with the model in the
+    // body - a different upstream shape, not a different model name.
+    expect([...GEMINI_ENDPOINTS]).toEqual([
+      "generateContent",
+      "streamGenerateContent",
+      "countTokens",
+      "embedContent",
+      "decisions",
+    ]);
   });
 
   it("refuses anything that could aim the fetch at another path", () => {
