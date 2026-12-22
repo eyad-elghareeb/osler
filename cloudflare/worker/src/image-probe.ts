@@ -115,3 +115,21 @@ export function imageTooLargeMessage(dim: ImageDimensions | null): string | null
     `the limit is ${MAX_IMAGE_SIDE} px per side and ${MAX_IMAGE_PIXELS / 1e6} MP. Resize it and upload again.`
   );
 }
+
+/** A refusal the caller must answer as a client error, not a server fault.
+ *  Every door that accepts bytes imports this, so the HTTP status is decided
+ *  by the type rather than by matching words in a sentence. */
+export class ImageTooLargeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ImageTooLargeError";
+  }
+}
+
+/** Throw `ImageTooLargeError` when an image's header declares more pixels than
+ *  any reader can decode. Header-only, format-blind, and a no-op for anything
+ *  that is not a recognised image. */
+export function assertImageCeiling(bytes: Uint8Array): void {
+  const message = imageTooLargeMessage(imageDimensions(bytes));
+  if (message) throw new ImageTooLargeError(message);
+}

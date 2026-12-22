@@ -20,6 +20,7 @@ import { EXAM_TOOLS } from "./exam-tools";
 import { STUDENT_TOOLS } from "./student-tools";
 import { ADMIN_TOOLS } from "./admin-tools";
 import { deleteUpload, listUploads, readUpload, stageUpload, type UploadStore } from "./uploads";
+import { imageDimensions, imageTooLargeMessage } from "../image-probe";
 import { DEFAULT_COHORT } from "../tenant";
 
 /** The cohort the calling request belongs to (see tenant.ts). The MCP server
@@ -418,12 +419,24 @@ async function resolveBodyText(ctx: McpCtx, inline: unknown, uploadId: unknown):
 }
 
 /** Resolve one asset entry: inline data URI, inline text, or a staged file. */
+/** Refuse an image whose header declares more pixels than any reader can
+ *  decode — the same ceiling the admin editor's upload route applies, at the
+ *  point where MCP bytes become a pack asset. Header-only and format-blind:
+ *  a non-image payload returns null and passes untouched. */
+function assertAssetCeiling(bytes: Uint8Array): void {
+  const tooLargeImage = imageTooLargeMessage(imageDimensions(bytes));
+  if (tooLargeImage) throw new ToolError(tooLargeImage);
+}
+
 async function resolveAssetPayload(ctx: McpCtx, asset: any): Promise<{ payload: Uint8Array | string; contentType: string }> {
   const rel = safeRelPath(asset?.path);
   const uploadId = typeof asset?.uploadId === "string" ? asset.uploadId.trim() : "";
   if (uploadId) {
     const staged = await readUpload(ctxUploadStore(ctx), ctx.userId, uploadId);
     if (!staged) throw new ToolError(`No staged upload '${uploadId}' for this token — upload the file first (POST /v1/mcp/upload, or call stage_upload)`);
+    // Staging refuses these at the door too; the second look covers bytes
+    // staged before that check existed.
+    assertAssetCeiling(staged.bytes);
     return {
       payload: staged.bytes,
       contentType: staged.contentType !== "application/octet-stream" ? staged.contentType : extContentType(rel, "application/octet-stream"),
@@ -431,6 +444,7 @@ async function resolveAssetPayload(ctx: McpCtx, asset: any): Promise<{ payload: 
   }
   if (typeof asset?.dataUri === "string" && asset.dataUri) {
     const decoded = decodeDataUri(asset.dataUri);
+    assertAssetCeiling(decoded.bytes);
     return {
       payload: decoded.bytes,
       contentType: decoded.mediaType !== "application/octet-stream" ? decoded.mediaType : extContentType(rel, "application/octet-stream"),

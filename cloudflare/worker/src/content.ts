@@ -25,6 +25,7 @@ import { resyncFromManifest, syncPublishedState } from "./search-index";
 import { QID_INDEX_FILE } from "./qid-index";
 import { r2Get } from "./shared/r2";
 import { base64ToBytes } from "./sync-docs";
+import { imageDimensions, imageTooLargeMessage } from "./image-probe";
 import { DEFAULT_COHORT } from "./tenant";
 import { manifestPropagationForKey } from "./upload-multipart";
 /* R2 key helpers */
@@ -68,6 +69,13 @@ export async function writeImportAssetsHttp(env: Env, r2Base: string, assets: un
         const bytes = base64ToBytes((comma === -1 ? uri : uri.slice(comma + 1)).replace(/\s+/g, ""));
         if (!bytes.length) throw new Error("Empty asset payload");
         if (bytes.length > ROUNDTRIP_ASSET_FILE_BYTES) throw new Error("Asset larger than 5 MB");
+        // The same header-only pixel ceiling the admin editor's upload route
+        // applies. This door stored a data URI byte-for-byte, so a bundle
+        // could carry an image whose header declares gigapixels into a pack
+        // every student's browser then tries to decode. Per-file, so one bad
+        // asset fails alone instead of the entry whose body already landed.
+        const tooLargeImage = imageTooLargeMessage(imageDimensions(bytes));
+        if (tooLargeImage) throw new Error(tooLargeImage);
         payload = bytes;
         const mime = meta.split(";")[0];
         contentType = mime && mime !== "application/octet-stream" ? mime : guessImageContentType(rel);

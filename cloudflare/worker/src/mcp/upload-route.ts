@@ -23,6 +23,7 @@
 
 import type { RateLimitBucket } from "../rate-buckets";
 import { verifyApiToken } from "./auth";
+import { ImageTooLargeError } from "../image-probe";
 import { MAX_UPLOAD_BYTES, deleteUpload, listUploads, stageUpload, type UploadStore } from "./uploads";
 import { readBinaryBody } from "../upload-multipart";
 
@@ -181,7 +182,11 @@ export async function handleMcpUploadRequest(
       );
     } catch (e: any) {
       const message = String(e?.message ?? e);
-      return deps.json({ error: message }, message.includes("cap") || message.includes("empty") ? 400 : 500, origin, log);
+      // A refused image is the caller's mistake, not a server fault: the file
+      // arrived whole and its header declares more pixels than a reader can
+      // decode. The type decides the status, not the wording of the sentence.
+      const refused = e instanceof ImageTooLargeError || message.includes("cap") || message.includes("empty");
+      return deps.json({ error: message }, refused ? 400 : 500, origin, log);
     }
   }
 

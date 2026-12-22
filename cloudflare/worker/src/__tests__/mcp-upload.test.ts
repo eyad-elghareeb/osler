@@ -10,6 +10,24 @@ import { ledgerFrom } from "../backfill-scope";
 
 const PACK_JSON = JSON.stringify({ questions: [{ id: "q1", question: "2+2?", options: ["3", "4"], correct: 1 }] });
 
+/** A real PNG header — enough for the probe, which reads IHDR and stops. */
+function pngBytes(width: number, height: number): Uint8Array {
+  const bytes = new Uint8Array(33);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(8, 13);
+  bytes.set([0x49, 0x48, 0x44, 0x52], 12);
+  view.setUint32(16, width);
+  view.setUint32(20, height);
+  return bytes;
+}
+
+function pngDataUri(width: number, height: number): string {
+  let binary = "";
+  for (const b of pngBytes(width, height)) binary += String.fromCharCode(b);
+  return `data:image/png;base64,${btoa(binary)}`;
+}
+
 function makeCtx(overrides: Partial<McpCtx> = {}): McpCtx {
   const stored = new Map<string, Uint8Array>();
   const encoder = new TextEncoder();
@@ -112,6 +130,15 @@ describe("staged uploads", () => {
     const missing = await tool(ctx, "create_content_pack", { contentType: "quiz", title: "Missing", bodyUploadId: "11111111-1111-4111-8111-111111111111" });
     expect(missing.isError).toBe(true);
     expect(missing.content[0].text).toContain("No staged upload");
+  });
+
+  it("refuses an image whose header declares a bomb, before it is staged", async () => {
+    const ctx = makeCtx();
+    const res = await tool(ctx, "stage_upload", { filename: "bomb.png", dataUri: pngDataUri(100_000, 100_000) });
+    expect(res.isError).toBe(true);
+    expect(JSON.stringify(res.content[0].text)).toContain("100000×100000");
+    // Refused at the door: nothing was staged, so no upload id can carry it on.
+    expect((await tool(ctx, "list_uploads", {})).structuredContent.count).toBe(0);
   });
 
   it("an asset can be a staged file too", async () => {
@@ -233,6 +260,21 @@ describe("the upload route", () => {
     );
     const staged = await res.json() as any;
     expect(staged).toMatchObject({ ok: true, filename: "pack.json", size: PACK_JSON.length });
+  });
+
+  it("refuses a staged bomb image with a 400, not a server error", async () => {
+    const { env } = makeRouteEnv();
+    const body = pngBytes(100_000, 100_000);
+    const res = await handleMcpUploadRequest(
+      new Request("https://host/v1/mcp/upload?filename=bomb.png", { method: "POST", headers: { ...auth, "content-type": "image/png" }, body }),
+      env,
+      "https://host",
+      log,
+      "1.2.3.4",
+      deps,
+    );
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(await res.json())).toContain("100000×100000");
   });
 
   it("refuses a student token and an unauthenticated request", async () => {

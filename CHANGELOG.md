@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### The pixel ceiling reaches the MCP and bundle-import doors
+
+`image-probe.ts` refused an image whose header declares gigapixels at the admin
+editor's upload route and nowhere else, so `stage_upload`, `upload_asset`,
+`import_content_packs` and the content-studio bundle import stored the same bytes and
+let every reader's browser try to decode them. The probe now runs where those bytes
+land: staging, the MCP asset resolver (which both asset tools go through), and the
+HTTP import writer. Same 12,000 px / 40 MP limits, header-only, no resize and no
+re-encode, so a legal image is stored exactly as it arrived; a refusal is an
+`ImageTooLargeError` and answers 400 rather than 500.
+
 ### A disabled engine stays disabled when the Worker cannot answer
 
 The engine switches live in the Worker; `public/osler.config.json` is a build input
