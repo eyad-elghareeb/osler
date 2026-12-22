@@ -544,7 +544,7 @@ export function ContentTab({
           </div>
           <h2 className="text-2xl md:text-3xl font-bold tracking-tight mb-1">
             {folder.title}
-          </h1>
+          </h2>
           <p className="text-sm text-muted-foreground">
             {t("qbank.home.packsCount", { n: fs.packs })} · {t("qbank.home.questions", { n: fs.questions })}
             {fs.attempted > 0 && (
