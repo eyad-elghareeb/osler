@@ -1703,7 +1703,7 @@ function FlashcardStudioInner({
                       </p>
                     </div>
                     <ContentCacheButton packId={node.uid} urls={packUrls} />
-                    <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-muted-foreground transition-colors ms-auto shrink-0" />
+                    <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-muted-foreground transition-colors ms-auto shrink-0 rtl-flip-x" />
                   </div>
                   {node.description && (
                     <p className="text-xs text-muted-foreground/70 line-clamp-2 mb-3">
@@ -2235,7 +2235,7 @@ function FlashcardStudioInner({
                         : t("flash.home.cards", { n: count })}
                     </p>
                   </div>
-                  <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-muted-foreground transition-colors ms-auto shrink-0" />
+                  <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-muted-foreground transition-colors ms-auto shrink-0 rtl-flip-x" />
                 </div>
                 {child.description && (
                   <p className="text-xs text-muted-foreground/70 line-clamp-2 mb-3">

@@ -1472,7 +1472,7 @@ function OsceStudioInner({
               {t("osce.folder.stats", { packs: fs.packs, stations: fs.stations })}
             </p>
           </div>
-          <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-primary transition-colors shrink-0" />
+          <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-primary transition-colors shrink-0 rtl-flip-x" />
         </button>
       </Motion.div>
     );
@@ -1744,7 +1744,7 @@ function OsceStudioInner({
               onClick={() => setPhase("select")}
               className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground mb-4 transition-colors"
             >
-              <ChevronLeft className="size-3.5" />
+              <ChevronLeft className="size-3.5 rtl-flip-x" />
               {t("osce.allScenarios")}
             </button>
 
@@ -2214,7 +2214,7 @@ function OsceStudioInner({
                         return n > 0 ? <span className="font-medium normal-case tracking-normal">({n})</span> : null;
                       })()}
                     </span>
-                    <ChevronRight className="size-3.5 group-hover:text-primary transition-colors" />
+                    <ChevronRight className="size-3.5 group-hover:text-primary transition-colors rtl-flip-x" />
                   </button>
                   {(activeCase.dataPresented?.images || []).length > 0 && (
                     <div className="mt-2 grid grid-cols-3 gap-1">
@@ -2339,7 +2339,7 @@ function OsceStudioInner({
                       return n > 0 ? <span className="text-2xs font-medium text-muted-foreground">({n})</span> : null;
                     })()}
                   </span>
-                  <ChevronRight className="size-3.5" />
+                  <ChevronRight className="size-3.5 rtl-flip-x" />
                 </button>
               </div>
             )}
