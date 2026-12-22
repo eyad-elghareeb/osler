@@ -3355,6 +3355,13 @@ export async function handleExamAssetRequest(
   // Per-isolate 60s memo, because one exam page is a burst of image requests and
   // this is one indexed read each time it misses. Keyed by attempt id, and
   // cleared wherever attempts go away (clearExamAssetAccessCache).
+  // ACCEPTED WINDOW: this memo is per isolate and lives 60 seconds, keyed by
+  // attempt id. It is cleared by clearExamAssetAccessCache() on the
+  // account-deletion path (account-deletion-complete.ts) and wherever attempts
+  // go away (the attempt-delete route in this file), so the worst case is a
+  // deletion in one isolate leaving another isolate serving that student for
+  // up to a minute. Bounded and deliberate; do not "fix" it with a D1 read per
+  // image, which is what it exists to avoid.
   const accessKey = verified.attemptId;
   const accessAt = examAssetAccessCache.get(accessKey);
   if (!accessAt || Date.now() - accessAt > EXAM_ASSET_ACCESS_TTL_MS) {
@@ -3419,6 +3426,20 @@ export async function handleExamAssetRequest(
   });
   obj.writeHttpMetadata(headers);
   const response = new Response(obj.body, { status: 200, headers });
+  // ACCEPTED WINDOW, and why no purge covers it. This entry is keyed on the
+  // request path with `?t=` dropped, and `purgeAssetEdges` (content.ts) only
+  // knows `content-files/...` keys mapped to `/v1/content/...`, so nothing
+  // deletes an exam-asset entry: EXAM_ASSET_EDGE_TTL_S below is the whole
+  // invalidation story. That was a decision, not an omission. A purge would
+  // have to run backwards from a written R2 key to the exams whose
+  // content_id maps to that r2_key_base and then to this route's path, and it
+  // would buy less than it looks: the browser copy is also `private,
+  // max-age=600`, so a student who already has the figure keeps it for the
+  // same ten minutes either way. And a wrong key in a second invalidation path
+  // deletes nothing, silently, on both sides. If the ten minutes ever bites,
+  // the cheap lever is this constant, not a purge: lowering it costs R2 reads
+  // and nothing else.
+  //
   // The browser copy stays `private`: the URL carries this student's ticket
   // and nothing between here and the tab should keep it. The EDGE copy has to
   // be cacheable, or the Cache API silently refuses to store it (a 413 under
