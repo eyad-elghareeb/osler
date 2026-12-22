@@ -13,13 +13,14 @@ No custom domain needed at all. The Gmail SMTP approach works with just a Gmail 
 
 The trade-off: emails will be sent from `yourname@gmail.com`. Recipients will see it came from Gmail. You cannot make it look like it came from `@yourbrand.com` without owning that domain — that is what the Resend path is for.
 
-> **Automated path:** the native Instance Manager
+> **Desktop app:** the native Instance Manager
 > (`native-instance-manager/`; it replaced the old Tauri admin app in 0.6.0)
-> does all of this for you — its Instance Generator sets email up for a new
-> instance, and **Cloud services → Email** publishes or removes the relay for
-> an existing one (relay deploy + secrets + private service binding +
-> APP_ORIGIN + migration + health check). The manual steps below are for
-> troubleshooting and for instances managed without the desktop app.
+> does not deploy this relay. Its **Cloud services → Email** section only
+> runs a local check — it validates the public app origin and that both
+> Worker config files (`cloudflare/email-worker/wrangler.toml` and
+> `cloudflare/worker/wrangler.toml`) are present, and changes nothing
+> ("Local check only", in the app's own words). Publishing or removing the
+> relay is manual: follow the steps below.
 
 ---
 

@@ -6,13 +6,18 @@ For the **full HTTP API reference**, see [`../../docs/api-reference.md`](../../d
 
 ## Deployment Steps
 
-### Method 1: Automated Deploy via the Instance Manager
+### Method 1: Deploy an existing instance via the Instance Manager
 
-Deploy from the native **Instance Manager** (`native-instance-manager/` in this
-repository; it replaced the old Tauri admin app in 0.6.0 — see
-[`../../docs/desktop-app.md`](../../docs/desktop-app.md)). Its Instance
-Generator provisions a new instance end to end, and **Run & Publish** /
-**Deploy** publishes an existing one (Pages site + Worker backend).
+Deploy an existing instance from the native **Instance Manager**
+(`native-instance-manager/` in this repository; it replaced the old Tauri
+admin app in 0.6.0 — see
+[`../../docs/desktop-app.md`](../../docs/desktop-app.md)).
+**Run & Publish → Deploy** publishes it: after a review of the target, it
+pushes the reviewed branch, triggers the Pages site, and deploys the Worker
+backend when the instance has one. The Instance Generator does not provision
+a new instance yet — its pipeline is not wired up and stops blocked at the
+first stage — so creating a new instance is not automated there; use the
+manual steps below.
 
 ### Method 2: Manual CLI Deploy
 
