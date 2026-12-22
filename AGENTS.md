@@ -349,6 +349,15 @@ The following typographic patterns are applied globally to `.osler-prose` and `.
 | `.osler-gradient-text` | Primary-to-primary-bright gradient fill | Brand moments — one per viewport (login wordmark, dashboard eyebrow). Reads `--primary-bright`, not `--accent`: accent is the neutral hover wash and would drain the gradient |
 | `.osler-table` | Refined table typography with `tabular-nums` on `.numeric` cells | Data-dense views (admin, QBank results) |
 | `.osler-noise` | Subtle SVG noise texture overlay (3% opacity) | Hero surfaces for tactile, premium feel |
+| `.osler-float-bottom` | Bottom offset for a floating surface: the pinned bar's height, never 0 | Toasts, hints, floating pills — see "Floating surfaces" |
+
+### Floating surfaces
+
+**A floating surface rests ABOVE the pinned bottom bar, never on top of a control in it.** If it would overlap a control, it moves up.
+
+Anything fixed to the viewport bottom — the toast viewport, the shortcut hint, a floating pill — takes `--osler-float-bottom` (`.osler-float-bottom`, or `bottom-[var(--osler-float-bottom)]` where a breakpoint variant is needed) and adds its own air with a margin. The value is `max(--osler-pinned-bottom, --osler-bottom-inset)`: a bar publishes its own height through `usePinnedBottomBar(ref)`, and a view with no bar falls back to the home-indicator inset. Fixed bars (the phone tab bar) and in-flow bars that own the bottom of a full-height column (the quiz action bar, the exam runner's `.rt-bot`) both register — the bar's position mode is irrelevant, owning the edge is what counts.
+
+Never hardcode `bottom-4` / `bottom-24` for a floating surface. The number is only right at the width it was written for: the achievement toast at `bottom-0` covered the quiz's primary button at 820 and 1280, and the shortcut hint at `sm:bottom-8` sat on that same button, while both were clear at 390.
 
 ### Typography hierarchy summary
 

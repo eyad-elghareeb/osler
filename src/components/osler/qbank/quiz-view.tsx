@@ -51,6 +51,7 @@ import { hasArabic } from "@/lib/osler/text-script";
 import { PeerChoicePercent } from "./peer-choice-percent";
 import type { QuestionChoiceStats } from "@/lib/osler/question-stats";
 import { WrittenEngineView, WrittenEvaluationPanel } from "./written-engine";
+import { usePinnedBottomBar } from "@/hooks/use-pinned-bottom-bar";
 import { OsceEngineView } from "./osce-engine-view";
 import { ReportTicketDialog } from "@/components/osler/report-ticket-dialog";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
@@ -666,6 +667,13 @@ export function QuizView({
   // colour the iOS status-bar strip paints (globals.css).
   const sessionBarRef = React.useRef<HTMLElement>(null);
   useTopSurfaceColor(sessionBarRef, []);
+  // Both action bars own the bottom edge of the screen (one at a time: the
+  // desktop row from lg, the touch row below it), so toasts, the shortcut hint
+  // and any floating pill rest above the bar instead of on its buttons.
+  const actionBarRef = React.useRef<HTMLElement>(null);
+  const deskActionBarRef = React.useRef<HTMLElement>(null);
+  usePinnedBottomBar(actionBarRef);
+  usePinnedBottomBar(deskActionBarRef);
 
   // Vertical snap navigation — handled by the reusable VerticalSnapGallery.
   // Works on touch (drag up/down) and desktop (wheel / trackpad), in both
@@ -2099,7 +2107,7 @@ export function QuizView({
 
           {/* Bottom action bar — desktop pointers only (tablets get the
               compact touch bar below: 40px targets + tools sheet). */}
-          <footer className="hidden lg:flex border-t border-border bg-card px-4 sm:px-6 py-2.5 items-center gap-2 shrink-0">
+          <footer ref={deskActionBarRef} className="hidden lg:flex border-t border-border bg-card px-4 sm:px-6 py-2.5 items-center gap-2 shrink-0">
             <Button variant="outline" size="sm" onClick={goPrev} disabled={session.current === 0} className="h-9 rounded-lg">
               <PrevChevron className="size-4 me-1" /> {t("common.previous")}
             </Button>
@@ -2231,7 +2239,7 @@ export function QuizView({
               via the tools sheet).
               Extra bottom padding (pb-[env+0.5rem]) ensures the action buttons
               clear the iOS home indicator with breathing room. */}
-          <footer className="lg:hidden border-t border-border bg-card px-3 pt-2 pb-[min(max(env(safe-area-inset-bottom,0px),0.75rem),2.5rem)] flex items-center gap-1.5 shrink-0 osler-tap-none">
+          <footer ref={actionBarRef} className="lg:hidden border-t border-border bg-card px-3 pt-2 pb-[min(max(env(safe-area-inset-bottom,0px),0.75rem),2.5rem)] flex items-center gap-1.5 shrink-0 osler-tap-none">
             <Button
               variant="outline" size="icon"
               onClick={goPrev} disabled={session.current === 0}
