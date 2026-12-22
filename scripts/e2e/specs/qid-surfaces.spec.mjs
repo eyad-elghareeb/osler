@@ -21,7 +21,10 @@
  * path, not the shipped file path - stubbing the wrong one is a flow that
  * silently tests the state it meant to replace.
  */
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { BASE } from "../lib/harness.mjs";
+import { UI_FIXTURE_PACK } from "../lib/world.mjs";
 
 const PACK_UID = "quiz-cardiology-acute-coronary";
 const PACK_PATH = "cardiology/acute-coronary";
@@ -94,13 +97,35 @@ async function barLine(page) {
  *
  * `edit` gets the parsed body and returns it; the route is fulfilled from that
  * body, so the app sees exactly what a real instance would send.
+ *
+ * The body comes from the same source the suite's stub serves it from
+ * (lib/world.mjs): the shipped file under `public/osler-content/`, or
+ * `UI_FIXTURE_PACK` for the fixture pack, which has no file. It is never
+ * fetched through the route: `route.fetch()` bypasses every route handler,
+ * the stub's included, and asks the static server for
+ * `/v1/content/qbank/.../questions.json` - a path only the stub answers. The
+ * server replies 404 HTML, and parsing that as JSON is the crash that took
+ * the suite down on dev.
  */
 async function servePack(page, packPath, edit) {
+  const body = packBody(packPath);
   await page.route(`**/v1/content/qbank/${packPath}/questions.json*`, async (route) => {
-    const response = await route.fetch();
-    const body = await response.json();
-    await route.fulfill({ response, json: edit(body) });
+    // A fresh clone per request: `edit` mutates what it is given, and the
+    // app may ask for the pack more than once.
+    await route.fulfill({ json: edit(structuredClone(body)) });
   });
+}
+
+/** The pack body the stub would serve for `packPath`, read at its source. */
+function packBody(packPath) {
+  if (packPath === FIXTURE_PACK_PATH) return structuredClone(UI_FIXTURE_PACK.questions);
+  const file = join(import.meta.dirname, "../../../public/osler-content/qbank", packPath, "questions.json");
+  if (!existsSync(file)) {
+    throw new Error(
+      `servePack: no shipped pack at ${file}, so /v1/content/qbank/${packPath}/questions.json has no body to rewrite`,
+    );
+  }
+  return JSON.parse(readFileSync(file, "utf8"));
 }
 
 /** Strip every number, the way a pack published before the stamp looks. */
