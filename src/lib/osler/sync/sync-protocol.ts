@@ -5,7 +5,6 @@
  * v3 wire format:
  *   "QTV3!" + <10-digit-b64len> + "!" + <8-hex-crc32> + "!" + <lz-base64>
  *
- * QR multi-part prefix:  "qtp:<seq>:<total>:<chunk>"
  * P2P frame prefix:      "QTF:<seq>:<total>:<chunk>"
  * P2P end marker:        "QTF:END"
  */
@@ -16,10 +15,8 @@ export const SYNC_PROTOCOL_VERSION = "QTV3";
 
 export const P2P_PREFIX = "QTF:";
 export const P2P_END = "QTF:END";
-export const QR_PREFIX = "qtp:";
 
 export const P2P_CHUNK_SIZE = 16_384;
-export const QR_CHUNK_SIZE = 700;
 export const MQTT_RELAY_MAX = 262_144;
 
 /** Hard size cap on the wire-format payload — protects against OOM / main-
@@ -259,39 +256,6 @@ export function parseP2PFrame(raw: string): P2PFrame | "END" | null {
   if (raw === P2P_END) return "END";
   if (typeof raw !== "string" || !raw.startsWith(P2P_PREFIX)) return null;
   const body = raw.substring(P2P_PREFIX.length);
-  const firstColon = body.indexOf(":");
-  const secondColon = body.indexOf(":", firstColon + 1);
-  if (firstColon < 0 || secondColon < 0) return null;
-  const seq = parseInt(body.substring(0, firstColon), 10);
-  const total = parseInt(body.substring(firstColon + 1, secondColon), 10);
-  const data = body.substring(secondColon + 1);
-  if (isNaN(seq) || isNaN(total) || seq < 1 || total < 1 || seq > total) return null;
-  return { seq, total, data };
-}
-
-/* ── QR chunking ─────────────────────────────────────────────────────── */
-
-export interface QRChunk {
-  seq: number;
-  total: number;
-  data: string;
-}
-
-export function frameForQR(wire: string): string[] {
-  if (wire.length <= QR_CHUNK_SIZE) return [wire];
-  const chunks: string[] = [];
-  const total = Math.ceil(wire.length / QR_CHUNK_SIZE);
-  for (let i = 0; i < total; i++) {
-    const chunk = wire.substring(i * QR_CHUNK_SIZE, (i + 1) * QR_CHUNK_SIZE);
-    chunks.push(`${QR_PREFIX}${i + 1}:${total}:${chunk}`);
-  }
-  return chunks;
-}
-
-export function parseQRChunk(text: string): QRChunk | null {
-  if (typeof text !== "string") return null;
-  if (!text.startsWith(QR_PREFIX)) return { seq: 1, total: 1, data: text };
-  const body = text.substring(QR_PREFIX.length);
   const firstColon = body.indexOf(":");
   const secondColon = body.indexOf(":", firstColon + 1);
   if (firstColon < 0 || secondColon < 0) return null;

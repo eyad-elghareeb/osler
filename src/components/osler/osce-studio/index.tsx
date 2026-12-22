@@ -1411,7 +1411,7 @@ function OsceStudioInner({
             <div className="flex items-center gap-1.5 shrink-0">
               <ContentCacheButton packId={node.uid} urls={packUrls} />
               <span className="text-2xs font-medium text-muted-foreground tabular-nums">
-                {stationCount} {stationCount === 1 ? "station" : "stations"}
+                {stationCount === 1 ? t("osce.home.oneStation") : t("osce.home.stationsCount", { n: stationCount })}
               </span>
               <ArrowRight className="size-3.5 text-muted-foreground group-hover:text-primary group-hover:translate-x-0.5 transition-[border-color,box-shadow,background-color,transform,width]" />
             </div>
@@ -1472,7 +1472,7 @@ function OsceStudioInner({
               {t("osce.folder.stats", { packs: fs.packs, stations: fs.stations })}
             </p>
           </div>
-          <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-primary transition-colors shrink-0" />
+          <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-primary transition-colors shrink-0 rtl-flip-x" />
         </button>
       </Motion.div>
     );
@@ -1646,7 +1646,7 @@ function OsceStudioInner({
                 {folder.title}
               </h1>
               <p className="text-sm text-muted-foreground">
-                {fs.packs} {fs.packs === 1 ? "pack" : "packs"} · {fs.stations} {fs.stations === 1 ? "station" : "stations"}
+                {t("osce.folder.stats", { packs: fs.packs, stations: fs.stations })}
               </p>
             </div>
 
@@ -1744,7 +1744,7 @@ function OsceStudioInner({
               onClick={() => setPhase("select")}
               className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground mb-4 transition-colors"
             >
-              <ChevronLeft className="size-3.5" />
+              <ChevronLeft className="size-3.5 rtl-flip-x" />
               {t("osce.allScenarios")}
             </button>
 
@@ -1785,7 +1785,7 @@ function OsceStudioInner({
                   </div>
                   <div>
                     <div className="font-semibold text-sm">{p.name}</div>
-                    <div className="text-xs text-muted-foreground">{t("osce.session.patientMeta", { age: p.age, gender: p.gender })}</div>
+                    <div className="text-xs text-muted-foreground">{t("osce.session.patientMeta", { age: p.age, gender: t(p.gender === "female" ? "osce.gender.female" : "osce.gender.male") })}</div>
                   </div>
                 </div>
               </div>
@@ -1818,7 +1818,7 @@ function OsceStudioInner({
             {/* Stats row */}
             <div className="grid grid-cols-3 gap-3 mb-6" data-walkthrough="osce-stats">
               {[
-                { icon: Clock, val: dur + " min", label: t("osce.session.timeLimit") },
+                { icon: Clock, val: t("osce.home.time", { n: dur }), label: t("osce.session.timeLimit") },
                 { icon: Activity, val: String(MAX_TURNS), label: t("osce.session.maxTurns") },
                 { icon: BarChart3, val: "AI", label: t("osce.session.examiner") },
               ].map(({ icon: Icon, val, label }) => (
@@ -2189,7 +2189,7 @@ function OsceStudioInner({
                     <div className="text-2xs text-muted-foreground truncate">
                       {isDataInterp
                         ? activeCase.examiner?.title || "Consultant"
-                        : `${p.age}y · ${p.gender} · ${activeCase.specialty}`}
+                        : `${p.age}y · ${t(p.gender === "female" ? "osce.gender.female" : "osce.gender.male")} · ${activeCase.specialty}`}
                     </div>
                   </div>
                 </div>
@@ -2214,7 +2214,7 @@ function OsceStudioInner({
                         return n > 0 ? <span className="font-medium normal-case tracking-normal">({n})</span> : null;
                       })()}
                     </span>
-                    <ChevronRight className="size-3.5 group-hover:text-primary transition-colors" />
+                    <ChevronRight className="size-3.5 group-hover:text-primary transition-colors rtl-flip-x" />
                   </button>
                   {(activeCase.dataPresented?.images || []).length > 0 && (
                     <div className="mt-2 grid grid-cols-3 gap-1">
@@ -2339,7 +2339,7 @@ function OsceStudioInner({
                       return n > 0 ? <span className="text-2xs font-medium text-muted-foreground">({n})</span> : null;
                     })()}
                   </span>
-                  <ChevronRight className="size-3.5" />
+                  <ChevronRight className="size-3.5 rtl-flip-x" />
                 </button>
               </div>
             )}
@@ -2545,7 +2545,7 @@ function OsceStudioInner({
                     }
                   }}
                   aria-label={isDataInterp ? t("osce.answerExaminer") : t("osce.askPatient")}
-                  placeholder={isDataInterp ? "Answer the examiner's question…" : "Ask the patient a question…"}
+                  placeholder={isDataInterp ? t("osce.answerExaminer") + "…" : t("osce.askPatient") + "…"}
                   rows={1}
                   enterKeyHint="send"
                   className="flex-1 resize-none min-h-[40px] max-h-[120px] px-3 py-2 rounded-xl border border-border bg-background text-sm outline-none focus:border-primary/60 focus:ring-2 focus:ring-primary/10 transition-[border-color,box-shadow,background-color,transform,width] placeholder:text-muted-foreground"
@@ -2562,7 +2562,7 @@ function OsceStudioInner({
                   disabled={sending || streamingText !== null || !inputText.trim()}
                   className="h-10 px-4 rounded-xl bg-primary text-primary-foreground font-medium text-sm hover:bg-primary/90 transition-[border-color,box-shadow,background-color,transform,width] disabled:opacity-30 disabled:cursor-not-allowed active:scale-95 shrink-0 flex items-center gap-1.5"
                 >
-                  {sending ? <Loader2 className="size-4 animate-spin" /> : <><Send className="size-3.5" />Send</>}
+                  {sending ? <Loader2 className="size-4 animate-spin" /> : <><Send className="size-3.5 rtl-flip-x" />{t("common.send")}</>}
                 </button>
               </div>
 
@@ -2589,7 +2589,7 @@ function OsceStudioInner({
                     className="h-7 px-2.5 rounded-md border border-border text-2xs text-muted-foreground hover:border-destructive/40 hover:text-destructive transition-colors flex items-center gap-1"
                   >
                     <RotateCcw className="size-3" />
-                    Reset
+                    {t("common.reset")}
                   </button>
                 </div>
               </div>
@@ -2605,7 +2605,7 @@ function OsceStudioInner({
               speakerRole={
                 isDataInterp
                   ? activeCase.examiner?.title || activeCase.specialty
-                  : `${p.age}y · ${p.gender} · ${activeCase.specialty}`
+                  : `${p.age}y · ${t(p.gender === "female" ? "osce.gender.female" : "osce.gender.male")} · ${activeCase.specialty}`
               }
               orbState={presenceOrbState}
               voicePhase={voicePhase}

@@ -1494,6 +1494,29 @@ html[data-wco-left="on"] .osler-titlebar-safe-x {
 html[data-wco="on"] [data-slot="sheet-content"][data-side="right"] .osler-sheet-close {
   margin-inline-end: var(--osler-controls-w, calc(100vi - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vi)));
 }
+/* The full-screen image lightbox pins its close button to the physical
+ * top-right (inline `right`, 1rem from the top) — under the overlay that
+ * is exactly the caption-controls column, and --osler-top-inset is 0 on
+ * WCO so nothing pushes it clear: the native minimise/maximise/close
+ * buttons draw over it and eat its clicks. Shift it left by the measured
+ * controls column (same fallback as the bars/sheet). Physical margin,
+ * because the button's inline offset is physical right and the caption
+ * controls never mirror in RTL. The zoom indicator mirrors this on
+ * platforms whose controls sit on the left. */
+html[data-wco="on"] .osler-lightbox-close {
+  margin-right: var(--osler-controls-w, calc(100vi - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vi)));
+}
+html[data-wco-left="on"] .osler-lightbox-indicator {
+  margin-left: var(--osler-controls-left);
+}
+/* The lightbox covers the WCO bar, but app-region drag is geometric: the
+ * bar's drag surface would still claim the titlebar strip above the
+ * modal and swallow clicks meant for the image/close row. Opt the whole
+ * modal out of dragging while it is open. */
+html[data-wco="on"] .osler-lightbox {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
 /* Drag surface: the whole bar grabs the window; interactive controls
  * opt back out. -webkit- prefix for the long-standing Chromium support.
  * The opt-back list is deliberately defensive: today every interactive

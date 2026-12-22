@@ -2169,7 +2169,7 @@ impl Configure {
                                     "method",
                                     &mut open,
                                     &mut d.sync_method,
-                                    &[("network", "network"), ("qr", "qr"), ("file", "file")],
+                                    &[("network", "network"), ("file", "file")],
                                 );
                             });
                             ui.allocate_ui_with_layout(Vec2::new(cell, 58.0), column(lang), |ui| {

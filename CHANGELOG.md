@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Image viewer clears the window controls on desktop PWA
+
+In the installed desktop app (Window Controls Overlay), the full-screen
+image viewer's close button sat underneath the native minimise/maximise/
+close buttons in the top-right corner. It now shifts clear of that column,
+the zoom indicator clears left-side window controls, and the viewer no
+longer lets the titlebar drag region swallow clicks along the top edge.
+
 ### Q-Bank builder starts with sources, and reads lighter on phones
 
 The Custom test builder now opens with the source packs (step 1) and puts

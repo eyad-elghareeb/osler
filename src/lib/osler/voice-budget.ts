@@ -117,16 +117,25 @@ export function formatUsd(value: number): string {
   return `$${value.toFixed(2)}`;
 }
 
-/** The one-line answer the screen puts beside the caps. */
-export function budgetSentence(view: VoiceBudgetView): string {
-  if (view.cannotStart) return "No station fits under the money cap: every session will be refused.";
-  if (view.allowedStations === null) return "No ceiling is set: the instance's balance is the only limit.";
-  const stations = view.allowedStations === 1 ? "1 station" : `${view.allowedStations} stations`;
-  const because =
-    view.bindsFirst === "minutes"
-      ? "the minute cap"
-      : view.bindsFirst === "student_money"
-        ? "the per-student budget"
-        : "the instance budget";
-  return `${stations} a day, because ${because} is reached first.`;
+/**
+ * The one-line answer the screen puts beside the caps, as a descriptor the
+ * screen translates. This module stays language-free: returning a finished
+ * English sentence put English prose inside the Arabic panel, where the bidi
+ * algorithm reordered it ("...reached first 3" with the full stop leading).
+ * The count and the binding ceiling travel as data so `t()` can isolate
+ * them inside whichever language renders the sentence.
+ */
+export type VoiceBudgetSentence =
+  | { kind: "cannotStart" }
+  | { kind: "noCeiling" }
+  | {
+      kind: "stations";
+      count: number;
+      bindsFirst: Exclude<VoiceBudgetView["bindsFirst"], "none">;
+    };
+
+export function voiceBudgetSentence(view: VoiceBudgetView): VoiceBudgetSentence {
+  if (view.cannotStart) return { kind: "cannotStart" };
+  if (view.allowedStations === null || view.bindsFirst === "none") return { kind: "noCeiling" };
+  return { kind: "stations", count: view.allowedStations, bindsFirst: view.bindsFirst };
 }

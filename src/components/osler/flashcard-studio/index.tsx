@@ -1698,12 +1698,12 @@ function FlashcardStudioInner({
                       <h3 className="font-semibold truncate">{node.title}</h3>
                       <p className="text-xs text-muted-foreground">
                         {isBranch
-                          ? t("flash.home.subdecks", { n: node.items.length })
-                          : t("flash.home.cards", { n: totalCards })}
+                          ? node.items.length === 1 ? t("flash.home.oneSubdeck") : t("flash.home.subdecks", { n: node.items.length })
+                          : totalCards === 1 ? t("flash.home.oneCard") : t("flash.home.cards", { n: totalCards })}
                       </p>
                     </div>
                     <ContentCacheButton packId={node.uid} urls={packUrls} />
-                    <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-muted-foreground transition-colors ms-auto shrink-0" />
+                    <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-muted-foreground transition-colors ms-auto shrink-0 rtl-flip-x" />
                   </div>
                   {node.description && (
                     <p className="text-xs text-muted-foreground/70 line-clamp-2 mb-3">
@@ -2231,11 +2231,11 @@ function FlashcardStudioInner({
                     <h3 className="font-semibold truncate">{child.title}</h3>
                     <p className="text-xs text-muted-foreground">
                       {isBranch
-                        ? t("flash.home.subdecks", { n: child.items.length })
-                        : t("flash.home.cards", { n: count })}
+                        ? child.items.length === 1 ? t("flash.home.oneSubdeck") : t("flash.home.subdecks", { n: child.items.length })
+                        : count === 1 ? t("flash.home.oneCard") : t("flash.home.cards", { n: count })}
                     </p>
                   </div>
-                  <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-muted-foreground transition-colors ms-auto shrink-0" />
+                  <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-muted-foreground transition-colors ms-auto shrink-0 rtl-flip-x" />
                 </div>
                 {child.description && (
                   <p className="text-xs text-muted-foreground/70 line-clamp-2 mb-3">
