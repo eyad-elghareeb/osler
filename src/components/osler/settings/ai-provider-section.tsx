@@ -377,7 +377,11 @@ export function AiProviderSettingsSection() {
       <Card className="p-6 space-y-4">
         <h3 className="text-sm font-semibold">{t("admin.ai.caps.title")}</h3>
         <p className="text-xs text-muted-foreground">{t("admin.ai.caps.desc")}</p>
-        <div className="grid gap-3 sm:grid-cols-3">
+        {/* Two columns until lg: this card sits inside two sidebars (the
+            admin shell's 240px and settings' 220px), so at 820px the card
+            is ~239px wide and three columns left each cap field ~72px -
+            too narrow to read the value being edited. */}
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {([
             ["instanceUsdPerDay", "admin.ai.caps.instanceDay", "admin.ai.caps.atDay", capState?.spend.instanceUsdToday],
             ["instanceUsdPerMonth", "admin.ai.caps.instanceMonth", "admin.ai.caps.atMonth", capState?.spend.instanceUsdThisMonth],
@@ -519,7 +523,9 @@ export function AiProviderSettingsSection() {
                   </FormField>
                 </div>
 
-                <div className="grid gap-3 sm:grid-cols-3">
+                {/* Same two-until-lg step as the caps grid above: three
+                    columns at 820px clipped these budget values. */}
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   <FormField label={t("admin.ai.voice.minutes")} htmlFor="ai-voice-minutes">
                     <Input
                       id="ai-voice-minutes"
