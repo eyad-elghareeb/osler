@@ -12,6 +12,7 @@ import {
   toolAllowedForScope,
   toolKind,
   verifyProposal,
+  type AssistantStatusEvent,
   type ModelReply,
   type Proposal,
 } from "../ai-assistant";
@@ -104,7 +105,12 @@ interface Scripted {
 
 async function drive(
   replies: ModelReply[],
-  options: { scope?: "admin" | "content_admin"; toolResults?: Record<string, unknown>; maxSteps?: number } = {},
+  options: {
+    scope?: "admin" | "content_admin";
+    toolResults?: Record<string, unknown>;
+    maxSteps?: number;
+    onStatus?: (event: AssistantStatusEvent) => void;
+  } = {},
 ): Promise<{ result: Awaited<ReturnType<typeof runAssistant>>; ran: Scripted["ran"] }> {
   const ran: Scripted["ran"] = [];
   let index = 0;
@@ -112,6 +118,7 @@ async function drive(
     scope: options.scope ?? "admin",
     messages: [{ role: "user", content: "how many packs are pending?" }],
     maxSteps: options.maxSteps,
+    onStatus: options.onStatus,
     callModel: async () => replies[Math.min(index++, replies.length - 1)],
     runTool: async (name, args) => {
       ran.push({ name, args });
@@ -216,6 +223,94 @@ describe("the gate: reads run, writes wait", () => {
     );
     expect(result.kind).toBe("content");
     if (result.kind === "content") expect(result.content).toMatch(/stopped/i);
+  });
+});
+
+/* ── 3b. Status: the waiting line names what is running ───────────────── */
+
+describe("status events", () => {
+  it("announces thinking, then each read as it runs, then thinking again", async () => {
+    const events: AssistantStatusEvent[] = [];
+    const { result } = await drive(
+      [
+        { toolCalls: [{ id: "c1", name: "list_review_queue", args: { limit: 5 } }] },
+        { content: "Three packs are pending." },
+      ],
+      { onStatus: (event) => events.push(event) },
+    );
+    expect(result.kind).toBe("content");
+    expect(events).toEqual([
+      { type: "status", phase: "thinking" },
+      { type: "status", phase: "tool", tool: "list_review_queue", kind: "read" },
+      { type: "status", phase: "thinking" },
+    ]);
+  });
+
+  it("names the tool and nothing else: no arguments ride along", async () => {
+    const events: AssistantStatusEvent[] = [];
+    await drive(
+      [
+        { toolCalls: [{ id: "c1", name: "get_ticket", args: { ticketId: "t-secret-1", note: "do not show" } }] },
+        { content: "Here is the ticket." },
+      ],
+      { onStatus: (event) => events.push(event) },
+    );
+    const toolEvent = events.find((event) => event.phase === "tool")!;
+    expect(Object.keys(toolEvent).sort()).toEqual(["kind", "phase", "tool", "type"]);
+    expect(JSON.stringify(events)).not.toContain("t-secret-1");
+    expect(JSON.stringify(events)).not.toContain("do not show");
+  });
+
+  it("does not announce a write: it is waiting for the admin, not running", async () => {
+    const events: AssistantStatusEvent[] = [];
+    const { result, ran } = await drive(
+      [{ toolCalls: [{ id: "c1", name: "publish_content", args: { id: "pack-1" } }] }],
+      { onStatus: (event) => events.push(event) },
+    );
+    expect(result.kind).toBe("proposal");
+    expect(ran).toEqual([]);
+    expect(events).toEqual([{ type: "status", phase: "thinking" }]);
+  });
+
+  it("does not announce a tool the scope may not run", async () => {
+    const events: AssistantStatusEvent[] = [];
+    const { result, ran } = await drive(
+      [
+        { toolCalls: [{ id: "c1", name: "get_audit_trail", args: {} }] },
+        { content: "I cannot reach that." },
+      ],
+      { scope: "content_admin", onStatus: (event) => events.push(event) },
+    );
+    expect(result.kind).toBe("content");
+    expect(ran).toEqual([]);
+    expect(events.filter((event) => event.phase === "tool")).toEqual([]);
+  });
+
+  it("does not announce a tool that does not exist", async () => {
+    const events: AssistantStatusEvent[] = [];
+    const { result, ran } = await drive(
+      [{ toolCalls: [{ id: "c1", name: "invented_tool", args: {} }] }],
+      { onStatus: (event) => events.push(event) },
+    );
+    expect(result.kind).toBe("refused");
+    expect(ran).toEqual([]);
+    expect(events).toEqual([{ type: "status", phase: "thinking" }]);
+  });
+
+  it("a status listener that throws does not fail the turn", async () => {
+    const { result, ran } = await drive(
+      [
+        { toolCalls: [{ id: "c1", name: "list_tickets", args: {} }] },
+        { content: "No open tickets." },
+      ],
+      {
+        onStatus: () => {
+          throw new Error("client went away");
+        },
+      },
+    );
+    expect(ran.map((call) => call.name)).toEqual(["list_tickets"]);
+    expect(result.kind).toBe("content");
   });
 });
 

@@ -24,6 +24,11 @@ import {
   onCohortEcho,
   type CohortEcho,
 } from "@/components/osler/admin/admin-api/cohort";
+import {
+  parseAssistantStreamLine,
+  type AssistantActivity,
+} from "@/components/osler/admin/admin-assistant-protocol";
+import { splitLines } from "@/lib/osler/ai-instance-protocol";
 
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -1333,6 +1338,65 @@ export type AiAssistantReply =
     }
   | { kind: "refused"; reason: string; tool?: string };
 
+/**
+ * One assistant turn, streamed so the window can name what is running.
+ *
+ * The worker answers NDJSON status lines and one closing result line. A
+ * worker that predates the stream ignores the flag and answers the result as
+ * plain JSON; that answer is accepted as-is, so the panel and the worker can
+ * ship in either order and the worst case is the old generic waiting line.
+ */
+async function assistantTurn(
+  messages: Array<{ role: string; content: string }>,
+  onActivity?: (activity: AssistantActivity) => void,
+): Promise<AiAssistantReply> {
+  const enabled = await cloudEnabled();
+  if (!enabled) throw new AdminApiError(503, "Cloud features are disabled");
+  const base = await getApiBase();
+  const session = readCloudSession();
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (session?.token) headers["authorization"] = `Bearer ${session.token}`;
+  const res = await fetch(`${base}/v1/admin/ai/assistant`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ messages, stream: true }),
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new AdminApiError(res.status, data.error ?? "Request failed");
+  }
+  const contentType = res.headers.get("content-type") ?? "";
+  if (!contentType.includes("application/x-ndjson") || !res.body) {
+    return (await res.json()) as AiAssistantReply;
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let reply: AiAssistantReply | null = null;
+  const take = (line: string) => {
+    const frame = parseAssistantStreamLine(line);
+    if (!frame) return;
+    if (frame.type === "status") onActivity?.(frame.activity);
+    else if (frame.type === "result") reply = frame.result as AiAssistantReply;
+    else throw new AdminApiError(frame.status ?? 502, frame.error);
+  };
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const split = splitLines(buffer, decoder.decode(value, { stream: true }));
+      buffer = split.rest;
+      for (const line of split.lines) take(line);
+    }
+    if (buffer.trim()) take(buffer);
+  } finally {
+    reader.releaseLock();
+  }
+  if (!reply) throw new AdminApiError(502, "The assistant's answer was cut off");
+  return reply;
+}
+
 export interface AiUsage {
   today: {
     instanceTokens: number;
@@ -1400,9 +1464,13 @@ export const aiApi = {
         priceMicrosPerMin: number;
       };
     }>("/v1/admin/ai/voice"),
-  /** One assistant turn. Reads run; a write comes back as a proposal. */
-  assistant: (messages: Array<{ role: string; content: string }>) =>
-    authedFetch<AiAssistantReply>("/v1/admin/ai/assistant", "POST", { messages }),
+  /** One assistant turn. Reads run; a write comes back as a proposal.
+   *  `onActivity` hears each phase as it starts, so the waiting line can
+   *  name the tool that is running. */
+  assistant: (
+    messages: Array<{ role: string; content: string }>,
+    onActivity?: (activity: AssistantActivity) => void,
+  ) => assistantTurn(messages, onActivity),
   /** Instance spend per UTC day, from the ledger the caps enforce. */
   usageDaily: (days = 14) =>
     authedFetch<{ days: Array<{ day: string; usd: number; tokens: number }>; capUsdPerDay: number | null }>(
