@@ -36,7 +36,6 @@
     "scripts/test-osce-live-errors.mjs",
     "scripts/test-markdown-pipeline-retry.mjs",
     "scripts/test-osce-mic-worklet.mjs",
-    "scripts/test-panel-dock-sides.mjs",
     "scripts/test-uworld-topbar-inset.mjs",
     "scripts/audit-i18n-parity.mjs",
     "scripts/gen-exams-schema.mjs",
@@ -191,5 +190,5 @@
     "scripts/strip-public-config.mjs"
   ],
   "note": "Checks in the build/prebuild chain that do not declare a CLAIM yet. This list can only shrink: a script with a claim is reported so its entry is deleted. See scripts/lib/claim.mjs for the rule.",
-  "expectedCount": 189
+  "expectedCount": 188
 }

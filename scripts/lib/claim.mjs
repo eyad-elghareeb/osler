@@ -18,8 +18,8 @@
  *
  * WHAT THIS DOES NOT DO, and the header of the audit says it too: it proves the
  * SENTENCE does not claim behaviour, not that the source assertion is a good one.
- * test-panel-dock-sides would pass this rule after a rename while still failing
- * for the wrong reason on a legitimate variant list. The rule makes the
+ * test-panel-dock-sides would have passed this rule while still failing for the wrong reason on a legitimate variant list; fixing that
+ * assertion was a separate change from giving it a claim. The rule makes the
  * difference between an audit and a test visible; it does not make an audit a
  * test.
  */
