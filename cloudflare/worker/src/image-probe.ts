@@ -133,3 +133,24 @@ export function assertImageCeiling(bytes: Uint8Array): void {
   const message = imageTooLargeMessage(imageDimensions(bytes));
   if (message) throw new ImageTooLargeError(message);
 }
+
+/** What a screen actually needs: a question figure is drawn at most one full
+ *  column wide on a 2x display, which is ~2560 device pixels. Past that the
+ *  extra pixels are downloaded and decoded for nothing. Advisory only — a
+ *  radiology film may legitimately be opened at 100% — so nothing refuses on
+ *  these numbers; they exist so a caller can say what it stored. */
+export const DISPLAY_SANE_SIDE = 2560;
+export const DISPLAY_SANE_PIXELS = 4_000_000;
+
+/** A sentence for an image that is legal but far bigger than any display, or
+ *  null when it is within a sane size (or is not a recognised image). */
+export function imageDisplayAdvisory(dim: ImageDimensions | null): string | null {
+  if (!dim) return null;
+  const pixels = dim.width * dim.height;
+  if (dim.width <= DISPLAY_SANE_SIDE && dim.height <= DISPLAY_SANE_SIDE && pixels <= DISPLAY_SANE_PIXELS) return null;
+  return (
+    `Stored as-is at ${dim.width}×${dim.height} (${(pixels / 1e6).toFixed(1)} MP). ` +
+    `That is far above any display size (${DISPLAY_SANE_SIDE} px on the long side is enough), ` +
+    `so every student downloads and decodes the extra pixels. Consider resizing before uploading — nothing here shrinks it.`
+  );
+}

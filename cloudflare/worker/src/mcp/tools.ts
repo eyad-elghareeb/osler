@@ -20,7 +20,7 @@ import { EXAM_TOOLS } from "./exam-tools";
 import { STUDENT_TOOLS } from "./student-tools";
 import { ADMIN_TOOLS } from "./admin-tools";
 import { deleteUpload, listUploads, readUpload, stageUpload, type UploadStore } from "./uploads";
-import { imageDimensions, imageTooLargeMessage } from "../image-probe";
+import { imageDimensions, imageTooLargeMessage, imageDisplayAdvisory } from "../image-probe";
 import { DEFAULT_COHORT } from "../tenant";
 
 /** The cohort the calling request belongs to (see tenant.ts). The MCP server
@@ -426,6 +426,23 @@ async function resolveBodyText(ctx: McpCtx, inline: unknown, uploadId: unknown):
 function assertAssetCeiling(bytes: Uint8Array): void {
   const tooLargeImage = imageTooLargeMessage(imageDimensions(bytes));
   if (tooLargeImage) throw new ToolError(tooLargeImage);
+}
+
+/** What to say about an image stored as-is: its real dimensions, and a nudge
+ *  when it is far above any display size. Never a refusal — the ceiling is the
+ *  only thing that refuses — but a 12 MP phone photo used to become a slow
+ *  page in silence, and the author cannot fix what nobody told them about. */
+function imageFacts(bytes: Uint8Array): {
+  image?: { width: number; height: number; megapixels: number };
+  advisory?: string;
+} {
+  const dim = imageDimensions(bytes);
+  if (!dim) return {};
+  const advisory = imageDisplayAdvisory(dim);
+  return {
+    image: { width: dim.width, height: dim.height, megapixels: Number(((dim.width * dim.height) / 1e6).toFixed(1)) },
+    ...(advisory ? { advisory } : {}),
+  };
 }
 
 async function resolveAssetPayload(ctx: McpCtx, asset: any): Promise<{ payload: Uint8Array | string; contentType: string }> {
@@ -1531,7 +1548,7 @@ export const TOOLS: ToolDef[] = [
       try {
         const staged = await stageUpload(ctxUploadStore(ctx), ctx.userId, { filename, bytes });
         await ctx.audit("mcp_stage_upload", null, { filename: staged.filename, size: staged.size, via: "mcp" });
-        return { ok: true, ...staged, note: "Quote this uploadId wherever a body or asset is accepted — the file bytes never have to travel through the conversation." };
+        return { ok: true, ...staged, ...imageFacts(bytes), note: "Quote this uploadId wherever a body or asset is accepted — the file bytes never have to travel through the conversation." };
       } catch (e: any) {
         throw new ToolError(String(e?.message ?? e));
       }
@@ -1933,7 +1950,7 @@ export const TOOLS: ToolDef[] = [
       await bucket.put(key, resolved.payload as any, { httpMetadata: { contentType: resolved.contentType } });
       await ctx.env.DB.prepare("UPDATE content_objects SET updated_at = ? WHERE id = ?").bind(now(), obj.id).run();
       await ctx.audit("mcp_upload_asset", obj.id, { key, via: "mcp" });
-      return { ok: true, key, relPath: rel };
+      return { ok: true, key, relPath: rel, ...(typeof resolved.payload === "string" ? {} : imageFacts(resolved.payload)) };
     },
   },
   {

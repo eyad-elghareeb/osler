@@ -141,6 +141,27 @@ describe("staged uploads", () => {
     expect((await tool(ctx, "list_uploads", {})).structuredContent.count).toBe(0);
   });
 
+  it("says what it stored when a legal image is far above any display size", async () => {
+    const ctx = makeCtx();
+    const staged = await tool(ctx, "stage_upload", { filename: "photo.png", dataUri: pngDataUri(4032, 3024) });
+    const body = staged.structuredContent;
+    expect(body.image).toMatchObject({ width: 4032, height: 3024, megapixels: 12.2 });
+    expect(body.advisory).toContain("Stored as-is at 4032×3024");
+  });
+
+  it("says nothing extra for an image within a sane display size", async () => {
+    const ctx = makeCtx();
+    const staged = await tool(ctx, "stage_upload", { filename: "fig.png", dataUri: pngDataUri(1200, 800) });
+    expect(staged.structuredContent.image).toMatchObject({ width: 1200, height: 800 });
+    expect(staged.structuredContent.advisory).toBeUndefined();
+  });
+
+  it("upload_asset carries the same advisory for a big inline image", async () => {
+    const ctx = makeCtx();
+    const out = await tool(ctx, "upload_asset", { id: "11111111-1111-4111-8111-111111111111", path: "images/photo.png", dataUri: pngDataUri(4032, 3024) });
+    expect(out.structuredContent.advisory).toContain("4032×3024");
+  });
+
   it("an asset can be a staged file too", async () => {
     const ctx = makeCtx();
     const staged = await tool(ctx, "stage_upload", { filename: "fig-1.png", dataUri: "data:image/png;base64,aGVsbG8=" });

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### An image stored as-is says how big it is
+
+The MCP door refuses the absurd now, but a legal 12 MP phone photo was still
+stored exactly as it arrived and the author was told nothing — the first sign of
+it was a slow page. `stage_upload` and `upload_asset` now report the image's real
+dimensions and, past 2560 px on the long side or 4 MP, a sentence saying it was
+stored as-is and is worth resizing first. Advisory only: nothing new refuses, and
+nothing resizes.
+
 ### Exam images are held at the edge, after the ticket check
 
 One exam figure cost one R2 read per student per ten minutes: the route answered
