@@ -3302,6 +3302,15 @@ curl -H "Authorization: Bearer $TOKEN" https://api.example.com/v1/admin/health
 This is not `/v1/health`: that one is public, unauthenticated, and answers only
 "is this instance reachable, and are Google and Turnstile on".
 
+The two instance routes below (`version` and `content-backup`) also accept an
+admin-scope API token (`Authorization: Bearer osler_mcp_…`, minted in the admin
+panel) in place of a browser session — that is how the native Instance
+Manager's upgrade runner copies and verifies the content bucket and records
+the version, with the token kept in the operator machine's OS credential
+vault. The token opens these two routes and nothing else in `/v1/admin`, a
+`content_admin` or revoked token is refused, and a token may not run a
+content `restore` action: restoring stays a signed-in admin's act.
+
 #### GET /v1/admin/instance/version
 
 Three numbers, because they answer three questions: the recorded version is the

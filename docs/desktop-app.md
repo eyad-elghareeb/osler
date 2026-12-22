@@ -42,6 +42,16 @@ kept and the affected operation is refused. A pre-existing marker is read
 without rewriting it. A project credential does not fall back to a different
 saved account if its own file is damaged or its Windows entry is unavailable.
 
+The Upgrade screen's instance credential — an admin-scope API token minted
+in the instance's admin panel — lives only in that same vault (Windows
+Credential Manager or the macOS Keychain), one entry per instance folder,
+with no file fallback on any platform. The Worker accepts it on
+`/v1/admin/instance/version` and `/v1/admin/instance/content-backup` and
+nowhere else in the admin namespace, so the runner can copy and verify the
+content bucket and record the new version without holding an admin
+password or a browser session. Revoke it from the admin panel like any
+other API token.
+
 This is per file, not a system-wide cleanup. Old files in other projects and an
 unused global credential are not migrated until that path is used. A legacy
 `%APPDATA%\osler-admin\oauth-config.json` can still contain an OAuth client
