@@ -697,9 +697,11 @@ class AssistantRefusal extends Error {
 function assistantTurnStream(
   origin: string,
   turn: (onStatus: (event: AssistantStatusEvent) => void) => Promise<AssistantResult>,
+  waitUntil: (promise: Promise<unknown>) => void,
 ): Response {
   const encoder = new TextEncoder();
   let closed = false;
+  let turnPromise: Promise<void> | null = null;
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       const send = (line: Record<string, unknown>) => {
@@ -710,7 +712,7 @@ function assistantTurnStream(
           closed = true;
         }
       };
-      void (async () => {
+      turnPromise = (async () => {
         try {
           const result = await turn((event) => send({ ...event }));
           send({ type: "result", result });
@@ -736,7 +738,18 @@ function assistantTurnStream(
     cancel() {
       // Nobody is listening any more. The turn is not aborted - a read that
       // was audited still finishes - only the labels stop being written.
+      // Hand the turn to waitUntil so the isolate outlives the disconnect:
+      // without it the runtime may tear down before the turn settles and
+      // recordUsage (itself a waitUntil write) never lands.
       closed = true;
+      if (turnPromise) {
+        try {
+          waitUntil(turnPromise);
+        } catch {
+          // Already past the point where waitUntil registers; nothing else
+          // can keep the turn alive, and cancel must not throw.
+        }
+      }
     },
   });
   return new Response(stream, {
@@ -1068,7 +1081,7 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
 
     // The panel asks for the stream so it can name the tool that is running;
     // every other caller keeps the single JSON answer.
-    if (body?.stream === true) return assistantTurnStream(origin, turn);
+    if (body?.stream === true) return assistantTurnStream(origin, turn, ctx.waitUntil);
     try {
       const result = await turn();
       return json(result, 200, origin, log);

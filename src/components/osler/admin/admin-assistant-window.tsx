@@ -56,7 +56,16 @@ export function AdminAssistantWindow() {
     if (node) node.scrollTop = node.scrollHeight;
     // Opening the window scrolls to the newest turn: a restored conversation
     // would otherwise open at the oldest message with the latest one cut off.
-  }, [assistant.messages.length, assistant.proposal, assistant.busy, assistant.activity, assistant.open]);
+  }, [assistant.messages.length, assistant.proposal, assistant.busy, assistant.open]);
+
+  // The waiting line changing phase follows only an admin already reading at
+  // the bottom; one scrolled up into the transcript stays where they are.
+  React.useEffect(() => {
+    const node = scrollRef.current;
+    if (!node) return;
+    const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
+    if (distanceFromBottom < 80) node.scrollTop = node.scrollHeight;
+  }, [assistant.activity]);
 
   // Admin-only in the markup: a content admin or anyone else renders nothing at
   // all, and the route refuses them too.

@@ -19,6 +19,8 @@
  * dictionaries are read as source, the way the worker's own tests re-derive
  * their lists, so the three cannot drift apart quietly.
  */
+const CLAIM =
+  "runs: the assistant status-line parser and tool-label lookup, and reads the worker tool catalogue against both admin dictionaries";
 import { readFileSync } from "node:fs";
 
 const protocol = await import(
