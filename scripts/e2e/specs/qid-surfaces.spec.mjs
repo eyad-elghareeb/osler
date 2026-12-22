@@ -108,6 +108,60 @@ export const qidSurfacesSpec = {
       },
     },
     {
+      name: "a bare number in search comes back as both a question and a ticket, each labelled",
+      covers: ["/"],
+      role: "student",
+      async run({ page }) {
+        // The two spaces collide numerically on purpose, so the panel is where
+        // the design either holds or fails: one row must say "Question 1042"
+        // and the other "Ticket 1042", in their own groups. A row showing a
+        // naked 1042 would be the ambiguity he accepted the design to avoid.
+        //
+        // The Worker's matching is covered by its own tests (ref-lookup and
+        // ticket-numbers); what this asserts is that the panel draws both kinds
+        // with their word once the Worker has found them.
+        await page.route("**/v1/search*", async (route) => {
+          await route.fulfill({
+            json: {
+              items: [
+                { kind: "ticket", ticketId: "t-1", ticketNo: 1042, title: "Written pack will not open" },
+                { packUid: "quiz-cardiology-acute-coronary", itemId: "q-ac-001", itemIndex: 0, qid: "1042", snippet: "A 58-year-old man with crushing chest pain", packTitle: "Acute coronary syndrome" },
+              ],
+              total: 2,
+              built: true,
+              exact: { kind: "mixed", number: 1042, incomplete: false },
+            },
+          });
+        });
+
+        await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        await page.keyboard.press("Control+K");
+        const input = page.getByPlaceholder(/search|ابحث/i).first();
+        await input.waitFor({ timeout: 30_000 });
+        await input.fill("1042");
+
+        const panel = page.locator('[role="dialog"], [role="listbox"], body').first();
+        const found = await page
+          .getByText(/Question\s*1042/i)
+          .first()
+          .waitFor({ timeout: 30_000 })
+          .then(() => true)
+          .catch(() => false);
+        const text = (await panel.innerText()).replace(/\s+/g, " ");
+        if (!found) {
+          throw new Error(`a question hit for 1042 was not shown with its word. The panel says: ${text.slice(0, 300)}`);
+        }
+        if (!/Ticket\s*1042/i.test(text)) {
+          throw new Error(`the ticket hit for 1042 is missing or unlabelled, so the two spaces would read as one: ${text.slice(0, 300)}`);
+        }
+        // The groups are what keep them apart even at a glance.
+        if (!/Tickets/i.test(text)) {
+          throw new Error(`the ticket hit is not in its own group, so a student cannot tell the two kinds apart: ${text.slice(0, 300)}`);
+        }
+        return `search for 1042 showed "Question 1042" and "Ticket 1042" in separate groups`;
+      },
+    },
+    {
       name: "a pack with no numbers falls back to the local id, and says it is local",
       covers: ["/qbank"],
       role: "student",
