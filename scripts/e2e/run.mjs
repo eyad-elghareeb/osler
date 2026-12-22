@@ -398,9 +398,14 @@ const FLOWS = [
       // A resource that fails because the dev server died is the machine, not
       // the app: the flow's own assertions decide whether the screen worked.
       // The stub answers every /v1 call with {}, so the content manifest has no
-      // packs to read: that failure is this harness, not the screen. Anything
-      // else is the app's own and fails the flow.
-      const hard = errors.filter((e) => !/favicon|ResizeObserver|net::ERR_CONNECTION_|QBank manifest/i.test(e));
+      // packs to read and the reader throws on the empty shape. The whole
+      // message, not the phrase "QBank manifest": a 500, a schema mismatch or a
+      // manifest that 401s after the session expires are the app's own failures
+      // and must still fail the flow.
+      const stubManifest = /Failed to load QBank manifest: TypeError: Cannot read properties of undefined \(reading 'flatMap'\)/;
+      const hard = errors.filter(
+        (e) => !/favicon|ResizeObserver|net::ERR_CONNECTION_/i.test(e) && !stubManifest.test(e),
+      );
       if (hard.length) throw new Error(`console errors: ${hard.slice(0, 3).join(" | ")}`);
       return results.join("; ");
     },
