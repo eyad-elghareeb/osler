@@ -106,14 +106,11 @@ export function requestReader(args: {
 }): Promise<ContentReader> {
   const cached = readerCache.get(args.request);
   if (cached) return cached;
-  // No catch: a credential that does not verify resolves to anonymous inside
-  // resolveReader, so a rejection here is an infrastructure failure (D1 down,
-  // the session read threw), and answering ANONYMOUS_READER would tell a
-  // signed-in reader they are signed out — or dress an outage as "sign in to
-  // buy it" while the free half of a manifest kept serving. Callers surface
-  // it as a failure instead: resolveRequestScope maps it to 503
-  // scope_unavailable. Anonymous is only the answer resolveReader returns
-  // when there is genuinely no credential.
+  // No catch: a reader that cannot be resolved (D1 down, session read
+  // failed) is a failure, not an anonymous visitor. Swallowing it here
+  // dressed an outage as "sign in to buy it" / a 401, and the free half of
+  // a manifest kept serving as if nobody was signed in. Anonymous is only
+  // the answer resolveReader returns when there is genuinely no credential.
   const resolved = resolveReader(args);
   readerCache.set(args.request, resolved);
   return resolved;
