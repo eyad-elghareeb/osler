@@ -1128,7 +1128,7 @@ function MobileArticleRow({
   onOpenArticle: (file: string) => void;
   onToggleBookmark: (file: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, dir } = useI18n();
   return (
     <div
       role="button"
@@ -1161,7 +1161,7 @@ function MobileArticleRow({
       </div>
       <div className="flex-1 min-w-0">
         <div className="truncate text-sm font-medium" title={a.title}>{a.title}</div>
-        <div className="flex items-center gap-2 text-2xs text-muted-foreground mt-0.5">
+        <div dir={dir} className="flex items-center gap-2 text-2xs text-muted-foreground mt-0.5">
           {a.readTimeMin && (
             <span className="flex items-center gap-1">
               <Clock className="size-3" />
@@ -2191,9 +2191,9 @@ function EmptyState({
                   onClick={() => onOpen(a.file)}
                   className="text-start text-xs px-3 py-2 rounded-md border border-border bg-card hover:border-primary/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
-                  <div className="truncate font-medium" title={a.title}>{a.title}</div>
+                  <div dir="auto" className="truncate font-medium" title={a.title}>{a.title}</div>
                   <div className="text-muted-foreground text-2xs mt-0.5">
-                    {a.specialty}{a.readTimeMin ? <> &middot; {t("library.readTimeShort", { n: a.readTimeMin })}</> : null}
+                    <bdi>{a.specialty}</bdi>{a.readTimeMin ? <> &middot; <bdi>{t("library.readTimeShort", { n: a.readTimeMin })}</bdi></> : null}
                   </div>
                 </button>
               ))}

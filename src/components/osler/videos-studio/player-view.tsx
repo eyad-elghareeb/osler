@@ -999,7 +999,7 @@ export function VideoPlayerView({
             {/* Description box */}
             {video.description && (
               <div className="rounded-xl bg-card border border-border p-4 space-y-2 text-sm leading-relaxed">
-                <div className={cn(!showFullDescription && "line-clamp-3")}>
+                <div dir="auto" className={cn(!showFullDescription && "line-clamp-3")}>
                   {video.description}
                 </div>
                 {video.description.length > 120 && (
@@ -1034,7 +1034,7 @@ export function VideoPlayerView({
                       className="px-2.5 py-1 rounded-md bg-primary/10 text-primary-bright text-xs font-semibold hover:bg-primary/20 transition-colors inline-flex items-center gap-1.5"
                     >
                       <BookOpen className="size-3.5" />
-                      <span>{id.replace(/\.md$/, "").replace(/-/g, " ")}</span>
+                      <span>{(id.split("/").pop() ?? id).replace(/\.md$/, "").replace(/-/g, " ")}</span>
                     </button>
                   ))}
                 </div>
