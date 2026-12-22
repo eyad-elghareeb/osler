@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { m as Motion } from "framer-motion";
-import { ClipboardCheck, Plus, Activity, Grid3x3, FileBadge, Zap } from "lucide-react";
+import { ClipboardCheck, Plus, Activity, Grid3x3, FileBadge, Zap, Play, PlayCircle } from "lucide-react";
 import { loadCategoryTree, getCachedCategoryTree, loadContentByUid, flattenTree, ENGINE_META } from "@/lib/osler/content";
 import { type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
 import type { AnyContent, EngineType, ContentTreeNode } from "@/lib/osler/types";
@@ -13,15 +13,19 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
-import { PageHeader, ContentUnavailableState, HubSkeleton } from "@/components/osler/ui-primitives";
+import { PageHeader, ContentUnavailableState, HubSkeleton, MetricBar } from "@/components/osler/ui-primitives";
+import { Button } from "@/components/ui/button";
+import { haptic } from "@/lib/osler/native";
+import { formatPercent } from "@/lib/number-format";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
-import { TestMode, HomeTab, PackEntry } from "./shared";
+import { TestMode, HomeTab, PackEntry, type SessionData } from "./shared";
 import { ContentTab } from "./content-tab";
 import { CreateTestTab } from "./create-test-tab";
 import { TrackerTab } from "./tracker-tab";
 import { ReviewTab, useReviewGate } from "./review-tab";
 import { resolveHomeTab, showsReviewTab } from "@/lib/osler/qbank-tabs";
+import { decideResume } from "@/lib/osler/qbank/resume";
 import { withChunkBoundary } from "@/components/osler/lazy-tools";
 import { resilientImport } from "@/lib/osler/dynamic-import";
 
@@ -117,7 +121,7 @@ export function HomeView({
   });
   const [, force] = React.useReducer((x) => x + 1, 0);
   const [treeError, setTreeError] = React.useState(false);
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { toast } = useToast();
   const [savedSessions, setSavedSessions] = React.useState<SavedSession[]>([]);
   const [exportDialogOpen, setExportDialogOpen] = React.useState(false);
@@ -247,6 +251,28 @@ export function HomeView({
     };
   }, []);
 
+  // The in-progress session, read the same way Tracker reads it, so the
+  // landing pane can offer resume instead of greeting a returning student
+  // with a catalogue (critique F1). Reactive across save/clear/hydration.
+  const [activeSession, setActiveSession] = React.useState<SessionData | null>(null);
+  React.useEffect(() => {
+    const refresh = () => setActiveSession(sessions.getActive() as SessionData | null);
+    refresh();
+    const unsubActive = sessions.subscribeActive(refresh);
+    const unsubHydrated = storage.onHydrated(refresh);
+    return () => {
+      unsubActive();
+      unsubHydrated();
+    };
+  }, []);
+  // Same gate the runner applies on Continue: a completed, review, or
+  // week-old record is not resumable, so the strip must not promise it.
+  const resumable = decideResume(activeSession).resume;
+  const activeTotal = activeSession?.questions?.length ?? 0;
+  const activeAnswered = activeSession ? Object.keys(activeSession.answers ?? {}).length : 0;
+  const activePct = activeTotal > 0 ? Math.min(100, Math.round((activeAnswered / activeTotal) * 100)) : 0;
+  const showResume = resumable && !!activeSession && activeTotal > 0 && activeTab !== "tracker" && activeTab !== "exams";
+
   React.useEffect(() => storage.subscribe(force), []);
 
   // Failed manifest, nothing cached to fall back on: name the failure instead
@@ -340,7 +366,7 @@ export function HomeView({
               {[
                 { id: "content" as const, label: t("qbank.home.tabContent"), icon: Grid3x3 },
                 { id: "create" as const, label: t("qbank.home.tabCreate"), icon: Plus },
-                { id: "tracker" as const, label: t("qbank.home.tabTracker"), icon: Activity },
+                { id: "tracker" as const, label: t("qbank.home.tabTracker"), icon: Activity, badge: resumable && activeTotal > 0 ? 1 : 0 },
                 ...(showsReviewTab(homeTab, reviewGate) ? [{ id: "review" as const, label: t("qbank.home.tabReview"), icon: Zap }] : []),
                 ...(examsEnabled ? [{ id: "exams" as const, label: t("qbank.home.tabExams"), icon: FileBadge }] : []),
               ].map((tab) => {
@@ -361,12 +387,66 @@ export function HomeView({
                   >
                     <Icon className="size-4" />
                     <span className={cn(!active && "hidden @min-[36rem]:inline")}>{tab.label}</span>
+                    {"badge" in tab && (tab.badge ?? 0) > 0 && (
+                      <span
+                        aria-label={t("qbank.home.inProgressBadge", { n: tab.badge ?? 0 })}
+                        className="inline-flex min-w-5 items-center justify-center rounded-full bg-warning/15 px-1 text-2xs font-semibold tabular-nums text-warning"
+                      >
+                        {tab.badge}
+                      </span>
+                    )}
                   </button>
                 );
               })}
             </nav>
           </div>
         </div>
+
+        {/* Resume strip (critique F1) — the next action, above the
+            catalogue. Hidden on Tracker (it owns the full in-progress
+            card) and Exams (a different session kind). */}
+        {showResume && activeSession && (
+          <div className="shrink-0 border-b border-border bg-background">
+            <div className="mx-auto w-full max-w-5xl px-4 md:px-6 lg:px-8 py-3">
+              <div className="flex items-center gap-3 rounded-xl border border-warning/30 bg-warning/5 px-3.5 py-3">
+                <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-warning/15 text-warning">
+                  <PlayCircle className="size-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-2xs font-semibold uppercase tracking-wider text-warning">
+                    {t("qbank.tracker.inProgress")}
+                  </p>
+                  <p className="truncate text-sm font-semibold text-foreground" title={activeSession.itemTitle}>
+                    {activeSession.itemTitle}
+                  </p>
+                  <div className="mt-1.5 flex items-center gap-2.5">
+                    <MetricBar
+                      value={activePct}
+                      color="warning"
+                      label={t("qbank.tracker.attempted")}
+                      className="max-w-40 flex-1"
+                    />
+                    <span className="whitespace-nowrap text-2xs tabular-nums text-muted-foreground">
+                      {activeAnswered}/{activeTotal} {t("qbank.tracker.attempted").toLowerCase()} · {formatPercent(lang, activePct)}
+                    </span>
+                  </div>
+                </div>
+                <Button
+                  size="sm"
+                  className="shrink-0 rounded-xl active:scale-[0.97]"
+                  onClick={() => {
+                    haptic("selection");
+                    if (!onResumeActive?.()) {
+                      toast({ title: t("qbank.tracker.noActive") });
+                    }
+                  }}
+                >
+                  <Play className="me-1.5 size-4" /> {t("qbank.tracker.continue")}
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Content zone — fills remaining height; each tab owns its own
             padding and scroll so we don't double-apply horizontal padding.
