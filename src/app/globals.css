@@ -589,6 +589,16 @@
   .admin-shell .osler-page {
     padding-bottom: min(env(safe-area-inset-bottom, 0px), 2.5rem);
   }
+  /* Settings carries its tab-bar reserve as padding on the CONTENT, not on
+     the scroller: iOS Safari ignores padding-bottom on an overflow:auto
+     element while scrolling (the .osler-tabbar-pad note below), so the
+     scroller padding above left the last settings rows under the floating
+     capsule on iOS even though Chrome honoured it. The inner containers in
+     settings/index.tsx pad by the same 4.75rem + safe-area; zeroing the
+     scroller here keeps the total reserve identical instead of doubling it. */
+  .osler-page.osler-settings-scroll {
+    padding-bottom: 0;
+  }
 }
 .osler-page.osler-tabbar-pad::after,
 .osler-page .osler-tabbar-pad::after {

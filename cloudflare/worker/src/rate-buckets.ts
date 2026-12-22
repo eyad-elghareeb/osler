@@ -185,6 +185,14 @@ export const RATE_LIMIT_MAX = {
   // they get their own generous bucket while `ticket` stays a tight cap on
   // the write path where abuse actually costs money (a support-queue flood).
   "ticket_read": 120,
+  // The scope seam's own support classification, charged per IP BEFORE it
+  // reads a body or touches D1 (seam-identities.ts). The route's
+  // `ticket_read`/`ticket` checks run after the seam, so without this an
+  // anonymous caller could make the seam verify body tokens at whatever
+  // rate it liked and only meet a limit once the work was done. Sized like
+  // `ticket_read`: a guest poll is a handful a minute, a shared NAT is the
+  // case that must not starve.
+  "seam:ticket": 120,
   // ── Declared in 2026-12 after an audit found them missing ──
   // The account page's "create an MCP token" action. It used to spend
   // "mcp-token", which is not a key here, so it silently ran on the 60/min

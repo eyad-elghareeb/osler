@@ -1356,7 +1356,11 @@ export async function fetchSupportThreads(cursor = "", accessTokens: Record<stri
   const session = readCloudSession();
   if (!session) {
     if (!Object.keys(accessTokens).length) return null;
-    return request<{ threads: SupportThreadSummary[]; nextCursor: string | null }>("/v1/support/threads", { method: "POST", body: JSON.stringify({ accessTokens }) });
+    // The worker honours the first 20 body-token entries (the seam and the
+    // route share that cap); sending more only inflates a body neither
+    // side will read past the cap.
+    const capped = Object.fromEntries(Object.entries(accessTokens).slice(0, 20));
+    return request<{ threads: SupportThreadSummary[]; nextCursor: string | null }>("/v1/support/threads", { method: "POST", body: JSON.stringify({ accessTokens: capped }) });
   }
   const qs = new URLSearchParams({ limit: "50" });
   if (cursor) qs.set("cursor", cursor);
@@ -1387,7 +1391,9 @@ export async function fetchSupportTicketsStatus(ids: string[], accessTokens: Rec
     const session = readCloudSession();
     const result = await request<{ tickets: unknown[] }>(
       "/v1/support/tickets/status",
-      { method: "POST", body: JSON.stringify({ ids: ids.slice(0, 200), accessTokens }) },
+      // Ids keep the wider list (a session caller is scoped by the session);
+      // body tokens are capped at the 20 entries the worker honours.
+      { method: "POST", body: JSON.stringify({ ids: ids.slice(0, 200), accessTokens: Object.fromEntries(Object.entries(accessTokens).slice(0, 20)) }) },
       session?.token,
     );
     return result.tickets;

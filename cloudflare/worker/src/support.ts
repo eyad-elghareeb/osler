@@ -13,21 +13,29 @@
  * may import `index.ts`, and `index.ts` must not re-export these names.
  */
 import type { Env, Logger, Session } from "./env";
-import { json, readBodyOrNull, readJson, readJsonBody } from "./http";
+import { json, readJsonBody } from "./http";
 import { b64url, now, sha256, timingSafeEqual } from "./core";
 import { clampInt } from "./r2-keys";
 import { sha1Hex } from "./publish-guard";
 import { asTicketSource } from "./support-ticket-sources";
 import { supportThreadsWithMessages } from "./support-threads";
+import {
+  SUPPORT_BODY_MAX_BYTES,
+  SUPPORT_FILING_BODY_MAX_BYTES,
+  SUPPORT_ID_MAX_LENGTH,
+  plausibleSupportToken,
+  supportBodyTokenEntries,
+} from "./support-token-caps";
 
 const TICKET_CATEGORIES = new Set(["bug", "content", "feature", "other"]);
 export const TICKET_STATUSES = new Set(["open", "in_progress", "resolved"]);
-/** Hard cap on the ticket request body. A legit filing peaks around ~22KB
- *  (5KB message + 16KB QBank context + envelope); 48KB leaves 2x headroom
- *  while keeping pre-auth abuse bounded. Enforced on the ACTUAL bytes read
- *  (see requestBodyText), not just the Content-Length header, so chunked
- *  bodies with no declared length can't slip through to the 1MB default. */
-const TICKET_BODY_MAX_BYTES = 48_000;
+/** Hard cap on the ticket request body, shared with the scope seam's clone
+ *  read (support-token-caps.ts): a filing the route would take must not lose
+ *  its scope on the way in, and vice versa. Enforced on the ACTUAL bytes
+ *  read (see requestBodyText), not just the Content-Length header, so
+ *  chunked bodies with no declared length can't slip through to the 1MB
+ *  default. */
+const TICKET_BODY_MAX_BYTES = SUPPORT_FILING_BODY_MAX_BYTES;
 
 export function mapTicketRow(r: any) {
   let context: unknown = null;
@@ -134,7 +142,9 @@ async function supportThreadAccess(env: Env, threadId: string, session: Session 
   const row = await env.DB.prepare("SELECT * FROM support_threads WHERE id = ? AND deleted_at IS NULL").bind(threadId).first<any>();
   if (!row) return null;
   if (session && row.user_id === session.user.id) return row;
-  if (accessToken && typeof row.access_token_hash === "string") {
+  // The plausibility window is the seam's (support-token-caps.ts): a token
+  // the seam would not classify must not be honoured here unscoped.
+  if (plausibleSupportToken(accessToken) && typeof row.access_token_hash === "string") {
     const candidate = await sha256(accessToken);
     if (timingSafeEqual(candidate, row.access_token_hash)) return row;
   }
@@ -180,9 +190,13 @@ export async function handleSupportThreadsList(request: Request, env: Env, sessi
       : { results: [] as any[] };
     return json({ threads: supportThreadsWithMessages(page.map((row: any) => mapSupportThreadRow(row)), (messages.results || []) as any[], mapSupportMessageRow), nextCursor: page.length === limit ? `${page[page.length - 1].updated_at}:${page[page.length - 1].id}` : null }, 200, origin, log);
   }
-  const body = await readJson(request).catch(() => ({}));
-  const accessTokens = body?.accessTokens && typeof body.accessTokens === "object" ? body.accessTokens as Record<string, unknown> : {};
-  const ids = Object.keys(accessTokens).filter((id) => id.length <= 64).slice(0, limit);
+  // The guest read: same byte cap, same capped entry set the seam verified
+  // (support-token-caps.ts). Entries past the cap are not answered for —
+  // honouring one here would answer a credential the seam never scoped.
+  const body = await readJsonBody(request, SUPPORT_BODY_MAX_BYTES).catch(() => null);
+  const entries = supportBodyTokenEntries(body?.accessTokens);
+  const accessTokens = Object.fromEntries(entries);
+  const ids = entries.map(([id]) => id);
   if (!ids.length) return json({ threads: [], nextCursor: null }, 200, origin, log);
   const placeholders = ids.map(() => "?").join(",");
   const rows = await env.DB.prepare(`SELECT * FROM support_threads WHERE id IN (${placeholders}) AND deleted_at IS NULL`).bind(...ids).all();
@@ -374,17 +388,21 @@ export async function handleSupportTicketsMine(env: Env, session: Session, origi
 export async function handleSupportTicketsStatus(request: Request, env: Env, session: Session | null, origin: string, log: Logger): Promise<Response> {
   // Non-throwing read: guest receipt-verification on a malformed body is a
   // 400-shape empty request, never a 500 ("our servers hiccuped" for a
-  // request that fails identically on every retry).
-  const body = await readBodyOrNull(request);
+  // request that fails identically on every retry). Byte-capped at the same
+  // bound the seam read its clone under.
+  const body = await readJsonBody(request, SUPPORT_BODY_MAX_BYTES).catch(() => null);
   const ids = Array.isArray(body?.ids)
-    ? (body.ids as unknown[]).filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 64).slice(0, 200)
+    ? (body.ids as unknown[]).filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= SUPPORT_ID_MAX_LENGTH).slice(0, 200)
     : [];
   if (ids.length === 0) return json({ tickets: [] }, 200, origin, log);
   const placeholders = ids.map(() => "?").join(",");
   const rows = await env.DB.prepare(
     `SELECT * FROM support_tickets WHERE id IN (${placeholders}) AND deleted_at IS NULL`
   ).bind(...ids).all();
-  const accessTokens = body?.accessTokens && typeof body.accessTokens === "object" ? body.accessTokens as Record<string, unknown> : {};
+  // Only the capped entry set the seam verified may allow by token; a
+  // session caller keeps the wider id list above, because their scope came
+  // from the session, not from a body credential.
+  const accessTokens = Object.fromEntries(supportBodyTokenEntries(body?.accessTokens));
   const allowed = new Set<string>();
   for (const row of (rows.results || []) as any[]) {
     let allowedBySession = false;

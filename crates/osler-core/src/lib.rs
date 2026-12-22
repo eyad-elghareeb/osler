@@ -61,6 +61,8 @@ pub mod runner;
 pub mod secret_store;
 pub mod secrets;
 pub mod upstream;
+pub mod upgrade_run;
+pub mod vault;
 pub mod worker_logs;
 pub mod worker_origin;
 

@@ -540,41 +540,22 @@ export function CreateTestTab({
     );
   }
 
-  return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-      {/* Builder column */}
-      <div className="lg:col-span-2 space-y-5">
-        {/* Test Mode */}
-        <OslerCard data-walkthrough="qbank-create-mode">
-          <SectionHeading
-            number={1}
-            icon={TimerIcon}
-            description={t("qbank.home.timed") + " / " + t("qbank.home.tutor")}
-          >
-            {t("qbank.home.testMode")}
-          </SectionHeading>
-          <div className="grid grid-cols-2 gap-2 mt-3">
-            <SelectableCard
-              active={testMode === "timed"}
-              onClick={() => { haptic("selection"); onTestModeChange("timed"); }}
-              icon={TimerIcon}
-              label={t("qbank.home.timed")}
-              description={t("qbank.home.timedDesc")}
-            />
-            <SelectableCard
-              active={testMode === "tutor"}
-              onClick={() => { haptic("selection"); onTestModeChange("tutor"); }}
-              icon={Sparkles}
-              label={t("qbank.home.tutor")}
-              description={t("qbank.home.tutorDesc")}
-            />
-          </div>
-        </OslerCard>
+  // Step numbers follow the sections actually on screen: Tags and Chapters
+  // are conditional, so a fixed number would skip (1, 2, 4) before a source
+  // is picked.
+  const onlyStep = availableTags.length > 0 ? 4 : 3;
+  const chaptersStep = onlyStep + 1;
+  const typeStep = chaptersStep + (showChapterFilter ? 1 : 0);
+  const countStep = typeStep + 1;
 
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 lg:gap-6">
+      {/* Builder column */}
+      <div className="lg:col-span-2 space-y-4 sm:space-y-5">
         {/* Source packs — flashcard-style deck browser with folder hierarchy */}
         <OslerCard>
           <SectionHeading
-            number={2}
+            number={1}
             icon={Folder}
             description={t("qbank.create.sourceHint")}
           >
@@ -634,6 +615,32 @@ export function CreateTestTab({
           </Motion.div>
         </OslerCard>
 
+        {/* Test Mode */}
+        <OslerCard data-walkthrough="qbank-create-mode">
+          <SectionHeading
+            number={2}
+            icon={TimerIcon}
+          >
+            {t("qbank.home.testMode")}
+          </SectionHeading>
+          <div className="grid grid-cols-2 gap-2 mt-3">
+            <SelectableCard
+              active={testMode === "timed"}
+              onClick={() => { haptic("selection"); onTestModeChange("timed"); }}
+              icon={TimerIcon}
+              label={t("qbank.home.timed")}
+              description={t("qbank.home.timedDesc")}
+            />
+            <SelectableCard
+              active={testMode === "tutor"}
+              onClick={() => { haptic("selection"); onTestModeChange("tutor"); }}
+              icon={Sparkles}
+              label={t("qbank.home.tutor")}
+              description={t("qbank.home.tutorDesc")}
+            />
+          </div>
+        </OslerCard>
+
         {/* Build a test from a pasted list of question IDs. Same session
             callback as the source picker, so mode/timer/engine rules stay in
             one place; the ID format and the lookup live behind
@@ -689,7 +696,7 @@ export function CreateTestTab({
 
         {/* Progress-mode filter (P4-2) */}
         <OslerCard>
-          <SectionHeading number={4} icon={Flag} description={t("qbank.tracker.wrongAndFlagged")}>
+          <SectionHeading number={onlyStep} icon={Flag} description={t("qbank.tracker.wrongAndFlagged")}>
             {t("qbank.create.onlyMode")}
           </SectionHeading>
           <p className="mt-2 text-xs text-muted-foreground">{t("qbank.create.onlyModeHint")}</p>
@@ -735,7 +742,7 @@ export function CreateTestTab({
         {/* Chapter filter — only shown when selected sources have chapters */}
         {showChapterFilter && (
           <OslerCard>
-            <SectionHeading number={5} icon={Layers}
+            <SectionHeading number={chaptersStep} icon={Layers}
               description={t("qbank.create.chapters")}
               actions={
                 <div className="flex items-center gap-1">
@@ -788,7 +795,7 @@ export function CreateTestTab({
 
         {/* Question type + difficulty */}
         <OslerCard>
-          <SectionHeading number={showChapterFilter ? 6 : 5} icon={ListChecks}
+          <SectionHeading number={typeStep} icon={ListChecks}
             description={t("qbank.create.questionType") + " / " + t("qbank.create.difficulty")}
           >
             {t("qbank.create.questionType")}
@@ -829,7 +836,7 @@ export function CreateTestTab({
 
         {/* Count + order (P4-1) */}
         <OslerCard>
-          <SectionHeading number={showChapterFilter ? 7 : 6} icon={ArrowUpDown} description={t("qbank.home.questionOrder")}>
+          <SectionHeading number={countStep} icon={ArrowUpDown} description={t("qbank.home.questionOrder")}>
             {t("qbank.create.countStepper")}
           </SectionHeading>
           <div className="mt-3 flex flex-wrap items-center gap-3">

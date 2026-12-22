@@ -33,6 +33,11 @@ describe("isPublicPath", () => {
     expect(isPublicPath("/v1/mcp/oauth/token")).toBe(true);
     expect(isPublicPath("/v1/mcp/oauth/register")).toBe(true);
     expect(isPublicPath("/v1/mcp/oauth/authorize")).toBe(true);
+    // Requesting access is pre-auth: the asker has no identity to scope.
+    // Safe only while the handler keeps Turnstile + rate limit + the
+    // uniform duplicate answer (request-scope.ts).
+    expect(isPublicPath("/v1/access/request")).toBe(true);
+    expect(isPublicPath("/c/4/v1/access/request")).toBe(true);
   });
 
   it("needs a scope for everything else, including content and search", () => {
@@ -48,6 +53,10 @@ describe("isPublicPath", () => {
     expect(isPublicPath("/v1/mcp/upload")).toBe(false);
     expect(isPublicPath("/v1/realtime")).toBe(false);
     expect(isPublicPath("/v1/support/threads/thread-1")).toBe(false);
+    // The exam-asset door is NOT exempt raw: its handler reads env.CONTENT
+    // with database keys, so the ?t= ticket is classified as an account by
+    // the seam instead.
+    expect(isPublicPath("/v1/exams/exam-1/assets/images/a.png")).toBe(false);
   });
 
   it("answers the same with or without the scope segments", () => {
@@ -65,6 +74,9 @@ describe("refusalResponse", () => {
     expect(refusalResponse("semester_forbidden").status).toBe(403);
     expect(refusalResponse("cohort_unknown").status).toBe(404);
     expect(refusalResponse("email_unverified").status).toBe(403);
+    const limited = refusalResponse("rate_limited");
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("retry-after")).toBe("60");
   });
 
   it("carries the machine-readable code and is never cached", () => {

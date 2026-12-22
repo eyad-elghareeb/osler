@@ -16,10 +16,21 @@ Two rules that keep this list honest:
 
 ## Upgrade
 
-| Control | Needs |
-| --- | --- |
-| «نفّذ الترقية» (`upgrade.run`) | the run itself: back up every database, copy the content bucket, snapshot the files it replaces, copy the new files, apply the pending migrations, record the version, then read it back. The order and every refusal are already shared (`osler_core::upgrade`); the commands that carry them out are still in `tauri-admin/src/upgrade.rs` |
-| the plan's pending migrations and changed-file count | `wrangler` migration status and a core-update diff. This window gathers the recorded version, the declared databases and whether `CONTENT_BACKUP` is bound, and nothing else, so its plan says the work is unknown here rather than that there is none (`Unknowns` in `osler_core::upgrade`, with a test for exactly that) |
+Not in this list: «نفّذ الترقية» (`upgrade.run`) runs the shared plan through
+`osler_core::upgrade_run` — back up every database, capture a Time Travel
+bookmark per database, copy and verify the content bucket through the
+instance's admin API, copy the new files with their snapshot, apply the
+pending migrations, record the version, then read it back, stopping at the
+first failure with the way back written out as commands. The plan gathers
+the recorded version, the pending migrations (fixed SELECTs against
+Wrangler's journal, never `migrations list`), the changed-file count from
+the core updater's reviewed plan pinned to the target tag, whether
+`CONTENT_BACKUP` is bound, and whether the instance credential is in the
+OS vault. That credential is an
+admin-scope API token minted in the instance's admin panel and kept only in
+Windows Credential Manager or the macOS Keychain (`osler_core::vault`); the
+Worker accepts it on the two instance endpoints and nowhere else in the
+admin namespace. Publishing the copied code stays with Run & Publish.
 
 ## Instance Generator — step 3, Cloudflare
 

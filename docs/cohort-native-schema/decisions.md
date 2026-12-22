@@ -313,10 +313,29 @@ He picked **B**. Built on `feat/cohort-native-on-dev` (PR #369):
   the seam (`no_membership` / `cohort_forbidden`) before any route runs.
 
 Measured after: authz-matrix **99 passed / 0 failed** (was 84/15), the
-seam suites and dispatch-routes green. Still open, unchanged by this:
-existing default-cohort R2 objects at unprefixed keys vs `tenants/default/`
-reads, `instance_settings` only in `migrations-fresh/`, hand-written DDL
-fixtures, and two pre-auth doors the classifier does not cover —
-`POST /v1/access/request` and the exam-asset ticket (`?t=`) — which the
-seam still refuses anonymous; both need the same treatment or an explicit
-exemption before this leaves draft.
+seam suites and dispatch-routes green.
+
+Security-review follow-up (same branch): the two pre-auth doors are closed
+the shape-B way, and classification is no longer free work for anonymous
+callers.
+
+- **`POST /v1/access/request` is exempt explicitly** (`PUBLIC_API`), on the
+  OAuth surface's terms: pre-auth by design, grants nothing, and safe only
+  while the handler keeps its per-IP rate limit, Turnstile check and
+  uniform duplicate answer.
+- **The exam-asset ticket (`?t=`) is an account at the asset door**, like
+  the realtime ticket at the upgrade — not a raw exemption, because the
+  handler reads `env.CONTENT` with keys from the database and must get the
+  student's batch bucket. The handler still re-verifies the ticket and the
+  attempt; a forged ticket keeps the route's 401.
+- **Support classification charges a per-IP budget first**
+  (`seam:ticket`, before any body read or D1), body reads are byte-capped
+  clones (48KB), and the entry/token caps are one shared set
+  (`support-token-caps.ts`: 20 entries, token length 16–512, id ≤ 64) that
+  the seam and the routes both import — a credential the seam did not
+  check is a credential the route does not honour. Body-token verification
+  is one batched D1 read for the whole set, not one per entry.
+
+Still open, unchanged by this: existing default-cohort R2 objects at
+unprefixed keys vs `tenants/default/` reads, `instance_settings` only in
+`migrations-fresh/`, and hand-written DDL fixtures.
