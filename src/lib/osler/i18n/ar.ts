@@ -935,6 +935,7 @@ export const ar = {
     "qbank.written.partEvaluations": "تقييمات الأجزاء",
     "qbank.written.answerFor": "إجابة {label}…",
     "qbank.written.aiUnavailable": "التقييم بالذكاء الاصطناعي غير متاح؛ استخدم معايير التقييم الذاتي أدناه:",
+    "qbank.written.gradeFailed": "تعذر التقييم بالذكاء الاصطناعي ({reason}). استخدم المعايير أدناه للتقييم الذاتي.",
     "qbank.written.selfGradingRubric": "معايير التقييم الذاتي",
     "qbank.written.selfScore": "النتيجة الذاتية",
     "qbank.written.points": "{n} نقطة",

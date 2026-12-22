@@ -623,6 +623,16 @@ export function QuizView({
         });
       } catch (err) {
         if ((err as Error)?.name === "AbortError") return;
+        // The AI failed, and the fallback below marks the answer from the
+        // rubric. Say so first: a mark that appeared without a word would read
+        // as the grader's verdict when the grader never answered. The reason is
+        // the transport's own message - "No Gemini API key saved", a 404 for a
+        // model the account cannot use, or a reply that was not JSON - so the
+        // student (and the person reading a screenshot) can tell them apart.
+        toast({
+          title: t("qbank.written.gradeFailed", { reason: String((err as Error)?.message ?? err).slice(0, 140) }),
+          variant: "destructive",
+        });
         // The AI failed, so this is a manual card - and a rubric-marked answer
         // still gets the rubric's mark rather than "there is text".
         const manual = createManualEvaluation(
