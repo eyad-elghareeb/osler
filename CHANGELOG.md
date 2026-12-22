@@ -19,6 +19,16 @@ now passed unconditionally. The pointer listener also moved from the split
 element to the window: a pointer leaving for the question navigator or the
 header never crosses the split again, so the panel could open but never fold.
 
+### AI budget fields no longer clip at tablet width
+
+The spending-cap and voice-budget grids in Admin → Settings → AI went to
+three columns at `sm`, but the card sits inside two sidebars, so at 820px
+each field was ~72px wide and its value was cut off. Both cards are now
+containers and their grids key off the card's own width — two columns
+from 14.5rem, three from 22.5rem, the widths at which a field reaches
+~110px — so no viewport width, sidebar state included, squeezes a field
+below that.
+
 ### Documentation catches up with the native app and the i18n split
 
 The Worker and email-relay READMEs still sent operators to the Tauri admin

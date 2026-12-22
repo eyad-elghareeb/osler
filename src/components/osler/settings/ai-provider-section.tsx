@@ -374,10 +374,21 @@ export function AiProviderSettingsSection() {
         )}
       </Card>
 
-      <Card className="p-6 space-y-4">
+      <Card className="@container p-6 space-y-4">
         <h3 className="text-sm font-semibold">{t("admin.ai.caps.title")}</h3>
         <p className="text-xs text-muted-foreground">{t("admin.ai.caps.desc")}</p>
-        <div className="grid gap-3 sm:grid-cols-3">
+        {/* Columns key off the card's own width (the @container above),
+            not the viewport: this card sits inside two sidebars - the
+            admin shell's 240px from md and settings' 220px at md,
+            widening to 260px at lg where the page padding also grows -
+            so viewport breakpoints kept landing wrong. At 768px the
+            card content is ~186px and two columns left each field
+            ~87px; at 820px three columns left ~72px; at 1024px fields
+            dropped from ~215px to ~121px in a single pixel. The
+            thresholds are the card widths at which a field reaches
+            ~110px: two columns from 14.5rem (232px), three from
+            22.5rem (360px). */}
+        <div className="grid gap-3 @min-[14.5rem]:grid-cols-2 @min-[22.5rem]:grid-cols-3">
           {([
             ["instanceUsdPerDay", "admin.ai.caps.instanceDay", "admin.ai.caps.atDay", capState?.spend.instanceUsdToday],
             ["instanceUsdPerMonth", "admin.ai.caps.instanceMonth", "admin.ai.caps.atMonth", capState?.spend.instanceUsdThisMonth],
@@ -417,7 +428,7 @@ export function AiProviderSettingsSection() {
         <p className="text-xs text-muted-foreground">{t("admin.ai.caps.resetNote")}</p>
       </Card>
 
-      <Card className="p-6 space-y-4">
+      <Card className="@container p-6 space-y-4">
         <h3 className="text-sm font-semibold">{t("admin.ai.voice.title")}</h3>
         <p className="text-xs text-muted-foreground">{t("admin.ai.voice.desc")}</p>
         {voiceModelsFailed ? (
@@ -519,7 +530,10 @@ export function AiProviderSettingsSection() {
                   </FormField>
                 </div>
 
-                <div className="grid gap-3 sm:grid-cols-3">
+                {/* Same card-width steps as the caps grid above (this
+                    card is a container too): viewport breakpoints
+                    clipped these budget values at tablet widths. */}
+                <div className="grid gap-3 @min-[14.5rem]:grid-cols-2 @min-[22.5rem]:grid-cols-3">
                   <FormField label={t("admin.ai.voice.minutes")} htmlFor="ai-voice-minutes">
                     <Input
                       id="ai-voice-minutes"
