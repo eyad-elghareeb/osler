@@ -1053,7 +1053,7 @@ export function VideoPlayerView({
                 {t("videos.upNext")}
               </h3>
               <span className="text-xs font-mono text-muted-foreground px-2 py-0.5 rounded-full bg-muted">
-                {t("videos.videosCount", { n: playlist.length })}
+                {playlist.length === 1 ? t("videos.oneVideo") : t("videos.videosCount", { n: playlist.length })}
               </span>
             </div>
             {/* Phone-only playback prefs — the top bar only fits back +

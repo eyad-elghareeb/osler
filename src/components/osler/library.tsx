@@ -1193,7 +1193,7 @@ function MobileArticleRow({
           <Bookmark className="size-4" />
         )}
       </button>
-      <ChevronRight className="size-4 text-muted-foreground/30 shrink-0" />
+      <ChevronRight className="size-4 text-muted-foreground/30 shrink-0 rtl-flip-x" />
     </div>
   );
 }
@@ -1657,7 +1657,7 @@ function SidebarContent({
                 className="size-8 -me-1 rounded-lg flex items-center justify-center text-muted-foreground hover:bg-muted/60 active:bg-muted/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
                 aria-label={t("common.close")}
               >
-                <ChevronRight className="size-4" />
+                <ChevronRight className="size-4 rtl-flip-x" />
               </button>
             )}
           </div>
@@ -2027,7 +2027,7 @@ function ArticleHeader({
             <span className="font-medium">{article.specialty}</span>
             {article.system && (
               <>
-                <ChevronRight className="size-3 opacity-50" />
+                <ChevronRight className="size-3 opacity-50 rtl-flip-x" />
                 <span className="truncate">{article.system}</span>
               </>
             )}
