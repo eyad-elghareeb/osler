@@ -657,7 +657,7 @@ async function bumpContentVersion(env: Env): Promise<string> {
 async function propagateContentVersion(env: Env, version: string): Promise<void> {
   try {
     const flags = await getCacheFlags(env);
-    if (flags.purgeOnPublish) await purgePublishedCache(Object.keys(CATEGORY_TYPE_MAP), env.COHORT, env.COHORT_DEFAULT);
+    if (flags.purgeOnPublish) await purgePublishedCache(Object.keys(CATEGORY_TYPE_MAP), env.COHORT, env.COHORT_DEFAULT, env.SEMESTER);
     if (flags.realtimePoke) await pokeContentVersion(env, version);
   } catch (e) {
     console.warn("content version propagation failed:", e);
@@ -762,6 +762,48 @@ function compareManifestNodes(a: any, b: any): number {
   return String(a?.title ?? "").localeCompare(String(b?.title ?? ""));
 }
 
+/**
+ * Add the batch-wide objects to a semester's listing.
+ *
+ * The read clause is "this semester OR the whole batch", and the manifest is
+ * what the client browses — so a semester's manifest has to list the batch-wide
+ * objects too, or material that a reader is allowed to see is invisible to
+ * them. Two listings rather than one because a single `list()` cannot see two
+ * prefixes, and merging cursors from two keyspaces is how a page gets dropped.
+ *
+ * The semester's entry wins on a shared path: it is the more specific object,
+ * and it is the one the request was scoped to.
+ *
+ * Returns true when the batch-wide listing was cut short, so the caller marks
+ * the manifest partial and does not prune from it.
+ */
+async function mergeBatchWideObjects(
+  env: Env,
+  prefix: string,
+  objects: any[],
+  log: OpLedger,
+  reserve: number,
+): Promise<boolean> {
+  if (!env.SEMESTER || !env.CONTENT_SHARED) return false;
+  const seen = new Set(objects.map((o: any) => o?.key));
+  let cursor: string | undefined = undefined;
+  for (let page = 0; page < listingPageCap(log, reserve); page++) {
+    if (log.used >= log.cap - reserve) return true;
+    log.used += 1;
+    const listed: any = await env.CONTENT_SHARED.list({ prefix, limit: 1000, cursor });
+    if (!listed || !Array.isArray(listed.objects)) return true;
+    for (const obj of listed.objects) {
+      if (!obj || typeof obj.key !== "string" || seen.has(obj.key)) continue;
+      seen.add(obj.key);
+      objects.push(obj);
+    }
+    if (!listed.truncated) return false;
+    if (typeof listed.cursor !== "string" || !listed.cursor || listed.cursor === cursor) return true;
+    cursor = listed.cursor;
+  }
+  return true;
+}
+
 export async function regenerateManifestForCategory(env: Env, category: string, ledger?: OpLedger): Promise<any> {
   const log = ledger ?? ledgerFrom(env);
   const reserve = opReserve(log.cap);
@@ -804,6 +846,9 @@ export async function regenerateManifestForCategory(env: Env, category: string, 
     // when we actually STOPPED before the end (page cap, or ledger exhausted).
   }
   if (!listingComplete) listingTruncated = true;
+  // A reader in a semester also sees the batch-wide objects, so the semester's
+  // manifest lists them too. Semester entries win on a shared path.
+  if (await mergeBatchWideObjects(env, prefix, objects, log, reserve)) listingTruncated = true;
   const folders = new Map<string, { files: string[]; images: string[]; sizes: Record<string, number>; etags: Record<string, string> }>();
   // An unfinished folder copy leaves a marker in the destination. Rebuilding
   // from that tree would publish a half-copied set of files to students, and a
@@ -1684,6 +1729,7 @@ export async function regenerateManifestForScope(
     // page follows", not "we ran out". Only stopping early counts as truncated.
   }
   if (!listingComplete) listingTruncated = true;
+  if (await mergeBatchWideObjects(env, scopePrefix, objects, log, reserve)) listingTruncated = true;
   // Folder map mirrors regenerateManifestForCategory, keyed by
   // category-relative folder path — plus per-file R2 size/etag so the node
   // builder can validate its persisted metadata cache without re-downloading.

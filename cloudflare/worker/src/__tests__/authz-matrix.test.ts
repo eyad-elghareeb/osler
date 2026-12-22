@@ -17,6 +17,7 @@ import { EMPTY_BILLING } from "../entitlements";
 import { ensureExamSchema } from "../exams";
 import worker from "../index";
 import { effectiveRole, ROLES } from "../roles";
+import { adoptCohortSchema, backfillCohortScope } from "./helpers/schema";
 import { withCohort } from "../tenant";
 
 const enc = new TextEncoder();
@@ -201,6 +202,10 @@ const env = envFor(content);
 
 beforeAll(async () => {
   await seed();
+  // The fixture writes its own users/sessions DDL; the scope needs the cohort
+  // tables and a batch on every session, or every request from it is a 401.
+  await adoptCohortSchema(testEnv.DB);
+  await backfillCohortScope(testEnv.DB);
   resetCacheFlags();
   invalidateWorkerPlan();
   // The worker resolves the request cohort from its cached settings, so without
@@ -417,7 +422,12 @@ describe("authorization matrix, first slice", () => {
       broken,
       ctx,
     );
-    expect(res.status, "a failing scope read must not answer as a student").toBe(500);
+    // 503, not 500: the seam now distinguishes "we could not resolve your scope
+    // right now" from "we crashed", and it still must not answer as a student.
+    // The expectation was 500 when every failure inside the seam was caught and
+    // answered as `no_identity`; the code changed deliberately, so the test
+    // changes with it.
+    expect(res.status, "a failing scope read must not answer as a student").toBe(503);
   });
 });
 

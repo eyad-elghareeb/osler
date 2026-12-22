@@ -1,4 +1,5 @@
 import { swapLocalWithCloud } from "./cloud-swap";
+import { scopedPath } from "./scope-path";
 import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import { annotationsStore } from "./annotations-store";
 import { getConfig, loadConfig } from "@/lib/osler/config";
@@ -139,7 +140,7 @@ async function request<T>(path: string, init: RequestInit & { timeoutMs?: number
   // every sync pass waiting forever, with no rejection to retry on.
   let timed: TimedTextResponse;
   try {
-    timed = await fetchTextWithTimeout(fetch, `${config.apiUrl.replace(/\/$/, "")}${path}`, {
+    timed = await fetchTextWithTimeout(fetch, `${config.apiUrl.replace(/\/$/, "")}${scopedPath(path)}`, {
       ...init,
       body,
       headers: {

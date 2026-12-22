@@ -24,6 +24,27 @@ describe("guest credentials", () => {
     expect(identity?.aid).toBe("device-stable-id");
   });
 
+  it("carries the semester with the batch, and reads a token without one as batch-wide", async () => {
+    const scoped = await mintGuestToken(env, undefined, "aid", "batch-a", undefined, "sem-7");
+    const identity = await verifyGuestToken(env, scoped!.token);
+    expect(identity?.cohort).toBe("batch-a");
+    expect(identity?.semester).toBe("sem-7");
+    // A credential minted before semesters existed (no `sem` claim) means the
+    // whole batch, not "the semester is unknown" — the same reading `coh` gets
+    // on a credential minted before cohorts existed.
+    const bare = await mintGuestToken(env, undefined, "aid", "batch-a");
+    expect((await verifyGuestToken(env, bare!.token))?.semester).toBeNull();
+    // The media token carries it too: a content URL is minted from the guest
+    // credential and must not lose the semester on the way.
+    const media = await mintMediaToken(env, undefined, "aid", "batch-a", "sem-7");
+    expect((await verifyMediaToken(env, media!.token))?.semester).toBe("sem-7");
+    // And the claim is inside the signature: editing it invalidates the token.
+    const [payload, signature] = scoped!.token.split(".");
+    const claims = JSON.parse(Buffer.from(payload, "base64url").toString());
+    const forged = Buffer.from(JSON.stringify({ ...claims, sem: "sem-8" })).toString("base64url");
+    expect(await verifyGuestToken(env, `${forged}.${signature}`)).toBeNull();
+  });
+
   it("rejects a token under a different secret", async () => {
     const minted = await mintGuestToken(env);
     expect(await verifyGuestToken({ JWT_SECRET: "a-different-secret" }, minted!.token)).toBeNull();

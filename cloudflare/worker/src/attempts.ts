@@ -1,0 +1,355 @@
+/**
+ * The loop: every answered item, and the percentile that comes out of it.
+ *
+ * This is the item where the current product ships a number that is not real —
+ * `Math.round(pct * 0.9 + 5)`, the student's own score with a nudge, in three
+ * places including the PDF export. The replacement has to be right about three
+ * things, and each of them is a rule here rather than a formula at a call site:
+ *
+ *   * the peer set is the batch AND the semester AND the pack — a percentile
+ *     against everyone in the college is not a percentile, it is a ranking of
+ *     strangers taking different exams;
+ *   * a peer set under `MIN_PEER_SET` students produces NO number. Not a
+ *     rounded one, not a range, not "top 10%": with 4 peers a percentile is a
+ *     coin flip wearing a statistic's clothes, and a student who acts on it
+ *     studies the wrong thing;
+ *   * the ingest is idempotent on `(user_id, source, session_id, item_id)`,
+ *     because a device that never saw an acknowledgement re-sends the session.
+ *
+ * The histogram is `score_buckets`: ten buckets of ten percent each, per
+ * (batch, semester, source, item key). It is a count table, not a list of
+ * scores, so it costs ten rows per pack per cohort rather than one row per
+ * student per attempt — which is the difference between a table that fits the
+ * D1 write budget and one that does not.
+ */
+
+/** Below this many peers, there is no percentile. 30 is the design's floor: a
+ *  class of 30 is the smallest set where a decile is not one person. */
+export const MIN_PEER_SET = 30;
+
+/** Which of the ten buckets a percentage falls in: 0-9, 100 in the top one. */
+export function bucketOf(percent: number): number {
+  if (!Number.isFinite(percent)) return 0;
+  const clamped = Math.max(0, Math.min(100, percent));
+  // 100 belongs to the top bucket, not to a bucket that does not exist.
+  return Math.min(9, Math.floor(clamped / 10));
+}
+
+export interface BucketCounts {
+  /** `n` per bucket index 0-9. Missing indexes count as zero. */
+  buckets: readonly number[];
+}
+
+/**
+ * A student's percentile inside their peer set, or null when the set is too
+ * small to say anything.
+ *
+ * Percentile rank is the share of peers strictly below, plus half the peers on
+ * the same score — the standard mid-rank treatment, and the one that does not
+ * award the top student 100th percentile in a set where everyone else scored
+ * the same.
+ *
+ * `peers` counts the students in the set INCLUDING this one, which is what the
+ * histogram holds. The floor is applied to that count, not to `peers - 1`: a
+ * class of exactly 30 is allowed, and the rule is about how many people the
+ * number describes.
+ */
+export function percentileFor(input: { percent: number; buckets: readonly number[]; peers: number }): number | null {
+  const peers = Math.max(0, Math.floor(input.peers));
+  if (peers < MIN_PEER_SET) return null;
+  const total = input.buckets.reduce((sum, n) => sum + (Number.isFinite(n) && n > 0 ? n : 0), 0);
+  // The histogram and the peer count disagreeing means one of them is stale. A
+  // percentile computed against a histogram that does not add up is worse than
+  // none, so refuse rather than normalise the difference away.
+  if (total !== peers) return null;
+  const bucket = bucketOf(input.percent);
+  let below = 0;
+  for (let i = 0; i < bucket; i += 1) below += Number(input.buckets[i]) || 0;
+  const same = Number(input.buckets[bucket]) || 0;
+  // The histogram has to contain this student. If their own bucket is empty, it
+  // does not describe the set they are in — a score read from one write and a
+  // histogram from another, or a stale one — and the number it would produce is
+  // a 100th percentile that means nothing.
+  if (same < 1) return null;
+  // This student is one of `same`, so half of the others share their score.
+  const equal = Math.max(0, same - 1);
+  return Math.round(((below + equal / 2) / peers) * 1000) / 10;
+}
+
+/* ─────────────────────────────── ingest ─────────────────────────────── */
+
+export interface AttemptItemInput {
+  source: "session" | "exam";
+  sessionId: string;
+  examId?: string | null;
+  packUid: string;
+  itemId: string;
+  itemIndex?: number | null;
+  correct: boolean;
+  skipped: boolean;
+  chosen?: string | null;
+  ms?: number | null;
+  flagged: boolean;
+  revealed: boolean;
+}
+
+export function parseAttemptItem(raw: unknown): { ok: true; item: AttemptItemInput } | { ok: false; code: string } {
+  if (!raw || typeof raw !== "object") return { ok: false, code: "invalid_body" };
+  const r = raw as Record<string, unknown>;
+  const str = (v: unknown, max = 128) => (typeof v === "string" && v.length > 0 && v.length <= max ? v : null);
+  const source = r.source === "exam" ? "exam" : r.source === "session" ? "session" : null;
+  if (!source) return { ok: false, code: "invalid_source" };
+  const sessionId = str(r.sessionId);
+  const packUid = str(r.packUid);
+  const itemId = str(r.itemId);
+  if (!sessionId || !packUid || !itemId) return { ok: false, code: "invalid_item" };
+  const int = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v) : null);
+  const itemIndex = int(r.itemIndex);
+  const ms = int(r.ms);
+  return {
+    ok: true,
+    item: {
+      source,
+      sessionId,
+      packUid,
+      itemId,
+      examId: str(r.examId) ?? null,
+      itemIndex,
+      correct: r.correct === true || r.correct === 1,
+      skipped: r.skipped === true || r.skipped === 1,
+      chosen: str(r.chosen, 16) ?? null,
+      ms,
+      flagged: r.flagged === true || r.flagged === 1,
+      revealed: r.revealed === true || r.revealed === 1,
+    },
+  };
+}
+
+/* ────────────────────── question analysis counters ────────────────────── */
+
+export interface ItemStats {
+  attempts: number;
+  correct: number;
+  wrong: number;
+  skipped: number;
+  msSum: number;
+  msCount: number;
+  flagCount: number;
+  revealedCount: number;
+  /** option index → score decile → attempts. */
+  options: number[][];
+  /** One counter per timing bucket. */
+  times: number[];
+}
+
+export const EMPTY_ITEM_STATS: ItemStats = {
+  attempts: 0, correct: 0, wrong: 0, skipped: 0, msSum: 0, msCount: 0, flagCount: 0, revealedCount: 0,
+  options: [], times: [],
+};
+
+/** The timing buckets the analysis reads: under 5s, 5-15, 15-30, 30-60, over a
+ *  minute. A question everyone answers in three seconds is a giveaway, and one
+ *  everyone takes two minutes over is either hard or badly written. */
+export function timeBucket(ms: number | null | undefined): number {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return 0;
+  if (ms < 5_000) return 0;
+  if (ms < 15_000) return 1;
+  if (ms < 30_000) return 2;
+  if (ms < 60_000) return 3;
+  return 4;
+}
+
+const OPTION_INDEX = /^[0-9]{1,2}$/;
+
+/**
+ * Fold one answered item into an item's counters.
+ *
+ * Pure, because the arithmetic is the part worth testing: a discrimination
+ * figure is only as good as the decile matrix it was computed from, and a
+ * matrix that drifts by one row silently changes every question's statistics.
+ * `decile` is the answering student's own score decile (0-9), which is what
+ * makes the matrix an option-by-ability table rather than a popularity count.
+ */
+export function bumpItemStats(existing: ItemStats, item: AttemptItemInput, decile: number): ItemStats {
+  const next: ItemStats = {
+    attempts: existing.attempts + 1,
+    correct: existing.correct + (item.correct && !item.skipped ? 1 : 0),
+    wrong: existing.wrong + (!item.correct && !item.skipped ? 1 : 0),
+    skipped: existing.skipped + (item.skipped ? 1 : 0),
+    msSum: existing.msSum + (typeof item.ms === "number" ? item.ms : 0),
+    msCount: existing.msCount + (typeof item.ms === "number" ? 1 : 0),
+    flagCount: existing.flagCount + (item.flagged ? 1 : 0),
+    revealedCount: existing.revealedCount + (item.revealed ? 1 : 0),
+    options: existing.options.map((row) => [...row]),
+    times: [...existing.times],
+  };
+  const option = item.chosen && OPTION_INDEX.test(item.chosen) ? Number(item.chosen) : null;
+  if (option !== null) {
+    const d = Math.max(0, Math.min(9, Math.floor(decile)));
+    while (next.options.length <= option) next.options.push(new Array(10).fill(0));
+    const row = next.options[option];
+    while (row.length < 10) row.push(0);
+    row[d] += 1;
+  }
+  const bucket = timeBucket(item.ms);
+  while (next.times.length <= bucket) next.times.push(0);
+  next.times[bucket] += 1;
+  return next;
+}
+
+/** Read the stored JSON back, tolerating anything a hand-edited row might hold. */
+export function parseItemStats(row: { options_json?: string | null; times_json?: string | null; times?: string | null } | null): { options: number[][]; times: number[] } {
+  const read = (raw: unknown): unknown => {
+    if (typeof raw !== "string" || !raw) return null;
+    try { return JSON.parse(raw); } catch { return null; }
+  };
+  const options = read(row?.options_json);
+  const times = read(row?.times_json ?? row?.times);
+  return {
+    options: Array.isArray(options) ? options.map((r) => (Array.isArray(r) ? r.map((n) => Number(n) || 0) : [])) : [],
+    times: Array.isArray(times) ? times.map((n) => Number(n) || 0) : [],
+  };
+}
+
+/* ────────────────────────── applying a session ────────────────────────── */
+
+/** How many answered items one request may carry. A 40-question session is
+ *  normal; 200 is the ceiling that keeps a single request inside the D1 write
+ *  budget. */
+export const ATTEMPT_BATCH_MAX = 200;
+
+export interface AttemptBatchResult {
+  inserted: number;
+  duplicates: number;
+  refused: { itemId: string; code: string }[];
+}
+
+/**
+ * Store one finished session: the items, the pack score, the histogram bucket
+ * and the per-question counters.
+ *
+ * All four move together because they are the same fact seen four ways, and a
+ * session that lands in one and not the others is how a percentile ends up
+ * describing a set of students whose scores were never recorded.
+ *
+ * Idempotency is the UNIQUE key on `(user_id, source, session_id, item_id)`,
+ * enforced with `INSERT OR IGNORE`: a device that never saw an acknowledgement
+ * re-sends the session and writes nothing the second time. The derived tables
+ * are only touched when at least one row actually landed, so a replay does not
+ * count the session twice in the histogram.
+ */
+export async function applyAttemptBatch(input: {
+  db: D1Database;
+  userId: string;
+  cohortId: string;
+  semesterId: string;
+  source: "session" | "exam";
+  sessionId: string;
+  packUid: string;
+  examId?: string | null;
+  /** The session's percentage, 0-100. Null when the client did not report one. */
+  percent: number | null;
+  items: AttemptItemInput[];
+  nowMs: number;
+}): Promise<AttemptBatchResult> {
+  const { db, userId, cohortId, semesterId } = input;
+  const result: AttemptBatchResult = { inserted: 0, duplicates: 0, refused: [] };
+  if (!input.items.length) return result;
+
+  const inserts = input.items.map((item) => db.prepare(
+    `INSERT OR IGNORE INTO attempt_items
+       (id, user_id, cohort_id, semester_id, source, session_id, exam_id, pack_uid, item_id, item_index,
+        correct, skipped, chosen, ms, flagged, revealed, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(
+    crypto.randomUUID(), userId, cohortId, semesterId, input.source, input.sessionId, input.examId ?? null,
+    input.packUid, item.itemId, item.itemIndex ?? null,
+    item.correct ? 1 : 0, item.skipped ? 1 : 0, item.chosen ?? null, item.ms ?? null,
+    item.flagged ? 1 : 0, item.revealed ? 1 : 0, input.nowMs,
+  ));
+  const applied = await db.batch(inserts);
+  for (let i = 0; i < applied.length; i += 1) {
+    if ((applied[i]?.meta?.changes ?? 0) > 0) result.inserted += 1;
+    else result.duplicates += 1;
+  }
+  // Nothing new: this is a replay, and counting it again in the histogram would
+  // make one student look like two in their own peer set.
+  if (result.inserted === 0) return result;
+
+  const percent = typeof input.percent === "number" && Number.isFinite(input.percent)
+    ? Math.max(0, Math.min(100, input.percent))
+    : null;
+  const statements: D1PreparedStatement[] = [
+    db.prepare(
+      `INSERT INTO pack_scores (user_id, cohort_id, semester_id, pack_uid, attempts, best_percent, last_percent, last_at)
+       VALUES (?, ?, ?, ?, 1, ?, ?, ?)
+       ON CONFLICT(user_id, cohort_id, semester_id, pack_uid) DO UPDATE SET
+         attempts = attempts + 1,
+         best_percent = MAX(COALESCE(best_percent, 0), COALESCE(excluded.last_percent, 0)),
+         last_percent = excluded.last_percent,
+         last_at = excluded.last_at`,
+    ).bind(userId, cohortId, semesterId, input.packUid, percent, percent, input.nowMs),
+  ];
+  if (percent !== null) {
+    // The histogram is the peer set. One row per bucket per pack per scope, so
+    // a cohort of 200 costs ten rows rather than 200.
+    statements.push(db.prepare(
+      `INSERT INTO score_buckets (cohort_id, semester_id, source, item_key, bucket, n)
+       VALUES (?, ?, 'pack', ?, ?, 1)
+       ON CONFLICT(cohort_id, semester_id, source, item_key, bucket) DO UPDATE SET n = n + 1`,
+    ).bind(cohortId, semesterId, input.packUid, bucketOf(percent)));
+  }
+  await db.batch(statements);
+
+  // Per-question counters, folded in memory then written once per item. The
+  // decile the option matrix is indexed by is the answering student's own, so
+  // the matrix stays an option-by-ability table.
+  const decile = percent === null ? 0 : bucketOf(percent);
+  const byItem = new Map<string, AttemptItemInput[]>();
+  for (const item of input.items) {
+    const list = byItem.get(item.itemId) ?? [];
+    list.push(item);
+    byItem.set(item.itemId, list);
+  }
+  const itemIds = [...byItem.keys()];
+  const existing = new Map<string, ItemStats>();
+  for (let i = 0; i < itemIds.length; i += 90) {
+    const chunk = itemIds.slice(i, i + 90);
+    const rows = await db.prepare(
+      `SELECT item_id, attempts, correct, wrong, skipped, ms_sum, ms_count, flag_count, revealed_count, options_json, time_json
+         FROM question_item_stats
+        WHERE cohort_id = ? AND semester_id = ? AND pack_uid = ? AND item_id IN (${chunk.map(() => "?").join(", ")})`,
+    ).bind(cohortId, semesterId, input.packUid, ...chunk).all<Record<string, unknown>>();
+    for (const row of rows.results ?? []) {
+      const parsed = parseItemStats({ options_json: row.options_json as string, times_json: row.time_json as string });
+      existing.set(String(row.item_id), {
+        attempts: Number(row.attempts ?? 0), correct: Number(row.correct ?? 0), wrong: Number(row.wrong ?? 0),
+        skipped: Number(row.skipped ?? 0), msSum: Number(row.ms_sum ?? 0), msCount: Number(row.ms_count ?? 0),
+        flagCount: Number(row.flag_count ?? 0), revealedCount: Number(row.revealed_count ?? 0),
+        options: parsed.options, times: parsed.times,
+      });
+    }
+  }
+  const stats: D1PreparedStatement[] = [];
+  for (const [itemId, list] of byItem) {
+    let next = existing.get(itemId) ?? { ...EMPTY_ITEM_STATS };
+    for (const item of list) next = bumpItemStats(next, item, decile);
+    stats.push(db.prepare(
+      `INSERT INTO question_item_stats
+         (cohort_id, semester_id, pack_uid, item_id, attempts, correct, wrong, skipped, ms_sum, ms_count,
+          flag_count, revealed_count, options_json, time_json, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(cohort_id, semester_id, pack_uid, item_id) DO UPDATE SET
+         attempts = excluded.attempts, correct = excluded.correct, wrong = excluded.wrong, skipped = excluded.skipped,
+         ms_sum = excluded.ms_sum, ms_count = excluded.ms_count, flag_count = excluded.flag_count,
+         revealed_count = excluded.revealed_count, options_json = excluded.options_json,
+         time_json = excluded.time_json, updated_at = excluded.updated_at`,
+    ).bind(
+      cohortId, semesterId, input.packUid, itemId,
+      next.attempts, next.correct, next.wrong, next.skipped, next.msSum, next.msCount,
+      next.flagCount, next.revealedCount, JSON.stringify(next.options), JSON.stringify(next.times), input.nowMs,
+    ));
+  }
+  if (stats.length) await db.batch(stats);
+  return result;
+}
