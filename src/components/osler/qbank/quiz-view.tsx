@@ -2103,8 +2103,8 @@ export function QuizView({
                           )}
                         </div>
                       ) : !submitted ? (
-                        <div className="flex-1 flex items-center justify-center p-6 text-sm text-muted-foreground">
-                          {t("qbank.session.selectOne")}
+                        <div className="flex-1 flex items-center justify-center p-6 text-center text-sm text-muted-foreground">
+                          {qIsWritten ? t("qbank.session.writtenHint") : t("qbank.session.selectOne")}
                         </div>
                       ) : (
                         <div className="flex-1 overflow-y-auto osler-scroll">
