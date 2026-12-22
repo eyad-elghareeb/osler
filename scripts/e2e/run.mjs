@@ -231,6 +231,94 @@ const FLOWS = [
       return `started, answered ${answered}, ended, result shown`;
     },
   },
+  {
+    name: "floating",
+    what: "toasts and the shortcut hint rest above the pinned action bar, at 820 and at 1280",
+    async run(page, errors) {
+      const step = (name) => { if (process.env.E2E_TRACE) console.log(`        step: ${name}`); };
+      // The rule (AGENTS.md, "Floating surfaces"): a floating surface rests
+      // ABOVE the pinned bottom bar, never on top of a control in it. This flow
+      // measures the two surfaces that were caught covering the quiz's primary
+      // button — the toast viewport and the shortcut hint — against the bar's
+      // own top edge.
+      //
+      // Geometry, not class names. A class name can be right while the offset
+      // is wrong: `bottom-0` and `sm:bottom-8` both shipped, and both were
+      // clear at 390 and covering the button at 820 and 1280. The widths are
+      // both checked for the same reason — the defect was reported at 820 and
+      // was never an 820 problem.
+      const results = [];
+      for (const width of [820, 1280]) {
+        step(`open a live session at ${width}`);
+        await page.setViewportSize({ width, height: 1000 });
+        await page.goto(`${BASE}/qbank/?uid=quiz-cardiology-acute-coronary`, { waitUntil: "domcontentloaded" });
+        const start = page.getByRole("button", { name: /^\s*Start (quiz|session)\s*$|^\s*ابدأ/i });
+        await start.first().waitFor({ timeout: 90_000 });
+        await start.first().click();
+        const radio = page.locator('[role="radio"]').first();
+        await radio.waitFor({ timeout: 60_000 });
+        await radio.click();
+        await page.waitForTimeout(600);
+
+        // The bar that owns the bottom edge, found the way a student sees it:
+        // the visible footer sitting on the viewport's bottom edge.
+        const barBox = await page.evaluate(() => {
+          const bars = [...document.querySelectorAll("footer")]
+            .map((el) => el.getBoundingClientRect())
+            .filter((r) => r.height > 0 && r.bottom > window.innerHeight - 6);
+          if (!bars.length) return null;
+          const tallest = bars.sort((a, b) => b.height - a.height)[0];
+          return { top: Math.round(tallest.top), bottom: Math.round(tallest.bottom) };
+        });
+        if (!barBox) throw new Error(`no pinned action bar at the bottom of the screen at ${width}`);
+
+        // 1. The toast, through the app's own path: the report dialog's
+        //    validation toast. Not a test hook — the achievement toast rides the
+        //    same viewport, so this measures the surface that was reported.
+        step("toast: report dialog, submit it empty");
+        await page.locator('[data-walkthrough="qbank-reporting"]:visible').first().click();
+        const dialog = page.getByRole("dialog").last();
+        await dialog.waitFor({ timeout: 15_000 });
+        await dialog.getByRole("button", { name: /submit|send report|إرسال/i }).first().click();
+        const toast = page.locator('[data-slot="toast"]').first();
+        await toast.waitFor({ timeout: 15_000 });
+        const toastBox = await toast.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          return { top: Math.round(r.top), bottom: Math.round(r.bottom) };
+        });
+        // Cancel, not Escape: Escape dismisses the toast too, and the toast is
+        // the thing being measured.
+        await dialog.getByRole("button", { name: /cancel|إلغاء/i }).first().click();
+        await page.waitForTimeout(400);
+
+        // 2. The shortcut hint, through the app's own path: the first key of a
+        //    chord shows the half-typed prefix.
+        step("hint: press g");
+        await page.keyboard.press("g");
+        const hint = page.locator('[role="status"] kbd').first();
+        await hint.waitFor({ timeout: 10_000 });
+        const hintBox = await hint.evaluate((el) => {
+          const r = (el.parentElement ?? el).getBoundingClientRect();
+          return { top: Math.round(r.top), bottom: Math.round(r.bottom) };
+        });
+
+        for (const [label, box] of [["toast", toastBox], ["hint", hintBox]]) {
+          if (box.bottom > barBox.top) {
+            throw new Error(
+              `${label} covers the pinned action bar at ${width}: ${label} ${box.top}-${box.bottom}, ` +
+              `bar top ${barBox.top}, overlap ${box.bottom - barBox.top}px`,
+            );
+          }
+        }
+        results.push(`${width}: toast ${toastBox.top}-${toastBox.bottom}, hint ${hintBox.top}-${hintBox.bottom}, bar top ${barBox.top}`);
+      }
+      // A resource that fails because the dev server died is the machine, not
+      // the app: the flow's own assertions decide whether the screen worked.
+      const hard = errors.filter((e) => !/favicon|ResizeObserver|net::ERR_CONNECTION_/i.test(e));
+      if (hard.length) throw new Error(`console errors: ${hard.slice(0, 3).join(" | ")}`);
+      return results.join("; ");
+    },
+  },
 ];
 
 let server = null;
