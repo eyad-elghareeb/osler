@@ -183,7 +183,7 @@ export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={MOTION_TRANSITION.fast}
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 select-none"
+      className="osler-lightbox fixed inset-0 z-[60] flex items-center justify-center bg-black/90 select-none"
       data-frost-scrim=""
       style={{ touchAction: "none" }}
       onMouseDown={handleMouseDown}
@@ -203,7 +203,7 @@ export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
     >
       {/* Zoom level indicator — top-start, safe-area aware */}
       <div
-        className="absolute flex items-center gap-2 bg-white/10 rounded-lg px-3 py-1.5 text-white/70 text-xs pointer-events-none"
+        className="osler-lightbox-indicator absolute flex items-center gap-2 bg-white/10 rounded-lg px-3 py-1.5 text-white/70 text-xs pointer-events-none"
         style={{
           top: "max(var(--osler-top-inset, 0px), 1rem)",
           left: "max(env(safe-area-inset-left, 0px), 1rem)",
@@ -219,7 +219,7 @@ export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
 
       {/* Close button — top-end, safe-area aware, larger on touch */}
       <button
-        className="absolute size-11 sm:size-10 flex items-center justify-center rounded-full bg-white/10 text-white/90 hover:bg-white/20 hover:text-white transition-colors z-10 osler-touch-target"
+        className="osler-lightbox-close absolute size-11 sm:size-10 flex items-center justify-center rounded-full bg-white/10 text-white/90 hover:bg-white/20 hover:text-white transition-colors z-10 osler-touch-target"
         style={{
           top: "max(var(--osler-top-inset, 0px), 1rem)",
           right: "max(env(safe-area-inset-right, 0px), 1rem)",
