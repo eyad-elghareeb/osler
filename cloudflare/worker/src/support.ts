@@ -300,19 +300,33 @@ export async function handleSupportTicketCreate(request: Request, env: Env, sess
     // Compatibility write: an unmigrated database must still accept reports.
     // The root deploy script applies 0010 first, but never make ticket filing
     // depend on that rollout ordering.
-    try {
-      await env.DB.batch([
+    //
+    // The thread records the batch it was filed in (`env.COHORT`, bound by the
+    // seam from the reader — a guest claim, a membership, or `shared` for an
+    // anonymous report), because that is the scope a support access token
+    // later resolves to (seam-identities.ts). A database whose
+    // support_threads has no cohort_id yet takes the same write without it.
+    const threadWrite = (withCohort: boolean) =>
+      env.DB.batch([
         env.DB.prepare(
-          ticketNo == null
-            ? "INSERT OR IGNORE INTO support_threads (id, user_id, username, access_token_hash, source, category, subject, context, status, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', 1, ?, ?)"
-            : "INSERT OR IGNORE INTO support_threads (id, user_id, username, access_token_hash, source, category, subject, context, status, version, created_at, updated_at, ticket_no) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', 1, ?, ?, ?)"
-        ).bind(threadId, session?.user.id ?? null, session ? String(session.user.display_name || session.user.username || "").slice(0, 80) : null, accessTokenHash, source, category, subject, context, t, t, ...(ticketNo == null ? [] : [ticketNo])),
+          `INSERT OR IGNORE INTO support_threads (id, user_id, username, access_token_hash, source, category, subject, context, status, version, created_at, updated_at${ticketNo == null ? "" : ", ticket_no"}${withCohort ? ", cohort_id" : ""}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', 1, ?, ?${ticketNo == null ? "" : ", ?"}${withCohort ? ", ?" : ""})`,
+        ).bind(
+          threadId, session?.user.id ?? null, session ? String(session.user.display_name || session.user.username || "").slice(0, 80) : null, accessTokenHash, source, category, subject, context, t, t,
+          ...(ticketNo == null ? [] : [ticketNo]),
+          ...(withCohort ? [env.COHORT ?? null] : []),
+        ),
         env.DB.prepare(
           "INSERT OR IGNORE INTO support_messages (id, thread_id, author_type, author_id, message, created_at) VALUES (?, ?, 'user', ?, ?, ?)"
         ).bind(tid + ":user", threadId, session?.user.id ?? null, message, t),
       ]);
-    } catch (normalizedError) {
-      log.warn("support thread compatibility write skipped", { error: String(normalizedError) });
+    try {
+      await threadWrite(true);
+    } catch {
+      try {
+        await threadWrite(false);
+      } catch (normalizedError) {
+        log.warn("support thread compatibility write skipped", { error: String(normalizedError) });
+      }
     }
   } catch (error: any) {
     const msg = String(error?.message || "");

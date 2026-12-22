@@ -25,9 +25,10 @@ import { deleteUpload, listUploads, readUpload, stageUpload, type UploadStore } 
 import { imageDimensions, imageTooLargeMessage, imageDisplayAdvisory } from "../image-probe";
 import { DEFAULT_COHORT } from "../tenant";
 
-/** The cohort the calling request belongs to (see tenant.ts). The MCP server
- *  runs inside the Worker's own fetch, so an MCP write made on a cohort's host
- *  lands in that cohort's tree and registry rows. */
+/** The cohort the calling request belongs to, bound by the scope seam from
+ *  the token owner's memberships/grants. The MCP server runs inside the
+ *  Worker's own fetch, so an MCP write lands in that batch's tree and
+ *  registry rows. */
 function cohortOf(env: { COHORT?: string } | undefined): string {
   return env?.COHORT ?? DEFAULT_COHORT;
 }
@@ -37,11 +38,12 @@ function cohortOf(env: { COHORT?: string } | undefined): string {
  * there.
  *
  * The row a tool writes and the bytes it stores have to name the same cohort,
- * and only one authority can decide which: the request (env.COHORT, set from the
- * host before the MCP server sees it). The account's own cohort is then a
- * permission, not an override - a token minted for one batch cannot author into
- * another by pointing at its host. A full admin is deliberately exempt: the
- * studio is instance-wide, and an admin working across batches is the job.
+ * and only one authority can decide which: the request (env.COHORT, bound by
+ * the scope seam from the token owner's memberships/grants before the MCP
+ * server sees it — seam-identities.ts). The account's own cohort is then a
+ * permission, not an override - a token minted for one batch cannot author
+ * into another by naming it in the path. A full admin is deliberately exempt:
+ * the studio is instance-wide, and an admin working across batches is the job.
  */
 function authoringCohort(ctx: McpCtx, actionName: string): string {
   const request = cohortOf(ctx.env as { COHORT?: string });
@@ -49,7 +51,7 @@ function authoringCohort(ctx: McpCtx, actionName: string): string {
   const account = (typeof ctx.cohortId === "string" ? ctx.cohortId.trim() : "") || DEFAULT_COHORT;
   if (account !== request) {
     throw new ToolError(
-      `${actionName} is scoped to cohort "${account}"; this request resolved to cohort "${request}". Use the host for your own cohort, or an admin token for cross-cohort work.`,
+      `${actionName} is scoped to cohort "${account}"; this request resolved to cohort "${request}". Name your own cohort in the path (/c/<cohort>/v1/mcp), or use an admin token for cross-cohort work.`,
     );
   }
   return request;
