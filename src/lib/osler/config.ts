@@ -478,6 +478,15 @@ export interface OslerConfig {
    * alphabetical order. Written by the Content Studio's reorder controls.
    */
   contentOrder?: Record<string, number>;
+  /**
+   * Folder icons, keyed by the same `<category>/<relative path>` shape as
+   * `contentOrder` (e.g. `qbank/cardiology` → `heart`). Values are names from
+   * the curated set in `@/lib/osler/folder-icons`; the Worker re-checks them
+   * against its own copy of the set and stamps the name onto the manifest
+   * node, which is how the student app renders it. Written by the Content
+   * Studio's icon picker and by the MCP `set_folder_icon` tool.
+   */
+  folderIcons?: Record<string, string>;
 }
 
 /* ─────────────────────────── Defaults ─────────────────────────────── */
@@ -989,6 +998,7 @@ export const DEFAULT_CONFIG: OslerConfig = {
     courses: [],
   },
   contentOrder: {},
+  folderIcons: {},
 };
 
 /** The 7 engine plugin ids in canonical order. */
@@ -1124,6 +1134,19 @@ function mergeConfig(user: unknown): OslerConfig {
         .filter(([key, rank]) => key.length <= 200 && typeof rank === "number" && Number.isFinite(rank))
         .slice(0, 2000),
     ) as Record<string, number>;
+  }
+
+  // folderIcons — the same bounded path → name map as contentOrder. The name
+  // is checked against the curated vocabulary by the Worker (the only writer
+  // students' manifests ever see); here we only keep the map from growing
+  // unbounded or carrying non-string junk, so a hand-edited config cannot
+  // bloat the shared document or inject an object into a manifest node.
+  if (u.folderIcons && typeof u.folderIcons === "object" && !Array.isArray(u.folderIcons)) {
+    out.folderIcons = Object.fromEntries(
+      Object.entries(u.folderIcons as Record<string, unknown>)
+        .filter(([key, name]) => key.length <= 200 && typeof name === "string" && /^[a-z0-9-]{1,40}$/.test(name))
+        .slice(0, 2000),
+    ) as Record<string, string>;
   }
 
   return out;

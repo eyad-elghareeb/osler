@@ -30,6 +30,7 @@ function convertNode(folder: string, node: ManifestNode): ContentTreeNode {
       name: node.title,
       kind: "folder",
       r2Key: keyFor(folder, path),
+      icon: node.icon,
       items: children,
     };
   }
@@ -46,6 +47,7 @@ function convertNode(folder: string, node: ManifestNode): ContentTreeNode {
     name: node.title,
     kind: "folder",
     r2Key: keyFor(folder, path),
+    icon: node.icon,
     items: files.map((file) => fileNode(folder, path, file)),
   };
 }

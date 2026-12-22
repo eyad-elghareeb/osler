@@ -22,7 +22,7 @@
  */
 
 import * as React from "react";
-import { ChevronRight, FolderOpen } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
@@ -190,7 +190,7 @@ function TreeRow({ node, depth, expanded, selectedIds, searching, onToggle, onSe
           <span className="w-3.5 shrink-0" />
         )}
         {isFolder ? (
-          <FolderOpen className={cn("size-3.5 shrink-0", folderRowCls)} />
+          <NodeIcon node={node} className={cn("size-3.5 shrink-0", folderRowCls)} />
         ) : (
           <NodeIcon node={node} className="size-3.5 shrink-0 text-primary" />
         )}

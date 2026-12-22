@@ -27,6 +27,7 @@ import { r2Get } from "./shared/r2";
 import { base64ToBytes } from "./sync-docs";
 import { DEFAULT_COHORT } from "./tenant";
 import { manifestPropagationForKey } from "./upload-multipart";
+import { isFolderIconName } from "./folder-icons";
 /* R2 key helpers */
 export function r2Draft(base: string)     { return `${base}/draft.json`; }
 export function r2Pending(base: string)   { return `${base}/pending.json`; }
@@ -689,23 +690,45 @@ function contentOrderKey(category: string, fp: string): string {
 }
 
 /**
- * Manual display order for content folders/packs, keyed by
- * `<category>/<relative path>`. Stored in the shared admin config so the
- * Content Studio's reorder controls survive a manifest rebuild. Returns null
- * only when the READ itself failed — distinct from "no order configured" ({}).
- * An incremental writer must preserve existing node.order fields in the former
- * case, or one transient R2 error would silently wipe every admin's ordering.
+ * How content nodes are presented beyond their files: sibling order and
+ * folder icon, both keyed by `<category>/<relative path>`. One config read
+ * serves both — the studio writes them in the same action and the manifest
+ * pass consumes them together.
  */
-async function readContentOrder(env: Env): Promise<Record<string, number> | null> {
+export interface ContentPresentation {
+  order: Record<string, number>;
+  icons: Record<string, string>;
+}
+
+/**
+ * Manual display order and folder icons for content folders/packs, stored in
+ * the shared admin config so the Content Studio's reorder and icon controls
+ * survive a manifest rebuild. Returns null only when the READ itself failed —
+ * distinct from "nothing configured" (empty maps). An incremental writer must
+ * preserve existing node.order/node.icon fields in the former case, or one
+ * transient R2 error would silently wipe every admin's presentation choices.
+ */
+async function readContentPresentation(env: Env): Promise<ContentPresentation | null> {
   try {
-    if (!env.CONTENT) return {};
-    const cfg = await readConfigForRequest<{ contentOrder?: unknown }>(env);
-    if (!cfg) return {};
-    const map = cfg?.contentOrder;
-    if (!map || typeof map !== "object" || Array.isArray(map)) return {};
-    return Object.fromEntries(
-      Object.entries(map).filter(([, rank]) => typeof rank === "number" && Number.isFinite(rank)),
-    ) as Record<string, number>;
+    if (!env.CONTENT) return { order: {}, icons: {} };
+    const cfg = await readConfigForRequest<{ contentOrder?: unknown; folderIcons?: unknown }>(env);
+    if (!cfg) return { order: {}, icons: {} };
+    const order = cfg?.contentOrder;
+    const icons = cfg?.folderIcons;
+    return {
+      order: order && typeof order === "object" && !Array.isArray(order)
+        ? Object.fromEntries(
+          Object.entries(order).filter(([, rank]) => typeof rank === "number" && Number.isFinite(rank)),
+        ) as Record<string, number>
+        : {},
+      // Only curated ids survive the read: a hand-edited config cannot push an
+      // arbitrary string onto a student's manifest node.
+      icons: icons && typeof icons === "object" && !Array.isArray(icons)
+        ? Object.fromEntries(
+          Object.entries(icons).filter(([key, name]) => key.length <= 200 && isFolderIconName(name)),
+        ) as Record<string, string>
+        : {},
+    };
   } catch {
     return null;
   }
@@ -731,8 +754,10 @@ export async function regenerateManifestForCategory(env: Env, category: string, 
   const log = ledger ?? ledgerFrom(env);
   const reserve = opReserve(log.cap);
   if (!env.CONTENT) return null;
-  // Fresh nodes have no order field, so a failed read (null) is harmless here.
-  const contentOrder = await readContentOrder(env);
+  // Fresh nodes have no order/icon fields, so a failed read (null) is harmless here.
+  const presentation = await readContentPresentation(env);
+  const contentOrder = presentation?.order ?? null;
+  const folderIcons = presentation?.icons ?? null;
   log.used += 1; // the config read is a real R2 subrequest
   const prefix = `content-files/${category}/`;
   const objects: any[] = [];
@@ -914,7 +939,7 @@ export async function regenerateManifestForCategory(env: Env, category: string, 
         });
       }
     }
-    return persistManifestTree(env, category, oldNodes, log, contentOrder);
+    return persistManifestTree(env, category, oldNodes, log, presentation);
   }
   if (listingTruncated) return null;
   // Synthesize branch nodes for pure grouping folders. `folders` only records
@@ -954,6 +979,16 @@ export async function regenerateManifestForCategory(env: Env, category: string, 
       const rank = contentOrder[contentOrderKey(category, fp)];
       if (rank !== undefined) node.order = rank;
       else delete node.order;
+    }
+  }
+  // Icons ride the same map shape as order, with the same delete-on-removal
+  // rule: an icon cleared in the studio must disappear from the node, not be
+  // carried over by the freshly built node's absence of the field.
+  if (folderIcons) {
+    for (const [fp, node] of nodes.entries()) {
+      const icon = folderIcons[contentOrderKey(category, fp)];
+      if (icon) node.icon = icon;
+      else delete node.icon;
     }
   }
   const roots: any[] = [];
@@ -1476,14 +1511,16 @@ export async function updateManifestIncremental(env: Env, category: string, touc
 /** Rebuild the manifest tree from a flattened path→node map and persist it.
  *  Shared finalize for the incremental updater and the scoped rebuilder: reset
  *  child lists, reattach parents, roll up counts, bump the content version. */
-export async function persistManifestTree(env: Env, category: string, flatNodes: Map<string, any>, ledger?: OpLedger, contentOrderOverride?: Record<string, number> | null): Promise<any> {
+export async function persistManifestTree(env: Env, category: string, flatNodes: Map<string, any>, ledger?: OpLedger, presentationOverride?: ContentPresentation | null): Promise<any> {
   if (!env.CONTENT) return null;
   const manifestKey = `content-manifests/${category}/manifest.json`;
   const parentType = CATEGORY_TYPE_MAP[category] || null;
   // A full regen has already read the config — reuse it instead of charging a
   // second R2 subrequest for the same map in the same invocation.
-  const contentOrder = contentOrderOverride !== undefined ? contentOrderOverride : await readContentOrder(env);
-  if (contentOrderOverride === undefined && ledger) ledger.used += 1;
+  const presentation = presentationOverride !== undefined ? presentationOverride : await readContentPresentation(env);
+  if (presentationOverride === undefined && ledger) ledger.used += 1;
+  const contentOrder = presentation?.order ?? null;
+  const folderIcons = presentation?.icons ?? null;
   // Nodes can arrive here from a full scan, an incremental update or a
   // partial merge. Incremental nodes are the SAME objects parsed out of the
   // previous manifest, so a rank REMOVED from config must be deleted
@@ -1494,6 +1531,15 @@ export async function persistManifestTree(env: Env, category: string, flatNodes:
       const rank = contentOrder[contentOrderKey(category, fp)];
       if (rank !== undefined) node.order = rank;
       else delete node.order;
+    }
+  }
+  // Icons follow the same rule as order: an icon cleared in the studio is
+  // deleted here, and a failed read leaves the previous one in place.
+  if (folderIcons) {
+    for (const [fp, node] of flatNodes.entries()) {
+      const icon = folderIcons[contentOrderKey(category, fp)];
+      if (icon) node.icon = icon;
+      else delete node.icon;
     }
   }
   // Rebuild tree

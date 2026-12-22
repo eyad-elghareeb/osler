@@ -37,6 +37,8 @@ export function buildUnifiedTree(
   /** Manual display order from config `contentOrder`, keyed by
    *  `<category>/<relative path>`. */
   contentOrder: Record<string, number> = {},
+  /** Folder icons from config `folderIcons`, same key shape as `contentOrder`. */
+  folderIcons: Record<string, string> = {},
 ): ContentTreeNode[] {
   const roots: ContentTreeNode[] = [];
   const folderMap = new Map<string, ContentTreeNode>();
@@ -50,6 +52,8 @@ export function buildUnifiedTree(
   // the same key the manifest builders use.
   const orderOf = (rel: string): number | undefined =>
     contentOrder[`${categoryFolder}/${rel.replace(/^\/+|\/+$/g, "")}`];
+  const iconOf = (rel: string): string | undefined =>
+    folderIcons[`${categoryFolder}/${rel.replace(/^\/+|\/+$/g, "")}`];
 
   function ensureFolderChain(rel: string): ContentTreeNode | null {
     const parts = rel.split("/").filter(Boolean);
@@ -64,6 +68,7 @@ export function buildUnifiedTree(
           kind: "folder",
           r2Key: `content-files/${categoryFolder}${cur ? "/" + cur : ""}`,
           order: orderOf(cur),
+          icon: iconOf(cur),
           items: [],
         };
         folderMap.set(cur, folder);

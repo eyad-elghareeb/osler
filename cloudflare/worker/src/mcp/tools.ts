@@ -17,6 +17,7 @@ import { escapeLike, ledgerFrom, listingPageCap, copyPageSize, opReserve, isBack
 import { sha1Hex, syncDraftFromLive } from "../publish-guard";
 import { readCurriculumDoc, writeCurriculumDoc, countTreeNodes, type MinimalEnv } from "../curriculum";
 import { EXAM_TOOLS } from "./exam-tools";
+import { FOLDER_ICON_TOOLS } from "./folder-icon-tools";
 import { STUDENT_TOOLS } from "./student-tools";
 import { ADMIN_TOOLS } from "./admin-tools";
 import { deleteUpload, listUploads, readUpload, stageUpload, type UploadStore } from "./uploads";
@@ -3826,4 +3827,4 @@ export function findTool(name: string): ToolDef | undefined {
 
 /** The full catalog: content/sync/admin tools plus the exam-mode,
  *  student-scope and admin-only (people, access, batch undo) suites. */
-export const ALL_TOOLS: ToolDef[] = [...TOOLS, ...EXAM_TOOLS, ...STUDENT_TOOLS, ...ADMIN_TOOLS];
+export const ALL_TOOLS: ToolDef[] = [...TOOLS, ...EXAM_TOOLS, ...FOLDER_ICON_TOOLS, ...STUDENT_TOOLS, ...ADMIN_TOOLS];

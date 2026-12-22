@@ -346,3 +346,40 @@ describe("the escalation rule, as shipped", () => {
     expect(manifestFileNameFor("content-files/qbank/cardiology")).toBeNull();
   });
 });
+
+describe("folder icons ride the manifest", () => {
+  it("stamps the configured icon onto the matching node", async () => {
+    const bucket = fakeBucket(tree());
+    const manifest = await regenerateManifestForCategory(
+      envFor(bucket, { folderIcons: { "library/notes": "notebook", "qbank/cardio": "heart-pulse" } }),
+      "library",
+    );
+    expect(findNode(manifest, "notes")?.icon).toBe("notebook");
+    // A folder with no entry keeps no icon field at all (not an empty string).
+    expect(findNode(manifest, "notes/deep")?.icon).toBeUndefined();
+  });
+
+  it("drops an icon the config no longer has, and ignores unknown names", async () => {
+    const bucket = fakeBucket(tree());
+    await regenerateManifestForCategory(envFor(bucket, { folderIcons: { "library/notes": "notebook" } }), "library");
+    // Same bucket, next deploy: the admin cleared the icon and (hypothetically)
+    // a hand-edited config carries a name outside the curated set.
+    const rebuilt = await regenerateManifestForCategory(
+      envFor(bucket, { folderIcons: { "library/notes/deep": "icon-17" } }),
+      "library",
+    );
+    expect(findNode(rebuilt, "notes")?.icon).toBeUndefined();
+    expect(findNode(rebuilt, "notes/deep")?.icon).toBeUndefined();
+  });
+
+  it("an incremental touch carries the icon too", async () => {
+    const bucket = fakeBucket(tree());
+    await regenerateManifestForCategory(envFor(bucket, { folderIcons: { "library/notes": "notebook" } }), "library");
+    const touched = await updateManifestIncremental(
+      envFor(bucket, { folderIcons: { "library/notes": "notebook" } }),
+      "library",
+      ["content-files/library/notes/beta.md"],
+    );
+    expect(findNode(touched, "notes")?.icon).toBe("notebook");
+  });
+});
