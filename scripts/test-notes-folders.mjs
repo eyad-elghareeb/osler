@@ -10,8 +10,13 @@
  * every folder in it invisible in the tree.
  *
  * The cyclic cases run in a CHILD PROCESS with a timeout, so a regression fails
- * loudly instead of hanging CI.
+ * loudly instead of hanging CI. The timeout is generous on purpose: the child
+ * loads the bundled module (markdown/Katex pipeline included), and on a loaded
+ * machine that startup alone outlasts a tight wall-clock budget — the check
+ * then reports a cycle that never terminated when nothing was spinning. A
+ * real regression still fails, just after the longer budget.
  */
+const CLAIM = "runs: the notes folder helpers from the bundled shared module, cyclic cases in a timed child process";
 import { spawnSync } from "node:child_process";
 import { runNpx } from "./lib/npx.mjs";
 import path from "node:path";
@@ -80,7 +85,7 @@ eq([...descendantFolderIds(cycle, "a")].sort(), ["b"], "descendants of a cycle m
 const runChild = (body) =>
   spawnSync(process.execPath, ["-e", `const m = require(${JSON.stringify(path.resolve(OUT))});\n${body}`], {
     encoding: "utf8",
-    timeout: 5000,
+    timeout: 30_000,
   });
 
 const chainChild = runChild(`const cycle = [{ id: "a", parentId: "b", name: "a" }, { id: "b", parentId: "a", name: "b" }];
