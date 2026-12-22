@@ -584,10 +584,12 @@
        floating capsule's height + the gap under it + breathing room. */
     padding-bottom: calc(min(env(safe-area-inset-bottom, 0px), 2.5rem) + 4.75rem);
   }
-  /* Admin has no mobile tab bar — drop the 4.25rem tab-bar reserve there so
-     admin pages don't carry ~68px of dead space above the fold bottom. */
+  /* Admin has no mobile tab bar, but it has the floating assistant pill
+     (44px + its 16px margin) resting over the bottom corner at every
+     width. Reserve its space here instead of the tab bar's, so the last
+     card can scroll fully clear of the pill rather than ending under it. */
   .admin-shell .osler-page {
-    padding-bottom: min(env(safe-area-inset-bottom, 0px), 2.5rem);
+    padding-bottom: calc(min(env(safe-area-inset-bottom, 0px), 2.5rem) + 4.75rem);
   }
   /* Settings carries its tab-bar reserve as padding on the CONTENT, not on
      the scroller: iOS Safari ignores padding-bottom on an overflow:auto
@@ -599,6 +601,11 @@
   .osler-page.osler-settings-scroll {
     padding-bottom: 0;
   }
+}
+/* The same assistant-pill reserve above the mobile breakpoint: the pill
+   floats over admin pages at desktop widths too. */
+.admin-shell .osler-page {
+  padding-bottom: calc(min(env(safe-area-inset-bottom, 0px), 2.5rem) + 4.75rem);
 }
 .osler-page.osler-tabbar-pad::after,
 .osler-page .osler-tabbar-pad::after {
