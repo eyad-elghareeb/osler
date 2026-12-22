@@ -93,6 +93,12 @@ export function isPediatric(age: number): boolean {
 
 /* ── Normalization ─────────────────────────────────────────────────── */
 
+/** Authored station time (minutes) → session timer seconds. */
+function stationSeconds(raw: number): number {
+  if (!Number.isFinite(raw) || raw <= 0) return EXAM_TIME;
+  return raw <= 60 ? Math.round(raw * 60) : Math.round(raw);
+}
+
 export function normalizeStation(raw: Record<string, unknown>, idx: number): OsceStation {
   raw = raw || {};
   const patient = (raw.patient as Record<string, unknown>) || {};
@@ -111,7 +117,12 @@ export function normalizeStation(raw: Record<string, unknown>, idx: number): Osc
         ? "Interpret the data and answer the examiner's questions."
         : "Take a focused history from this patient."
     ),
-    time: Number(pickField(raw, "time")) || EXAM_TIME,
+    // Content authors write `time` in MINUTES (the structured editor labels
+    // the field "Time (minutes)" and every shipped station carries 8-12),
+    // while the session timer counts seconds (EXAM_TIME = 480). Passing the
+    // raw value through gave a 12-second station and a "0 min" brief. A
+    // value over an hour can only already be seconds, so it passes as-is.
+    time: stationSeconds(Number(pickField(raw, "time"))),
     examiner: (raw.examiner || { name: "Examiner", title: "Consultant" }) as OsceExaminer,
     dataPresented: (raw.dataPresented || null) as OsceStation["dataPresented"],
     questions: Array.isArray(raw.questions) ? (raw.questions as OsceStation["questions"]) : [],

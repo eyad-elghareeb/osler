@@ -230,8 +230,8 @@ export interface AiDefaultsConfig {
 
 /** Sync defaults. */
 export interface SyncDefaultsConfig {
-  /** Default transport: "network" | "qr" | "file". */
-  method: "network" | "qr" | "file";
+  /** Default transport: "network" | "file". */
+  method: "network" | "file";
   /** Default room name for network sync. */
   defaultRoom: string;
 }

@@ -220,7 +220,7 @@ osler/
 │           ├── arabic.ts         ← BiDi reordering + letter shaping for PDF
 │           ├── pdf-fonts.ts      ← Embedded font assets and registration
 │           ├── cloud/            ← Cloudflare Worker client (accounts, sync, admin)
-│           ├── sync/             ← P2P sync (WebRTC + MQTT + QR + file)
+│           ├── sync/             ← P2P sync (WebRTC + MQTT + file)
 │           └── native/           ← PWA native wrappers (haptics, VT, biometric, network, wake-lock)
 ├── public/
 │   ├── osler.config.json         ← Single source of truth for instance config
@@ -1457,7 +1457,6 @@ Run through this checklist before opening a PR that touches UI or behavior:
 
 - [ ] Cloud sync: sign in on two devices → make a change → confirm it propagates
 - [ ] Network sync: open two tabs → join the same room → make a change → confirm it propagates
-- [ ] QR sync: export QR on device A → scan on device B → confirm data lands
 - [ ] File sync: export `.osler-backup` → import on a fresh browser → confirm data lands
 
 #### Admin (if your change touches the Worker or `/admin`)

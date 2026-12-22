@@ -11,14 +11,12 @@ import {
   Radio,
   RefreshCw,
   ArrowRight,
-  QrCode,
 } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   NetworkTransport,
-  QRSync,
   type ConnectionInfo,
   type ConnectionStatus,
   type DiscoveredDevice,
@@ -45,7 +43,6 @@ function NetworkSyncPanelInner() {
   const [status, setStatus] = React.useState<ConnectionStatus>("idle");
   const [statusMsg, setStatusMsg] = React.useState("");
   const [pairingCode, setPairingCode] = React.useState<string | null>(null);
-  const [qrUrl, setQrUrl] = React.useState("");
   const [connections, setConnections] = React.useState<ConnectionInfo[]>([]);
   const [peerId, setPeerId] = React.useState("");
   const [codeInput, setCodeInput] = React.useState("");
@@ -82,18 +79,6 @@ function NetworkSyncPanelInner() {
       tr.stop();
     };
   }, []);
-
-  React.useEffect(() => {
-    let cancelled = false;
-    if (!pairingCode) {
-      setQrUrl("");
-      return;
-    }
-    QRSync.generateQrDataUrl(`osler-pair:${pairingCode}`, { width: 220, margin: 1 })
-      .then((url) => { if (!cancelled) setQrUrl(url); })
-      .catch(() => { if (!cancelled) setQrUrl(""); });
-    return () => { cancelled = true; };
-  }, [pairingCode]);
 
   const handleCreatePairing = () => {
     if (transport) {
@@ -313,10 +298,6 @@ function NetworkSyncPanelInner() {
           <div className="space-y-3">
             <p className="text-2xs text-muted-foreground">{t("sync.network.pair.hint")}</p>
             <div className="flex items-center gap-4">
-              {qrUrl && (
-                // img-eager-ok: paints with the first frame, so it cannot wait for a scroll
-                <img src={qrUrl} alt={t("sync.network.pair.qrAlt")} className="size-28 rounded bg-white p-1" decoding="async" />
-              )}
               <span className="font-[var(--font-code)] text-sm font-bold tracking-widest text-primary select-all break-all">
                 {pairingCode.match(/.{1,4}/g)?.join(" ")}
               </span>
@@ -454,7 +435,7 @@ function NetworkSyncPanelInner() {
       {transportReady && devices.length === 0 && connections.length === 0 && (
         <Card className="p-5 border-dashed">
           <div className="text-center text-sm text-muted-foreground">
-            <QrCode className="size-7 mx-auto mb-2 opacity-40" />
+            <Wifi className="size-7 mx-auto mb-2 opacity-40" />
             <p>{t("sync.network.noDevices")}</p>
             <p className="text-xs mt-1">{t("sync.network.scanning")}</p>
           </div>
