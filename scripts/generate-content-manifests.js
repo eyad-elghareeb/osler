@@ -23,6 +23,34 @@ const CONFIG_PATH = path.resolve(__dirname, "..", "public", "osler.config.json")
 const MANIFEST_NAME = "manifest.json";
 /** Question-reference index written next to each manifest (see collectQuestionRefs). */
 const QID_INDEX_NAME = "qid-index.json";
+/**
+ * An optional per-folder weight, and nothing else.
+ *
+ * The content tree has no folder objects - a node's title is its directory
+ * name - so a folder-level review weight needs a file to live in, and this is
+ * it: one key, `reviewWeight`, beside the packs it governs. It travels with
+ * the content and survives a pack moving within its folder, which is what the
+ * instance config could not promise. A missing file is not an error: every
+ * folder that has never had a weight keeps working exactly as it did.
+ *
+ * Deliberately one key. A second thing that wants to live here is a separate
+ * decision, not an addition.
+ */
+const FOLDER_META_NAME = "folder.json";
+
+/** Read a folder's own weight, or 0 when there is no folder.json / no weight. */
+function readFolderWeight(dirPath) {
+  try {
+    const file = path.join(dirPath, FOLDER_META_NAME);
+    if (!fs.existsSync(file)) return 0;
+    const data = JSON.parse(fs.readFileSync(file, "utf-8"));
+    const value = data && typeof data === "object" ? data.reviewWeight : undefined;
+    if (typeof value !== "number" || !Number.isFinite(value)) return 0;
+    return Math.min(100, Math.max(0, Math.round(value)));
+  } catch {
+    return 0;
+  }
+}
 
 /**
  * Manual display order, keyed by `<category>/<relative path>` — the same map
@@ -218,7 +246,7 @@ function getPackMetadata(dirPath, fileNames) {
     stationTimeMax: 0,
   };
 
-  for (const fileName of fileNames.filter((name) => name.endsWith(".json"))) {
+  for (const fileName of fileNames.filter((name) => name.endsWith(".json") && name !== FOLDER_META_NAME)) {
     try {
       const data = JSON.parse(fs.readFileSync(path.join(dirPath, fileName), "utf-8"));
       const meta = data.meta && typeof data.meta === "object" ? data.meta : {};
@@ -389,7 +417,7 @@ function inferTypeFromFolder(dirPath) {
   if (!fs.existsSync(dirPath)) return null;
   const entries = fs.readdirSync(dirPath, { withFileTypes: true });
   for (const entry of entries) {
-    if (entry.isFile() && entry.name.endsWith(".json") && entry.name !== MANIFEST_NAME && entry.name !== QID_INDEX_NAME) {
+    if (entry.isFile() && entry.name.endsWith(".json") && entry.name !== MANIFEST_NAME && entry.name !== QID_INDEX_NAME && entry.name !== FOLDER_META_NAME) {
       const type = inferTypeFromData(path.join(dirPath, entry.name));
       if (type) return type;
     }
@@ -420,7 +448,7 @@ function buildUid(type, segments) {
 function getDataFileNames(dirPath) {
   if (!fs.existsSync(dirPath)) return [];
   return fs.readdirSync(dirPath, { withFileTypes: true })
-    .filter((e) => e.isFile() && (e.name.endsWith(".json") || e.name.endsWith(".md") || e.name.endsWith(".pdf") || e.name.endsWith(".html") || e.name.endsWith(".epub")) && e.name !== MANIFEST_NAME && e.name !== QID_INDEX_NAME)
+    .filter((e) => e.isFile() && (e.name.endsWith(".json") || e.name.endsWith(".md") || e.name.endsWith(".pdf") || e.name.endsWith(".html") || e.name.endsWith(".epub")) && e.name !== MANIFEST_NAME && e.name !== QID_INDEX_NAME && e.name !== FOLDER_META_NAME)
     .map((e) => e.name)
     .filter((name) => !isArticleMetaFile(name))
     .sort();
@@ -462,7 +490,7 @@ function getImageFileNames(dirPath) {
 /**
  * Recursively scan a directory and build content tree nodes.
  */
-function scanDirectory(dirPath, relativePath, parentType, category = "") {
+function scanDirectory(dirPath, relativePath, parentType, category = "", inheritedWeight = 0) {
   if (!fs.existsSync(dirPath)) return [];
 
   const relOf = (name) => (relativePath ? `${relativePath}/${name}` : name);
@@ -518,7 +546,8 @@ function scanDirectory(dirPath, relativePath, parentType, category = "") {
 
     if (grandSubdirs.length > 0) {
       // Branch node — has subfolders, recurse
-      const children = scanDirectory(childPath, childRelative, parentType, category);
+      const folderWeight = readFolderWeight(childPath);
+      const children = scanDirectory(childPath, childRelative, parentType, category, folderWeight > 0 ? folderWeight : inheritedWeight);
       const type = parentType || inferTypeFromFolder(childPath) || "quiz";
       const uid = buildUid(type, childRelative.split("/"));
       nodes.push({
@@ -533,12 +562,21 @@ function scanDirectory(dirPath, relativePath, parentType, category = "") {
         items: children,
         packCount: countLeaves(children),
         ...summarizeChildren(children),
+        // A folder's own weight governs everything inside it; an exam's own
+        // number overrides it (see resolveReviewWeight on the client).
+        ...(folderWeight > 0 ? { folderWeight } : {}),
       });
     } else {
       // Leaf node — has data files, no subfolders
       const type = parentType || inferTypeFromFolder(childPath) || "quiz";
       const uid = buildUid(type, childRelative.split("/"));
       const files = getDataFileNames(childPath);
+      const ownWeight = readFolderWeight(childPath);
+      const metadata = getPackMetadata(childPath, files);
+      // The exam's own number wins; with none, it inherits the nearest folder
+      // that has one. That is the whole rule, applied here rather than in the
+      // client, so every reader of the manifest sees one number per pack.
+      const effectiveWeight = metadata.reviewWeight > 0 ? metadata.reviewWeight : ownWeight > 0 ? ownWeight : inheritedWeight;
       nodes.push({
         uid,
         title: folderNodeTitle(category, childRelative, titleFromDirName(dir.name)),
@@ -550,7 +588,9 @@ function scanDirectory(dirPath, relativePath, parentType, category = "") {
         images: getImageFileNames(childPath),
         items: [],
         packCount: 1,
-        ...getPackMetadata(childPath, files),
+        ...metadata,
+        ...(effectiveWeight > 0 ? { reviewWeight: effectiveWeight } : {}),
+        ...(ownWeight > 0 ? { folderWeight: ownWeight } : {}),
       });
     }
   }

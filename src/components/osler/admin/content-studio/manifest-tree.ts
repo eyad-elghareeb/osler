@@ -31,6 +31,10 @@ function convertNode(folder: string, node: ManifestNode): ContentTreeNode {
       kind: "folder",
       r2Key: keyFor(folder, path),
       icon: node.icon,
+      // The generated manifest already carries the folder's own weight, so the
+      // panel reads it from the tree it is already looking at - no second
+      // fetch and no new route.
+      ...(typeof node.folderWeight === "number" ? { folderWeight: node.folderWeight } : {}),
       items: children,
     };
   }
@@ -46,6 +50,7 @@ function convertNode(folder: string, node: ManifestNode): ContentTreeNode {
     id: `manifest-folder-${keyFor(folder, path)}`,
     name: node.title,
     kind: "folder",
+    ...(typeof node.folderWeight === "number" ? { folderWeight: node.folderWeight } : {}),
     r2Key: keyFor(folder, path),
     icon: node.icon,
     items: files.map((file) => fileNode(folder, path, file)),

@@ -109,6 +109,18 @@ export interface ContentTreeNode {
    * sections anyway.
    */
   reviewWeight?: number;
+  /**
+   * The folder's own weight, 0-100, read from a `folder.json` beside the packs
+   * it governs. Present only on folder nodes that have one, and only for the
+   * admin UI: a pack's effective `reviewWeight` is already resolved by the
+   * generator (its own number, else the nearest folder's), so nothing in the
+   * student path has to walk ancestors to answer "what will this score".
+   *
+   * It is a separate key from `reviewWeight` on purpose - the folder states a
+   * default, the pack states a decision, and showing them as one number would
+   * hide which one an admin is looking at.
+   */
+  folderWeight?: number;
   /** Pack-level topic tags, generated from the underlying content. */
   tags?: string[];
   /** Child nodes — empty array for leaf (content-having) nodes. */

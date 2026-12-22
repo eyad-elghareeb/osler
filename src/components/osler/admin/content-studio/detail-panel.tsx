@@ -54,6 +54,7 @@ import {
   folderTileCls,
   folderRowCls,
 } from "./ui";
+import { ReviewWeightMount } from "./review-weight-mount";
 import {
   MarkdownBody,
   RenderedContentPreview,
@@ -520,6 +521,12 @@ function FolderDetail({ node, canManage, busy, onRename, onDelete, onMove, onMov
             <Trash2 className="me-1 size-3" /> {t("admin.content.context.deleteFolder")}
           </Button>
         </div>
+      )}
+
+      {/* The weight the Review tab orders by: the folder's own number, and
+          each exam's override, set here rather than by hand-editing JSON. */}
+      {canManage && !isDrafts && fileCount > 0 && (
+        <ReviewWeightMount node={node} canManage={canManage} />
       )}
 
       {!canManage && (
