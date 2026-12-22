@@ -695,7 +695,7 @@ export const ar = {
 
     "qbank.home.title": "استوديو بنك الأسئلة",
     "qbank.home.subtitle":
-      "اعمل جلسة مذاكرة من الاختبارات والبنوك والأسئلة المقالية ومحطات OSCE والبطاقات.",
+      "اعمل جلسة مذاكرة.",
     "qbank.home.tabContent": "المحتوى",
     "qbank.home.tabCreate": "مخصص",
     "qbank.home.tabTracker": "التتبّع",
@@ -1405,7 +1405,7 @@ export const ar = {
     /* ── Create Test additions ───────────────────────────────────────── */
     "qbank.create.sources": "حزم المصدر",
     "qbank.create.clearSelection": "إلغاء التحديد",
-    "qbank.create.sourceHint": "اختر حزمة أو أكثر من أي مجلد. يمكن دمج حزم الاختيار والبنوك والمقالي والمختلط بحرية.",
+    "qbank.create.sourceHint": "اختر حزمة أو أكثر. يمكن دمج الأنواع.",
     "qbank.create.onlyMode": "تصفية حسب التقدّم",
     "qbank.create.onlyModeHint": "تُجمع الفئات المحددة معًا، فتظهر الأسئلة المطابقة لأيٍّ من المرشحات المحددة.",
     "qbank.create.onlyAll": "الكل",
@@ -2734,8 +2734,8 @@ export const ar = {
     "qbank.home.totalAvailable": "المتاح الكلي",
     "qbank.home.timed": "موقوت",
     "qbank.home.tutor": "معلم",
-    "qbank.home.timedDesc": "يحاكي ظروف الامتحان الفعلية، ويجب إكمال الاختبار خلال الوقت المحدد.",
-    "qbank.home.tutorDesc": "احصل على تعليقات فورية وشروحات بعد كل سؤال.",
+    "qbank.home.timedDesc": "ظروف امتحان بوقت محدد.",
+    "qbank.home.tutorDesc": "تعليق بعد كل سؤال.",
     "qbank.home.all": "الكل",
     "qbank.home.allPacks": "جميع الحزم",
     "qbank.home.selected": "{n} مختارة",
