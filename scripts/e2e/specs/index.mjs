@@ -12,6 +12,7 @@ import { floatingSpec } from "./floating.spec.mjs";
 import { editorSpec } from "./editor.spec.mjs";
 import { qbankSpec } from "./qbank.spec.mjs";
 import { quizSpec } from "./quiz.spec.mjs";
+import { qidSurfacesSpec } from "./qid-surfaces.spec.mjs";
 import { motionSpec } from "./motion.spec.mjs";
 import { accountSpec } from "./account.spec.mjs";
 import { routesSpec } from "./routes.spec.mjs";
@@ -20,7 +21,7 @@ import { shellSpec } from "./shell.spec.mjs";
 import { studioSpec } from "./studio.spec.mjs";
 import { sweepSpec } from "./sweep.spec.mjs";
 
-export const specs = [routesSpec, authSpec, engineGateSpec, shellSpec, settingsSpec, qbankSpec, quizSpec, floatingSpec, motionSpec, accountSpec, studioSpec, editorSpec];
+export const specs = [routesSpec, authSpec, engineGateSpec, shellSpec, settingsSpec, qbankSpec, quizSpec, floatingSpec, qidSurfacesSpec, motionSpec, accountSpec, studioSpec, editorSpec];
 
 /**
  * Specs that run only when asked for by name.
