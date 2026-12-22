@@ -22,7 +22,7 @@ Osler is an open-source medical study platform: question banks, flashcards, OSCE
 
 - **Seven toggleable engines** — quiz, bank, written, flashcard, OSCE, library, video. Disable any of them without deleting content.
 - **Study tools** — spaced repetition, exam-style timed tests, instant explanations, PDF export, article reader with highlighting, OSCE simulator.
-- **Sync your way** — cloud accounts (password or Google) on a Worker, plus WebRTC peer-to-peer, QR and file backups.
+- **Sync your way** — cloud accounts (password or Google) on a Worker, plus WebRTC peer-to-peer and file backups.
 - **Native-app feel** — offline content, haptics, slide transitions, safe-area layout, wake lock.
 - **Yours to brand** — one `osler.config.json` controls identity, engines, themes and defaults; the desktop app automates setup and updates.
 

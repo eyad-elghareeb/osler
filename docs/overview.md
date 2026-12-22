@@ -22,7 +22,7 @@ There is also an opt-in **Exams** plugin (`engines.exam.enabled`, off by default
 
 ## Platform capabilities
 
-- **Cross-device sync** — cloud accounts (email/password + Google OAuth) on a Cloudflare Worker + D1 backend, plus P2P (WebRTC), QR and file-backup transports.
+- **Cross-device sync** — cloud accounts (email/password + Google OAuth) on a Cloudflare Worker + D1 backend, plus P2P (WebRTC) and file-backup transports.
 - **Free-tier aware** — sharded D1 storage (~2.5 GB sync pool), self-imposed write caps and a live quota panel. Details: [hosting-costs.md](hosting-costs.md), [cloudflare-analytics.md](cloudflare-analytics.md).
 - **PDF export engine** — jsPDF with multi-style layouts and full Arabic BiDi/shaping.
 - **Full Arabic RTL** — UI language decoupled from content language; per-pack content languages.
@@ -39,7 +39,7 @@ There is also an opt-in **Exams** plugin (`engines.exam.enabled`, off by default
 | Content | Folder-based JSON packs + Markdown articles (`remark`/`rehype`), manifest-generated |
 | PDF | jsPDF v4 + bidi-js (Arabic BiDi & shaping) |
 | i18n | Custom flat-dictionary system (en/ar) + RTL |
-| Sync | Cloud (Workers/D1) · PeerJS WebRTC + MQTT · QR (LZ-string + CRC32) · `.osler-backup` files |
+| Sync | Cloud (Workers/D1) · PeerJS WebRTC + MQTT · `.osler-backup` files |
 | AI | Gemini API (configurable model, user-supplied key) |
 | Desktop app | Rust, no webview (`native-instance-manager/`) — instance generator, config editor, deploy pipelines, updater, Migrations, and the `osler` command line |
 

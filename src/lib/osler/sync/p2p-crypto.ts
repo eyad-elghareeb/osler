@@ -2,7 +2,7 @@
  * Pairing secret, key derivation and authenticated payloads for P2P sync.
  *
  * Nothing here touches the network. A device generates a pairing secret
- * (160 bits), shows it as a code/QR, and the other device types it in. Both
+ * (160 bits), shows it as a code, and the other device types it in. Both
  * derive, with HKDF-SHA256, a room id (the broker topic, unguessable) and an
  * AES-GCM key. Every payload is sealed with that key, so a forged or tampered
  * payload fails authentication before anything is parsed.

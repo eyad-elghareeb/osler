@@ -132,7 +132,7 @@ export function openDB(): Promise<IDBDatabase> {
       // Deliberately LOCAL-ONLY: the worker's SYNC_KINDS mirror lives in
       // cloudflare/worker/src/sync-docs.ts, so a new cloud kind needs a
       // worker change in the same repo. Notes themselves still sync
-      // (folderId rides inside each note record); file/QR/P2P backups carry
+      // (folderId rides inside each note record); file/P2P backups carry
       // folders via `osler_note_folders` in importData/buildExportPayload.
       if (!db.objectStoreNames.contains("noteFolders")) {
         db.createObjectStore("noteFolders", { keyPath: "id" });
@@ -259,7 +259,7 @@ async function idbDeleteOnce(storeName: string, key: string): Promise<void> {
 }
 
 
-/** Imported sync keys (P2P / QR / file) are untrusted. "__proto__" etc. as
+/** Imported sync keys (P2P / file) are untrusted. "__proto__" etc. as
  *  data keys would set object prototypes when records are merged into plain
  *  objects later — never let them into IndexedDB. */
 export function isSafeImportKey(key: string): boolean {

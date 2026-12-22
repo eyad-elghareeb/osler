@@ -341,7 +341,7 @@ export const videoProgress = {
   },
 
   /** Newest-`updatedAt`-wins merge of a remote progress doc into the local
-   *  state (used by cloud pulls and P2P/file/QR imports). Tombstones are
+   *  state (used by cloud pulls and P2P/file imports). Tombstones are
    *  carried like live entries so a finish on one device clears the
    *  position everywhere; ties go to the incoming record so replicas
    *  converge on the same value. */
@@ -449,7 +449,7 @@ export const tracker = {
   },
 
   /** Newest-`updatedAt`-wins merge of a remote/state doc into the local
-   *  records (cloud pull, P2P/file/QR import). Tombstones are carried so a
+   *  records (cloud pull, P2P/file import). Tombstones are carried so a
    *  deletion on one device propagates everywhere; ties go to the incoming
    *  record so replicas converge. Records that came from the REMOTE are not
    *  marked dirty — they are already synchronized. Malformed records are
@@ -1750,7 +1750,7 @@ export const storage = {
       }
     }
 
-    // 4b. Note folders (local-only store, carried by file/QR/P2P backups —
+    // 4b. Note folders (local-only store, carried by file/P2P backups —
     // never cloud sync). Newest-wins per folder so neither side loses work.
     const foldersArr = data["osler_note_folders"] as NoteFolderRecord[] | undefined;
     if (Array.isArray(foldersArr) && foldersArr.length > 0) {
