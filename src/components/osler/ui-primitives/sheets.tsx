@@ -859,6 +859,7 @@ export function SwipeableSideSheetContent({
         {...props}
         ref={sheetRef}
         data-slot="sheet-content"
+        data-side={side}
         // No permanent will-change: a permanently promoted layer around an
         // editor makes iPadOS float the keyboard instead of docking it.
         // Motion promotes the layer while the drag/spring actually runs.
@@ -946,7 +947,7 @@ export function SwipeableSideSheetContent({
         }}
       >
         {children}
-        <SheetPrimitive.Close className="ring-offset-background focus-visible:ring-ring data-[state=open]:bg-secondary absolute top-4 end-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus-visible:ring-2 focus-visible:ring-offset-2 focus:outline-hidden disabled:pointer-events-none">
+        <SheetPrimitive.Close className="osler-sheet-close ring-offset-background focus-visible:ring-ring data-[state=open]:bg-secondary absolute top-4 end-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus-visible:ring-2 focus-visible:ring-offset-2 focus:outline-hidden disabled:pointer-events-none">
           <XIcon className="size-4" />
           <span className="sr-only">{t("common.close")}</span>
         </SheetPrimitive.Close>

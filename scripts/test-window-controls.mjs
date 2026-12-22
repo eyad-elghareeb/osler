@@ -10,6 +10,7 @@
  * titlebar theme leaves a foreign-coloured patch around the OS buttons.
  */
 import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
 import { runNpx } from "./lib/npx.mjs";
 
 runNpx([
@@ -197,6 +198,20 @@ eq(metas[0].attrs.content, undefined, "an unset variable leaves the static metas
 computed = { "--primary": "  #1a73e8  " };
 syncTitlebarTheme("--primary");
 eq(metas[0].attrs.content, "#1a73e8", "a resolved colour is trimmed into every theme-color meta");
+
+// --- the image lightbox clears the caption column --------------------------
+// Its close button is pinned to the physical top-right, which under the
+// overlay is the native controls column; the stylesheet must shift it (and
+// the zoom indicator on left-controls platforms) clear, and opt the modal
+// out of the bar's geometric drag region.
+const globalsCss = readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8");
+const lightboxTsx = readFileSync(new URL("../src/components/ui/image-lightbox.tsx", import.meta.url), "utf8");
+ok(globalsCss.includes('html[data-wco="on"] .osler-lightbox-close {\n  margin-right: var(--osler-controls-w,'), "the lightbox close button shifts clear of the caption column");
+ok(globalsCss.includes('html[data-wco-left="on"] .osler-lightbox-indicator'), "the zoom indicator clears left-side controls");
+ok(globalsCss.includes('html[data-wco="on"] .osler-lightbox {\n  -webkit-app-region: no-drag;\n  app-region: no-drag;'), "the lightbox opts out of the drag region");
+for (const cls of ["osler-lightbox ", "osler-lightbox-close", "osler-lightbox-indicator"]) {
+  ok(lightboxTsx.includes(cls), `the lightbox carries ${cls.trim()}`);
+}
 
 if (failures.length) {
   console.error(`test:window-controls - ${failures.length} failure(s)`);
