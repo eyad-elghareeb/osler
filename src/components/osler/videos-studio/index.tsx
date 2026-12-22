@@ -586,12 +586,12 @@ export function VideosStudio({
             <p className="text-xs text-muted-foreground mt-0.5">
               {isBranch ? (
                 <>
-                  {t("videos.subfolders", { n: node.items.length })}
+                  {node.items.length === 1 ? t("videos.oneSubfolder") : t("videos.subfolders", { n: node.items.length })}
                   {" · "}
-                  {t("videos.videosCount", { n: videoCount })}
+                  {videoCount === 1 ? t("videos.oneVideo") : t("videos.videosCount", { n: videoCount })}
                 </>
               ) : (
-                t("videos.videosCount", { n: videoCount })
+                videoCount === 1 ? t("videos.oneVideo") : t("videos.videosCount", { n: videoCount })
               )}
             </p>
           </div>
@@ -810,12 +810,12 @@ export function VideosStudio({
               <p className="text-sm text-muted-foreground">
                 {isBranch ? (
                   <>
-                    {t("videos.subfolders", { n: children.length })}
+                    {children.length === 1 ? t("videos.oneSubfolder") : t("videos.subfolders", { n: children.length })}
                     {" · "}
-                    {t("videos.videosCount", { n: totalVideos(folder) })}
+                    {totalVideos(folder) === 1 ? t("videos.oneVideo") : t("videos.videosCount", { n: totalVideos(folder) })}
                   </>
                 ) : (
-                  t("videos.videosCount", { n: totalVideos(folder) })
+                  totalVideos(folder) === 1 ? t("videos.oneVideo") : t("videos.videosCount", { n: totalVideos(folder) })
                 )}
               </p>
             </div>
