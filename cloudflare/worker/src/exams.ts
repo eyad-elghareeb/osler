@@ -3294,10 +3294,24 @@ const MIME_BY_EXT: Record<string, string> = {
 const examAssetAccessCache = new Map<string, number>();
 const EXAM_ASSET_ACCESS_TTL_MS = 60_000;
 
+/** How long an exam asset stays fresh: in the browser, and in the edge cache.
+ *  Short enough that an image replaced under the same name is visible within
+ *  the window the browser already honoured. */
+const EXAM_ASSET_EDGE_TTL_S = 600;
+
 /** GET /v1/exams/:examId/assets/<name>?t=<ticket> — serves a pack image (or
  *  media file) from the DRAFT key space. Tickets are minted per student per
  *  exam at start/resume/result time, so only attempt-holders can read the
- *  (answer-free) assets. Returns null when the path is not an asset path. */
+ *  (answer-free) assets. Returns null when the path is not an asset path.
+ *
+ *  The bytes are the same for every student of an exam, so the response is
+ *  also held in the edge cache (Cache API), keyed on the PATH alone — the
+ *  ticket is deliberately not part of the key. That is only safe because the
+ *  ticket and attempt checks below run first, on every request, hit or miss:
+ *  a cache entry is a copy of bytes that an authorized request already
+ *  earned, never a way around the check. Before this, one image cost one R2
+ *  read per student per ten minutes — a hall of fifty students reading thirty
+ *  figures was 1,500 reads for the same thirty objects. */
 export async function handleExamAssetRequest(
   env: ExamEnv,
   request: Request,
@@ -3305,6 +3319,7 @@ export async function handleExamAssetRequest(
   origin: string,
   rateLimit: (ip: string, bucket: RateLimitBucket) => boolean,
   clientIpOf: (request: Request) => string,
+  ctx?: { waitUntil(promise: Promise<unknown>): void },
 ): Promise<Response | null> {
   const match = url.pathname.match(/^\/v1\/exams\/([^/]+)\/assets\/(.+)$/);
   if (!match || request.method !== "GET") return null;
@@ -3347,6 +3362,29 @@ export async function handleExamAssetRequest(
     if (examAssetAccessCache.size > 500) examAssetAccessCache.clear();
     examAssetAccessCache.set(accessKey, Date.now());
   }
+  // ── Authorized. Only now may a cached copy be considered. ──
+  // The key drops `?t=` on purpose: the ticket is what decides WHO reads,
+  // and that decision has already been made above for this request. A hit
+  // re-stamps the CORS origin (the entry was keyed on the path, not on a
+  // caller) exactly as the public content route does.
+  const assetCacheKey = new Request(`${url.origin}${url.pathname}`, { method: "GET" });
+  const edge = typeof caches !== "undefined" ? (caches as CacheStorage & { default?: Cache }).default : undefined;
+  if (edge) {
+    try {
+      const cached = await edge.match(assetCacheKey);
+      if (cached) {
+        const hit = new Response(cached.body, cached);
+        // The stored entry says `public` so the Cache API would keep it (see
+        // below); a caller gets the browser-facing instruction back, and the
+        // CORS origin of THIS request, because the entry was keyed on the path.
+        hit.headers.set("cache-control", `private, max-age=${EXAM_ASSET_EDGE_TTL_S}`);
+        hit.headers.set("access-control-allow-origin", origin || "*");
+        return hit;
+      }
+    } catch {
+      // A cache failure is never a reason to refuse an image.
+    }
+  }
   // Two single-table reads (exams DB, then core content_objects) instead of
   // one cross-database JOIN, which D1 cannot do.
   const exam = await examDb(env).prepare("SELECT id, content_id FROM exams WHERE id = ?").bind(match[1]).first<any>();
@@ -3375,10 +3413,29 @@ export async function handleExamAssetRequest(
   const ext = r2Key.split(".").pop()?.toLowerCase() ?? "";
   const headers = new Headers({
     "content-type": obj.httpMetadata?.contentType ?? MIME_BY_EXT[ext] ?? "application/octet-stream",
-    "cache-control": "private, max-age=600",
+    "cache-control": `private, max-age=${EXAM_ASSET_EDGE_TTL_S}`,
     "cross-origin-resource-policy": "cross-origin",
     "access-control-allow-origin": origin || "*",
   });
   obj.writeHttpMetadata(headers);
-  return new Response(obj.body, { status: 200, headers });
+  const response = new Response(obj.body, { status: 200, headers });
+  // The browser copy stays `private`: the URL carries this student's ticket
+  // and nothing between here and the tab should keep it. The EDGE copy has to
+  // be cacheable, or the Cache API silently refuses to store it (a 413 under
+  // `Cache-Control: private` — measured, not assumed), which is exactly the
+  // state this route was in. So the stored copy says `public` with the same
+  // ten-minute window: an image replaced under the same name goes stale for at
+  // most that long, and every student inside it is served without an R2 read.
+  if (edge) {
+    try {
+      const stored = new Response(response.clone().body, { status: 200, headers: new Headers(headers) });
+      stored.headers.set("cache-control", `public, max-age=${EXAM_ASSET_EDGE_TTL_S}`);
+      const put = edge.put(assetCacheKey, stored);
+      if (ctx) ctx.waitUntil(put);
+      else await put;
+    } catch {
+      // Storing is best-effort; the response is already correct.
+    }
+  }
+  return response;
 }

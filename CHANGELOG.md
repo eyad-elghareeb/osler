@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Exam images are held at the edge, after the ticket check
+
+One exam figure cost one R2 read per student per ten minutes: the route answered
+`private, max-age=600` with no edge copy, so a hall of fifty students reading thirty
+figures was 1,500 reads of the same thirty objects. The bytes are identical for every
+student of an exam, so the response is now stored in the Cache API under a key that
+drops `?t=` - and the ticket and attempt checks still run first, on every request, hit
+or miss. A cache entry is a copy of bytes an authorized request already earned, never
+a way around the check; the tests pin both halves, including that a warm entry answers
+401 to a bad ticket.
+
+The stored copy had to say `public`: `cache.put` refuses a `Cache-Control: private`
+response (a 413, resolved as an unhandled `undefined`), which is why the browser copy
+keeps `private` and the edge copy carries `public, max-age=600` on the same window.
+
 ### The pixel ceiling reaches the MCP and bundle-import doors
 
 `image-probe.ts` refused an image whose header declares gigapixels at the admin

@@ -3238,7 +3238,7 @@ export default {
       // mints a short-lived HMAC ticket (?t=…) bound to the student AND the
       // exam. Only attempt-holders can read (answer-free) pack assets.
       {
-        const examAssetResponse = await handleExamAssetRequest(env, request, url, origin, rateLimit, clientIp);
+        const examAssetResponse = await handleExamAssetRequest(env, request, url, origin, rateLimit, clientIp, ctx);
         if (examAssetResponse) return examAssetResponse;
       }
 
