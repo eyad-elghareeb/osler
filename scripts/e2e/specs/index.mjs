@@ -8,10 +8,10 @@
  */
 import { authSpec } from "./auth.spec.mjs";
 import { engineGateSpec } from "./engine-gate.spec.mjs";
-import { floatingSpec } from "./floating.spec.mjs";
 import { editorSpec } from "./editor.spec.mjs";
 import { qbankSpec } from "./qbank.spec.mjs";
 import { quizSpec } from "./quiz.spec.mjs";
+import { floatingSpec } from "./floating.spec.mjs";
 import { qidSurfacesSpec } from "./qid-surfaces.spec.mjs";
 import { motionSpec } from "./motion.spec.mjs";
 import { accountSpec } from "./account.spec.mjs";

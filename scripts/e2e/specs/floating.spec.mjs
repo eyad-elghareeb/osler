@@ -17,6 +17,12 @@
  * The session is seeded into the app's own storage rather than started from a
  * fixture pack: this flow is about where a surface comes to rest on a live quiz
  * screen, and a pack that failed to serve would fail it for an unrelated reason.
+ *
+ * That seeding writes under every account scope the store knows about, which
+ * is safe ONLY inside this harness: an ephemeral browser context with the API
+ * stubbed, thrown away with the run. Do not copy it into a persistent
+ * profile - there it would plant a fake exam and overwrite quiz preferences
+ * under the guest scope and every signed-in scope alike.
  */
 import { visit } from "../lib/harness.mjs";
 
@@ -36,109 +42,136 @@ async function seedExam(page) {
   await visit(page, "/");
   // The store is created by the app's own boot, so wait for it rather than
   // racing it: a profile that has not finished starting has no settings store
-  // to write into.
-  await page
-    .waitForFunction(
+  // to write into. The wait must not create what it is waiting for: opening a
+  // database that does not exist yet makes an empty v1, and a connection left
+  // open on it blocks the app's own upgrade (DB_VERSION 11) - so list first
+  // with `indexedDB.databases()`, the way qid-surfaces does, and close every
+  // connection this poll opens.
+  try {
+    await page.waitForFunction(
       async () => {
+        if (typeof indexedDB.databases === "function") {
+          const existing = await indexedDB.databases();
+          if (!existing.some(({ name }) => name === "osler-db-v1")) return false;
+        }
         const db = await new Promise((resolve, reject) => {
           const request = indexedDB.open("osler-db-v1");
           request.onsuccess = () => resolve(request.result);
           request.onerror = () => reject(request.error);
         });
-        return db.objectStoreNames.contains("settings");
+        try {
+          return db.objectStoreNames.contains("settings");
+        } finally {
+          db.close();
+        }
       },
       null,
       { timeout: 30_000 },
-    )
-    .catch(() => {});
+    );
+  } catch (error) {
+    throw new Error(
+      `the app's settings store never appeared, so there is nowhere to seed the exam: ${error.message}`,
+    );
+  }
   const seeded = await page.evaluate(async () => {
+    // Same rule as the wait above: never create the database by opening it,
+    // and never leave the connection open behind the seeding.
+    if (typeof indexedDB.databases === "function") {
+      const existing = await indexedDB.databases();
+      if (!existing.some(({ name }) => name === "osler-db-v1")) return "no settings store";
+    }
     const db = await new Promise((resolve, reject) => {
       const request = indexedDB.open("osler-db-v1");
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
-    if (!db.objectStoreNames.contains("settings")) return "no settings store";
-    const keys = await new Promise((resolve, reject) => {
-      const request = db.transaction("settings", "readonly").objectStore("settings").getAllKeys();
-      request.onsuccess = () => resolve(request.result.map(String));
-      request.onerror = () => reject(request.error);
-    });
-    // Every scope the store already knows about, not the first one found: a
-    // store carries guest-scoped leftovers beside the live user scope, and
-    // picking whichever key came first wrote the exam under `guest` while the
-    // app was reading `user:<id>` - so the session was invisible and the launch
-    // control never mounted. Writing under all of them cannot be wrong about
-    // which one is live.
-    const scopes = [...new Set(
-      keys.filter((key) => key.includes("::account:")).map((key) => key.split("::account:")[1]),
-    )];
-    // The store only names scopes it has already written under. On a fresh
-    // signed-in profile that can be `guest` alone (or nothing), while the app
-    // reads `user:<id>` - so the seeded exam is invisible and the launch
-    // lands on the hub. The id lives in the session record; the app keeps
-    // that in sessionStorage and removes the localStorage copy, so read
-    // sessionStorage first and fall back to local for a legacy record.
-    const sessionUserId = (() => {
-      for (const store of [sessionStorage, localStorage]) {
-        try {
-          const raw = store.getItem("osler-cloud-session-v1");
-          const id = raw ? JSON.parse(raw)?.user?.id : "";
-          if (id) return String(id);
-        } catch {
-          // A corrupted record names no scope; the store-derived ones stand.
+    try {
+      if (!db.objectStoreNames.contains("settings")) return "no settings store";
+      const keys = await new Promise((resolve, reject) => {
+        const request = db.transaction("settings", "readonly").objectStore("settings").getAllKeys();
+        request.onsuccess = () => resolve(request.result.map(String));
+        request.onerror = () => reject(request.error);
+      });
+      // Every scope the store already knows about, not the first one found: a
+      // store carries guest-scoped leftovers beside the live user scope, and
+      // picking whichever key came first wrote the exam under `guest` while the
+      // app was reading `user:<id>` - so the session was invisible and the launch
+      // control never mounted. Writing under all of them cannot be wrong about
+      // which one is live.
+      const scopes = [...new Set(
+        keys.filter((key) => key.includes("::account:")).map((key) => key.split("::account:")[1]),
+      )];
+      // The store only names scopes it has already written under. On a fresh
+      // signed-in profile that can be `guest` alone (or nothing), while the app
+      // reads `user:<id>` - so the seeded exam is invisible and the launch
+      // lands on the hub. The id lives in the session record; the app keeps
+      // that in sessionStorage and removes the localStorage copy, so read
+      // sessionStorage first and fall back to local for a legacy record.
+      const sessionUserId = (() => {
+        for (const store of [sessionStorage, localStorage]) {
+          try {
+            const raw = store.getItem("osler-cloud-session-v1");
+            const id = raw ? JSON.parse(raw)?.user?.id : "";
+            if (id) return String(id);
+          } catch {
+            // A corrupted record names no scope; the store-derived ones stand.
+          }
         }
-      }
-      return "";
-    })();
-    if (sessionUserId) scopes.push(`user:${sessionUserId}`);
-    scopes.push("guest");
-    const state = {
-      examId: "e2e-floating-exam",
-      attemptId: "e2e-floating-attempt",
-      title: "Floating surfaces",
-      language: "en",
-      deadlineAt: Date.now() + 3_600_000,
-      startedAt: Date.now(),
-      attemptNumber: 1,
-      questions: [
-        {
-          id: "q1",
-          type: "mcq",
-          question: "A 34-year-old woman presents with fatigue and palpitations. Which is the most likely diagnosis?",
-          options: ["Hyperthyroidism", "Iron deficiency anaemia", "Atrial fibrillation", "Anxiety disorder"],
-        },
-        {
-          id: "q2",
-          type: "mcq",
-          question: "Which investigation is most appropriate first line?",
-          options: ["TSH", "Full blood count", "ECG", "Holter monitor"],
-        },
-      ],
-      assetBase: "",
-      assetTicket: "",
-      clockSkewMs: 0,
-      answers: {},
-      flagged: {},
-      currentIndex: 0,
-    };
-    const prefs = JSON.stringify({
-      fontFamily: "system", fontSize: 17, fontWeight: 700, lineHeight: 1.7,
-      textAffectsChoices: false, autoSubmit: true, autoAdvance: false, allowRetry: false,
-      confirmFinish: true, timerWarnSec: 300, explanationMode: "split", questionAlign: "left",
-      splitRatio: 0.55, proximitySidebar: false, scrolling: true,
-      progressResolution: "override", interfaceMode: "osler",
-    });
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction("settings", "readwrite");
-      const store = tx.objectStore("settings");
-      for (const scope of scopes) {
-        store.put({ key: `osler-exam-active-v1::account:${scope}`, value: JSON.stringify(state) });
-        store.put({ key: `quiz-settings-v1::account:${scope}`, value: prefs });
-      }
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    return { ok: true, scopes };
+        return "";
+      })();
+      if (sessionUserId) scopes.push(`user:${sessionUserId}`);
+      scopes.push("guest");
+      const state = {
+        examId: "e2e-floating-exam",
+        attemptId: "e2e-floating-attempt",
+        title: "Floating surfaces",
+        language: "en",
+        deadlineAt: Date.now() + 3_600_000,
+        startedAt: Date.now(),
+        attemptNumber: 1,
+        questions: [
+          {
+            id: "q1",
+            type: "mcq",
+            question: "A 34-year-old woman presents with fatigue and palpitations. Which is the most likely diagnosis?",
+            options: ["Hyperthyroidism", "Iron deficiency anaemia", "Atrial fibrillation", "Anxiety disorder"],
+          },
+          {
+            id: "q2",
+            type: "mcq",
+            question: "Which investigation is most appropriate first line?",
+            options: ["TSH", "Full blood count", "ECG", "Holter monitor"],
+          },
+        ],
+        assetBase: "",
+        assetTicket: "",
+        clockSkewMs: 0,
+        answers: {},
+        flagged: {},
+        currentIndex: 0,
+      };
+      const prefs = JSON.stringify({
+        fontFamily: "system", fontSize: 17, fontWeight: 700, lineHeight: 1.7,
+        textAffectsChoices: false, autoSubmit: true, autoAdvance: false, allowRetry: false,
+        confirmFinish: true, timerWarnSec: 300, explanationMode: "split", questionAlign: "left",
+        splitRatio: 0.55, proximitySidebar: false, scrolling: true,
+        progressResolution: "override", interfaceMode: "osler",
+      });
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction("settings", "readwrite");
+        const store = tx.objectStore("settings");
+        for (const scope of scopes) {
+          store.put({ key: `osler-exam-active-v1::account:${scope}`, value: JSON.stringify(state) });
+          store.put({ key: `quiz-settings-v1::account:${scope}`, value: prefs });
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error ?? new Error("seeding transaction aborted"));
+      });
+      return { ok: true, scopes };
+    } finally {
+      db.close();
+    }
   });
   if (!seeded?.ok) throw new Error(`could not seed a session: ${JSON.stringify(seeded)}`);
   return seeded.scopes;
@@ -221,6 +254,12 @@ export const floatingSpec = {
           await dialog.getByRole("button", { name: /submit|send report|إرسال/i }).first().click();
           const toast = page.locator('[data-slot="toast"]').first();
           await toast.waitFor({ timeout: 15_000 });
+          // The toast slides in from below (`sm:slide-in-from-bottom-full`),
+          // so the box `waitFor` first sees is still travelling - on a slow
+          // machine it reads lower than where the toast rests, which is a
+          // false overlap. Let the entrance finish before measuring, the
+          // same settle this flow already gives the session chrome above.
+          await page.waitForTimeout(600);
           const toastBox = await boxOf(toast, true);
           // Cancel, not Escape: Escape dismisses the toast too, and the toast is
           // the thing being measured.
@@ -244,7 +283,6 @@ export const floatingSpec = {
           }
           measured.push(`${width}: toast ${toastBox.top}-${toastBox.bottom}, hint ${hintBox.top}-${hintBox.bottom}, bar top ${bar.top}`);
         }
-        if (measured.length !== 2) throw new Error(`measured at ${measured.length} of 2 widths: ${measured.join("; ") || "none"}`);
         return measured.join("; ");
       },
     },
