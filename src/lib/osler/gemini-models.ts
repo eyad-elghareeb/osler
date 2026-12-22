@@ -81,10 +81,18 @@ export function modelDescriptor(label: string, t: (key: never) => string): strin
   return key ? t(key as never) : match[2];
 }
 
-/** The label with its parenthetical translated, for any surface that has `t`. */
+/** The label with its parenthetical translated, for any surface that has `t`.
+ *  When the descriptor is Arabic, both runs are bidi-isolated (FSI/PDI): in
+ *  an RTL <select> the un-isolated label let the parentheses and the Latin
+ *  name reorder around the Arabic descriptor. English keeps the plain
+ *  label, byte for byte. */
 export function modelOptionLabel(label: string, t: (key: never) => string): string {
   const match = label.match(/^(.*) \((.*)\)$/);
   if (!match) return label;
   const key = DESCRIPTOR_KEYS[match[2]];
-  return key ? `${match[1]} (${t(key as never)})` : label;
+  if (!key) return label;
+  const descriptor = t(key as never);
+  return /[\u0600-\u06FF]/.test(descriptor)
+    ? `\u2068${match[1]}\u2069 \u2068(${descriptor})\u2069`
+    : `${match[1]} (${descriptor})`;
 }
