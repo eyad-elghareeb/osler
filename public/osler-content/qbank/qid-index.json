@@ -1,6 +1,258 @@
 {
   "version": 1,
   "entries": {
+    "1": [
+      "arabic-clinical-quiz",
+      "ar-q-001"
+    ],
+    "2": [
+      "arabic-clinical-quiz",
+      "ar-q-002"
+    ],
+    "3": [
+      "arabic-clinical-quiz",
+      "ar-q-003"
+    ],
+    "4": [
+      "arabic-clinical-quiz",
+      "ar-q-004"
+    ],
+    "5": [
+      "arabic-clinical-quiz",
+      "ar-q-005"
+    ],
+    "6": [
+      "arabic-clinical-quiz",
+      "ar-q-006"
+    ],
+    "7": [
+      "arabic-clinical-quiz",
+      "ar-q-007"
+    ],
+    "8": [
+      "arabic-clinical-quiz",
+      "ar-q-008"
+    ],
+    "9": [
+      "cardiology/acute-coronary",
+      "q-ac-001"
+    ],
+    "10": [
+      "cardiology/acute-coronary",
+      "q-ac-002"
+    ],
+    "11": [
+      "cardiology/acute-coronary",
+      "q-ac-003"
+    ],
+    "12": [
+      "cardiology/acute-coronary",
+      "q-ac-004"
+    ],
+    "13": [
+      "cardiology/acute-coronary",
+      "q-ac-005"
+    ],
+    "14": [
+      "cardiology/acute-coronary",
+      "q-ac-006"
+    ],
+    "15": [
+      "cardiology/arrhythmias",
+      "bq-arr-001"
+    ],
+    "16": [
+      "cardiology/arrhythmias",
+      "bq-arr-002"
+    ],
+    "17": [
+      "cardiology/arrhythmias",
+      "bq-arr-003"
+    ],
+    "18": [
+      "cardiology/arrhythmias",
+      "bq-arr-004"
+    ],
+    "19": [
+      "cardiology/arrhythmias",
+      "bq-arr-005"
+    ],
+    "20": [
+      "cardiology/arrhythmias",
+      "bq-arr-006"
+    ],
+    "21": [
+      "clinical-vignettes",
+      "bq-001"
+    ],
+    "22": [
+      "clinical-vignettes",
+      "bq-002"
+    ],
+    "23": [
+      "clinical-vignettes",
+      "bq-003"
+    ],
+    "24": [
+      "clinical-vignettes",
+      "bq-004"
+    ],
+    "25": [
+      "clinical-vignettes",
+      "bq-005"
+    ],
+    "26": [
+      "clinical-vignettes",
+      "bq-006"
+    ],
+    "27": [
+      "clinical-vignettes",
+      "bq-007"
+    ],
+    "28": [
+      "clinical-vignettes",
+      "bq-008"
+    ],
+    "29": [
+      "clinical-vignettes",
+      "bq-009"
+    ],
+    "30": [
+      "clinical-vignettes",
+      "bq-010"
+    ],
+    "31": [
+      "clinical-written",
+      "w-001"
+    ],
+    "32": [
+      "clinical-written",
+      "w-002"
+    ],
+    "33": [
+      "clinical-written",
+      "w-003"
+    ],
+    "34": [
+      "clinical-written",
+      "w-004"
+    ],
+    "35": [
+      "clinical-written",
+      "w-005"
+    ],
+    "36": [
+      "clinical-written",
+      "w-006"
+    ],
+    "37": [
+      "multisystem-quiz",
+      "q-001"
+    ],
+    "38": [
+      "multisystem-quiz",
+      "q-002"
+    ],
+    "39": [
+      "multisystem-quiz",
+      "q-003"
+    ],
+    "40": [
+      "multisystem-quiz",
+      "q-004"
+    ],
+    "41": [
+      "multisystem-quiz",
+      "q-005"
+    ],
+    "42": [
+      "multisystem-quiz",
+      "q-006"
+    ],
+    "43": [
+      "multisystem-quiz",
+      "q-007"
+    ],
+    "44": [
+      "multisystem-quiz",
+      "q-008"
+    ],
+    "45": [
+      "multisystem-quiz",
+      "q-009"
+    ],
+    "46": [
+      "multisystem-quiz",
+      "q-010"
+    ],
+    "47": [
+      "multisystem-quiz",
+      "q-011"
+    ],
+    "48": [
+      "multisystem-quiz",
+      "q-012"
+    ],
+    "49": [
+      "multisystem-quiz",
+      "q-013"
+    ],
+    "50": [
+      "multisystem-quiz",
+      "q-014"
+    ],
+    "51": [
+      "multisystem-quiz",
+      "q-015"
+    ],
+    "52": [
+      "nephrology/acute-kidney-injury",
+      "w-aki-001"
+    ],
+    "53": [
+      "nephrology/acute-kidney-injury",
+      "w-aki-002"
+    ],
+    "54": [
+      "nephrology/acute-kidney-injury",
+      "w-aki-003"
+    ],
+    "55": [
+      "neurology/seizures",
+      "w-seiz-001"
+    ],
+    "56": [
+      "neurology/seizures",
+      "w-seiz-002"
+    ],
+    "57": [
+      "neurology/seizures",
+      "w-seiz-003"
+    ],
+    "58": [
+      "neurology/stroke",
+      "q-str-001"
+    ],
+    "59": [
+      "neurology/stroke",
+      "q-str-002"
+    ],
+    "60": [
+      "neurology/stroke",
+      "q-str-003"
+    ],
+    "61": [
+      "neurology/stroke",
+      "q-str-004"
+    ],
+    "62": [
+      "neurology/stroke",
+      "q-str-005"
+    ],
+    "63": [
+      "neurology/stroke",
+      "q-str-006"
+    ],
     "ARABIC-CLINICAL-QUIZ#AR-Q-001": [
       "arabic-clinical-quiz",
       "ar-q-001"

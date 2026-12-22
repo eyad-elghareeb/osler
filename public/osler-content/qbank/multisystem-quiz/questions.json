@@ -3,6 +3,7 @@
   "questions": [
     {
       "id": "q-001",
+      "qid": "37",
       "question": "A 58-year-old male with a history of hypertension presents with acute retrosternal chest pain radiating to the left arm. ECG shows ST-elevation in leads V1-V4. What is the most appropriate next step?",
       "options": ["Administer sublingual nitroglycerin and observe", "Immediate percutaneous coronary intervention", "Start oral beta-blocker and discharge", "CT angiogram of the chest", "Treadmill stress test"],
       "correct": 1,
@@ -12,6 +13,7 @@
     },
     {
       "id": "q-002",
+      "qid": "38",
       "question": "A 72-year-old woman with atrial fibrillation develops acute-onset right-sided weakness and aphasia. Symptoms began 2 hours ago. CT head shows no hemorrhage. What is the most appropriate treatment?",
       "options": ["Aspirin 325 mg daily", "Intravenous alteplase (tPA)", "Heparin infusion", "Carotid endarterectomy", "Warfarin loading"],
       "correct": 1,
@@ -21,6 +23,7 @@
     },
     {
       "id": "q-003",
+      "qid": "39",
       "question": "A 65-year-old with COPD presents with increasing dyspnea and purulent sputum for 4 days. Oxygen saturation is 88% on room air. Chest X-ray shows no consolidation. What is the most likely diagnosis?",
       "options": ["Community-acquired pneumonia", "Acute exacerbation of COPD", "Pulmonary embolism", "Congestive heart failure", "Bronchogenic carcinoma"],
       "correct": 1,
@@ -30,6 +33,7 @@
     },
     {
       "id": "q-004",
+      "qid": "40",
       "question": "Which of the following beta-blockers is preferred in a patient with asthma who requires rate control for atrial fibrillation?",
       "options": ["Propranolol", "Metoprolol", "Atenolol", "Esmolol", "Carvedilol"],
       "correct": 2,
@@ -39,6 +43,7 @@
     },
     {
       "id": "q-005",
+      "qid": "41",
       "question": "A 45-year-old with epigastric pain and melena undergoes upper endoscopy showing a 2cm duodenal ulcer with a visible vessel. Which treatment reduces the risk of rebleeding most effectively?",
       "options": ["High-dose PPI monotherapy", "Endoscopic clipping plus high-dose PPI", "H. pylori triple therapy alone", "Surgical vagotomy and antrectomy", "Octreotide infusion"],
       "correct": 1,
@@ -48,6 +53,7 @@
     },
     {
       "id": "q-006",
+      "qid": "42",
       "question": "A 55-year-old diabetic presents with sudden-onset severe headache, nausea, and photophobia. Lumbar puncture shows elevated opening pressure, 500 WBCs (80% neutrophils), low glucose, and high protein. What is the most likely organism?",
       "options": ["Neisseria meningitidis", "Streptococcus pneumoniae", "Listeria monocytogenes", "Haemophilus influenzae", "Escherichia coli"],
       "correct": 1,
@@ -57,6 +63,7 @@
     },
     {
       "id": "q-007",
+      "qid": "43",
       "question": "A patient on warfarin for mechanical mitral valve presents with an INR of 5.8 and minor epistaxis. What is the most appropriate management?",
       "options": ["Hold warfarin, give vitamin K 1-2 mg orally", "Administer FFP 2 units immediately", "Hold warfarin and observe", "Give vitamin K 10 mg IV", "Start heparin infusion"],
       "correct": 0,
@@ -66,6 +73,7 @@
     },
     {
       "id": "q-008",
+      "qid": "44",
       "question": "A 60-year-old alcoholic presents with hematemesis. On exam, he has splenomegaly and caput medusae. What is the most likely source of bleeding?",
       "options": ["Mallory-Weiss tear", "Gastric ulcer", "Esophageal varices", "Duodenal ulcer", "Gastric erosions"],
       "correct": 2,
@@ -75,6 +83,7 @@
     },
     {
       "id": "q-009",
+      "qid": "45",
       "question": "A 35-year-old woman presents with pleuritic chest pain, dyspnea, and hemoptysis. She recently returned from a long-haul flight. D-dimer is elevated. What is the most appropriate next imaging study?",
       "options": ["Chest X-ray", "CT pulmonary angiogram", "V/Q scan", "Echocardiogram", "MRI chest"],
       "correct": 1,
@@ -84,6 +93,7 @@
     },
     {
       "id": "q-010",
+      "qid": "46",
       "question": "Which of the following is the most common cause of secondary hypertension in a 30-year-old male?",
       "options": ["Renal artery stenosis", "Chronic kidney disease", "Primary aldosteronism", "Pheochromocytoma", "Coarctation of the aorta"],
       "correct": 2,
@@ -93,6 +103,7 @@
     },
     {
       "id": "q-011",
+      "qid": "47",
       "question": "A 75-year-old man with Parkinson's disease on levodopa/carbidopa develops worsening tremor, bradykinesia, and confusion. What is the most likely cause?",
       "options": ["Disease progression requiring higher dose", "Levodopa-induced dyskinesia", "Neuroleptic malignant syndrome", "On-off phenomenon", "Dementia with Lewy bodies"],
       "correct": 3,
@@ -102,6 +113,7 @@
     },
     {
       "id": "q-012",
+      "qid": "48",
       "question": "A patient with heart failure with reduced ejection fraction (HFrEF) has an LVEF of 30%. Which combination of medications has the strongest mortality benefit?",
       "options": ["ACE inhibitor + beta-blocker + aldosterone antagonist", "Digoxin + diuretic + beta-blocker", "Hydralazine + nitrate + diuretic", "ACE inhibitor + ARB + digoxin", "Calcium channel blocker + beta-blocker"],
       "correct": 0,
@@ -111,6 +123,7 @@
     },
     {
       "id": "q-013",
+      "qid": "49",
       "question": "A 22-year-old medical student develops acute watery diarrhea, abdominal cramps, and nausea after eating undercooked chicken at a restaurant. Symptoms began 12 hours after the meal. What is the most likely causative organism?",
       "options": ["Campylobacter jejuni", "Salmonella enteritidis", "Enterotoxigenic E. coli", "Shigella sonnei", "Staphylococcus aureus"],
       "correct": 0,
@@ -120,6 +133,7 @@
     },
     {
       "id": "q-014",
+      "qid": "50",
       "question": "Which of the following medications used for smoking cessation is a partial agonist at nicotinic acetylcholine receptors?",
       "options": ["Nicotine patch", "Bupropion", "Varenicline", "Clonidine", "Nortriptyline"],
       "correct": 2,
@@ -129,6 +143,7 @@
     },
     {
       "id": "q-015",
+      "qid": "51",
       "question": "A 68-year-old with severe COPD is started on long-term oxygen therapy. Which of the following criteria supports this decision?",
       "options": ["PaO2 < 55 mm Hg or SpO2 < 88% at rest", "PaO2 56-60 mm Hg with polycythemia", "Exercise-induced desaturation to 89%", "Nocturnal desaturation to 85%", "All of the above are correct criteria"],
       "correct": 4,

@@ -31,6 +31,7 @@ import type { UiLang, StringKey } from "@/lib/osler/i18n";
 
 export type SearchKind =
   | "question"
+  | "ticket"
   | "article"
   | "qbank"
   | "flashcard"
@@ -52,13 +53,19 @@ export interface SearchResult {
   meta?: string;
   /** Payload used by the consumer to dispatch navigation. */
   payload:
-    | { type: "question"; packUid: string; itemId: string | null; itemIndex: number | null }
+    | { type: "question"; packUid: string; itemId: string | null; itemIndex: number | null; qid?: string }
+    | { type: "ticket"; ticketId: string; ticketNo: number }
     | { type: "article"; file: string }
     | { type: "pack"; uid: string; engine: EngineType }
     | { type: "video"; id: string; nodeUid: string }
     | { type: "note"; id: string }
     | { type: "setting"; section: string }
     | { type: "nav"; view: string };
+  /** The question's site-wide number, when the hit carries one. The panel
+   *  labels it ("سؤال 1042"); a bare number is never shown on its own. */
+  qid?: string;
+  /** The ticket's human-facing number, when the hit is a ticket. */
+  ticketNo?: number;
   /** Pre-computed lowercase haystack — used by `searchAll`. */
   _haystack: string;
 }
@@ -408,6 +415,7 @@ export const SEARCH_GROUP_ORDER: SearchKind[] = [
   // Questions first: a student searching mid-revision is usually looking for
   // the question they remember, not for a settings screen.
   "question",
+  "ticket",
   "nav",
   "article",
   "qbank",
@@ -421,6 +429,7 @@ export const SEARCH_GROUP_ORDER: SearchKind[] = [
 export function groupResults(results: SearchResult[]): Array<{ kind: SearchKind; items: SearchResult[] }> {
   const groups: Record<SearchKind, SearchResult[]> = {
     question: [],
+    ticket: [],
     nav: [],
     article: [],
     qbank: [],
@@ -440,6 +449,7 @@ export function groupResults(results: SearchResult[]): Array<{ kind: SearchKind;
 
 export const SEARCH_GROUP_LABEL_KEY: Record<SearchKind, StringKey> = {
   question: "search.group.questions",
+  ticket: "search.group.tickets",
   article: "search.group.articles",
   qbank: "search.group.qbank",
   flashcard: "search.group.flashcards",

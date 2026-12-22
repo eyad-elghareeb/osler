@@ -558,6 +558,10 @@ export interface ItemRowProps {
   readOnly?: boolean;
   children: React.ReactNode;
   title: string;
+  /** The item's site-wide number, when it has one. Rendered as a labelled chip
+   *  ("سؤال 1042") beside the row title and copied on click — the number is
+   *  what an author quotes in a correction, so it has to be one gesture away. */
+  qid?: string;
   /** If true, show a collapse/expand toggle. */
   collapsible?: boolean;
   /** Scope token identifying the list this row belongs to — drops are only
@@ -596,12 +600,14 @@ export const ItemRow = React.memo(function ItemRow({
   readOnly,
   children,
   title,
+  qid,
   collapsible,
   dragScope,
   onDragReorder,
   collapsedPreview,
 }: ItemRowProps) {
   const { t } = useI18n();
+  const { toast } = useToast();
   const ctx = React.useContext(CollapseContext);
   const isCollapsed = collapsible ? (ctx.collapsed[itemId] ?? false) : false;
   const toggleCollapse = React.useCallback(() => ctx.toggle(itemId), [ctx, itemId]);
@@ -746,6 +752,23 @@ export const ItemRow = React.memo(function ItemRow({
         >
           {title}
         </Badge>
+        {qid ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              void navigator.clipboard?.writeText(String(qid)).then(
+                () => toast({ title: t("qid.copied") }),
+                () => { /* clipboard refused: the number is still on screen */ },
+              );
+            }}
+            title={t("qid.copy")}
+            data-qid-copy={qid}
+            className="shrink-0 rounded border border-border/70 bg-muted/40 px-1.5 py-0 font-mono text-2xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+          >
+            {t("admin.content.qidLabel", { n: qid })}
+          </button>
+        ) : null}
         {!readOnly && (
           <div className="ms-auto flex items-center gap-0.5 shrink-0">
             {total > 1 && (

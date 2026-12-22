@@ -609,6 +609,8 @@ export const enAdmin = {
     "admin.content.editor.dupCheckLibrary": "Check for duplicate questions across the library",
     "admin.content.editor.dupWarning": "{n} duplicate-like question pair(s) in this pack",
     "admin.content.editor.dupNoQuestions": "No questions in this pack to compare",
+    "admin.content.qidDuplicate": "Question number {ids} is used more than once in this pack",
+    "admin.content.qidLabel": "Question {n}",
     "admin.content.editor.dupScanTitle": "Library duplicate scan",
     "admin.content.editor.dupLoading": "Loading library packs…",
     "admin.content.editor.dupComparing": "Comparing questions…",

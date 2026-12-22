@@ -77,7 +77,12 @@ export function ReportTicketDialog({
       haptic(ticket.synced ? "success" : "warning");
       toast({
         title: t("support.successTitle"),
-        description: t(ticket.synced ? "support.successDesc" : "support.pendingDesc"),
+        // The number is the whole point of filing online: it is what the
+        // student quotes back. Labelled, never bare.
+        description:
+          typeof ticket.ticketNo === "number"
+            ? `${t("qid.ticket", { n: ticket.ticketNo })} — ${t(ticket.synced ? "support.successDesc" : "support.pendingDesc")}`
+            : t(ticket.synced ? "support.successDesc" : "support.pendingDesc"),
       });
       reset();
       onOpenChange(false);

@@ -51,6 +51,15 @@ jobs:
       - name: Typecheck
         run: npx tsc --noEmit
 
+      # The question-number round trip, over the whole bundled corpus rather
+      # than a sample: every stored number resolves back to the pack and item it
+      # was copied from, and every pasted form ("سؤال 9", "Question 9", "Q9",
+      # "q-9") parses to the same question without changing it. This is the
+      # guarantee that a copied number lands on the right question; it shipped
+      # as a script no job ran, which is the same as not having it.
+      - name: Question-number round trip
+        run: npm run test:qid-roundtrip
+
       # Runs the repo's own gates first (route readiness, i18n parity, admin
       # error surfacing, bundle round-trip), then next build into out/.
       - name: Build

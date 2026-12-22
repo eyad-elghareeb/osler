@@ -55,6 +55,8 @@ import { ContentMetaDialog } from "@/components/osler/admin/content-editor/meta-
 import { DuplicateScanDialog } from "@/components/osler/admin/content-editor/duplicate-scan-dialog";
 import { PublishDialog } from "@/components/osler/admin/content-editor/publish-dialog";
 import { previewPublishChanges, type PublishPreview } from "@/lib/osler/publish-preview";
+import { collectPackItems, reconcilePackIdentity, retireMergedQid, usedQids, qidNumber } from "@/lib/osler/qid";
+import { loadQuestionRefIndex } from "@/lib/osler/question-ref-index";
 import { StudentPreviewDialog } from "@/components/osler/admin/student-preview-dialog";
 import { ContentQuestionStatsDialog } from "@/components/osler/admin/content-question-stats-dialog";
 import { useToast } from "@/hooks/use-toast";
@@ -211,6 +213,54 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   const [replacing, setReplacing] = React.useState(false);
   const previewUrlRef = React.useRef<string | null>(null);
   const [adopting, setAdopting] = React.useState(false);
+
+  /* ── Question numbers ──────────────────────────────────────────────────
+   * One identity pass on every form edit, so no editor has to remember to do
+   * it: a new question gets the next free number, a removed question keeps
+   * its number as a retirement trace, and a repeated number is reported. The
+   * number lives in the content file, so it survives every save, export and
+   * instance that carries the pack.
+   */
+  const qidHighWaterRef = React.useRef(0);
+  const reportedDupesRef = React.useRef<string>("");
+
+  /** The content category this pack belongs to, for the number high-water. */
+  const qidCategory = React.useMemo(() => {
+    const raw = (isRawMode ? (rawR2Key ?? "") : (obj?.published_r2_key || obj?.target_path || obj?.r2_key_base || "")).replace(/^content-files\//, "");
+    const first = raw.split("/")[0];
+    if (["qbank", "flashcard", "osce", "library", "pdf", "videos"].includes(first)) return first;
+    switch (obj?.content_type) {
+      case "flashcard": return "flashcard";
+      case "osce": return "osce";
+      case "library": return "library";
+      case "quiz":
+      case "bank":
+      case "written":
+      case "mixed":
+        return "qbank";
+      default: return null;
+    }
+  }, [isRawMode, rawR2Key, obj?.published_r2_key, obj?.target_path, obj?.r2_key_base, obj?.content_type]);
+
+  // The category's highest number, so a new question in this pack cannot take
+  // a number another pack in the same category already uses.
+  React.useEffect(() => {
+    if (!qidCategory) return;
+    let cancelled = false;
+    loadQuestionRefIndex(qidCategory)
+      .then((index) => {
+        if (cancelled || !index) return;
+        let max = qidHighWaterRef.current;
+        for (const key of Object.keys(index.entries ?? {})) {
+          const n = qidNumber(key);
+          if (n !== null && n > max) max = n;
+        }
+        qidHighWaterRef.current = max;
+      })
+      .catch(() => { /* no index yet: the pack's own numbers are the floor */ });
+    return () => { cancelled = true; };
+  }, [qidCategory]);
+
   /**
    * Article sidecar metadata (library .md only). Lives OUTSIDE the markdown
    * body — persisted as `<article>.meta.json` (raw / published) or the
@@ -573,6 +623,19 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       if (!res) {
         toast({ title: t("admin.content.editor.dupMergeStale"), variant: "destructive" });
         return;
+      }
+      // A merge keeps the survivor's number and retires the other with a
+      // pointer to it, so an old correction that cites the merged-away number
+      // still resolves to the question it became.
+      try {
+        const items = collectPackItems(parsedRef.current);
+        const loser = items.find((item) => item.id === pair.b.id);
+        const survivor = items.find((item) => item.id === pair.a.id);
+        if (loser?.qid && survivor?.qid && res.next && typeof res.next === "object") {
+          retireMergedQid(res.next, { qid: loser.qid, id: pair.b.id }, survivor.qid, new Date().toISOString());
+        }
+      } catch {
+        // Identity bookkeeping must never block the merge itself.
       }
       if (isLibrary) {
         handleBodyChange(typeof res.next === "string" ? res.next : JSON.stringify(res.next));
@@ -1552,6 +1615,24 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   const parsed = parseState.parsed;
   const parseError = parseState.error;
 
+  /** An allocator seeded from the category high-water mark and both versions
+   *  of the pack, advancing once per call. */
+  function qidAllocator(...packs: any[]): () => string {
+    let high = qidHighWaterRef.current;
+    for (const pack of packs) {
+      for (const qid of usedQids(pack)) {
+        const n = qidNumber(qid);
+        if (n !== null && n > high) high = n;
+      }
+    }
+    let next = high;
+    return () => {
+      next += 1;
+      qidHighWaterRef.current = next;
+      return String(next);
+    };
+  }
+
   function handleFormChange(next: any) {
     if (isReadOnly) return;
     // Binary artifacts emit sidecar-only updates ({ body: "", meta }) — the
@@ -1591,6 +1672,28 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
         else setArtifactContentType("md");
       }
     } else {
+      // Identity pass: additive only — numbers are assigned or retired, and
+      // nothing else about the pack is touched.
+      const reconciled = reconcilePackIdentity(parsedRef.current, next, {
+        allocate: qidAllocator(parsedRef.current, next),
+        now: new Date().toISOString(),
+      });
+      if (reconciled.duplicates.length) {
+        // Warn, never block: a deliberate reuse is the author's call (3a),
+        // and publish reports it again. One toast per distinct set, so typing
+        // does not re-announce the same collision on every keystroke.
+        const key = reconciled.duplicates.join(",");
+        if (reportedDupesRef.current !== key) {
+          reportedDupesRef.current = key;
+          toast({
+            title: t("admin.content.qidDuplicate", { ids: reconciled.duplicates.join(", ") }),
+            variant: "destructive",
+          });
+        }
+      } else if (reportedDupesRef.current) {
+        reportedDupesRef.current = "";
+      }
+      next = reconciled.next;
       // Form mode: the parsed document is the source of truth. It updates
       // synchronously so the controlled inputs stay live, while the
       // serialized body follows on a short debounce — serializing a 400KB

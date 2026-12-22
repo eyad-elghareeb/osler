@@ -3,6 +3,7 @@
   "prompts": [
     {
       "id": "w-001",
+      "qid": "31",
       "prompt": "Describe the pathophysiology of heart failure with reduced ejection fraction (HFrEF). Include the role of the renin-angiotensin-aldosterone system, compensatory mechanisms, and how these lead to disease progression over time.",
       "modelAnswer": "HFrEF begins with an initial insult (e.g., MI, hypertension, valvular disease) that reduces myocardial contractility and cardiac output. The body activates compensatory mechanisms: (1) the sympathetic nervous system increases heart rate and contractility via catecholamines, and (2) the RAAS is activated — decreased renal perfusion stimulates renin release, leading to angiotensin II production (vasoconstriction, aldosterone secretion). Aldosterone causes sodium and water retention, increasing preload. Initially these maintain cardiac output, but chronically they become maladaptive: sustained catecholamine exposure causes ß-receptor downregulation and myocyte toxicity, angiotensin II promotes fibrosis and ventricular remodeling, and aldosterone leads to myocardial fibrosis and worsening diastolic dysfunction. Over time, the LV dilates and becomes more spherical (eccentric remodeling), increasing wall stress and oxygen demand, which further depresses contractility in a vicious cycle. This neurohormonal model is the basis for guideline-directed therapy with ß-blockers, ACEi/ARBs, MRAs, and SGLT2i.",
       "rubric": [
@@ -18,6 +19,7 @@
     },
     {
       "id": "w-002",
+      "qid": "32",
       "prompt": "Outline the diagnostic approach and initial management of a patient presenting with acute ischemic stroke within the first 4.5 hours. Include appropriate imaging, treatment decisions, and contraindications to thrombolysis.",
       "modelAnswer": "On arrival, perform an NIH Stroke Scale assessment and obtain stat non-contrast CT head to exclude intracranial hemorrhage (the absolute contraindication to thrombolysis). Check blood glucose (hypoglycemia mimics stroke), CBC, INR/aPTT, and electrolyte panel. If symptom onset is within 3 hours and no contraindications, administer IV alteplase (0.9 mg/kg, 10% bolus, remainder over 60 min). The window extends to 4.5 hours for patients under 80, not on anticoagulants, without both diabetes and prior stroke, and NIHSS < 25. Contraindications include: intracranial hemorrhage on CT, recent major surgery/trauma within 14 days, GI/GU bleeding within 21 days, INR > 1.7 or elevated aPTT, platelets < 100,000, systolic BP > 185 or diastolic > 110 refractory to treatment, rapid symptom improvement, and seizure at onset.",
       "rubric": [
@@ -34,6 +36,7 @@
     },
     {
       "id": "w-003",
+      "qid": "33",
       "prompt": "Compare and contrast the pathophysiology, clinical presentation, and management of asthma versus COPD.",
       "rubric": [
         "Distinguishes eosinophilic inflammation (asthma) from neutrophilic (COPD)",
@@ -49,6 +52,7 @@
     },
     {
       "id": "w-004",
+      "qid": "34",
       "prompt": "A 65-year-old man on warfarin for mechanical mitral valve presents with an INR of 7.2 and melena. Detail the management.",
       "rubric": [
         "Explains warfarin's mechanism (inhibition of vitamin K-dependent factors II, VII, IX, X)",
@@ -63,6 +67,7 @@
     },
     {
       "id": "w-005",
+      "qid": "35",
       "prompt": "A 35-year-old female presents with intermittent epigastric pain, bloating, and diarrhea. She has a family history of celiac disease. Describe the diagnostic workup and management.",
       "rubric": [
         "Lists appropriate serologic tests (tTG-IgA, total IgA, EMA)",
@@ -78,6 +83,7 @@
     },
     {
       "id": "w-006",
+      "qid": "36",
       "prompt": "A 55-year-old man with a 30-pack-year smoking history presents with progressive dyspnea, chronic cough, and recent hemoptysis. Chest X-ray shows a right hilar mass. Describe the diagnostic approach, staging workup, and management options.",
       "rubric": [
         "Describes appropriate initial imaging (CT chest, PET-CT)",

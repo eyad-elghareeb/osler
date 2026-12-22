@@ -81,7 +81,11 @@ export function PublishDialog({
                     <li key={question.qid} className="flex items-start gap-2 text-xs text-muted-foreground">
                       <span className="mt-1.5 size-1 shrink-0 rounded-full bg-warning" />
                       <span className="min-w-0 flex-1 truncate" dir="auto" title={question.stem}>{question.stem}</span>
-                      <span className="shrink-0 font-mono text-2xs">{question.qid}</span>
+                      {/* The site-wide number, labelled; the pack-local id
+                          only when the content has no number yet. */}
+                      <span className="shrink-0 font-mono text-2xs">
+                        {question.siteQid ? t("admin.content.qidLabel", { n: question.siteQid }) : `#${question.qid}`}
+                      </span>
                     </li>
                   ))}
                 </ul>

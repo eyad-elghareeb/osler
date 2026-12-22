@@ -166,6 +166,7 @@ import { handleExamRoutes, handleExamAdminRoutes, handleExamAssetRequest, sweepE
 import { ensureExamSchema, examDb } from "./exams";
 import { handleQuestionBankRoutes, type QuestionBankCtx } from "./question-banks";
 import { syncPublishedState, resyncFromManifest, refreshCategory, refreshDirtyCategories, publishedPackPaths, searchContent, searchStatus, SEARCH_CATEGORIES } from "./search-index";
+import { lookupRef, parseRefQuery } from "./ref-lookup";
 import { handleQbankAnalysisRoutes, type AnalysisCtx } from "./qbank-analysis";
 import { ACCOUNT_DELETION_ATTEMPTS_DELETED_SQL, ACCOUNT_DELETION_DONE_SQL, PENDING_ACCOUNT_DELETION_SQL, accountDeletionCompletionColumns, accountDeletionDetailSnapshot, accountDeletionIntentAuditDetail, accountDeletionResidue, completeAccountDeletion, mergeAccountDeletionDetail, type AccountDeletionIntent, type AccountDeletionMode, type AccountDeletionOutcome } from "./account-deletion";
 import { supportThreadsWithMessages } from "./support-threads";
@@ -1302,13 +1303,70 @@ export default {
         // sold. The set is empty on an instance that sells nothing, so the
         // query and its cost are unchanged there.
         const searchBilling = billingSettings();
+        // Resolved once per request (requestReader memoises on the Request):
+        // the reference path needs the caller's identity for their own tickets
+        // even on an instance that sells nothing.
+        const searchReader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
         const blocked = searchBilling.paidPacks.length
-          ? await blockedPacksFor({
-              db: env.DB,
-              reader: await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) }),
-              billing: searchBilling,
-            })
+          ? await blockedPacksFor({ db: env.DB, reader: searchReader, billing: searchBilling })
           : new Set<string>();
+        // A typed number is a reference, not text: "1042" is answered by
+        // looking it up in both spaces (question, ticket) and labelling each
+        // hit, never by guessing which one the reader meant. Text search runs
+        // only when the query is not a reference at all.
+        const ref = parseRefQuery(rawQuery);
+        if (ref) {
+          const exact = await lookupRef(env, {
+            input: rawQuery,
+            categories: SEARCH_CATEGORIES,
+            userId: searchReader?.userId ?? null,
+            blockedPacks: blocked,
+          });
+          const items = [
+            ...exact.questions.map((q) => ({
+              kind: "question" as const,
+              category: q.category,
+              packUid: q.packUid,
+              packTitle: q.packTitle,
+              itemId: q.itemId,
+              itemIndex: null,
+              title: q.packTitle,
+              snippet: "",
+              score: 1,
+              qid: q.qid,
+              refNumber: q.number,
+              refKind: "question" as const,
+            })),
+            ...exact.tickets.map((t) => ({
+              kind: "ticket" as const,
+              category: "support",
+              packUid: "",
+              packTitle: "",
+              itemId: t.ticketId,
+              itemIndex: null,
+              title: t.subject,
+              snippet: "",
+              score: 1,
+              ticketId: t.ticketId,
+              ticketNo: t.ticketNo,
+              ticketStatus: t.status,
+              refNumber: t.ticketNo,
+              refKind: "ticket" as const,
+            })),
+          ];
+          return json({
+            query: rawQuery,
+            items,
+            total: items.length,
+            built: true,
+            stale: false,
+            indexedAt: null,
+            corrected: [],
+            // What the reader typed, and whether a miss is a real miss: an
+            // index that could not be read is not "no such number".
+            exact: { kind: ref.kind, number: ref.number, incomplete: exact.incomplete },
+          }, 200, origin, { ...log, cacheControl: "no-store" });
+        }
         const outcome = await searchContent(env, { query: rawQuery, limit, offset }, { blockedPacks: blocked });
         if (!outcome.ok) {
           // A failed search is never an empty page. `code` is what the panel

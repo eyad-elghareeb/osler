@@ -20,7 +20,9 @@ export interface PublishPreview {
   changedCount: number;
   /** Questions in the draft (added ones included; they cannot be "changed"). */
   total: number;
-  questions: Array<{ qid: string; stem: string; fields: string[] }>;
+  /** `qid` is the pack-local item id (the diff's key); `siteQid` is the
+   *  question's site-wide number when its content carries one. */
+  questions: Array<{ qid: string; siteQid?: string; stem: string; fields: string[] }>;
 }
 
 /** Synthetic keys carrying a question's container into the field loop. */
@@ -98,6 +100,10 @@ function collectQuestions(body: string): Map<string, Record<string, unknown>> {
     const options = item.options ?? item.choices ?? extra?.[EMQ_OPTIONS_KEY];
     const label = correctLabel(merged, options);
     if (label) merged[CORRECT_LABEL_KEY] = label;
+    // Carried for display only: the site-wide number is what an author quotes,
+    // and the dialog is the last place they see the pack before it publishes.
+    // It is not a comparable field, so it never counts as a change.
+    if (typeof item.qid === "string" && item.qid) merged.__qid = item.qid;
     out.set(item.id, merged);
   };
   if (Array.isArray(doc.questions)) doc.questions.forEach((item: any) => add(item));
@@ -145,6 +151,7 @@ export function previewPublishChanges(
     if (fields.length === 0) continue;
     questions.push({
       qid,
+      siteQid: typeof next.__qid === "string" ? next.__qid : undefined,
       stem: (firstField(next, FIELD_KEYS[0].keys) ?? qid).slice(0, 140),
       fields,
     });

@@ -30,6 +30,9 @@ const REF_CHARS = /^[A-Z0-9#/._-]+$/;
 const LEADING_MARKER_LINE = /^[ \t]*(?:[-•*·]|\d+[).])[ \t]+/gm;
 /** Wrapping punctuation around a single token: quotes, backticks, brackets. */
 const WRAPPERS = /^["'`([{<]+|["'`)\]}>]+$/g;
+/** The word a number is written with, on its own: "سؤال", "question", "تذكرة". */
+const LABEL_WORD = /^(?:سؤال|سوال|تذكرة|تذكره|question|ticket)$/i;
+
 /** Sentence punctuation people leave on the last id of a line. */
 const TRAILING_PUNCT = /[.,;:]+$/;
 
@@ -78,6 +81,10 @@ export function parseQuestionRefList(text: string): ParsedRefList {
   const tokens = cleaned
     .split(/[\s,;]+/)
     .map((token) => token.trim())
+    // The number is written with its word ("سؤال 1042"), so a list copied out
+    // of a screen arrives with label words in it. They are not references and
+    // must not be reported as invalid ones.
+    .filter((token) => token.length > 0 && !LABEL_WORD.test(token))
     .filter((token) => token.length > 0 && /[A-Za-z0-9]/.test(token));
 
   const refs: string[] = [];

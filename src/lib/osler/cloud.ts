@@ -1315,12 +1315,14 @@ export async function submitSupportTicket(input: {
   /** Guest follow-ups: the root thread's token, so the Worker can verify the
    *  caller may append to the thread named in context.threadId. */
   threadAccessToken?: string;
-}): Promise<{ accessToken?: string }> {
+}): Promise<{ accessToken?: string; ticketNo?: number }> {
   const session = readCloudSession();
-  return request<{ accessToken?: string }>("/v1/support/tickets", { method: "POST", body: JSON.stringify(input) }, session?.token);
+  return request<{ accessToken?: string; ticketNo?: number }>("/v1/support/tickets", { method: "POST", body: JSON.stringify(input) }, session?.token);
 }
 export interface SupportThreadSummary {
   id: string;
+  /** The human-facing ticket number (bare digits), when the Worker has one. */
+  ticketNo?: number | null;
   userId: string | null;
   source: string;
   category: string;

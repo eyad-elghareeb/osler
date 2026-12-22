@@ -7,6 +7,7 @@
       "questions": [
         {
           "id": "bq-001",
+          "qid": "21",
           "passageId": "p-001",
           "question": "What is the most likely GOLD stage of this patient's disease?",
           "options": ["GOLD 1 (Mild) — FEV1 ≥ 80%", "GOLD 2 (Moderate) — FEV1 50-79%", "GOLD 3 (Severe) — FEV1 30-49%", "GOLD 4 (Very Severe) — FEV1 < 30%", "Cannot be determined without DLCO"],
@@ -17,6 +18,7 @@
         },
         {
           "id": "bq-002",
+          "qid": "22",
           "passageId": "p-001",
           "question": "Which of the following interventions has been shown to reduce mortality in this patient's condition?",
           "options": ["Inhaled beta-agonists alone", "Long-term oxygen therapy (LTOT)", "Pulmonary rehabilitation", "Smoking cessation", "Both LTOT and smoking cessation reduce mortality"],
@@ -33,6 +35,7 @@
       "questions": [
         {
           "id": "bq-003",
+          "qid": "23",
           "passageId": "p-002",
           "question": "What is the most likely underlying cause of this patient's presentation?",
           "options": ["Hypertensive emergency", "Arteriovenous malformation rupture", "Berry aneurysm rupture", "Traumatic subarachnoid hemorrhage", "Cerebral venous sinus thrombosis"],
@@ -43,6 +46,7 @@
         },
         {
           "id": "bq-004",
+          "qid": "24",
           "passageId": "p-002",
           "question": "What is the most appropriate initial blood pressure target for this patient before definitive treatment?",
           "options": ["SBP < 120 mm Hg", "SBP < 140 mm Hg", "SBP < 160 mm Hg", "MAP < 130 mm Hg", "No blood pressure lowering until aneurysm is secured"],
@@ -59,6 +63,7 @@
       "questions": [
         {
           "id": "bq-005",
+          "qid": "25",
           "passageId": "p-003",
           "question": "What is the most likely diagnosis?",
           "options": ["Minimal change disease", "Focal segmental glomerulosclerosis", "Diabetic nephropathy with membranous nephropathy", "Membranoproliferative glomerulonephritis", "IgA nephropathy"],
@@ -69,6 +74,7 @@
         },
         {
           "id": "bq-006",
+          "qid": "26",
           "passageId": "p-003",
           "question": "Which of the following medication classes has been shown to slow progression of nephropathy in this patient?",
           "options": ["Thiazide diuretics", "ACE inhibitors or ARBs", "Calcium channel blockers", "Beta-blockers", "SGLT2 inhibitors"],
@@ -85,6 +91,7 @@
       "questions": [
         {
           "id": "bq-007",
+          "qid": "27",
           "passageId": "p-004",
           "question": "What is the single most appropriate next step in management?",
           "options": ["Start high-dose PPI and schedule repeat endoscopy in 8 weeks", "Biopsy the ulcer margins for malignancy", "Test for H. pylori — if positive, start triple therapy", "Start H2 receptor antagonist and discharge", "Refer for surgical vagotomy"],
@@ -95,6 +102,7 @@
         },
         {
           "id": "bq-008",
+          "qid": "28",
           "passageId": "p-004",
           "question": "If this patient's H. pylori test is positive, which one-week triple therapy regimen is most appropriate?",
           "options": ["PPI + amoxicillin + clarithromycin", "PPI + metronidazole + tetracycline", "Bismuth + metronidazole + tetracycline + PPI", "PPI + amoxicillin + levofloxacin", "H2 blocker + amoxicillin + clarithromycin"],
@@ -111,6 +119,7 @@
       "questions": [
         {
           "id": "bq-009",
+          "qid": "29",
           "passageId": "p-005",
           "question": "Which medication should be added to this patient's regimen to improve mortality?",
           "options": ["Digoxin", "Carvedilol", "Diltiazem", "Spironolactone", "Hydralazine + isosorbide dinitrate"],
@@ -121,6 +130,7 @@
         },
         {
           "id": "bq-010",
+          "qid": "30",
           "passageId": "p-005",
           "question": "If this patient remains symptomatic after optimized medical therapy for 3 months, what intervention should be considered next?",
           "options": ["Implantable cardioverter-defibrillator (ICD)", "Cardiac resynchronization therapy (CRT-D)", "Heart transplant evaluation", "Left ventricular assist device (LVAD)", "Increase furosemide dose"],

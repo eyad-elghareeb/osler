@@ -996,6 +996,11 @@ export const en = {
     "uworld.item": "Item {n} of {total}",
     "uworld.back": "Back to QBank",
     "uworld.questionId": "Question Id: {id}",
+    "qid.question": "Question {n}",
+    "qid.ticket": "Ticket {n}",
+    "qid.localId": "Question ID: {id}",
+    "qid.copy": "Copy number",
+    "qid.copied": "Number copied",
     "uworld.mark": "Mark",
     "uworld.previous": "Previous",
     "uworld.next": "Next",
@@ -2856,6 +2861,7 @@ export const en = {
     "search.group.navigation": "Go to",
     "search.group.notes": "Notes",
     "search.group.questions": "Questions",
+    "search.group.tickets": "Tickets",
     // The four states of a question search, kept apart on purpose. A failed
     // search and an index that was never built both used to be able to read as
     // "no results", which tells a student the topic is not in the app.

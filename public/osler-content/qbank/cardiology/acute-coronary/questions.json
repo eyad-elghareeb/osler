@@ -3,6 +3,7 @@
   "questions": [
     {
       "id": "q-ac-001",
+      "qid": "9",
       "question": "A 52-year-old male presents with crushing substernal chest pain for 45 minutes. ECG shows **ST-segment elevation** in leads II, III, and aVF with reciprocal changes in I and aVL. Troponin I is 2.4 ng/mL. What is the most likely culprit artery?",
       "images": [{ "src": "inferior-stemi-ecg.svg", "alt": "Inferior STEMI ECG", "caption": "12-lead ECG: inferior ST elevation" }],
       "options": ["Left anterior descending (LAD)", "Right coronary artery (RCA)", "Left circumflex artery (LCx)", "Left main coronary artery", "Diagonal branch"],
@@ -14,6 +15,7 @@
     },
     {
       "id": "q-ac-002",
+      "qid": "10",
       "question": "A 67-year-old diabetic female presents with acute chest pain. Troponin is elevated at 8.2 ng/mL. ECG shows ST depression in V1-V4. Echocardiogram reveals new posterior wall hypokinesis. Which vessel is most likely occluded?",
       "options": ["RCA", "LAD", "LCx", "Right diagonal", "Obtuse marginal"],
       "correct": 2,
@@ -23,6 +25,7 @@
     },
     {
       "id": "q-ac-003",
+      "qid": "11",
       "question": "A patient presents with NSTEMI and a GRACE score of 165. What is the recommended timing for invasive coronary angiography?",
       "options": ["Within 2 hours", "Within 24 hours", "Within 72 hours", "No invasive strategy — medical therapy only", "Within 1 week"],
       "correct": 0,
@@ -32,6 +35,7 @@
     },
     {
       "id": "q-ac-004",
+      "qid": "12",
       "question": "A 45-year-old female presents with recurrent chest pain at rest with transient ST-segment elevation that resolves spontaneously. Cardiac biomarkers are normal. What is the most likely diagnosis?",
       "options": ["NSTEMI", "Unstable angina", "Prinzmetal (variant) angina", "Takotsubo cardiomyopathy", "Aortic dissection"],
       "correct": 2,
@@ -41,6 +45,7 @@
     },
     {
       "id": "q-ac-005",
+      "qid": "13",
       "question": "A 70-year-old male with anterior STEMI receives primary PCI with drug-eluting stent placement. Which dual antiplatelet regimen and duration is most appropriate?",
       "options": ["Aspirin + clopidogrel for 1 month", "Aspirin + ticagrelor for 12 months", "Aspirin + prasugrel for 1 month", "Aspirin + clopidogrel for 12 months", "Aspirin monotherapy for 12 months"],
       "correct": 1,
@@ -50,6 +55,7 @@
     },
     {
       "id": "q-ac-006",
+      "qid": "14",
       "question": "A 55-year-old presents with acute chest pain and elevated troponin. ECG shows new left bundle branch block (LBBB). According to the Sgarbossa criteria, which finding most specifically indicates acute MI in the setting of LBBB?",
       "options": ["Concordant ST elevation ≥ 1 mm", "Discordant ST elevation ≥ 5 mm", "Concordant ST depression ≥ 1 mm in V1-V3", "ST elevation in leads without LBBB", "T-wave inversion in the lateral leads"],
       "correct": 0,

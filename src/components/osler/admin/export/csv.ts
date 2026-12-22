@@ -16,6 +16,10 @@ import type { AdvancedPdfPart } from "@/lib/osler/pdf";
 
 /** One question flattened for a spreadsheet row. */
 export interface CsvQuestion {
+  /** The question's site-wide number, when it has one. Its own column, and
+   *  the column that makes a correction written against a spreadsheet row
+   *  refer to the same question the app shows a student. */
+  qid?: string;
   part: string;
   chapter: string;
   number: number;
@@ -54,6 +58,7 @@ export function csvCell(value: string): string {
 export const CSV_HEADERS = [
   "Part",
   "Chapter",
+  "Question ID",
   "Number",
   "Stem",
   "Option A",
@@ -76,6 +81,7 @@ export function partsToCsvRows(parts: AdvancedPdfPart[]): CsvQuestion[] {
       for (const q of ch.questions) {
         n += 1;
         rows.push({
+          qid: q.qid,
           part: part.title,
           chapter: ch.title,
           number: n,
@@ -103,6 +109,7 @@ export function buildCsv(parts: AdvancedPdfPart[]): string {
     const cells = [
       r.part,
       r.chapter,
+      r.qid ?? "",
       String(r.number),
       r.stem,
       ...[0, 1, 2, 3, 4].map((i) => r.options[i] ?? ""),

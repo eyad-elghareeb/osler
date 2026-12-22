@@ -27,6 +27,7 @@ import {
   ArrowRight,
   X,
   FileQuestion,
+  LifeBuoy,
   RotateCw,
   type LucideIcon,
 } from "lucide-react";
@@ -67,6 +68,7 @@ interface GlobalSearchPanelProps {
 }
 
 const KIND_ICON: Record<SearchKind, LucideIcon> = {
+  ticket: LifeBuoy,
   question: FileQuestion,
   article: BookOpen,
   qbank: ListChecks,
@@ -539,9 +541,18 @@ export function GlobalSearchPanel({
                             </span>
                             <div className="flex-1 min-w-0">
                               <div className="text-sm font-medium truncate">{title}</div>
-                              {(r.subtitle || r.meta) && (
+                              {(r.subtitle || r.meta || r.qid || r.ticketNo) && (
                                 <div className="text-xs text-muted-foreground truncate">
-                                  {[r.subtitle, r.meta].filter(Boolean).join(" · ")}
+                                  {[
+                                    // The number is always beside its word: a
+                                    // bare "1042" reads as a page or a
+                                    // pack-local number, which is the one thing
+                                    // the number is there to rule out.
+                                    r.qid ? t("qid.question", { n: r.qid }) : null,
+                                    r.ticketNo ? t("qid.ticket", { n: r.ticketNo }) : null,
+                                    r.subtitle,
+                                    r.meta,
+                                  ].filter(Boolean).join(" · ")}
                                 </div>
                               )}
                             </div>

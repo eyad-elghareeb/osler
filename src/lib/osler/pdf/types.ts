@@ -85,6 +85,10 @@ export interface PdfImage {
 }
 
 export interface FullQuestion {
+  /** The question's site-wide number (bare digits), when its content has one.
+   *  Printed in exports so a spreadsheet row and a correction can cite the
+   *  same question the app does. */
+  qid?: string;
   stem: string;
   choices: string[];
   correct: number;

@@ -327,6 +327,9 @@ export function readQuestionTimeMs(
 
 export interface SessionQuestion {
   id: string;
+  /** The question's site-wide number (bare digits), carried from its content
+   *  file. Absent on content published before the corpus was numbered. */
+  qid?: string;
   stem: string;
   images?: ContentImage | ContentImage[];
   choiceImages?: (ContentImage | ContentImage[] | undefined)[];

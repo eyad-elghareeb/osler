@@ -629,8 +629,14 @@ function collectQuestionRefs(category, node) {
       continue;
     }
     for (const item of scoredItemsOf(data)) {
-      const ref = (item.qid ? item.qid : `${packPath}#${item.id}`).toUpperCase();
-      entries[ref] = [packPath, item.id];
+      // Two keys per item, and both are load-bearing. The site-wide number is
+      // what a student reads and types; the path-qualified id is what a
+      // reference written before the corpus was numbered still names, and it
+      // stays self-describing on its own. The number used to replace the path
+      // key, which silently stopped every pre-numbering ref from resolving -
+      // two existing flows caught it. Additive, in both directions.
+      if (typeof item.qid === "string" && item.qid.trim()) entries[item.qid.trim().toUpperCase()] = [packPath, item.id];
+      entries[`${packPath}#${item.id}`.toUpperCase()] = [packPath, item.id];
     }
   }
   return entries;
