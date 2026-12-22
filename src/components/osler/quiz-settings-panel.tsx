@@ -20,6 +20,7 @@ import {
   Moon,
   GraduationCap,
   LayoutTemplate,
+  Sparkles,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -263,6 +264,34 @@ export function QuizSettingsPanel({
           </Section>
         </div>
         )}
+
+        {/* Written grading: how much the AI is asked for. Fast is the default
+            (score and rubric decisions, no prose - the prose is most of the
+            model's output); full keeps the strengths, gaps and feedback. */}
+        <div data-walkthrough="quiz-settings-written-grade">
+          <Section
+            icon={Zap}
+            title={t("qbank.settings.writtenGradeMode")}
+            description={t("qbank.settings.writtenGradeMode.desc")}
+          >
+            <div className="grid grid-cols-2 gap-2">
+              <LayoutOption
+                active={settings.writtenGradeMode !== "full"}
+                onClick={() => { haptic("selection"); update({ writtenGradeMode: "fast" }); }}
+                icon={Zap}
+                label={t("qbank.settings.writtenGradeMode.fast")}
+                description={t("qbank.settings.writtenGradeMode.fast.desc")}
+              />
+              <LayoutOption
+                active={settings.writtenGradeMode === "full"}
+                onClick={() => { haptic("selection"); update({ writtenGradeMode: "full" }); }}
+                icon={Sparkles}
+                label={t("qbank.settings.writtenGradeMode.full")}
+                description={t("qbank.settings.writtenGradeMode.full.desc")}
+              />
+            </div>
+          </Section>
+        </div>
 
         {/* Typography */}
         <div data-walkthrough="quiz-settings-typography">

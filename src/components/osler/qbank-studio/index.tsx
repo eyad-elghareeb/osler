@@ -9,7 +9,7 @@ import { ListChecks } from "lucide-react";
 import { loadContentByUid, loadNodeByUid, nodeUrls, contentVersionForUid } from "@/lib/osler/content";
 import { currentContentVersion } from "@/lib/osler/content-version";
 import { toast } from "@/hooks/use-toast";
-import { contentToQuestions as poolContentToQuestions, filterPoolByProgress, filterPoolByChapters, filterPoolByQuestionType, filterPoolByDifficulty, pickQuestions, getChapters, type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
+import { contentToQuestions as poolContentToQuestions, filterPoolByProgress, filterPoolByChapters, filterPoolByQuestionType, filterPoolByDifficulty, pickQuestions, getChapters, rubricText, type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
 import { questionJumpIndex } from "@/lib/osler/qbank/jump";
 import type { AnyContent, EngineType, ContentTreeNode, ProgressResolution } from "@/lib/osler/types";
 import { RetakeResolutionDialog } from "@/components/osler/qbank/retake-resolution-dialog";
@@ -31,7 +31,9 @@ import {
 import { useContentCache } from "@/hooks/use-content-cache";
 import { useLightbox } from "@/components/osler/lightbox-provider";
 import { setImmersiveMode } from "@/components/osler/immersive-mode";
-import { WRITTEN_PASSING_PERCENT } from "@/lib/osler/grading";
+import { WRITTEN_PASSING_PERCENT, createManualEvaluation, rubricVerdict } from "@/lib/osler/grading";
+import { gradePack, type BulkItem } from "@/lib/osler/bulk-grade";
+import type { BulkGradeState } from "@/components/osler/qbank/results-view";
 import { haptic } from "@/lib/osler/native";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
@@ -49,7 +51,7 @@ import { HomeView } from "../qbank/home-view";
 import { ResultsView } from "@/components/osler/lazy-tools";
 import { UWorldQuizRouter } from "@/components/osler/qbank/uworld/uworld-router";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
-import { nodeFromPack, QuizMode, TestMode, HomeTab, SessionData, SessionQuestion, contentToQuestions, archiveDisplacedActive, saveSession, getLastFolderUid, remapSessionIndexMaps, questionTimeKey, readQuestionTimeMs, rubricScoreRatio, multiSelectScore, multiSelectAnswer } from "../qbank/shared";
+import { nodeFromPack, QuizMode, TestMode, HomeTab, SessionData, SessionQuestion, contentToQuestions, archiveDisplacedActive, saveSession, getLastFolderUid, remapSessionIndexMaps, questionTimeKey, readQuestionTimeMs, rubricScoreRatio, multiSelectScore, multiSelectAnswer, writtenVerdict } from "../qbank/shared";
 import { useSelfLoadedPack } from "./hooks";
 
 
@@ -291,6 +293,122 @@ export function QBankStudio({
   const autoSaveTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const sessionRef = React.useRef(session);
   sessionRef.current = session;
+
+  /**
+   * Grading the whole pack from the summary.
+   *
+   * The state lives here because the session does: each verdict is written into
+   * the same `writtenDrafts` field the card and the rail read, the moment it is
+   * validated, so the summary's rail turns as the batch runs and a Stop keeps
+   * what landed.
+   */
+  const bulkAbortRef = React.useRef<AbortController | null>(null);
+  const [bulk, setBulk] = React.useState<BulkGradeState | null>(null);
+
+  const bulkCandidates = React.useCallback((s: SessionData): BulkItem[] => {
+    const items: BulkItem[] = [];
+    for (const q of s.questions) {
+      const draft = s.writtenDrafts[q.id];
+      const answer = (draft?.text ?? "").trim();
+      // Only an answer that exists can be graded. A blank written item is not a
+      // failure of the batch, it is simply not a candidate.
+      if (!answer) continue;
+      if (!q.rubric?.length && q.correct >= 0) continue;
+      items.push({
+        id: q.id,
+        question: q.stem,
+        modelAnswer: q.modelAnswer,
+        rubric: rubricText(q.rubric),
+        userAnswer: answer,
+      });
+    }
+    return items;
+  }, []);
+
+  const startBulkGrade = React.useCallback(
+    async (regrade: boolean) => {
+      const s = sessionRef.current;
+      if (!s) return;
+      const all = bulkCandidates(s);
+      const targets = regrade ? all : all.filter((item) => !s.writtenDrafts[item.id]?.evaluation);
+      const rows: BulkGradeState["rows"] = targets.map((item) => ({ id: item.id, state: "waiting" }));
+      if (targets.length === 0) {
+        setBulk({ status: "done", graded: 0, total: 0, misses: [], rows: [], ignored: [] });
+        return;
+      }
+      const controller = new AbortController();
+      bulkAbortRef.current = controller;
+      setBulk({ status: "running", graded: 0, total: targets.length, misses: [], rows, ignored: [] });
+
+      const result = await gradePack({
+        items: targets,
+        mode: quizSettingsStore.getSync().writtenGradeMode ?? "fast",
+        signal: controller.signal,
+        onVerdict: (verdict) => {
+          setSession((prev) => {
+            if (!prev) return prev;
+            const draft = prev.writtenDrafts[verdict.id] ?? { text: "", rubricChecked: [], submitted: false };
+            return {
+              ...prev,
+              writtenDrafts: { ...prev.writtenDrafts, [verdict.id]: { ...draft, submitted: true, evaluation: verdict.evaluation } },
+            };
+          });
+          setBulk((b) =>
+            b
+              ? {
+                  ...b,
+                  graded: b.graded + 1,
+                  rows: b.rows.map((row) =>
+                    row.id === verdict.id ? { ...row, state: verdict.evaluation.passed ? "passed" : "revision" } : row,
+                  ),
+                }
+              : b,
+          );
+        },
+        onProgress: (progress) => {
+          setBulk((b) =>
+            b
+              ? {
+                  ...b,
+                  graded: progress.done,
+                  misses: progress.misses,
+                  rows: b.rows.map((row) => {
+                    const miss = progress.misses.find((m) => m.id === row.id);
+                    return miss && row.state === "waiting" ? { ...row, state: "failed", reason: miss.reason } : row;
+                  }),
+                }
+              : b,
+          );
+        },
+      });
+
+      setBulk((b) => (b ? { ...b, status: "done", graded: result.graded, misses: result.misses, ignored: result.ignored } : b));
+      bulkAbortRef.current = null;
+    },
+    [bulkCandidates],
+  );
+
+  const stopBulkGrade = React.useCallback(() => {
+    bulkAbortRef.current?.abort();
+  }, []);
+
+  /**
+   * Keep the finished record in step with the marks.
+   *
+   * A sitting that is over is not autosaved: endSession() wrote the record and
+   * cleared the active one, and persistLiveSession() refuses anything with
+   * completedAt set. So a verdict landed from the summary would live only on the
+   * screen - gone on a reload of the summary, and never in the record the
+   * tracker and Previous Tests read. Writing it here, once the state carrying
+   * the verdicts has rendered, is the same path the flag toggle on a finished
+   * sitting already takes.
+   */
+  React.useEffect(() => {
+    const s = sessionRef.current;
+    if (!bulk || !s || s.examAttempt || s.isReview || !s.completedAt) return;
+    saveSession(s);
+  }, [bulk]);
+
 
   // ── Pause bookkeeping — one writer, one place ───────────────────────
   // Pausing stamps the pause instant onto the session (persisted, so a hard
@@ -1793,10 +1911,14 @@ export function QBankStudio({
               recordAnswer(session.current, q);
             } else if (q) {
               // Non-MCQ: record based on rubric/written
+              // A recorded verdict wins over the rubric ticks: the AI grader
+              // and the student's own pass/fail marking write there, and a
+              // written item can be passed without a single tick.
               const correct =
-                q.rubric && q.rubric.length > 0
+                writtenVerdict(session, q) ??
+                (q.rubric && q.rubric.length > 0
                   ? rubricScoreRatio(session, q) >= WRITTEN_PASSING_PERCENT / 100
-                  : true;
+                  : true);
               const uid = q.sourceUid ?? activeItem?.uid ?? session.itemId;
               const shouldDismiss = !!session.dismissAfterCorrect && correct;
               const qEngine = q.rubric?.length ? "written" : session.engine;
@@ -1824,8 +1946,15 @@ export function QBankStudio({
               // the active-session autosave persists them locally (resume
               // keeps them), and a saved session carries them into review.
               const next: SessionData = { ...s, writtenDrafts: drafts };
-              if (draft.evaluation && !next.revealed[next.current]) {
-                next.revealed = { ...next.revealed, [next.current]: true };
+              // Reveal the question that was GRADED, which is not necessarily the
+              // one on screen: this callback carries `qid`, and the draft can
+              // land after the student has moved on (a save, a grade from the
+              // navigator, a resumed session). Revealing `next.current` put the
+              // model answer on a question nobody had graded and left the graded
+              // one with no verdict in the rail - the red cell he reported.
+              const gradedIdx = s.questions.findIndex((q) => q.id === qid);
+              if (draft.evaluation && gradedIdx >= 0 && !next.revealed[gradedIdx]) {
+                next.revealed = { ...next.revealed, [gradedIdx]: true };
               }
               return next;
             });
@@ -1839,9 +1968,22 @@ export function QBankStudio({
               const next = [...cur];
               while (next.length < maxLen) next.push(false);
               next[idx] = !next[idx];
+              // A rubric-marked answer's stored mark follows its ticks. The
+              // card and the rail cell both read rubricVerdict, so a tick after
+              // grading must not leave the record saying something else.
+              const draft = s.writtenDrafts[qid];
+              const verdict =
+                q && draft?.evaluation?.source === "Manual grade"
+                  ? rubricVerdict(q.rubric, next, q.maxScore)
+                  : null;
+              const writtenDrafts =
+                verdict && draft
+                  ? { ...s.writtenDrafts, [qid]: { ...draft, evaluation: createManualEvaluation(draft.text, false, verdict) } }
+                  : s.writtenDrafts;
               return {
                 ...s,
                 rubricState: { ...s.rubricState, [qid]: next },
+                writtenDrafts,
               };
             });
           }}
@@ -2145,6 +2287,14 @@ export function QBankStudio({
         onRestart={restartSession}
         onReview={enterReviewMode}
         onNextBlock={startNextAutoBlock}
+        bulk={{
+          state: bulk,
+          questions: session.questions.filter((q) => !q.rubric?.length || q.correct < 0).length,
+          candidates: bulkCandidates(session).length,
+          ungraded: bulkCandidates(session).filter((item) => !session.writtenDrafts[item.id]?.evaluation).length,
+          onStart: startBulkGrade,
+          onStop: stopBulkGrade,
+        }}
       />
     );
   }

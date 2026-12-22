@@ -17,7 +17,7 @@ import { useCountUp } from "@/hooks/use-count-up";
 import { type WrittenDraft, type WrittenEvaluation, type HighlightItem } from "@/lib/osler/storage";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { transcribePhoto } from "@/lib/osler/grading";
+import { transcribePhoto, rubricVerdict } from "@/lib/osler/grading";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { rubricEarnedPoints, rubricTotalPoints } from "@/lib/osler/types";
 import { useI18n } from "@/components/osler/i18n-provider";
@@ -127,9 +127,9 @@ export function WrittenEvaluationCard({
       </div>
 
       {/* Strengths */}
-      {evaluation.strengths.length > 0 && (
+      {(evaluation.strengths?.length ?? 0) > 0 && (
         <div className="space-y-1.5">
-          {evaluation.strengths.map((s, i) => (
+          {(evaluation.strengths ?? []).map((s, i) => (
             <div key={i} className="flex items-start gap-2 text-sm">
               <Check className="size-4 text-success shrink-0 mt-0.5" />
               <span>{s}</span>
@@ -139,9 +139,9 @@ export function WrittenEvaluationCard({
       )}
 
       {/* Gaps */}
-      {evaluation.gaps.length > 0 && (
+      {(evaluation.gaps?.length ?? 0) > 0 && (
         <div className="space-y-1.5">
-          {evaluation.gaps.map((g, i) => (
+          {(evaluation.gaps ?? []).map((g, i) => (
             <div key={i} className="flex items-start gap-2 text-sm">
               <span className="size-1.5 rounded-full bg-destructive shrink-0 mt-2" />
               <span className="text-muted-foreground">{g}</span>
@@ -875,6 +875,13 @@ export function WrittenEngineView({
               // for handwritten answers — disable image upload in the
               // editor itself to avoid confusion.
               enableImageUpload={false}
+              // No word-count footer under the answer box. The "N words"
+              // counter above the editor already says it, and the footer drew
+              // the same number a second time behind a full-width rule that
+              // reads as a stray bar at the bottom of the box (his words: the
+              // line and the number under it, remove them). Notes and the
+              // article editor keep theirs.
+              showCounters={false}
             />
           </div>
           {transcribing && (
@@ -972,6 +979,7 @@ export function WrittenEngineView({
                     placeholder={t("qbank.written.answerFor", { label: child.label || `part ${ci + 1}` })}
                     className="osler-written-area"
                     enableImageUpload={false}
+                    showCounters={false}
                   />
                   {!examMode && (
                     <div className="flex gap-2">
@@ -1141,11 +1149,26 @@ export function WrittenEvaluationPanel({
       typeof item === "string"
       && normalizedExplanation.includes(item.toLocaleLowerCase().replace(/\s+/g, " ")),
     );
-  const scoreCount = useCountUp(draft.evaluation?.score ?? 0, { duration: 500 });
+  // The mark a rubric-marked answer already has, from its own ticks and by the
+  // rail's rule (rubricVerdict -> WRITTEN_PASSING_PERCENT). While a rubric can
+  // mark the answer, the Pass/Fail buttons have nothing to decide: the ticks
+  // are the input, and the card, the stored evaluation and the rail cell all
+  // read the same number. Null when there is no rubric, or a rubric worth no
+  // points - then the buttons stay, because nothing else can set the mark.
+  // Only a MANUAL mark is derived from the ticks. An AI verdict carries its own
+  // score and its own per-criterion decisions, and letting the rubric recompute
+  // it from the student's unticked boxes overrode the model's mark with 0% -
+  // which the fast-card flow caught: a card showing the model's two decisions
+  // under a score of 0.
+  const rubricV = isManualGrade ? rubricVerdict(question.rubric, rubricState, question.maxScore) : null;
+  const shownScore = rubricV ? rubricV.score : draft.evaluation?.score ?? null;
+  const scoreCount = useCountUp(shownScore ?? 0, { duration: 500 });
   if (!draft.evaluation) return null;
-  const passed = isManualGrade && draft.evaluation.manualVerdict
-    ? draft.evaluation.manualVerdict === "pass"
-    : draft.evaluation.passed;
+  const passed = rubricV
+    ? rubricV.passed
+    : isManualGrade && draft.evaluation.manualVerdict
+      ? draft.evaluation.manualVerdict === "pass"
+      : draft.evaluation.passed;
   return (
     <FadeIn
       y={8}
@@ -1154,7 +1177,7 @@ export function WrittenEvaluationPanel({
       {/* ── Header bar (like MCQ correct/incorrect header) ────────── */}
       <div className={`px-4 py-3 flex items-center gap-3 ${passed ? "bg-success/10 text-success" : "bg-destructive/10 text-destructive"}`}>
         <div className={`size-9 rounded-full flex items-center justify-center shrink-0 border-[3px] font-bold text-sm tabular-nums ${passed ? "border-success bg-success/10 text-success" : "border-destructive bg-destructive/10 text-destructive"}`}>
-          {draft.evaluation.score !== null ? <span ref={scoreCount.ref as React.RefObject<HTMLSpanElement>}>{scoreCount.display}</span> : "—"}
+          {shownScore !== null ? <span ref={scoreCount.ref as React.RefObject<HTMLSpanElement>}>{scoreCount.display}</span> : "—"}
         </div>
         <div className="flex-1 min-w-0">
           <div className="text-base font-bold">{passed ? t("qbank.written.passed") : t("qbank.written.needsRevision")}</div>
@@ -1162,11 +1185,41 @@ export function WrittenEvaluationPanel({
         </div>
       </div>
 
-      {/* ── Strengths, gaps, feedback ────────────────────────────── */}
-      <div className="bg-card px-5 py-3 space-y-3 border-b border-border">
-        {draft.evaluation.strengths.length > 0 && (
+      {/* ── Per-criterion decisions (fast grading) ──────────────────
+          Fast mode returns no prose, so this list IS the feedback: one row per
+          rubric line, in the question's own order, ticked or not. It is drawn
+          from the same `rubric` field the score came from, so it cannot say
+          something the mark does not. */}
+      {draft.evaluation.rubric && draft.evaluation.rubric.length > 0 && question.rubric && (
+        <div data-slot="written-verdict-rubric" className="bg-card px-5 py-3 space-y-1.5 border-b border-border">
+          {question.rubric.map((item, i) => {
+            const row = draft.evaluation?.rubric?.find((r) => r.index === i);
+            if (!row) return null;
+            return (
+              <div key={i} className="flex items-start gap-2 text-sm">
+                {row.met ? (
+                  <CheckCircle2 className="size-4 text-success shrink-0 mt-0.5" />
+                ) : (
+                  <Circle className="size-4 text-muted-foreground shrink-0 mt-0.5" />
+                )}
+                <span className={row.met ? "" : "text-muted-foreground"}>{rubricLabel(item)}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* ── Strengths, gaps, feedback ──────────────────────────────
+          Only when there is prose. Fast grading has none, and an empty bordered
+          block under a verdict reads as a section that failed to load - the
+          flow caught exactly that. */}
+      {((draft.evaluation.strengths?.length ?? 0) > 0 ||
+        (draft.evaluation.gaps?.length ?? 0) > 0 ||
+        !!draft.evaluation.feedback) && (
+      <div data-slot="written-prose" className="bg-card px-5 py-3 space-y-3 border-b border-border">
+        {(draft.evaluation.strengths?.length ?? 0) > 0 && (
           <div className="space-y-1">
-            {draft.evaluation.strengths.map((s, i) => (
+            {(draft.evaluation.strengths ?? []).map((s, i) => (
               <div key={i} className="flex items-start gap-2 text-sm">
                 <Check className="size-4 text-success shrink-0 mt-0.5" />
                 <span>{s}</span>
@@ -1174,9 +1227,9 @@ export function WrittenEvaluationPanel({
             ))}
           </div>
         )}
-        {draft.evaluation.gaps.length > 0 && (
+        {(draft.evaluation.gaps?.length ?? 0) > 0 && (
           <div className="space-y-1">
-            {draft.evaluation.gaps.map((g, i) => (
+            {(draft.evaluation.gaps ?? []).map((g, i) => (
               <div key={i} className="flex items-start gap-2 text-sm">
                 <span className="size-1.5 rounded-full bg-destructive shrink-0 mt-2" />
                 <span className="text-muted-foreground">{g}</span>
@@ -1190,10 +1243,11 @@ export function WrittenEvaluationPanel({
           </div>
         )}
       </div>
+      )}
 
       {/* ── Rubric (manual grading only) ─────────────────────────── */}
       {isManualGrade && question.rubric && question.rubric.length > 0 && (
-        <div className="bg-card px-5 py-3 space-y-2 border-b border-border">
+        <div data-slot="written-rubric" className="bg-card px-5 py-3 space-y-2 border-b border-border">
           <div className="flex items-center justify-between gap-2">
             <h4 className="text-xs font-semibold flex items-center gap-2">
               <ListChecks className="size-3.5 text-primary" />
@@ -1262,6 +1316,11 @@ export function WrittenEvaluationPanel({
               {rubricEarnedPoints(question.rubric, rubricState)}
             </span>{" "}
             / {rubricTotal}
+            {rubricV && (
+              <span className="ms-2 tabular-nums">
+                {rubricV.score}% · {rubricV.passed ? t("qbank.written.passed") : t("qbank.written.needsRevision")}
+              </span>
+            )}
           </div>
         </div>
       )}
@@ -1285,8 +1344,12 @@ export function WrittenEvaluationPanel({
         </div>
       )}
 
-      {/* ── Pass/Fail override ───────────────────────────────────── */}
-      {isManualGrade && onPassFail && (
+      {/* ── Pass/Fail override ─────────────────────────────────────
+          Not rendered while a rubric marks the answer: the rubric ticks above
+          are the input, and a button that overwrote their verdict would be a
+          second rule for the same mark. With no rubric (or one worth no
+          points) there is nothing else to set it, so the buttons stay. */}
+      {isManualGrade && onPassFail && !rubricV && (
         <div className="bg-card px-5 py-3 border-t border-border flex gap-3">
           <button
             type="button"

@@ -87,11 +87,18 @@ describe("contentToQuestions — mixed packs", () => {
     expect(countQuestions(mixedPack as never)).toBe(2);
   });
 
-  it("synthesizes the rubric fallback in the explanation from normalized TEXT (never `[object Object]`)", () => {
+  it("leaves the explanation empty rather than synthesising it from the rubric", () => {
+    // This used to assert the opposite: that a missing explanation became
+    // "Self-grading rubric:\n1. …". That synthesis printed the criteria twice on
+    // the grading card - once as the rubric the student ticks, once as prose
+    // under "Explanation" - which is what he reported. A generated explanation
+    // is not an explanation, so the field stays empty and the card renders no
+    // Explanation section. The original intent still holds in the part that
+    // mattered: whatever is here must be text, never `[object Object]`.
     const pool = contentToQuestions(mixedPack, "uid-x", "Mixed test");
     const written = pool[1];
-    expect(written.explanation?.startsWith("Self-grading rubric:")).toBe(true);
-    expect(written.explanation).toContain("Two IV boluses of 0.9% saline");
+    expect(written.explanation).toBe("");
     expect(written.explanation).not.toContain("[object Object]");
+    expect(written.rubric?.length).toBeGreaterThan(0);
   });
 });

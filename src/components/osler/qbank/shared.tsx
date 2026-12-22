@@ -5,7 +5,6 @@ import * as React from "react";
 import { ClipboardCheck, Check, Sparkles, BookOpen, PenTool, Activity, Layers, Video as VideoIcon, FileBadge } from "lucide-react";
 import { contentToQuestions as poolContentToQuestions, countQuestions as poolCountQuestions, type OnlyMode, type PoolQuestion } from "@/lib/osler/qbank-pool";
 import type { AnyContent, ContentImage, EngineType, ContentTreeNode, Exhibit, RubricItem } from "@/lib/osler/types";
-import { rubricEarnedPoints, rubricTotalPoints } from "@/lib/osler/types";
 import { sessions, type SavedSession, type WrittenDraft, type HighlightItem } from "@/lib/osler/storage";
 import { resolveContentAsset } from "@/lib/osler/richtext";
 import { HIGHLIGHT_COLOR_KEYS } from "@/lib/osler/highlight-palette";
@@ -13,74 +12,7 @@ import { cn } from "@/lib/utils";
 import { parseBinding, chordMatches } from "@/lib/osler/shortcuts";
 import { useLightbox } from "@/components/osler/lightbox-provider";
 import type { SessionMode, AutoBlockRun } from "@/lib/osler/session-options";
-import { WRITTEN_PASSING_PERCENT } from "@/lib/osler/grading";
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+import { rubricVerdict } from "@/lib/osler/grading";
 // Choice indicators are content-language driven (English packs use A–Z, Arabic
 // packs the Abjad sequence أ,ب,ج…); the sequences live in the i18n language
 // table. Re-exported here because every session renderer imports it from this
@@ -419,9 +351,29 @@ export function questionIsAnswered(session: SessionData, q: SessionQuestion, idx
 
 /** Fraction of a written item's self-marking credit earned. */
 export function rubricScoreRatio(session: SessionData, q: SessionQuestion): number {
-  const total = q.maxScore ?? rubricTotalPoints(q.rubric);
-  if (total <= 0) return 0;
-  return rubricEarnedPoints(q.rubric, session.rubricState[q.id]) / total;
+  return rubricVerdict(q.rubric, session.rubricState[q.id], q.maxScore)?.ratio ?? 0;
+}
+
+/**
+ * The verdict a written item's grader recorded, or null when nothing has graded it.
+ *
+ * A written answer is graded either by the AI or by the student's own pass/fail
+ * marking, and either way the verdict lands in `writtenDrafts[id].evaluation`
+ * (`quiz-view.tsx` stores it on submit, and again when the manual verdict is
+ * chosen). Nothing else records it: the rubric ticks are self-marking, and a
+ * written item can be passed without a single tick.
+ *
+ * This exists because every surface used to derive "correct" for a written item
+ * from the rubric alone, so a graded PASS with no rubric ticks painted the
+ * question red in the navigator rail - telling a student to go back and redo
+ * work they had already got right, which is worse than showing nothing.
+ */
+export function writtenVerdict(session: SessionData, q: SessionQuestion): boolean | null {
+  const evaluation = session.writtenDrafts[q.id]?.evaluation;
+  if (!evaluation) return null;
+  const manual = evaluation.source === "Manual grade" && evaluation.manualVerdict;
+  const passed = manual ? evaluation.manualVerdict === "pass" : evaluation.passed;
+  return typeof passed === "boolean" ? passed : null;
 }
 
 /** Unified per-question outcome — MCQ, written/OSCE rubric, or flashcard rating. */
@@ -430,8 +382,14 @@ export function questionIsCorrect(session: SessionData, q: SessionQuestion, idx:
   if (q.multiple) return multiSelectScore(session, q, idx) >= 0.5;
   if (q.correct >= 0) return session.answers[idx] === q.correct;
   if (session.engine === "flashcard" && !q.rubric?.length) return session.ratings[q.id] === "easy";
+  // The grader's verdict wins when there is one: it is what the panel beside the
+  // answer says, and the rail must not disagree with the panel.
+  const graded = writtenVerdict(session, q);
+  if (graded !== null) return graded;
   if (q.rubric && q.rubric.length > 0) {
-    return rubricScoreRatio(session, q) >= WRITTEN_PASSING_PERCENT / 100;
+    // Same rule as the manual card and the stored mark: one threshold, read
+    // from rubricVerdict, so the rail cell cannot disagree with the card.
+    return rubricVerdict(q.rubric, session.rubricState[q.id], q.maxScore)?.passed ?? false;
   }
   return false;
 }

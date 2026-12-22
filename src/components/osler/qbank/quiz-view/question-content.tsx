@@ -4,7 +4,7 @@ import { Check, X, Timer, Eye } from "lucide-react";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { type WrittenDraft } from "@/lib/osler/storage";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
-import { createManualEvaluation } from "@/lib/osler/grading";
+import { createManualEvaluation, rubricVerdict } from "@/lib/osler/grading";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { MarkdownContent } from "../markdown-content";
 import { choiceLetter, questionAssetBase, imageListOf, ContentImageFigure, SessionData, SessionQuestion, formatMs, readQuestionTimeMs, multiSelectAnswer } from "../shared";
@@ -419,7 +419,13 @@ export function QuestionContent({
           }}
           onGradeAI={() => handleWrittenAIGrade(question, qWrittenDraft)}
           onGradeManual={() => {
-            const eval_ = createManualEvaluation(qWrittenDraft.text, (photoImages[question.id]?.length ?? 0) > 0);
+            // A rubric marks this answer, so the saved mark is the rubric's,
+            // not "there is text in the box". Same call the rail makes.
+            const eval_ = createManualEvaluation(
+              qWrittenDraft.text,
+              (photoImages[question.id]?.length ?? 0) > 0,
+              rubricVerdict(question.rubric, qRubricState, question.maxScore),
+            );
             onWrittenDraftChange(question.id, {
               ...qWrittenDraft,
               submitted: true,
