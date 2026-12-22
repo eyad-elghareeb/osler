@@ -33,7 +33,7 @@ import {
 import { useI18n } from "@/components/osler/i18n-provider";
 import { FormField } from "@/components/osler/ui-primitives";
 import { aiApi, type AiCapsState } from "@/components/osler/admin/admin-api";
-import { budgetSentence, formatUsd, voiceBudgetView, type VoiceModelRow } from "@/lib/osler/voice-budget";
+import { formatUsd, voiceBudgetSentence, voiceBudgetView, type VoiceModelRow } from "@/lib/osler/voice-budget";
 import { AiUsageChart, type UsageDay } from "@/components/osler/admin/ai-usage-chart";
 import { resetInstanceAiAvailability } from "@/lib/osler/ai-instance";
 import { toast } from "@/hooks/use-toast";
@@ -482,7 +482,7 @@ export function AiProviderSettingsSection() {
                       <SelectTrigger id="ai-voice-model" className="w-full min-w-0"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         {voiceModels.map((model) => (
-                          <SelectItem key={model.id} value={model.id}>{model.label}</SelectItem>
+                          <SelectItem key={model.id} value={model.id}><bdi dir="ltr">{model.label}</bdi></SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
@@ -583,15 +583,44 @@ export function AiProviderSettingsSection() {
                 </div>
 
                 <div className="space-y-1">
-                  <p className="text-xs font-medium">{budgetSentence(view)}</p>
+                  {/* Translated here, never a finished English sentence from
+                      the arithmetic module: in the Arabic panel that sentence
+                      rendered reordered by the bidi algorithm. The count and
+                      the ceiling name go through t() params, which isolate
+                      them inside the sentence. */}
+                  <p className="text-xs font-medium">
+                    {(() => {
+                      const sentence = voiceBudgetSentence(view);
+                      if (sentence.kind === "cannotStart") return t("admin.ai.voice.budget.cannotStart");
+                      if (sentence.kind === "noCeiling") return t("admin.ai.voice.budget.noCeiling");
+                      const ceiling = t(
+                        sentence.bindsFirst === "minutes"
+                          ? "admin.ai.voice.budget.ceiling.minutes"
+                          : sentence.bindsFirst === "student_money"
+                            ? "admin.ai.voice.budget.ceiling.student"
+                            : "admin.ai.voice.budget.ceiling.instance",
+                      );
+                      return sentence.count === 1
+                        ? t("admin.ai.voice.budget.stationsOne", { ceiling })
+                        : t("admin.ai.voice.budget.stations", { count: sentence.count, ceiling });
+                    })()}
+                  </p>
+                  {/* Each fragment is its own <bdi>: joined into one string,
+                      the neutral separator let neighbouring fragments
+                      reorder around each other in RTL. */}
                   <p className="text-[11px] tabular-nums text-muted-foreground">
                     {[
                       view.stationsByMinutes === null ? null : t("admin.ai.voice.byMinutes", { count: view.stationsByMinutes }),
                       view.stationsByStudentMoney === null ? null : t("admin.ai.voice.byStudent", { count: view.stationsByStudentMoney }),
                       view.stationsByInstanceMoney === null ? null : t("admin.ai.voice.byInstance", { count: view.stationsByInstanceMoney }),
                     ]
-                      .filter(Boolean)
-                      .join("  ·  ")}
+                      .filter((fragment): fragment is string => fragment !== null)
+                      .map((fragment, index) => (
+                        <span key={fragment}>
+                          {index > 0 ? <span aria-hidden="true">{"  ·  "}</span> : null}
+                          <bdi>{fragment}</bdi>
+                        </span>
+                      ))}
                   </p>
                   {view.cannotStart ? (
                     <p className="rounded-lg border border-destructive/40 bg-destructive-soft px-3 py-2 text-xs text-destructive">

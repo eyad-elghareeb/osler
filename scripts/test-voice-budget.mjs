@@ -8,7 +8,7 @@
  * as generous and the route refuses.
  */
 import assert from "node:assert/strict";
-import { budgetSentence, formatUsd, voiceBudgetView } from "../src/lib/osler/voice-budget.ts";
+import { formatUsd, voiceBudgetSentence, voiceBudgetView } from "../src/lib/osler/voice-budget.ts";
 
 // The shipped defaults: Gemini 4 Live at $0.023/min, a 600s ceiling, 60
 // minutes and $1.00 a day per student, $10 a day for the instance.
@@ -30,7 +30,7 @@ assert.equal(shipped.bindsFirst, "student_money", "the per-student budget binds 
 assert.equal(shipped.allowedStations, 4);
 assert.equal(shipped.cannotStart, false);
 assert.equal(shipped.rateOverridden, false);
-assert.equal(budgetSentence(shipped), "4 stations a day, because the per-student budget is reached first.");
+assert.deepEqual(voiceBudgetSentence(shipped), { kind: "stations", count: 4, bindsFirst: "student_money" }, "the sentence descriptor names the count and the binding ceiling; the screen translates it");
 
 // The trap: GPT-Live's model selected, Gemini's rate left in the field. The
 // arithmetic must report the override, not silently meter at the old price.
@@ -70,7 +70,7 @@ const tooLong = voiceBudgetView({
   usdPerDay: 10,
 });
 assert.equal(tooLong.cannotStart, true, "a $1.50 station under a $1.00 budget cannot start");
-assert.equal(budgetSentence(tooLong), "No station fits under the money cap: every session will be refused.");
+assert.deepEqual(voiceBudgetSentence(tooLong), { kind: "cannotStart" });
 
 // No ceilings at all is a real configuration, and it says so rather than
 // claiming zero stations.
@@ -84,7 +84,7 @@ const open = voiceBudgetView({
 });
 assert.equal(open.allowedStations, null);
 assert.equal(open.bindsFirst, "none");
-assert.equal(budgetSentence(open), "No ceiling is set: the instance's balance is the only limit.");
+assert.deepEqual(voiceBudgetSentence(open), { kind: "noCeiling" });
 
 // A minute cap that binds before the money: the sentence names the right one.
 const minutesFirst = voiceBudgetView({
@@ -97,7 +97,7 @@ const minutesFirst = voiceBudgetView({
 });
 assert.equal(minutesFirst.bindsFirst, "minutes");
 assert.equal(minutesFirst.allowedStations, 2);
-assert.equal(budgetSentence(minutesFirst), "2 stations a day, because the minute cap is reached first.");
+assert.deepEqual(voiceBudgetSentence(minutesFirst), { kind: "stations", count: 2, bindsFirst: "minutes" });
 
 assert.equal(formatUsd(0.23), "$0.23");
 assert.equal(formatUsd(1), "$1.00");
