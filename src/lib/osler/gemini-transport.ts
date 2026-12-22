@@ -15,7 +15,10 @@ export type GeminiEndpoint =
   | "generateContent"
   | "streamGenerateContent"
   | "countTokens"
-  | "models";
+  | "models"
+  // The Decisions API: `POST /v1beta/decisions`, model named in the body,
+  // calibrated probabilities back and no generated text at all.
+  | "decisions";
 
 export interface GeminiCall {
   endpoint: GeminiEndpoint;
