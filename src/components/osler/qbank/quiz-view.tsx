@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { m as Motion, AnimatePresence, useMotionValue, useTransform, useSpring, animate } from "framer-motion";
+import { m as Motion, AnimatePresence, useMotionValue, useTransform, useSpring, useReducedMotion, animate } from "framer-motion";
 import { ChevronLeft, ChevronRight, Flag, Check, X, Clock, Pause, Play, GraduationCap, RotateCcw, ListChecks, Timer, Sparkles, Calculator as CalcIcon, FlaskConical, BookOpen, NotebookPen, Sliders, Eye, Keyboard, Wrench, LogOut, MessageSquareWarning, PanelRightClose, PanelRightOpen } from "lucide-react";
 import { ENGINE_META } from "@/lib/osler/content";
 import { randomId } from "@/lib/osler/random";
@@ -25,7 +25,7 @@ import { useProximitySidebar } from "@/hooks/use-proximity-sidebar";
 import { haptic } from "@/lib/osler/native";
 import { useTopSurfaceColor } from "@/lib/osler/native/top-surface";
 import { QuestionContent } from "./quiz-view/question-content";
-import { MOTION_DURATION, MOTION_EASE_CSS, MOTION_SPRING, tabIndicator } from "@/lib/osler/motion";
+import { MOTION_DURATION, MOTION_EASE_CSS, MOTION_SPRING, tabIndicator, useAnimationsEnabled } from "@/lib/osler/motion";
 import { gradeWithAI, createManualEvaluation, getApiKey } from "@/lib/osler/grading";
 import { hasGeminiAccess } from "@/lib/osler/gemini-transport";
 import { useI18n } from "@/components/osler/i18n-provider";
@@ -809,6 +809,19 @@ export function QuizView({
     quizSettingsState.explanationMode === "split" && (quizSettingsState.proximitySidebar ?? false) && desktopSplit;
   const proximity = useProximitySidebar(proximityEnabled, splitContainerRef, proximityAcolRef);
   const proxExpanded = !proximityEnabled || proximity.expanded;
+  // The rail button unmounts the moment the panel opens, so focus sitting on
+  // it (Enter/click, or a mouse approach while it held keyboard focus) would
+  // drop to <body>. Track that focus and hand it to the footer toggle — the
+  // same control, still mounted — when the panel opens under it.
+  const proxRailFocusedRef = React.useRef(false);
+  const proxFooterToggleRef = React.useRef<HTMLButtonElement | null>(null);
+  React.useEffect(() => {
+    if (!proxExpanded || !proxRailFocusedRef.current) return;
+    proxRailFocusedRef.current = false;
+    // Only rescue focus that actually fell to <body> with the rail's
+    // unmount — never steal it from wherever the user put it since.
+    if (document.activeElement === document.body) proxFooterToggleRef.current?.focus();
+  }, [proxExpanded]);
   // The proximity panel's geometry.
   //
   // ONE progress value drives the whole reveal: the question column's width,
@@ -843,7 +856,16 @@ export function QuizView({
   React.useEffect(() => {
     proxTarget.set(proxExpanded ? 1 : 0);
   }, [proxExpanded, proxTarget]);
-  const proxProgress = useSpring(proxTarget, MOTION_SPRING.proxReveal);
+  const proxSpring = useSpring(proxTarget, MOTION_SPRING.proxReveal);
+  // A MotionValue spring is NOT a motion component: MotionConfig's
+  // reducedMotion / skipAnimations never reach it, so the panel slid even
+  // with animations off or OS reduced-motion on (rule 14). Read both
+  // switches here and, when either says stop, drive the geometry straight
+  // from the target — an instant jump, no travel. The spring keeps tracking
+  // the target while bypassed, so re-enabling motion resumes from rest.
+  const proxReduceMotion = useReducedMotion() ?? false;
+  const proxAnimationsEnabled = useAnimationsEnabled();
+  const proxProgress = proxReduceMotion || !proxAnimationsEnabled ? proxTarget : proxSpring;
   // The two columns share the progress, so they can never drift apart: the
   // question column gives up exactly what the explanation column takes.
   const proxQcolWidthPx = useTransform(
@@ -1983,11 +2005,24 @@ export function QuizView({
                               size="icon"
                               className="pointer-events-auto"
                               aria-label={t("qbank.session.proximityExpand")}
+                              aria-expanded={proxExpanded}
                               title={t("qbank.session.proximityExpand")}
+                              // Exempts this button from the hook's
+                              // focus-to-expand: tabbing onto the rail must
+                              // not open the panel and unmount the button
+                              // under the focus that just landed on it.
+                              data-prox-rail-toggle=""
+                              onFocus={() => { proxRailFocusedRef.current = true; }}
+                              // relatedTarget null is the unmount dropping
+                              // focus to <body>, not the user leaving — keep
+                              // the flag so the handoff effect can rescue it.
+                              onBlur={(e) => { if (e.relatedTarget) proxRailFocusedRef.current = false; }}
                               // onMouseDown alone left touch, Pencil and
                               // keyboard activation without a working handle.
                               // The Button's native click covers all three.
-                              onClick={() => { haptic("selection"); proximity.toggle(); }}
+                              // The haptic lives in proximity.toggle — firing
+                              // one here too buzzed twice per press.
+                              onClick={proximity.toggle}
                             >
                               <PanelRightOpen className={cn("size-4", contentRtl && "-scale-x-100")} />
                             </Button>
@@ -2014,8 +2049,9 @@ export function QuizView({
                         // The slide is a transform (compositor-only, Apple §11)
                         // driven by the SAME progress as the two columns, so
                         // the panel's leading edge stays flush with the
-                        // question column through the whole travel. MotionConfig
-                        // makes it instant when the user turns animations off.
+                        // question column through the whole travel. With
+                        // animations off / reduced motion the progress is the
+                        // raw target, so the whole geometry jumps at once.
                         style={
                           proximityEnabled && splitWidth > 0
                             ? {
@@ -2218,10 +2254,12 @@ export function QuizView({
                 as a convenience. Outline = expandable state pin. */}
             {proximityEnabled && (
               <Button
+                ref={proxFooterToggleRef}
                 variant="outline" size="icon" onClick={proximity.toggle}
                 className={`size-9 rounded-lg shrink-0 osler-touch-target ${!proxExpanded ? "border-primary/40 text-primary" : ""}`}
                 title={proxExpanded ? t("qbank.session.proximityCollapse") : t("qbank.session.proximityExpand")}
                 aria-label={proxExpanded ? t("qbank.session.proximityCollapse") : t("qbank.session.proximityExpand")}
+                aria-expanded={proxExpanded}
               >
                 {proxExpanded ? <PanelRightClose className={cn("size-4", contentRtl && "-scale-x-100")} /> : <PanelRightOpen className={cn("size-4", contentRtl && "-scale-x-100")} />}
               </Button>

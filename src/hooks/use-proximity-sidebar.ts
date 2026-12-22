@@ -9,13 +9,28 @@ import { haptic } from "@/lib/osler/native";
  * no sense and touch drives the column with the manual toggle instead.
  *
  * Mechanics (single listener per surface, rAF-throttled):
- * - Pointer within EXPAND_PX of the explanation column's horizontal band
- *   (and vertically inside it) → expand instantly.
- * - Pointer beyond COLLAPSE_PX sustained for COLLAPSE_DELAY → fold to the rail.
+ * - Mouse (and only mouse — a touch or pen drag on a hybrid device must
+ *   never fold the column mid-scroll) within EXPAND_PX of the explanation
+ *   column's horizontal band (and vertically inside it) → expand instantly.
+ * - Mouse beyond COLLAPSE_PX sustained for COLLAPSE_DELAY → fold to the rail.
  *   The gap between thresholds is hysteresis, the delay keeps reading flicker
- *   away from the column edge.
+ *   away from the column edge. The fold never fires while focus is inside
+ *   the column: folding would put `inert` on the focused element and drop
+ *   focus to <body>. Focus leaving the column re-arms the fold.
  * - Focus travelling into the column expands it; focus leaving collapses —
- *   keyboard users get the same affordance as the mouse.
+ *   keyboard users get the same affordance as the mouse. The rail's own
+ *   expand button is exempt (it carries `data-prox-rail-toggle`): it lives
+ *   inside the column, so tabbing onto it used to expand the panel, unmount
+ *   the button under the user's focus, and strand focus on <body>. The rail
+ *   opens on Enter/click like any button, and the caller moves focus to the
+ *   footer toggle when it does.
+ * - A manual toggle PINS the state: proximity and focus stop driving the
+ *   column until the next manual toggle (or the setting / pointer class
+ *   changes). Without the latch a hand-opened panel folded itself 800ms
+ *   after the mouse wandered back to the question, and a hand-folded one
+ *   sprang open again because the mouse happened to sit in the band — the
+ *   button appeared to do nothing. Auto behaviour is untouched for anyone
+ *   who never presses it.
  * Everything strips itself when `enabled` flips off; off is also the shipped
  * default, so an untouched install pays zero listeners.
  *
@@ -63,6 +78,9 @@ export function useProximitySidebar(
   const [expanded, setExpanded] = React.useState(false);
   const expandedRef = React.useRef(expanded);
   expandedRef.current = expanded;
+  // The manual-toggle latch. A ref, not state: nothing renders from it, and
+  // the listeners below read it without re-arming.
+  const pinnedRef = React.useRef(false);
   const collapseTimer = React.useRef<number | null>(null);
   const frame = React.useRef(0);
 
@@ -73,20 +91,39 @@ export function useProximitySidebar(
     }
   }, []);
 
-  const scheduleCollapse = React.useCallback(() => {
+  const focusInsideColumn = React.useCallback(
+    () => acolRef.current?.contains(document.activeElement) ?? false,
+    [acolRef],
+  );
+
+  const scheduleCollapse = React.useCallback((focusLeftColumn = false) => {
+    // Pinned by hand, or being read by keyboard: the fold waits. The one
+    // caller that may override the focus check is onFocusOut with a real
+    // destination outside the column: during focusout, activeElement is
+    // still the element being left, so the check would read "inside" and
+    // the panel would never fold for a keyboard user tabbing away. The
+    // timer's fire-time re-check still protects focus that comes back.
+    if (pinnedRef.current || (!focusLeftColumn && focusInsideColumn())) return;
     if (collapseTimer.current != null) return;
     collapseTimer.current = window.setTimeout(() => {
       collapseTimer.current = null;
+      // Re-check at fire time: focus may have entered (or a toggle pinned
+      // the panel) during the delay without a path that cleared the timer.
+      if (pinnedRef.current || focusInsideColumn()) return;
       if (expandedRef.current) setExpanded(false);
     }, COLLAPSE_DELAY);
-  }, []);
+  }, [focusInsideColumn]);
 
   const expand = React.useCallback(() => {
+    if (pinnedRef.current) return;
     clearCollapse();
     if (!expandedRef.current) setExpanded(true);
-  }, []);
+  }, [clearCollapse]);
 
   React.useEffect(() => {
+    // A fresh arm starts unpinned: the latch belongs to one continuous
+    // session of the setting, not to the next time it is switched on.
+    pinnedRef.current = false;
     if (!enabled) {
       setExpanded(false);
       clearCollapse();
@@ -101,6 +138,10 @@ export function useProximitySidebar(
     if (!split) return;
 
     const onMove = (e: PointerEvent) => {
+      // Mouse only. The media query says the PRIMARY pointer is fine, but a
+      // hybrid laptop still reports touch and pen moves, and those are
+      // scrolls and strokes, not approach gestures.
+      if (e.pointerType !== "mouse" || pinnedRef.current) return;
       if (frame.current) return;
       frame.current = window.requestAnimationFrame(() => {
         frame.current = 0;
@@ -120,12 +161,20 @@ export function useProximitySidebar(
     };
     const onFocusIn = (e: FocusEvent) => {
       const acol = acolRef.current;
-      if (acol?.contains(e.target as Node)) expand();
+      if (!acol?.contains(e.target as Node)) return;
+      // The rail button is the folded column's only focusable element, and
+      // it opens on activation, not on arrival — expanding here would
+      // unmount it under the focus that just landed on it.
+      if ((e.target as Element).closest?.("[data-prox-rail-toggle]")) return;
+      expand();
     };
     const onFocusOut = (e: FocusEvent) => {
       const acol = acolRef.current;
       if (!acol || acol.contains(e.relatedTarget as Node)) return;
-      scheduleCollapse();
+      // A null relatedTarget is focus falling to <body> (a click on plain
+      // panel text, say) — not the keyboard moving on — so it keeps the
+      // focus guard and lets the pointer's position decide.
+      scheduleCollapse(e.relatedTarget != null);
     };
 
     // The pointer listener lives on window, not the split element. A pointer
@@ -140,6 +189,10 @@ export function useProximitySidebar(
     split.addEventListener("focusin", onFocusIn);
     split.addEventListener("focusout", onFocusOut);
     const onMqChange = (e: MediaQueryListEvent) => {
+      // Crossing the pointer class is a new regime (rotate, dock, devtools):
+      // drop the latch and take that regime's starting state, as on arm.
+      pinnedRef.current = false;
+      clearCollapse();
       if (e.matches) window.addEventListener("pointermove", onMove, { passive: true });
       else {
         window.removeEventListener("pointermove", onMove);
@@ -159,9 +212,13 @@ export function useProximitySidebar(
   }, [enabled, acolRef, splitRef, expand, scheduleCollapse, clearCollapse]);
 
   const toggle = React.useCallback(() => {
+    // The one haptic for both toggle buttons (rail + footer) lives here, so
+    // a press never buzzes twice.
     haptic("selection");
+    pinnedRef.current = true;
+    clearCollapse();
     setExpanded(v => !v);
-  }, []);
+  }, [clearCollapse]);
 
   return { expanded, toggle };
 }

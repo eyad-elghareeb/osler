@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### The proximity sidebar respects keyboard, touch and reduced motion
+
+The proximity explanation sidebar's manual toggle now pins the panel open or
+folded until it is pressed again, instead of the pointer undoing it a moment
+later. Tabbing onto the folded rail no longer opens the panel and drops focus
+to the page body — the rail opens on Enter/click and hands focus to the footer
+toggle — and the panel no longer folds (and inerts) while keyboard focus is
+inside it. Touch and pen moves on hybrid devices no longer trigger the
+mouse-proximity fold, the reveal jumps instantly when animations are off or
+the OS asks for reduced motion (the spring ignored both), the rail button
+buzzes once instead of twice, and both toggle buttons report `aria-expanded`.
+
 ### The proximity explanation sidebar opens and folds again
 
 With the opt-in proximity sidebar on, the explanation column sat at its 36px
