@@ -13,6 +13,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 
+const CLAIM = "runs: the real scroll-memory store module, bundled with esbuild, against a fake sessionStorage: keying, forgetting on 0, and the bound";
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const outfile = join(mkdtempSync(join(tmpdir(), "scroll-memory-")), "scroll-memory.mjs");
 await build({
