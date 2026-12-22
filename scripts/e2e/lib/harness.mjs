@@ -327,7 +327,7 @@ export async function launchBrowser() {
  * compiles nothing.
  */
 export async function warmRoute(route, { timeout = 150_000 } = {}) {
-  const target = `${BASE}${route}${route.endsWith("/") ? "" : "/"}`;
+  const target = url(route);
   const started = Date.now();
   // `next dev` streams the HTML shell before it finishes compiling the route,
   // so one fast response is not proof the route is warm. Warm means a request
@@ -505,7 +505,14 @@ export async function openSession(browser, {
 }
 
 export function url(route) {
-  return `${BASE}${route}${route.endsWith("/") ? "" : "/"}`;
+  // The trailing slash belongs to the PATH, before any query or hash:
+  // appending it to the whole route turned "/qbank/?examLaunch=1" into
+  // "?examLaunch=1/", a value the app never matches, so the floating spec
+  // sat on the QBank hub waiting for a session that was never launched.
+  const suffixAt = route.search(/[?#]/);
+  const path = suffixAt === -1 ? route : route.slice(0, suffixAt);
+  const suffix = suffixAt === -1 ? "" : route.slice(suffixAt);
+  return `${BASE}${path}${path.endsWith("/") ? "" : "/"}${suffix}`;
 }
 
 /** Navigate and wait for the route to render something. */
