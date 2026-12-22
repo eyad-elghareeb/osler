@@ -355,7 +355,8 @@ The config is no longer a document the site serves. Two things changed:
    the bundle as `NEXT_PUBLIC_OSLER_CONFIG`; `scripts/strip-public-config.mjs`
    then deletes the raw file from `out/` as the last build step. On a deployed
    instance `GET /osler.config.json` is a 404. The file stays in the repo
-   because the Tauri admin app and every instance script writes it there.
+   because the native Instance Manager and every instance script writes it
+   there (the Tauri admin app that also wrote it was removed in 0.6.0).
 2. **The live copy is a projection too.** `GET /v1/config` answers from the
    admin document in R2 (`_osler.config.json`) through the same allowlist. The
    filter used to be a denylist, so a privileged key was public until somebody

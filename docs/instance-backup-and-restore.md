@@ -60,7 +60,7 @@ rehearsal preflight
   source       drill-source  (local, disposable, synthetic rows only)
   destination  drill-scratch  (local, disposable, empty)
   config       /tmp/osler-restore-rehearsal-.../wrangler.toml
-  migrations   30, 0001_schema.sql .. 0030_content_publish_batches.sql
+  migrations   43, 0001_schema.sql .. 0043_ticket_numbers.sql
   wrangler     --local only; this run never passes --remote
 ```
 
@@ -72,22 +72,22 @@ list someone remembered to update. Every wrangler call it makes is checked to be
 Expected output, last lines:
 
 ```
-schema: 30 migrations applied to both databases
+schema: 43 migrations applied to both databases
 rows: seeded 7 statements into drill-source
-tables: 7 of 40 (the seeded ones; --all for every table)
+tables: 7 of 51 (the seeded ones; --all for every table)
 export: 7 table(s) had rows to write
 restore: data applied; content_fts repopulated by the schema's triggers
 ok   users                        rows   2 ->   2  digest cf541dae46975f08
 ok   sessions                     rows   1 ->   1  digest bcaca7defa95e058
-ok   content_objects              rows   2 ->   2  digest 5cbcb75e9236ee2b
+ok   content_objects              rows   2 ->   2  digest 2f6030a5dcadb629
 ...
-ok   schema objects               47 tables, 60 indexes, 3 triggers on both sides
+ok   schema objects               64 tables, 76 indexes, 3 triggers on both sides
 ok   SELECT id, username, role FR [{"id":"u1","username":"eyad","role":"admin"},...]
 ok   SELECT id, title FROM conten [{"id":"c1","title":"Pack one"},...]
 ok   SELECT key, value FROM insta [{"key":"app_version","value":"v1.0.3"}]
 ok   search: MATCH 'renal'        ["c2"]
 
-rehearsal passed: 7 tables came back with identical row digests, the schema came back whole ...
+rehearsal passed: 7 tables came back with identical row digests, the schema came back whole (64 tables, 76 indexes, 3 triggers), 3 spot reads matched, and the search index found the same content.
 ```
 
 Four checks, because each one fails differently:

@@ -213,7 +213,7 @@ osler/
 │           ├── articles.ts       ← Markdown article loader (unified/remark/rehype)
 │           ├── videos.ts
 │           ├── storage.ts        ← IndexedDB-backed reactive store (singleton)
-│           ├── i18n.ts           ← UI dictionary (en + ar) — EVERY new key in BOTH
+│           ├── i18n/             ← UI dictionaries (en.ts + ar.ts) — EVERY new key in BOTH
 │           ├── shortcuts.ts
 │           ├── grading.ts        ← Gemini answer grading + photo OCR
 │           ├── pdf/              ← Lazy-loaded PDF module (public API: `@/lib/osler/pdf`)
@@ -1095,9 +1095,8 @@ The i18n system is a flat key→record dictionary in `src/lib/osler/i18n/`. Ther
 ### Adding a key — full example
 
 ```ts
-// src/lib/osler/i18n.ts
-export const i18n = {
-  en: {
+// src/lib/osler/i18n/en.ts
+export const en = {
     // … existing keys
     "qbank.export.title": "Export PDF",
     "qbank.export.description": "Customize the PDF export options",
@@ -1107,8 +1106,10 @@ export const i18n = {
     "qbank.export.layout": "Layout",
     "qbank.export.layout.single": "Single column",
     "qbank.export.layout.twoColumn": "Two column",
-  },
-  ar: {
+};
+
+// src/lib/osler/i18n/ar.ts
+export const ar = {
     // … existing keys
     "qbank.export.title": "تصدير PDF",
     "qbank.export.description": "خصّص خيارات تصدير PDF",
@@ -1118,7 +1119,6 @@ export const i18n = {
     "qbank.export.layout": "التخطيط",
     "qbank.export.layout.single": "عمود واحد",
     "qbank.export.layout.twoColumn": "عمودان",
-  },
 };
 ```
 
@@ -1146,8 +1146,9 @@ export function PdfExportDialog() {
 For strings like `"Welcome back, {name}"`, use the second argument to `t()`:
 
 ```ts
-// i18n.ts
+// i18n/en.ts
 "dash.welcomeBack": "Welcome back, {name}",
+// i18n/ar.ts
 "dash.welcomeBack": "مرحبًا بعودتك، {name}",
 
 // component
