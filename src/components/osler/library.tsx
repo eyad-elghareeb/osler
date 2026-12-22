@@ -19,7 +19,6 @@ import {
   BookmarkX,
   ArrowLeft,
   FileText,
-  Folder,
   Printer,
   ExternalLink,
   MessageSquareWarning,
@@ -122,7 +121,7 @@ import type { TicketContext } from "@/lib/osler/support";
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
 import { ctxLinkAttrs, absoluteDeepLink, syncUrlParam } from "@/lib/osler/deep-link";
 import { findNodeByUid } from "@/lib/osler/content";
-import { folderIconComponent } from "@/lib/osler/folder-icons";
+import { FolderGlyph } from "@/components/osler/folder-glyph";
 import { textArticles, withoutPdfFiles } from "@/lib/osler/pdfs";
 import { isPdfPath } from "@/lib/osler/pdf-file";
 import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
@@ -1238,9 +1237,6 @@ function MobileTreeNode({
 
   const isCollapsed = !expanded.has(node.uid);
   const count = countFolderArticles(node);
-  // The admin's folder icon, when one is assigned. Library folders are content
-  // tree nodes like any other, so they carry the same `icon` from the manifest.
-  const FolderGlyph = folderIconComponent(node.icon) ?? Folder;
   return (
     <div className={cn(depth === 0 ? "mt-4 first:mt-2" : "mt-2.5")}>
       <button
@@ -1248,7 +1244,7 @@ function MobileTreeNode({
         aria-expanded={!isCollapsed}
         className="flex items-center gap-2 px-0.5 mb-1.5 min-h-[44px] w-full text-start rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
       >
-        <FolderGlyph className="size-3.5 text-muted-foreground shrink-0" />
+        <FolderGlyph name={node.icon} className="size-3.5 text-muted-foreground shrink-0" />
         <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground truncate">
           {node.title}
         </h3>

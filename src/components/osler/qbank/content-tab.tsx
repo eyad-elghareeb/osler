@@ -3,7 +3,7 @@
 import * as React from "react";
 import { ChevronRight, ListChecks, Folder, Grid3x3, Search, ArrowLeft } from "lucide-react";
 import { ENGINE_META, nodeUrls, collectLeafUids } from "@/lib/osler/content";
-import { folderIconComponent } from "@/lib/osler/folder-icons";
+import { FolderGlyph } from "@/components/osler/folder-glyph";
 import type { AnyContent, EngineType, ContentTreeNode } from "@/lib/osler/types";
 import { storage } from "@/lib/osler/storage";
 import { cn } from "@/lib/utils";
@@ -371,11 +371,6 @@ export function ContentTab({
 
             if (isBranch) {
               const fs = folderStats(node);
-              // The admin's chosen glyph, when one is set. It replaces the plain
-              // folder shape — that is the whole point of the feature: a folder
-              // must not look like the packs inside it, and a colour tint alone
-              // did not do that.
-              const FolderGlyph = folderIconComponent(node.icon) ?? Folder;
               const acc = fs.attempted > 0 ? Math.round((fs.correct / fs.attempted) * 100) : 0;
               const pct = fs.questions > 0 ? Math.min(100, Math.round((fs.attempted / fs.questions) * 100)) : 0;
               return (
@@ -400,7 +395,7 @@ export function ContentTab({
                       className="size-12 rounded-xl flex items-center justify-center shrink-0"
                       style={{ backgroundColor: `color-mix(in oklch, ${meta.color} 12%, transparent)`, color: meta.color }}
                     >
-                      <FolderGlyph className="size-6" />
+                      <FolderGlyph name={node.icon} className="size-6" />
                     </div>
                     <div className="min-w-0 flex-1">
                       <h3 className="font-semibold text-sm truncate text-foreground leading-snug">{node.title}</h3>
@@ -462,7 +457,6 @@ export function ContentTab({
     const meta = ENGINE_META[nodeType];
     const fs = folderStats(folder);
     const acc = fs.attempted > 0 ? Math.round((fs.correct / fs.attempted) * 100) : 0;
-    const FolderGlyph = folderIconComponent(folder.icon) ?? Folder;
 
     // Local search removed — the unified global search bar at the top
     // handles all content discovery. Just render the folder's children
@@ -486,7 +480,7 @@ export function ContentTab({
             {backLabel}
           </button>
           <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
-            <FolderGlyph className="size-3.5" style={{ color: meta.color }} />
+            <FolderGlyph name={folder.icon} className="size-3.5" style={{ color: meta.color }} />
             <span style={{ color: meta.color }}>{t(`engine.${nodeType}` as any)}</span>
           </div>
           <h1 className="text-2xl md:text-3xl font-bold tracking-tight mb-1">
@@ -517,7 +511,6 @@ export function ContentTab({
 
               if (isBranch) {
                 const cfs = folderStats(child);
-                const ChildFolderGlyph = folderIconComponent(child.icon) ?? Folder;
                 const cacc = cfs.attempted > 0 ? Math.round((cfs.correct / cfs.attempted) * 100) : 0;
                 const cpct = cfs.questions > 0 ? Math.min(100, Math.round((cfs.attempted / cfs.questions) * 100)) : 0;
                 return (
@@ -535,7 +528,7 @@ export function ContentTab({
                         className="size-12 rounded-xl flex items-center justify-center shrink-0"
                         style={{ backgroundColor: `color-mix(in oklch, ${childMeta.color} 12%, transparent)`, color: childMeta.color }}
                       >
-                        <ChildFolderGlyph className="size-6" />
+                        <FolderGlyph name={child.icon} className="size-6" />
                       </div>
                       <div className="min-w-0 flex-1">
                         <h3 className="font-semibold text-sm truncate text-foreground leading-snug">{child.title}</h3>

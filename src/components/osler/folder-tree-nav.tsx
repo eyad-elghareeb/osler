@@ -2,8 +2,8 @@
 
 import * as React from "react";
 import { m as Motion, AnimatePresence } from "framer-motion";
-import { ChevronRight, FileText, Folder } from "lucide-react";
-import { folderIconComponent } from "@/lib/osler/folder-icons";
+import { ChevronRight, FileText } from "lucide-react";
+import { FolderGlyph } from "@/components/osler/folder-glyph";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { routeForContentNode, ctxLinkAttrs } from "@/lib/osler/deep-link";
 import { cn } from "@/lib/utils";
@@ -76,7 +76,6 @@ function TreeNodeItem({
 }) {
   const { rtl } = useI18n();
   const isBranch = node.items.length > 0;
-  const FolderGlyph = folderIconComponent(node.icon) ?? Folder;
   const [expanded, setExpanded] = React.useState(
     () => defaultExpanded?.includes(node.uid) ?? false
   );
@@ -140,7 +139,7 @@ function TreeNodeItem({
           <FileText className={cn("size-3.5 shrink-0", node.uid === selected ? "text-primary" : "text-muted-foreground")} />
         )}
         {isBranch && (
-          <FolderGlyph className={cn("size-3.5 shrink-0", node.uid === selected ? "text-primary" : "text-muted-foreground/70")} />
+          <FolderGlyph name={node.icon} className={cn("size-3.5 shrink-0", node.uid === selected ? "text-primary" : "text-muted-foreground/70")} />
         )}
         <span className="truncate" title={node.title}>{node.title}</span>
         {renderExtra?.(node)}

@@ -28,14 +28,14 @@
 
 import * as React from "react";
 import { AnimatePresence, m as Motion, useReducedMotion } from "framer-motion";
-import { ArrowLeft, ChevronRight, Folder, ListChecks, type LucideIcon } from "lucide-react";
+import { ArrowLeft, ChevronRight, ListChecks, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { haptic } from "@/lib/osler/native";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { cn } from "@/lib/utils";
 import { ENGINE_META } from "@/lib/osler/content";
-import { folderIconComponent } from "@/lib/osler/folder-icons";
+import { FolderGlyph } from "@/components/osler/folder-glyph";
 import type { ContentTreeNode, EngineType } from "@/lib/osler/types";
 
 /** The engine's own icon — the same mapping the QBank uses. */
@@ -354,10 +354,6 @@ function BrowserRow({
 }) {
   const meta = ENGINE_META[node.type];
   const NodeIcon = ENGINE_ICONS[node.type as EngineType] ?? ListChecks;
-  // A folder shows the admin's icon when one is assigned; the plain folder
-  // shape is the fallback, never the only option (folders and packs shared the
-  // same row layout, which is what made them hard to tell apart).
-  const FolderGlyph = folderIconComponent(node.icon) ?? Folder;
 
   // A leaf whose engine this browser does not own is not selectable.
   const selectable = !leafTypes || leafTypes.includes(node.type);
@@ -376,7 +372,7 @@ function BrowserRow({
           className="size-9 rounded-lg flex items-center justify-center shrink-0"
           style={{ backgroundColor: `color-mix(in oklch, ${meta.color} 12%, transparent)`, color: meta.color }}
         >
-          <FolderGlyph className="size-4" />
+          <FolderGlyph name={node.icon} className="size-4" />
         </div>
         <div className="min-w-0 flex-1">
           <h4 className="break-words text-sm font-medium" title={node.title}>{node.title}</h4>
