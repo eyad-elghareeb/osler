@@ -754,6 +754,8 @@ export const ar = {
     "qbank.launch.decreaseQuestions": "تقليل أسئلة الجلسة",
     "qbank.launch.increaseQuestions": "زيادة أسئلة الجلسة",
     "qbank.launch.order": "ترتيب الأسئلة",
+    "qbank.launch.orderShort": "الترتيب",
+    "qbank.session.writtenHint": "اكتب إجابتك ثم قيّمها لعرض الإجابة النموذجية.",
     "qbank.launch.sequential": "متسلسل",
     "qbank.launch.random": "عشوائي",
     "qbank.launch.back": "رجوع",

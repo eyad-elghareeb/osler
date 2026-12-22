@@ -754,6 +754,8 @@ export const en = {
     "qbank.launch.decreaseQuestions": "Decrease questions per session",
     "qbank.launch.increaseQuestions": "Increase questions per session",
     "qbank.launch.order": "Question order",
+    "qbank.launch.orderShort": "Order",
+    "qbank.session.writtenHint": "Write your answer, then grade it to see the model answer.",
     "qbank.launch.sequential": "Sequential",
     "qbank.launch.random": "Random",
     "qbank.launch.back": "Back",

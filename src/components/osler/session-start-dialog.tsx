@@ -681,7 +681,7 @@ export function SessionStartDialog({
               <SectionItem>
                 <div>
                   <SectionLabel icon={Layers}>{t("qbank.create.countStepper")}</SectionLabel>
-                  <div className="flex flex-nowrap items-center justify-between gap-3 rounded-xl border border-primary/20 bg-primary/[0.03] p-3" data-walkthrough="launch-count">
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-xl border border-primary/20 bg-primary/[0.03] p-3" data-walkthrough="launch-count">
                     {/* Questions count stepper */}
                     <div className="flex items-center gap-2.5 shrink-0">
                       <span className="text-xs font-medium text-foreground">{t("qbank.launch.questions")}</span>
@@ -731,7 +731,7 @@ export function SessionStartDialog({
                     <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                       <ArrowUpDown className="size-3.5 text-primary shrink-0" />
                       <span className="text-xs font-medium text-foreground hidden sm:inline">{t("qbank.launch.order")}</span>
-                      <span className="text-xs font-medium text-foreground sm:hidden">Order</span>
+                      <span className="text-xs font-medium text-foreground sm:hidden">{t("qbank.launch.orderShort")}</span>
                       <div className="flex overflow-hidden rounded-lg border border-border bg-card">
                         <button
                           type="button"
