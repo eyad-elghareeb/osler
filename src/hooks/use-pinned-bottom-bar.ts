@@ -48,12 +48,28 @@ export function usePinnedBottomBar<T extends HTMLElement>(
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
-    window.addEventListener("resize", measure);
-    window.addEventListener("orientationchange", measure);
+    // A bar that swaps with a breakpoint (the quiz's desktop row at lg, the
+    // touch row below it) changes visibility without any React render, and a
+    // resize listener alone measures before the media query has re-laid out —
+    // so the incoming bar reads 0 and a floating surface lands on it. Measure
+    // again on the next frame, after layout settles.
+    let frame = 0;
+    const measureSettled = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          measure();
+        });
+      });
+    };
+    window.addEventListener("resize", measureSettled);
+    window.addEventListener("orientationchange", measureSettled);
     return () => {
       observer.disconnect();
-      window.removeEventListener("resize", measure);
-      window.removeEventListener("orientationchange", measure);
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener("resize", measureSettled);
+      window.removeEventListener("orientationchange", measureSettled);
       liveBars.delete(key);
       publish();
     };
