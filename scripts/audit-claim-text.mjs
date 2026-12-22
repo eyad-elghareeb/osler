@@ -10,8 +10,9 @@
  * reported as covered for a day.
  *
  * WHAT IT DOES NOT PROVE: that the source assertion underneath the sentence is a
- * good one. test-panel-dock-sides would pass this rule after a rename while still
- * failing for the wrong reason. This makes the difference between an audit and a
+ * good one. test-panel-dock-sides carried a claim-shaped name for a day while
+ * still failing for the wrong reason; fixing that assertion was a separate
+ * change. This makes the difference between an audit and a
  * test visible in the output; it does not turn an audit into a test.
  *
  * THE RATCHET: the chain's existing scripts have no claim yet, so a baseline file
@@ -76,6 +77,7 @@ const pending = new Set(pendingList);
  * baseline carries its own length as `expectedCount`, and any growth fails with
  * the names of the entries that were added.
  */
+const failures = [];
 const expectedCount = typeof baseline.expectedCount === "number" ? baseline.expectedCount : null;
 if (expectedCount === null) {
   failures.push(`${BASELINE}: expectedCount is missing - the ratchet needs a number to hold it`);
@@ -90,7 +92,6 @@ if (expectedCount === null) {
   );
 }
 
-const failures = [];
 const stale = [];
 const counts = { source: 0, runs: 0, pending: 0 };
 
