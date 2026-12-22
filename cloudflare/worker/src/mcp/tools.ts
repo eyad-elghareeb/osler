@@ -22,6 +22,7 @@ import { FOLDER_ICON_TOOLS } from "./folder-icon-tools";
 import { STUDENT_TOOLS } from "./student-tools";
 import { ADMIN_TOOLS } from "./admin-tools";
 import { deleteUpload, listUploads, readUpload, stageUpload, type UploadStore } from "./uploads";
+import { imageDimensions, imageTooLargeMessage, imageDisplayAdvisory } from "../image-probe";
 import { DEFAULT_COHORT } from "../tenant";
 
 /** The cohort the calling request belongs to (see tenant.ts). The MCP server
@@ -422,12 +423,41 @@ async function resolveBodyText(ctx: McpCtx, inline: unknown, uploadId: unknown):
 }
 
 /** Resolve one asset entry: inline data URI, inline text, or a staged file. */
+/** Refuse an image whose header declares more pixels than any reader can
+ *  decode — the same ceiling the admin editor's upload route applies, at the
+ *  point where MCP bytes become a pack asset. Header-only and format-blind:
+ *  a non-image payload returns null and passes untouched. */
+function assertAssetCeiling(bytes: Uint8Array): void {
+  const tooLargeImage = imageTooLargeMessage(imageDimensions(bytes));
+  if (tooLargeImage) throw new ToolError(tooLargeImage);
+}
+
+/** What to say about an image stored as-is: its real dimensions, and a nudge
+ *  when it is far above any display size. Never a refusal — the ceiling is the
+ *  only thing that refuses — but a 12 MP phone photo used to become a slow
+ *  page in silence, and the author cannot fix what nobody told them about. */
+function imageFacts(bytes: Uint8Array): {
+  image?: { width: number; height: number; megapixels: number };
+  advisory?: string;
+} {
+  const dim = imageDimensions(bytes);
+  if (!dim) return {};
+  const advisory = imageDisplayAdvisory(dim);
+  return {
+    image: { width: dim.width, height: dim.height, megapixels: Number(((dim.width * dim.height) / 1e6).toFixed(1)) },
+    ...(advisory ? { advisory } : {}),
+  };
+}
+
 async function resolveAssetPayload(ctx: McpCtx, asset: any): Promise<{ payload: Uint8Array | string; contentType: string }> {
   const rel = safeRelPath(asset?.path);
   const uploadId = typeof asset?.uploadId === "string" ? asset.uploadId.trim() : "";
   if (uploadId) {
     const staged = await readUpload(ctxUploadStore(ctx), ctx.userId, uploadId);
     if (!staged) throw new ToolError(`No staged upload '${uploadId}' for this token — upload the file first (POST /v1/mcp/upload, or call stage_upload)`);
+    // Staging refuses these at the door too; the second look covers bytes
+    // staged before that check existed.
+    assertAssetCeiling(staged.bytes);
     return {
       payload: staged.bytes,
       contentType: staged.contentType !== "application/octet-stream" ? staged.contentType : extContentType(rel, "application/octet-stream"),
@@ -435,6 +465,7 @@ async function resolveAssetPayload(ctx: McpCtx, asset: any): Promise<{ payload: 
   }
   if (typeof asset?.dataUri === "string" && asset.dataUri) {
     const decoded = decodeDataUri(asset.dataUri);
+    assertAssetCeiling(decoded.bytes);
     return {
       payload: decoded.bytes,
       contentType: decoded.mediaType !== "application/octet-stream" ? decoded.mediaType : extContentType(rel, "application/octet-stream"),
@@ -1521,7 +1552,7 @@ export const TOOLS: ToolDef[] = [
       try {
         const staged = await stageUpload(ctxUploadStore(ctx), ctx.userId, { filename, bytes });
         await ctx.audit("mcp_stage_upload", null, { filename: staged.filename, size: staged.size, via: "mcp" });
-        return { ok: true, ...staged, note: "Quote this uploadId wherever a body or asset is accepted — the file bytes never have to travel through the conversation." };
+        return { ok: true, ...staged, ...imageFacts(bytes), note: "Quote this uploadId wherever a body or asset is accepted — the file bytes never have to travel through the conversation." };
       } catch (e: any) {
         throw new ToolError(String(e?.message ?? e));
       }
@@ -1923,7 +1954,7 @@ export const TOOLS: ToolDef[] = [
       await bucket.put(key, resolved.payload as any, { httpMetadata: { contentType: resolved.contentType } });
       await ctx.env.DB.prepare("UPDATE content_objects SET updated_at = ? WHERE id = ?").bind(now(), obj.id).run();
       await ctx.audit("mcp_upload_asset", obj.id, { key, via: "mcp" });
-      return { ok: true, key, relPath: rel };
+      return { ok: true, key, relPath: rel, ...(typeof resolved.payload === "string" ? {} : imageFacts(resolved.payload)) };
     },
   },
   {

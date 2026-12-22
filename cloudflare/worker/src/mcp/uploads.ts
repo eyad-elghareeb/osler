@@ -17,7 +17,13 @@
  *    never served to students and never walked by the manifest generators.
  *  - Bounded: a staged file is capped (see MAX_UPLOAD_BYTES) and the body
  *    tools keep their own smaller caps — staging never widens a limit.
+ *  - An image whose header declares more pixels than any reader can decode
+ *    is refused here, with the same ceiling the admin editor's upload route
+ *    applies (see image-probe.ts). Staging is a door bytes land behind, so
+ *    the refusal belongs at the door, not only at the admin one.
  */
+
+import { assertImageCeiling } from "../image-probe";
 
 /** Staging keyspace root. Deliberately outside content-files/. */
 export const UPLOAD_PREFIX = "mcp-uploads/";
@@ -116,6 +122,10 @@ export async function stageUpload(
   if (input.bytes.length > MAX_UPLOAD_BYTES) {
     throw new Error(`The uploaded file is ${input.bytes.length} bytes — the staging cap is ${MAX_UPLOAD_BYTES} bytes`);
   }
+  // Header-only, so this costs a few dozen bytes of parsing and refuses only
+  // the absurd: a legal image is stored exactly as it arrived (nothing here
+  // resizes or re-encodes), and a non-image format returns null and passes.
+  assertImageCeiling(input.bytes);
   const uploadId = crypto.randomUUID();
   const key = `${uploadPrefix(userId, uploadId)}${filename}`;
   const contentType = guessUploadContentType(filename, input.contentType);

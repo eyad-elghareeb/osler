@@ -80,6 +80,7 @@ import { gzipString, gunzipString } from "./sync-docs";
 import { sendEmailBatch, emailProviderReady, examResultsReleasedEmail, type EmailEnv } from "./email";
 import { MAX_REALTIME_POKE_FANOUT, type UserSyncHub } from "./realtime-hub";
 import type { RateLimitBucket } from "./rate-buckets";
+import { recastCacheScope } from "./http";
 
 /* ── Types ─────────────────────────────────────────────────────────────── */
 
@@ -3294,10 +3295,24 @@ const MIME_BY_EXT: Record<string, string> = {
 const examAssetAccessCache = new Map<string, number>();
 const EXAM_ASSET_ACCESS_TTL_MS = 60_000;
 
+/** How long an exam asset stays fresh: in the browser, and in the edge cache.
+ *  Short enough that an image replaced under the same name is visible within
+ *  the window the browser already honoured. */
+const EXAM_ASSET_EDGE_TTL_S = 600;
+
 /** GET /v1/exams/:examId/assets/<name>?t=<ticket> — serves a pack image (or
  *  media file) from the DRAFT key space. Tickets are minted per student per
  *  exam at start/resume/result time, so only attempt-holders can read the
- *  (answer-free) assets. Returns null when the path is not an asset path. */
+ *  (answer-free) assets. Returns null when the path is not an asset path.
+ *
+ *  The bytes are the same for every student of an exam, so the response is
+ *  also held in the edge cache (Cache API), keyed on the PATH alone — the
+ *  ticket is deliberately not part of the key. That is only safe because the
+ *  ticket and attempt checks below run first, on every request, hit or miss:
+ *  a cache entry is a copy of bytes that an authorized request already
+ *  earned, never a way around the check. Before this, one image cost one R2
+ *  read per student per ten minutes — a hall of fifty students reading thirty
+ *  figures was 1,500 reads for the same thirty objects. */
 export async function handleExamAssetRequest(
   env: ExamEnv,
   request: Request,
@@ -3305,6 +3320,7 @@ export async function handleExamAssetRequest(
   origin: string,
   rateLimit: (ip: string, bucket: RateLimitBucket) => boolean,
   clientIpOf: (request: Request) => string,
+  ctx?: { waitUntil(promise: Promise<unknown>): void },
 ): Promise<Response | null> {
   const match = url.pathname.match(/^\/v1\/exams\/([^/]+)\/assets\/(.+)$/);
   if (!match || request.method !== "GET") return null;
@@ -3339,6 +3355,13 @@ export async function handleExamAssetRequest(
   // Per-isolate 60s memo, because one exam page is a burst of image requests and
   // this is one indexed read each time it misses. Keyed by attempt id, and
   // cleared wherever attempts go away (clearExamAssetAccessCache).
+  // ACCEPTED WINDOW: this memo is per isolate and lives 60 seconds, keyed by
+  // attempt id. It is cleared by clearExamAssetAccessCache() on the
+  // account-deletion path (account-deletion-complete.ts) and wherever attempts
+  // go away (the attempt-delete route in this file), so the worst case is a
+  // deletion in one isolate leaving another isolate serving that student for
+  // up to a minute. Bounded and deliberate; do not "fix" it with a D1 read per
+  // image, which is what it exists to avoid.
   const accessKey = verified.attemptId;
   const accessAt = examAssetAccessCache.get(accessKey);
   if (!accessAt || Date.now() - accessAt > EXAM_ASSET_ACCESS_TTL_MS) {
@@ -3346,6 +3369,28 @@ export async function handleExamAssetRequest(
     if (!attempt) return badRequest("Not found", 404);
     if (examAssetAccessCache.size > 500) examAssetAccessCache.clear();
     examAssetAccessCache.set(accessKey, Date.now());
+  }
+  // ── Authorized. Only now may a cached copy be considered. ──
+  // The key drops `?t=` on purpose: the ticket is what decides WHO reads,
+  // and that decision has already been made above for this request. A hit
+  // re-stamps the CORS origin (the entry was keyed on the path, not on a
+  // caller) exactly as the public content route does.
+  const assetCacheKey = new Request(`${url.origin}${url.pathname}`, { method: "GET" });
+  const edge = typeof caches !== "undefined" ? (caches as CacheStorage & { default?: Cache }).default : undefined;
+  if (edge) {
+    try {
+      const cached = await edge.match(assetCacheKey);
+      if (cached) {
+        // The stored entry says `public` so the Cache API would keep it (see
+        // below); a caller gets the browser-facing instruction back, and the
+        // CORS origin of THIS request, because the entry was keyed on the path.
+        const hit = recastCacheScope(new Response(cached.body, cached), "private");
+        hit.headers.set("access-control-allow-origin", origin || "*");
+        return hit;
+      }
+    } catch {
+      // A cache failure is never a reason to refuse an image.
+    }
   }
   // Two single-table reads (exams DB, then core content_objects) instead of
   // one cross-database JOIN, which D1 cannot do.
@@ -3375,10 +3420,41 @@ export async function handleExamAssetRequest(
   const ext = r2Key.split(".").pop()?.toLowerCase() ?? "";
   const headers = new Headers({
     "content-type": obj.httpMetadata?.contentType ?? MIME_BY_EXT[ext] ?? "application/octet-stream",
-    "cache-control": "private, max-age=600",
+    "cache-control": `private, max-age=${EXAM_ASSET_EDGE_TTL_S}`,
     "cross-origin-resource-policy": "cross-origin",
     "access-control-allow-origin": origin || "*",
   });
   obj.writeHttpMetadata(headers);
-  return new Response(obj.body, { status: 200, headers });
+  const response = new Response(obj.body, { status: 200, headers });
+  // ACCEPTED WINDOW, and why no purge covers it. This entry is keyed on the
+  // request path with `?t=` dropped, and `purgeAssetEdges` (content.ts) only
+  // knows `content-files/...` keys mapped to `/v1/content/...`, so nothing
+  // deletes an exam-asset entry: EXAM_ASSET_EDGE_TTL_S below is the whole
+  // invalidation story. That was a decision, not an omission. A purge would
+  // have to run backwards from a written R2 key to the exams whose
+  // content_id maps to that r2_key_base and then to this route's path, and it
+  // would buy less than it looks: the browser copy is also `private,
+  // max-age=600`, so a student who already has the figure keeps it for the
+  // same ten minutes either way. And a wrong key in a second invalidation path
+  // deletes nothing, silently, on both sides. If the ten minutes ever bites,
+  // the cheap lever is this constant, not a purge: lowering it costs R2 reads
+  // and nothing else.
+  //
+  // The browser copy stays `private`: the URL carries this student's ticket
+  // and nothing between here and the tab should keep it. The EDGE copy has to
+  // be cacheable, or the Cache API silently refuses to store it (a 413 under
+  // `Cache-Control: private` — measured, not assumed), which is exactly the
+  // state this route was in. So the stored copy says `public` with the same
+  // ten-minute window: an image replaced under the same name goes stale for at
+  // most that long, and every student inside it is served without an R2 read.
+  if (edge) {
+    try {
+      const put = edge.put(assetCacheKey, recastCacheScope(response.clone(), "public"));
+      if (ctx) ctx.waitUntil(put);
+      else await put;
+    } catch {
+      // Storing is best-effort; the response is already correct.
+    }
+  }
+  return response;
 }

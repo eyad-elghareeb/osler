@@ -46,6 +46,78 @@ network is up.
 - Two browser flows cover both directions: offline with the overlay saying off must
   refuse the route, and a Worker answering "on" over a stale "off" must win.
 
+### The content edge cache stores, and a replaced figure leaves it
+
+`/v1/content` and the manifest route answered every cacheable response with
+`Cache-Control: private` and then handed that same response to `cache.put`, which
+refuses a private response (a 413 that resolves as an unhandled `undefined`). So
+nothing was ever stored: every content image, pack file and manifest was an R2 read
+plus a Worker invocation on every request, while the comments above them described
+edge hits. `/v1/content-version` was the one route that said `public`, and it was
+the one route whose cache worked.
+
+The stored copy now says `public` and the copy a browser receives says `private`
+again, on the same TTL; a hit re-stamps the CORS origin, because the entry was keyed
+on the path. 404s are deliberately not cached: a path uploaded a second later would
+404 for the negative TTL, and thirty seconds of R2 reads is cheaper than that ticket.
+
+The mechanism was working; what kept it honest was missing. The asset cache key drops
+`?v=` (only JSON and markdown keep it) and nothing purged an asset path, so storage
+without a purge would have served a stale figure behind a client that believed its
+new version stamp. `purgeAssetEdges` now runs first in `propagateContentWrite` and
+covers every asset a publish rewrote, evicting both the request's cohort and the
+default cohort, and logging an error rather than swallowing a failure — a silent
+purge failure is a stale medical figure with no signal anywhere. An rclone write
+never touches the Worker, so nothing in the Worker can purge for it; that is named
+in the code next to the purge.
+
+### The pixel ceiling reaches the rclone door
+
+rclone uploads land in `content-files/` and are adopted afterwards, so the
+operator-driven door had no probe at all: a pack whose image declares gigapixels
+was adopted and served with nobody in the loop. Adoption now reads each sibling
+image's header (a 64-byte prefix get, never the body) before it writes anything,
+and refuses the pack by name when one breaks the same 12,000 px / 40 MP ceiling
+the other doors apply. Nothing is adopted, so there is no half-working copy to
+clean up; adoption is idempotent, so fixing the image and re-running finishes it.
+A probe that runs out of request budget skips the insert instead of adopting
+unchecked.
+
+### An image stored as-is says how big it is
+
+The MCP door refuses the absurd now, but a legal 12 MP phone photo was still
+stored exactly as it arrived and the author was told nothing — the first sign of
+it was a slow page. `stage_upload` and `upload_asset` now report the image's real
+dimensions and, past 2560 px on the long side or 4 MP, a sentence saying it was
+stored as-is and is worth resizing first. Advisory only: nothing new refuses, and
+nothing resizes.
+
+### Exam images are held at the edge, after the ticket check
+
+One exam figure cost one R2 read per student per ten minutes: the route answered
+`private, max-age=600` with no edge copy, so a hall of fifty students reading thirty
+figures was 1,500 reads of the same thirty objects. The bytes are identical for every
+student of an exam, so the response is now stored in the Cache API under a key that
+drops `?t=` - and the ticket and attempt checks still run first, on every request, hit
+or miss. A cache entry is a copy of bytes an authorized request already earned, never
+a way around the check; the tests pin both halves, including that a warm entry answers
+401 to a bad ticket.
+
+The stored copy had to say `public`: `cache.put` refuses a `Cache-Control: private`
+response (a 413, resolved as an unhandled `undefined`), which is why the browser copy
+keeps `private` and the edge copy carries `public, max-age=600` on the same window.
+
+### The pixel ceiling reaches the MCP and bundle-import doors
+
+`image-probe.ts` refused an image whose header declares gigapixels at the admin
+editor's upload route and nowhere else, so `stage_upload`, `upload_asset`,
+`import_content_packs` and the content-studio bundle import stored the same bytes and
+let every reader's browser try to decode them. The probe now runs where those bytes
+land: staging, the MCP asset resolver (which both asset tools go through), and the
+HTTP import writer. Same 12,000 px / 40 MP limits, header-only, no resize and no
+re-encode, so a legal image is stored exactly as it arrived; a refusal is an
+`ImageTooLargeError` and answers 400 rather than 500.
+
 ### The instance config is no longer public
 
 `GET /v1/config` returned the whole admin config document to anyone,

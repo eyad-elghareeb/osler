@@ -15,7 +15,7 @@ import { json } from "./http";
 import { cohortOf } from "./tenant";
 import { FileMeta, mergeFileMetas, metadataForDataFile } from "./backfill-adopt";
 import { OpLedger, ledgerFrom, listingPageCap, opReserve } from "./backfill-scope";
-import { getCacheFlags, purgePublishedCache, readConfigForRequest } from "./caching";
+import { canonicalCacheKey, getCacheFlags, purgePublishedCache, readConfigForRequest } from "./caching";
 import { diffPublishedBodies, recordContentEditEvent } from "./content-edit-events";
 import { AssetCopyResult, copyPackAssets, withMissingReferences } from "./pack-assets";
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex } from "./publish-guard";
@@ -25,6 +25,7 @@ import { resyncFromManifest, syncPublishedState } from "./search-index";
 import { QID_INDEX_FILE } from "./qid-index";
 import { r2Get } from "./shared/r2";
 import { base64ToBytes } from "./sync-docs";
+import { imageDimensions, imageTooLargeMessage } from "./image-probe";
 import { DEFAULT_COHORT } from "./tenant";
 import { manifestPropagationForKey } from "./upload-multipart";
 import { isFolderIconName } from "./folder-icons";
@@ -69,6 +70,13 @@ export async function writeImportAssetsHttp(env: Env, r2Base: string, assets: un
         const bytes = base64ToBytes((comma === -1 ? uri : uri.slice(comma + 1)).replace(/\s+/g, ""));
         if (!bytes.length) throw new Error("Empty asset payload");
         if (bytes.length > ROUNDTRIP_ASSET_FILE_BYTES) throw new Error("Asset larger than 5 MB");
+        // The same header-only pixel ceiling the admin editor's upload route
+        // applies. This door stored a data URI byte-for-byte, so a bundle
+        // could carry an image whose header declares gigapixels into a pack
+        // every student's browser then tries to decode. Per-file, so one bad
+        // asset fails alone instead of the entry whose body already landed.
+        const tooLargeImage = imageTooLargeMessage(imageDimensions(bytes));
+        if (tooLargeImage) throw new Error(tooLargeImage);
         payload = bytes;
         const mime = meta.split(";")[0];
         contentType = mime && mime !== "application/octet-stream" ? mime : guessImageContentType(rel);
@@ -399,6 +407,10 @@ export async function hybridPublish(env: Env, obj: any, body: string, targetPath
       console.error("content edit event hook failed:", e);
     }
   }
+  // A republish can rewrite a published body and replace images in place (the
+  // copy compares etags, so a changed figure is copied again). Both must leave
+  // the edge cache; `written` is exactly the assets this run rewrote.
+  await purgeAssetEdges(env, [r2Key, ...assetReport.written]);
   lastAssetCopyReports.set(obj.id, assetReport);
   return { hybridKeys, moved, previousKey, publishedKey: r2Key, assets: assetReport };
 }
@@ -1904,6 +1916,53 @@ export async function repointPublishedKeys(
   }
 }
 
+/**
+ * Evict the edge entries for published content paths.
+ *
+ * The content route keys a cacheable response on the PATH alone — a `?v=` stamp
+ * is part of the key for JSON and markdown, not for images — so a bumped
+ * version changes the client's URL but not the edge key. Without an explicit
+ * delete, an image replaced in place is served stale for its full TTL while the
+ * client believes it is fresh: a wrong-content failure, not a slow page.
+ *
+ * Both the request's cohort and the default cohort are evicted, because a staff
+ * write can target a cohort other than the one the request ran in.
+ *
+ * Loud on failure and never thrown: the bytes are already written, so failing
+ * the write now would be worse than a stale copy. A silent purge failure is a
+ * stale medical figure with no signal anywhere, which is why this logs an error
+ * naming the path.
+ *
+ * Covers Worker-mediated writes only. An rclone upload never touches the
+ * Worker, so nothing in here can purge for it — the same exposure the browser
+ * cache already has when a key is replaced out of band.
+ */
+export async function purgeAssetEdges(
+  env: Env,
+  keys: readonly string[],
+  cache: Pick<Cache, "delete"> | undefined = typeof caches !== "undefined" ? caches.default : undefined,
+): Promise<void> {
+  if (!cache) return;
+  const paths = new Set<string>();
+  for (const key of keys) {
+    if (typeof key === "string" && key.startsWith("content-files/")) {
+      paths.add(`/v1/content/${key.slice("content-files/".length)}`);
+    }
+  }
+  if (!paths.size) return;
+  const instanceDefault = (env as { COHORT_DEFAULT?: string }).COHORT_DEFAULT ?? DEFAULT_COHORT;
+  const cohorts = [...new Set([cohortOf(env), instanceDefault])];
+  for (const path of paths) {
+    for (const cohort of cohorts) {
+      try {
+        await cache.delete(canonicalCacheKey(path, cohort, instanceDefault));
+      } catch (e) {
+        console.error("edge purge failed — a stale copy may be served until its TTL expires:", path, e);
+      }
+    }
+  }
+}
+
 /** Propagate a direct R2 content write (upload-file, multipart complete,
  *  r2-key delete) to students. Without this an overwritten pack sits behind
  *  its old ?v= stamp on immutable edge cache entries forever — the version
@@ -1911,6 +1970,9 @@ export async function repointPublishedKeys(
  *  of the direct-write paths did either. Best-effort by design: propagation
  *  must never fail the write itself. */
 export async function propagateContentWrite(env: Env, key: string): Promise<void> {
+  // First, before any branch can return: a write that replaced a published
+  // asset must leave the edge cache. See purgeAssetEdges.
+  await purgeAssetEdges(env, [key]);
   const { regenCategory, bump } = manifestPropagationForKey(key);
   if (!regenCategory && !bump) return;
   // A manifest written or deleted as raw bytes (operator/rclone upload) changes

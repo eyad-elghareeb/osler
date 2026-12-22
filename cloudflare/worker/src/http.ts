@@ -195,6 +195,29 @@ export function stampServerTiming(res: Response, startedAt: number | undefined, 
   if (origin) headers.set("access-control-allow-origin", origin);
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
+/** Swap the shared-cache directive on a response.
+ *
+ *  `cache.put` refuses a `Cache-Control: private` response — Cloudflare
+ *  documents it as a 413 that resolves as an unhandled `undefined` — so a route
+ *  that answers the browser with `private` and stores that same response stores
+ *  nothing at all, silently, while its comments claim edge hits. The copy handed
+ *  to the cache says `public`; the copy a browser receives says `private` again,
+ *  because these URLs can carry a credential and nothing between the edge and
+ *  the tab should keep them.
+ *
+ *  Returns the response unchanged when it carries no Cache-Control or already
+ *  has the directive asked for. The body is passed through, so callers hand in a
+ *  clone whenever they still need the original. */
+export function recastCacheScope(response: Response, scope: "public" | "private"): Response {
+  const cacheControl = response.headers.get("cache-control");
+  if (!cacheControl) return response;
+  const from = scope === "public" ? /\bprivate\b/ : /\bpublic\b/;
+  if (!from.test(cacheControl)) return response;
+  const headers = new Headers(response.headers);
+  headers.set("cache-control", cacheControl.replace(from, scope));
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
 export const SECURITY_HEADERS: Record<string, string> = {
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",

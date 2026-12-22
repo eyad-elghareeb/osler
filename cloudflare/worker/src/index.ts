@@ -57,6 +57,7 @@ import { RATE_LIMIT_WINDOW_MS, adminRateBucket, allowWithAppeal, loginFailureCle
 import {
   createLogger,
   stampServerTiming,
+  recastCacheScope,
   json,
   responseHeaders,
   cors,
@@ -1502,7 +1503,7 @@ export default {
             // subrequest, sub-millisecond handler. Labelled so the client can
             // tell an edge hit apart from a genuinely slow origin read.
             // `origin` re-stamps ACAO — the entry was keyed on URL alone.
-            if (cached) return stampServerTiming(cached, log.startedAt, "HIT", origin);
+            if (cached) return stampServerTiming(recastCacheScope(cached, "private"), log.startedAt, "HIT", origin);
           } catch {}
         }
         // Rate limit sits AFTER the cache lookup, not before it. An exam hall
@@ -1542,15 +1543,10 @@ export default {
             return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
           }
           if (lookup.kind === "missing") {
-            const nf = json({ error: "Not found" }, 404, origin, log);
-            if (edgeEnabled && useEdgeCache) {
-              const neg = new Response(nf.clone().body, {
-                status: 404,
-                headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `private, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` },
-              });
-              ctx.waitUntil(caches.default.put(contentCacheKey, neg).catch(() => {}));
-            }
-            return stampServerTiming(nf, log.startedAt, "MISS", origin);
+            // 404s are deliberately NOT cached, here or below. A path
+            // uploaded a second later would then 404 for the negative TTL,
+            // which is a support ticket; thirty seconds of R2 reads is cheaper.
+            return stampServerTiming(json({ error: "Not found" }, 404, origin, log), log.startedAt, "MISS", origin);
           }
           const { size: objectSize, etag: etagHeader } = lookup.meta;
           if (etagHeader && ifNoneMatch && (ifNoneMatch.trim() === "*" || ifNoneMatch.split(",").map((s) => s.trim()).includes(etagHeader))) {
@@ -1590,7 +1586,7 @@ export default {
           if (range && edgeEnabled) {
             try {
               const sliceHit = await caches.default.match(rangeKey);
-              if (sliceHit) return stampServerTiming(sliceHit, log.startedAt, "HIT", origin);
+              if (sliceHit) return stampServerTiming(recastCacheScope(sliceHit, "private"), log.startedAt, "HIT", origin);
             } catch {}
           }
           if (!lookup.charged && !rateLimit(ip, "media")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
@@ -1652,25 +1648,15 @@ export default {
             // safe, and this is what makes the comment at the top of the route
             // true rather than aspirational.
             if (edgeEnabled && useEdgeCache && (!range || range.end - range.start + 1 <= RANGE_CACHE_MAX_BYTES)) {
-              ctx.waitUntil(caches.default.put(range ? rangeKey : contentCacheKey, rangeResp.clone()).catch(() => {}));
+              ctx.waitUntil(caches.default.put(range ? rangeKey : contentCacheKey, recastCacheScope(rangeResp.clone(), "public")).catch(() => {}));
             }
           } catch {}
           return stampServerTiming(rangeResp, log.startedAt, "BYPASS");
         }
         const obj = await env.CONTENT.get(r2Key);
         if (!obj) {
-          const nf = json({ error: "Not found" }, 404, origin, log);
-          try {
-            // nf.clone() first: new Response(body) MOVES the stream, and
-            // re-wrapping an already-read body in stampServerTiming throws
-            // "ReadableStream is disturbed" (500 instead of the 404).
-            const neg = new Response(nf.clone().body, {
-              status: 404,
-              headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `private, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
-            });
-            if (edgeEnabled) ctx.waitUntil(caches.default.put(contentCacheKey, neg).catch(() => {}));
-          } catch {}
-          return stampServerTiming(nf, log.startedAt, "MISS", origin);
+          // Not cached: see the note on the range 404 above.
+          return stampServerTiming(json({ error: "Not found" }, 404, origin, log), log.startedAt, "MISS", origin);
         }
         const objEtag = (obj as unknown as { etag?: unknown }).etag;
         const objEtagHeader = typeof objEtag === "string" && objEtag ? (objEtag.startsWith('"') ? objEtag : `"${objEtag}"`) : null;
@@ -1742,7 +1728,7 @@ export default {
           // though the caller can already consume the R2 stream.
           // `.clone()` is taken synchronously, before the returned copy is
           // stamped, so the cached entry never carries a stale duration.
-          ctx.waitUntil(caches.default.put(contentCacheKey, response.clone()).catch(() => {}));
+          ctx.waitUntil(caches.default.put(contentCacheKey, recastCacheScope(response.clone(), "public")).catch(() => {}));
         }
         return stampServerTiming(response, log.startedAt, "MISS");
       }
@@ -1861,7 +1847,7 @@ export default {
           // Stamped like every other edge HIT: the client tells origin reads
           // apart from cache reads, and ACAO is rebuilt for this request's
           // origin instead of replaying the populating request's.
-          if (cached) return stampServerTiming(cached, log.startedAt, "HIT", origin);
+          if (cached) return stampServerTiming(recastCacheScope(cached, "private"), log.startedAt, "HIT", origin);
           }
         } catch {}
         // After the lookup, for the same reason as the content route: a class
@@ -1873,17 +1859,8 @@ export default {
         const r2Key = `content-manifests/${manifestPath}`;
         const obj = await env.CONTENT.get(r2Key);
         if (!obj) {
-          const nf = json({ error: "Not found" }, 404, origin, log);
-          try {
-            // Same disturbed-stream trap as the content route below: clone
-            // before moving the body, or the re-wrap 500s the 404.
-            const neg = new Response(nf.clone().body, {
-              status: 404,
-              headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `private, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
-            });
-            if (manifestCacheEnabled) ctx.waitUntil(caches.default.put(manifestCacheKey, neg).catch(() => {}));
-          } catch {}
-          return stampServerTiming(nf, log.startedAt, "MISS", origin);
+          // Not cached: see the note on the content route's 404s.
+          return stampServerTiming(json({ error: "Not found" }, 404, origin, log), log.startedAt, "MISS", origin);
         }
         const objManifestEtag = (obj as unknown as { etag?: unknown }).etag;
         const manifestEtagHeader = typeof objManifestEtag === "string" && objManifestEtag ? (objManifestEtag.startsWith('"') ? objManifestEtag : `"${objManifestEtag}"`) : null;
@@ -1937,7 +1914,7 @@ export default {
         // Both versioned (immutable) and unversioned (short TTL) manifests
         // populate the edge cache after returning the R2 response so cold
         // loads do not pay cache-write latency on the critical path.
-        if (manifestCacheEnabled) ctx.waitUntil(caches.default.put(manifestCacheKey, response.clone()).catch(() => {}));
+        if (manifestCacheEnabled) ctx.waitUntil(caches.default.put(manifestCacheKey, recastCacheScope(response.clone(), "public")).catch(() => {}));
         return stampServerTiming(response, log.startedAt, "MISS", origin);
       }
 
@@ -3238,7 +3215,7 @@ export default {
       // mints a short-lived HMAC ticket (?t=…) bound to the student AND the
       // exam. Only attempt-holders can read (answer-free) pack assets.
       {
-        const examAssetResponse = await handleExamAssetRequest(env, request, url, origin, rateLimit, clientIp);
+        const examAssetResponse = await handleExamAssetRequest(env, request, url, origin, rateLimit, clientIp, ctx);
         if (examAssetResponse) return examAssetResponse;
       }
 

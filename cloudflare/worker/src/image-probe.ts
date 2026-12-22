@@ -115,3 +115,51 @@ export function imageTooLargeMessage(dim: ImageDimensions | null): string | null
     `the limit is ${MAX_IMAGE_SIDE} px per side and ${MAX_IMAGE_PIXELS / 1e6} MP. Resize it and upload again.`
   );
 }
+
+/** A refusal the caller must answer as a client error, not a server fault.
+ *  Every door that accepts bytes imports this, so the HTTP status is decided
+ *  by the type rather than by matching words in a sentence. */
+export class ImageTooLargeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ImageTooLargeError";
+  }
+}
+
+/** Throw `ImageTooLargeError` when an image's header declares more pixels than
+ *  any reader can decode. Header-only, format-blind, and a no-op for anything
+ *  that is not a recognised image. */
+export function assertImageCeiling(bytes: Uint8Array): void {
+  const message = imageTooLargeMessage(imageDimensions(bytes));
+  if (message) throw new ImageTooLargeError(message);
+}
+
+/** What a screen actually needs: a question figure is drawn at most one full
+ *  column wide on a 2x display, which is ~2560 device pixels. Past that the
+ *  extra pixels are downloaded and decoded for nothing. Advisory only — a
+ *  radiology film may legitimately be opened at 100% — so nothing refuses on
+ *  these numbers; they exist so a caller can say what it stored. */
+export const DISPLAY_SANE_SIDE = 2560;
+export const DISPLAY_SANE_PIXELS = 4_000_000;
+
+/** A sentence for an image that is legal but far bigger than any display, or
+ *  null when it is within a sane size (or is not a recognised image). */
+export function imageDisplayAdvisory(dim: ImageDimensions | null): string | null {
+  if (!dim) return null;
+  const pixels = dim.width * dim.height;
+  const longSide = Math.max(dim.width, dim.height);
+  const overSide = longSide > DISPLAY_SANE_SIDE;
+  const overPixels = pixels > DISPLAY_SANE_PIXELS;
+  if (!overSide && !overPixels) return null;
+  // Name the limit that was actually crossed, with both numbers, because the
+  // caller has to know what to do next: "too large" tells an agent nothing.
+  const crossed = [
+    ...(overSide ? [`the long side is ${longSide} px against a ${DISPLAY_SANE_SIDE} px ceiling`] : []),
+    ...(overPixels ? [`it is ${(pixels / 1e6).toFixed(1)} MP against a ${DISPLAY_SANE_PIXELS / 1e6} MP budget`] : []),
+  ].join(" and ");
+  return (
+    `Stored as-is at ${dim.width}×${dim.height}: ${crossed}. ` +
+    `A figure is drawn at most ${DISPLAY_SANE_SIDE} px wide on a 2x display, so every student downloads and decodes the extra pixels. ` +
+    `Consider resizing to ${DISPLAY_SANE_SIDE} px on the long side before uploading — nothing here shrinks it.`
+  );
+}
