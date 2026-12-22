@@ -20,6 +20,7 @@ import { isAdminRole } from "@/lib/osler/roles";
 import * as React from "react";
 import { aiApi } from "@/components/osler/admin/admin-api";
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
+import type { AssistantActivity } from "@/components/osler/admin/admin-assistant-protocol";
 
 export interface AssistantMessage {
   id: string;
@@ -41,6 +42,9 @@ interface AssistantState {
   messages: AssistantMessage[];
   proposal: AssistantProposal | null;
   busy: boolean;
+  /** What the running turn is doing - thinking, or the tool it is executing -
+   *  so the waiting line names it instead of spinning. Null when idle. */
+  activity: AssistantActivity | null;
   error: string | null;
   open: boolean;
   collapsed: boolean;
@@ -75,6 +79,7 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
   const [messages, setMessages] = React.useState<AssistantMessage[]>([]);
   const [proposal, setProposal] = React.useState<AssistantProposal | null>(null);
   const [busy, setBusy] = React.useState(false);
+  const [activity, setActivity] = React.useState<AssistantActivity | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [open, setOpen] = React.useState(false);
   const [collapsed, setCollapsed] = React.useState(false);
@@ -147,12 +152,16 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
       if (!trimmed || busy || !isAdmin || restoring) return;
       setError(null);
       setBusy(true);
+      // Thinking from the first moment, before the stream's first line: the
+      // line never sits on a label from the turn before.
+      setActivity({ phase: "thinking" });
       const userMessage: AssistantMessage = { id: newId(), role: "user", content: trimmed };
       const history = [...messages, userMessage];
       setMessages(history);
       try {
         const result = await aiApi.assistant(
           history.map((message) => ({ role: message.role, content: message.content })),
+          setActivity,
         );
         if (result.kind === "content") {
           setMessages((prev) => [
@@ -186,6 +195,7 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
         setError(err instanceof Error ? err.message : String(err));
       } finally {
         setBusy(false);
+        setActivity(null);
       }
     },
     [busy, isAdmin, messages, restoring],
@@ -194,6 +204,9 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
   const confirm = React.useCallback(async () => {
     if (!proposal || busy) return;
     setBusy(true);
+    // The confirmed write is the one tool whose name the client already
+    // knows, so its waiting line names it too.
+    setActivity({ phase: "tool", tool: proposal.tool, kind: "write" });
     setError(null);
     try {
       const result = await aiApi.assistantConfirm(proposal.token);
@@ -211,6 +224,7 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
+      setActivity(null);
     }
   }, [busy, proposal]);
 
@@ -237,6 +251,7 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
     messages,
     proposal,
     busy,
+    activity,
     error,
     open,
     collapsed,

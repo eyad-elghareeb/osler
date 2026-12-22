@@ -190,6 +190,85 @@ describe("POST /v1/admin/ai/assistant", () => {
   });
 });
 
+describe("POST /v1/admin/ai/assistant with stream: true", () => {
+  const lines = async (response: Response) =>
+    new TextDecoder()
+      .decode(await response.arrayBuffer())
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as any);
+
+  it("streams thinking and the running tool, then the same result as JSON", async () => {
+    const h = harness({
+      script: [readCall("read_config", { probe: "do-not-leak" }), answer("The site is called Osler.")],
+    });
+    const response = await handleAiRoutes(
+      withBody(h.ctx, "/v1/admin/ai/assistant", {
+        messages: [{ role: "user", content: "what is this site called?" }],
+        stream: true,
+      }),
+    );
+    expect(response!.status).toBe(200);
+    expect(response!.headers.get("content-type")).toContain("application/x-ndjson");
+    expect(response!.headers.get("access-control-allow-origin")).toBe("https://school.example");
+
+    const frames = await lines(response!);
+    expect(frames.slice(0, -1)).toEqual([
+      { type: "status", phase: "thinking" },
+      { type: "status", phase: "tool", tool: "read_config", kind: "read" },
+      { type: "status", phase: "thinking" },
+    ]);
+    // The status lines name the tool only; its arguments stay out of them.
+    expect(JSON.stringify(frames.slice(0, -1))).not.toContain("do-not-leak");
+    const closing = frames[frames.length - 1];
+    expect(closing.type).toBe("result");
+    expect(closing.result.kind).toBe("content");
+    expect(closing.result.content).toBe("The site is called Osler.");
+    expect(closing.result.toolCalls).toEqual([{ name: "read_config", kind: "read", ok: true }]);
+  });
+
+  it("streams a proposal as the closing result and runs nothing", async () => {
+    const h = harness({ script: [readCall("update_config", { config: { siteName: "Osler Two" } })] });
+    const response = await handleAiRoutes(
+      withBody(h.ctx, "/v1/admin/ai/assistant", {
+        messages: [{ role: "user", content: "rename the site" }],
+        stream: true,
+      }),
+    );
+    const frames = await lines(response!);
+    // No tool status: the write is waiting for the admin, not running.
+    expect(frames.filter((frame) => frame.phase === "tool")).toEqual([]);
+    const closing = frames[frames.length - 1];
+    expect(closing.type).toBe("result");
+    expect(closing.result.kind).toBe("proposal");
+    expect(closing.result.tool).toBe("update_config");
+    expect(h.configWrites).toHaveLength(0);
+  });
+
+  it("closes with an error line when the model call fails mid-turn", async () => {
+    const h = harness();
+    const binding = (h.ctx.env as any).AI_SERVICE;
+    const original = binding.fetch;
+    binding.fetch = async (input: string) => {
+      if (String(input).endsWith("/chat")) throw new Error("provider unreachable");
+      return original(input);
+    };
+    const response = await handleAiRoutes(
+      withBody(h.ctx, "/v1/admin/ai/assistant", {
+        messages: [{ role: "user", content: "hello" }],
+        stream: true,
+      }),
+    );
+    expect(response!.status).toBe(200);
+    const frames = await lines(response!);
+    expect(frames[0]).toEqual({ type: "status", phase: "thinking" });
+    const closing = frames[frames.length - 1];
+    expect(closing.type).toBe("error");
+    expect(typeof closing.error).toBe("string");
+    expect(closing.error.length).toBeGreaterThan(0);
+  });
+});
+
 describe("POST /v1/admin/ai/assistant/confirm", () => {
   it("runs exactly the call the token was signed for", async () => {
     const h = harness({ script: [readCall("update_config", { config: { siteName: "Osler Two" } })] });

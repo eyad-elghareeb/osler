@@ -182,6 +182,15 @@ export type AssistantResult =
   | Proposal
   | { kind: "refused"; reason: string; tool?: string };
 
+/** What the assistant is doing right now, for the waiting UI. A status event
+ *  names the phase and, for a tool, the tool alone: never its arguments, which
+ *  can carry ids, paths and ticket text the status line has no business
+ *  repeating. Only a read that is actually about to run is announced; a write
+ *  is not running, it is waiting for the admin, and the proposal card says so. */
+export type AssistantStatusEvent =
+  | { type: "status"; phase: "thinking" }
+  | { type: "status"; phase: "tool"; tool: string; kind: ToolKind };
+
 export interface RunAssistantOptions {
   scope: TokenScope;
   messages: Array<Record<string, unknown>>;
@@ -191,6 +200,10 @@ export interface RunAssistantOptions {
   runTool: (name: string, args: Record<string, unknown>) => Promise<unknown>;
   /** Signs a proposal for this admin. Injected so tests need no secret. */
   signProposal: (payload: { tool: string; args: Record<string, unknown> }) => Promise<string>;
+  /** Told what the turn is doing as it does it, so the UI can name the tool
+   *  that is running instead of spinning. Optional: without it the turn is
+   *  exactly the one that shipped before status existed. */
+  onStatus?: (event: AssistantStatusEvent) => void;
   maxSteps?: number;
 }
 
@@ -219,8 +232,18 @@ export async function runAssistant(options: RunAssistantOptions): Promise<Assist
   const messages = [...options.messages];
   const tools = assistantTools(options.scope);
   const used: Array<{ name: string; kind: ToolKind; ok: boolean }> = [];
+  // A status listener is decoration on the turn, never part of it: one that
+  // throws (a closed stream, a gone client) must not fail the answer.
+  const announce = (event: AssistantStatusEvent) => {
+    try {
+      options.onStatus?.(event);
+    } catch {
+      // The turn continues; only the label is lost.
+    }
+  };
 
   for (let step = 0; step < maxSteps; step += 1) {
+    announce({ type: "status", phase: "thinking" });
     const reply = await options.callModel(messages, tools);
     const calls = reply.toolCalls ?? [];
 
@@ -263,6 +286,10 @@ export async function runAssistant(options: RunAssistantOptions): Promise<Assist
         messages.push(toolResultMessage(call.id, call.name, { error: `Tool ${call.name} is not available to you` }));
         continue;
       }
+      // Announced only here, past the scope check and immediately before the
+      // run: the label always names a tool that is genuinely executing, and a
+      // refused or unknown name the model invented is never shown as work.
+      announce({ type: "status", phase: "tool", tool: call.name, kind: "read" });
       try {
         const result = await options.runTool(call.name, call.args);
         used.push({ name: call.name, kind: "read", ok: true });

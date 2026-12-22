@@ -18,10 +18,30 @@ import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
 import { useAdminAssistant } from "@/components/osler/admin/admin-assistant-provider";
+import {
+  assistantToolLabelKey,
+  humanizeToolName,
+  type AssistantActivity,
+} from "@/components/osler/admin/admin-assistant-protocol";
+import type { StringKey } from "@/lib/osler/i18n";
 import { cn } from "@/lib/utils";
 
 /** Starting points, not a menu: each one sends a turn when clicked. */
 const CHIPS = ["admin.assistant.chip.pending", "admin.assistant.chip.stats", "admin.assistant.chip.tickets"] as const;
+
+/** The waiting line's words: thinking, or the tool that is running by its
+ *  readable label - never its arguments, which the status stream does not
+ *  carry in the first place. */
+function activityLabel(
+  t: (key: StringKey, params?: Record<string, string | number>) => string,
+  activity: AssistantActivity | null,
+): string {
+  if (!activity) return t("admin.assistant.working");
+  if (activity.phase === "thinking") return t("admin.assistant.thinking");
+  const labelKey = assistantToolLabelKey(activity.tool);
+  if (labelKey) return t(labelKey as StringKey);
+  return t("admin.assistant.runningTool", { tool: humanizeToolName(activity.tool) });
+}
 
 export function AdminAssistantWindow() {
   const { t } = useI18n();
@@ -37,6 +57,15 @@ export function AdminAssistantWindow() {
     // Opening the window scrolls to the newest turn: a restored conversation
     // would otherwise open at the oldest message with the latest one cut off.
   }, [assistant.messages.length, assistant.proposal, assistant.busy, assistant.open]);
+
+  // The waiting line changing phase follows only an admin already reading at
+  // the bottom; one scrolled up into the transcript stays where they are.
+  React.useEffect(() => {
+    const node = scrollRef.current;
+    if (!node) return;
+    const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
+    if (distanceFromBottom < 80) node.scrollTop = node.scrollHeight;
+  }, [assistant.activity]);
 
   // Admin-only in the markup: a content admin or anyone else renders nothing at
   // all, and the route refuses them too.
@@ -236,9 +265,11 @@ export function AdminAssistantWindow() {
         ) : null}
 
         {assistant.busy ? (
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Loader2 className="size-3 animate-spin" />
-            {t("admin.assistant.working")}
+          // A live region, so the phase changes are announced as they happen;
+          // the spinner stops for reduced motion and the words carry it.
+          <div role="status" aria-live="polite" className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Loader2 className="size-3 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+            <span>{activityLabel(t, assistant.activity)}</span>
           </div>
         ) : null}
         {assistant.error ? <p className="text-xs text-destructive">{assistant.error}</p> : null}

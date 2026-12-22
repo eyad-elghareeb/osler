@@ -39,9 +39,12 @@ import {
   toolAllowedForScope,
   toolKind,
   verifyProposal,
+  type AssistantResult,
+  type AssistantStatusEvent,
   type ModelReply,
   type ModelToolCall,
 } from "./ai-assistant";
+import { responseHeaders } from "./http";
 import { createMcpCtx, type McpHost } from "./mcp";
 import { billingSettings } from "./worker-plan";
 import { allowanceForPlan, readEntitlementsForUser, resolveAccess, type ResolvedAccess } from "./entitlements";
@@ -684,6 +687,77 @@ class AssistantRefusal extends Error {
   }
 }
 
+/** One assistant turn as NDJSON: a status line as each phase starts, then
+ *  exactly one closing line - the same result object the unstreamed route
+ *  answers with, or the refusal it would have answered with. The status
+ *  lines carry a phase and a tool name and nothing else; the closing line is
+ *  the contract, so a client that ignores every status still gets the turn.
+ *  Opt-in per request (`stream: true`): a caller that does not ask keeps the
+ *  single JSON answer it always had. */
+function assistantTurnStream(
+  origin: string,
+  turn: (onStatus: (event: AssistantStatusEvent) => void) => Promise<AssistantResult>,
+  waitUntil: (promise: Promise<unknown>) => void,
+): Response {
+  const encoder = new TextEncoder();
+  let closed = false;
+  let turnPromise: Promise<void> | null = null;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const send = (line: Record<string, unknown>) => {
+        if (closed) return;
+        try {
+          controller.enqueue(encoder.encode(`${JSON.stringify(line)}\n`));
+        } catch {
+          closed = true;
+        }
+      };
+      turnPromise = (async () => {
+        try {
+          const result = await turn((event) => send({ ...event }));
+          send({ type: "result", result });
+        } catch (error) {
+          if (error instanceof AssistantRefusal) {
+            send({ type: "error", status: error.status, ...error.payload });
+          } else {
+            send({ type: "error", status: 502, error: error instanceof Error ? error.message : String(error) });
+          }
+        } finally {
+          if (!closed) {
+            closed = true;
+            try {
+              controller.close();
+            } catch {
+              // The client already went away; the turn still ran and was
+              // audited, which is the part that must not be lost.
+            }
+          }
+        }
+      })();
+    },
+    cancel() {
+      // Nobody is listening any more. The turn is not aborted - a read that
+      // was audited still finishes - only the labels stop being written.
+      // Hand the turn to waitUntil so the isolate outlives the disconnect:
+      // without it the runtime may tear down before the turn settles and
+      // recordUsage (itself a waitUntil write) never lands.
+      closed = true;
+      if (turnPromise) {
+        try {
+          waitUntil(turnPromise);
+        } catch {
+          // Already past the point where waitUntil registers; nothing else
+          // can keep the turn alive, and cancel must not throw.
+        }
+      }
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { ...responseHeaders(origin), "content-type": "application/x-ndjson; charset=utf-8" },
+  });
+}
+
 /** The HMAC key for proposal tokens. JWT_SECRET already exists on every
  *  instance; the domain prefix keeps a proposal token from ever verifying as
  *  something else. */
@@ -947,9 +1021,10 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
       identity: { userId, username: String(ctx.session.user.username ?? ""), tokenId: "assistant", scope },
     });
 
-    try {
-      const result = await runAssistant({
+    const turn = (onStatus?: (event: AssistantStatusEvent) => void) =>
+      runAssistant({
         scope,
+        onStatus,
         messages: [
           { role: "system", content: ASSISTANT_SYSTEM_PROMPT },
           ...incoming
@@ -1003,6 +1078,12 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
           });
         },
       });
+
+    // The panel asks for the stream so it can name the tool that is running;
+    // every other caller keeps the single JSON answer.
+    if (body?.stream === true) return assistantTurnStream(origin, turn, ctx.waitUntil);
+    try {
+      const result = await turn();
       return json(result, 200, origin, log);
     } catch (error) {
       if (error instanceof AssistantRefusal) return json(error.payload, error.status, origin, log);
