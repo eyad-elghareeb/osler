@@ -224,3 +224,52 @@ Built as B, because the requirement's stated failure mode — an endpoint that
 checks the role and forgets the scope — is a security hole, and A cannot
 represent the scope as data. Reversible now (the chain has never been applied)
 at the price of a migration; expensive after the first college is on it.
+
+---
+
+# Still open: credentials the scope seam does not recognise
+
+Measured 2026-12-22 on `feat/cohort-native-on-dev`: authz-matrix 15 failed /
+84 passed, and every remaining failure is the same refusal —
+`401 no_identity` from `resolveRequestScope`, before the route that owns the
+credential can run. The seam knows guest, media and session identities. It
+does not know:
+
+- **MCP API tokens** (`POST /v1/mcp`) — 9 cells: publish/delete/read-draft
+  scope refusals, cross-cohort authoring, author-reads-own. The token's
+  cohort today comes from the legacy `users.cohort_id` column
+  (`mcp/auth.ts`), and `authoringCohort` (`mcp/tools.ts`) compares it against
+  `env.COHORT`, which used to be the host's cohort.
+- **The MCP OAuth token endpoint** (`POST /v1/mcp/oauth/token`) — 3 cells.
+  A code exchange has no session by design; PKCE is the credential.
+- **The realtime ticket** (`GET /v1/realtime?ticket=`) — 1 cell. The ticket
+  plus the session row behind it are verified inside the route.
+- **The support access token** (thread read as guest) — 1 cell.
+- **A self-service MCP token used at `/v1/mcp`** — 1 cell, same door as the
+  first item.
+
+Two shapes, and the choice changes what `env.COHORT` means for those routes:
+
+**A. Exempt the paths, each route enforces cohort itself.** Add the four
+paths to `PUBLIC_API`. Every one already authenticates its own credential.
+But `env.COHORT` is then unset for them, so `authoringCohort` falls back to
+`DEFAULT_COHORT`: a content_admin token would author into the default batch
+whatever batch its account belongs to, unless the MCP layer is taught to
+derive the cohort from the token's memberships. The exemption is one line;
+making the cohort right inside each route is the work, and it is four
+separate places to forget.
+
+**B. Teach the seam those identities.** `requestReader` learns to resolve an
+API token / ticket / support token to an account (or a scoped guest), and the
+scope resolves from memberships exactly as a session does. One place decides,
+`env.COHORT` is always the reader's batch, and the authoring check keeps its
+meaning. Cost: the seam now reads `api_tokens` on MCP calls (it already reads
+memberships for sessions), the OAuth token endpoint still has no identity to
+resolve (it mints one), so that path needs an exemption under either shape,
+and a support token is not an account — it would resolve as a guest scoped
+to the thread's cohort, which is a new identity kind.
+
+Recommendation: B for MCP tokens and the realtime ticket, exemption for the
+OAuth token endpoint only, and the support token decided with B's guest
+shape. Not built: this is the owner's call, because A and B disagree about
+where a forgotten check becomes a hole.

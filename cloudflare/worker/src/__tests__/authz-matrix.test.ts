@@ -295,12 +295,11 @@ const probes: Array<{ name: string; method: string; path: string; body?: unknown
     cells: [{ who: "studentC", expect: [401, 403, 404], note: "student C, same cohort" }],
   },
   {
-    name: "guest minting a media token on another cohort's host",
+    name: "guest minting a media token for another cohort",
     method: "POST",
-    path: "/v1/media/token",
-    host: "d2027.example.com",
+    path: "/c/2027/v1/media/token",
     body: { key: "content-files/qbank/pack-a/pack.json" },
-    cells: [{ who: "studentA", expect: [401, 403], note: "default-cohort student on the 2027 host" }],
+    cells: [{ who: "studentA", expect: [401, 403], note: "default-cohort student naming the 2027 batch in the path" }],
   },
   {
     name: "account export",
@@ -690,12 +689,12 @@ describe("a guest reaches free content and not a paid pack", () => {
   it("drops the paid pack from the guest's manifest and keeps the free one", async () => {
     const store = new Map<string, string>([
       ["_osler.config.json", PAID_CONFIG],
-      ["content-manifests/qbank/manifest.json", JSON.stringify({ category: "qbank", items: [
+      ["tenants/default/content-manifests/qbank/manifest.json", JSON.stringify({ category: "qbank", items: [
         { uid: "u-paid", title: "Paid pack", path: "paid-pack", files: ["pack.json"] },
         { uid: "u-free", title: "Free pack", path: "free-pack", files: ["pack.json"] },
       ] })],
-      ["content-files/qbank/paid-pack/pack.json", '{"questions":[]}'],
-      ["content-files/qbank/free-pack/pack.json", '{"questions":[]}'],
+      ["tenants/default/content-files/qbank/paid-pack/pack.json", '{"questions":[]}'],
+      ["tenants/default/content-files/qbank/free-pack/pack.json", '{"questions":[]}'],
     ]);
     const raw = {
       get: async (k: string) => (store.has(k) ? { text: async () => store.get(k)!, body: new Response(store.get(k)!).body, arrayBuffer: async () => enc.encode(store.get(k)!), httpMetadata: {}, customMetadata: {} } : null),
@@ -1054,11 +1053,11 @@ describe("MCP OAuth consent and realtime tickets", () => {
 describe("content access beyond the manifest: search, edit-events and /v1/content/", () => {
   const ROUTES = ["/v1/search?q=cardio", "/v1/content/edit-events?since=0", "/v1/content/qbank/pack-a/pack.json"];
 
-  async function mintGuest(host: string) {
+  async function mintGuest(host: string, cohort?: string) {
     const res = await worker.fetch(new Request(`https://${host}/v1/guest/token`, {
       method: "POST",
       headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", "content-type": "application/json" },
-      body: "{}",
+      body: JSON.stringify(cohort ? { cohort } : {}),
     }), env, ctx);
     const body: any = await res.json();
     return (body?.token ?? body?.guestToken ?? body?.guest?.token) as string;
@@ -1094,62 +1093,65 @@ describe("content access beyond the manifest: search, edit-events and /v1/conten
     }
   });
 
-  it("that same credential is refused on the 2027 host", async () => {
+  it("that same credential is refused the 2027 batch in the path", async () => {
     __setWorkerPlanForTests(false, 0, ACCESS_OPEN, COHORTS as any, new Set([ALLOWED]), null, EMPTY_BILLING);
     const guest = await mintGuest("worker.example");
     for (const path of ROUTES) {
-      const res = await asGuest(guest, path, "d2027.example.com");
-      console.log(`[content] default-minted guest on 2027 host ${path} -> ${res.status}`);
-      expect(res.status).toBe(401);
+      const res = await asGuest(guest, `/c/2027${path}`, "worker.example");
+      console.log(`[content] default-claim guest naming 2027 ${path} -> ${res.status}`);
+      expect(res.status).toBe(403);
     }
   });
 
-  it("a 2027 guest credential browses the 2027 host", async () => {
+  it("a 2027 guest credential browses the 2027 batch", async () => {
     __setWorkerPlanForTests(false, 0, ACCESS_OPEN, COHORTS as any, new Set([ALLOWED]), null, EMPTY_BILLING);
-    const guest = await mintGuest("d2027.example.com");
+    const guest = await mintGuest("worker.example", "2027");
     expect(guest).toBeTruthy();
     for (const path of ROUTES) {
-      const res = await asGuest(guest, path, "d2027.example.com");
-      console.log(`[content] 2027 guest on 2027 host ${path} -> ${res.status}`);
+      const res = await asGuest(guest, `/c/2027${path}`, "worker.example");
+      console.log(`[content] 2027 guest in 2027 ${path} -> ${res.status}`);
       expect([401, 403]).not.toContain(res.status);
     }
   });
 
-  it("a default-cohort student is refused the 2027 host", async () => {
+  it("a default-cohort student is refused the 2027 batch in the path", async () => {
     for (const path of ROUTES) {
-      const res = await call(env, "studentA", "GET", path, undefined, "d2027.example.com");
-      console.log(`[content] default student on 2027 host ${path} -> ${res.status}`);
-      expect(res.status).toBe(401);
+      const res = await call(env, "studentA", "GET", `/c/2027${path}`);
+      console.log(`[content] default student naming 2027 ${path} -> ${res.status}`);
+      expect(res.status).toBe(403);
     }
   });
 
-  it("a 2027 student browses the 2027 host", async () => {
+  it("a 2027 student browses the 2027 batch", async () => {
     for (const path of ROUTES) {
-      const res = await call(env, "studentB", "GET", path, undefined, "d2027.example.com");
-      console.log(`[content] 2027 student on 2027 host ${path} -> ${res.status}`);
+      const res = await call(env, "studentB", "GET", `/c/2027${path}`);
+      console.log(`[content] 2027 student in 2027 ${path} -> ${res.status}`);
       expect([401, 403]).not.toContain(res.status);
     }
   });
 
-  it("a 2027 student on the DEFAULT host reads it, and that is the documented rule", async () => {
-    // tenant.ts:191 - on the default-cohort host any signed-in student reads,
-    // whatever their cohort_id, which is the pre-cohort behaviour an instance
-    // that only uses cohort_id for exam grouping depends on. Pinned so a change
-    // to that rule cannot happen silently; it is a read, never a write.
+  it("a 2027 student with no batch in the path reads their own batch, never the default one", async () => {
+    // The host used to select the cohort, and on the default host any signed-in
+    // student read the default content. The scope now comes from the reader:
+    // an unscoped path resolves to the student's own membership, and naming
+    // the default batch is refused like naming any other foreign batch.
     for (const path of ROUTES) {
       const res = await call(env, "studentB", "GET", path);
-      console.log(`[content] 2027 student on default host ${path} -> ${res.status}`);
+      console.log(`[content] 2027 student unscoped ${path} -> ${res.status}`);
       expect([401, 403]).not.toContain(res.status);
+      const foreign = await call(env, "studentB", "GET", `/c/default${path}`);
+      console.log(`[content] 2027 student naming default ${path} -> ${foreign.status}`);
+      expect(foreign.status).toBe(403);
     }
   });
 });
 
 describe("the edit-events feed is per cohort", () => {
-  async function guestOn(host: string) {
+  async function guestOn(host: string, cohort?: string) {
     const minted = await worker.fetch(new Request(`https://${host}/v1/guest/token`, {
       method: "POST",
       headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", "content-type": "application/json" },
-      body: "{}",
+      body: JSON.stringify(cohort ? { cohort } : {}),
     }), env, ctx);
     const body: any = await minted.json();
     return (body?.token ?? body?.guestToken ?? body?.guest?.token) as string;
@@ -1170,8 +1172,8 @@ describe("the edit-events feed is per cohort", () => {
 
   it("a 2027 reader gets only the 2027 rows", async () => {
     __setWorkerPlanForTests(false, 0, ACCESS_OPEN, COHORTS as any, new Set([ALLOWED]), null, EMPTY_BILLING);
-    const guest = await guestOn("d2027.example.com");
-    const out = await feed("d2027.example.com", { guest });
+    const guest = await guestOn("worker.example", "2027");
+    const out = await feed("worker.example", { guest });
     console.log(`[edits] 2027 guest -> ${out.status} ${out.text.slice(0, 240)}`);
     expect(out.status).not.toBe(401);
     expect(out.text).toContain("qbank/pack-2027");
@@ -1210,13 +1212,16 @@ describe("search returns a result set, and only this cohort's", () => {
       await testEnv.DB.prepare("INSERT INTO search_fts (rowid, title, body) VALUES (?,?,?)").bind(d.id, d.title, d.snippet).run();
     }
 
+    await env.CONTENT.put("tenants/default/content-manifests/qbank/manifest.json", JSON.stringify({
+      category: "qbank", items: [{ uid: "u-a", title: "Pack A", path: "pack-a", files: ["pack.json"] }],
+    }));
     const res = await call(env, "studentA", "GET", "/v1/search?q=cardio");
     console.log(`[search] default reader -> ${res.status} ${res.text.slice(0, 300)}`);
     expect(res.status).toBe(200);
     expect(res.text).toContain("Cardiology");
     expect(res.text).not.toContain("secret");
 
-    const other = await call(env, "studentB", "GET", "/v1/search?q=cardio", undefined, "d2027.example.com");
+    const other = await call(env, "studentB", "GET", "/c/2027/v1/search?q=cardio");
     console.log(`[search] 2027 reader -> ${other.status} ${other.text.slice(0, 240)}`);
     expect(other.status).toBe(200);
     expect(other.text).not.toContain("which enzyme rises first");
@@ -1238,7 +1243,7 @@ describe("search returns a result set, and only this cohort's", () => {
       .bind(3, "2027:qbank/u-b/q1", "question", "qbank", "2027", "u-b", "Pack B", "q1", 0, "en", "Cardiology 2027", "cardiology 2027", "Cardiology: the 2027 pack", Date.now()).run();
     await testEnv.DB.prepare("INSERT INTO search_fts (rowid, title, body) VALUES (?,?,?)").bind(3, "Cardiology 2027", "Cardiology: the 2027 pack").run();
 
-    const res = await call(env, "studentB", "GET", "/v1/search?q=cardio", undefined, "d2027.example.com");
+    const res = await call(env, "studentB", "GET", "/c/2027/v1/search?q=cardio");
     console.log(`[search] 2027 reader with its own manifest -> ${res.status} ${res.text.slice(0, 300)}`);
     expect(res.status).toBe(200);
     expect(res.text).toContain("the 2027 pack");
