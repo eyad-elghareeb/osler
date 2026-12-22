@@ -1,29 +1,38 @@
 /**
- * The site-wide question number, where a student reads it.
+ * The site-wide question number, where a student and a teacher read it.
  *
  * The number is bare digits by his choice, exactly like UWorld, which means the
- * word beside it is the only thing carrying the meaning. These flows assert the
- * word, in both states the app can be in:
+ * word beside it is the only thing carrying the meaning. Every flow here
+ * asserts the word, in both states the app can be in:
  *
- *  - a numbered pack, where the UWorld session bar reads "Question 9";
+ *  - a numbered pack, where a surface reads "Question 9";
  *  - a pack served without numbers, which is what every pack published before
- *    the corpus was stamped looks like, where the bar must fall back to the
+ *    the corpus was stamped looks like, where the surface must fall back to the
  *    pack-local id and name it as local rather than showing a naked number.
  *
- * The second state is the one his own content is actually in, so it is not a
+ * The second state is the one older content is actually in, so it is not a
  * corner case: a fallback that renders a blank, or the string "undefined", or a
  * number that is really a position, would be invisible in the numbered flow.
  *
- * The bar only exists in the UWorld skin, and no shipped pack selects it, so the
- * skin is seeded the way a student's choice is stored - in the settings store -
- * rather than by clicking through settings on every run.
+ * Content reaches the app through the Worker (`/v1/content/...`), and the
+ * suite's stub serves those from `public/osler-content/` plus one UI fixture
+ * pack (`quiz-ui-fixture`, two questions, weighted so the Review tab exists).
+ * A flow that wants a different state of a pack therefore stubs the `/v1/`
+ * path, not the shipped file path - stubbing the wrong one is a flow that
+ * silently tests the state it meant to replace.
  */
 import { BASE } from "../lib/harness.mjs";
 
-const PACK = "quiz-cardiology-acute-coronary";
-/** q-ac-001's number in the stamped corpus; the flow reads it back off the bar. */
+const PACK_UID = "quiz-cardiology-acute-coronary";
+const PACK_PATH = "cardiology/acute-coronary";
+/** q-ac-001's number in the stamped corpus. */
 const NUMBER = "9";
 const LOCAL_ID = "q-ac-001";
+
+/** The UI fixture pack: the only weighted pack, so the only source of Review
+ *  rows. Its question ids are `q-six` and `q-long-choice`. */
+const FIXTURE_PACK_PATH = "ui-fixture";
+const FIXTURE_QIDS = ["1042", "1043"];
 
 /**
  * Store the student's skin choice before the app reads it.
@@ -65,7 +74,7 @@ async function seedUworldSkin(page) {
 }
 
 async function startPack(page) {
-  await page.goto(`${BASE}/qbank/?uid=${PACK}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+  await page.goto(`${BASE}/qbank/?uid=${PACK_UID}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
   const start = page.getByRole("button", { name: /^\s*(start quiz|start session|start|ابدأ)\s*$/i }).first();
   await start.waitFor({ timeout: 90_000 });
   await start.click();
@@ -73,49 +82,50 @@ async function startPack(page) {
   if (await confirm.count()) await confirm.click().catch(() => {});
 }
 
+/** The bar's own line: the small print under "Question N of M". */
+async function barLine(page) {
+  const bar = page.locator(".tb-info").first();
+  await bar.waitFor({ timeout: 60_000 });
+  return (await bar.innerText()).replace(/\s+/g, " ").trim();
+}
 
 /**
- * Make one pack weighted, so the Review tab exists at all.
+ * Rewrite a pack as the Worker serves it.
  *
- * The tab is gated on the instance having at least one weighted file
- * (`treeHasWeightedFile`), and no shipped pack carries a weight - a student's
- * Review tab is empty on a fresh install by design. Stubbing the manifest is
- * the same thing an admin does by setting a review weight, without the click
- * path through the studio.
+ * `edit` gets the parsed body and returns it; the route is fulfilled from that
+ * body, so the app sees exactly what a real instance would send.
  */
-async function weightOnePack(page) {
-  await page.route("**/osler-content/qbank/manifest.json*", async (route) => {
+async function servePack(page, packPath, edit) {
+  await page.route(`**/v1/content/qbank/${packPath}/questions.json*`, async (route) => {
     const response = await route.fetch();
     const body = await response.json();
-    const walk = (nodes) => {
-      for (const node of Array.isArray(nodes) ? nodes : []) {
-        if (Array.isArray(node?.files) && node.files.length && !node.reviewWeight) {
-          node.reviewWeight = 60;
-          return true;
-        }
-        if (Array.isArray(node?.items) && walk(node.items)) return true;
-      }
-      return false;
-    };
-    walk(body.items);
-    await route.fulfill({ response, json: body });
+    await route.fulfill({ response, json: edit(body) });
   });
 }
 
-/** Serve one pack without any `qid` field: the pre-stamp state. */
-async function stripPackNumbers(page, packPath) {
-  await page.route(`**/osler-content/qbank/${packPath}/questions.json*`, async (route) => {
-    const response = await route.fetch();
-    const body = await response.json();
-    const strip = (item) => {
-      if (item && typeof item === "object") {
-        delete item.qid;
-        for (const value of Object.values(item)) if (Array.isArray(value)) value.forEach(strip);
-      }
-    };
-    strip(body);
-    await route.fulfill({ response, json: body });
-  });
+/** Strip every number, the way a pack published before the stamp looks. */
+function withoutNumbers(body) {
+  const strip = (item) => {
+    if (item && typeof item === "object") {
+      delete item.qid;
+      for (const value of Object.values(item)) if (Array.isArray(value)) value.forEach(strip);
+    }
+  };
+  strip(body);
+  return body;
+}
+
+/** Give each question a number, the way a stamped pack looks. */
+function withNumbers(body) {
+  let i = 0;
+  const stamp = (item) => {
+    if (item && typeof item === "object") {
+      if (typeof item.id === "string") item.qid = FIXTURE_QIDS[i++] ?? String(2000 + i);
+      for (const value of Object.values(item)) if (Array.isArray(value)) value.forEach(stamp);
+    }
+  };
+  stamp(body);
+  return body;
 }
 
 /** Every identity chip the review list is showing, as text. */
@@ -123,13 +133,6 @@ async function reviewChips(page) {
   const chip = page.locator("[data-qid-chip]").first();
   await chip.waitFor({ timeout: 60_000 });
   return (await page.locator("[data-qid-chip]").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
-}
-
-/** The bar's own line: the small print under "Question N of M". */
-async function barLine(page) {
-  const bar = page.locator(".tb-info").first();
-  await bar.waitFor({ timeout: 60_000 });
-  return (await bar.innerText()).replace(/\s+/g, " ").trim();
 }
 
 export const qidSurfacesSpec = {
@@ -160,81 +163,11 @@ export const qidSurfacesSpec = {
       },
     },
     {
-      name: "a bare number in search comes back as both a question and a ticket, each labelled",
-      covers: ["/"],
-      role: "student",
-      async run({ page }) {
-        // The two spaces collide numerically on purpose, so the panel is where
-        // the design either holds or fails: one row must say "Question 1042"
-        // and the other "Ticket 1042", in their own groups. A row showing a
-        // naked 1042 would be the ambiguity he accepted the design to avoid.
-        //
-        // The Worker's matching is covered by its own tests (ref-lookup and
-        // ticket-numbers); what this asserts is that the panel draws both kinds
-        // with their word once the Worker has found them.
-        await page.route("**/v1/search*", async (route) => {
-          await route.fulfill({
-            json: {
-              items: [
-                { kind: "ticket", ticketId: "t-1", ticketNo: 1042, title: "Written pack will not open" },
-                { packUid: "quiz-cardiology-acute-coronary", itemId: "q-ac-001", itemIndex: 0, qid: "1042", snippet: "A 58-year-old man with crushing chest pain", packTitle: "Acute coronary syndrome" },
-              ],
-              total: 2,
-              built: true,
-              exact: { kind: "mixed", number: 1042, incomplete: false },
-            },
-          });
-        });
-
-        await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-        await page.keyboard.press("Control+K");
-        const input = page.getByPlaceholder(/search|ابحث/i).first();
-        await input.waitFor({ timeout: 30_000 });
-        await input.fill("1042");
-
-        const panel = page.locator('[role="dialog"], [role="listbox"], body').first();
-        const found = await page
-          .getByText(/Question\s*1042/i)
-          .first()
-          .waitFor({ timeout: 30_000 })
-          .then(() => true)
-          .catch(() => false);
-        const text = (await panel.innerText()).replace(/\s+/g, " ");
-        if (!found) {
-          throw new Error(`a question hit for 1042 was not shown with its word. The panel says: ${text.slice(0, 300)}`);
-        }
-        if (!/Ticket\s*1042/i.test(text)) {
-          throw new Error(`the ticket hit for 1042 is missing or unlabelled, so the two spaces would read as one: ${text.slice(0, 300)}`);
-        }
-        // The groups are what keep them apart even at a glance.
-        if (!/Tickets/i.test(text)) {
-          throw new Error(`the ticket hit is not in its own group, so a student cannot tell the two kinds apart: ${text.slice(0, 300)}`);
-        }
-        return `search for 1042 showed "Question 1042" and "Ticket 1042" in separate groups`;
-      },
-    },
-    {
       name: "a pack with no numbers falls back to the local id, and says it is local",
       covers: ["/qbank"],
       role: "student",
       async run({ page }) {
-        // Serve this one pack without its qid fields: the state every pack
-        // published before the corpus was stamped is in. Stripping at the
-        // network layer exercises the component's real branch, rather than a
-        // fixture that sets a prop.
-        await page.route("**/osler-content/qbank/cardiology/acute-coronary/questions.json*", async (route) => {
-          const response = await route.fetch();
-          const body = await response.json();
-          const strip = (item) => {
-            if (item && typeof item === "object") {
-              delete item.qid;
-              for (const value of Object.values(item)) if (Array.isArray(value)) value.forEach(strip);
-            }
-          };
-          strip(body);
-          await route.fulfill({ response, json: body });
-        });
-
+        await servePack(page, PACK_PATH, withoutNumbers);
         await seedUworldSkin(page);
         await startPack(page);
         const line = await barLine(page);
@@ -255,20 +188,82 @@ export const qidSurfacesSpec = {
       },
     },
     {
+      name: "a bare number in search comes back as both a question and a ticket, each labelled",
+      covers: ["/"],
+      role: "student",
+      async run({ page }) {
+        // The two spaces collide numerically on purpose, so the panel is where
+        // the design either holds or fails: one row must say "Question 1042"
+        // and the other "Ticket 1042", in their own groups. A row showing a
+        // naked 1042 would be the ambiguity he accepted the design to avoid.
+        //
+        // The Worker's matching is covered by its own tests (ref-lookup and
+        // ticket-numbers); what this asserts is that the panel draws both kinds
+        // with their word once the Worker has found them.
+        await page.route("**/v1/search*", async (route) => {
+          await route.fulfill({
+            json: {
+              items: [
+                { kind: "ticket", ticketId: "t-1", ticketNo: 1042, title: "Written pack will not open" },
+                { kind: "question", packUid: PACK_UID, itemId: "q-ac-001", itemIndex: 0, qid: "1042", snippet: "A 58-year-old man with crushing chest pain", packTitle: "Acute coronary syndrome" },
+              ],
+              total: 2,
+              built: true,
+              exact: { kind: "any", number: 1042, incomplete: false },
+            },
+          });
+        });
+
+        await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        // The shell's own control first: pressing the shortcut on a screen
+        // that has not mounted its handler opens nothing.
+        await page.getByRole("button", { name: /search everything/i }).first().waitFor({ timeout: 60_000 });
+        await page.keyboard.press("Control+k");
+        const input = page.getByRole("textbox").first();
+        await input.waitFor({ timeout: 30_000 });
+        await input.fill("1042");
+
+        const panel = page.locator('[data-radix-popper-content-wrapper], [role="dialog"]').first();
+        await panel.waitFor({ timeout: 30_000 });
+        let text = "";
+        const deadline = Date.now() + 20_000;
+        while (Date.now() < deadline) {
+          text = (await panel.innerText()).replace(/\s+/g, " ");
+          if (/1042/.test(text)) break;
+          await page.waitForTimeout(400);
+        }
+        if (!/Question\s*1042/i.test(text)) {
+          throw new Error(`a question hit for 1042 was not shown with its word. The panel says: ${text.slice(0, 300)}`);
+        }
+        if (!/Ticket\s*1042/i.test(text)) {
+          throw new Error(`the ticket hit for 1042 is missing or unlabelled, so the two spaces would read as one: ${text.slice(0, 300)}`);
+        }
+        // The groups are what keep them apart even at a glance.
+        if (!/Tickets/i.test(text)) {
+          throw new Error(`the ticket hit is not in its own group, so a student cannot tell the two kinds apart: ${text.slice(0, 300)}`);
+        }
+        return `search for 1042 showed "Question 1042" and "Ticket 1042" in separate groups`;
+      },
+    },
+    {
       name: "the review list carries the same number, with its word",
       covers: ["/qbank"],
       role: "student",
       async run({ page }) {
-        // The review list is the second place a student meets a question, and
-        // a row that shows a different identity from the session bar (or none)
-        // is a row they cannot report. It sits behind the review gate, so the
-        // gate is opened by weighting a pack rather than skipped.
-        await weightOnePack(page);
+        // The review rows come from the weighted UI fixture pack, which ships
+        // without numbers - so this flow stamps them at the Worker boundary.
+        // Without that the surface has nothing numbered to show, and the
+        // assertion would be reading the fallback instead of the number.
+        await servePack(page, FIXTURE_PACK_PATH, withNumbers);
         await page.goto(`${BASE}/qbank/?tab=review`, { waitUntil: "domcontentloaded", timeout: 120_000 });
         const chips = await reviewChips(page);
         if (!chips.length) throw new Error("the review list rendered no identity chip at all");
         const bad = chips.find((chip) => !/(Question|سؤال)\s*\d+/i.test(chip));
         if (bad) throw new Error(`a review chip shows an identity without its word: "${bad}"`);
+        const numbered = chips.filter((chip) => FIXTURE_QIDS.some((qid) => chip.includes(qid)));
+        if (!numbered.length) {
+          throw new Error(`the stamped numbers ${FIXTURE_QIDS.join("/")} are not on any review row: ${chips.slice(0, 4).join(" | ")}`);
+        }
         return `${chips.length} review rows carry a labelled number (first: "${chips[0]}")`;
       },
     },
@@ -277,8 +272,9 @@ export const qidSurfacesSpec = {
       covers: ["/qbank"],
       role: "student",
       async run({ page }) {
-        await weightOnePack(page);
-        await stripPackNumbers(page, "cardiology/acute-coronary");
+        // The fixture pack as it ships: no numbers. Every weighted row is from
+        // it, so every chip is the fallback, and the fallback has to carry the
+        // local id AND say that is what it is.
         await page.goto(`${BASE}/qbank/?tab=review`, { waitUntil: "domcontentloaded", timeout: 120_000 });
         const chips = await reviewChips(page);
         if (!chips.length) throw new Error("the review list rendered no identity chip at all");
@@ -286,7 +282,7 @@ export const qidSurfacesSpec = {
           if (!/(Question ID|رقم السؤال)/i.test(chip)) {
             throw new Error(`a review row from an unnumbered pack shows "${chip}" without saying it is the local id`);
           }
-          if (!/q-ac-\d+/i.test(chip)) {
+          if (!/q-[a-z0-9-]+/i.test(chip)) {
             throw new Error(`a review row from an unnumbered pack does not show its local id: "${chip}"`);
           }
           if (/undefined|null|NaN/.test(chip)) {
@@ -322,12 +318,12 @@ export const qidSurfacesSpec = {
           if (ready) break;
         }
         const openSearch = page.getByRole("button", { name: /search content/i }).first();
-        if (!(await openSearch.count())) throw new Error("the studio has no search control");
+        await openSearch.waitFor({ timeout: 30_000 });
         await openSearch.click();
         const box = page.getByRole("textbox").first();
         await box.waitFor({ timeout: 30_000 });
         await box.fill("Acute coronary");
-        await page.waitForTimeout(600);
+        await page.waitForTimeout(800);
         await page.getByText(/Acute coronary/i).first().click();
         await page.waitForTimeout(1_500);
 
@@ -343,20 +339,23 @@ export const qidSurfacesSpec = {
           throw new Error(`the chip copied ${JSON.stringify(copied)} but its number is ${JSON.stringify(payload)}`);
         }
 
-        // Paste it back: the builder must resolve it, not call it missing.
+        // Paste it back into the builder. The field is found by its own
+        // placeholder ("12-0042, 12-0043..."), not by position: the create tab
+        // has more than one text input, and filling the wrong one is a flow
+        // that fails while the feature works.
         await page.goto(`${BASE}/qbank/?tab=create`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-        const ids = page.getByPlaceholder(/q-|id|معرّف/i).first();
+        const ids = page.getByPlaceholder(/12-0042/).first();
         await ids.waitFor({ timeout: 60_000 });
         await ids.fill(copied);
-        await page.waitForTimeout(1_500);
+        await page.waitForTimeout(2_000);
         const body = (await page.locator("body").innerText()).replace(/\s+/g, " ");
         if (/not found|غير موجود/i.test(body)) {
           throw new Error(`the copied number ${copied} was reported as not found when pasted back`);
         }
-        // Unconditional: the build action must exist and must be enabled, or
-        // nothing resolved. Guarding this on the button being present would
-        // turn a missing control into a pass.
-        const build = page.getByRole("button", { name: /start|ابدأ/i }).last();
+        // The builder's own action, by name: "Build test from these IDs". It is
+        // disabled until a reference resolves, so its state IS the resolver's
+        // verdict on the pasted string.
+        const build = page.getByRole("button", { name: /build test from these ids|أنشئ اختبارًا من هذه المعرّفات/i }).first();
         await build.waitFor({ timeout: 30_000 });
         const disabled = await build.isDisabled();
         if (disabled) throw new Error(`the copied number ${copied} left the build action disabled, so nothing resolved`);
