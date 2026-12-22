@@ -11,6 +11,8 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+const CLAIM = "runs: the real review-weights module, bundled with esbuild, over folder fixtures, presets, the apply plan, and exam-over-folder resolution";
+
 const out = join(mkdtempSync(join(tmpdir(), "rw-")), "review-weights.mjs");
 await build({
   entryPoints: ["src/lib/osler/review-weights.ts"],
