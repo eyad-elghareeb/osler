@@ -72,7 +72,26 @@ async function seedExam(page) {
     const scopes = [...new Set(
       keys.filter((key) => key.includes("::account:")).map((key) => key.split("::account:")[1]),
     )];
-    if (!scopes.length) scopes.push("guest");
+    // The store only names scopes it has already written under. On a fresh
+    // signed-in profile that can be `guest` alone (or nothing), while the app
+    // reads `user:<id>` - so the seeded exam is invisible and the launch
+    // lands on the hub. The id lives in the session record; the app keeps
+    // that in sessionStorage and removes the localStorage copy, so read
+    // sessionStorage first and fall back to local for a legacy record.
+    const sessionUserId = (() => {
+      for (const store of [sessionStorage, localStorage]) {
+        try {
+          const raw = store.getItem("osler-cloud-session-v1");
+          const id = raw ? JSON.parse(raw)?.user?.id : "";
+          if (id) return String(id);
+        } catch {
+          // A corrupted record names no scope; the store-derived ones stand.
+        }
+      }
+      return "";
+    })();
+    if (sessionUserId) scopes.push(`user:${sessionUserId}`);
+    scopes.push("guest");
     const state = {
       examId: "e2e-floating-exam",
       attemptId: "e2e-floating-attempt",
