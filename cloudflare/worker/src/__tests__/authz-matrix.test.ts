@@ -471,26 +471,19 @@ describe("MCP surface: a token cannot reach past its scope", () => {
     expect(out.text).toMatch(/requires an API token|not found|forbidden|not yours|owner/i);
   });
 
-  // PENDING (reported): the worker resolves the request cohort from its own
-  // cached config, and this harness has not yet made a request actually resolve
-  // to cohort 2027, so these three cannot prove anything either way. The rule
-  // itself is proven below ("the cohort authority rule itself").
   it("refuses a content_admin token reading a draft from another cohort", async () => {
     const token = await mcpToken(principals.contentAdmin.id, "content_admin");
-    // The 2027 host: the request cohort is the one the account does not belong
-    // to, which is the cell that matters.
-    const res = await worker.fetch(new Request("https://d2027.example.com/v1/mcp", {
+    // The path names the 2027 batch — the host no longer chooses a cohort, so
+    // naming one the account does not belong to is the cell that matters. The
+    // seam classifies the token centrally and refuses before the route runs.
+    const res = await worker.fetch(new Request("https://worker.example/c/2027/v1/mcp", {
       method: "POST",
       headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_content_object", arguments: { id: OBJ_OTHER_AUTHOR_2027 } } }),
     }), env, ctx);
     const out = { status: res.status, text: await res.text() };
-    // FIXED (A1): a token acting for one cohort no longer reaches another
-    // cohort's object - the request cohort is the authority and the account's
-    // cohort is checked against it.
-    // Refused - by ownership first, since this object belongs to another
-    // author, and by the cohort rule for anything ownership lets through.
-    expect(out.text).toMatch(/not authorized|scoped to cohort/i);
+    expect(out.status).toBe(403);
+    expect(out.text).toMatch(/cohort_forbidden/i);
     expect(out.text).not.toContain(OBJ_OTHER_AUTHOR_2027);
   });
 });
@@ -525,30 +518,27 @@ describe("A1: the bytes behind a cross-cohort object", () => {
       headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_content_object", arguments: { id: OBJ_OTHER_COHORT } } }),
     }), defaultEnv, ctx)).text();
-    // The body is read through env.CONTENT, which is prefix-scoped to the
-    // REQUEST host's cohort, so another cohort's bytes are not reachable here.
+    // The body is read through env.CONTENT, which the seam prefix-scopes to
+    // the reader's own cohort, so another cohort's bytes are not reachable.
     expect(onDefault).not.toContain("SECRET-2027-ANSWER");
     expect(onDefault).not.toContain("SECRET-2027-ANSWER");
 
-    // On the 2027 host, with the same token whose user is in the default cohort.
-    const scopedEnv = withCohort({ ...testEnv, CONTENT: raw as any, JWT_SECRET, ALLOWED_ORIGIN: ALLOWED }, "2027", COHORTS as any) as any;
-    const on2027 = await (await worker.fetch(new Request("https://d2027.example.com/v1/mcp", {
+    // Naming the 2027 batch in the path, with the same token whose user is
+    // in the default cohort: the seam refuses the scope outright, so neither
+    // the row nor the bytes are reachable.
+    const scopedEnv = { ...testEnv, CONTENT: raw as any, JWT_SECRET, ALLOWED_ORIGIN: ALLOWED } as any;
+    const on2027 = await (await worker.fetch(new Request("https://worker.example/c/2027/v1/mcp", {
       method: "POST",
       headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_content_object", arguments: { id: OBJ_OTHER_COHORT } } }),
     }), scopedEnv, ctx)).text();
-    // With the rule in place the 2027 host refuses this token outright, so the
-    // body is unreachable from either host - which is the point.
-    // The caller authored this object, so the read rule lets it through on both
-    // hosts; what stays out of reach is the BYTES, which live under the 2027
-    // prefix and are not there for a default-cohort request to read.
-    expect(on2027).toContain(OBJ_OTHER_COHORT);
+    expect(on2027).toMatch(/cohort_forbidden/i);
     expect(on2027).not.toContain("SECRET-2027-ANSWER");
   });
 });
 
 describe("A1 write side: does an authoring token write into another cohort", () => {
-  it("a default-cohort content_admin creating a draft on the 2027 host", async () => {
+  it("a default-cohort content_admin creating a draft naming the 2027 batch", async () => {
     const store = new Map<string, string>([["_osler.config.json", CONFIG]]);
     const raw = {
       get: async (k: string) => (store.has(k) ? { text: async () => store.get(k)!, body: new Response(store.get(k)!).body, arrayBuffer: async () => enc.encode(store.get(k)!), httpMetadata: {}, customMetadata: {} } : null),
@@ -558,21 +548,18 @@ describe("A1 write side: does an authoring token write into another cohort", () 
       list: async (o: { prefix?: string } = {}) => ({ objects: [...store.keys()].filter((k) => k.startsWith(o.prefix ?? "")).map((k) => ({ key: k })), truncated: false, delimitedPrefixes: [] }),
     };
     const token = await mcpToken(principals.contentAdmin.id, "content_admin");
-    // The worker resolves the request cohort from its own cached settings, so a
-    // test that only wraps env would stay on the default cohort and prove
-    // nothing. Seed the plan memory the way a config read would.
     __setWorkerPlanForTests(false, 0, ACCESS_OPEN, COHORTS as any, new Set([ALLOWED]), null, EMPTY_BILLING);
     const scopedEnv = { ...testEnv, CONTENT: raw as any, JWT_SECRET, ALLOWED_ORIGIN: ALLOWED } as any;
-    const res = await worker.fetch(new Request("https://d2027.example.com/v1/mcp", {
+    // The path asks for 2027; the token's account belongs to default, so the
+    // seam refuses before the tool can write a row or a byte.
+    const res = await worker.fetch(new Request("https://worker.example/c/2027/v1/mcp", {
       method: "POST",
       headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "create_content_draft", arguments: { title: "Injected into 2027", contentType: "quiz" } } }),
     }), scopedEnv, ctx);
     const text = await res.text();
-    // FIXED (A2): a token whose account is in the default cohort cannot author
-    // into the 2027 tree, so the row and the bytes can never name different
-    // cohorts.
-    expect(text).toMatch(/scoped to cohort/i);
+    expect(res.status).toBe(403);
+    expect(text).toMatch(/cohort_forbidden/i);
     const rows = await testEnv.DB.prepare("SELECT id, cohort_id, title FROM content_objects WHERE title = ?").bind("Injected into 2027").all<any>();
     expect(rows.results ?? []).toEqual([]);
   });

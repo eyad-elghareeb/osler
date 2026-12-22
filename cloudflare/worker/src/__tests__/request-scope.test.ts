@@ -28,6 +28,11 @@ describe("isPublicPath", () => {
     expect(isPublicPath("/v1/guest/token")).toBe(true);
     expect(isPublicPath("/v1/guest/renew")).toBe(true);
     expect(isPublicPath("/v1/webhooks/stream")).toBe(true);
+    // The MCP OAuth surface is exempt explicitly: the token endpoint mints
+    // an identity and has none of its own to scope.
+    expect(isPublicPath("/v1/mcp/oauth/token")).toBe(true);
+    expect(isPublicPath("/v1/mcp/oauth/register")).toBe(true);
+    expect(isPublicPath("/v1/mcp/oauth/authorize")).toBe(true);
   });
 
   it("needs a scope for everything else, including content and search", () => {
@@ -37,6 +42,12 @@ describe("isPublicPath", () => {
     expect(isPublicPath("/v1/sync")).toBe(false);
     expect(isPublicPath("/v1/me/cohort")).toBe(false);
     expect(isPublicPath("/v1/admin/cohorts")).toBe(false);
+    // MCP, realtime and support are NOT public: their credentials are
+    // classified centrally by the seam (seam-identities.ts), not exempted.
+    expect(isPublicPath("/v1/mcp")).toBe(false);
+    expect(isPublicPath("/v1/mcp/upload")).toBe(false);
+    expect(isPublicPath("/v1/realtime")).toBe(false);
+    expect(isPublicPath("/v1/support/threads/thread-1")).toBe(false);
   });
 
   it("answers the same with or without the scope segments", () => {

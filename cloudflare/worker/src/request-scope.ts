@@ -19,10 +19,19 @@
  * This module adds only what the scope needs on top: the memberships, the staff
  * grants, the semester pointer and the semester history, in ONE batched D1
  * read.
+ *
+ * The credentials `requestReader` does not know — MCP API tokens, the realtime
+ * ticket, support access tokens — are classified centrally in
+ * `seam-identities.ts` (shape B): a valid one becomes the same account/guest
+ * identity a session or guest credential becomes, and the batch is decided
+ * here from memberships and grants, never inside the route. The one explicit
+ * exemption is the MCP OAuth surface below: it mints identities and carries
+ * none of its own.
  */
 
 import type { Env } from "./env";
 import { requestReader, type ContentReader } from "./pack-access";
+import { classifySeamIdentity } from "./seam-identities";
 import { scopedBucket, semesterScopedBucket, tenantPrefix, withCohort, type TenantEnv } from "./tenant";
 import { accessSettings } from "./worker-plan";
 import type { AccessSettings } from "./access";
@@ -46,6 +55,13 @@ const PUBLIC_API: RegExp[] = [
   /^\/v1\/auth\//,
   /^\/v1\/guest\/(token|renew)$/,
   /^\/v1\/webhooks\//,
+  // The MCP OAuth surface, exempt explicitly: the token endpoint exchanges a
+  // code + PKCE verifier for an identity and has none of its own to scope,
+  // registration and the authorize redirect are anonymous by design, and
+  // authorize-POST checks the web session itself. None of it touches
+  // cohort-scoped state. The identity it mints — an api_tokens row — is
+  // scoped by the seam when it is used at /v1/mcp (seam-identities.ts).
+  /^\/v1\/mcp\/oauth\//,
 ];
 
 /**
@@ -220,6 +236,23 @@ export function resolveRequestScope(args: {
   return resolved;
 }
 
+/** An account identity with everything the resolution reads, in the one
+ *  batched read — the same shape whether the account arrived by session, by
+ *  MCP token or by realtime ticket. */
+async function accountIdentity(env: Env, userId: string, sessionId: string | null): Promise<ReaderIdentity> {
+  const rows = await loadAccountScope(env, userId, sessionId);
+  return {
+    kind: "account",
+    userId,
+    memberships: rows.memberships,
+    grants: rows.grants,
+    activeCohortId: rows.activeCohortId,
+    semesterId: rows.semesterId,
+    semesterHistory: rows.semesterHistory,
+    emailVerified: rows.emailVerified,
+  };
+}
+
 async function resolveScope(args: {
   request: Request;
   env: Env;
@@ -232,26 +265,28 @@ async function resolveScope(args: {
   const requested = scopeFromPath(url.pathname);
   const reader: ContentReader = await requestReader({ request, env, url, session: args.session });
 
-  if (reader.kind === "anonymous") return { ok: false, code: "no_identity" };
-
   let identity: ReaderIdentity;
   if (reader.kind === "guest" || reader.kind === "media") {
     identity = { kind: "guest", userId: null, guestCohortId: reader.cohort, guestSemesterId: reader.semester ?? null };
-  } else {
+  } else if (reader.kind !== "anonymous") {
     // No catch: the reader already resolved through this session, so a throw
     // here is infrastructure, and the outer catch answers scope_unavailable.
     const session = await args.session();
-    const rows = await loadAccountScope(env, reader.userId as string, session?.sessionId ?? null);
-    identity = {
-      kind: "account",
-      userId: reader.userId,
-      memberships: rows.memberships,
-      grants: rows.grants,
-      activeCohortId: rows.activeCohortId,
-      semesterId: rows.semesterId,
-      semesterHistory: rows.semesterHistory,
-      emailVerified: rows.emailVerified,
-    };
+    identity = await accountIdentity(env, reader.userId as string, session?.sessionId ?? null);
+  } else {
+    // Nobody the reader knows. The seam's own classifier (seam-identities.ts)
+    // decides whether this request carries an MCP token, a realtime ticket
+    // or a support token — centrally, bound to its door — and a valid one
+    // becomes the same identity shape as above, so the batch is decided by
+    // the one resolution below. `route-owned` binds no scope and lets the
+    // route answer its own refusal to a caller who established nothing.
+    const seam = await classifySeamIdentity({ request, env, url });
+    if (!seam) return { ok: false, code: "no_identity" };
+    if (seam.kind === "route-owned") return { ok: true, kind: "public" };
+    identity =
+      seam.kind === "guest"
+        ? { kind: "guest", userId: null, guestCohortId: seam.cohortId, guestSemesterId: null }
+        : await accountIdentity(env, seam.userId, seam.sessionId);
   }
 
   // Read here, not before the public check: a public route has no scope to

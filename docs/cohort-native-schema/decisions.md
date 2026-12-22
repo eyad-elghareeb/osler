@@ -273,3 +273,50 @@ Recommendation: B for MCP tokens and the realtime ticket, exemption for the
 OAuth token endpoint only, and the support token decided with B's guest
 shape. Not built: this is the owner's call, because A and B disagree about
 where a forgotten check becomes a hole.
+
+---
+
+# Decided and built: shape B
+
+He picked **B**. Built on `feat/cohort-native-on-dev` (PR #369):
+
+- **One central classifier**, `cloudflare/worker/src/seam-identities.ts`,
+  consulted by `resolveRequestScope` only when the session/guest/media
+  reader left the request anonymous. A valid MCP API token (at `/v1/mcp`
+  and `/v1/mcp/upload`) and a valid realtime ticket (at the upgrade, with
+  its live session row) become the same account identity a session becomes,
+  so the batch resolves from memberships and grants in the one resolution
+  and `env.COHORT` is always the reader's batch. `verifyApiToken` now
+  reports the live membership as the token's cohort, so `authoringCohort`
+  compares against the same batch the seam bound.
+- **A credential is only an identity on its own door.** An MCP token or a
+  realtime ticket presented anywhere else classifies as nothing; a narrow
+  credential never widens into a general session.
+- **The support access token is a guest scoped to its thread's batch**
+  (the thread's `cohort_id`, else the owner's membership, else `shared`
+  for a guest-filed thread that names no batch — `shared` reads no batch's
+  content, and the token stays the whole grant). The body-token list and
+  receipt-status reads classify the same way; anonymous filing scopes to
+  `shared` (pre-auth by design), and filing now stores the resolved batch
+  on the thread where the column exists.
+- **The OAuth surface is exempt explicitly** (`/v1/mcp/oauth/` in
+  `PUBLIC_API`): the token endpoint mints an identity and has none of its
+  own, registration and the authorize redirect are anonymous by design,
+  authorize-POST checks the web session itself, and none of it touches
+  cohort-scoped state. The token it mints is scoped by the seam when used.
+- **An absent or invalid credential is the route's refusal, not the
+  seam's** (`route-owned` in the classifier): MCP keeps its 405 and its
+  401-with-`WWW-Authenticate` (OAuth discovery depends on that header),
+  realtime its 401, support its 404/empty list. Only a caller who
+  established nothing reaches a route unscoped, and the route gives them
+  nothing; a valid credential whose account covers no batch is refused by
+  the seam (`no_membership` / `cohort_forbidden`) before any route runs.
+
+Measured after: authz-matrix **99 passed / 0 failed** (was 84/15), the
+seam suites and dispatch-routes green. Still open, unchanged by this:
+existing default-cohort R2 objects at unprefixed keys vs `tenants/default/`
+reads, `instance_settings` only in `migrations-fresh/`, hand-written DDL
+fixtures, and two pre-auth doors the classifier does not cover —
+`POST /v1/access/request` and the exam-asset ticket (`?t=`) — which the
+seam still refuses anonymous; both need the same treatment or an explicit
+exemption before this leaves draft.
