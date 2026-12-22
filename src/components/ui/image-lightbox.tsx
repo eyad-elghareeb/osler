@@ -4,6 +4,8 @@ import * as React from "react";
 import { m as Motion } from "framer-motion";
 import { X, ZoomIn, ZoomOut } from "lucide-react";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
+import { formatPercent } from "@/lib/number-format";
+import { useI18n } from "@/components/osler/i18n-provider";
 
 interface ImageLightboxProps {
   src: string;
@@ -20,6 +22,7 @@ interface ImageLightboxProps {
  *         button clears the notch / home indicator.
  */
 export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
+  const { lang } = useI18n();
   const [scale, setScale] = React.useState(1);
   const [offset, setOffset] = React.useState({ x: 0, y: 0 });
 
@@ -206,7 +209,7 @@ export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
           left: "max(env(safe-area-inset-left, 0px), 1rem)",
         }}
       >
-        <span>{Math.round(scale * 100)}%</span>
+        <span>{formatPercent(lang, Math.round(scale * 100))}</span>
         <span className="text-white/30 hidden sm:inline">|</span>
         <span className="text-white/50 hidden sm:inline">
           Scroll to zoom · Drag to pan · Double-click to reset
@@ -248,7 +251,7 @@ export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
           className="px-3 h-10 sm:h-9 flex items-center justify-center rounded-full bg-white/10 text-white/90 hover:bg-white/20 transition-colors text-xs font-medium tabular-nums osler-touch-target"
           aria-label="Reset zoom"
         >
-          {Math.round(scale * 100)}%
+          {formatPercent(lang, Math.round(scale * 100))}
         </button>
         <button
           onClick={(e) => { e.stopPropagation(); zoomIn(); }}

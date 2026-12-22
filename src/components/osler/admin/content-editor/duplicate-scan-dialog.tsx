@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useI18n } from "@/components/osler/i18n-provider";
 import type { LibraryMatch, StemPair } from "@/components/osler/admin/editors/duplicates";
+import { formatPercent } from "@/lib/number-format";
 
 export function DuplicateScanDialog({
   open,
@@ -42,7 +43,7 @@ export function DuplicateScanDialog({
   mergingPair: string | null;
   onMergePair: (pair: StemPair) => void;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl">
@@ -73,7 +74,7 @@ export function DuplicateScanDialog({
                     return (
                       <div key={key} className="flex items-start gap-3 py-2.5">
                         <Badge variant="outline" className="mt-0.5 shrink-0 tabular-nums">
-                          {Math.round(pair.score * 100)}%
+                          {formatPercent(lang, Math.round(pair.score * 100))}
                         </Badge>
                         <div className="min-w-0 flex-1">
                           <button
@@ -138,7 +139,7 @@ export function DuplicateScanDialog({
               {results.map((m, i) => (
                 <div key={i} className="flex items-start gap-3 py-2.5">
                   <Badge variant="outline" className="mt-0.5 shrink-0 tabular-nums">
-                    {Math.round(m.score * 100)}%
+                    {formatPercent(lang, Math.round(m.score * 100))}
                   </Badge>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm line-clamp-2">{m.draftStem}</p>

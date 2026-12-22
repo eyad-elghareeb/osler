@@ -40,6 +40,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
+import { formatPercent } from "@/lib/number-format";
 
 
 
@@ -104,7 +105,7 @@ export function AttemptDetailDialog({
   onClose: () => void;
   onGraded: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [detail, setDetail] = React.useState<Awaited<ReturnType<typeof adminApi.examAttempt>> | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [scores, setScores] = React.useState<Record<string, string>>({});
@@ -159,8 +160,8 @@ export function AttemptDetailDialog({
       toast({
         title: t("admin.exams.gradingSaved"),
         description: res.stillPending > 0
-          ? t("admin.exams.gradingSavedPending", { n: String(res.stillPending), score: `${Math.round(res.scorePercent * 10) / 10}%` })
-          : t("admin.exams.gradingSavedDone", { score: `${Math.round(res.scorePercent * 10) / 10}%` }),
+          ? t("admin.exams.gradingSavedPending", { n: String(res.stillPending), score: formatPercent(lang, Math.round(res.scorePercent * 10) / 10) })
+          : t("admin.exams.gradingSavedDone", { score: formatPercent(lang, Math.round(res.scorePercent * 10) / 10) }),
       });
       reload();
       onGraded();
@@ -184,7 +185,7 @@ export function AttemptDetailDialog({
           </DialogTitle>
           <DialogDescription>
             {attempt.scorePercent != null
-              ? t("admin.exams.attemptDetailScore", { score: `${Math.round(attempt.scorePercent * 10) / 10}%` })
+              ? t("admin.exams.attemptDetailScore", { score: formatPercent(lang, Math.round(attempt.scorePercent * 10) / 10) })
               : t("admin.exams.pendingGrading")}
             {attempt.gradingStatus === "pending" && ` · ${t("admin.exams.gradingNeeded")}`}
           </DialogDescription>

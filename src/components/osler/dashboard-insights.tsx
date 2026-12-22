@@ -18,6 +18,7 @@ import { FadeIn } from "@/components/osler/motion-primitives";
 import { todayLocal } from "@/lib/osler/tracker/logic";
 import { cn } from "@/lib/utils";
 import type { LucideIcon } from "lucide-react";
+import { formatPercent } from "@/lib/number-format";
 
 interface DashboardInsightsProps {
   progressRev: number;
@@ -54,7 +55,7 @@ function Widget({
 }
 
 export function DashboardInsights({ progressRev }: DashboardInsightsProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { navigate } = useOslerRouter();
 
   const { studyMinutes, weekMinutes } = React.useMemo(() => {
@@ -120,7 +121,7 @@ export function DashboardInsights({ progressRev }: DashboardInsightsProps) {
         {showAccuracy && (
           <Widget icon={TrendingUp} label={t("dash.insight.accuracy")} onClick={() => navigate("profile")}>
             <div className="flex items-center gap-2">
-              <span className="text-xl font-bold tabular-nums text-foreground">{accuracy[accuracy.length - 1]}%</span>
+              <span className="text-xl font-bold tabular-nums text-foreground">{formatPercent(lang, accuracy[accuracy.length - 1])}</span>
               {accuracy.length > 1 && (
                 <SparkTrend
                   data={accuracy}

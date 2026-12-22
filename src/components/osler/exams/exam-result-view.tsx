@@ -42,6 +42,7 @@ import { fetchExamAttemptResult, type ExamAttemptResult, type ExamResultQuestion
 import { LoadingState, PageHeader, SectionHeading, StatTile } from "@/components/osler/ui-primitives";
 import { Stagger, StaggerItem } from "@/components/osler/motion-primitives";
 import { useCountUp } from "@/hooks/use-count-up";
+import { formatPercent } from "@/lib/number-format";
 
 export interface ExamResultViewProps {
   examId: string;
@@ -82,7 +83,7 @@ export function ExamResultView({ examId, attemptId, onBack, onReview }: ExamResu
   }, [attemptId, data]);
 
   // Count-up animation for the hero score (reduced-motion safe).
-  const scoreCount = useCountUp(data ? Math.round(((data.correctCount ?? 0) / Math.max(1, data.totalQuestions ?? 0)) * 100) : 0, { suffix: "%" });
+  const scoreCount = useCountUp(data ? Math.round(((data.correctCount ?? 0) / Math.max(1, data.totalQuestions ?? 0)) * 100) : 0, lang === "ar" ? { prefix: "٪" } : { suffix: "%" });
 
   if (error) {
     return (
@@ -233,7 +234,7 @@ export function ExamResultView({ examId, attemptId, onBack, onReview }: ExamResu
                   <StatTile
                     compact
                     label={t("exam.result.passMarkLabel")}
-                    value={data.passingPercent != null ? `${data.passingPercent}%` : "—"}
+                    value={data.passingPercent != null ? formatPercent(lang, data.passingPercent) : "—"}
                     icon={Target}
                     color="warning"
                   />

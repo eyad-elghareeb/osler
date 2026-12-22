@@ -72,6 +72,7 @@ import { CATEGORIES, folderPathOf, isDraftsFolder } from "./types";
 import { parseContentPrefix } from "./folder-prefix";
 import type { DialogState } from "./use-content-actions";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
+import { formatPercent } from "@/lib/number-format";
 
 /** Shared with the ?create=<type> deep-link consumer in content-studio. */
 export const CONTENT_TYPE_IDS: ContentType[] = ["quiz", "bank", "flashcard", "written", "mixed", "osce", "library", "video", "exam"];
@@ -399,7 +400,7 @@ export function UploadDialog({
   onStagedUploaded: (info: { destination: string; keys: string[] }) => void;
   canAdmin: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { toast } = useToast();
   const [category, setCategory] = React.useState("qbank");
   const [subpath, setSubpath] = React.useState("");
@@ -562,7 +563,7 @@ export function UploadDialog({
             <div className="space-y-1">
               <div className="flex items-center gap-2 text-2xs text-muted-foreground">
                 <span className="min-w-0 flex-1 truncate font-mono">{progress.name}</span>
-                <span className="tabular-nums">{Math.round(progress.fraction * 100)}%</span>
+                <span className="tabular-nums">{formatPercent(lang, Math.round(progress.fraction * 100))}</span>
               </div>
               <div className="h-1 overflow-hidden rounded-full bg-muted">
                 <div

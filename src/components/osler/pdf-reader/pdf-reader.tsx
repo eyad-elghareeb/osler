@@ -40,6 +40,7 @@ import {
 } from "@/lib/osler/annotation-tools";
 import { notes as notesStore, settings } from "@/lib/osler/storage";
 import { toolDrawsInk } from "@/lib/osler/ink-input";
+import { formatPercent } from "@/lib/number-format";
 
 import type { InkAnchor, InkStroke } from "@/lib/osler/annotations";
 import { useI18n } from "../i18n-provider";
@@ -116,7 +117,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   // What marks are filed under. Falls back to the URL for a caller that has no
   // path, which the store then canonicalises.
   const source = React.useMemo(() => canonicalSourcePath(sourcePath ?? url) || url, [sourcePath, url]);
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const viewerRef = React.useRef<HTMLDivElement | null>(null);
   const handleRef = React.useRef<ViewerHandle | null>(null);
@@ -1244,7 +1245,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
                 className="flex h-8 items-center gap-1 rounded-xl px-1.5 text-[11px] font-medium tabular-nums text-white/60"
               >
                 <Rows3 className="size-4" />
-                {fitWidth ? t("pdf.reader.fit") : `${Math.round(scale * 100)}%`}
+                {fitWidth ? t("pdf.reader.fit") : formatPercent(lang, Math.round(scale * 100))}
               </button>
               <button
                 type="button"

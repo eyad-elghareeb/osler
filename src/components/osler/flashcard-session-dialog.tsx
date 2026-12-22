@@ -54,6 +54,7 @@ import {
   type RawReviewRecord,
 } from "@/lib/osler/srs";
 import { UNFILED, isFilterableBuckets, type SubdeckBucket } from "@/lib/osler/flashcard-decks";
+import { formatPercent } from "@/lib/number-format";
 
 /**
  * Session setup for a flashcard deck: which cards, how many, in what order.
@@ -135,7 +136,7 @@ export function FlashcardSessionDialog({
   loading = false,
   onStart,
 }: FlashcardSessionDialogProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
 
   const [kind, setKind] = React.useState<SessionKind>("schedule");
   const [scope, setScope] = React.useState<DeckScope>("due");
@@ -369,7 +370,7 @@ export function FlashcardSessionDialog({
                 <div className="flex items-center justify-between gap-3 text-xs">
                   <span className="font-medium text-foreground">{t("flash.session.coverage")}</span>
                   <span className="tabular-nums text-muted-foreground">
-                    {coverage}% · {count}/{coverageDenominator}
+                    {formatPercent(lang, coverage)} · {count}/{coverageDenominator}
                   </span>
                 </div>
                 <MetricBar value={coverage} label={t("flash.session.coverage")} className="mt-2" />

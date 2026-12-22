@@ -31,6 +31,7 @@ import {
   updateItem,
 } from "@/lib/osler/tracker";
 import { colorSoft, colorVar } from "./color-token";
+import { formatPercent } from "@/lib/number-format";
 
 export interface TableViewProps {
   board: TrackerBoard;
@@ -378,13 +379,13 @@ function FieldSelect({ item, board, fieldId }: { item: TrackerItem; board: Track
 }
 
 function ProgressCell({ item }: { item: TrackerItem }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const progress = todoProgress(item);
   if (progress) {
     const pct = Math.round((progress.done / progress.total) * 100);
     return (
       <span className="tabular-nums text-xs text-muted-foreground" title={t("studyTracker.stats.todos")}>
-        {pct}%
+        {formatPercent(lang, pct)}
       </span>
     );
   }

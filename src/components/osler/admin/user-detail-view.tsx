@@ -67,6 +67,7 @@ import {
 import { SectionHeading, LoadingState, EmptyState, StatTile, AnimatedDisclosure } from "@/components/osler/ui-primitives";
 import { useToast } from "@/hooks/use-toast";
 import { dateLocale } from "@/lib/osler/i18n";
+import { formatPercent } from "@/lib/number-format";
 
 interface UserDetailViewProps {
   userId: string;
@@ -750,7 +751,7 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
                     <td className="px-3 py-2.5 tabular-nums">
                       {a.status === "in_progress" || a.scorePercent == null
                         ? "—"
-                        : `${Math.round(a.scorePercent * 10) / 10}%`}
+                        : formatPercent(lang, Math.round(a.scorePercent * 10) / 10)}
                     </td>
                     <td className="px-3 py-2.5 text-muted-foreground hidden sm:table-cell">
                       {a.submittedAt == null ? "—" : new Date(a.submittedAt).toLocaleDateString(dateLocale(lang))}

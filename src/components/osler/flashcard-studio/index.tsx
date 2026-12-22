@@ -52,6 +52,7 @@ import { useShortcutBindings } from "@/hooks/use-shortcuts";
 import { isTextInput } from "@/lib/osler/shortcuts";
 import { matchSingleChordBinding } from "@/components/osler/qbank/shared";
 import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
+import { formatPercent } from "@/lib/number-format";
 
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -165,7 +166,7 @@ function FlashcardStudioInner({
   const onNavigateHome = propOnNavigateHome || (() => navigate("dashboard"));
   const onNavigateBack = propOnNavigateBack || (() => navigate("learn"));
 
-  const { t, rtl, contentFilter } = useI18n();
+  const { t, rtl, contentFilter, lang } = useI18n();
   const { toast } = useToast();
   const { cloudSession } = useOslerSession();
   const {
@@ -1603,7 +1604,7 @@ function FlashcardStudioInner({
             <div className="rounded-lg bg-muted/40 px-2 py-2 text-center">
               <div className="flex items-center justify-center gap-1 text-sm font-bold tabular-nums">
                 <TrendingUp className="size-3.5 text-success" />
-                {stats.accuracy !== null ? `${stats.accuracy}%` : "—"}
+                {stats.accuracy !== null ? formatPercent(lang, stats.accuracy) : "—"}
               </div>
               <div className="text-2xs text-muted-foreground">{t("flash.home.accuracy")}</div>
             </div>
@@ -1827,7 +1828,7 @@ function FlashcardStudioInner({
               <div className="text-2xs text-muted-foreground mt-1">{t("flash.session.reviewed")}</div>
             </div>
             <div className="bg-card border border-border rounded-xl p-4">
-              <div className="text-2xl font-bold tracking-tight tabular-nums text-success">{accuracy}%</div>
+              <div className="text-2xl font-bold tracking-tight tabular-nums text-success">{formatPercent(lang, accuracy)}</div>
               <div className="text-2xs text-muted-foreground mt-1">{t("flash.session.accuracy")}</div>
             </div>
             <div className="bg-card border border-border rounded-xl p-4">

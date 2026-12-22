@@ -83,7 +83,14 @@ export function useCountUp(
     }
     if (onceKey) playedOnceKeys.add(onceKey);
 
-    if (prefersReducedMotion()) return;
+    // Snap, don't just bail: the initial state was formatted with the
+    // prefix/suffix of the first render, so a language flip (Arabic puts
+    // the percent sign before the number) would otherwise leave the old
+    // sign in place for reduced-motion users.
+    if (prefersReducedMotion()) {
+      setDisplay(format(value));
+      return;
+    }
 
     const el = ref.current;
     let startTime: number | null = null;

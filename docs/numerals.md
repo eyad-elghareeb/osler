@@ -27,6 +27,22 @@ Arabic included. Not `١, ٢, ٣`.
 - **The PDF exporter:** `src/lib/osler/pdf/doc.ts` uses the same tag for dates
   and plain `String(n)` for figures, so a printed exam and the screen agree.
 
+## Percentages: the sign goes before the number in Arabic
+
+**Decision, recorded:** English prints `50%`; Arabic prints `٪50` — the
+Arabic percent sign (U+066A) before the (Western) digits, in logical order.
+`Intl` percent formatting does not produce this (`ar-EG-u-nu-latn` prints
+the Latin `%` after the digits), so percentages go through
+`formatPercent(lang, value)` in `src/lib/number-format.ts`, never a
+hand-written `` `${x}%` ``. The Arabic form is bidi-isolated by default so
+a surrounding Arabic sentence cannot reorder the sign away from its
+digits; plain-text destinations (the PDF exporter, share-card canvas)
+pass `{ isolate: false }`, and the PDF draws it in Cairo, the only
+registered family carrying U+066A. In the Arabic dictionary the sign sits
+before the placeholder (`٪{n}`) and `translate()` folds it into the
+placeholder's isolate. Count-up stats are the one place the sign is a
+prefix/suffix pair instead (`useCountUp`), because the figure animates.
+
 ## Changing this decision
 
 Change `AR_DATE_LOCALE`, the literal in `tracker/logic.ts`, and this file

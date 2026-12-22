@@ -52,6 +52,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
+import { formatPercent } from "@/lib/number-format";
 
 
 
@@ -149,6 +150,7 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
     if (top3.length === 0) return;
     haptic("selection");
     setCardSpec(specFromExamTop3({
+      lang,
       siteName: getSiteName(),
       examTitle: exam.title,
       top3,
@@ -337,7 +339,7 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
               />
               <StatTile
                 label={t("admin.exams.statAvg")}
-                value={data.summary.avgScorePercent != null ? `${Math.round(data.summary.avgScorePercent * 10) / 10}%` : "—"}
+                value={data.summary.avgScorePercent != null ? formatPercent(lang, Math.round(data.summary.avgScorePercent * 10) / 10) : "—"}
                 icon={BarChart3}
                 color="info"
                 compact
@@ -372,7 +374,7 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
                         <p className="truncate text-sm font-medium">{row.name}</p>
                         <p className="text-2xs text-muted-foreground">{t("admin.exams.rank", { n: String(index + 1) })}</p>
                       </div>
-                      <span className="text-sm font-bold tabular-nums text-success">{Math.round(row.score)}%</span>
+                      <span className="text-sm font-bold tabular-nums text-success">{formatPercent(lang, Math.round(row.score))}</span>
                     </div>
                   ))}
                 </div>
@@ -422,7 +424,7 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
                         a.scorePercent != null ? (
                           <div className="min-w-[120px]">
                             <div className="mb-1 flex items-center justify-between text-xs tabular-nums">
-                              <span className="font-semibold">{Math.round(a.scorePercent * 10) / 10}%</span>
+                              <span className="font-semibold">{formatPercent(lang, Math.round(a.scorePercent * 10) / 10)}</span>
                               <span className="text-muted-foreground">
                                 {a.correctCount ?? "—"}/{a.totalQuestions ?? "—"}
                               </span>
@@ -527,7 +529,7 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
                             <td className="px-3 py-2.5">
                               <div className="flex items-center gap-2">
                                 <MetricBar value={rate} color={rate >= 60 ? "success" : rate >= 40 ? "warning" : "destructive"} className="flex-1" />
-                                <span className="w-9 text-end tabular-nums text-muted-foreground">{q.avgScorePercent != null ? `${rate}%` : "—"}</span>
+                                <span className="w-9 text-end tabular-nums text-muted-foreground">{q.avgScorePercent != null ? formatPercent(lang, rate) : "—"}</span>
                               </div>
                             </td>
                           </tr>

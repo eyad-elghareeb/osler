@@ -48,6 +48,7 @@ import {
   StatTile,
   HubSkeleton,
 } from "./ui-primitives";
+import { formatPercent } from "@/lib/number-format";
 
 import { useCountUp } from "@/hooks/use-count-up";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -103,7 +104,7 @@ export function Dashboard({
   onOpenPack: propOnOpenPack,
   onOpenArticle: propOnOpenArticle,
 }: DashboardProps) {
-  const { t, rtl } = useI18n();
+  const { t, rtl, lang } = useI18n();
   const session = useOslerSession();
   const { navigate, prefetch } = useOslerRouter();
   // Quick actions mirror the surfaces this instance actually has. The gate hook
@@ -392,7 +393,7 @@ export function Dashboard({
   const packsCount = useCountUp(stats.packs ?? 0, { onceKey: "dash-packs" });
   const attemptedCount = useCountUp(stats.attempted ?? 0, { onceKey: "dash-attempted" });
   const correctCount = useCountUp(stats.correct ?? 0, { onceKey: "dash-correct" });
-  const accuracyCount = useCountUp(accuracy, { suffix: "%", onceKey: "dash-accuracy" });
+  const accuracyCount = useCountUp(accuracy, { ...(lang === "ar" ? { prefix: "٪" } : { suffix: "%" }), onceKey: "dash-accuracy" });
 
   const [articleCount, setArticleCount] = React.useState(() => getCachedAllArticles()?.length ?? 0);
   const [videoCount, setVideoCount] = React.useState(() => getCachedVideoCount() ?? 0);
@@ -572,10 +573,12 @@ export function Dashboard({
                     />
                   </div>
                   <span className="text-2xs text-muted-foreground tabular-nums whitespace-nowrap">
-                    {activeSession.total > 0
-                      ? Math.round(((activeSession.current + 1) / activeSession.total) * 100)
-                      : 0}
-                    %
+                    {formatPercent(
+                      lang,
+                      activeSession.total > 0
+                        ? Math.round(((activeSession.current + 1) / activeSession.total) * 100)
+                        : 0,
+                    )}
                   </span>
                 </div>
               </div>
@@ -931,7 +934,7 @@ function ContinueHeroCard({
                 />
               </div>
               <span className="text-2xs text-muted-foreground tabular-nums whitespace-nowrap">
-                {videoPct}%
+                {formatPercent(lang, videoPct)}
               </span>
             </div>
           )}

@@ -21,7 +21,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { ChartCard, MetricBar, StatTile } from "@/components/osler/ui-primitives";
 import { ChartEmpty, ChartLoading } from "@/components/osler/analytics-primitives";
 import { cn } from "@/lib/utils";
-import { formatNumber } from "@/lib/number-format";
+import { formatNumber, formatPercent } from "@/lib/number-format";
 import {
   questionQualityApi,
   type QuestionQualityItem,
@@ -36,9 +36,9 @@ const SEVERITY_TONE: Record<Severity, string> = {
   low: "bg-muted text-muted-foreground border-border",
 };
 
-function pct(value: number | null): string {
+function pct(lang: string, value: number | null): string {
   if (value == null || !Number.isFinite(value)) return "—";
-  return `${Math.round(value * 100)}%`;
+  return formatPercent(lang, Math.round(value * 100));
 }
 
 function seconds(ms: number | null): string {
@@ -59,7 +59,7 @@ function compareItems(a: QuestionQualityItem, b: QuestionQualityItem): number {
 }
 
 export function AnalyticsQuestionQualityPanel() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [packs, setPacks] = useState<QuestionQualityPack[] | null>(null);
   const [pack, setPack] = useState("");
   const [items, setItems] = useState<QuestionQualityItem[] | null>(null);
@@ -168,7 +168,7 @@ export function AnalyticsQuestionQualityPanel() {
               <StatTile compact label={t("admin.analytics.qq.kpi.items")} value={formatNumber(totals.items)} icon={ListChecks} color="info" />
               <StatTile compact label={t("admin.analytics.qq.kpi.flagged")} value={formatNumber(totals.flagged)} icon={AlertTriangle} color={totals.flagged > 0 ? "warning" : "success"} />
               <StatTile compact label={t("admin.analytics.qq.kpi.high")} value={formatNumber(totals.high)} icon={Target} color={totals.high > 0 ? "destructive" : "success"} />
-              <StatTile compact label={t("admin.analytics.qq.kpi.meanP")} value={pct(totals.meanP)} icon={Target} color="primary" />
+              <StatTile compact label={t("admin.analytics.qq.kpi.meanP")} value={pct(lang, totals.meanP)} icon={Target} color="primary" />
             </div>
           )}
 
@@ -207,7 +207,7 @@ export function AnalyticsQuestionQualityPanel() {
                       <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
                         n={formatNumber(item.attempts)}
                       </span>
-                      <span className="w-12 shrink-0 text-end font-mono text-xs tabular-nums">{pct(item.difficulty)}</span>
+                      <span className="w-12 shrink-0 text-end font-mono text-xs tabular-nums">{pct(lang, item.difficulty)}</span>
                       <span className="w-14 shrink-0 text-end font-mono text-xs tabular-nums text-muted-foreground">
                         {item.discrimination == null ? "—" : item.discrimination.toFixed(2)}
                       </span>
@@ -217,9 +217,9 @@ export function AnalyticsQuestionQualityPanel() {
                       <div className="space-y-3 border-t border-border bg-muted/30 px-3 py-3">
                         <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
                           <span>{t("admin.analytics.qq.col.attempts")}: {formatNumber(item.attempts)}</span>
-                          <span>{t("admin.analytics.qq.col.skip")}: {pct(item.skipRate)}</span>
-                          <span>{t("admin.analytics.qq.col.flag")}: {pct(item.flagRate)}</span>
-                          <span>{t("admin.analytics.qq.col.reveal")}: {pct(item.revealRate)}</span>
+                          <span>{t("admin.analytics.qq.col.skip")}: {pct(lang, item.skipRate)}</span>
+                          <span>{t("admin.analytics.qq.col.flag")}: {pct(lang, item.flagRate)}</span>
+                          <span>{t("admin.analytics.qq.col.reveal")}: {pct(lang, item.revealRate)}</span>
                           <span className="inline-flex items-center gap-1">
                             <Clock className="size-3" />
                             {t("admin.analytics.qq.col.p50")}: {seconds(item.p50Ms)}
@@ -258,9 +258,9 @@ export function AnalyticsQuestionQualityPanel() {
                                   {t("admin.analytics.qq.option", { n: String(o.index + 1) })}
                                 </span>
                                 <MetricBar value={o.share} max={1} color="primary" label={`${o.index + 1}`} className="min-w-16 flex-1" />
-                                <span className="w-10 shrink-0 text-end font-mono text-2xs tabular-nums">{pct(o.share)}</span>
+                                <span className="w-10 shrink-0 text-end font-mono text-2xs tabular-nums">{pct(lang, o.share)}</span>
                                 <span className="w-20 shrink-0 text-end font-mono text-2xs tabular-nums text-muted-foreground">
-                                  {t("admin.analytics.qq.upper")}: {pct(o.upperShare)}
+                                  {t("admin.analytics.qq.upper")}: {pct(lang, o.upperShare)}
                                 </span>
                               </li>
                             ))}

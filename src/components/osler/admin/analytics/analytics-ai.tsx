@@ -1,7 +1,7 @@
 "use client";
 
 import { Sparkles, Users } from "lucide-react";
-import { formatNumber } from "@/lib/number-format";
+import { formatNumber, formatPercent } from "@/lib/number-format";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { ChartCard, MetricBar } from "@/components/osler/ui-primitives";
 import { ChartEmpty, ChartLoading } from "@/components/osler/analytics-primitives";
@@ -13,7 +13,7 @@ interface AnalyticsAiPanelProps {
 }
 
 export function AnalyticsAiPanel({ data, loading }: AnalyticsAiPanelProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
 
   const maxModelUsers = data?.models.reduce((m, r) => Math.max(m, r.users), 0) ?? 0;
 
@@ -41,7 +41,7 @@ export function AnalyticsAiPanel({ data, loading }: AnalyticsAiPanelProps) {
           <div>
             <div className="flex items-baseline gap-2">
               <span className="text-2xl font-bold tracking-tight tabular-nums">
-                {formatNumber(data.keys.pct, { maximumFractionDigits: 1 })}%
+                {formatPercent(lang, formatNumber(data.keys.pct, { maximumFractionDigits: 1 }))}
               </span>
               <span className="text-xs text-muted-foreground">
                 {t("admin.analytics.ai.keysShare", {
@@ -65,7 +65,7 @@ export function AnalyticsAiPanel({ data, loading }: AnalyticsAiPanelProps) {
                 { value: data.usage.proxyCalls, label: t("admin.analytics.ai.proxyCalls") },
                 { value: data.usage.aiSessions, label: t("admin.analytics.ai.aiSessions") },
                 {
-                  value: `${formatNumber(data.usage.aiSessionPct, { maximumFractionDigits: 1 })}%`,
+                  value: formatPercent(lang, formatNumber(data.usage.aiSessionPct, { maximumFractionDigits: 1 })),
                   label: t("admin.analytics.ai.aiSessionShare"),
                 },
               ] as const

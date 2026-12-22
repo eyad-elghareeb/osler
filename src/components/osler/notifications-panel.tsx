@@ -46,6 +46,7 @@ import { isContentMuted, setContentMuted } from "@/lib/osler/notifications";
 import { OPEN_CONTENT_CHANGES_EVENT } from "@/lib/osler/content-edits";
 import type { ContentPackRef, OslerNotification } from "@/lib/osler/notifications";
 import { dateLocale, type UiLang } from "@/lib/osler/i18n";
+import { formatPercent } from "@/lib/number-format";
 
 const STATUS_BADGE_CLASS: Record<string, string> = {
   open: "bg-warning-soft text-warning border-warning/30",
@@ -381,7 +382,7 @@ function NotificationRow({
       : item.kind === "exam"
         ? t("notif.examBody", {
             exam: item.examTitle ?? item.title ?? "",
-            score: item.examScorePercent != null ? `${Math.round(item.examScorePercent * 10) / 10}%` : "—",
+            score: item.examScorePercent != null ? formatPercent(lang, Math.round(item.examScorePercent * 10) / 10) : "—",
           })
         : lang === "ar" && item.bodyAr
           ? item.bodyAr

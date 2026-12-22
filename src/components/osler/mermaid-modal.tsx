@@ -8,6 +8,7 @@ import { useI18n } from "./i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { downloadBlob } from "@/lib/osler/download";
+import { formatPercent } from "@/lib/number-format";
 
 interface MermaidModalProps {
   svg: string;
@@ -16,7 +17,7 @@ interface MermaidModalProps {
 }
 
 export function MermaidModal({ svg, title, onClose }: MermaidModalProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [scale, setScale] = React.useState(1);
   const [isPanning, setIsPanning] = React.useState(false);
   const [offset, setOffset] = React.useState({ x: 0, y: 0 });
@@ -115,7 +116,7 @@ export function MermaidModal({ svg, title, onClose }: MermaidModalProps) {
             className="text-xs font-mono tabular-nums px-2 h-9 rounded-lg hover:bg-muted text-muted-foreground min-w-[3rem]"
             title={t("library.zoomReset")}
           >
-            {Math.round(scale * 100)}%
+            {formatPercent(lang, Math.round(scale * 100))}
           </button>
           <button
             onClick={zoomIn}

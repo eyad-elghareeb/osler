@@ -82,6 +82,19 @@ eq(
 );
 eq(translate("ar", "learn.count.flashcards", { n: "  " }, { isolate: true }), "   بطاقة", "a blank value is not isolated");
 
+/* -- Arabic percent sign -------------------------------------------- */
+// The sign goes before its number (٪50) and travels inside the isolate
+// with the digits; outside it, the bidi algorithm would park it on the
+// far side of the number.
+const arPercent = translate("ar", "qbank.session.accuracy", { pct: 50 }, { isolate: true });
+ok(arPercent.includes(`${FSI}٪50${PDI}`), "Arabic percent sign is isolated together with its number");
+eq(
+  translate("ar", "qbank.session.accuracy", { pct: 50 }),
+  arPercent.split(FSI).join("").split(PDI).join(""),
+  "the PDF path prints the same ٪50 without isolates",
+);
+eq(translate("en", "qbank.session.accuracy", { pct: 50 }), "Accuracy: 50%", "English keeps 50%");
+
 /* -- Lists ---------------------------------------------------------- */
 const tips = translateList("en", "settings.shortcuts.tips");
 ok(Array.isArray(tips) && tips.length > 0, "a list key returns its entries");

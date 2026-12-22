@@ -59,6 +59,7 @@ import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { MOTION_TRANSITION, MOTION_SPRING, MOTION_DURATION, MOTION_EASE_CSS } from "@/lib/osler/motion";
 import { renderMermaidInFrame } from "@/lib/osler/mermaid-frame";
+import { formatPercent } from "@/lib/number-format";
 
 // ── Data model ─────────────────────────────────────────────────────────────
 
@@ -614,7 +615,7 @@ export interface MermaidEditorModalProps {
 }
 
 export function MermaidEditorModal({ open, initialCode, onSave, onClose }: MermaidEditorModalProps) {
-  const { t, rtl } = useI18n();
+  const { t, rtl, lang } = useI18n();
 
   const buildInitial = React.useCallback(() => {
     if (initialCode.trim()) {
@@ -1041,7 +1042,7 @@ export function MermaidEditorModal({ open, initialCode, onSave, onClose }: Merma
                 title={t("admin.mermaid.zoomReset")}
                 aria-label={t("admin.mermaid.zoomReset")}
               >
-                {Math.round(zoom * 100)}%
+                {formatPercent(lang, Math.round(zoom * 100))}
               </button>
               <button
                 type="button"

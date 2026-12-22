@@ -44,6 +44,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
+import { formatPercent } from "@/lib/number-format";
 
 
 
@@ -359,7 +360,7 @@ export function GradingImportDialog({ open, onOpenChange, onImported }: { open: 
 
 /** One attempt in the queue: header + every written item with grading inputs. */
 export function GradingCard({ entry, locale, onGraded }: { entry: AdminExamGradingEntry; locale: string; onGraded: () => void }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [scores, setScores] = React.useState<Record<string, string>>(() => {
     const out: Record<string, string> = {};
     for (const w of entry.written) {
@@ -396,8 +397,8 @@ export function GradingCard({ entry, locale, onGraded }: { entry: AdminExamGradi
       toast({
         title: t("admin.exams.gradingSaved"),
         description: res.stillPending > 0
-          ? t("admin.exams.gradingSavedPending", { n: String(res.stillPending), score: `${Math.round(res.scorePercent * 10) / 10}%` })
-          : t("admin.exams.gradingSavedDone", { score: `${Math.round(res.scorePercent * 10) / 10}%` }),
+          ? t("admin.exams.gradingSavedPending", { n: String(res.stillPending), score: formatPercent(lang, Math.round(res.scorePercent * 10) / 10) })
+          : t("admin.exams.gradingSavedDone", { score: formatPercent(lang, Math.round(res.scorePercent * 10) / 10) }),
       });
       onGraded();
     } catch (err) {

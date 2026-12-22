@@ -14,6 +14,7 @@ import {
 } from "./shared";
 import { freshId } from "@/components/osler/admin/editors/item-clipboard";
 import { uploadVideoForEditor, isVideoFile, formatBytes } from "@/components/osler/admin/editors/video-upload";
+import { formatPercent } from "@/lib/number-format";
 
 /**
  * Structured content editors — full React port of
@@ -396,7 +397,7 @@ function R2SourceField({
   r2KeyBase?: string;
   rawR2Key?: string;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { toast } = useToast();
   const fileRef = React.useRef<HTMLInputElement>(null);
   const [progress, setProgress] = React.useState<number | null>(null);
@@ -455,7 +456,7 @@ function R2SourceField({
               />
             </div>
             <span className="text-xs tabular-nums text-muted-foreground w-9 text-end">
-              {Math.round(progress * 100)}%
+              {formatPercent(lang, Math.round(progress * 100))}
             </span>
           </div>
         ) : !readOnly && (

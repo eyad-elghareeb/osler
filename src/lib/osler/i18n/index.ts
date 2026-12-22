@@ -293,9 +293,17 @@ export function translate(
       // Replacer function prevents `$&`, `$'` and backticks in user data
       // from being interpreted as replacement patterns.
       const raw = String(v);
+      // Arabic writes the percent sign before its number (`٪{n}` — see
+      // `formatPercent` in `@/lib/number-format`). The sign has to travel
+      // INSIDE the isolate with the digits: left outside, it is a European
+      // terminator separated from its number by the isolate boundary, and
+      // the bidi algorithm parks it on the far side of the digits.
       value = value.replace(
-        new RegExp(`\\{${k}\\}`, "g"),
-        () => (opts?.isolate ? isolateFor(lang, raw) : raw),
+        new RegExp(`(٪)?\\{${k}\\}`, "g"),
+        (_match, sign: string | undefined) => {
+          const substituted = sign ? `${sign}${raw}` : raw;
+          return opts?.isolate ? isolateFor(lang, substituted) : substituted;
+        },
       );
     }
   }

@@ -28,6 +28,7 @@ import {
   topicInsights,
   type InsightBucket,
 } from "./results-analytics";
+import { formatPercent } from "@/lib/number-format";
 
 /** Difficulty bucket → i18n label key. */
 const DIFFICULTY_LABEL_KEY = {
@@ -39,8 +40,9 @@ const DIFFICULTY_LABEL_KEY = {
 /** Accuracy ring for one mastery row — the count beside it keeps small
  *  samples honest (a full ring on 1/1 reads as "one question", not mastery). */
 function Donut({ pct, tone }: { pct: number; tone: "success" | "warning" | "destructive" }) {
+  const { lang } = useI18n();
   return (
-    <span role="img" aria-label={`${pct}%`} className="relative inline-flex size-10 shrink-0">
+    <span role="img" aria-label={formatPercent(lang, pct)} className="relative inline-flex size-10 shrink-0">
       <svg viewBox="0 0 36 36" aria-hidden className="size-10 -rotate-90">
         <circle
           cx="18"
@@ -74,7 +76,7 @@ function Donut({ pct, tone }: { pct: number; tone: "success" | "warning" | "dest
           tone === "destructive" && "text-destructive",
         )}
       >
-        {pct}%
+        {formatPercent(lang, pct)}
       </span>
     </span>
   );
@@ -115,7 +117,7 @@ function InsightRow({
   sessionAvgMs: number | null;
   onSelect: (index: number) => void;
 }) {
-  const { t, rtl } = useI18n();
+  const { t, rtl, lang } = useI18n();
   const [open, setOpen] = React.useState(false);
   const pct = bucket.answered > 0 ? Math.round((bucket.correct / bucket.answered) * 100) : 0;
   const tone = pct >= 70 ? "success" : pct >= 50 ? "warning" : "destructive";
@@ -273,7 +275,7 @@ export function ResultsView({
   onReview: (index?: number) => void;
   onNextBlock?: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [pdfDialogOpen, setPdfDialogOpen] = React.useState(false);
   const [filter, setFilter] = React.useState<ReviewFilter>("all");
 
@@ -318,7 +320,7 @@ export function ResultsView({
   const VerdictIcon = pct >= 70 ? Trophy : pct >= 50 ? Target : RotateCcw;
 
   // Count-up animation for the hero score (reduced-motion safe).
-  const scoreCount = useCountUp(pct, { suffix: "%" });
+  const scoreCount = useCountUp(pct, lang === "ar" ? { prefix: "٪" } : { suffix: "%" });
 
   // Apple §13 multimodal feedback: one outcome haptic on the reveal moment,
   // fired once per finished session — success / warning / error matches the
@@ -494,7 +496,7 @@ export function ResultsView({
                         )}
                       >
                         {t("qbank.results.vsPrevious", {
-                          delta: `${vsPrev >= 0 ? "+" : "−"}${Math.abs(vsPrev)}%`,
+                          delta: formatPercent(lang, `${vsPrev >= 0 ? "+" : "−"}${Math.abs(vsPrev)}`),
                         })}
                       </span>
                     )}
