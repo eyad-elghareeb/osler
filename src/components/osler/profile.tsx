@@ -58,7 +58,7 @@ import { formatPercent } from "@/lib/number-format";
 
 import { withChunkBoundary } from "./lazy-tools";
 import { resilientImport } from "@/lib/osler/dynamic-import";
-// Split: the sync modal pulls PeerJS + MQTT (+QR) — ~160KB that has no
+// Split: the sync modal pulls PeerJS + MQTT — ~160KB that has no
 // business parsing on profile open. Loads on first open instead; the open
 // animation covers the fetch, and the chunk stays cached afterwards.
 import { P2P_SYNC_ENABLED } from "@/lib/osler/sync/p2p-guard";

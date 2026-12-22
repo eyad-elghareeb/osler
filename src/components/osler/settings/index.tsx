@@ -41,7 +41,7 @@ const SECTIONS: SectionMeta[] = [
   { id: "flashcards", labelKey: "flash.settings.title",       descriptionKey: "flash.settings.subtitle",           icon: Layers,       keywords: "flashcard card typography font size spacing algorithm sm2 scheduler interval align width study" },
   { id: "shortcuts", labelKey: "settings.section.shortcuts", descriptionKey: "settings.section.shortcuts.desc",  icon: Keyboard,     keywords: "keyboard shortcuts hotkeys bindings" },
   { id: "downloads", labelKey: "settings.section.downloads", descriptionKey: "settings.section.downloads.desc",  icon: Download,     keywords: "downloads offline cache storage service worker" },
-  { id: "sync",      labelKey: "settings.section.sync",      descriptionKey: "settings.section.sync.desc",       icon: Smartphone,   keywords: "sync peer webrtc qr sync devices" },
+  { id: "sync",      labelKey: "settings.section.sync",      descriptionKey: "settings.section.sync.desc",       icon: Smartphone,   keywords: "sync peer webrtc devices" },
   { id: "native",    labelKey: "settings.section.native",    descriptionKey: "settings.section.native.desc",     icon: Vibrate,  keywords: "native haptics view transitions wake lock network animations blur frosted" },
   { id: "privacy",   labelKey: "settings.section.privacy",   descriptionKey: "settings.section.privacy.desc",   icon: ShieldCheck, keywords: "privacy analytics opt out telemetry tracking do not track dnt data collection" },
   { id: "support",   labelKey: "settings.section.support",   descriptionKey: "settings.section.support.desc",    icon: LifeBuoy,     keywords: "support help report problem bug ticket feedback contact admin issue" },

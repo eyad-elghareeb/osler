@@ -13,7 +13,7 @@
  *   1. `decoding="async"` is required.
  *   2. `loading="lazy"` is required unless a `// img-eager-ok: <why>` line sits
  *      directly above the tag. Eager is correct for something that must paint
- *      with the first frame (a QR code being scanned, a photo viewer, a cover
+ *      with the first frame (a photo viewer, a cover
  *      shown while the book loads, the export logo preview).
  *
  * Comment and doc mentions of `<img` are skipped: a real JSX element is the
