@@ -998,6 +998,7 @@ export const ar = {
     "uworld.questionId": "رقم السؤال: {id}",
     "qid.question": "سؤال {n}",
     "qid.ticket": "تذكرة {n}",
+    "qid.localId": "رقم السؤال: {id}",
     "qid.copy": "نسخ الرقم",
     "qid.copied": "تم نسخ الرقم",
     "uworld.mark": "تعليم",

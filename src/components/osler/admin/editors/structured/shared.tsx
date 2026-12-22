@@ -763,6 +763,7 @@ export const ItemRow = React.memo(function ItemRow({
               );
             }}
             title={t("qid.copy")}
+            data-qid-copy={qid}
             className="shrink-0 rounded border border-border/70 bg-muted/40 px-1.5 py-0 font-mono text-2xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
           >
             {t("admin.content.qidLabel", { n: qid })}

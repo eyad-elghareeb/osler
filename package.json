@@ -73,6 +73,7 @@
     "test:qbank-pool": "node scripts/test-qbank-pool.mjs",
     "test:question-refs": "node scripts/test-question-refs.mjs",
     "test:qid": "node scripts/test-qid.mjs",
+    "test:qid-roundtrip": "node scripts/test-qid-roundtrip.mjs",
     "backfill:qids": "node scripts/backfill-question-qids.mjs",
     "test:labs-overlay": "node scripts/test-labs-overlay.mjs",
     "test:nbme-mode": "node scripts/test-nbme-mode.mjs",

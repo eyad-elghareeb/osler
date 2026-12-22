@@ -694,7 +694,7 @@ export function UWorldQuizView(props: Props) {
                 page or a pack-local number the way "1042" can. Content
                 published before the corpus was numbered falls back to the
                 pack-local id, which the old label already named as such. */}
-            <small>{q.qid ? t("qid.question", { n: q.qid }) : t("uworld.questionId", { id: q.id })}</small>
+            <small>{q.qid ? t("qid.question", { n: q.qid }) : t("qid.localId", { id: q.id })}</small>
           </div>
           <label className="mark">
             <input type="checkbox" checked={flagged} onChange={() => { haptic("selection"); onToggleFlag(); }} />

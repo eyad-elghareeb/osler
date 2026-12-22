@@ -43,6 +43,9 @@ interface ReviewRow {
   /** The question's site-wide number, when its content carries one. Shown as
    *  a labelled chip so a student can quote the row in a report. */
   qid?: string;
+  /** The pack-local id, shown in the same words the session bar uses when the
+   *  pack has no number yet - the row must still say which question it is. */
+  localId: string;
   ranked: RankedReview;
   packTitle: string;
   stem: string;
@@ -161,6 +164,7 @@ export function ReviewTab() {
           return {
             key: `${item.candidate.uid}:${item.candidate.id}`,
             qid: question?.qid,
+            localId: question?.id ?? item.candidate.id,
             ranked: item,
             packTitle: titleByUid.get(item.candidate.uid) ?? "",
             stem: cramStem(question?.stem ?? ""),
@@ -350,11 +354,13 @@ export function ReviewTab() {
                       <span className="text-success" dir="auto">{row.answerText || t("review.noAnswer")}</span>
                     </p>
                     <p className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-                      {row.qid ? (
-                        <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground" dir="auto">
-                          {t("qid.question", { n: row.qid })}
-                        </span>
-                      ) : null}
+                      {/* Same identity the session bar shows, in the same
+                          words: the number when the pack has one, otherwise
+                          the local id, named as local. A review row with no
+                          identity is a row a student cannot report. */}
+                      <span data-qid-chip className="rounded bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground" dir="auto">
+                        {row.qid ? t("qid.question", { n: row.qid }) : t("qid.localId", { id: row.localId })}
+                      </span>
                       <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground" dir="auto">
                         {reasonText(row.ranked.reason, row.packTitle)}
                       </span>

@@ -73,6 +73,58 @@ async function startPack(page) {
   if (await confirm.count()) await confirm.click().catch(() => {});
 }
 
+
+/**
+ * Make one pack weighted, so the Review tab exists at all.
+ *
+ * The tab is gated on the instance having at least one weighted file
+ * (`treeHasWeightedFile`), and no shipped pack carries a weight - a student's
+ * Review tab is empty on a fresh install by design. Stubbing the manifest is
+ * the same thing an admin does by setting a review weight, without the click
+ * path through the studio.
+ */
+async function weightOnePack(page) {
+  await page.route("**/osler-content/qbank/manifest.json*", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const walk = (nodes) => {
+      for (const node of Array.isArray(nodes) ? nodes : []) {
+        if (Array.isArray(node?.files) && node.files.length && !node.reviewWeight) {
+          node.reviewWeight = 60;
+          return true;
+        }
+        if (Array.isArray(node?.items) && walk(node.items)) return true;
+      }
+      return false;
+    };
+    walk(body.items);
+    await route.fulfill({ response, json: body });
+  });
+}
+
+/** Serve one pack without any `qid` field: the pre-stamp state. */
+async function stripPackNumbers(page, packPath) {
+  await page.route(`**/osler-content/qbank/${packPath}/questions.json*`, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const strip = (item) => {
+      if (item && typeof item === "object") {
+        delete item.qid;
+        for (const value of Object.values(item)) if (Array.isArray(value)) value.forEach(strip);
+      }
+    };
+    strip(body);
+    await route.fulfill({ response, json: body });
+  });
+}
+
+/** Every identity chip the review list is showing, as text. */
+async function reviewChips(page) {
+  const chip = page.locator("[data-qid-chip]").first();
+  await chip.waitFor({ timeout: 60_000 });
+  return (await page.locator("[data-qid-chip]").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
+}
+
 /** The bar's own line: the small print under "Question N of M". */
 async function barLine(page) {
   const bar = page.locator(".tb-info").first();
@@ -200,6 +252,115 @@ export const qidSurfacesSpec = {
           throw new Error(`the fallback rendered a missing value as text: ${line.slice(0, 200)}`);
         }
         return `an unnumbered pack reads "${line.slice(0, 80)}" - the local id, named as local`;
+      },
+    },
+    {
+      name: "the review list carries the same number, with its word",
+      covers: ["/qbank"],
+      role: "student",
+      async run({ page }) {
+        // The review list is the second place a student meets a question, and
+        // a row that shows a different identity from the session bar (or none)
+        // is a row they cannot report. It sits behind the review gate, so the
+        // gate is opened by weighting a pack rather than skipped.
+        await weightOnePack(page);
+        await page.goto(`${BASE}/qbank/?tab=review`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        const chips = await reviewChips(page);
+        if (!chips.length) throw new Error("the review list rendered no identity chip at all");
+        const bad = chips.find((chip) => !/(Question|سؤال)\s*\d+/i.test(chip));
+        if (bad) throw new Error(`a review chip shows an identity without its word: "${bad}"`);
+        return `${chips.length} review rows carry a labelled number (first: "${chips[0]}")`;
+      },
+    },
+    {
+      name: "a review row from an unnumbered pack names the local id as local",
+      covers: ["/qbank"],
+      role: "student",
+      async run({ page }) {
+        await weightOnePack(page);
+        await stripPackNumbers(page, "cardiology/acute-coronary");
+        await page.goto(`${BASE}/qbank/?tab=review`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        const chips = await reviewChips(page);
+        if (!chips.length) throw new Error("the review list rendered no identity chip at all");
+        for (const chip of chips) {
+          if (!/(Question ID|رقم السؤال)/i.test(chip)) {
+            throw new Error(`a review row from an unnumbered pack shows "${chip}" without saying it is the local id`);
+          }
+          if (!/q-ac-\d+/i.test(chip)) {
+            throw new Error(`a review row from an unnumbered pack does not show its local id: "${chip}"`);
+          }
+          if (/undefined|null|NaN/.test(chip)) {
+            throw new Error(`a review row rendered a missing value as text: "${chip}"`);
+          }
+        }
+        return `${chips.length} review rows fall back to a local id, named as local (first: "${chips[0]}")`;
+      },
+    },
+    {
+      name: "the number a teacher copies out of the editor pastes back in and resolves",
+      covers: ["/admin/content", "/qbank"],
+      role: "admin",
+      async run({ page }) {
+        // The round trip: the chip's clipboard payload must be the bare number
+        // (nothing appended for display), and pasting that exact string into
+        // the ID builder must resolve to a question rather than "not found".
+        // The resolver half is pinned over the whole corpus by
+        // scripts/test-qid-roundtrip.mjs; this is the browser half.
+        await page.addInitScript(() => {
+          window.__copiedQid = null;
+          const write = async (value) => { window.__copiedQid = String(value); };
+          Object.defineProperty(navigator, "clipboard", { value: { writeText: write }, configurable: true });
+        });
+
+        // The studio loads on demand (admin/opt-in-data.tsx): click, wait,
+        // click again - the button is in the server-rendered HTML first.
+        await page.goto(`${BASE}/admin/content/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        const load = page.getByRole("button", { name: /load data|تحميل البيانات/i }).first();
+        for (let attempt = 0; attempt < 4; attempt++) {
+          if (await load.count()) await load.click({ timeout: 5_000 }).catch(() => {});
+          const ready = await page.getByText(/q-bank/i).first().waitFor({ timeout: attempt === 3 ? 60_000 : 6_000 }).then(() => true).catch(() => false);
+          if (ready) break;
+        }
+        const openSearch = page.getByRole("button", { name: /search content/i }).first();
+        if (!(await openSearch.count())) throw new Error("the studio has no search control");
+        await openSearch.click();
+        const box = page.getByRole("textbox").first();
+        await box.waitFor({ timeout: 30_000 });
+        await box.fill("Acute coronary");
+        await page.waitForTimeout(600);
+        await page.getByText(/Acute coronary/i).first().click();
+        await page.waitForTimeout(1_500);
+
+        const chip = page.locator("[data-qid-copy]").first();
+        await chip.waitFor({ timeout: 60_000 });
+        const payload = await chip.getAttribute("data-qid-copy");
+        if (!/^[1-9][0-9]*$/.test(payload ?? "")) {
+          throw new Error(`the editor chip's number is not bare digits: ${JSON.stringify(payload)}`);
+        }
+        await chip.click();
+        const copied = await page.evaluate(() => window.__copiedQid);
+        if (copied !== payload) {
+          throw new Error(`the chip copied ${JSON.stringify(copied)} but its number is ${JSON.stringify(payload)}`);
+        }
+
+        // Paste it back: the builder must resolve it, not call it missing.
+        await page.goto(`${BASE}/qbank/?tab=create`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        const ids = page.getByPlaceholder(/q-|id|معرّف/i).first();
+        await ids.waitFor({ timeout: 60_000 });
+        await ids.fill(copied);
+        await page.waitForTimeout(1_500);
+        const body = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+        if (/not found|غير موجود/i.test(body)) {
+          throw new Error(`the copied number ${copied} was reported as not found when pasted back`);
+        }
+        // Unconditional: the build action must exist and must be enabled, or
+        // nothing resolved. Guarding this on the button being present would
+        // turn a missing control into a pass.
+        const build = page.getByRole("button", { name: /start|ابدأ/i }).last();
+        await build.waitFor({ timeout: 30_000 });
+        const disabled = await build.isDisabled();
+        if (disabled) throw new Error(`the copied number ${copied} left the build action disabled, so nothing resolved`);
+        return `the editor chip copied "${copied}" and the builder resolved it`;
       },
     },
   ],

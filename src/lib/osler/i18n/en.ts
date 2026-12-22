@@ -998,6 +998,7 @@ export const en = {
     "uworld.questionId": "Question Id: {id}",
     "qid.question": "Question {n}",
     "qid.ticket": "Ticket {n}",
+    "qid.localId": "Question ID: {id}",
     "qid.copy": "Copy number",
     "qid.copied": "Number copied",
     "uworld.mark": "Mark",
