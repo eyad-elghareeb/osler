@@ -2,8 +2,8 @@
  * The identities the scope seam recognises beyond session/guest/media.
  *
  * Shape B (docs/cohort-native-schema/decisions.md): the seam is taught the
- * MCP API token, the realtime ticket, the exam-asset ticket and the support
- * access token HERE, in
+ * MCP API token, the realtime ticket, the exam-asset ticket, the support
+ * access token and the instance endpoints' admin API token HERE, in
  * one classifier, instead of exempting their paths and letting each route
  * derive a cohort itself. A valid credential resolves to the same account /
  * guest identity a session or guest credential resolves to, so
@@ -75,7 +75,7 @@ export type SeamIdentity =
   /** An account credential: scope resolves from memberships/grants, exactly
    *  as a session's does. `sessionId` is set only for the realtime ticket,
    *  whose session row carries the active batch. */
-  | { kind: "account"; userId: string; sessionId: string | null; via: "mcp-token" | "realtime-ticket" | "exam-asset-ticket" }
+  | { kind: "account"; userId: string; sessionId: string | null; via: "mcp-token" | "instance-token" | "realtime-ticket" | "exam-asset-ticket" }
   /** A support credential: a guest scoped to the thread's batch (or to the
    *  shared instance cohort when the thread names none — see below). */
   | { kind: "guest"; cohortId: string; via: "support-token" | "support-filing" }
@@ -106,6 +106,19 @@ export async function classifySeamIdentity(args: {
     const auth = await verifyApiToken(env, request);
     if (!auth) return { kind: "route-owned" };
     return { kind: "account", userId: auth.userId, sessionId: null, via: "mcp-token" };
+  }
+
+  // Instance endpoints: the operator desktop app's admin API token is the
+  // account at exactly the two routes it may open, and nowhere else in the
+  // admin namespace. The route still decides what the token may do there
+  // (admin scope only, restore refused); classification only gives the
+  // request the batch its account belongs to, so `env.COHORT` is bound the
+  // same way it is for a session. A token that does not verify — or a
+  // signed-in admin carrying no token — is the route's own gate, unchanged.
+  if (path === "/v1/admin/instance/version" || path === "/v1/admin/instance/content-backup") {
+    const auth = await verifyApiToken(env, request);
+    if (!auth) return { kind: "route-owned" };
+    return { kind: "account", userId: auth.userId, sessionId: null, via: "instance-token" };
   }
 
   // Realtime upgrade: the ticket plus the live session row behind it. The

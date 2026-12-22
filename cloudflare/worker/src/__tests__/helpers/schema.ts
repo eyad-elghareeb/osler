@@ -95,7 +95,16 @@ async function hasColumn(db: D1Database, table: string, column: string): Promise
   return (result.results ?? []).some((row) => row.name === column);
 }
 
+async function hasTable(db: D1Database, table: string): Promise<boolean> {
+  const row = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").bind(table).first<{ name: string }>();
+  return !!row;
+}
+
 async function addColumnIfMissing(db: D1Database, table: string, column: string, type: string): Promise<void> {
+  // A fixture may not write every table the seam can read (the instance-token
+  // fixture has no sessions table at all, because its credential is a token);
+  // a missing table is that fixture's shape, not a column to add to nothing.
+  if (!(await hasTable(db, table))) return;
   if (await hasColumn(db, table, column)) return;
   await db.prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`).run();
 }
@@ -126,6 +135,7 @@ export async function adoptCohortSchema(db: D1Database): Promise<void> {
       if (!/already exists/i.test(String(error))) throw error;
     }
   }
+  await addColumnIfMissing(db, "users", "cohort_id", "TEXT");
   await addColumnIfMissing(db, "users", "semester_id", "TEXT");
   await addColumnIfMissing(db, "sessions", "active_cohort_id", "TEXT");
 }
@@ -157,7 +167,9 @@ export async function backfillCohortScope(db: D1Database, opts: { at?: number } 
     .prepare("INSERT OR IGNORE INTO user_cohorts (user_id, cohort_id, role, is_primary, joined_at) SELECT id, cohort_id, 'student', 1, ? FROM users WHERE cohort_id IS NOT NULL AND cohort_id <> ''")
     .bind(at)
     .run();
-  await db
-    .prepare("UPDATE sessions SET active_cohort_id = (SELECT cohort_id FROM users WHERE users.id = sessions.user_id) WHERE active_cohort_id IS NULL")
-    .run();
+  if ((await hasTable(db, "sessions")) && (await hasColumn(db, "sessions", "active_cohort_id"))) {
+    await db
+      .prepare("UPDATE sessions SET active_cohort_id = (SELECT cohort_id FROM users WHERE users.id = sessions.user_id) WHERE active_cohort_id IS NULL")
+      .run();
+  }
 }
