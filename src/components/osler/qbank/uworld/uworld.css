@@ -134,10 +134,10 @@
   /* The root already pads by --osler-top-inset and the bar also carries
    * osler-titlebar-pt, so its navy bleeds under the status bar. Under
    * border-box that padding comes out of the height, so the height grows by the
-   * inset and the 52px row of controls stays intact — the same recipe as the
+   * inset and the 48px row of controls stays intact — the same recipe as the
    * exam-mode header in quiz-view.tsx. A bare 52px here left a few pixels of
    * content on a notched iPhone and read as a cut-off bar. */
-  height: calc(52px + var(--osler-top-inset, 0px));
+  height: calc(48px + var(--osler-top-inset, 0px));
   flex: none;
   background: #3a50a4;
   color: #fff;
@@ -183,7 +183,7 @@
 }
 
 .uworld-experience .tb.menu {
-  height: 52px;
+  height: 48px;
   padding-block: 0;
   padding-inline: 9px;
   justify-content: center;
@@ -762,7 +762,7 @@
 
 /* bottom bar */
 .uworld-experience .rt-bot {
-  min-height: 52px;
+  min-height: 48px;
   flex: none;
   background: #3a50a4;
   color: #fff;
@@ -833,7 +833,7 @@
 }
 
 .uworld-experience .tb.sm {
-  height: 52px;
+  height: 48px;
   justify-content: center;
 }
 
@@ -2021,7 +2021,7 @@ body > .uw-win {
 
   .uworld-experience .rt-top,
   .uworld-experience .rt-bot {
-    min-height: 52px;
+    min-height: 48px;
   }
 
   .uworld-experience .rt-top {
