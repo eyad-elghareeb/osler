@@ -20,6 +20,18 @@ the translation runtime isolates sign and digits together so the bidi
 algorithm cannot separate them inside an Arabic sentence. The decision
 is recorded in `docs/numerals.md`.
 
+### Voice model and rate fields no longer clip or overlap at 768px
+
+The voice card's model/rate and ceiling/enabled rows still split into two
+columns at the `sm` viewport breakpoint, but inside the admin and settings
+sidebars the card is only ~186px wide at a 768px viewport, so each field
+was ~87px and the metered rate was cut off; the model select also sized
+itself to its label (`w-fit`) and painted over the rate label beside it.
+Both rows now key off the card's own width like the budget grids — two
+columns from 14.5rem, stacking full-width below that (~186px fields at
+768px, ~113px at 820px, ~187px at 1024px, ~315px at 1280px) — and the
+selects fill their column and truncate instead of overflowing it.
+
 ### The proximity sidebar respects keyboard, touch and reduced motion
 
 The proximity explanation sidebar's manual toggle now pins the panel open or
