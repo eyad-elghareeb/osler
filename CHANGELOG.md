@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### The content edge cache stores, and a replaced figure leaves it
+
+`/v1/content` and the manifest route answered every cacheable response with
+`Cache-Control: private` and then handed that same response to `cache.put`, which
+refuses a private response (a 413 that resolves as an unhandled `undefined`). So
+nothing was ever stored: every content image, pack file and manifest was an R2 read
+plus a Worker invocation on every request, while the comments above them described
+edge hits. `/v1/content-version` was the one route that said `public`, and it was
+the one route whose cache worked.
+
+The stored copy now says `public` and the copy a browser receives says `private`
+again, on the same TTL; a hit re-stamps the CORS origin, because the entry was keyed
+on the path. 404s are deliberately not cached: a path uploaded a second later would
+404 for the negative TTL, and thirty seconds of R2 reads is cheaper than that ticket.
+
+The mechanism was working; what kept it honest was missing. The asset cache key drops
+`?v=` (only JSON and markdown keep it) and nothing purged an asset path, so storage
+without a purge would have served a stale figure behind a client that believed its
+new version stamp. `purgeAssetEdges` now runs first in `propagateContentWrite` and
+covers every asset a publish rewrote, evicting both the request's cohort and the
+default cohort, and logging an error rather than swallowing a failure — a silent
+purge failure is a stale medical figure with no signal anywhere. An rclone write
+never touches the Worker, so nothing in the Worker can purge for it; that is named
+in the code next to the purge.
+
 ### The pixel ceiling reaches the rclone door
 
 rclone uploads land in `content-files/` and are adopted afterwards, so the

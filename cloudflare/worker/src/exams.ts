@@ -80,6 +80,7 @@ import { gzipString, gunzipString } from "./sync-docs";
 import { sendEmailBatch, emailProviderReady, examResultsReleasedEmail, type EmailEnv } from "./email";
 import { MAX_REALTIME_POKE_FANOUT, type UserSyncHub } from "./realtime-hub";
 import type { RateLimitBucket } from "./rate-buckets";
+import { recastCacheScope } from "./http";
 
 /* ── Types ─────────────────────────────────────────────────────────────── */
 
@@ -3373,11 +3374,10 @@ export async function handleExamAssetRequest(
     try {
       const cached = await edge.match(assetCacheKey);
       if (cached) {
-        const hit = new Response(cached.body, cached);
         // The stored entry says `public` so the Cache API would keep it (see
         // below); a caller gets the browser-facing instruction back, and the
         // CORS origin of THIS request, because the entry was keyed on the path.
-        hit.headers.set("cache-control", `private, max-age=${EXAM_ASSET_EDGE_TTL_S}`);
+        const hit = recastCacheScope(new Response(cached.body, cached), "private");
         hit.headers.set("access-control-allow-origin", origin || "*");
         return hit;
       }
@@ -3428,9 +3428,7 @@ export async function handleExamAssetRequest(
   // most that long, and every student inside it is served without an R2 read.
   if (edge) {
     try {
-      const stored = new Response(response.clone().body, { status: 200, headers: new Headers(headers) });
-      stored.headers.set("cache-control", `public, max-age=${EXAM_ASSET_EDGE_TTL_S}`);
-      const put = edge.put(assetCacheKey, stored);
+      const put = edge.put(assetCacheKey, recastCacheScope(response.clone(), "public"));
       if (ctx) ctx.waitUntil(put);
       else await put;
     } catch {
