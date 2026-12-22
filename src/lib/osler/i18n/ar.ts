@@ -727,6 +727,7 @@ export const ar = {
     "qbank.home.offlinePackTitle": "غير منزّلة بعد",
     "qbank.home.offlinePackBody": "نزّل هذه الحزمة أثناء الاتصال لتتمكن من مذاكرتها دون اتصال.",
     "qbank.home.continue": "متابعة",
+    "qbank.home.inProgressBadge": "{n} قيد التنفيذ",
     "qbank.home.questions": "{n} سؤال",
     "qbank.home.cards": "{n} بطاقة",
     "qbank.home.stations": "{n} محطة",

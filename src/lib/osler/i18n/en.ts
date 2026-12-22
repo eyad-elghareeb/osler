@@ -727,6 +727,7 @@ export const en = {
     "qbank.home.offlinePackTitle": "Not downloaded yet",
     "qbank.home.offlinePackBody": "Download this pack while online to study it offline.",
     "qbank.home.continue": "Continue",
+    "qbank.home.inProgressBadge": "{n} in progress",
     "qbank.home.questions": "{n} questions",
     "qbank.home.cards": "{n} cards",
     "qbank.home.stations": "{n} stations",
