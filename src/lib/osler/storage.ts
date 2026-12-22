@@ -3096,7 +3096,12 @@ export type QuizInterfaceMode = "osler" | "uworld";
  * a cycle between the two is worse than one duplicated string union. The two
  * are checked against each other by scripts/test-grading.mjs.
  */
-export type WrittenGradeMode = "fast" | "full";
+/**
+ * `fast` and `full` are the text-model paths. `decisions` is the Decisions API:
+ * calibrated probabilities, zero output tokens. It is a value a student's
+ * setting can hold, but it is NOT the default - see DEFAULT_WRITTEN_GRADE_MODE.
+ */
+export type WrittenGradeMode = "fast" | "full" | "decisions";
 
 export interface QuizSettings {
   fontFamily: "system" | "serif" | "sans" | "mono";
