@@ -32,6 +32,15 @@ import { haptic } from "@/lib/osler/native";
  * the fix is to re-arm when the ref populates (state, not a bare ref), not to
  * add a second listener.
  *
+ * THE ACOL REF MUST BE ATTACHED FROM MOUNT. The column is a Motion.div, and
+ * framer-motion hydrates an external ref only from the ref it mounts with —
+ * passing `ref={enabled ? acolRef : undefined}` means the ref object that
+ * appears when the setting flips on is never assigned, `acolRef.current`
+ * stays null, and onMove returns before expanding: the column sits at the
+ * 36px rail forever while the manual toggle still works (measured in the UI
+ * suite, data-prox=folded with the pointer inside the band). Pass the ref
+ * unconditionally; while disabled this hook reads nothing.
+ *
  * THE BAND IS NARROW. EXPAND_PX is 160, and when the column is folded the acol
  * is a ~36px rail at the far edge, so on a 1400px screen the usable approach
  * band is a small target: a pointer 250px away is inside the hysteresis gap
@@ -119,20 +128,28 @@ export function useProximitySidebar(
       scheduleCollapse();
     };
 
-    if (acolMq.matches) split.addEventListener("pointermove", onMove, { passive: true });
+    // The pointer listener lives on window, not the split element. A pointer
+    // that leaves the column for the question navigator, the header or the
+    // action bar never crosses the split again, so a split-scoped listener
+    // never hears it leave and the panel stays open forever (measured in the
+    // UI suite: approach opened it, parking at x=30 over the navigator did
+    // not fold it). onMove already judges by distance to the column, so
+    // hearing every move is the same logic with no blind spot. Focus stays
+    // split-scoped: focus outside the split is not this hook's business.
+    if (acolMq.matches) window.addEventListener("pointermove", onMove, { passive: true });
     split.addEventListener("focusin", onFocusIn);
     split.addEventListener("focusout", onFocusOut);
     const onMqChange = (e: MediaQueryListEvent) => {
-      if (e.matches) split.addEventListener("pointermove", onMove, { passive: true });
+      if (e.matches) window.addEventListener("pointermove", onMove, { passive: true });
       else {
-        split.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointermove", onMove);
         setExpanded(true);
       }
     };
     acolMq.addEventListener("change", onMqChange);
     return () => {
       acolMq.removeEventListener("change", onMqChange);
-      split.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointermove", onMove);
       split.removeEventListener("focusin", onFocusIn);
       split.removeEventListener("focusout", onFocusOut);
       if (frame.current) window.cancelAnimationFrame(frame.current);

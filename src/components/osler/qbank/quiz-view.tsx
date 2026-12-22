@@ -1905,7 +1905,18 @@ export function QuizView({
                   ))}
                   {isSplitMode && (
                     <Motion.div
-                      ref={proximityEnabled ? proximityAcolRef : undefined}
+                      // Always the ref, never conditional on proximityEnabled.
+                      // framer-motion hydrates an external ref only from the
+                      // ref callback it mounts with: its internal callback is
+                      // stable, so a ref object that appears after mount
+                      // (undefined -> object when the setting flips on) is
+                      // never assigned, proximityAcolRef.current stays null,
+                      // and the hook's pointer handler returns before it can
+                      // expand - the column sits at the 36px rail forever
+                      // while the manual toggle still works. Holding the ref
+                      // while proximity is off is harmless: the hook is
+                      // disabled then and reads nothing.
+                      ref={proximityAcolRef}
                       className={cn(
                         "osler-qbank-acol relative",
                         mobileTabsActive

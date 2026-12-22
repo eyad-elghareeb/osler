@@ -266,7 +266,12 @@ async function sidebarFolded(page) {
 const splitWidth = (page) =>
   page.evaluate(() => {
     const acol = document.querySelector(".osler-qbank-acol");
-    return acol?.parentElement ? Math.round(acol.parentElement.getBoundingClientRect().width) : null;
+    // Not parentElement: the carousel wrapper between the split and the
+    // column is display:contents on desktop, so its box is 0 wide and the
+    // flow reported "the split container has no width" about a container
+    // that was never measured.
+    const split = acol?.closest(".osler-qbank-split");
+    return split ? Math.round(split.getBoundingClientRect().width) : null;
   });
 
 /**

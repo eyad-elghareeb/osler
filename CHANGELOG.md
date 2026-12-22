@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### The proximity explanation sidebar opens and folds again
+
+With the opt-in proximity sidebar on, the explanation column sat at its 36px
+rail no matter where the pointer went; only the manual toggle opened it. The
+column is a framer-motion component, which hydrates an external ref only
+from the ref it mounts with — the ref was passed conditionally on the
+setting, so the ref object that appeared when the setting flipped on was
+never assigned and the proximity hook read a null column forever. The ref is
+now passed unconditionally. The pointer listener also moved from the split
+element to the window: a pointer leaving for the question navigator or the
+header never crosses the split again, so the panel could open but never fold.
+
 ### Documentation catches up with the native app and the i18n split
 
 The Worker and email-relay READMEs still sent operators to the Tauri admin
