@@ -251,11 +251,11 @@ export function Settings({
             subpage-overlay layout, drag-to-go-back, and parallax. */}
         <NavigationStack
           className="flex-1 min-h-0"
-          homeClassName="osler-page"
-          subpageClassName="osler-page"
+          homeClassName="osler-page osler-settings-scroll"
+          subpageClassName="osler-page osler-settings-scroll"
           rtl={rtl}
           home={
-            <div className="max-w-2xl mx-auto px-4 py-3">
+            <div className="max-w-2xl mx-auto px-4 pt-3 pb-[calc(min(env(safe-area-inset-bottom,0px),2.5rem)+4.75rem)]">
               <div className="text-2xs uppercase tracking-wider text-muted-foreground px-1 mb-2">
                 {t("settings.mobileHomeSubtitle")}
               </div>
@@ -289,7 +289,7 @@ export function Settings({
           }
           subpage={
             mobileHome ? null : (
-              <div className="px-4 py-4">
+              <div className="px-4 pt-4 pb-[calc(min(env(safe-area-inset-bottom,0px),2.5rem)+4.75rem)]">
                 {/* Section header with back button */}
                 <div className="flex items-center gap-2 mb-4">
                   <button
