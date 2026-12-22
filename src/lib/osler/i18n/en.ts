@@ -2613,10 +2613,8 @@ export const en = {
     "sync.title": "Progress Sync",
     "sync.subtitle": "Export, import, and sync your progress across devices.",
     "sync.tab.network": "Network",
-    "sync.tab.qr": "QR Code",
     "sync.tab.file": "File",
     "sync.tab.networkDesc": "Sync over local network via WebRTC",
-    "sync.tab.qrDesc": "Scan QR codes to transfer data",
     "sync.tab.fileDesc": "Export/import via backup files",
 
     "sync.file.exportTitle": "Backup Progress",
@@ -2670,14 +2668,13 @@ export const en = {
     "sync.network.room": "Room: {id}",
     "sync.network.device": "Device: {name}",
     "sync.network.pair.title": "Pair devices",
-    "sync.network.pair.hint": "Enter this code (or scan the QR) on your other device. Anyone with it can sync with you, so keep it private. Unpair to delete it.",
+    "sync.network.pair.hint": "Enter this code on your other device. Anyone with it can sync with you, so keep it private. Unpair to delete it.",
     "sync.network.pair.startHint": "Create a pairing code on one device and enter it on the other. Nothing connects until both devices use the same code.",
     "sync.network.pair.create": "Create pairing code",
     "sync.network.pair.placeholder": "Enter pairing code…",
     "sync.network.pair.enter": "Pair",
     "sync.network.pair.unpair": "Unpair and delete code",
     "sync.network.pair.send": "Send my data",
-    "sync.network.pair.qrAlt": "Pairing QR code",
     "sync.network.roomCode": "Sync room code",
     "sync.network.roomHint": "Devices that join this code can offer to sync with you",
     "sync.network.roomStartHint": "Start discovery to generate a room code, or enter the other device's code below.",
@@ -2691,35 +2688,7 @@ export const en = {
     "sync.network.accept": "Accept & merge",
     "sync.network.decline": "Decline",
 
-    "sync.qr.exportTab": "Show My Code",
-    "sync.qr.peerQrAlt": "My peer QR code",
-    "sync.qr.scanTab": "Scan Code",
-    "sync.qr.exportDesc":
-      "Scan this QR code from another device to sync your progress.",
-    "sync.qr.multiPart": "This is a multi-part code; scan all parts.",
-    "sync.qr.noData": "No data to share.",
-    "sync.qr.scanDesc":
-      "Point your camera at the QR code on the other device.",
-    "sync.qr.startScanning": "Start Scanning",
-    "sync.qr.stop": "Stop",
-    "sync.qr.switch": "Switch",
-    "sync.qr.regenerate": "Regenerate",
-    "sync.qr.complete": "Sync complete! Data merged.",
-    "sync.qr.importFailed": "Import failed: {error}",
-    "sync.qr.cameraError": "Camera error: {error}",
-    "sync.qr.generationFailed": "QR generation failed: {error}",
 
-    /* Peer-link QR (inline on the network sync page) */
-    "sync.qr.peerLinkTitle": "Link via QR",
-    "sync.qr.peerLinkDesc":
-      "This QR encodes only your PeerJS ID; scan it from another device to start a direct peer-to-peer connection. Data syncs over the PeerJS channel, not the QR itself.",
-    "sync.qr.scanButton": "Scan to Connect",
-    "sync.qr.scanningHint": "Point at the other device\u2019s QR",
-    "sync.qr.notPeerCode": "Not an Osler peer QR; scan the QR shown on the other device\u2019s sync page.",
-    "sync.qr.connectingTo": "Connecting to {name}\u2026",
-    "sync.qr.startTransportHint":
-      "Start discovery above to generate your peer QR code.",
-    "sync.qr.peerLinkIdle": "Start discovery above to generate your QR code.",
 
     "sync.cloud.unavailable": "Cloud accounts are not configured for this instance.",
     "sync.cloud.signInTitle": "Sign in to enable cloud sync",
@@ -2930,7 +2899,7 @@ export const en = {
     "settings.section.ai.desc": "Your own Gemini key for voice and OSCE, separate from the AI provider settings",
     "settings.section.shortcuts.desc": "View and customize keyboard shortcuts",
     "settings.section.downloads.desc": "Offline content cache and storage management",
-    "settings.section.sync.desc": "Cross-device sync over WebRTC, QR code, or backup file",
+    "settings.section.sync.desc": "Cross-device sync over WebRTC or backup file",
     "settings.section.native.desc": "Haptics and app-like features",
     "settings.section.privacy": "Privacy & Analytics",
     "settings.section.privacy.desc": "Anonymous usage telemetry and your opt-out",
@@ -3481,7 +3450,7 @@ export const en = {
     "onboarding.sync.point.cloud":
       "Cloud sync (opt-in): create an account and turn it on to back up and restore across devices.",
     "onboarding.sync.point.p2p":
-      "Direct sync: use QR or file backup to move data device-to-device without a cloud account.",
+      "Direct sync: use a file backup to move data device-to-device without a cloud account.",
     "onboarding.sync.howTitle": "Where to enable:",
     "onboarding.sync.howBody":
       "Settings → Sync (or Settings → Account → Cloud Sync when signed in). It’s off by default to save bandwidth and worker costs; turn it on anytime.",

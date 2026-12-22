@@ -26,7 +26,6 @@ const PENDING = new Map([]);
 /** Not user-visible text: a data attribute, and the helper's own source. */
 const EXEMPT = new Set([
   "src/lib/osler/i18n/index.ts",
-  "src/components/ui/calendar.tsx",
 ]);
 
 const PATTERN = /toLocale(?:Date|Time)?String\(\s*(?:undefined)?\s*[,)]/;

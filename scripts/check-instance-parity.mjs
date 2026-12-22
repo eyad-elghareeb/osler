@@ -95,7 +95,6 @@ const SHARED = [
   "src/lib/osler/sync/sync-protocol.ts",
   "src/lib/osler/sync/sync-helpers.ts",
   "src/lib/osler/sync/network-transport.ts",
-  "src/lib/osler/sync/qr-sync.ts",
   "src/lib/osler/sync/file-sync.ts",
   "src/components/osler/sync/cloud-sync-status.tsx",
   "src/components/osler/sync/sync-settings-section.tsx",

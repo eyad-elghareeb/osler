@@ -31,9 +31,8 @@ export function SyncSettingsSection() {
         <CloudSyncStatusCard />
       </Motion.div>
 
-      {/* The Network panel is the sole P2P sync surface here. The Peer-link QR
-          is embedded inline in the Network panel. File backup/restore has its
-          own top-level settings tab. */}
+      {/* The Network panel is the sole P2P sync surface here. File
+          backup/restore has its own top-level settings tab. */}
       <Motion.div
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}

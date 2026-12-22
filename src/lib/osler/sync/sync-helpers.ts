@@ -6,7 +6,7 @@ import type { SyncPayload } from "./sync-protocol";
 import { assertSaneTimestamps } from "./p2p-guard";
 
 /** Cap on the ink-annotation block of a transfer payload. The sealed P2P
- *  envelope refuses anything over 5 MB and a QR hand-off is far smaller, so a
+ *  envelope refuses anything over 5 MB, so a
  *  library with very heavy ink ships a marker instead of a payload that cannot
  *  be sent at all. The marker travels in the payload so the export screen can
  *  say the annotations were left out rather than implying a complete backup. */
@@ -40,7 +40,7 @@ export async function buildExportPayload(): Promise<SyncPayload> {
     data["osler_notes"] = notes;
   }
 
-  // Note folders (local-only store — file/QR/P2P transports carry them so a
+  // Note folders (local-only store — file/P2P transports carry them so a
   // device move never strands notes in unknown folders; cloud sync skips
   // them, see the v9 store comment in storage.ts).
   const noteFolders = (await import("@/lib/osler/storage")).noteFolders.listSync();
@@ -74,7 +74,7 @@ export async function buildExportPayload(): Promise<SyncPayload> {
   }
 
   // Study tracker records (bd-/it- → board/item, tombstones included so a
-  // deletion on one device propagates through file/QR/P2P moves too)
+  // deletion on one device propagates through file/P2P moves too)
   const trackerRecords = (await import("@/lib/osler/storage")).tracker.records();
   if (Object.keys(trackerRecords).length > 0) {
     data["osler_tracker_records"] = trackerRecords;
@@ -92,7 +92,7 @@ export async function buildExportPayload(): Promise<SyncPayload> {
 
   // Library bookmarks (article path → { a, d } grow-only counters). Synced to
   // the cloud as their own kind, and carried here so a device move by file,
-  // QR or P2P does not silently drop them.
+  // P2P does not silently drop them.
   const bookmarks = readBookmarkState();
   if (Object.keys(bookmarks).length > 0) {
     data["osler_bookmarks"] = bookmarks;

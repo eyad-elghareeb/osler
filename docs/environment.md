@@ -572,7 +572,7 @@ Default options applied on first use of each feature. The user's runtime choices
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `method` | `"network" \| "qr" \| "file"` | `"network"` | Default P2P sync transport (not cloud sync — cloud sync is controlled by `cloud.*`). |
+| `method` | `"network" \| "file"` | `"network"` | Default P2P sync transport (not cloud sync — cloud sync is controlled by `cloud.*`). |
 | `defaultRoom` | `string` | `"osler-default"` | Default room name for PeerJS network sync. Change to avoid colliding with other Osler instances on the public broker. |
 
 ### 4.7 `wizard`

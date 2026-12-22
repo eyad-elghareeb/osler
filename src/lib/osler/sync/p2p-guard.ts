@@ -7,7 +7,7 @@
  * user's other device. Nothing in this build sends over the channel anyway, so
  * turning it off removes risk and no working feature.
  *
- * The transport, panels and QR code stay in the tree behind this one flag so a
+ * The transport and panels stay in the tree behind this one flag so a
  * pairing-secret design can reuse them. Flip it only together with that design.
  */
 export const P2P_SYNC_ENABLED = false;

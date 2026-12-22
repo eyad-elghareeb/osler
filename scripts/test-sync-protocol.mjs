@@ -5,7 +5,7 @@
  * `src/lib/osler/sync/sync-protocol.ts` is the framing every device-to-device
  * and file transfer rides on: the v3 envelope (length + CRC32 + LZ-base64), the
  * legacy v2 envelope older backups still carry, the raw-base64 fallback, and
- * the P2P / QR chunking. A regression here either refuses a good transfer or,
+ * the P2P chunking. A regression here either refuses a good transfer or,
  * worse, accepts a damaged one. The module had no test of its own (the p2p
  * loopback exercises it only through the transport).
  */
@@ -168,22 +168,6 @@ eq(P.parseP2PFrame("QTF:1:0:x"), null, "a zero total is rejected");
 eq(P.parseP2PFrame("QTF:3:2:x"), null, "a sequence past the total is rejected");
 eq(P.parseP2PFrame("QTF:1:1"), null, "a frame with no data separator is rejected");
 eq(P.parseP2PFrame("QTF:a:1:x"), null, "a non-numeric sequence is rejected");
-
-/* ── QR chunking ───────────────────────────────────────────────────── */
-
-const shortQR = P.frameForQR(wire);
-eq(shortQR.length, 1, "a short wire is a single QR code");
-eq(shortQR[0], wire, "a single QR code carries the bare wire, unprefixed");
-eq(P.parseQRChunk(shortQR[0]), { seq: 1, total: 1, data: wire }, "a bare wire parses as a single chunk");
-
-const longQR = P.frameForQR("QTV3!" + "y".repeat(P.QR_CHUNK_SIZE * 2 + 10));
-eq(longQR.length, 3, "a long wire splits into ceil(len/chunk) QR codes");
-eq(longQR.map((c) => P.parseQRChunk(c).seq), [1, 2, 3], "QR chunks are numbered from 1");
-eq(longQR.map((c) => P.parseQRChunk(c).data).join(""), "QTV3!" + "y".repeat(P.QR_CHUNK_SIZE * 2 + 10), "joining the QR chunks restores the wire");
-ok(longQR.every((c) => c.startsWith(P.QR_PREFIX)), "every multi-part QR code carries the chunk prefix");
-eq(P.parseQRChunk("qtp:3:2:x"), null, "a QR chunk numbered past its total is rejected");
-eq(P.parseQRChunk("qtp:1:x"), null, "a QR chunk with a missing field is rejected");
-eq(P.parseQRChunk(42), null, "a non-string QR payload is rejected");
 
 /* ── result ────────────────────────────────────────────────────────── */
 
