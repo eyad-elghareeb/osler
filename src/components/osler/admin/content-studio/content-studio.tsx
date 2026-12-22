@@ -78,6 +78,7 @@ import {
 import { FileExplorer, type ContextMenuActions } from "./file-explorer";
 import { DetailPanel } from "./detail-panel";
 import { ExplorerToolbar, type StatusFilter } from "./explorer-toolbar";
+import { FolderIconDialog } from "./folder-icon-dialog";
 import { MyWorkButton } from "./my-work-button";
 import { BulkConfirmDialog, type BulkDanger } from "./bulk-confirm-dialog";
 import { collectStagedKeys } from "./types";
@@ -152,7 +153,7 @@ function isValidStudioFolder(path: string): boolean {
  *  with a stale seed tree. */
 const CONFIG_SAVE_KEYS = new Set([
   "site", "engines", "themes", "defaults", "cloud", "email", "wizard", "sync",
-  "contentOrder", "worker", "schemaVersion", "$schema", "$comment",
+  "contentOrder", "folderIcons", "worker", "schemaVersion", "$schema", "$comment",
 ]);
 
 /** Locate a node's sibling array and its index inside it — needed to swap a
@@ -208,6 +209,49 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
       updateAdminSettings("pinnedFolders", [normalized, ...pinned.filter((f) => f !== normalized)].slice(0, 30));
     }
   }, [adminSettings.pinnedFolders, updateAdminSettings]);
+  // Icon-dialog state lives above setFolderIcon because that callback reads
+  // `iconSaving` in its body and its dependency array — declaring them below
+  // is a temporal-dead-zone crash on the first render of the studio.
+  const [iconDialogOpen, setIconDialogOpen] = React.useState(false);
+  const [iconSaving, setIconSaving] = React.useState(false);
+  // Assign (or clear) the open folder's icon and push it to students.
+  // The config is read-modify-written because the worker's PUT replaces the
+  // whole document, and the manifest rebuild is what actually carries the
+  // icon to the app — writing the config alone would leave every student
+  // looking at the old glyph until some unrelated content write rebuilt it.
+  const setFolderIcon = React.useCallback((folder: string, icon: string | null) => {
+    const normalized = folder.replace(/^\/+|\/+$/g, "");
+    if (!normalized || iconSaving) return;
+    setIconSaving(true);
+    void (async () => {
+      const cfg = await adminApi.getSiteConfig();
+      const base = cfg.folderIcons && typeof cfg.folderIcons === "object" && !Array.isArray(cfg.folderIcons)
+        ? cfg.folderIcons as Record<string, string>
+        : {};
+      const updated = { ...base };
+      if (icon) updated[normalized] = icon;
+      else delete updated[normalized];
+      // The worker's PUT accepts a fixed allowlist; echoing an instance-owned
+      // section it does not know would make the save 400.
+      const safeCfg = Object.fromEntries(Object.entries(cfg).filter(([key]) => CONFIG_SAVE_KEYS.has(key)));
+      await adminApi.putSiteConfig({ ...safeCfg, folderIcons: updated });
+      setFolderIcons(updated);
+      const category = normalized.split("/")[0];
+      let rebuildPending = false;
+      if (category) {
+        const result = await adminApi.regenerateManifest(category);
+        const outcome = result.results?.[category];
+        rebuildPending = result.partial === true || (!!outcome && outcome !== "ok");
+      }
+      haptic("success");
+      toast({ title: t(rebuildPending ? "admin.studio.folderIcon.pending" : "admin.studio.folderIcon.saved") });
+      setIconDialogOpen(false);
+    })().catch((err) => {
+      haptic("error");
+      toast({ title: t("admin.studio.folderIcon.failed"), description: errText(err), variant: "destructive" });
+    }).finally(() => setIconSaving(false));
+  }, [iconSaving, t, toast]);
+
   const railShortcuts = {
     pinned: adminSettings.pinnedItems,
     // The rail is a shortcut strip, not an archive — the full history stays
@@ -246,6 +290,10 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   // the admin tree (below) and the student manifest (on regenerate) use the
   // same map; the reorder handlers write it back through the config API.
   const [contentOrder, setContentOrder] = React.useState<Record<string, number>>({});
+  // Folder icons from the shared config, same key shape as contentOrder. Kept
+  // in state so the tree, the toolbar control and the picker all read one
+  // map, and a save updates every surface without a reload.
+  const [folderIcons, setFolderIcons] = React.useState<Record<string, string>>({});
   // Deferred: the studio's manifest pass + full R2 listing wait for an
   // explicit click (the workspace is unusable without the tree anyway).
   const [studioPrimed, setStudioPrimed] = React.useState(false);
@@ -259,6 +307,12 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
         setContentOrder(Object.fromEntries(
           Object.entries(map).filter(([, rank]) => typeof rank === "number" && Number.isFinite(rank)),
         ) as Record<string, number>);
+        const icons = cfg?.folderIcons;
+        if (icons && typeof icons === "object" && !Array.isArray(icons)) {
+          setFolderIcons(Object.fromEntries(
+            Object.entries(icons).filter(([, name]) => typeof name === "string"),
+          ) as Record<string, string>);
+        }
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -565,6 +619,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
             statusFilter,
             t(cat.labelKey as any),
             contentOrder,
+            folderIcons,
           ),
         };
       }
@@ -577,7 +632,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
         }
       );
     });
-  }, [manifestTree, unifiedObjects, unifiedR2ByCat, unifiedStagedByCat, statusFilter, contentOrder, t]);
+  }, [manifestTree, unifiedObjects, unifiedR2ByCat, unifiedStagedByCat, statusFilter, contentOrder, folderIcons, t]);
 
   // ── Derived: current category + path ──────────────────────────────────
   const { currentCategory, currentPathWithinCat } = React.useMemo(() => {
@@ -1353,6 +1408,26 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
               }
             : null
         }
+        folderIcon={
+          activeFolder && !activeFolder.split("/").includes("__drafts__")
+            ? {
+                icon: folderIcons[activeFolder] ?? null,
+                onPick: () => {
+                  haptic("selection");
+                  setIconDialogOpen(true);
+                },
+              }
+            : null
+        }
+      />
+
+      <FolderIconDialog
+        open={iconDialogOpen}
+        onOpenChange={setIconDialogOpen}
+        folderPath={activeFolder}
+        current={folderIcons[activeFolder] ?? null}
+        busy={iconSaving}
+        onSelect={(icon) => setFolderIcon(activeFolder, icon)}
       />
 
       {/* Three-pane layout — all panes are resizable via drag handles.

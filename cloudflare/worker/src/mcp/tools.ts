@@ -16,7 +16,9 @@ import { diffPublishedBodies, recordContentEditEvent } from "../content-edit-eve
 import { escapeLike, ledgerFrom, listingPageCap, copyPageSize, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, parseBackfillScope, parseCopyPrefix, type OpLedger } from "../backfill-scope";
 import { sha1Hex, syncDraftFromLive } from "../publish-guard";
 import { readCurriculumDoc, writeCurriculumDoc, countTreeNodes, type MinimalEnv } from "../curriculum";
+import { ToolError } from "./errors";
 import { EXAM_TOOLS } from "./exam-tools";
+import { FOLDER_ICON_TOOLS } from "./folder-icon-tools";
 import { STUDENT_TOOLS } from "./student-tools";
 import { ADMIN_TOOLS } from "./admin-tools";
 import { deleteUpload, listUploads, readUpload, stageUpload, type UploadStore } from "./uploads";
@@ -138,8 +140,10 @@ export interface McpCtx {
   }>;
 }
 
-/** Tool-logic failure surfaced to the agent as an isError tool result. */
-export class ToolError extends Error {}
+// ToolError lives in a leaf module so tool modules can import it without a
+// cycle back through this registry; re-exported here because every existing
+// caller imports it from "./tools".
+export { ToolError } from "./errors";
 
 const CONTENT_TYPES = ["quiz", "bank", "written", "mixed", "flashcard", "osce", "library", "video", "exam"] as const;
 
@@ -3826,4 +3830,4 @@ export function findTool(name: string): ToolDef | undefined {
 
 /** The full catalog: content/sync/admin tools plus the exam-mode,
  *  student-scope and admin-only (people, access, batch undo) suites. */
-export const ALL_TOOLS: ToolDef[] = [...TOOLS, ...EXAM_TOOLS, ...STUDENT_TOOLS, ...ADMIN_TOOLS];
+export const ALL_TOOLS: ToolDef[] = [...TOOLS, ...EXAM_TOOLS, ...FOLDER_ICON_TOOLS, ...STUDENT_TOOLS, ...ADMIN_TOOLS];

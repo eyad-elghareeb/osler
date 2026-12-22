@@ -13,7 +13,6 @@
 import {
   FileText,
   FileJson,
-  FolderOpen,
   Image as ImageIcon,
   File,
   CheckCircle2,
@@ -44,13 +43,18 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
+import { FolderGlyph } from "@/components/osler/folder-glyph";
 import { STATUS_BADGE, type ValidationState } from "./types";
 
 // ── NodeIcon — pick the right Lucide icon for a tree node ────────────────────
 
 export function NodeIcon({ node, className }: { node: ContentTreeNode; className?: string }) {
   if (node.kind === "folder") {
-    return <FolderOpen className={cn("fill-current/15", className)} />;
+    // The admin's chosen glyph wins over the generic open folder — the studio
+    // is where the choice is made, so it has to show it back in the tree, the
+    // grid, search results and the detail panel (all of them route through
+    // here). FolderGlyph falls back to the plain folder on its own.
+    return <FolderGlyph name={node.icon} className={className} />;
   }
 
   // Type-aware file icon

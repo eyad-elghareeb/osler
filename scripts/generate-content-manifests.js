@@ -45,6 +45,31 @@ function loadContentOrder() {
 }
 const CONTENT_ORDER = loadContentOrder();
 
+/**
+ * Curated folder icons, keyed the same way as the order map. The Worker stamps
+ * the same names from the cloud config; keeping the reader here means a
+ * self-hosted build (which has no Worker manifest pass) still shows the icons
+ * an admin assigned. Unknown names are dropped rather than trusted — the app
+ * would render nothing for them, and a typo should not survive a build.
+ */
+function loadFolderIcons() {
+  try {
+    const map = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf-8"))?.folderIcons;
+    if (!map || typeof map !== "object" || Array.isArray(map)) return {};
+    return Object.fromEntries(
+      Object.entries(map).filter(([key, name]) => key.length <= 200 && typeof name === "string" && /^[a-z0-9-]{1,40}$/.test(name)),
+    );
+  } catch {
+    return {};
+  }
+}
+const FOLDER_ICONS = loadFolderIcons();
+
+function iconFor(category, folderPath) {
+  const rel = String(folderPath || "").replace(/^\/+|\/+$/g, "");
+  return FOLDER_ICONS[rel ? `${category}/${rel}` : category];
+}
+
 function orderFor(category, folderPath) {
   const rel = String(folderPath || "").replace(/^\/+|\/+$/g, "");
   // The category root is `<category>` (no trailing slash) — the key the admin
@@ -473,6 +498,7 @@ function scanDirectory(dirPath, relativePath, parentType, category = "") {
       type,
       path: "",
       order: orderFor(category, ""),
+      icon: iconFor(category, ""),
       files,
       images: getImageFileNames(dirPath),
       items: [],
@@ -501,6 +527,7 @@ function scanDirectory(dirPath, relativePath, parentType, category = "") {
         type,
         path: childRelative + "/",
         order: orderFor(category, childRelative),
+        icon: iconFor(category, childRelative),
         files: getDataFileNames(childPath),
         images: getImageFileNames(childPath),
         items: children,
@@ -518,6 +545,7 @@ function scanDirectory(dirPath, relativePath, parentType, category = "") {
         type,
         path: childRelative + "/",
         order: orderFor(category, childRelative),
+        icon: iconFor(category, childRelative),
         files,
         images: getImageFileNames(childPath),
         items: [],
@@ -538,6 +566,7 @@ function scanDirectory(dirPath, relativePath, parentType, category = "") {
       type,
       path: relativePath + "/",
       order: orderFor(category, relativePath),
+      icon: iconFor(category, relativePath),
       files,
       images: getImageFileNames(dirPath),
       items: [],

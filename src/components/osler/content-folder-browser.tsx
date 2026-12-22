@@ -28,13 +28,14 @@
 
 import * as React from "react";
 import { AnimatePresence, m as Motion, useReducedMotion } from "framer-motion";
-import { ArrowLeft, ChevronRight, Folder, ListChecks, type LucideIcon } from "lucide-react";
+import { ArrowLeft, ChevronRight, ListChecks, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { haptic } from "@/lib/osler/native";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { cn } from "@/lib/utils";
 import { ENGINE_META } from "@/lib/osler/content";
+import { FolderGlyph } from "@/components/osler/folder-glyph";
 import type { ContentTreeNode, EngineType } from "@/lib/osler/types";
 
 /** The engine's own icon — the same mapping the QBank uses. */
@@ -371,7 +372,7 @@ function BrowserRow({
           className="size-9 rounded-lg flex items-center justify-center shrink-0"
           style={{ backgroundColor: `color-mix(in oklch, ${meta.color} 12%, transparent)`, color: meta.color }}
         >
-          <Folder className="size-4" />
+          <FolderGlyph name={node.icon} className="size-4" />
         </div>
         <div className="min-w-0 flex-1">
           <h4 className="break-words text-sm font-medium" title={node.title}>{node.title}</h4>

@@ -34,6 +34,7 @@ import { Env, Logger, Session, SessionRow, UserRow } from "./env";
 import { ensureExamSchema, examAdminStats, examAttemptsForUser, examDb, handleExamAdminRoutes, type ExamRouteCtx } from "./exams";
 import { SECURITY_HEADERS, clampPageSize, clientIp, cors, json, jsonDepth, readBodyOrNull, readJson, readJsonBody, readJsonLarge, validate } from "./http";
 import { imageDimensions, imageTooLargeMessage } from "./image-probe";
+import { isFolderIconName } from "./folder-icons";
 import { instanceHealth } from "./instance-health";
 import { isVersionString, readRecordedVersion, readSchemaVersion, readUpgrades, recordVersion } from "./instance-version";
 import { listApiTokens, mintApiToken, revokeApiToken } from "./mcp";
@@ -3597,7 +3598,7 @@ function parseAuditDetail(raw: unknown): unknown {
       const body = await readJson(request);
       const text = JSON.stringify(body ?? {});
       if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Config must be a JSON object" }, 400, origin, log);
-      const CONFIG_KEYS = new Set(["site", "engines", "themes", "defaults", "cloud", "email", "wizard", "sync", "curriculum", "contentOrder", "worker", "ai", "schemaVersion", "$schema", "$comment"]);
+      const CONFIG_KEYS = new Set(["site", "engines", "themes", "defaults", "cloud", "email", "wizard", "sync", "curriculum", "contentOrder", "folderIcons", "worker", "ai", "schemaVersion", "$schema", "$comment"]);
       for (const key of Object.keys(body)) {
         if (!CONFIG_KEYS.has(key)) return json({ error: `Unknown config section: ${key}` }, 400, origin, log);
       }
@@ -3612,6 +3613,19 @@ function parseAuditDetail(raw: unknown): unknown {
         if (entries.length > 2000) return json({ error: "contentOrder has too many entries" }, 400, origin, log);
         if (entries.some(([key, rank]) => key.length > 200 || typeof rank !== "number" || !Number.isFinite(rank))) {
           return json({ error: "Invalid contentOrder entry" }, 400, origin, log);
+        }
+      }
+      // folderIcons — the same bounded map shape as contentOrder, but every
+      // value must be one of the curated icon ids: the manifest stamps it
+      // straight onto a student node, so an unknown name would render as a
+      // hole in the folder grid.
+      if (body.folderIcons !== undefined) {
+        const fi = body.folderIcons;
+        if (!fi || typeof fi !== "object" || Array.isArray(fi)) return json({ error: "Invalid folderIcons" }, 400, origin, log);
+        const entries = Object.entries(fi as Record<string, unknown>);
+        if (entries.length > 2000) return json({ error: "folderIcons has too many entries" }, 400, origin, log);
+        if (entries.some(([key, name]) => key.length > 200 || !isFolderIconName(name))) {
+          return json({ error: "Invalid folderIcons entry" }, 400, origin, log);
         }
       }
       // The curriculum lives in its own R2 doc now — a `curriculum` section on

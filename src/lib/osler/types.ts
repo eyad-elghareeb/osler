@@ -82,6 +82,14 @@ export interface ContentTreeNode {
   /** Number of leaf packs represented by this node. */
   packCount?: number;
   /**
+   * Admin-assigned icon name from the curated set (`@/lib/osler/folder-icons`),
+   * copied by the manifest generators from the config's `folderIcons` map.
+   * Absent means the app's default folder glyph. The name is resolved to a
+   * component at render time, so an icon retired from the set degrades to the
+   * default instead of breaking the node.
+   */
+  icon?: string;
+  /**
    * Admin-assigned display order among siblings (ascending). Nodes without
    * an order keep the default alphabetical position and sort after any node
    * that does have one. See config `contentOrder`.

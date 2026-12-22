@@ -244,6 +244,8 @@ Authoring surface (default `content_admin` scope):
 | Tool | Purpose |
 |---|---|
 | `get_instance_overview` | Orient a session: scope, content counts by status + engine, pending total, content version |
+| `list_folder_icons` | The curated folder-icon set (semantic names + what each is for) and the icons currently assigned to folders |
+| `set_folder_icon` | Assign or clear one folder's icon by name, then rebuild that category's manifest so students see it |
 | `list_content_objects` | List objects, filterable by status / engine type / language / title, paginated |
 | `search_content` | Title search with engine / status (incl. rejected) / language / limit filters |
 | `get_content_object` | Fetch one object with its body, or one `jsonPointer` slice of a JSON body (valid JSON, plus `updatedAt` for the follow-up patch) |

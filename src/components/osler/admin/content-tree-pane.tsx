@@ -57,6 +57,8 @@ export interface ContentTreeNode {
   staged?: boolean;
   /** Admin-assigned display order among siblings (lower first). */
   order?: number;
+  /** Admin-assigned folder icon name (curated set, see `@/lib/osler/folder-icons`). */
+  icon?: string;
 }
 
 interface ContentTreePaneProps {

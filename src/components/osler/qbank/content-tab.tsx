@@ -3,6 +3,7 @@
 import * as React from "react";
 import { ChevronRight, ListChecks, Folder, Grid3x3, Search, ArrowLeft } from "lucide-react";
 import { ENGINE_META, nodeUrls, collectLeafUids } from "@/lib/osler/content";
+import { FolderGlyph } from "@/components/osler/folder-glyph";
 import type { AnyContent, EngineType, ContentTreeNode } from "@/lib/osler/types";
 import { storage } from "@/lib/osler/storage";
 import { cn } from "@/lib/utils";
@@ -394,7 +395,7 @@ export function ContentTab({
                       className="size-12 rounded-xl flex items-center justify-center shrink-0"
                       style={{ backgroundColor: `color-mix(in oklch, ${meta.color} 12%, transparent)`, color: meta.color }}
                     >
-                      <Folder className="size-6" />
+                      <FolderGlyph name={node.icon} className="size-6" />
                     </div>
                     <div className="min-w-0 flex-1">
                       <h3 className="font-semibold text-sm truncate text-foreground leading-snug">{node.title}</h3>
@@ -479,7 +480,7 @@ export function ContentTab({
             {backLabel}
           </button>
           <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
-            <Folder className="size-3.5" style={{ color: meta.color }} />
+            <FolderGlyph name={folder.icon} className="size-3.5" style={{ color: meta.color }} />
             <span style={{ color: meta.color }}>{t(`engine.${nodeType}` as any)}</span>
           </div>
           <h1 className="text-2xl md:text-3xl font-bold tracking-tight mb-1">
@@ -527,7 +528,7 @@ export function ContentTab({
                         className="size-12 rounded-xl flex items-center justify-center shrink-0"
                         style={{ backgroundColor: `color-mix(in oklch, ${childMeta.color} 12%, transparent)`, color: childMeta.color }}
                       >
-                        <Folder className="size-6" />
+                        <FolderGlyph name={child.icon} className="size-6" />
                       </div>
                       <div className="min-w-0 flex-1">
                         <h3 className="font-semibold text-sm truncate text-foreground leading-snug">{child.title}</h3>

@@ -22,6 +22,7 @@ import {
   LayoutGrid, List as ListIcon, ListTree, FolderPlus, FilePlus, Upload,
   Plus, Sparkles, Loader2, Home, PanelLeft, PanelRight, MoreHorizontal,
   Trash2, Filter, FolderSearch, Copy, X, Pin, PinOff, ArchiveRestore, FileText,
+  Folder,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
@@ -37,6 +38,7 @@ import {
   Tooltip, TooltipContent, TooltipProvider, TooltipTrigger,
 } from "@/components/ui/tooltip";
 import type { Breadcrumb } from "./types";
+import { folderIconComponent } from "@/lib/osler/folder-icons";
 import { IconActionButton } from "./ui";
 
 export type ViewMode = "grid" | "list" | "tree";
@@ -94,6 +96,8 @@ export interface ExplorerToolbarProps {
   onToggleDetail: () => void;
   /** Pin toggle for the open folder. Null at the root (nothing to pin). */
   folderPin?: { pinned: boolean; onToggle: () => void } | null;
+  /** Icon control for the open folder. Null at the root (nothing to icon). */
+  folderIcon?: { icon: string | null; onPick: () => void } | null;
   className?: string;
 }
 export function ExplorerToolbar(props: ExplorerToolbarProps) {
@@ -111,7 +115,7 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
     onBackfill, backfilling, backfillProgress, onCancelBackfill,
     onGcOrphans, gcRunning, gcProgress, onCancelGc,
     onVerifyFolder, onCopyFolder,
-    railOpen, onToggleRail, detailOpen, onToggleDetail, folderPin, className,
+    railOpen, onToggleRail, detailOpen, onToggleDetail, folderPin, folderIcon, className,
   } = props;
 
   return (
@@ -383,6 +387,18 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
         onClick={onToggleDetail}
         className={detailOpen ? "text-primary-bright bg-primary/10" : "text-muted-foreground"}
       />
+      {/* The open folder's icon — the same choice the MCP exposes to agents,
+          made here for a human. It shows the current glyph, so the toolbar
+          doubles as the folder's identity at a glance. */}
+      {folderIcon && (
+        <IconActionButton
+          icon={folderIconComponent(folderIcon.icon) ?? Folder}
+          label={t("admin.studio.folderIcon.open")}
+          size="iconSm"
+          onClick={folderIcon.onPick}
+          className={folderIcon.icon ? "text-primary-bright bg-primary/10" : "text-muted-foreground"}
+        />
+      )}
       {/* Pin the open folder for quick access (rail shortcuts) */}
       {folderPin && (
         <IconActionButton

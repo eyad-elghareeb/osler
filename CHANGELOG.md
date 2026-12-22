@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Folder icons: a curated set, assigned by an admin or an agent
+
+A folder and the packs inside it shared one card layout and one glyph, so a
+subject folder and the questions under it were hard to tell apart at a glance.
+Folders now carry an icon from a curated set of 45 semantic names (`heart-pulse`,
+`pill`, `graduation-cap`, ...), picked in the Content Studio or assigned over MCP
+with `set_folder_icon`. The set is closed: no uploads, and an icon the set lacks
+is a change to the set, not a sticker on one folder.
+
+- The name is the API. `list_folder_icons` returns every name with what it means
+  so an agent picks by meaning, never by position; `icon-17` would be a lottery.
+- Stored in the instance config's `folderIcons` map (same key shape as
+  `contentOrder`) and stamped onto the manifest node, which is how the student
+  app, the library and the studio all render it. Clearing an icon deletes the
+  node field rather than writing an empty one.
+- The shapes deliberately avoid the engine icons a pack already uses, so a
+  folder can never read as a pack.
+
 ### A disabled engine stays disabled when the Worker cannot answer
 
 The engine switches live in the Worker; `public/osler.config.json` is a build input
