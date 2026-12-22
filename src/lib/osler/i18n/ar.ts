@@ -1799,7 +1799,7 @@ export const ar = {
 
     "settings.ai.liveTranscripts": "النصوص المباشرة",
     "settings.ai.liveTranscriptsDesc":
-      "إظهار النص على الشاشة أثناء وضع الصوت المباشر. مغلق افتراضيًا؛ يوفر حصة Live API ويبقي المحادثة صوتية فقط، مثل وضع صوت ChatGPT.",
+      "إظهار النص على الشاشة أثناء وضع الصوت المباشر. مغلق افتراضيًا؛ يوفر حصة \u2068Live API\u2069 ويبقي المحادثة صوتية فقط، مثل وضع صوت \u2068ChatGPT\u2069.",
 
     "pdfs.eyebrow": "المستندات الدراسية",
     "pdfs.title": "ملفات PDF",
@@ -2055,7 +2055,7 @@ export const ar = {
     "settings.subtitle":
       "اضبط اللغة ومساعد الذكاء الاصطناعي واختصارات لوحة المفاتيح وأدِر البيانات",
     "settings.section.language": "اللغة",
-    "settings.section.ai": "الصوت وOSCE (Google، اتصال مباشر)",
+    "settings.section.ai": "صوت \u2068OSCE\u2069 — اتصال \u2068Google\u2069 المباشر",
     "settings.section.shortcuts": "لوحة المفاتيح",
     "settings.section.danger": "البيانات وإعادة التعيين",
     "settings.section.backup": "النسخ والاستعادة",
@@ -2127,7 +2127,7 @@ export const ar = {
     "settings.language.enName": "English",
     "settings.language.arName": "العربية",
 
-    "settings.ai.title": "الصوت وOSCE (Google، اتصال مباشر)",
+    "settings.ai.title": "صوت \u2068OSCE\u2069 — اتصال \u2068Google\u2069 المباشر",
     "settings.ai.subtitle":
       "مفتاح Gemini يُحفظ على هذا الجهاز ويُستخدم منه مباشرة للصوت في OSCE وللنصوص الحيّة. وهذا منفصل عن الإعدادات ← مزوّدو الذكاء الاصطناعي، حيث تُقدَّم موديلات المعلّم والتصحيح ونصوص OSCE من النسخة؛ والمفتاح هنا لا يُرسَل إلى النسخة. تُحفظ التغييرات عند النقر على حفظ.",
     "settings.ai.apiKey": "مفتاح Gemini API",
@@ -2161,17 +2161,17 @@ export const ar = {
     "settings.ai.maxWait.30": "30 ثانية",
     "settings.ai.maxWait.60": "60 ثانية",
     "settings.ai.maxWait.120": "دقيقتان",
-    "settings.ai.osceVoice": "صوت OSCE والنموذج المباشر",
-    "settings.ai.osceVoiceDesc": "اضبط إعدادات الصوت لمحاكي المريض الافتراضي OSCE.",
+    "settings.ai.osceVoice": "صوت \u2068OSCE\u2069 والنموذج المباشر",
+    "settings.ai.osceVoiceDesc": "اضبط إعدادات الصوت لمحاكي المريض الافتراضي \u2068OSCE\u2069.",
     "settings.ai.liveModel": "نموذج الصوت المباشر",
-    "settings.ai.liveModelDesc": "يُستخدم للمحادثة الصوتية الفورية في OSCE (Gemini Live API).",
+    "settings.ai.liveModelDesc": "يُستخدم للمحادثة الصوتية الفورية في \u2068OSCE\u2069 (\u2068Gemini Live API\u2069).",
     "settings.ai.ttsRate": "سرعة تحويل النص لصوت",
     "settings.ai.ttsRateDesc": "سرعة توليد الصوت لاستجابات المريض.",
-    "settings.ai.ttsRate.slow": "بطيء جداً (0.5x)",
-    "settings.ai.ttsRate.slowPlus": "بطيء (0.75x)",
-    "settings.ai.ttsRate.normal": "عادي (0.95x)",
-    "settings.ai.ttsRate.fast": "سريع (1.2x)",
-    "settings.ai.ttsRate.fastest": "سريع جداً (1.5x)",
+    "settings.ai.ttsRate.slow": "بطيء جداً (\u20680.5x\u2069)",
+    "settings.ai.ttsRate.slowPlus": "بطيء (\u20680.75x\u2069)",
+    "settings.ai.ttsRate.normal": "عادي (\u20680.95x\u2069)",
+    "settings.ai.ttsRate.fast": "سريع (\u20681.2x\u2069)",
+    "settings.ai.ttsRate.fastest": "سريع جداً (\u20681.5x\u2069)",
     "settings.ai.testConnection": "اختبار الاتصال",
     "settings.ai.testing": "جارٍ الاختبار…",
     "settings.ai.clearKey": "مسح المفتاح",
