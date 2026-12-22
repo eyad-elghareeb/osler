@@ -8,9 +8,9 @@
 //
 // Planning is a pure function of what the caller knows, which is what lets it be
 // tested on a machine with no Cloudflare account and no network: the decisions
-// are separate from the commands that carry them out. The commands themselves
-// still live in the Tauri backend and are not moved here yet, so nothing in this
-// module takes a backup, copies a file or records a version.
+// are separate from the commands that carry them out. The commands live in
+// `upgrade_run`, which gathers these facts, asks this planner, and only then
+// touches anything.
 
 use serde::Serialize;
 
@@ -36,9 +36,29 @@ pub struct UpgradeInput {
     pub pending_migrations: Vec<String>,
     /// How many files the core update would change.
     pub files_changed: usize,
-    /// Whether a content backup bucket is bound. Without it, content has no
-    /// second copy and the upgrade does not start.
+    /// Whether a content backup bucket is bound. Read out of the instance's
+    /// own wrangler.toml, not asked of the operator: a tick cannot create a
+    /// binding, and without one content has no second copy.
     pub content_backup_bound: bool,
+    /// Whether the instance credential is saved in the OS vault. The runner
+    /// makes and verifies the content copy itself through the instance's
+    /// admin API, so without the credential there is no copy this app can
+    /// stand behind — only an operator's word, which is not a backup.
+    pub credential_saved: bool,
+    /// The instance's Worker address, when known. The address itself, not
+    /// just its existence: it comes out of a config file in the instance
+    /// folder, and it is where the vault credential will be sent, so the
+    /// plan carries it for the operator to read before anything runs.
+    pub worker_address: Option<String>,
+    // No restore-proof gate here, deliberately: the native app cannot yet
+    // run the rehearsal that writes the proof, so gating on it would make
+    // the run button refuse forever with an instruction nobody can follow.
+    // The backups and bookmarks this run takes first are the way back it
+    // stands behind; when the rehearsal is wired, the gate belongs here.
+    /// Reads that failed while gathering. A failed read is not an empty
+    /// list: a migration list the app could not read says nothing about what
+    /// is pending, and a version it could not read is not version zero.
+    pub read_failures: Vec<String>,
     /// Migrations a human has flagged as dropping or rewriting data. The app
     /// cannot tell from a file name what a migration does, so it asks.
     pub flagged_migrations: Vec<String>,
@@ -52,8 +72,13 @@ pub struct UpgradePlan {
     pub steps: Vec<UpgradeStep>,
     pub from_version: Option<String>,
     pub to_version: String,
+    /// What the instance's config says about the backup bucket, so the window
+    /// can show the fact the plan was built on instead of only its verdict.
+    pub content_backup_bound: bool,
+    /// Where the credential will be sent, shown in the plan so a config
+    /// pointing somewhere unexpected is visible before the run, not after.
+    pub worker_address: Option<String>,
 }
-
 
 fn step(id: &str, title: &str, detail: impl Into<String>) -> UpgradeStep {
     UpgradeStep {
@@ -85,7 +110,10 @@ pub fn plan_upgrade(input: &UpgradeInput) -> UpgradePlan {
 /// is one sentence: where the full planner would say there is nothing to do, this
 /// one says the work is unknown here.
 pub fn plan_upgrade_with_unknowns(input: &UpgradeInput, unknowns: Unknowns) -> UpgradePlan {
-    build(input, !(unknowns.pending_migrations || unknowns.files_changed))
+    build(
+        input,
+        !(unknowns.pending_migrations || unknowns.files_changed),
+    )
 }
 
 fn build(input: &UpgradeInput, work_known: bool) -> UpgradePlan {
@@ -113,9 +141,27 @@ fn build(input: &UpgradeInput, work_known: bool) -> UpgradePlan {
 
     if !input.content_backup_bound {
         refusals.push(
-            "No content backup bucket is bound, so the packs, PDFs and images would have no second copy before this upgrade. Create one with `npx wrangler r2 bucket create osler-content-backup`, add the [[r2_buckets]] block with binding = \"CONTENT_BACKUP\" to cloudflare/worker/wrangler.toml, and run the upgrade again."
+            "No content backup bucket is bound in cloudflare/worker/wrangler.toml, so the packs, PDFs and images would have no second copy before this upgrade. Create one with `npx wrangler r2 bucket create osler-content-backup`, add the [[r2_buckets]] block with binding = \"CONTENT_BACKUP\" to that file, deploy the Worker, and run the upgrade again."
                 .to_string(),
         );
+    }
+
+    if !input.credential_saved {
+        refusals.push(
+            "No instance credential is saved in this computer's credential vault, so this app cannot make and verify the content copy itself. Mint an admin-scope API token in the instance's admin panel (Admin \u{2192} API tokens) and save it on this screen; it is kept in the operating-system vault, never in a file."
+                .to_string(),
+        );
+    }
+
+    if input.worker_address.is_none() {
+        refusals.push(
+            "This instance's Worker address is not set (cloud.apiUrl in public/osler.config.json), so the content copy cannot be asked for. Set it on the Cloud services screen, then check the plan again."
+                .to_string(),
+        );
+    }
+
+    for failure in &input.read_failures {
+        refusals.push(failure.clone());
     }
 
     if input.databases.is_empty() {
@@ -132,7 +178,9 @@ fn build(input: &UpgradeInput, work_known: bool) -> UpgradePlan {
         ));
     }
 
-    let nothing_to_do = input.pending_migrations.is_empty() && input.files_changed == 0;
+    let nothing_to_do = input.pending_migrations.is_empty()
+        && input.files_changed == 0
+        && input.read_failures.is_empty();
     if !work_known {
         refusals.push(
             "This window cannot see which migrations are pending or how many files a core update would change, so it cannot tell whether there is work to do. That is unknown here, not none."
@@ -164,8 +212,8 @@ fn build(input: &UpgradeInput, work_known: bool) -> UpgradePlan {
     ));
     steps.push(step(
         "backup-content",
-        "Copy the content bucket",
-        "Copies every object into the backup bucket with its sha256 recorded, so the copy can be verified rather than trusted.",
+        "Copy the content bucket, and verify the copy",
+        "Asks the instance itself to copy every object into the backup bucket, then verifies each one against its recorded sha256. The upgrade stops if the copy or the verify does not finish clean.",
     ));
     steps.push(step(
         "snapshot-files",
@@ -213,7 +261,59 @@ fn build(input: &UpgradeInput, work_known: bool) -> UpgradePlan {
         steps,
         from_version: input.from_version.clone(),
         to_version,
+        content_backup_bound: input.content_backup_bound,
+        worker_address: input.worker_address.clone(),
     }
+}
+
+/// Whether the instance's config binds a bucket for the content copy.
+///
+/// The binding is either in the file or it is not, and no tick in a window can
+/// change that. Comments are stripped first: a commented-out block is not a
+/// binding, and a check a comment can satisfy is worse than no check, because
+/// it reports success.
+pub fn content_backup_bound_in(config: &str) -> bool {
+    // Exact, and in place: the value must be precisely CONTENT_BACKUP (not
+    // CONTENT_BACKUP_OLD, not a longer name that contains it) and it must sit
+    // in an r2_buckets table, because a `binding` line under [vars] binds
+    // nothing and a plan that calls it a backup bucket is a false green.
+    let exact = |text: &str| {
+        let Some((key, value)) = text.split_once('=') else {
+            return false;
+        };
+        key.trim() == "binding" && matches!(value.trim(), "\"CONTENT_BACKUP\"" | "'CONTENT_BACKUP'")
+    };
+    let mut in_r2_buckets = false;
+    for raw in config.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.starts_with('[') {
+            // [[r2_buckets]] or an env-scoped [[env.production.r2_buckets]];
+            // any other table ends the one before it.
+            in_r2_buckets = line.starts_with("[[")
+                && line
+                    .trim_start_matches('[')
+                    .trim_end_matches(']')
+                    .trim()
+                    .rsplit('.')
+                    .next()
+                    == Some("r2_buckets");
+            continue;
+        }
+        if in_r2_buckets && exact(line) {
+            return true;
+        }
+        // The inline-table spelling: r2_buckets = [{ binding = "CONTENT_BACKUP", … }]
+        if let Some((key, value)) = line.split_once('=') {
+            if key.trim().rsplit('.').next() == Some("r2_buckets")
+                && value
+                    .split([',', '{', '}'])
+                    .any(|part| exact(part.trim().trim_matches(['[', ']']).trim()))
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// The version the instance records, read from its own database.
@@ -232,8 +332,13 @@ mod upgrade_tests {
             to_version: "v1.1.0".to_string(),
             databases: vec!["osler-cloud".to_string(), "osler-exams".to_string()],
             pending_migrations: vec!["0027_instance_version.sql".to_string()],
+            // The real caller computes this from the core-update plan, so 0
+            // here would be testing a state the caller cannot produce.
             files_changed: 12,
             content_backup_bound: true,
+            credential_saved: true,
+            worker_address: Some("https://school.example.workers.dev".to_string()),
+            read_failures: Vec::new(),
             flagged_migrations: Vec::new(),
         }
     }
@@ -266,7 +371,10 @@ mod upgrade_tests {
         input.from_version = None;
         let plan = plan_upgrade(&input);
         assert!(!plan.can_run);
-        assert!(plan.refusals.iter().any(|r| r.contains("no recorded version")));
+        assert!(plan
+            .refusals
+            .iter()
+            .any(|r| r.contains("no recorded version")));
     }
 
     #[test]
@@ -308,7 +416,10 @@ mod upgrade_tests {
         input.flagged_migrations = vec!["0030_drop_legacy_attempts.sql".to_string()];
         let plan = plan_upgrade(&input);
         assert!(!plan.can_run);
-        assert!(plan.refusals.iter().any(|r| r.contains("0030_drop_legacy_attempts.sql")));
+        assert!(plan
+            .refusals
+            .iter()
+            .any(|r| r.contains("0030_drop_legacy_attempts.sql")));
     }
 
     #[test]
@@ -320,12 +431,97 @@ mod upgrade_tests {
             pending_migrations: Vec::new(),
             files_changed: 0,
             content_backup_bound: false,
+            credential_saved: false,
+            worker_address: None,
+            read_failures: Vec::new(),
             flagged_migrations: Vec::new(),
         };
         let plan = plan_upgrade(&input);
         assert!(!plan.can_run);
-        // Target, recorded version, content bucket, no databases, nothing to do.
-        assert!(plan.refusals.len() >= 5, "{:?}", plan.refusals);
+        // Target, recorded version, content bucket, credential, address,
+        // no databases, nothing to do.
+        assert!(plan.refusals.len() >= 7, "{:?}", plan.refusals);
+    }
+
+    #[test]
+    fn without_the_vault_credential_the_copy_cannot_be_made_here() {
+        let mut input = base();
+        input.credential_saved = false;
+        let plan = plan_upgrade(&input);
+        assert!(!plan.can_run);
+        assert!(
+            plan.refusals.iter().any(|r| r.contains("credential vault")),
+            "{:?}",
+            plan.refusals
+        );
+    }
+
+    #[test]
+    fn a_read_that_failed_is_not_nothing_to_do() {
+        let mut input = base();
+        input.pending_migrations.clear();
+        input.files_changed = 0;
+        input.read_failures = vec![
+            "Could not read the pending migrations for school-db (wrangler exited 1).".to_string(),
+        ];
+        let plan = plan_upgrade(&input);
+        assert!(!plan.can_run);
+        assert!(plan
+            .refusals
+            .iter()
+            .any(|r| r.contains("Could not read the pending migrations")));
+        assert!(
+            !plan.refusals.iter().any(|r| r.contains("Nothing to do")),
+            "an unreadable list must not read as nothing to do: {:?}",
+            plan.refusals
+        );
+    }
+
+    #[test]
+    fn an_instance_behind_on_files_only_is_not_nothing_to_do() {
+        let mut input = base();
+        input.pending_migrations.clear();
+        input.files_changed = 7;
+        let plan = plan_upgrade(&input);
+        assert!(plan.can_run, "{:?}", plan.refusals);
+        let snapshot = plan
+            .steps
+            .iter()
+            .find(|s| s.id == "snapshot-files")
+            .expect("the snapshot step is in the plan");
+        assert!(snapshot.detail.contains("7 file(s)"), "{}", snapshot.detail);
+    }
+
+    #[test]
+    fn a_commented_out_binding_is_not_a_binding() {
+        assert!(content_backup_bound_in(
+            "[[r2_buckets]]\nbinding = \"CONTENT_BACKUP\"\nbucket_name = \"osler-content-backup\""
+        ));
+        assert!(!content_backup_bound_in("# binding = \"CONTENT_BACKUP\""));
+        assert!(!content_backup_bound_in("binding = \"CONTENT\""));
+        assert!(!content_backup_bound_in(""));
+        // A longer name that merely contains it, a binding outside an
+        // r2_buckets table, and a binding in the table after it: none of
+        // these binds a bucket, so none may read as one.
+        assert!(!content_backup_bound_in(
+            "[[r2_buckets]]\nbinding = \"CONTENT_BACKUP_OLD\""
+        ));
+        assert!(!content_backup_bound_in(
+            "[vars]\nbinding = \"CONTENT_BACKUP\""
+        ));
+        assert!(!content_backup_bound_in(
+            "[[r2_buckets]]\nbinding = \"CONTENT\"\n[vars]\nbinding = \"CONTENT_BACKUP\""
+        ));
+        assert!(!content_backup_bound_in(
+            "[[r2_buckets]]\nbinding_name = \"CONTENT_BACKUP\""
+        ));
+        // The other spellings wrangler accepts still count.
+        assert!(content_backup_bound_in(
+            "[[env.production.r2_buckets]]\nbinding = 'CONTENT_BACKUP'"
+        ));
+        assert!(content_backup_bound_in(
+            "r2_buckets = [{ binding = \"CONTENT_BACKUP\", bucket_name = \"osler-content-backup\" }]"
+        ));
     }
 
     #[test]
@@ -336,15 +532,27 @@ mod upgrade_tests {
         // With every input known, this is the "nothing to do" case.
         let known = plan_upgrade(&input);
         assert!(!known.can_run);
-        assert!(known.refusals.iter().any(|r| r.starts_with("Nothing to do:")));
+        assert!(known
+            .refusals
+            .iter()
+            .any(|r| r.starts_with("Nothing to do:")));
 
         // With two of them unknown, the same input must not claim there is no work.
         let unknown = plan_upgrade_with_unknowns(
             &input,
-            Unknowns { pending_migrations: true, files_changed: true },
+            Unknowns {
+                pending_migrations: true,
+                files_changed: true,
+            },
         );
         assert!(!unknown.can_run);
-        assert!(unknown.refusals.iter().any(|r| r.contains("That is unknown here, not none.")));
-        assert!(!unknown.refusals.iter().any(|r| r.starts_with("Nothing to do:")));
+        assert!(unknown
+            .refusals
+            .iter()
+            .any(|r| r.contains("That is unknown here, not none.")));
+        assert!(!unknown
+            .refusals
+            .iter()
+            .any(|r| r.starts_with("Nothing to do:")));
     }
 }

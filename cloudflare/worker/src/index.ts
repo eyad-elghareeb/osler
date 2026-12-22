@@ -145,7 +145,7 @@ import {
 } from "./question-quality-ae";
 import { sendEmail, sendEmailBatch, passwordResetEmail, verifyEmail, loginCodeEmail, addressChangedEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
 import { LOGIN_CODE_TTL_MS, addressProofRefusal, issueLoginCode, normalizeLoginCode, releaseLoginCode, spendLoginCode } from "./login-codes";
-import { handleMcpRequest, listApiTokens, mintApiToken, revokeApiToken, type McpHost } from "./mcp";
+import { handleMcpRequest, listApiTokens, mintApiToken, revokeApiToken, touchToken, verifyApiToken, type McpHost } from "./mcp";
 import { handleAuthorizeGet, handleAuthorizePost, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
 import { handleMcpUploadRequest } from "./mcp/upload-route";
 import { UserSyncHub, mintRealtimeTicket, verifyRealtimeTicket, REALTIME_TICKET_TTL_MS, MAX_REALTIME_POKE_FANOUT } from "./realtime-hub";
@@ -3335,6 +3335,72 @@ export default {
           log.info("pdf text extraction failed", { message });
           return json({ error: message }, 422, origin, log);
         }
+      }
+
+      // ── Instance endpoints for the operator's desktop app ──
+      // The native Instance Manager's upgrade runner makes and verifies the
+      // content copy and records the version through these two routes. It
+      // holds no browser session, so it authenticates with an admin-scope
+      // API token (minted in the admin panel, kept in the operator machine's
+      // OS credential vault). The token opens these two routes and nothing
+      // else in the admin namespace: every other admin route still needs a
+      // signed-in admin session, and a content_admin or student token is
+      // refused here exactly as it is by isAdmin inside the handler.
+      if (url.pathname === "/v1/admin/instance/version" || url.pathname === "/v1/admin/instance/content-backup") {
+        // A token attempt is charged before it costs a database lookup or a
+        // body read: the admin bucket inside handleAdmin only meters what
+        // gets that far, and a refused token never does. Session requests
+        // carry no such header and are charged once, inside, as before.
+        const authHeader = (request.headers.get("authorization") ?? "").trim();
+        const tokenAttempt = authHeader.startsWith("Bearer ") && authHeader.slice(7).trimStart().startsWith("osler_mcp_");
+        if (tokenAttempt && !rateLimit(ip, "admin")) {
+          return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        }
+        const tokenAuth = await verifyApiToken(env, request).catch(() => null);
+        if (tokenAuth && tokenAuth.scope === "admin" && tokenAuth.role === "admin") {
+          // Least privilege inside the endpoint, too: the runner copies and
+          // verifies, so a token may not restore over the live bucket. A
+          // restore stays a signed-in admin's deliberate act in the panel.
+          // This is an allowlist, not a denylist: start/chunk/verify (and a
+          // body with no action, which the handler reads as start) are the
+          // only actions a token may name — restore, anything unknown, and
+          // anything a future action adds are all refused until named here.
+          // The body is read through readJson, the handler's own reader, so
+          // a gzip body is decoded here exactly as it will be there; a body
+          // that cannot be read the same way fails closed.
+          if (request.method === "POST" && url.pathname === "/v1/admin/instance/content-backup") {
+            const action = await readJson(request.clone()).then((b: any) => b?.action).catch(() => Symbol("unreadable"));
+            const allowed = action === undefined || action === "start" || action === "chunk" || action === "verify";
+            if (!allowed) {
+              return json({ error: "An API token may only start, copy and verify a content backup; restoring needs a signed-in admin session" }, 403, origin, log);
+            }
+          }
+          ctx.waitUntil(touchToken(env, tokenAuth.tokenId));
+          const tokenSession = {
+            sessionId: `api-token:${tokenAuth.tokenId}`,
+            user: {
+              id: tokenAuth.userId,
+              username: tokenAuth.username,
+              email: null,
+              display_name: tokenAuth.displayName,
+              password_hash: "",
+              password_salt: "",
+              role: "admin",
+              created_at: 0,
+              updated_at: 0,
+              cohort_id: tokenAuth.cohortId,
+              sync_shard: tokenAuth.syncShard,
+            },
+          };
+          const adminResponse = await handleAdmin(request, env, tokenSession as any, url, origin, log, ctx);
+          if (adminResponse) {
+            adminResponse.headers.set(COHORT_ECHO_HEADER, cohortEchoFor(url.pathname, url, env));
+            return adminResponse;
+          }
+          return json({ error: "Not found" }, 404, origin, log);
+        }
+        // Not a token this route accepts: fall through to the session gate,
+        // so a signed-in admin in the browser keeps working unchanged.
       }
 
       // ── From here on: authenticated routes ──

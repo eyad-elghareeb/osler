@@ -21,7 +21,41 @@ pub enum ProbeError {
     InvalidDatabaseName,
     Command(String),
     Failed(i32),
+    /// A pending-migrations read that failed, naming the database. An
+    /// unreadable list is not an empty one.
+    ListFailed(String),
     Unrecognized,
+}
+
+impl ProbeError {
+    /// The sentence the plan shows as a refusal. A failed read says it failed;
+    /// it never reads as "nothing recorded" or "nothing pending".
+    pub fn english(&self) -> String {
+        match self {
+            ProbeError::Project(why) => why.clone(),
+            ProbeError::MissingMainBinding => {
+                "cloudflare/worker/wrangler.toml declares no database with binding = \"DB\", so the recorded version cannot be read.".to_string()
+            }
+            ProbeError::AmbiguousMainBinding => {
+                "cloudflare/worker/wrangler.toml declares the \"DB\" binding more than once, so the recorded version cannot be read from a database this app can name.".to_string()
+            }
+            ProbeError::InvalidDatabaseName => {
+                "A database name in cloudflare/worker/wrangler.toml cannot be sent to Wrangler, so this instance cannot be read.".to_string()
+            }
+            ProbeError::Command(why) => format!(
+                "Wrangler could not be started ({why}), so this instance could not be read. An unreadable instance is not an up-to-date one."
+            ),
+            ProbeError::Failed(code) => format!(
+                "Could not read the recorded version (wrangler exited {code}), so this app cannot say what the instance is moving from. Sign in to Cloudflare on this machine, then check the plan again."
+            ),
+            ProbeError::ListFailed(why) => format!(
+                "Could not read the pending migrations for {why}, so this app cannot say what is pending. An unreadable list is not an empty one, and the upgrade does not start on a guess. Sign in to Cloudflare on this machine, then check the plan again."
+            ),
+            ProbeError::Unrecognized => {
+                "Wrangler answered in a shape this app does not recognise, so the instance's state is unknown here, not empty.".to_string()
+            }
+        }
+    }
 }
 
 /// Read the stored version of the database that actually backs `env.DB`, not
@@ -62,6 +96,88 @@ fn read_with(
     decode_version(&out)
 }
 
+const TRACKER_SELECT: &str =
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'd1_migrations'";
+const APPLIED_SELECT: &str = "SELECT name FROM d1_migrations ORDER BY id";
+
+/// Which migrations are pending, across every database the instance declares.
+///
+/// Read-only in the strict sense: fixed SELECTs against Wrangler's own
+/// journal, never `migrations list`, which initializes that journal table on
+/// a database that has none. Pending is what the local files say minus what
+/// the journal says was applied; a database with no journal has applied
+/// nothing, so every local file is pending there. A read that fails is a
+/// failure, never an empty list.
+pub fn read_pending_migrations(root: &Path) -> Result<Vec<String>, ProbeError> {
+    read_pending_with(root, |args, path| crate::proc::npx(args, path, 90))
+}
+
+fn read_pending_with(
+    root: &Path,
+    query: impl Fn(&[&str], &Path) -> Result<(i32, String), String>,
+) -> Result<Vec<String>, ProbeError> {
+    let targets = crate::d1::targets(root).map_err(ProbeError::Project)?;
+    let mut pending: Vec<String> = Vec::new();
+    for target in &targets {
+        let db = target.database.as_str();
+        if !crate::migrations::valid_database_name(db) || db.starts_with('-') {
+            return Err(ProbeError::InvalidDatabaseName);
+        }
+        let applied = applied_migrations(root, db, &query)?;
+        for name in crate::d1::migration_files(root, target) {
+            if !applied.contains(&name) && !pending.contains(&name) {
+                pending.push(name);
+            }
+        }
+    }
+    Ok(pending)
+}
+
+fn applied_migrations(
+    root: &Path,
+    db: &str,
+    query: &impl Fn(&[&str], &Path) -> Result<(i32, String), String>,
+) -> Result<Vec<String>, ProbeError> {
+    let dir = crate::d1::worker_dir(root);
+    let run = |sql: &str| -> Result<Vec<String>, ProbeError> {
+        let args = [
+            "wrangler",
+            "d1",
+            "execute",
+            db,
+            "--remote",
+            "--json",
+            "--command",
+            sql,
+        ];
+        let (code, out) = query(&args, &dir).map_err(ProbeError::Command)?;
+        if code != 0 {
+            return Err(ProbeError::ListFailed(format!(
+                "{db} (wrangler exited {code})"
+            )));
+        }
+        decode_names(&out)
+            .ok_or_else(|| ProbeError::ListFailed(format!("{db} (unrecognised answer)")))
+    };
+    if run(TRACKER_SELECT)?.is_empty() {
+        return Ok(Vec::new());
+    }
+    run(APPLIED_SELECT)
+}
+
+fn decode_names(out: &str) -> Option<Vec<String>> {
+    let mut rows = serde_json::Deserializer::from_str(out.trim_start_matches('\u{feff}').trim())
+        .into_iter::<Vec<QueryResult>>();
+    let parsed = rows.next()?.ok()?;
+    let [answer] = parsed.as_slice() else {
+        return None;
+    };
+    if !answer.success {
+        return None;
+    }
+    Some(answer.results.iter().map(|row| row.value.clone()).collect())
+}
+
 #[derive(Deserialize)]
 struct QueryResult {
     success: bool,
@@ -70,6 +186,7 @@ struct QueryResult {
 
 #[derive(Deserialize)]
 struct VersionRow {
+    #[serde(alias = "name")]
     value: String,
 }
 
@@ -172,6 +289,67 @@ database_name = "school-db"
         ] {
             assert_eq!(decode_version(bad), Err(ProbeError::Unrecognized), "{bad}");
         }
+    }
+
+    #[test]
+    fn pending_is_local_files_minus_the_journal() {
+        let root = fixture(
+            "pending",
+            r#"
+[[d1_databases]]
+binding = "DB"
+database_name = "school-db"
+"#,
+        );
+        let migrations = crate::d1::worker_dir(&root).join("migrations");
+        std::fs::create_dir_all(&migrations).unwrap();
+        for name in ["0001_a.sql", "0002_b.sql"] {
+            std::fs::write(migrations.join(name), "--").unwrap();
+        }
+        let pending = read_pending_with(&root, |args, _| {
+            let sql = args[7];
+            if sql == TRACKER_SELECT {
+                Ok((
+                    0,
+                    r#"[{"success":true,"results":[{"name":"d1_migrations"}]}]"#.into(),
+                ))
+            } else {
+                Ok((
+                    0,
+                    r#"[{"success":true,"results":[{"name":"0001_a.sql"}]}]"#.into(),
+                ))
+            }
+        });
+        assert_eq!(pending, Ok(vec!["0002_b.sql".to_string()]));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn no_journal_means_nothing_applied_and_a_failed_read_is_not_empty() {
+        let root = fixture(
+            "pending-none",
+            r#"
+[[d1_databases]]
+binding = "DB"
+database_name = "school-db"
+"#,
+        );
+        let migrations = crate::d1::worker_dir(&root).join("migrations");
+        std::fs::create_dir_all(&migrations).unwrap();
+        std::fs::write(migrations.join("0001_a.sql"), "--").unwrap();
+        let pending = read_pending_with(&root, |_, _| {
+            Ok((0, r#"[{"success":true,"results":[]}]"#.into()))
+        });
+        assert_eq!(pending, Ok(vec!["0001_a.sql".to_string()]));
+        let failed = read_pending_with(&root, |_, _| Ok((1, "Unable to authenticate".into())));
+        assert_eq!(
+            failed,
+            Err(ProbeError::ListFailed(
+                "school-db (wrangler exited 1)".into()
+            ))
+        );
+        assert!(failed.unwrap_err().english().contains("not an empty one"));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
