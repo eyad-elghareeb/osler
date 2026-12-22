@@ -17,11 +17,17 @@
  * rebuilt around it, which is the remaining app-side work, not this route.
  */
 import { CohortHome } from "@/app/(app)/c/cohort-home";
+import { RouteReady } from "@/components/osler/route-ready";
 
 export function generateStaticParams() {
   return [{ batch: "shared" }];
 }
 
 export default function CohortHomePage() {
-  return <CohortHome />;
+  return (
+    <>
+      <RouteReady />
+      <CohortHome />
+    </>
+  );
 }
