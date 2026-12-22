@@ -42,6 +42,20 @@ export function AdminAssistantWindow() {
   // all, and the route refuses them too.
   if (!isAdminRole(identity.user.role)) return null;
 
+  // Where the closed button rests. At phone and desktop widths it sits at
+  // the inline end, over the content column's corner. Between md and lg the
+  // admin sidebar (240px) plus a settings rail (220px) squeeze that column
+  // to ~270px at 820px, and the pill - most of the column's width - covered
+  // card titles and field labels at the bottom of the viewport (the voice
+  // budget card's heading at 820px). In that band the button anchors just
+  // past the sidebar (240px + 1rem) instead: on the settings page that is
+  // the rail's empty bottom corner, and on other admin pages the content
+  // column's bottom-start corner - either way not the heading being read,
+  // and not the sidebar nav either. The page scroller also reserves
+  // bottom space (.admin-shell .osler-page in globals.css) so the last
+  // card can always scroll clear of the button at every width.
+  const anchorClass = "fixed end-4 md:start-[16rem] md:end-auto lg:start-auto lg:end-4 osler-float-bottom mb-4 z-50";
+
   if (assistant.collapsed) {
     return (
       <button
@@ -50,7 +64,7 @@ export function AdminAssistantWindow() {
           assistant.setCollapsed(false);
           assistant.setOpen(true);
         }}
-        className="fixed end-4 osler-float-bottom mb-4 z-50 flex size-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg"
+        className={cn(anchorClass, "flex size-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg")}
         aria-label={t("admin.assistant.open")}
       >
         <Bot className="size-5" />
@@ -63,7 +77,7 @@ export function AdminAssistantWindow() {
       <button
         type="button"
         onClick={() => assistant.setOpen(true)}
-        className="fixed end-4 osler-float-bottom mb-4 z-50 flex items-center gap-2 rounded-full bg-primary px-4 py-3 text-sm font-medium text-primary-foreground shadow-lg"
+        className={cn(anchorClass, "flex items-center gap-2 rounded-full bg-primary px-4 py-3 text-sm font-medium text-primary-foreground shadow-lg")}
       >
         <Bot className="size-4" />
         {t("admin.assistant.open")}
