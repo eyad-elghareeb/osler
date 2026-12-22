@@ -63,8 +63,16 @@ async function seedExam(page) {
       request.onsuccess = () => resolve(request.result.map(String));
       request.onerror = () => reject(request.error);
     });
-    const scoped = keys.find((key) => key.includes("::account:"));
-    const suffix = scoped ? scoped.split("::account:")[1] : "guest";
+    // Every scope the store already knows about, not the first one found: a
+    // store carries guest-scoped leftovers beside the live user scope, and
+    // picking whichever key came first wrote the exam under `guest` while the
+    // app was reading `user:<id>` - so the session was invisible and the launch
+    // control never mounted. Writing under all of them cannot be wrong about
+    // which one is live.
+    const scopes = [...new Set(
+      keys.filter((key) => key.includes("::account:")).map((key) => key.split("::account:")[1]),
+    )];
+    if (!scopes.length) scopes.push("guest");
     const state = {
       examId: "e2e-floating-exam",
       attemptId: "e2e-floating-attempt",
@@ -104,14 +112,17 @@ async function seedExam(page) {
     await new Promise((resolve, reject) => {
       const tx = db.transaction("settings", "readwrite");
       const store = tx.objectStore("settings");
-      store.put({ key: `osler-exam-active-v1::account:${suffix}`, value: JSON.stringify(state) });
-      store.put({ key: `quiz-settings-v1::account:${suffix}`, value: prefs });
+      for (const scope of scopes) {
+        store.put({ key: `osler-exam-active-v1::account:${scope}`, value: JSON.stringify(state) });
+        store.put({ key: `quiz-settings-v1::account:${scope}`, value: prefs });
+      }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-    return `seeded for ${suffix}`;
+    return { ok: true, scopes };
   });
-  if (!seeded.startsWith("seeded")) throw new Error(`could not seed a session: ${seeded}`);
+  if (!seeded?.ok) throw new Error(`could not seed a session: ${JSON.stringify(seeded)}`);
+  return seeded.scopes;
 }
 
 /** The bar that owns the bottom edge, found the way a student sees it. */
@@ -147,10 +158,24 @@ export const floatingSpec = {
         // the same offset was wrong there too - the button is just narrower.
         for (const width of [820, 1280]) {
           await page.setViewportSize({ width, height: 1000 });
-          await seedExam(page);   // navigates to the app origin first
+          const scopes = await seedExam(page);   // navigates to the app origin first
           await visit(page, "/qbank/?examLaunch=1");
           const radio = page.locator('[role="radio"]').first();
-          await radio.waitFor({ timeout: 60_000 });
+          // A wait that names nothing is why this took three dispatches to
+          // diagnose. If the session does not mount, say where the app actually
+          // is and what it is showing, not "timeout exceeded".
+          try {
+            await radio.waitFor({ timeout: 30_000 });
+          } catch {
+            const seen = await page.evaluate(() => ({
+              where: location.pathname + location.search,
+              showing: (document.body.innerText || "").replace(/\s+/g, " ").trim().slice(0, 200),
+            }));
+            throw new Error(
+              `no answer options on the session screen at ${width}: the app is on ${seen.where} showing ` +
+                `"${seen.showing}", and the exam was seeded for scope(s) ${JSON.stringify(scopes)}`,
+            );
+          }
           await radio.click();
           await page.waitForTimeout(600);
 
