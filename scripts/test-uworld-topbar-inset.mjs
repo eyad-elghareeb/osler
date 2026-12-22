@@ -36,7 +36,8 @@ const topBar = view.match(/className="rt-top[^"]*"/)?.[0] ?? "";
 check("uworld-view: the top bar carries osler-titlebar-pt", topBar.includes("osler-titlebar-pt"), topBar || "rt-top element not found");
 check("uworld-view: the top bar keeps the WCO drag and side reservation", topBar.includes("osler-wco-bar") && topBar.includes("osler-titlebar-safe-x"), topBar);
 
-// Its height rule: the row must stay 52px after the inset padding is taken out.
+// Its height rule: the row must stay whole after the inset padding is taken
+// out, and it is the same row the exam-mode header reserves (checked below).
 const rule = css.match(/\.uworld-experience \.rt-top \{[^}]*\}/)?.[0] ?? "";
 check("uworld.css: the .rt-top rule was found", rule.length > 0);
 const height = rule.match(/height:\s*([^;]+);/)?.[1]?.trim() ?? "";
@@ -45,21 +46,19 @@ check(
   height.includes("var(--osler-top-inset"),
   height ? `height: ${height}` : "no height declaration",
 );
+// The row the bar reserves is the exam-mode header's own row, read from that
+// header's rule rather than typed here a second time. It used to pin 52px, and
+// that pin is exactly what made the header unification a two-place change: the
+// bars were set to 48 and this check still demanded 52, so the build failed on
+// a number that had been deliberately changed. Read from quiz-view.tsx, the two
+// bars cannot drift apart without this failing, and resizing them is one edit.
+const examRule = quiz.match(/h-\[calc\(([\d.]+)rem\+var\(--osler-top-inset,0px\)\)\]/);
+check("quiz-view: the exam-mode header still grows by the inset", !!examRule, "h-[calc(<n>rem+var(--osler-top-inset,0px))] not found");
+const rowPx = examRule ? Number(examRule[1]) * 16 : null;
 check(
-  "uworld.css: .rt-top height is not a bare 52px",
-  height !== "52px",
+  `uworld.css: .rt-top reserves the exam-mode header's ${rowPx ?? "?"}px row`,
+  rowPx !== null && height.includes(`${rowPx}px`),
   height ? `height: ${height}` : "no height declaration",
-);
-check(
-  "uworld.css: .rt-top still reserves the 52px row",
-  height.includes("52px"),
-  height ? `height: ${height}` : "no height declaration",
-);
-
-// The exam-mode header is the pattern this follows; keep the two in step.
-check(
-  "quiz-view: the exam-mode header still grows by the inset",
-  /h-\[calc\(3rem\+var\(--osler-top-inset,0px\)\)\]/.test(quiz),
 );
 
 console.log(failures ? `\n${failures} failed` : "\nall passed");
