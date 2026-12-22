@@ -6,9 +6,13 @@ For the **full HTTP API reference**, see [`../../docs/api-reference.md`](../../d
 
 ## Deployment Steps
 
-### Method 1: Automated Deploy via Tauri Admin
+### Method 1: Automated Deploy via the Instance Manager
 
-Deploy directly from **Tauri Admin** → **Deploy** tab. Choosing Cloudflare automatically deploys **everything** (Pages site + Worker backend).
+Deploy from the native **Instance Manager** (`native-instance-manager/` in this
+repository; it replaced the old Tauri admin app in 0.6.0 — see
+[`../../docs/desktop-app.md`](../../docs/desktop-app.md)). Its Instance
+Generator provisions a new instance end to end, and **Run & Publish** /
+**Deploy** publishes an existing one (Pages site + Worker backend).
 
 ### Method 2: Manual CLI Deploy
 

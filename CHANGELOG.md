@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation catches up with the native app and the i18n split
+
+The Worker and email-relay READMEs still sent operators to the Tauri admin
+app that 0.6.0 removed; they now point at the native Instance Manager
+(Instance Generator, Run & Publish, Cloud services → Email).
+`docs/environment.md` no longer credits Tauri with writing
+`public/osler.config.json`. AGENTS.md and the contributing guide named a
+single `i18n.ts` dictionary that no longer exists; both now name
+`src/lib/osler/i18n/en.ts` and `ar.ts`. The restore rehearsal's expected
+output was refreshed from a real run against the current schema
+(43 migrations, 64 tables, 76 indexes).
+
 ### Folder icons: a curated set, assigned by an admin or an agent
 
 A folder and the packs inside it shared one card layout and one glyph, so a
