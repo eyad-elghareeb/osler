@@ -697,6 +697,18 @@ export const en = {
     "qbank.home.title": "Q-Bank Studio",
     "qbank.home.subtitle":
       "Build a study session.",
+    "qbank.home.subtitleContent": "Browse packs and pick where to start.",
+    "qbank.home.subtitleCreate": "Build a study session from the packs you choose.",
+    "qbank.home.subtitleTracker": "Your attempts, mistakes and flags in one place.",
+    "qbank.home.subtitleReview": "Fix mistakes first, then the material that matters most.",
+    "qbank.home.browse": "Browse",
+    "qbank.home.cardActions": "Actions for {title}",
+    "qbank.home.loadFailedTitle": "Could not load this pack",
+    "qbank.home.loadFailedBody": "Check your connection and try again.",
+    "qbank.home.emptyBody": "Nothing to show here yet.",
+    "qbank.home.emptyFilteredTitle": "No packs in this language",
+    "qbank.home.emptyFilteredBody": "The language filter is hiding every pack here. Show all languages to see them.",
+    "qbank.home.showAllLanguages": "Show all languages",
     "qbank.home.tabContent": "Content",
     "qbank.home.tabCreate": "Custom",
     "qbank.home.tabTracker": "Tracker",
@@ -2581,6 +2593,8 @@ export const en = {
     "cache.cached": "Downloaded: tap to remove",
     "cache.partial": "Partially downloaded; tap to re-download",
     "cache.error": "Download failed; tap to retry",
+    "cache.removed": "Offline copy removed",
+    "cache.undo": "Undo",
 
     /* Article modal */
     "article.searchPlaceholder": "Search articles\u2026",

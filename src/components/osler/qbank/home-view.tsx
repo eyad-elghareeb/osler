@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { m as Motion } from "framer-motion";
-import { ClipboardCheck, Plus, Activity, Grid3x3, FileBadge, Zap, Play, PlayCircle } from "lucide-react";
+import { ClipboardCheck, SlidersHorizontal, Activity, Grid3x3, FileBadge, Zap, Play, PlayCircle } from "lucide-react";
 import { loadCategoryTree, getCachedCategoryTree, loadContentByUid, flattenTree, ENGINE_META } from "@/lib/osler/content";
 import { type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
 import type { AnyContent, EngineType, ContentTreeNode } from "@/lib/osler/types";
@@ -15,6 +15,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { PageHeader, ContentUnavailableState, HubSkeleton, MetricBar } from "@/components/osler/ui-primitives";
 import { Button } from "@/components/ui/button";
+import { ToastAction } from "@/components/ui/toast";
 import { haptic } from "@/lib/osler/native";
 import { formatPercent } from "@/lib/number-format";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
@@ -235,7 +236,19 @@ export function HomeView({
       // either saw a download prompt for a pack that is merely unreachable, or
       // nothing at all when a genuine offline tap happened online. Report the
       // failure either way and let the copy stay honest: one title, one body.
-      toast({ title: t("qbank.home.offlinePackTitle"), description: t("qbank.home.offlinePackBody") });
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        toast({ title: t("qbank.home.offlinePackTitle"), description: t("qbank.home.offlinePackBody") });
+      } else {
+        toast({
+          title: t("qbank.home.loadFailedTitle"),
+          description: t("qbank.home.loadFailedBody"),
+          action: (
+            <ToastAction altText={t("common.retry")} onClick={() => { haptic("light"); void loadPack(node); }}>
+              {t("common.retry")}
+            </ToastAction>
+          ),
+        });
+      }
       return null;
     }
   }, [t, toast]);
@@ -329,7 +342,13 @@ export function HomeView({
               inlineIcon={activeTab === "exams" ? FileBadge : ClipboardCheck}
               inlineIconColor={activeTab === "exams" ? ENGINE_META.exam.color : undefined}
               title={activeTab === "exams" ? t("exam.hub.title") : t("qbank.home.title")}
-              subtitle={activeTab === "exams" ? t("exam.hub.subtitle") : t("qbank.home.subtitle")}
+              subtitle={t(
+                activeTab === "exams" ? "exam.hub.subtitle"
+                : activeTab === "create" ? "qbank.home.subtitleCreate"
+                : activeTab === "tracker" ? "qbank.home.subtitleTracker"
+                : activeTab === "review" ? "qbank.home.subtitleReview"
+                : "qbank.home.subtitleContent"
+              )}
             />
           </div>
         </Motion.div>
@@ -360,12 +379,29 @@ export function HomeView({
                 guard makes that case scroll instead of wrapping a label into a
                 two-line bar, which would break the scroll-away reserve below. */}
             <nav
+              role="tablist"
+              aria-label={t("qbank.home.title")}
               className="flex min-w-0 whitespace-nowrap osler-scroll-x"
               data-walkthrough="qbank-tabs"
+              onKeyDown={(e) => {
+                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+                const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+                const idx = tabs.indexOf(document.activeElement as HTMLButtonElement);
+                if (idx < 0) return;
+                e.preventDefault();
+                // In RTL the visual order flips, so Left/Right swap meaning.
+                const rtlNav = document.documentElement.dir === "rtl";
+                const delta = e.key === "Home" ? -idx
+                  : e.key === "End" ? tabs.length - 1 - idx
+                  : (e.key === "ArrowRight") !== rtlNav ? 1 : -1;
+                const next = tabs[(idx + delta + tabs.length) % tabs.length];
+                next.focus();
+                next.click();
+              }}
             >
               {[
                 { id: "content" as const, label: t("qbank.home.tabContent"), icon: Grid3x3 },
-                { id: "create" as const, label: t("qbank.home.tabCreate"), icon: Plus },
+                { id: "create" as const, label: t("qbank.home.tabCreate"), icon: SlidersHorizontal },
                 { id: "tracker" as const, label: t("qbank.home.tabTracker"), icon: Activity, badge: resumable && activeTotal > 0 ? 1 : 0 },
                 ...(showsReviewTab(homeTab, reviewGate) ? [{ id: "review" as const, label: t("qbank.home.tabReview"), icon: Zap }] : []),
                 ...(examsEnabled ? [{ id: "exams" as const, label: t("qbank.home.tabExams"), icon: FileBadge }] : []),
@@ -375,8 +411,17 @@ export function HomeView({
                 return (
                   <button
                     key={tab.id}
+                    type="button"
+                    role="tab"
+                    id={`qbank-tab-${tab.id}`}
+                    aria-selected={active}
+                    aria-controls={`qbank-panel-${tab.id}`}
+                    aria-label={"badge" in tab && (tab.badge ?? 0) > 0
+                      ? `${tab.label} — ${t("qbank.home.inProgressBadge", { n: tab.badge ?? 0 })}`
+                      : tab.label}
+                    tabIndex={active ? 0 : -1}
                     data-walkthrough={`qbank-${tab.id}-tab-btn`}
-                    onClick={() => onHomeTabChange(tab.id)}
+                    onClick={() => { haptic("selection"); onHomeTabChange(tab.id); }}
                     title={tab.label}
                     className={cn(
                       "flex items-center gap-2 px-4 py-3 text-sm font-medium transition-colors",
@@ -458,6 +503,9 @@ export function HomeView({
               indefinite for percentage children, collapsing the pane. */}
           <Motion.div
             key={activeTab}
+            role="tabpanel"
+            id={`qbank-panel-${activeTab}`}
+            aria-labelledby={`qbank-tab-${activeTab}`}
             initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
             transition={MOTION_TRANSITION.quick}

@@ -697,6 +697,18 @@ export const ar = {
     "qbank.home.title": "استوديو بنك الأسئلة",
     "qbank.home.subtitle":
       "اعمل جلسة مذاكرة.",
+    "qbank.home.subtitleContent": "تصفّح الحزم واختار منين تبدأ.",
+    "qbank.home.subtitleCreate": "اعمل جلسة مذاكرة من الحزم اللي تختارها.",
+    "qbank.home.subtitleTracker": "محاولاتك وأخطاؤك وعلاماتك في مكان واحد.",
+    "qbank.home.subtitleReview": "صلّح الأخطاء الأول، وبعدها المادة الأهم.",
+    "qbank.home.browse": "تصفّح",
+    "qbank.home.cardActions": "إجراءات {title}",
+    "qbank.home.loadFailedTitle": "تعذّر تحميل هذه الحزمة",
+    "qbank.home.loadFailedBody": "تحقّق من الاتصال وحاول مرة أخرى.",
+    "qbank.home.emptyBody": "لا شيء لعرضه هنا بعد.",
+    "qbank.home.emptyFilteredTitle": "لا حزم بهذه اللغة",
+    "qbank.home.emptyFilteredBody": "فلتر اللغة يخفي كل الحزم هنا. اعرض كل اللغات لرؤيتها.",
+    "qbank.home.showAllLanguages": "عرض كل اللغات",
     "qbank.home.tabContent": "المحتوى",
     "qbank.home.tabCreate": "مخصص",
     "qbank.home.tabTracker": "التتبّع",
@@ -2576,6 +2588,8 @@ export const ar = {
     "cache.cached": "تم التنزيل: انقر للإزالة",
     "cache.partial": "تم التنزيل جزئياً: انقر لإعادة التنزيل",
     "cache.error": "فشل التنزيل: انقر لإعادة المحاولة",
+    "cache.removed": "أُزيلت النسخة دون اتصال",
+    "cache.undo": "تراجع",
 
     /* Article modal */
     "article.searchPlaceholder": "ابحث عن مقال…",

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ChevronRight, ListChecks, Folder, Grid3x3, Search, ArrowLeft } from "lucide-react";
+import { ChevronRight, ListChecks, Folder, Grid3x3, Search, ArrowLeft, MoreVertical } from "lucide-react";
 import { ENGINE_META, nodeUrls, collectLeafUids } from "@/lib/osler/content";
 import { FolderGlyph } from "@/components/osler/folder-glyph";
 import type { AnyContent, EngineType, ContentTreeNode } from "@/lib/osler/types";
@@ -12,6 +12,7 @@ import { haptic } from "@/lib/osler/native";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { NavigationStack } from "@/components/osler/navigation-stack";
 import { EmptyState, ComingSoonState, SkeletonCard, MetricBar } from "@/components/osler/ui-primitives";
+import { Button } from "@/components/ui/button";
 import { PackEntry, ENGINE_ICONS, countQuestions, setLastFolderUid } from "./shared";
 import { routeFor } from "@/lib/osler/navigation";
 import { ctxLinkAttrs } from "@/lib/osler/deep-link";
@@ -84,6 +85,100 @@ import { formatPercent } from "@/lib/number-format";
 
 
 
+/** Overflow affordance (critique F16): export/download used to hide behind
+ *  right-click / long-press only. This button opens the same app-wide
+ *  content menu at its own position by dispatching the contextmenu event
+ *  that menu already listens for — one menu, two doors. */
+function CardMenuButton({ title }: { title: string }) {
+  const { t } = useI18n();
+  return (
+    <button
+      type="button"
+      aria-label={t("qbank.home.cardActions", { title })}
+      title={t("qbank.home.cardActions", { title })}
+      onClick={(e) => {
+        e.stopPropagation();
+        haptic("selection");
+        const r = e.currentTarget.getBoundingClientRect();
+        e.currentTarget.dispatchEvent(new MouseEvent("contextmenu", {
+          bubbles: true, cancelable: true, clientX: r.left, clientY: r.bottom,
+        }));
+      }}
+      className="relative z-10 flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground/60 transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target"
+    >
+      <MoreVertical className="size-4" />
+    </button>
+  );
+}
+
+type FolderStats = { packs: number; questions: number; attempted: number; correct: number };
+
+/** Folder card (critique F4/F5/F6/F11): the card action is the title button
+ *  stretched over the card, so stats stay in the accessibility tree and the
+ *  overflow button is a sibling, not a nested interactive. Footer says
+ *  "Browse" — a folder browses, it does not start. */
+function FolderCard({ node, stats, onOpen }: {
+  node: ContentTreeNode;
+  stats: FolderStats;
+  onOpen: () => void;
+}) {
+  const { t, rtl, lang } = useI18n();
+  const meta = ENGINE_META[node.type as EngineType];
+  const acc = stats.attempted > 0 ? Math.round((stats.correct / stats.attempted) * 100) : 0;
+  const pct = stats.questions > 0 ? Math.min(100, Math.round((stats.attempted / stats.questions) * 100)) : 0;
+  return (
+    <div
+      data-ctx-export={node.uid}
+      className="group relative flex flex-col gap-3 rounded-xl border border-border bg-card p-5 text-start transition-[border-color,box-shadow,background-color,transform] hover:border-primary/40 hover:shadow-e2 active:scale-[0.98]"
+    >
+      <div className="flex items-center gap-3.5">
+        <div
+          className="flex size-12 shrink-0 items-center justify-center rounded-xl"
+          style={{ backgroundColor: `color-mix(in oklch, ${meta.color} 12%, transparent)`, color: meta.color }}
+        >
+          <FolderGlyph name={node.icon} className="size-6" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-sm font-semibold leading-snug text-foreground" title={node.title}>
+            <button
+              type="button"
+              onClick={() => { haptic("light"); onOpen(); }}
+              aria-label={`${node.title} — ${t("qbank.home.packsCount", { n: stats.packs })}, ${t("qbank.home.questions", { n: stats.questions })}`}
+              className="truncate text-start after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary/40"
+            >
+              {node.title}
+            </button>
+          </h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">{t("qbank.home.packsCount", { n: stats.packs })}</p>
+        </div>
+        <CardMenuButton title={node.title} />
+      </div>
+      <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground/80">
+        {t("qbank.home.questions", { n: stats.questions })}
+        {stats.attempted > 0 && (
+          <span className="font-medium text-foreground">
+            {" · "}{formatPercent(lang, acc)} {t("qbank.tracker.accuracy").toLowerCase()}
+          </span>
+        )}
+      </p>
+      <div className="flex min-h-7 items-center justify-between gap-3">
+        {stats.attempted > 0 ? (
+          <div className="min-w-0 flex-1">
+            <div className="mb-1 flex items-center justify-between text-xs">
+              <span className="text-muted-foreground">{t("osce.home.progress")}</span>
+              <span className="font-semibold tabular-nums text-primary">{formatPercent(lang, pct)}</span>
+            </div>
+            <MetricBar value={pct} color="primary" label={t("osce.home.progress")} />
+          </div>
+        ) : (
+          <span className="text-xs font-medium text-muted-foreground">{t("qbank.home.browse")}</span>
+        )}
+        <ChevronRight className={cn("size-4 shrink-0 text-muted-foreground/40 transition-colors group-hover:text-primary", rtl && "rtl-flip-x")} />
+      </div>
+    </div>
+  );
+}
+
 export const PackCard = React.memo(function PackCard({
   node,
   content,
@@ -111,23 +206,15 @@ export const PackCard = React.memo(function PackCard({
     if (content || await onLoadPack(node)) onOpenPack?.(node);
   };
 
+  const pct = count > 0 ? Math.min(100, Math.max(0, Math.round((packProgress.attempted / count) * 100))) : 0;
   return (
     <div
-      role="button"
-      tabIndex={0}
-      onClick={handleCardClick}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          handleCardClick();
-        }
-      }}
       // The global context menu reads these: deep link for share/copy-link,
       // export uid for "Export as PDF" (see content-context-menu.tsx).
       data-ctx-export={node.uid}
       {...ctxLinkAttrs(routeFor("qbank", { uid: node.uid }), node.title)}
       className={cn(
-        "text-start bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow,background-color,transform] active:scale-[0.98] group flex flex-col gap-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+        "relative text-start bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow,background-color,transform] active:scale-[0.98] group flex flex-col gap-3",
         isAr && "osler-content-ar",
       )}
       dir={isAr ? "rtl" : undefined}
@@ -144,16 +231,35 @@ export const PackCard = React.memo(function PackCard({
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <h3 className="font-semibold text-sm truncate text-foreground leading-snug">{node.title}</h3>
+            <h2 className="font-semibold text-sm truncate text-foreground leading-snug" title={node.title}>
+              <button
+                type="button"
+                onClick={handleCardClick}
+                className="truncate text-start after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary/40"
+              >
+                {node.title}
+              </button>
+            </h2>
             {isAr && (
               <span className="text-2xs px-1.5 py-0.5 rounded bg-primary/15 text-primary-bright font-semibold shrink-0">
                 {t("lang.badge.ar")}
               </span>
             )}
           </div>
-          <p className="text-xs text-muted-foreground mt-0.5">{t("qbank.home.questions", { n: count })}</p>
+          <p className="text-xs text-muted-foreground mt-0.5 flex items-center gap-1.5">
+            {t("qbank.home.questions", { n: count })}
+            <span
+              className="text-2xs px-1.5 py-0.5 rounded font-semibold"
+              style={{ backgroundColor: `color-mix(in oklch, ${meta.color} 12%, transparent)`, color: meta.color }}
+            >
+              {t(`engine.${node.type}` as any)}
+            </span>
+          </p>
         </div>
-        <ContentCacheButton packId={node.uid} urls={packUrls} />
+        <div className="relative z-10 flex shrink-0 items-center">
+          <ContentCacheButton packId={node.uid} urls={packUrls} />
+          <CardMenuButton title={node.title} />
+        </div>
       </div>
 
       {/* Description — always reserve two lines so late leaf-content
@@ -176,7 +282,7 @@ export const PackCard = React.memo(function PackCard({
             <div className="flex items-center justify-between text-xs mb-1">
               <span className="text-muted-foreground">{t("osce.home.progress")}</span>
               <span className="text-primary font-semibold tabular-nums">
-                {formatPercent(lang, Math.round((packProgress.attempted / count) * 100))}
+                {formatPercent(lang, pct)}
               </span>
             </div>
             <MetricBar
@@ -187,7 +293,7 @@ export const PackCard = React.memo(function PackCard({
             />
           </div>
         ) : (
-          <span className="text-xs text-muted-foreground/50">{t("qbank.home.start")}</span>
+          <span className="text-xs font-medium text-muted-foreground">{t("qbank.home.start")}</span>
         )}
         <ChevronRight className={cn("size-4 text-muted-foreground/40 group-hover:text-primary transition-colors shrink-0", rtl && "rtl-flip-x")} />
       </div>
@@ -225,7 +331,7 @@ export function ContentTab({
   /** Deep-link target (?folder=<uid>) — opens the subfolder view at this node. */
   folderUid?: string | null;
 }) {
-  const { t, rtl, contentFilter, lang } = useI18n();
+  const { t, rtl, contentFilter, setContentFilter, lang } = useI18n();
   const [selectedFolders, setSelectedFolders] = React.useState<ContentTreeNode[]>([]);
 
   // Build a uid → content map for O(1) lookup when computing per-folder stats.
@@ -361,81 +467,33 @@ export function ContentTab({
 
       {/* Pack / folder grid */}
       {filteredRootTree.length === 0 ? (
-        <EmptyState icon={Search} title={t("qbank.home.empty")} description={t("qbank.home.search")} />
+        contentFilter !== "all" ? (
+          <EmptyState
+            icon={Search}
+            title={t("qbank.home.emptyFilteredTitle")}
+            description={t("qbank.home.emptyFilteredBody")}
+            actions={(
+              <Button variant="outline" onClick={() => { haptic("selection"); setContentFilter("all"); }}>
+                {t("qbank.home.showAllLanguages")}
+              </Button>
+            )}
+          />
+        ) : (
+          <EmptyState icon={Search} title={t("qbank.home.empty")} description={t("qbank.home.emptyBody")} />
+        )
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredRootTree.map((node, idx) => {
             const isBranch = node.items.length > 0;
-            const nodeType = node.type as EngineType;
-            const meta = ENGINE_META[nodeType];
-            const Icon = ENGINE_ICONS[nodeType] ?? ListChecks;
 
             if (isBranch) {
-              const fs = folderStats(node);
-              const acc = fs.attempted > 0 ? Math.round((fs.correct / fs.attempted) * 100) : 0;
-              const pct = fs.questions > 0 ? Math.min(100, Math.round((fs.attempted / fs.questions) * 100)) : 0;
               return (
-                <button
-                  type="button"
-                  aria-label={node.title}
+                <FolderCard
                   key={node.uid}
-                  onClick={() => setSelectedFolders([node])}
-                  // Folders export too — the dialog collects every leaf
-                  // pack under the target.
-                  data-ctx-export={node.uid}
-                    className="text-start bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow,background-color,transform] group flex flex-col gap-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 w-full"
-                    
-                >
-                  {/* Top row: folder icon + title + pack count.
-                      Folders use a Folder icon (not the engine icon) so
-                      they read as containers, not tests. The icon chip
-                      uses the engine color tint so the folder still reads
-                      as part of its category. */}
-                  <div className="flex items-center gap-3.5">
-                    <div
-                      className="size-12 rounded-xl flex items-center justify-center shrink-0"
-                      style={{ backgroundColor: `color-mix(in oklch, ${meta.color} 12%, transparent)`, color: meta.color }}
-                    >
-                      <FolderGlyph name={node.icon} className="size-6" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <h3 className="font-semibold text-sm truncate text-foreground leading-snug">{node.title}</h3>
-                      <p className="text-xs text-muted-foreground mt-0.5">
-                        {t("qbank.home.packs", { n: fs.packs })}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Summary — how many questions / files the folder contains.
-                      Uses line-clamp-2 to match PackCard's description height
-                      so both card types are the same height in the grid. */}
-                  <p className="text-xs text-muted-foreground/80 line-clamp-2 leading-relaxed">
-                    {t("qbank.home.questions", { n: fs.questions })}
-                    {fs.attempted > 0 && (
-                      <span className="text-success font-medium">
-                        {" · "}{formatPercent(lang, acc)} {t("qbank.tracker.accuracy").toLowerCase()}
-                      </span>
-                    )}
-                  </p>
-
-                  {/* Footer: progress bar when started, or "Start" prompt.
-                      Matches PackCard's footer exactly, including its
-                      reserved min-h so progress hydration never shifts it. */}
-                  <div className="flex items-center justify-between gap-3 min-h-7">
-                    {fs.attempted > 0 ? (
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between text-xs mb-1">
-                          <span className="text-muted-foreground">{t("osce.home.progress")}</span>
-                          <span className="text-primary font-semibold tabular-nums">{formatPercent(lang, pct)}</span>
-                        </div>
-                        <MetricBar value={pct} color="primary" label={t("osce.home.progress")} />
-                      </div>
-                    ) : (
-                      <span className="text-xs text-muted-foreground/50">{t("qbank.home.start")}</span>
-                    )}
-                    <ChevronRight className={cn("size-4 text-muted-foreground/40 group-hover:text-primary transition-colors shrink-0", rtl && "rtl-flip-x")} />
-                  </div>
-                </button>
+                  node={node}
+                  stats={folderStats(node)}
+                  onOpen={() => setSelectedFolders([node])}
+                />
               );
             }
 
@@ -484,15 +542,15 @@ export function ContentTab({
             <FolderGlyph name={folder.icon} className="size-3.5" style={{ color: meta.color }} />
             <span style={{ color: meta.color }}>{t(`engine.${nodeType}` as any)}</span>
           </div>
-          <h1 className="text-2xl md:text-3xl font-bold tracking-tight mb-1">
+          <h2 className="text-2xl md:text-3xl font-bold tracking-tight mb-1">
             {folder.title}
           </h1>
           <p className="text-sm text-muted-foreground">
-            {fs.packs} {t("dash.packsStarted").toLowerCase()} · {t("qbank.home.questions", { n: fs.questions })}
+            {t("qbank.home.packsCount", { n: fs.packs })} · {t("qbank.home.questions", { n: fs.questions })}
             {fs.attempted > 0 && (
               <>
                 {" · "}
-                <span className="text-success font-medium tabular-nums">{formatPercent(lang, acc)}</span>{" "}
+                <span className="text-foreground font-medium tabular-nums">{formatPercent(lang, acc)}</span>{" "}
                 {t("dash.accuracy")}
               </>
             )}
@@ -506,61 +564,15 @@ export function ContentTab({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {childTree.map((child, idx) => {
               const isBranch = child.items.length > 0;
-              const childType = child.type as EngineType;
-              const childMeta = ENGINE_META[childType];
-              const ChildIcon = ENGINE_ICONS[childType] ?? ListChecks;
 
               if (isBranch) {
-                const cfs = folderStats(child);
-                const cacc = cfs.attempted > 0 ? Math.round((cfs.correct / cfs.attempted) * 100) : 0;
-                const cpct = cfs.questions > 0 ? Math.min(100, Math.round((cfs.attempted / cfs.questions) * 100)) : 0;
                 return (
-                  <button
-                    type="button"
-                    aria-label={child.title}
+                  <FolderCard
                     key={child.uid}
-                    onClick={() => setSelectedFolders((folders) => [...folders, child])}
-                    data-ctx-export={child.uid}
-                    className="text-start bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow,background-color,transform] group flex flex-col gap-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 w-full"
-                    
-                  >
-                    <div className="flex items-center gap-3.5">
-                      <div
-                        className="size-12 rounded-xl flex items-center justify-center shrink-0"
-                        style={{ backgroundColor: `color-mix(in oklch, ${childMeta.color} 12%, transparent)`, color: childMeta.color }}
-                      >
-                        <FolderGlyph name={child.icon} className="size-6" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <h3 className="font-semibold text-sm truncate text-foreground leading-snug">{child.title}</h3>
-                        <p className="text-xs text-muted-foreground mt-0.5">
-                          {t("qbank.home.packs", { n: cfs.packs })}
-                        </p>
-                      </div>
-                    </div>
-                    <p className="text-xs text-muted-foreground/80 line-clamp-2 leading-relaxed">
-                      {t("qbank.home.questions", { n: cfs.questions })}
-                      {cfs.attempted > 0 && (
-                        <span className="text-success font-medium">
-                          {" · "}{formatPercent(lang, cacc)} {t("qbank.tracker.accuracy").toLowerCase()}
-                        </span>
-                      )}
-                    </p>
-                    <div className="flex items-center justify-between gap-3 min-h-7">
-                      {cfs.attempted > 0 ? (
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center justify-between text-xs mb-1">
-                            <span className="text-muted-foreground">{t("osce.home.progress")}</span>
-                            <span className="text-primary font-semibold tabular-nums">{formatPercent(lang, cpct)}</span>
-                          </div>
-                          <MetricBar value={cpct} color="primary" label={t("osce.home.progress")} />
-                        </div>
-                      ) : (
-                        <span className="text-xs text-muted-foreground/50">{t("qbank.home.start")}</span>
-                      )}
-                      <ChevronRight className={cn("size-4 text-muted-foreground/40 group-hover:text-primary transition-colors shrink-0", rtl && "rtl-flip-x")} />
-                    </div>
-                  </button>
+                    node={child}
+                    stats={folderStats(child)}
+                    onOpen={() => setSelectedFolders((folders) => [...folders, child])}
+                  />
                 );
               }
 
