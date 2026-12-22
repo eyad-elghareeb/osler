@@ -33,7 +33,7 @@
 - Deletes propagate as **tombstones** (`deletedAt`), like `videoProgress` — clears win on every replica; server keeps them in the kind doc (bounded size).
 - Every merge/import path runs incoming records through `normalizeRecord()` (id-prefix discipline `bd-`/`it-`, bounded strings, validated colors/status/links) so P2P/cloud payloads can never internalize malformed shapes.
 - Realtime pokes + full reconcile work unchanged (all generic over `SYNC_KINDS`); cloud event map gains `"osler-tracker-changed": "tracker"`.
-- File/QR backup: tracker records carried under `osler_tracker_records` in `importData`/build export (same caps path).
+- File backup: tracker records carried under `osler_tracker_records` in `importData`/build export (same caps path).
 
 ## Architecture
 

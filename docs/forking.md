@@ -333,7 +333,7 @@ The AI assistant uses Gemini by default. To use a different provider, edit `src/
 
 ### Adding a new sync transport
 
-The sync system is pluggable. Existing transports: Cloudflare Worker, Network (WebRTC), QR, File. To add a new transport, implement the interface in `src/lib/osler/sync/sync-protocol.ts` and register it in `src/lib/osler/sync/index.ts`.
+The sync system is pluggable. Existing transports: Cloudflare Worker, Network (WebRTC), File. To add a new transport, implement the interface in `src/lib/osler/sync/sync-protocol.ts` and register it in `src/lib/osler/sync/index.ts`.
 
 ### Forking the desktop app
 

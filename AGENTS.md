@@ -888,9 +888,9 @@ Scheduled exams are a **4th tab inside the QBank hub** (`HomeTab = "content" | "
 
 ### Sync system
 
-- Sync library: `@/lib/osler/sync/` (6 modules: protocol, helpers, file, QR, network transport, index)
-- Three methods: WebRTC (PeerJS + MQTT relay), QR code (LZ-string + CRC32), file backup (`.osler-backup`)
-- Sync settings UI in `@/components/osler/sync/` (`sync-modal.tsx`, `sync-settings-section.tsx`, `network-sync-panel.tsx`, `qr-sync-panel.tsx`, `file-sync-panel.tsx`, `network-info-badge.tsx`)
+- Sync library: `@/lib/osler/sync/` (protocol, helpers, file, network transport, index)
+- Two methods: WebRTC (PeerJS + MQTT relay), file backup (`.osler-backup`)
+- Sync settings UI in `@/components/osler/sync/` (`sync-modal.tsx`, `sync-settings-section.tsx`, `network-sync-panel.tsx`, `file-sync-panel.tsx`, `network-info-badge.tsx`)
 
 ### Offline content cache
 

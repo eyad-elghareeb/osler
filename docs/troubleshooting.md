@@ -788,17 +788,9 @@ Compare to actual current time.
 **Fix.**
 - Try a different network (mobile hotspot to rule out corporate firewall).
 - If you operate the Osler instance, host your own PeerJS broker and update the sync config.
-- Use QR sync or File sync as a fallback — they work fully offline.
+- Use File sync as a fallback — it works fully offline.
 
-### 6.6 QR sync fails with "payload too large"
-
-**Symptom.** User scans a QR code and gets "payload too large".
-
-**Likely cause.** QR sync uses multi-part encoding with LZ-string compression and CRC32. Each part has a max payload size; very large progress documents exceed the part count limit.
-
-**Fix.** Use File sync instead (Settings → Sync → File → Export, then Import on the other device). QR is best for incremental transfers (e.g. one quiz session).
-
-### 6.7 Cloud sync overwrites local-only data on first sign-in
+### 6.6 Cloud sync overwrites local-only data on first sign-in
 
 **Symptom.** User had local progress as a guest, then signs in for the first time, and their local progress disappears.
 
