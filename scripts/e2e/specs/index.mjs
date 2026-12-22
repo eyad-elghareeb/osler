@@ -13,15 +13,21 @@ import { qbankSpec } from "./qbank.spec.mjs";
 import { quizSpec } from "./quiz.spec.mjs";
 import { floatingSpec } from "./floating.spec.mjs";
 import { qidSurfacesSpec } from "./qid-surfaces.spec.mjs";
+import { writtenEditorSpec } from "./written-editor.spec.mjs";
+import { writtenSpec } from "./written.spec.mjs";
 import { motionSpec } from "./motion.spec.mjs";
 import { accountSpec } from "./account.spec.mjs";
 import { routesSpec } from "./routes.spec.mjs";
 import { settingsSpec } from "./settings.spec.mjs";
 import { shellSpec } from "./shell.spec.mjs";
 import { studioSpec } from "./studio.spec.mjs";
+import { writtenManualSpec } from "./written-manual.spec.mjs";
+import { writtenFastSpec } from "./written-fast.spec.mjs";
+import { writtenBulkSpec } from "./written-bulk.spec.mjs";
+import { headerHeightSpec } from "./header-height.spec.mjs";
 import { sweepSpec } from "./sweep.spec.mjs";
 
-export const specs = [routesSpec, authSpec, engineGateSpec, shellSpec, settingsSpec, qbankSpec, quizSpec, floatingSpec, qidSurfacesSpec, motionSpec, accountSpec, studioSpec, editorSpec];
+export const specs = [routesSpec, authSpec, engineGateSpec, shellSpec, settingsSpec, qbankSpec, quizSpec, qidSurfacesSpec, writtenEditorSpec, writtenSpec, writtenManualSpec, motionSpec, accountSpec, studioSpec, editorSpec, writtenFastSpec, writtenBulkSpec, headerHeightSpec, floatingSpec];
 
 /**
  * Specs that run only when asked for by name.
