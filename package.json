@@ -269,6 +269,7 @@
     "test:admin-assistant-nav": "node scripts/test-admin-assistant-nav.mjs",
     "test:admin-assistant-status": "node scripts/test-admin-assistant-status.mjs",
     "test:admin-assistant-transcript": "node scripts/test-admin-assistant-transcript.mjs",
+    "test:admin-assistant-alerts": "node scripts/test-admin-assistant-alerts.mjs",
     "test:routes": "node scripts/e2e/routes.mjs",
     "audit:local-storage": "node scripts/audit-local-storage.mjs",
     "test:question-bank-editor": "node scripts/test-question-bank-editor.mjs",

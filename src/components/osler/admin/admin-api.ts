@@ -152,6 +152,10 @@ export interface AdminStats {
   ticketCount?: number;
   /** All non-deleted support tickets. Absent (older Workers) — treat as 0. */
   ticketTotalCount?: number;
+  /** `MIN(updated_at)` over active tickets — the longest untouched, as a
+   *  bare timestamp for the assistant's stale-ticket card. Null when no
+   *  ticket is active; absent on older Workers (no card then). */
+  stalestActiveTicketAt?: number | null;
   /** Active (startable) exams. Absent (older Workers) — treat as 0. */
   activeExams?: number;
   /** Submitted attempts still awaiting written grading. Absent — 0. */

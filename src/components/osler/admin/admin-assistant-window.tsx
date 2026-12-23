@@ -14,7 +14,7 @@ import { isAdminRole } from "@/lib/osler/roles";
 import * as React from "react";
 import { usePathname } from "next/navigation";
 import { AnimatePresence, m as Motion } from "framer-motion";
-import { Bot, Check, ChevronDown, ChevronUp, Download, Loader2, Search, Send, Trash2, X } from "lucide-react";
+import { Bot, Bug, Check, ChevronDown, ChevronUp, Download, Loader2, Search, Send, Ticket, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -25,15 +25,22 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { haptic } from "@/lib/osler/native";
+import { readSession, writeSession } from "@/lib/osler/local";
+import { adminApi, analyticsApi } from "@/components/osler/admin/admin-api";
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
 import { useAdminAssistant } from "@/components/osler/admin/admin-assistant-provider";
 import { assistantChipsForPathname } from "@/components/osler/admin/admin-assistant-chips";
+import {
+  assistantAlertDismissKey,
+  deriveAssistantAlerts,
+  type AssistantAlert,
+} from "@/components/osler/admin/admin-assistant-alerts";
 import {
   assistantToolLabelKey,
   humanizeToolName,
   type AssistantActivity,
 } from "@/components/osler/admin/admin-assistant-protocol";
-import { haptic } from "@/lib/osler/native";
 import type { StringKey } from "@/lib/osler/i18n";
 import { MOTION_DURATION, MOTION_EASE, MOTION_SPRING } from "@/lib/osler/motion";
 import {
@@ -63,6 +70,34 @@ function activityLabel(
   return t("admin.assistant.runningTool", { tool: humanizeToolName(activity.tool) });
 }
 
+/** A card's words: counts and ages only, by construction of the alert. */
+function alertText(
+  t: (key: StringKey, params?: Record<string, string | number>) => string,
+  alert: AssistantAlert,
+): string {
+  return alert.kind === "stale-tickets"
+    ? t("admin.assistant.alert.staleTickets", { count: alert.activeCount, days: alert.ageDays })
+    : t("admin.assistant.alert.repeatedError", {
+        count: alert.count,
+        sessions: alert.affectedSessions,
+      });
+}
+
+/** The ready-made turn "Ask the assistant" sends. It names the aggregate
+ *  the card showed and lets the assistant's own read tools fetch the
+ *  detail, under the same confirmation rules as any other turn. */
+function alertPrompt(
+  t: (key: StringKey, params?: Record<string, string | number>) => string,
+  alert: AssistantAlert,
+): string {
+  return alert.kind === "stale-tickets"
+    ? t("admin.assistant.alert.staleTicketsPrompt", {
+        count: alert.activeCount,
+        days: alert.ageDays,
+      })
+    : t("admin.assistant.alert.repeatedErrorPrompt", { count: alert.count });
+}
+
 export function AdminAssistantWindow() {
   const { t, lang } = useI18n();
   const identity = useAdminIdentity();
@@ -86,6 +121,64 @@ export function AdminAssistantWindow() {
   const matchRefs = React.useRef(new Map<number, HTMLElement>());
   const searchOpenRef = React.useRef(false);
   searchOpenRef.current = searchOpen;
+  const isAdmin = isAdminRole(identity.user.role);
+
+  // Proactive alerts: fetched once, the first time the window opens in
+  // this browser session - never polled, never pushed outside the window.
+  // Both sources are existing admin-only reads, and only their aggregates
+  // are kept: the stats counters and the grouped error rows reduced to
+  // numbers (the message text is dropped here, before it can be stored
+  // or rendered). A failed source means no card for it, silently.
+  const [alerts, setAlerts] = React.useState<AssistantAlert[]>([]);
+  const [dismissed, setDismissed] = React.useState<ReadonlySet<AssistantAlert["kind"]>>(
+    () =>
+      new Set(
+        (["stale-tickets", "repeated-js-error"] as const).filter(
+          (kind) => readSession(assistantAlertDismissKey(kind)) === "1",
+        ),
+      ),
+  );
+  const alertsFetched = React.useRef(false);
+  React.useEffect(() => {
+    if (!assistant.open || !isAdmin || alertsFetched.current) return;
+    alertsFetched.current = true;
+    // No cancellation on close: the window stays mounted across open and
+    // close, and an admin who opens, closes, and reopens quickly should
+    // still get the cards the first open asked for.
+    // Error rows arrive by recency, not count: fetch 20 so the most
+    // repeated error is not crowded out of the newest five.
+    void Promise.allSettled([adminApi.stats(), analyticsApi.errors("24h", 20)]).then(
+      ([stats, errors]) => {
+        setAlerts(
+          deriveAssistantAlerts(
+            {
+              ticketCount: stats.status === "fulfilled" ? stats.value.ticketCount : null,
+              stalestActiveTicketAt:
+                stats.status === "fulfilled" ? stats.value.stalestActiveTicketAt : null,
+              jsErrors:
+                errors.status === "fulfilled"
+                  ? errors.value.items.map(({ count, affectedSessions, lastSeen }) => ({
+                      count,
+                      affectedSessions,
+                      lastSeen,
+                    }))
+                  : null,
+            },
+            Date.now(),
+          ),
+        );
+      },
+    );
+  }, [assistant.open, isAdmin]);
+
+  const dismissAlert = React.useCallback((kind: AssistantAlert["kind"]) => {
+    // Respected for the rest of the browser session, across closing and
+    // reopening the window and navigating the panel.
+    writeSession(assistantAlertDismissKey(kind), "1");
+    setDismissed((prev) => new Set(prev).add(kind));
+  }, []);
+
+  const visibleAlerts = alerts.filter((alert) => !dismissed.has(alert.kind));
 
   const matches = React.useMemo(
     () => (searchOpen ? findTranscriptMatches(assistant.messages, query) : []),
@@ -152,7 +245,7 @@ export function AdminAssistantWindow() {
 
   // Admin-only in the markup: a content admin or anyone else renders nothing at
   // all, and the route refuses them too.
-  if (!isAdminRole(identity.user.role)) return null;
+  if (!isAdmin) return null;
 
   // Where the closed button rests. At phone and desktop widths it sits at
   // the inline end, over the content column's corner. Between md and lg the
@@ -409,6 +502,55 @@ export function AdminAssistantWindow() {
           >
             <X className="size-4" />
           </Button>
+        </div>
+      ) : null}
+
+      {visibleAlerts.length ? (
+        // Above the conversation, outside the transcript scroll, so a
+        // restored history opening at its newest turn cannot bury them.
+        // At most two, each dismissible for the session; asking dismisses
+        // too, because the turn it sends is the card being acted on.
+        <div className="space-y-2 border-b border-border px-3 py-2">
+          {visibleAlerts.map((alert) => (
+            <div
+              key={alert.kind}
+              className="flex items-start gap-2 rounded-xl border border-warning/30 bg-warning-soft p-3"
+            >
+              {alert.kind === "stale-tickets" ? (
+                <Ticket className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+              ) : (
+                <Bug className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="text-xs text-foreground">{alertText(t, alert)}</p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="mt-2"
+                  disabled={assistant.busy || assistant.restoring}
+                  onClick={() => {
+                    haptic("selection");
+                    dismissAlert(alert.kind);
+                    void assistant.send(alertPrompt(t, alert));
+                  }}
+                >
+                  {t("admin.assistant.alert.ask")}
+                </Button>
+              </div>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-7 shrink-0"
+                aria-label={t("admin.assistant.alert.dismiss")}
+                onClick={() => {
+                  haptic("light");
+                  dismissAlert(alert.kind);
+                }}
+              >
+                <X className="size-4" />
+              </Button>
+            </div>
+          ))}
         </div>
       ) : null}
 
