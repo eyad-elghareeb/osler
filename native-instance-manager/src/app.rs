@@ -1142,6 +1142,16 @@ impl eframe::App for App {
                     _ => Route::Instances,
                 };
             }
+            // A render hook: which wizard step the window opens on, so a
+            // screenshot of a later step does not need clicks through the
+            // guided path. OSLER_WIZARD_ADVANCED opens the folded fields.
+            if let Ok(step) = std::env::var("OSLER_WIZARD_STEP") {
+                if let Ok(step) = step.parse::<usize>() {
+                    self.route = Route::Wizard;
+                    self.wizard
+                        .open_at(step, std::env::var("OSLER_WIZARD_ADVANCED").is_ok());
+                }
+            }
             if std::env::var("OSLER_UPDATER_CHECK").is_ok() {
                 self.route = Route::InstanceUpdater;
                 if let Some(root) = self.ctx.root() {

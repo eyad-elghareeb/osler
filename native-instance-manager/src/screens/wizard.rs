@@ -1,17 +1,27 @@
-// screens/wizard.rs — the first-time setup wizard.
+// screens/wizard.rs — the guided first-time setup.
 //
-// Seven steps in the reference's order, with its own step bar: Site identity,
-// GitHub repo, GitHub sign-in, Engine plugins, Theme, Language, Review. The
-// window is reached from the Dashboard's config banner, which is where the
-// reference sends someone whose project has no `osler.config.json` yet.
+// Four steps in the words a person setting up a school would use, not the
+// config file's: what's your school called, how should it look, is this
+// computer ready, review and start. The technical fields the old seven-step
+// wizard led with — the source-code link, a custom GitHub sign-in app — live
+// under one collapsed "Advanced" disclosure on the first step, with the
+// defaults already filled in, because almost nobody needs to touch them.
 //
-// Steps one and two are built here, with the reference's fields and hints, and
-// pre-filled from the project's own config when one exists. The rest say they
-// are not built yet rather than showing an empty card, and the footer has no
-// Save button until the review step that builds the config exists: a Save that
-// wrote half a config would be worse than no Save.
+// Every field is checked as it is typed, and the sentence under it says what
+// is wrong and what to do, in plain words. A step with a problem cannot be
+// left forwards, its chip carries a "!", and the review step lists every
+// problem with a button back to the step that owns it — nobody discovers a
+// mistake only at Save.
+//
+// The device step runs the real prerequisite probes (the same ones the
+// Prerequisites screen runs) on their own thread. A computer that is not
+// ready does not block saving: the setup file is local, and the step says so.
+// Saving is all this wizard does — publishing from here is not connected, and
+// the review step says that out loud rather than letting "Save" imply a site
+// went live.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 
 use egui::{Sense, Vec2};
@@ -21,39 +31,35 @@ use crate::i18n::{self, Lang};
 use crate::screens::{column, row_ui};
 use crate::theme::Theme;
 use crate::tokens::metrics;
+use osler_core::prereq::{self, PrereqStatus, PrereqsReport};
 use osler_core::Ctx;
 
-/// The seven steps, in the reference's order, with the key each one's title
-/// and chip label come from.
-const STEPS: [&str; 7] = [
-    "wizard.step.site",
-    "wizard.step.repo",
-    "wizard.step.oauth",
-    "wizard.step.engines",
-    "wizard.step.theme",
-    "wizard.step.language",
+/// The four steps, in order, with the key each one's title and description
+/// come from.
+const STEPS: [&str; 4] = [
+    "wizard.step.name",
+    "wizard.step.look",
+    "wizard.step.device",
     "wizard.step.review",
 ];
 
-/// Which steps have a body. The others say so in their card.
-const BUILT: usize = 7;
-
-/// The eight engine plugins, in the reference's order, with the reference's own
-/// labels and descriptions. They are English literals in the reference too:
-/// `constants.js` has no dictionary keys for them.
-const ENGINES: [(&str, &str, &str); 8] = [
-    ("quiz", "Quiz", "Standard MCQ quizzes with 5 choices"),
-    ("bank", "Question Bank", "Passage-based questions with shared context"),
-    ("written", "Written", "Free-text prompts with rubric review"),
-    ("flashcard", "Flashcards", "Spaced-repetition decks with subdecks"),
-    ("osce", "OSCE", "Clinical exam simulator with AI voice"),
-    ("library", "Library", "Markdown article reader with highlighting"),
-    ("video", "Videos", "Video library with YouTube / mp4 / HLS"),
-    ("exam", "Exams", "Proctored, scheduled exams on a dedicated database (opt-in)"),
+/// The eight engines, in the reference's order. Their names and descriptions
+/// are dictionary strings now (`wizard.engine.<id>.*`), so an Arabic speaker
+/// reads what each one is instead of an English label.
+const ENGINES: [&str; 8] = [
+    "quiz",
+    "bank",
+    "written",
+    "flashcard",
+    "osce",
+    "library",
+    "video",
+    "exam",
 ];
 
-/// The theme presets the reference offers here: the built-in two plus the seven
-/// named presets, each with the variant the reference prints under its name.
+/// The theme presets on offer: the built-in two plus the seven named presets,
+/// each with the variant printed under its name. The names are proper names
+/// and stay as they are in both languages; the variant word is translated.
 const THEMES: [(&str, &str, &str); 9] = [
     ("dark", "Dark", "dark"),
     ("light", "Light", "light"),
@@ -70,8 +76,6 @@ mod rhythm {
     pub const HEADER_TO_BAR: f32 = 20.0;
     pub const BAR_TO_CARD: f32 = 24.0;
     pub const CARD_PAD: f32 = 20.0;
-    pub const FIELD_GAP: f32 = 14.0;
-    pub const LABEL_GAP: f32 = 4.0;
 }
 
 pub struct Wizard {
@@ -87,18 +91,25 @@ pub struct Wizard {
     engines: [bool; 8],
     default_theme: String,
     default_lang: String,
-    /// The line under the review step once Save has run: the reference's
-    /// `wizard.saved`, or the error that stopped the write.
+    /// The technical fields start folded away; the defaults serve almost
+    /// everyone, and a problem inside them is announced on the folded row.
+    advanced_open: bool,
+    /// The device check: the report once it lands, the channel while it runs,
+    /// and whether it has ever been started, so entering the step runs it
+    /// once and "Check again" is the person's own choice after that.
+    device_report: Option<PrereqsReport>,
+    device_rx: Option<Receiver<PrereqsReport>>,
+    device_started: bool,
+    /// The line under the review step once Save has run: the saved sentence,
+    /// or the error that stopped the write.
     save_note: Option<(String, bool)>,
-    /// Whether the fields were seeded: a fresh wizard starts from the
-    /// reference's defaults, and a project with a config starts from its values.
     /// The root the fields were read from, so a change of project re-reads.
     loaded_root: Option<PathBuf>,
 }
 
 impl Default for Wizard {
-    /// The reference's `defaultState`: every engine on, the dark theme, English,
-    /// and the same defaults a project with no config yet would get.
+    /// Every engine on, the dark theme, English, and the same defaults a
+    /// project with no config yet would get.
     fn default() -> Self {
         Self {
             step: 0,
@@ -113,6 +124,10 @@ impl Default for Wizard {
             engines: [true; 8],
             default_theme: "dark".to_string(),
             default_lang: "en".to_string(),
+            advanced_open: false,
+            device_report: None,
+            device_rx: None,
+            device_started: false,
             save_note: None,
             loaded_root: None,
         }
@@ -120,6 +135,13 @@ impl Default for Wizard {
 }
 
 impl Wizard {
+    /// A render hook, the same shape as `OSLER_ROUTE`: open on a given step
+    /// so a screenshot of it does not need four clicks first.
+    pub fn open_at(&mut self, step: usize, advanced: bool) {
+        self.step = step.min(STEPS.len() - 1);
+        self.advanced_open = advanced;
+    }
+
     pub fn ui(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: Arc<Ctx>) {
         let root = ctx.root();
         if root != self.loaded_root {
@@ -127,6 +149,15 @@ impl Wizard {
             if let Some(root) = &root {
                 self.prefill(root);
             }
+        }
+        self.poll_device();
+        if self.step >= 2 && !self.device_started {
+            self.start_device_check();
+        }
+        if self.device_rx.is_some() {
+            // egui repaints on input only; the check finishing is not input.
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(120));
         }
         ui.with_layout(column(lang), |ui| {
             ui.add(Label::new(i18n::t(lang, "wizard.title")).font(TextRole::Title));
@@ -137,6 +168,8 @@ impl Wizard {
                     .color(theme.muted()),
             );
             ui.add_space(rhythm::HEADER_TO_BAR);
+            self.progress(ui, lang, theme);
+            ui.add_space(12.0);
             self.step_bar(ui, lang, theme);
             ui.add_space(rhythm::BAR_TO_CARD);
             self.card(ui, lang, theme);
@@ -146,21 +179,76 @@ impl Wizard {
         });
     }
 
-    /// The reference's step bar: a numbered chip per step, the current one in
-    /// the primary colour on the dimmed primary fill, the rest muted on the
-    /// surface. Every chip is a button, which is how the reference lets someone
-    /// jump back to a step they have already seen.
+    /// Where am I: "Step 2 of 4" over a bar that fills as the steps pass.
+    /// The fill animates over a quarter second from wherever it is, so moving
+    /// backwards shrinks it the same way forwards grew it.
+    fn progress(&self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+        ui.add(
+            Label::new(i18n::t_args(
+                lang,
+                "wizard.progress",
+                &[
+                    ("step", &(self.step + 1).to_string()),
+                    ("total", &STEPS.len().to_string()),
+                ],
+            ))
+            .text_size(12.0)
+            .color(theme.muted()),
+        );
+        ui.add_space(6.0);
+        let width = ui.available_width();
+        let (track, _) = ui.allocate_exact_size(Vec2::new(width, 6.0), Sense::hover());
+        ui.painter()
+            .rect_filled(track, 3.0, theme.palette().surface_2);
+        let target = (self.step + 1) as f32 / STEPS.len() as f32;
+        let shown =
+            ui.ctx()
+                .animate_value_with_time(egui::Id::unique("wizard-progress"), target, 0.25);
+        if shown > 0.0 {
+            let fill = if lang.rtl() {
+                egui::Rect::from_min_max(
+                    egui::pos2(track.right() - track.width() * shown, track.top()),
+                    track.max,
+                )
+            } else {
+                egui::Rect::from_min_max(
+                    track.min,
+                    egui::pos2(track.left() + track.width() * shown, track.bottom()),
+                )
+            };
+            ui.painter().rect_filled(fill, 3.0, theme.primary());
+        }
+    }
+
+    /// One chip per step. The current step is filled, a finished step carries
+    /// a check, a step with a problem carries a "!" in the danger colour, and
+    /// a chip only takes a click when every step before it is clean — the
+    /// guided path cannot be skipped past a mistake, but going back is
+    /// always allowed.
     fn step_bar(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
         let mut go: Option<usize> = None;
-        row_ui(ui, lang, 30.0, |ui| {
+        row_ui(ui, lang, 34.0, |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             for (index, key) in STEPS.iter().enumerate() {
-                let label = format!(
-                    "{}  {}",
-                    index + 1,
-                    i18n::t(lang, &format!("{key}.title"))
-                );
-                if chip(ui, lang, theme, &label, index == self.step) {
+                let problems = !self.step_problems(index, lang).is_empty();
+                let mark = if problems {
+                    "!".to_string()
+                } else if index < self.step {
+                    "✓".to_string()
+                } else {
+                    (index + 1).to_string()
+                };
+                let label = format!("{}  {}", mark, i18n::t(lang, &format!("{key}.title")));
+                let reachable = self.can_go_to(index, lang);
+                if chip(
+                    ui,
+                    lang,
+                    theme,
+                    &label,
+                    index == self.step,
+                    problems,
+                    reachable,
+                ) {
                     go = Some(index);
                 }
             }
@@ -168,6 +256,11 @@ impl Wizard {
         if let Some(index) = go {
             self.step = index;
         }
+    }
+
+    /// Backwards always; forwards only over clean steps.
+    fn can_go_to(&self, index: usize, lang: Lang) -> bool {
+        index <= self.step || (0..index).all(|earlier| self.step_problems(earlier, lang).is_empty())
     }
 
     fn card(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
@@ -184,194 +277,195 @@ impl Wizard {
                 ui.set_width((width - 2.0 * rhythm::CARD_PAD - 2.0).max(240.0));
                 ui.with_layout(column(lang), |ui| {
                     let key = STEPS[self.step];
-                    // The page's `h2` at its own 1.5rem of a 14px base, semibold.
-                    // The 13px above it is the browser's own `margin-block-start`
-                    // on an `h2` that the page never overrides, and the 14 below is
-                    // its `margin-bottom: 0.5rem` plus the description's margin,
-                    // both measured off the reference rather than guessed.
-                    ui.add_space(13.0);
                     ui.add(
                         Label::new(i18n::t(lang, &format!("{key}.title")))
                             .font(TextRole::Title2)
                             .text_size(21.0),
                     );
-                    ui.add_space(14.0);
-                    if self.step < BUILT {
-                        // The description is the page's 0.875rem, and its own
-                        // `margin-bottom: 1rem` is what separates it from the
-                        // first field.
-                        ui.add(
-                            Label::new(i18n::t(lang, &format!("{key}.desc")))
-                                .font(TextRole::Body)
-                                .text_size(14.0)
-                                .color(theme.muted()),
-                        );
-                        ui.add_space(16.0);
-                    }
+                    ui.add_space(8.0);
+                    ui.add(
+                        Label::new(i18n::t(lang, &format!("{key}.desc")))
+                            .font(TextRole::Body)
+                            .text_size(14.0)
+                            .color(theme.muted()),
+                    );
+                    ui.add_space(20.0);
                     match self.step {
-                        0 => self.site(ui, lang, theme),
-                        1 => self.repo(ui, lang, theme),
-                        2 => self.oauth(ui, lang, theme),
-                        3 => self.engine_grid(ui, lang, theme),
-                        4 => self.theme_grid(ui, lang, theme),
-                        5 => self.language_grid(ui, lang, theme),
+                        0 => self.name_step(ui, lang, theme),
+                        1 => self.look_step(ui, lang, theme),
+                        2 => self.device_step(ui, lang, theme),
                         _ => self.review(ui, lang, theme),
                     }
                 });
             });
     }
 
-    /// Step one: the five fields of the site's identity, with the reference's
-    /// hints under the two that need one.
-    fn site(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+    /// Step one: who the school is, in the order a person would say it, then
+    /// the technical fields folded away underneath.
+    fn name_step(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+        let name_error = self.name_error(lang);
         field(
             ui,
             lang,
             theme,
             "wizard.step.site.name",
             Some("wizard.step.site.nameHint"),
+            name_error.as_deref(),
+            false,
+            None,
             &mut self.site_name,
         );
+        let short_error = self.short_name_error(lang);
         field(
             ui,
             lang,
             theme,
             "wizard.step.site.shortName",
             Some("wizard.step.site.shortNameHint"),
+            short_error.as_deref(),
+            false,
+            None,
             &mut self.short_name,
         );
-        field(ui, lang, theme, "wizard.step.site.tagline", None, &mut self.tagline);
+        field(
+            ui,
+            lang,
+            theme,
+            "wizard.step.site.tagline",
+            None,
+            None,
+            false,
+            None,
+            &mut self.tagline,
+        );
         field(
             ui,
             lang,
             theme,
             "wizard.step.site.organisation",
             None,
+            None,
+            false,
+            None,
             &mut self.organisation,
         );
+        let email_error = self.email_error(lang);
         field(
             ui,
             lang,
             theme,
             "wizard.step.site.supportEmail",
+            Some("wizard.step.site.supportEmailHint"),
+            email_error.as_deref(),
+            false,
             None,
             &mut self.support_email,
         );
+        ui.add_space(6.0);
+        self.advanced(ui, lang, theme);
     }
 
-    /// Step two: the repository URL, and the reference's preview of the link as
-    /// it will read, plus the policy sentence.
-    fn repo(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+    /// The folded technical half of step one: the source-code link and a
+    /// custom GitHub sign-in app. Folded, a problem inside still shows on
+    /// the row, so "Next" never refuses for a reason nobody can see.
+    fn advanced(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+        let width = ui.available_width();
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 40.0), Sense::click());
+        let problems = self.advanced_problems(lang);
+        let fill = if response.hovered() {
+            theme.palette().surface_2.gamma_multiply(1.08)
+        } else {
+            theme.palette().surface_2
+        };
+        ui.painter().rect(
+            rect,
+            metrics::RADIUS_SM,
+            fill,
+            egui::Stroke::new(
+                1.0,
+                if problems.is_empty() {
+                    theme.border()
+                } else {
+                    theme.danger()
+                },
+            ),
+            egui::StrokeKind::Inside,
+        );
+        let chevron = if self.advanced_open {
+            "▾"
+        } else if lang.rtl() {
+            "◂"
+        } else {
+            "▸"
+        };
+        let title = format!("{chevron}  {}", i18n::t(lang, "wizard.advanced.title"));
+        let galley = crate::text::galley(ui, title, egui::FontId::proportional(13.0), theme.text());
+        let pos = if lang.rtl() {
+            egui::pos2(
+                rect.right() - 14.0 - galley.size().x,
+                rect.center().y - galley.size().y / 2.0,
+            )
+        } else {
+            egui::pos2(rect.left() + 14.0, rect.center().y - galley.size().y / 2.0)
+        };
+        ui.painter().galley(pos, galley, theme.text());
+        if response.clicked() {
+            self.advanced_open = !self.advanced_open;
+        }
+        if !self.advanced_open {
+            if let Some(first) = problems.first() {
+                ui.add_space(6.0);
+                ui.add(
+                    Label::new(first.clone())
+                        .text_size(12.0)
+                        .color(theme.danger()),
+                );
+            }
+            return;
+        }
+        ui.add_space(12.0);
+        ui.add(
+            Label::new(i18n::t(lang, "wizard.advanced.desc"))
+                .font(TextRole::Subheadline)
+                .color(theme.muted()),
+        );
+        ui.add_space(14.0);
+        let repo_error = self.repo_error(lang);
         field(
             ui,
             lang,
             theme,
             "wizard.step.repo.url",
             Some("wizard.step.repo.urlHint"),
+            repo_error.as_deref(),
+            false,
+            None,
             &mut self.github_repo,
         );
-        ui.add_space(rhythm::FIELD_GAP);
-        let width = ui.available_width();
-        egui::Frame::NONE
-            .fill(theme.palette().surface_2)
-            .corner_radius(metrics::RADIUS_SM)
-            .inner_margin(egui::Margin::symmetric(12, 10))
-            .show(ui, |ui| {
-                ui.set_width((width - 26.0).max(200.0));
-                ui.with_layout(column(lang), |ui| {
-                    ui.add(
-                        Label::new(i18n::t(lang, "wizard.step.repo.preview"))
-                            .text_size(11.0)
-                            .color(theme.muted()),
-                    );
-                    ui.add_space(4.0);
-                    let link = if self.github_repo.is_empty() {
-                        "—".to_string()
-                    } else {
-                        self.github_repo.clone()
-                    };
-                    ui.add(
-                        crate::screens::data_label(link, lang)
-                            .text_size(13.0)
-                            .color(theme.primary()),
-                    );
-                });
-            });
-        ui.add_space(10.0);
-        ui.add(
-            Label::new(i18n::t(lang, "wizard.step.repo.policy"))
-                .font(TextRole::Subheadline)
-                .color(theme.muted()),
+        let preview = if self.github_repo.trim().is_empty() {
+            "—".to_string()
+        } else {
+            self.github_repo.trim().to_string()
+        };
+        note_box(
+            ui,
+            lang,
+            theme,
+            &format!("{}: {preview}", i18n::t(lang, "wizard.step.repo.preview")),
+            theme.palette().surface_2,
+            theme.muted(),
         );
-    }
-
-    /// `wizard.previous` on the start of the line, `wizard.next` on the end.
-    /// The reference's Save lives on the last step and needs the review step
-    /// that builds the config, so there is no Save button until that exists.
-    fn footer(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, root: Option<&PathBuf>) {
-        let mut save = false;
-        // The reference's hairline above the footer, drawn as a rule rather than
-        // as a frame: a frame here owns the buttons' rects, and they end up
-        // painting somewhere a click cannot reach.
-        ui.add_space(4.0);
-        let width = ui.available_width();
-        let (rule, _) = ui.allocate_exact_size(Vec2::new(width, 1.0), Sense::hover());
-        ui.painter().hline(
-            rule.x_range(),
-            rule.center().y,
-            egui::Stroke::new(1.0, theme.border()),
-        );
-        ui.add_space(11.0);
-        // `.wizard-footer { justify-content: space-between }`: Previous at the
-        // start of the row and the forward button at its end, both always drawn.
-        // On the first step Previous is drawn unavailable rather than missing,
-        // which is what the page shows.
-        row_ui(ui, lang, 34.0, |ui| {
-            let previous = format!("← {}", i18n::t(lang, "wizard.previous"));
-            if self.step > 0 {
-                if secondary_button(ui, theme, &previous) {
-                    self.step -= 1;
-                }
-            } else {
-                unavailable_button(ui, theme, &previous);
-            }
-            let forward = if self.step + 1 < STEPS.len() {
-                format!("{} →", i18n::t(lang, "wizard.next"))
-            } else {
-                i18n::t(lang, "wizard.save").to_string()
-            };
-            let galley = crate::text::galley(
-                ui,
-                forward.clone(),
-                egui::FontId::proportional(13.0),
-                theme.text(),
-            );
-            let pad = (ui.available_width() - galley.size().x - 30.0).max(0.0);
-            ui.add_space(pad);
-            if self.step + 1 < STEPS.len() {
-                if primary_button(ui, theme, &forward) {
-                    self.step += 1;
-                }
-            } else if primary_button(ui, theme, &forward) {
-                save = true;
-            }
-        });
-        if save {
-            if let Some(root) = root {
-                self.save(root, lang);
-            }
-        }
-    }
-
-    /// Step three: the two optional OAuth fields and the reference's help block
-    /// with the redirect URI it registers.
-    fn oauth(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+        ui.add_space(14.0);
+        let oauth_error = self.oauth_error(lang);
         field(
             ui,
             lang,
             theme,
             "wizard.step.oauth.clientId",
             None,
+            oauth_error.as_deref(),
+            false,
+            Some("wizard.step.oauth.clientIdPh"),
             &mut self.oauth_client_id,
         );
         field(
@@ -380,6 +474,9 @@ impl Wizard {
             theme,
             "wizard.step.oauth.clientSecret",
             Some("wizard.step.oauth.clientSecretHint"),
+            None,
+            true,
+            Some("wizard.step.oauth.clientSecretPh"),
             &mut self.oauth_client_secret,
         );
         note_box(
@@ -396,49 +493,32 @@ impl Wizard {
         );
     }
 
-    /// Step four: the eight engine tiles, a 2x4 grid, each with the reference's
-    /// toggle drawn on the right and the tile in the primary colour when it is
-    /// on.
-    fn engine_grid(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
-        let width = ui.available_width();
-        let gap = 12.0;
-        let tile_width = ((width - gap) / 2.0).max(180.0);
-        let mut flip: Option<usize> = None;
-        for pair in 0..4 {
-            row_ui(ui, lang, 74.0, |ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                for column in 0..2 {
-                    let index = pair * 2 + column;
-                    if toggle_tile(
-                        ui,
-                        lang,
-                        theme,
-                        ENGINES[index].1,
-                        ENGINES[index].2,
-                        self.engines[index],
-                        tile_width,
-                    ) {
-                        flip = Some(index);
-                    }
-                }
-            });
-            ui.add_space(8.0);
+    /// Step two: colours, starting language, and what's inside — the three
+    /// choices a student actually sees, on one screen instead of three.
+    fn look_step(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+        section_heading(ui, lang, theme, "wizard.look.theme");
+        self.theme_grid(ui, lang, theme);
+        if let Some(error) = self.theme_error(lang) {
+            ui.add_space(6.0);
+            ui.add(Label::new(error).text_size(12.0).color(theme.danger()));
         }
-        if let Some(index) = flip {
-            self.engines[index] = !self.engines[index];
+        ui.add_space(18.0);
+        section_heading(ui, lang, theme, "wizard.look.language");
+        self.language_grid(ui, lang, theme);
+        if let Some(error) = self.language_error(lang) {
+            ui.add_space(6.0);
+            ui.add(Label::new(error).text_size(12.0).color(theme.danger()));
         }
-        ui.add_space(4.0);
-        note_box(
-            ui,
-            lang,
-            theme,
-            i18n::t(lang, "wizard.step.engines.note"),
-            theme.palette().surface_2,
-            theme.muted(),
-        );
+        ui.add_space(18.0);
+        section_heading(ui, lang, theme, "wizard.look.engines");
+        self.engine_grid(ui, lang, theme);
+        if let Some(error) = self.engines_error(lang) {
+            ui.add_space(6.0);
+            ui.add(Label::new(error).text_size(12.0).color(theme.danger()));
+        }
     }
 
-    /// Step five: the nine theme presets in the reference's three-column grid.
+    /// The nine colour schemes in a three-column grid.
     fn theme_grid(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
         let width = ui.available_width();
         let gap = 12.0;
@@ -455,7 +535,7 @@ impl Wizard {
                         lang,
                         theme,
                         name,
-                        variant,
+                        i18n::t(lang, &format!("wizard.theme.{variant}")),
                         self.default_theme == id,
                         tile_width,
                         60.0,
@@ -480,8 +560,7 @@ impl Wizard {
         );
     }
 
-    /// Step six: the two languages, each with the reference's mark and the
-    /// "native · direction" line under it.
+    /// The two starting languages, each with its mark and direction.
     fn language_grid(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
         let width = ui.available_width().min(480.0);
         let gap = 12.0;
@@ -513,60 +592,221 @@ impl Wizard {
         }
     }
 
-    /// Step seven: what the wizard will write, one row per value, then the
-    /// reference's ready line, then Save in the footer.
+    /// The eight engines as toggle tiles, named in the reader's language.
+    fn engine_grid(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+        let width = ui.available_width();
+        let gap = 12.0;
+        let tile_width = ((width - gap) / 2.0).max(180.0);
+        let mut flip: Option<usize> = None;
+        for pair in 0..4 {
+            row_ui(ui, lang, 74.0, |ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for column in 0..2 {
+                    let index = pair * 2 + column;
+                    let id = ENGINES[index];
+                    if toggle_tile(
+                        ui,
+                        lang,
+                        theme,
+                        i18n::t(lang, &format!("wizard.engine.{id}.name")),
+                        i18n::t(lang, &format!("wizard.engine.{id}.desc")),
+                        self.engines[index],
+                        tile_width,
+                    ) {
+                        flip = Some(index);
+                    }
+                }
+            });
+            ui.add_space(8.0);
+        }
+        if let Some(index) = flip {
+            self.engines[index] = !self.engines[index];
+        }
+        ui.add_space(4.0);
+        note_box(
+            ui,
+            lang,
+            theme,
+            i18n::t(lang, "wizard.step.engines.note"),
+            theme.palette().surface_2,
+            theme.muted(),
+        );
+    }
+
+    /// Step three: the real probes, said plainly. Each row names the tool,
+    /// what it is for, and what the check found; a missing tool is a "not
+    /// ready yet", never a dead end, and the banner says saving still works.
+    fn device_step(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+        let Some(report) = self.device_report.clone() else {
+            note_box(
+                ui,
+                lang,
+                theme,
+                i18n::t(lang, "wizard.device.checking"),
+                theme.palette().surface_2,
+                theme.muted(),
+            );
+            return;
+        };
+        if report.all_satisfied {
+            note_box(
+                ui,
+                lang,
+                theme,
+                &format!(
+                    "✓  {} {}",
+                    i18n::t(lang, "wizard.device.ready"),
+                    i18n::t(lang, "wizard.device.readyDesc")
+                ),
+                theme.primary_dim(),
+                theme.success(),
+            );
+        } else {
+            note_box(
+                ui,
+                lang,
+                theme,
+                &format!(
+                    "{} {}",
+                    i18n::t(lang, "wizard.device.missing"),
+                    i18n::t(lang, "wizard.device.missingDesc")
+                ),
+                theme.palette().surface_2,
+                theme.warning(),
+            );
+        }
+        ui.add_space(16.0);
+        for item in &report.items {
+            device_row(ui, lang, theme, item);
+        }
+        ui.add_space(14.0);
+        let checking = self.device_rx.is_some();
+        row_ui(ui, lang, 34.0, |ui| {
+            if checking {
+                unavailable_button(ui, theme, i18n::t(lang, "wizard.device.checking"));
+            } else if secondary_button(ui, theme, i18n::t(lang, "wizard.device.recheck")) {
+                self.start_device_check();
+            }
+        });
+    }
+
+    fn start_device_check(&mut self) {
+        self.device_started = true;
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.device_rx = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(prereq::check_prerequisites());
+        });
+    }
+
+    fn poll_device(&mut self) {
+        if let Some(rx) = &self.device_rx {
+            if let Ok(report) = rx.try_recv() {
+                self.device_report = Some(report);
+                self.device_rx = None;
+            }
+        }
+    }
+
+    /// Step four: everything once, the problems first with a way back to
+    /// each, then the honest line about publishing, then Save in the footer.
     fn review(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+        let problems = self.all_problems(lang);
+        if !problems.is_empty() {
+            ui.add(
+                Label::new(i18n::t(lang, "wizard.review.problems"))
+                    .text_size(13.0)
+                    .color(theme.danger()),
+            );
+            ui.add_space(8.0);
+            let mut fix: Option<usize> = None;
+            for (step, problem) in &problems {
+                row_ui(ui, lang, 32.0, |ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    if secondary_button(ui, theme, i18n::t(lang, "wizard.review.fix")) {
+                        fix = Some(*step);
+                    }
+                    ui.add(
+                        Label::new(problem.clone())
+                            .text_size(12.5)
+                            .color(theme.danger()),
+                    );
+                });
+                ui.add_space(4.0);
+            }
+            if let Some(step) = fix {
+                self.step = step;
+            }
+            ui.add_space(12.0);
+        }
+
         let enabled = self.engines.iter().filter(|on| **on).count();
-        let rows = [
+        let mut rows: Vec<(&str, String)> = vec![
             (
                 i18n::t(lang, "wizard.step.site.name"),
-                self.site_name.clone(),
+                self.site_name.trim().to_string(),
             ),
             (
                 i18n::t(lang, "wizard.step.site.shortName"),
-                self.short_name.clone(),
+                self.short_name.trim().to_string(),
             ),
             (
-                i18n::t(lang, "wizard.step.site.tagline"),
-                self.tagline.clone(),
+                i18n::t(lang, "wizard.review.tagline"),
+                self.tagline.trim().to_string(),
             ),
             (
-                i18n::t(lang, "wizard.step.site.organisation"),
-                self.organisation.clone(),
-            ),
-            (
-                i18n::t(lang, "wizard.step.repo.url"),
-                self.github_repo.clone(),
-            ),
-            (
-                i18n::t(lang, "wizard.step.engines.title"),
-                format!("{enabled} / {}", ENGINES.len()),
-            ),
-            (
-                i18n::t(lang, "wizard.step.theme.title"),
-                THEMES
-                    .iter()
-                    .find(|(id, _, _)| *id == self.default_theme)
-                    .map(|(_, name, _)| (*name).to_string())
-                    .unwrap_or_else(|| self.default_theme.clone()),
-            ),
-            (
-                i18n::t(lang, "wizard.step.language.title"),
-                if self.default_lang == "ar" {
-                    "Arabic (RTL)".to_string()
-                } else {
-                    "English (LTR)".to_string()
-                },
+                i18n::t(lang, "wizard.review.organisation"),
+                self.organisation.trim().to_string(),
             ),
         ];
+        if !self.support_email.trim().is_empty() {
+            rows.push((
+                i18n::t(lang, "wizard.review.supportEmail"),
+                self.support_email.trim().to_string(),
+            ));
+        }
+        rows.push((
+            i18n::t(lang, "wizard.step.repo.url"),
+            self.github_repo.trim().to_string(),
+        ));
+        rows.push((
+            i18n::t(lang, "wizard.look.engines"),
+            format!("{enabled} / {}", ENGINES.len()),
+        ));
+        rows.push((
+            i18n::t(lang, "wizard.look.theme"),
+            THEMES
+                .iter()
+                .find(|(id, _, _)| *id == self.default_theme)
+                .map(|(_, name, _)| (*name).to_string())
+                .unwrap_or_else(|| self.default_theme.clone()),
+        ));
+        rows.push((
+            i18n::t(lang, "wizard.look.language"),
+            if self.default_lang == "ar" {
+                "Arabic (RTL)".to_string()
+            } else {
+                "English (LTR)".to_string()
+            },
+        ));
+        rows.push((
+            i18n::t(lang, "wizard.review.device"),
+            match &self.device_report {
+                Some(report) if report.all_satisfied => {
+                    i18n::t(lang, "wizard.review.deviceReady").to_string()
+                }
+                Some(_) => i18n::t(lang, "wizard.review.deviceMissing").to_string(),
+                None => i18n::t(lang, "wizard.review.deviceChecking").to_string(),
+            },
+        ));
         for (label, value) in rows {
             review_row(ui, lang, theme, label, &value);
         }
-        let off: Vec<&str> = ENGINES
+        let off: Vec<String> = ENGINES
             .iter()
             .enumerate()
             .filter(|(index, _)| !self.engines[*index])
-            .map(|(_, engine)| engine.1)
+            .map(|(_, id)| i18n::t(lang, &format!("wizard.engine.{id}.name")).to_string())
             .collect();
         if !off.is_empty() {
             ui.add_space(4.0);
@@ -581,24 +821,251 @@ impl Wizard {
             );
         }
         ui.add_space(12.0);
+        // The honesty this step exists for: Save writes a local file. The
+        // publishing half of setup is not connected in this wizard, and the
+        // person is told where it does live instead of being left to assume
+        // their school just went online.
         note_box(
             ui,
             lang,
             theme,
-            &format!("✓  {}", i18n::t(lang, "wizard.step.review.ready")),
-            theme.primary_dim(),
-            theme.primary(),
+            i18n::t(lang, "wizard.review.notPublished"),
+            theme.palette().surface_2,
+            theme.warning(),
         );
+        if problems.is_empty() {
+            ui.add_space(10.0);
+            note_box(
+                ui,
+                lang,
+                theme,
+                &format!("✓  {}", i18n::t(lang, "wizard.step.review.ready")),
+                theme.primary_dim(),
+                theme.primary(),
+            );
+        }
         if let Some((text, error)) = &self.save_note {
             ui.add_space(10.0);
             ui.add(
                 Label::new(text.clone())
                     .font(TextRole::Subheadline)
-                    .color(if *error { theme.danger() } else { theme.success() }),
+                    .color(if *error {
+                        theme.danger()
+                    } else {
+                        theme.success()
+                    }),
             );
         }
     }
 
+    /// Back at the start of the line, the forward button at its end. The
+    /// forward button is drawn unavailable while the step has a problem, and
+    /// the first problem is repeated right above it, so the refusal always
+    /// comes with its reason attached.
+    fn footer(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, root: Option<&PathBuf>) {
+        let mut save = false;
+        let last = self.step + 1 == STEPS.len();
+        let problems = if last {
+            self.all_problems(lang)
+                .into_iter()
+                .map(|(_, problem)| problem)
+                .collect::<Vec<_>>()
+        } else {
+            self.step_problems(self.step, lang)
+        };
+        if let Some(first) = problems.first() {
+            ui.add(
+                Label::new(first.clone())
+                    .text_size(12.5)
+                    .color(theme.danger()),
+            );
+            ui.add_space(8.0);
+        }
+        let width = ui.available_width();
+        let (rule, _) = ui.allocate_exact_size(Vec2::new(width, 1.0), Sense::hover());
+        ui.painter().hline(
+            rule.x_range(),
+            rule.center().y,
+            egui::Stroke::new(1.0, theme.border()),
+        );
+        ui.add_space(11.0);
+        row_ui(ui, lang, 34.0, |ui| {
+            let back = if lang.rtl() {
+                format!("{} →", i18n::t(lang, "wizard.previous"))
+            } else {
+                format!("← {}", i18n::t(lang, "wizard.previous"))
+            };
+            if self.step > 0 {
+                if secondary_button(ui, theme, &back) {
+                    self.step -= 1;
+                }
+            } else {
+                unavailable_button(ui, theme, &back);
+            }
+            let forward = if last {
+                i18n::t(lang, "wizard.save").to_string()
+            } else if lang.rtl() {
+                format!("← {}", i18n::t(lang, "wizard.next"))
+            } else {
+                format!("{} →", i18n::t(lang, "wizard.next"))
+            };
+            let galley = crate::text::galley(
+                ui,
+                forward.clone(),
+                egui::FontId::proportional(13.0),
+                theme.text(),
+            );
+            let pad = (ui.available_width() - galley.size().x - 30.0).max(0.0);
+            ui.add_space(pad);
+            if !problems.is_empty() {
+                unavailable_button(ui, theme, &forward);
+            } else if primary_button(ui, theme, &forward) {
+                if last {
+                    save = true;
+                } else {
+                    self.step += 1;
+                }
+            }
+        });
+        if save {
+            match root {
+                Some(root) => self.save(root, lang),
+                // Nowhere to write is a sentence, not a silent no-op.
+                None => {
+                    self.save_note = Some((i18n::t(lang, "wizard.error.noRoot").to_string(), true));
+                }
+            }
+        }
+    }
+
+    // ---- Immediate validation -------------------------------------------
+    //
+    // Each checker answers with the sentence to show under its field, or
+    // nothing. They run on every frame the field is drawn, so the sentence
+    // appears and clears as the person types — never first at Save.
+
+    fn name_error(&self, lang: Lang) -> Option<String> {
+        let name = self.site_name.trim();
+        if name.is_empty() {
+            Some(i18n::t(lang, "wizard.error.nameEmpty").to_string())
+        } else if name.chars().count() > 60 {
+            Some(i18n::t(lang, "wizard.error.nameLong").to_string())
+        } else {
+            None
+        }
+    }
+
+    fn short_name_error(&self, lang: Lang) -> Option<String> {
+        let short = self.short_name.trim();
+        let count = short.chars().count();
+        if short.is_empty() {
+            Some(i18n::t(lang, "wizard.error.shortEmpty").to_string())
+        } else if count > 12 {
+            Some(i18n::t_args(
+                lang,
+                "wizard.error.shortLong",
+                &[("count", &count.to_string())],
+            ))
+        } else {
+            None
+        }
+    }
+
+    fn email_error(&self, lang: Lang) -> Option<String> {
+        let email = self.support_email.trim();
+        if email.is_empty() || looks_like_email(email) {
+            None
+        } else {
+            Some(i18n::t(lang, "wizard.error.email").to_string())
+        }
+    }
+
+    fn repo_error(&self, lang: Lang) -> Option<String> {
+        if looks_like_repo_link(self.github_repo.trim()) {
+            None
+        } else {
+            Some(i18n::t(lang, "wizard.error.repo").to_string())
+        }
+    }
+
+    fn oauth_error(&self, lang: Lang) -> Option<String> {
+        let id = self.oauth_client_id.trim();
+        let secret = self.oauth_client_secret.trim();
+        if id.is_empty() && !secret.is_empty() {
+            Some(i18n::t(lang, "wizard.error.oauthSecretOnly").to_string())
+        } else if id.chars().any(char::is_whitespace) || secret.chars().any(char::is_whitespace) {
+            Some(i18n::t(lang, "wizard.error.oauthSpaces").to_string())
+        } else {
+            None
+        }
+    }
+
+    fn engines_error(&self, lang: Lang) -> Option<String> {
+        if self.engines.iter().any(|on| *on) {
+            None
+        } else {
+            Some(i18n::t(lang, "wizard.error.noEngines").to_string())
+        }
+    }
+
+    fn theme_error(&self, lang: Lang) -> Option<String> {
+        if THEMES.iter().any(|(id, _, _)| *id == self.default_theme) {
+            None
+        } else {
+            Some(i18n::t(lang, "wizard.error.theme").to_string())
+        }
+    }
+
+    fn language_error(&self, lang: Lang) -> Option<String> {
+        if self.default_lang == "en" || self.default_lang == "ar" {
+            None
+        } else {
+            Some(i18n::t(lang, "wizard.error.language").to_string())
+        }
+    }
+
+    fn advanced_problems(&self, lang: Lang) -> Vec<String> {
+        [self.repo_error(lang), self.oauth_error(lang)]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    /// Every problem on one step, in the order the fields appear. The device
+    /// step never blocks: an unready computer is information, not a mistake
+    /// in the setup being saved.
+    fn step_problems(&self, step: usize, lang: Lang) -> Vec<String> {
+        match step {
+            0 => [
+                self.name_error(lang),
+                self.short_name_error(lang),
+                self.email_error(lang),
+            ]
+            .into_iter()
+            .flatten()
+            .chain(self.advanced_problems(lang))
+            .collect(),
+            1 => [
+                self.theme_error(lang),
+                self.language_error(lang),
+                self.engines_error(lang),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn all_problems(&self, lang: Lang) -> Vec<(usize, String)> {
+        (0..STEPS.len())
+            .flat_map(|step| {
+                self.step_problems(step, lang)
+                    .into_iter()
+                    .map(move |problem| (step, problem))
+            })
+            .collect()
+    }
     /// The review step's Save: the config's own sections are kept, and only the
     /// values this wizard collects are replaced, which is what the reference
     /// does on a re-run. Nothing is written outside the project root.
@@ -611,7 +1078,11 @@ impl Wizard {
         if !file.is_object() {
             file = serde_json::json!({});
         }
-        if !file.get("site").map(|site| site.is_object()).unwrap_or(false) {
+        if !file
+            .get("site")
+            .map(|site| site.is_object())
+            .unwrap_or(false)
+        {
             file["site"] = serde_json::json!({});
         }
         if let Some(site) = file["site"].as_object_mut() {
@@ -633,7 +1104,7 @@ impl Wizard {
             file["engines"] = serde_json::json!({});
         }
         if let Some(engines) = file["engines"].as_object_mut() {
-            for (index, (id, _, _)) in ENGINES.iter().enumerate() {
+            for (index, id) in ENGINES.iter().enumerate() {
                 let entry = engines
                     .entry((*id).to_string())
                     .or_insert_with(|| serde_json::json!({}));
@@ -657,11 +1128,7 @@ impl Wizard {
                 serde_json::Value::String(self.default_theme.clone()),
             );
         }
-        if !file
-            .get("defaults")
-            .map(|d| d.is_object())
-            .unwrap_or(false)
-        {
+        if !file.get("defaults").map(|d| d.is_object()).unwrap_or(false) {
             file["defaults"] = serde_json::json!({});
         }
         if !file["defaults"]
@@ -733,7 +1200,7 @@ impl Wizard {
             }
         }
         if let Some(engines) = value.get("engines").and_then(|e| e.as_object()) {
-            for (index, (id, _, _)) in ENGINES.iter().enumerate() {
+            for (index, id) in ENGINES.iter().enumerate() {
                 if let Some(entry) = engines.get(*id) {
                     let enabled = entry
                         .get("enabled")
@@ -746,14 +1213,69 @@ impl Wizard {
     }
 }
 
-/// One labelled field: the reference's `.field`, which is the label, the input
-/// and the hint stacked.
+/// Enough of an email check to catch the typo a person actually makes — a
+/// missing @, a missing dot, a space from a paste — without rejecting an
+/// unusual but real address.
+fn looks_like_email(email: &str) -> bool {
+    if email.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let mut parts = email.split('@');
+    let (Some(local), Some(domain), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    if local.is_empty() || domain.is_empty() {
+        return false;
+    }
+    match domain.rsplit_once('.') {
+        Some((host, tld)) => !host.is_empty() && tld.chars().count() >= 2,
+        None => false,
+    }
+}
+
+/// The source link is a GitHub repository address: the full https link with
+/// an owner and a repository in it. A trailing slash or `.git` is the same
+/// link pasted a different way, so both pass.
+fn looks_like_repo_link(link: &str) -> bool {
+    if link.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let Some(rest) = link.strip_prefix("https://github.com/") else {
+        return false;
+    };
+    let rest = rest.trim_end_matches('/');
+    let rest = rest.strip_suffix(".git").unwrap_or(rest);
+    let mut parts = rest.split('/');
+    matches!(
+        (parts.next(), parts.next(), parts.next()),
+        (Some(owner), Some(repo), None) if !owner.is_empty() && !repo.is_empty()
+    )
+}
+
+/// A section inside a step: the question the choices under it answer.
+fn section_heading(ui: &mut egui::Ui, lang: Lang, theme: Theme, key: &str) {
+    ui.add(
+        Label::new(i18n::t(lang, key))
+            .text_size(14.0)
+            .color(theme.text()),
+    );
+    ui.add_space(10.0);
+}
+
+/// One labelled field: label, input, then either its hint or — the moment it
+/// stops being true — the sentence saying what to fix, in the danger colour
+/// with a matching border. The border also answers focus, so the field being
+/// typed in is never ambiguous.
+#[allow(clippy::too_many_arguments)]
 fn field(
     ui: &mut egui::Ui,
     lang: Lang,
     theme: Theme,
     label_key: &str,
     hint_key: Option<&str>,
+    error: Option<&str>,
+    password: bool,
+    placeholder_key: Option<&str>,
     value: &mut String,
 ) {
     let width = ui.available_width();
@@ -762,23 +1284,28 @@ fn field(
             .text_size(12.5)
             .color(theme.text()),
     );
-    // `.label { margin-bottom: 0.4rem }`
     ui.add_space(6.4);
-    egui::Frame::NONE
+    let stroke = if error.is_some() {
+        egui::Stroke::new(1.5, theme.danger())
+    } else {
+        egui::Stroke::new(1.0, theme.palette().border_strong)
+    };
+    let frame = egui::Frame::NONE
         .fill(theme.palette().surface_2)
-        .stroke(egui::Stroke::new(1.0, theme.palette().border_strong))
+        .stroke(stroke)
         .corner_radius(metrics::RADIUS_SM)
-        // `.input { padding: 6px 12px }`
         .inner_margin(egui::Margin::symmetric(12, 6))
         .show(ui, |ui| {
             ui.set_width((width - 26.0).max(200.0));
-            let response = ui.add_sized(
-                [(width - 26.0).max(200.0), 18.0],
-                egui::TextEdit::singleline(value)
-                    .frame(egui::Frame::NONE)
-                    .text_color(theme.text())
-                    .font(egui::FontId::proportional(13.0)),
-            );
+            let mut edit = egui::TextEdit::singleline(value)
+                .frame(egui::Frame::NONE)
+                .text_color(theme.text())
+                .password(password)
+                .font(egui::FontId::proportional(13.0));
+            if let Some(placeholder) = placeholder_key {
+                edit = edit.hint_text(i18n::t(lang, placeholder));
+            }
+            let response = ui.add_sized([(width - 26.0).max(200.0), 18.0], edit);
             if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
                 let ppp = ui.ctx().pixels_per_point();
                 eprintln!(
@@ -787,8 +1314,25 @@ fn field(
                     response.rect.center().y * ppp
                 );
             }
+            response
         });
-    if let Some(hint) = hint_key {
+    if frame.inner.has_focus() && error.is_none() {
+        ui.painter().rect(
+            frame.response.rect,
+            metrics::RADIUS_SM,
+            egui::Color32::TRANSPARENT,
+            egui::Stroke::new(1.5, theme.primary()),
+            egui::StrokeKind::Inside,
+        );
+    }
+    if let Some(error) = error {
+        ui.add_space(4.0);
+        ui.add(
+            Label::new(format!("⚠  {error}"))
+                .text_size(11.5)
+                .color(theme.danger()),
+        );
+    } else if let Some(hint) = hint_key {
         ui.add_space(4.0);
         ui.add(
             Label::new(i18n::t(lang, hint))
@@ -796,73 +1340,97 @@ fn field(
                 .color(theme.muted()),
         );
     }
-    // `.field { margin-bottom: 1rem }`, less the two pixels the label's own
-    // line box already gives back, so the field pitch lands on the reference's 101.
     ui.add_space(12.0);
 }
 
-/// A step chip: the number and the step's name, on the primary dim fill when it
-/// is the step being shown.
-fn chip(ui: &mut egui::Ui, lang: Lang, theme: Theme, label: &str, current: bool) -> bool {
-    let galley = crate::text::galley(
-        ui,
-        label.to_string(),
-        egui::FontId::proportional(12.0),
-        if current { theme.primary() } else { theme.muted() },
-    );
-    let size = Vec2::new(galley.size().x + 24.0, galley.size().y + 14.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let (fill, stroke) = if current {
-        (
-            theme.primary_dim(),
-            egui::Stroke::new(1.0, theme.primary()),
-        )
+/// A step chip: its mark and name. Current is filled, a problem is outlined
+/// in danger, and an unreachable chip is drawn quiet and takes no click.
+fn chip(
+    ui: &mut egui::Ui,
+    lang: Lang,
+    theme: Theme,
+    label: &str,
+    current: bool,
+    problem: bool,
+    reachable: bool,
+) -> bool {
+    let ink = if problem {
+        theme.danger()
+    } else if current {
+        theme.primary()
+    } else if reachable {
+        theme.muted()
     } else {
-        (
-            theme.surface(),
-            egui::Stroke::new(1.0, theme.border()),
-        )
+        theme.dim()
     };
-    ui.painter().rect(rect, metrics::RADIUS_SM, fill, stroke, egui::StrokeKind::Inside);
+    let galley = crate::text::galley(ui, label.to_string(), egui::FontId::proportional(12.0), ink);
+    let size = Vec2::new(galley.size().x + 24.0, galley.size().y + 14.0);
+    let sense = if reachable {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    let (fill, stroke) = if current {
+        (theme.primary_dim(), egui::Stroke::new(1.0, theme.primary()))
+    } else if problem {
+        (theme.surface(), egui::Stroke::new(1.0, theme.danger()))
+    } else {
+        (theme.surface(), egui::Stroke::new(1.0, theme.border()))
+    };
+    let fill = if response.hovered() && reachable && !current {
+        fill.gamma_multiply(1.08)
+    } else {
+        fill
+    };
+    let rect = if response.is_pointer_button_down_on() {
+        rect.shrink(1.0)
+    } else {
+        rect
+    };
+    ui.painter().rect(
+        rect,
+        metrics::RADIUS_SM,
+        fill,
+        stroke,
+        egui::StrokeKind::Inside,
+    );
     let pos = if lang.rtl() {
-        egui::pos2(rect.right() - 12.0 - galley.size().x, rect.center().y - galley.size().y / 2.0)
+        egui::pos2(
+            rect.right() - 12.0 - galley.size().x,
+            rect.center().y - galley.size().y / 2.0,
+        )
     } else {
         egui::pos2(rect.left() + 12.0, rect.center().y - galley.size().y / 2.0)
     };
-    let ink = if current { theme.primary() } else { theme.muted() };
     ui.painter().galley(pos, galley, ink);
-    if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
-        let ppp = ui.ctx().pixels_per_point();
-        eprintln!(
-            "OSLER_RECT wizard-chip px={:.0},{:.0} current={current}",
-            rect.center().x * ppp,
-            rect.center().y * ppp
-        );
-    }
-    response.clicked()
+    reachable && response.clicked()
 }
 
 fn primary_button(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
-    button(ui, theme, label, theme.primary(), theme.palette().primary_foreground)
+    button(
+        ui,
+        theme,
+        label,
+        theme.primary(),
+        theme.palette().primary_foreground,
+    )
 }
 
 fn secondary_button(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
     button(ui, theme, label, theme.palette().surface_2, theme.text())
 }
 
+/// A button answers on pointer-down, not on release: it shrinks a pixel the
+/// moment it is pressed, so the press is felt before the click lands.
 fn button(
     ui: &mut egui::Ui,
-    theme: Theme,
+    _theme: Theme,
     label: &str,
     fill: egui::Color32,
     ink: egui::Color32,
 ) -> bool {
-    let galley = crate::text::galley(
-        ui,
-        label.to_string(),
-        egui::FontId::proportional(13.0),
-        ink,
-    );
+    let galley = crate::text::galley(ui, label.to_string(), egui::FontId::proportional(13.0), ink);
     let size = Vec2::new(galley.size().x + 28.0, galley.size().y + 16.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let fill = if response.hovered() {
@@ -870,43 +1438,62 @@ fn button(
     } else {
         fill
     };
-    ui.painter()
-        .rect(rect, metrics::RADIUS_SM, fill, egui::Stroke::NONE, egui::StrokeKind::Inside);
+    let rect = if response.is_pointer_button_down_on() {
+        rect.shrink(1.0)
+    } else {
+        rect
+    };
+    ui.painter().rect(
+        rect,
+        metrics::RADIUS_SM,
+        fill,
+        egui::Stroke::NONE,
+        egui::StrokeKind::Inside,
+    );
     let pos = rect.center() - galley.size() / 2.0;
     ui.painter().galley(pos, galley, ink);
-    if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
-        let ppp = ui.ctx().pixels_per_point();
-        eprintln!(
-            "OSLER_RECT wizard-button label={label} px={:.0},{:.0} ppp={ppp} size={:.0}x{:.0} clicked={} hovered={} press={} released={} ptr={:?} clip={:?}",
-            rect.center().x * ppp,
-            rect.center().y * ppp,
-            rect.width() * ppp,
-            rect.height() * ppp,
-            response.clicked(),
-            response.hovered(),
-            ui.input(|i| i.pointer.any_pressed()),
-            ui.input(|i| i.pointer.any_released()),
-            ui.input(|i| i.pointer.interact_pos()),
-            ui.clip_rect()
-        );
-    }
     response.clicked()
 }
 
-/// The redirect URI the reference prints in the OAuth help block.
+/// A button drawn in the disabled colours, taking no click. It stays on
+/// screen so the layout never jumps; the reason it is quiet is written
+/// next to it by the caller.
+fn unavailable_button(ui: &mut egui::Ui, theme: Theme, label: &str) {
+    let palette = theme.palette();
+    let galley = crate::text::galley(
+        ui,
+        label.to_string(),
+        egui::FontId::proportional(13.0),
+        theme.dim(),
+    );
+    let size = Vec2::new(galley.size().x + 28.0, galley.size().y + 16.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().rect(
+        rect,
+        metrics::RADIUS,
+        palette.surface_2,
+        egui::Stroke::new(1.0, palette.border_strong),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, theme.dim());
+}
+
+/// The redirect URI the OAuth help block prints.
 const REDIRECT_URI: &str = "http://localhost:7878/callback";
 
-/// The reference's grey note box: a `strong` glyph, then the sentence.
+/// A quiet note box: one sentence (or two) on a wash.
 fn note_box(
     ui: &mut egui::Ui,
     lang: Lang,
-    theme: Theme,
+    _theme: Theme,
     text: &str,
     fill: egui::Color32,
     ink: egui::Color32,
 ) {
-    // The reference's help sentences carry `<code>` around the redirect URI.
-    // egui paints plain text, so the tags come out and the URI stays.
+    // The help sentences carry `<code>` around the redirect URI in the
+    // dictionary; egui paints plain text, so the tags come out and the URI
+    // stays.
     let text = text.replace("<code>", "").replace("</code>", "");
     let width = ui.available_width();
     egui::Frame::NONE
@@ -921,8 +1508,127 @@ fn note_box(
         });
 }
 
-/// One engine tile: name and description, the reference's toggle on the far
-/// side, the whole tile a button.
+/// One row of the device check: a status mark, the tool and what it is for,
+/// what the probe found, and a Ready / Not ready yet pill at the far end.
+fn device_row(ui: &mut egui::Ui, lang: Lang, theme: Theme, item: &PrereqStatus) {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 54.0), Sense::hover());
+    let ready = item.satisfied;
+    let mark_color = if ready {
+        theme.success()
+    } else {
+        theme.warning()
+    };
+    let mark_center = egui::pos2(
+        if lang.rtl() {
+            rect.right() - 14.0
+        } else {
+            rect.left() + 14.0
+        },
+        rect.top() + 16.0,
+    );
+    ui.painter().circle_filled(
+        mark_center,
+        11.0,
+        if ready {
+            theme.primary_dim()
+        } else {
+            theme.palette().surface_2
+        },
+    );
+    let mark = if ready { "✓" } else { "!" };
+    let mark_galley = crate::text::galley(
+        ui,
+        mark.to_string(),
+        egui::FontId::proportional(12.0),
+        mark_color,
+    );
+    ui.painter().galley(
+        mark_center - mark_galley.size() / 2.0,
+        mark_galley,
+        mark_color,
+    );
+
+    let label = crate::screens::prereq::label_for(lang, &item.name, &item.label);
+    let purpose_key = format!("wizard.device.{}", item.name);
+    let purpose = i18n::t(lang, &purpose_key);
+    let title = if purpose == purpose_key {
+        label
+    } else {
+        format!("{label} — {purpose}")
+    };
+    let detail = crate::screens::prereq::detail_for(lang, item, false);
+    let title_galley =
+        crate::text::galley(ui, title, egui::FontId::proportional(13.0), theme.text());
+    let detail_galley =
+        crate::text::galley(ui, detail, egui::FontId::proportional(11.5), theme.muted());
+    let text_start = if lang.rtl() {
+        rect.right() - 36.0
+    } else {
+        rect.left() + 36.0
+    };
+    let (title_pos, detail_pos) = if lang.rtl() {
+        (
+            egui::pos2(text_start - title_galley.size().x, rect.top() + 6.0),
+            egui::pos2(
+                text_start - detail_galley.size().x,
+                rect.top() + 6.0 + title_galley.size().y + 3.0,
+            ),
+        )
+    } else {
+        (
+            egui::pos2(text_start, rect.top() + 6.0),
+            egui::pos2(text_start, rect.top() + 6.0 + title_galley.size().y + 3.0),
+        )
+    };
+    ui.painter().galley(title_pos, title_galley, theme.text());
+    ui.painter()
+        .galley(detail_pos, detail_galley, theme.muted());
+
+    let pill_text = i18n::t(
+        lang,
+        if ready {
+            "wizard.device.readyPill"
+        } else {
+            "wizard.device.missingPill"
+        },
+    );
+    let pill_galley = crate::text::galley(
+        ui,
+        pill_text.to_string(),
+        egui::FontId::proportional(11.0),
+        mark_color,
+    );
+    let pill_size = Vec2::new(pill_galley.size().x + 18.0, pill_galley.size().y + 8.0);
+    let pill = if lang.rtl() {
+        egui::Rect::from_min_size(egui::pos2(rect.left(), rect.top() + 6.0), pill_size)
+    } else {
+        egui::Rect::from_min_size(
+            egui::pos2(rect.right() - pill_size.x, rect.top() + 6.0),
+            pill_size,
+        )
+    };
+    ui.painter().rect(
+        pill,
+        pill_size.y / 2.0,
+        theme.palette().surface_2,
+        egui::Stroke::new(1.0, mark_color),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().galley(
+        pill.center() - pill_galley.size() / 2.0,
+        pill_galley,
+        mark_color,
+    );
+    ui.painter().hline(
+        rect.x_range(),
+        rect.bottom() - 1.0,
+        egui::Stroke::new(1.0, theme.border()),
+    );
+}
+
+/// One engine tile: name and description, the switch on the far side, the
+/// whole tile a button that answers the press.
 fn toggle_tile(
     ui: &mut egui::Ui,
     lang: Lang,
@@ -935,15 +1641,27 @@ fn toggle_tile(
     let height = 66.0;
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     let (fill, stroke) = if on {
+        (theme.primary_dim(), egui::Stroke::new(2.0, theme.primary()))
+    } else if response.hovered() {
         (
-            theme.primary_dim(),
-            egui::Stroke::new(2.0, theme.primary()),
+            theme.surface(),
+            egui::Stroke::new(1.0, theme.palette().border_strong),
         )
     } else {
         (theme.surface(), egui::Stroke::new(1.0, theme.border()))
     };
-    ui.painter()
-        .rect(rect, metrics::RADIUS, fill, stroke, egui::StrokeKind::Inside);
+    let rect = if response.is_pointer_button_down_on() {
+        rect.shrink(1.0)
+    } else {
+        rect
+    };
+    ui.painter().rect(
+        rect,
+        metrics::RADIUS,
+        fill,
+        stroke,
+        egui::StrokeKind::Inside,
+    );
     let pad = 14.0;
     let name_galley = crate::text::galley(
         ui,
@@ -976,7 +1694,8 @@ fn toggle_tile(
     };
     ui.painter().galley(name_pos, name_galley, theme.text());
     ui.painter().galley(desc_pos, desc_galley, theme.muted());
-    // The switch: 36x20, a pill, primary when on.
+    // The switch: 36x20, a pill, primary when on. In Arabic the knob still
+    // travels towards "on" at the reading end of the pill.
     let switch = egui::Rect::from_min_size(
         egui::pos2(
             if lang.rtl() {
@@ -995,7 +1714,7 @@ fn toggle_tile(
         egui::Stroke::NONE,
         egui::StrokeKind::Inside,
     );
-    let knob_x = if on {
+    let knob_x = if on == !lang.rtl() {
         switch.right() - 10.0
     } else {
         switch.left() + 10.0
@@ -1012,8 +1731,7 @@ fn toggle_tile(
     response.clicked()
 }
 
-/// A theme preset tile: the name, then the variant in the reference's small
-/// upper-case line.
+/// A colour-scheme tile: the name, then dark/light under it.
 fn preset_tile(
     ui: &mut egui::Ui,
     lang: Lang,
@@ -1026,15 +1744,27 @@ fn preset_tile(
 ) -> bool {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     let (fill, stroke) = if active {
+        (theme.primary_dim(), egui::Stroke::new(2.0, theme.primary()))
+    } else if response.hovered() {
         (
-            theme.primary_dim(),
-            egui::Stroke::new(2.0, theme.primary()),
+            theme.surface(),
+            egui::Stroke::new(1.0, theme.palette().border_strong),
         )
     } else {
         (theme.surface(), egui::Stroke::new(1.0, theme.border()))
     };
-    ui.painter()
-        .rect(rect, metrics::RADIUS, fill, stroke, egui::StrokeKind::Inside);
+    let rect = if response.is_pointer_button_down_on() {
+        rect.shrink(1.0)
+    } else {
+        rect
+    };
+    ui.painter().rect(
+        rect,
+        metrics::RADIUS,
+        fill,
+        stroke,
+        egui::StrokeKind::Inside,
+    );
     let pad = 12.0;
     let name_galley = crate::text::galley(
         ui,
@@ -1066,12 +1796,12 @@ fn preset_tile(
         )
     };
     ui.painter().galley(name_pos, name_galley, theme.text());
-    ui.painter().galley(variant_pos, variant_galley, theme.muted());
+    ui.painter()
+        .galley(variant_pos, variant_galley, theme.muted());
     response.clicked()
 }
 
-/// A language tile: the reference's brand mark, then the name and the
-/// "native · direction" line.
+/// A language tile: the mark, then the name and the "native · direction" line.
 fn language_tile(
     ui: &mut egui::Ui,
     lang: Lang,
@@ -1085,15 +1815,27 @@ fn language_tile(
     let height = 58.0;
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     let (fill, stroke) = if active {
+        (theme.primary_dim(), egui::Stroke::new(2.0, theme.primary()))
+    } else if response.hovered() {
         (
-            theme.primary_dim(),
-            egui::Stroke::new(2.0, theme.primary()),
+            theme.surface(),
+            egui::Stroke::new(1.0, theme.palette().border_strong),
         )
     } else {
         (theme.surface(), egui::Stroke::new(1.0, theme.border()))
     };
-    ui.painter()
-        .rect(rect, metrics::RADIUS, fill, stroke, egui::StrokeKind::Inside);
+    let rect = if response.is_pointer_button_down_on() {
+        rect.shrink(1.0)
+    } else {
+        rect
+    };
+    ui.painter().rect(
+        rect,
+        metrics::RADIUS,
+        fill,
+        stroke,
+        egui::StrokeKind::Inside,
+    );
     let pad = 12.0;
     let mark_center = egui::pos2(
         if lang.rtl() {
@@ -1112,18 +1854,22 @@ fn language_tile(
             theme.palette().surface_2
         },
     );
+    let mark_ink = if active {
+        theme.palette().primary_foreground
+    } else {
+        theme.muted()
+    };
     let mark_galley = crate::text::galley(
         ui,
         mark.to_string(),
         egui::FontId::proportional(12.0),
-        if active {
-            theme.palette().primary_foreground
-        } else {
-            theme.muted()
-        },
+        mark_ink,
     );
-    ui.painter()
-        .galley(mark_center - mark_galley.size() / 2.0, mark_galley, theme.text());
+    ui.painter().galley(
+        mark_center - mark_galley.size() / 2.0,
+        mark_galley,
+        mark_ink,
+    );
     let label_galley = crate::text::galley(
         ui,
         label.to_string(),
@@ -1144,7 +1890,10 @@ fn language_tile(
     let (label_pos, line_pos) = if lang.rtl() {
         (
             egui::pos2(text_x - label_galley.size().x, rect.top() + 12.0),
-            egui::pos2(text_x - line_galley.size().x, rect.top() + 12.0 + label_galley.size().y + 3.0),
+            egui::pos2(
+                text_x - line_galley.size().x,
+                rect.top() + 12.0 + label_galley.size().y + 3.0,
+            ),
         )
     } else {
         (
@@ -1192,7 +1941,6 @@ fn review_row(ui: &mut egui::Ui, lang: Lang, theme: Theme, label: &str, value: &
         egui::Stroke::new(1.0, theme.border()),
     );
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1344,7 +2092,9 @@ mod live {
         let themes_after: serde_json::Value = serde_json::from_str(&after).unwrap();
         assert_eq!(
             themes_after["themes"]["custom"].as_array().map(|a| a.len()),
-            themes_before["themes"]["custom"].as_array().map(|a| a.len()),
+            themes_before["themes"]["custom"]
+                .as_array()
+                .map(|a| a.len()),
             "the custom themes must survive"
         );
         assert_eq!(
@@ -1355,23 +2105,130 @@ mod live {
     }
 }
 
-/// A button drawn in the page's disabled colours, taking no click.
-fn unavailable_button(ui: &mut egui::Ui, theme: Theme, label: &str) {
-    let palette = theme.palette();
-    let galley = crate::text::galley(
-        ui,
-        label.to_string(),
-        egui::FontId::proportional(13.0),
-        theme.dim(),
-    );
-    let size = Vec2::new(galley.size().x + 28.0, galley.size().y + 16.0);
-    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    ui.painter().rect(
-        rect,
-        metrics::RADIUS,
-        palette.surface_2,
-        egui::Stroke::new(1.0, palette.border_strong),
-        egui::StrokeKind::Inside,
-    );
-    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, theme.dim());
+#[cfg(test)]
+mod validation {
+    use super::*;
+
+    #[test]
+    fn the_defaults_are_a_clean_setup() {
+        let wizard = Wizard::default();
+        assert!(wizard.all_problems(Lang::En).is_empty());
+        assert!(wizard.all_problems(Lang::Ar).is_empty());
+        // Every step is reachable from the start when nothing is wrong.
+        assert!(wizard.can_go_to(3, Lang::En));
+    }
+
+    #[test]
+    fn an_empty_school_name_is_a_problem_on_the_first_step() {
+        let mut wizard = Wizard::default();
+        wizard.site_name = "   ".to_string();
+        let problems = wizard.step_problems(0, Lang::En);
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].contains("name"), "{problems:?}");
+        // And the guided path stops there: step two is out of reach.
+        assert!(!wizard.can_go_to(1, Lang::En));
+        // Going back is never blocked.
+        wizard.step = 2;
+        assert!(wizard.can_go_to(0, Lang::En));
+    }
+
+    #[test]
+    fn a_short_name_over_twelve_characters_says_how_many() {
+        let mut wizard = Wizard::default();
+        wizard.short_name = "My Medical School".to_string();
+        let error = wizard.short_name_error(Lang::En).unwrap();
+        assert!(error.contains("17"), "{error}");
+        wizard.short_name = "كلية الطب".to_string();
+        assert!(wizard.short_name_error(Lang::Ar).is_none());
+    }
+
+    #[test]
+    fn the_support_email_is_optional_but_must_look_like_one() {
+        let mut wizard = Wizard::default();
+        assert!(wizard.email_error(Lang::En).is_none());
+        wizard.support_email = "help@school".to_string();
+        assert!(wizard.email_error(Lang::En).is_some());
+        wizard.support_email = "help school@example.com".to_string();
+        assert!(wizard.email_error(Lang::En).is_some());
+        wizard.support_email = "help@school.example.com".to_string();
+        assert!(wizard.email_error(Lang::En).is_none());
+    }
+
+    #[test]
+    fn the_source_link_must_be_a_full_github_repository_link() {
+        let mut wizard = Wizard::default();
+        for bad in [
+            "",
+            "github.com/eyad-elghareeb/osler",
+            "https://github.com/eyad-elghareeb",
+            "https://example.com/eyad-elghareeb/osler",
+            "https://github.com/eyad-elghareeb/osler/tree/dev",
+        ] {
+            wizard.github_repo = bad.to_string();
+            assert!(wizard.repo_error(Lang::En).is_some(), "{bad}");
+        }
+        for good in [
+            "https://github.com/eyad-elghareeb/osler",
+            "https://github.com/eyad-elghareeb/osler/",
+            "https://github.com/eyad-elghareeb/osler.git",
+        ] {
+            wizard.github_repo = good.to_string();
+            assert!(wizard.repo_error(Lang::En).is_none(), "{good}");
+        }
+    }
+
+    #[test]
+    fn a_secret_without_a_client_id_is_caught() {
+        let mut wizard = Wizard::default();
+        wizard.oauth_client_secret = "s3cret".to_string();
+        assert!(wizard.oauth_error(Lang::En).is_some());
+        wizard.oauth_client_id = "Iv23abc".to_string();
+        assert!(wizard.oauth_error(Lang::En).is_none());
+        wizard.oauth_client_id = "Iv23 abc".to_string();
+        assert!(wizard.oauth_error(Lang::En).is_some());
+    }
+
+    #[test]
+    fn turning_everything_off_is_a_problem_on_the_look_step() {
+        let mut wizard = Wizard::default();
+        wizard.engines = [false; 8];
+        assert_eq!(wizard.step_problems(1, Lang::En).len(), 1);
+        wizard.engines[0] = true;
+        assert!(wizard.step_problems(1, Lang::En).is_empty());
+    }
+
+    #[test]
+    fn an_unknown_theme_or_language_from_a_config_is_caught() {
+        let mut wizard = Wizard::default();
+        wizard.default_theme = "my-own-palette".to_string();
+        wizard.default_lang = "fr".to_string();
+        assert_eq!(wizard.step_problems(1, Lang::En).len(), 2);
+    }
+
+    #[test]
+    fn the_device_step_never_blocks_saving() {
+        let wizard = Wizard::default();
+        assert!(wizard.step_problems(2, Lang::En).is_empty());
+        assert!(wizard.step_problems(3, Lang::En).is_empty());
+    }
+
+    #[test]
+    fn every_problem_names_its_step_for_the_review_list() {
+        let mut wizard = Wizard::default();
+        wizard.site_name = String::new();
+        wizard.engines = [false; 8];
+        let problems = wizard.all_problems(Lang::Ar);
+        assert_eq!(problems.len(), 2);
+        assert_eq!(problems[0].0, 0);
+        assert_eq!(problems[1].0, 1);
+        // The Arabic sentences are Arabic, not the keys showing through.
+        for (_, problem) in &problems {
+            assert!(
+                problem
+                    .chars()
+                    .any(|c| ('\u{0600}'..='\u{06FF}').contains(&c)),
+                "{problem}"
+            );
+        }
+    }
 }
