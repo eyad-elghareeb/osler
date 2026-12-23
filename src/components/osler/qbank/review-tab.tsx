@@ -116,7 +116,7 @@ function answerParts(question: PoolQuestion): { labels: string; text: string } {
   return { labels, text };
 }
 
-export function ReviewTab() {
+export function ReviewTab({ footer }: { footer?: React.ReactNode } = {}) {
   const { t } = useI18n();
   const [state, setState] = React.useState<"loading" | "ready" | "empty">("loading");
   const [data, setData] = React.useState<ReviewLoad>({ rows: [], packs: 0, failedPacks: 0, counts: { wrong: 0, weightedFile: 0, unseen: 0, rest: 0 }, seen: 0 });
@@ -316,7 +316,7 @@ export function ReviewTab() {
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
         {groups.map((group) => (
-          <section key={group.key} className="mb-6">
+          <section key={group.key} className="mb-6 last-of-type:mb-0">
             <h2 className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               <ChevronDown className="h-3.5 w-3.5" aria-hidden />
               {"labelKey" in group ? t(group.labelKey as Parameters<typeof t>[0]) : group.labelText}
@@ -372,6 +372,8 @@ export function ReviewTab() {
             </ul>
           </section>
         ))}
+        {/* Next-action suggestion, last under the review list. */}
+        {footer}
       </div>
     </div>
   );
