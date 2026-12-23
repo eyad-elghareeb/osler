@@ -259,7 +259,7 @@ export function Profile({
                   )}
                 </div>
                 <p className="text-xs text-muted-foreground mt-0.5 truncate">
-                  {cloudSession ? (cloudSession.user.email || `@${cloudSession.user.username}`) : t("nav.localSession")} · {t("login.footer")}
+                  <bdi>{cloudSession ? (cloudSession.user.email || `@${cloudSession.user.username}`) : t("nav.localSession")}</bdi> · <bdi>{t("login.footer")}</bdi>
                 </p>
               </div>
               <div className="hidden sm:flex flex-col items-end gap-1">

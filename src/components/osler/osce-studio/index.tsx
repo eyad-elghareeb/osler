@@ -1502,7 +1502,7 @@ function OsceStudioInner({
               <span className="text-2xs font-medium text-muted-foreground tabular-nums">
                 {stationCount === 1 ? t("osce.home.oneStation") : t("osce.home.stationsCount", { n: stationCount })}
               </span>
-              <ArrowRight className="size-3.5 text-muted-foreground group-hover:text-primary group-hover:translate-x-0.5 transition-[border-color,box-shadow,background-color,transform,width]" />
+              <ArrowRight className="size-3.5 text-muted-foreground rtl-flip-x group-hover:text-primary transition-[border-color,box-shadow,background-color,transform,width]" />
             </div>
           </div>
           <h3 className="font-semibold text-sm mb-1 group-hover:text-primary transition-colors leading-snug">

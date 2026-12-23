@@ -943,7 +943,7 @@ function ExamRow(props: ({ exam: ExamSummary } | { result: ExamResultSummary }) 
         >
           {props.primaryIcon && <props.primaryIcon className="size-3.5" />}
           {props.primaryLabel}
-          <ChevronRight className="size-3.5 opacity-60" />
+          <ChevronRight className="size-3.5 opacity-60 rtl-flip-x" />
         </Button>
       )}
     </Motion.div>

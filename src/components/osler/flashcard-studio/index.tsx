@@ -2295,7 +2295,7 @@ function FlashcardStudioInner({
             onClick={() => popFolder(depth)}
             className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors mb-3"
           >
-            <ArrowLeft className="size-3.5" />
+            <ArrowLeft className="size-3.5 rtl-flip-x" />
             {backLabel}
           </button>
           <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
