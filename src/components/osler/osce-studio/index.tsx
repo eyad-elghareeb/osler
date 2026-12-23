@@ -1637,62 +1637,6 @@ function OsceStudioInner({
             </div>
           </div>
 
-          {/* Next action: resume the unfinished station, or the suggested
-              first station — above the catalogue, like the QBank strip. */}
-          {!packsLoading && nextAction && (
-            nextAction.kind === "resume" ? (
-              <NextActionStrip
-                className="mb-4"
-                icon={RotateCcw}
-                eyebrow={t("osce.home.inProgress")}
-                title={nextAction.node.title}
-                titleLang={nextAction.node.lang ?? undefined}
-                progress={{
-                  value: Math.min(100, Math.round((nextAction.turns / MAX_TURNS) * 100)),
-                  label: t("osce.home.progress"),
-                  detail: nextAction.turns === 1
-                    ? t("osce.home.resumeDetailOne", {
-                        time: formatTime(Math.max(0, nextAction.timerRemaining)),
-                      })
-                    : t("osce.home.resumeDetail", {
-                        turns: nextAction.turns,
-                        time: formatTime(Math.max(0, nextAction.timerRemaining)),
-                      }),
-                }}
-                actionLabel={t("common.resume")}
-                actionAriaLabel={t("osce.home.resumeAria", { title: nextAction.node.title })}
-                onAction={() => void selectPack(
-                  { node: nextAction.node, content: nextAction.content },
-                  { transcript: nextAction.transcript, timerRemaining: nextAction.timerRemaining },
-                )}
-              />
-            ) : (
-              <NextActionStrip
-                className="mb-4"
-                tone="primary"
-                icon={Stethoscope}
-                eyebrow={t("osce.home.suggested")}
-                title={nextAction.node.title}
-                titleLang={nextAction.node.lang ?? undefined}
-                description={(() => {
-                  const count = nextAction.content?.stations?.length
-                    || nextAction.node.stationSummary?.length
-                    || nextAction.node.itemCount
-                    || 0;
-                  // An unknown count (manifest without station metadata)
-                  // reads as no description, never "0 stations".
-                  if (count === 0) return undefined;
-                  return count === 1
-                    ? t("osce.home.oneStation")
-                    : t("osce.home.stationsCount", { n: count });
-                })()}
-                actionLabel={t("osce.home.start")}
-                actionAriaLabel={t("osce.home.suggestedAria", { title: nextAction.node.title })}
-                onAction={() => void selectPack({ node: nextAction.node, content: nextAction.content })}
-              />
-            )
-          )}
-
           {/* Inline error banner — shown if a lazy pack fetch fails */}
           {error && phase === "select" && (
             <div className="mb-3 flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
@@ -1745,6 +1689,62 @@ function OsceStudioInner({
               )}
             </div>
           )}
+          {/* Next action: resume the unfinished station, or the suggested
+              first station — last, under the catalogue, like the QBank strip. */}
+          {!packsLoading && nextAction && (
+            nextAction.kind === "resume" ? (
+              <NextActionStrip
+                className="mt-4"
+                icon={RotateCcw}
+                eyebrow={t("osce.home.inProgress")}
+                title={nextAction.node.title}
+                titleLang={nextAction.node.lang ?? undefined}
+                progress={{
+                  value: Math.min(100, Math.round((nextAction.turns / MAX_TURNS) * 100)),
+                  label: t("osce.home.progress"),
+                  detail: nextAction.turns === 1
+                    ? t("osce.home.resumeDetailOne", {
+                        time: formatTime(Math.max(0, nextAction.timerRemaining)),
+                      })
+                    : t("osce.home.resumeDetail", {
+                        turns: nextAction.turns,
+                        time: formatTime(Math.max(0, nextAction.timerRemaining)),
+                      }),
+                }}
+                actionLabel={t("common.resume")}
+                actionAriaLabel={t("osce.home.resumeAria", { title: nextAction.node.title })}
+                onAction={() => void selectPack(
+                  { node: nextAction.node, content: nextAction.content },
+                  { transcript: nextAction.transcript, timerRemaining: nextAction.timerRemaining },
+                )}
+              />
+            ) : (
+              <NextActionStrip
+                className="mt-4"
+                tone="primary"
+                icon={Stethoscope}
+                eyebrow={t("osce.home.suggested")}
+                title={nextAction.node.title}
+                titleLang={nextAction.node.lang ?? undefined}
+                description={(() => {
+                  const count = nextAction.content?.stations?.length
+                    || nextAction.node.stationSummary?.length
+                    || nextAction.node.itemCount
+                    || 0;
+                  // An unknown count (manifest without station metadata)
+                  // reads as no description, never "0 stations".
+                  if (count === 0) return undefined;
+                  return count === 1
+                    ? t("osce.home.oneStation")
+                    : t("osce.home.stationsCount", { n: count });
+                })()}
+                actionLabel={t("osce.home.start")}
+                actionAriaLabel={t("osce.home.suggestedAria", { title: nextAction.node.title })}
+                onAction={() => void selectPack({ node: nextAction.node, content: nextAction.content })}
+              />
+            )
+          )}
+
         </Motion.div>
       </div>
     );
