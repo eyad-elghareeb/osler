@@ -200,6 +200,41 @@ function readExpression(text, start) {
 /**
  * The verdict for one file. `ok` is false with a reason a reader can act on.
  */
+/**
+ * Does this check execute the app's own code?
+ *
+ * A `source:` claim says "I read files and matched text". A script that imports
+ * a module from the app (`@/…`, `src/…`) and CALLS it is not reading text any
+ * more - it is running the thing - so its claim has to be `runs:`, whatever the
+ * author wrote. test-admin-cohort-control is the case that made this rule: it
+ * imports cohortAnswerFor and runs eight cases through it, one of them the exact
+ * defect, and said `source:`.
+ *
+ * Scoped to the app's modules on purpose. `scripts/lib/*` helpers are the
+ * harness's own plumbing (a claim parser, a source reader); calling one of those
+ * does not mean the check observed behaviour, and treating it as such would
+ * force every audit to overclaim - which is the failure this rule exists to
+ * prevent, from the other side.
+ */
+export function executesAppCode(source) {
+  const imports = [...String(source).matchAll(/import\s+([^;]+?)\s+from\s+["']([^"']+)["']/g)];
+  const names = [];
+  for (const [, clause, specifier] of imports) {
+    const fromApp = specifier.startsWith("@/") || specifier.startsWith("src/") || specifier.startsWith("../src/") || specifier.startsWith("./src/");
+    if (!fromApp) continue;
+    const named = clause.match(/\{([^}]*)\}/);
+    if (named) {
+      for (const part of named[1].split(",")) {
+        const local = part.trim().split(/\s+as\s+/).pop()?.trim();
+        if (local) names.push(local);
+      }
+    }
+    const dflt = clause.replace(/\{[^}]*\}/, "").split(",")[0].trim();
+    if (dflt && /^[\w$]+$/.test(dflt)) names.push(dflt);
+  }
+  return names.some((name) => new RegExp(`\\b${name}\\s*\\(`).test(String(source)));
+}
+
 export function verdictFor(source) {
   const claim = extractClaim(source);
   if (claim.unresolved) {
@@ -227,6 +262,14 @@ export function verdictFor(source) {
     };
   }
   if (claim.kind === "runs") return { ok: true, kind: "runs", verb: null, message: "" };
+  if (executesAppCode(source)) {
+    return {
+      ok: false,
+      kind: "underclaim",
+      verb: null,
+      message: "the check imports and calls the app's own code, so it executes rather than reads - its claim has to start with runs:",
+    };
+  }
   const verb = behaviourVerb(claim.sentence);
   if (verb) {
     return {

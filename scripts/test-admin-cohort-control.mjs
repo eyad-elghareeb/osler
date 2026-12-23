@@ -20,8 +20,13 @@
  * answered-label wiring are matched in the control's source, and
  * cohortAnswerFor is executed over the eight cases below.
  */
+// `runs:`, not `source:`: this check executes the app's own cohortAnswerFor over
+// eight cases, one of them the exact defect. Calling app code is executing, and
+// the rule now refuses a source: claim on a script that does it - the pass line
+// looked identical either way, which is why the rule is a lint rather than a
+// thing to remember.
 const CLAIM =
-  "source: the cohort control's default, selection and answered-label wiring are matched in source, and cohortAnswerFor is executed over eight cases";
+  "runs: cohortAnswerFor over eight cases, and the cohort control's default, selection and answered-label wiring as source facts";
 import { readFileSync, mkdtempSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";

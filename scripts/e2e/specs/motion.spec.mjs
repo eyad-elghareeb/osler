@@ -2,7 +2,7 @@
  * Motion behind a modal.
  *
  * The pause-under-modal primitive stops CSS and framer animations inside
- * `.osler-page` while a modal is open and plays them again on close. Its
+ * `#main` while a modal is open and plays them again on close. Its
  * author has no page in their sandbox that animates behind a modal - the
  * animation-bearing surfaces are content-pack gated - so this flow is the only
  * place it can be observed.
@@ -31,30 +31,55 @@ import { seedContent } from "../lib/fixtures.mjs";
 const SURFACES = ["/library", "/qbank", "/", "/profile"];
 
 /**
- * Every animation whose target sits inside `.osler-page`, with a stable id so
- * the same animation can be recognised after the modal closes. The WeakMap
- * lives on `window`, so the ids survive between evaluations on one page load.
+ * Every animation under the shell's `#main`, with a stable id so the same
+ * animation can be recognised after the modal closes. The WeakMap lives on
+ * `window`, so the ids survive between evaluations on one page load.
+ *
+ * `#main` and not `.osler-page`: the pause was moved to `#main` precisely so it
+ * would reach a route's Suspense fallback, which renders ABOVE the route root
+ * and therefore OUTSIDE `.osler-page`. This sampler used to keep only what was
+ * inside `.osler-page`, so it discarded the position the fix added before
+ * asserting anything - it went green while a fallback shimmer swept behind a
+ * dialog, which is the defect the fix repaired. `outsidePage` is that position,
+ * named, so a flow can require it and so a run with none of them says so
+ * instead of reading as coverage.
  */
 async function sampleAnimations(page) {
   return page.evaluate(() => {
     if (!window.__e2eAnim) window.__e2eAnim = { ids: new WeakMap(), next: 1 };
     const store = window.__e2eAnim;
+    const main = document.getElementById("main") || document.querySelector("main") || document.body;
+    const inMain = (a) => {
+      const target = a.effect && a.effect.target;
+      return Boolean(target && target.closest && (main === document.body ? true : main.contains(target)));
+    };
     const inPage = (a) => {
       const target = a.effect && a.effect.target;
       return Boolean(target && target.closest && target.closest(".osler-page"));
     };
     const describe = (a) => {
       if (!store.ids.has(a)) store.ids.set(a, store.next++);
+      // Whether it can finish on its own. A finite entrance animation that is
+      // running at the rest sample and gone by the dialog sample has not been
+      // un-paused or replaced - it ended, on schedule. The empty-state icon
+      // on /library is exactly that (550ms, sampled at 462ms, absent 600ms
+      // later), and requiring it to persist made this flow fail for a
+      // finished animation while saying nothing about the pause. Only an
+      // infinite animation - the skeleton shimmer this flow exists for - can
+      // be required to still be there, paused, and to resume.
+      const timing = a.effect && a.effect.getTiming ? a.effect.getTiming() : null;
       return {
         id: store.ids.get(a),
         name: a.animationName || (a.constructor && a.constructor.name) || "animation",
         state: a.playState,
         time: Math.round(Number(a.currentTime) || 0),
+        infinite: Boolean(timing && timing.iterations === Infinity),
       };
     };
     const all = document.getAnimations();
     return {
-      inside: all.filter(inPage).map(describe),
+      inside: all.filter(inMain).map(describe),
+      outsidePage: all.filter((a) => inMain(a) && !inPage(a)).map(describe),
       runningInDocument: all.filter((a) => a.playState === "running").length,
     };
   });
@@ -94,7 +119,7 @@ export const motionSpec = {
           await page.goto(`${BASE}${candidate}${candidate.endsWith("/") ? "" : "/"}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
           await page.waitForTimeout(1_500);
           const sample = await sampleAnimations(page);
-          const running = sample.inside.filter((a) => a.state === "running");
+          const running = sample.inside.filter((a) => a.state === "running" && a.infinite);
           if (running.length) {
             surface = candidate;
             rest = sample;
@@ -117,8 +142,8 @@ export const motionSpec = {
           idle.unverified = true;
           throw idle;
         }
-        const restRunning = rest.inside.filter((a) => a.state === "running");
-        if (!restRunning.length) throw new Error(`nothing was running inside .osler-page on ${surface} at rest`);
+        const restRunning = rest.inside.filter((a) => a.state === "running" && a.infinite);
+        if (!restRunning.length) throw new Error(`no infinite animation was running inside #main on ${surface} at rest`);
 
         // A scroll position to lose: the modal must not move the page under it.
         await page.evaluate(() => window.scrollBy(0, 240));
@@ -134,17 +159,42 @@ export const motionSpec = {
         const during = await sampleAnimations(page);
         const checkedWhileOpen = assertPaused(during.inside, during.runningInDocument, `on ${surface} with the search dialog open`);
 
+        // The position the pause was moved for: inside #main, outside
+        // .osler-page. Asserted whenever it exists at rest, and COUNTED so a run
+        // where none existed cannot read as if it had been checked.
+        const fallbackAtRest = rest.outsidePage.filter((a) => a.state === "running" && a.infinite);
+        let fallbackChecked = 0;
+        if (fallbackAtRest.length > 0) {
+          const still = new Set(during.outsidePage.map((a) => a.id));
+          const running = during.outsidePage.filter((a) => a.state === "running");
+          if (running.length > 0) {
+            throw new Error(
+              `${running.length} animation(s) inside #main but outside .osler-page kept running with the dialog open on ${surface} - ` +
+                `that is the route fallback the pause was moved to cover, sweeping behind a modal`,
+            );
+          }
+          for (const a of fallbackAtRest) {
+            if (!still.has(a.id)) {
+              throw new Error(`an animation outside .osler-page (${a.name}) disappeared while the dialog was open on ${surface}, so its pause could not be observed`);
+            }
+          }
+          fallbackChecked = fallbackAtRest.length;
+        }
+
         await page.keyboard.press("Escape");
         await page.waitForTimeout(900);
 
         const after = await sampleAnimations(page);
-        const resumed = assertResumed(rest.inside, after.inside, `on ${surface} after the dialog closed`);
+        const resumed = assertResumed(rest.inside.filter((a) => a.infinite), after.inside, `on ${surface} after the dialog closed`);
 
         const scrollAfter = await page.evaluate(() => Math.round(window.scrollY));
         if (Math.abs(scrollAfter - scrollBefore) > 2) {
           throw new Error(`the page moved from ${scrollBefore} to ${scrollAfter} while a modal was opened and closed`);
         }
-        return `${surface}: ${restRunning.length} running at rest, ${checkedWhileOpen} sampled inside .osler-page paused under the modal, ${resumed} resumed without restarting, scroll ${scrollBefore} kept`;
+        const fallbackNote = fallbackChecked > 0
+          ? `${fallbackChecked} outside-.osler-page animation(s) paused too`
+          : "no infinite animation existed outside .osler-page at rest, so that position was not checked this run";
+        return `${surface}: ${restRunning.length} infinite running at rest, ${checkedWhileOpen} sampled inside #main paused under the modal, ${fallbackNote}, ${resumed} resumed without restarting, scroll ${scrollBefore} kept`;
       },
     },
   ],
