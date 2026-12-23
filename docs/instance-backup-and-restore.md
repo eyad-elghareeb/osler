@@ -64,6 +64,14 @@ rehearsal preflight
   wrangler     --local only; this run never passes --remote
 ```
 
+The counts in this block and the expected output below are what this
+repository printed on the last real run (43 core migrations; dev has
+since reached 45). They move every time a migration lands, so read them
+as "these numbers should agree with each other and with the migration
+count in the preflight", not as a fixed expected value. A run that
+prints different numbers is not failing; a run whose numbers disagree
+with its own preflight is.
+
 The migrations are read from `cloudflare/worker/migrations` every run, so the
 rehearsal always applies the schema this repository actually ships rather than a
 list someone remembered to update. Every wrangler call it makes is checked to be
