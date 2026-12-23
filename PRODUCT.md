@@ -10,6 +10,8 @@ web
 
 Medical students preparing for exams, clinical rotations, and clinical skills assessments. Their primary job is to study efficiently, practice exam-style questions, identify knowledge gaps, and review clinical material across desktop and mobile contexts.
 
+Secondary users are staff and content admins: the people who author, review, and publish question banks, flashcards, OSCE cases, and library material, manage cohorts and access, and operate a self-hosted instance. Their job is to get correct content in front of students without breaking what is already published.
+
 ## Product Purpose
 
 Osler is an open-source, self-hostable medical study platform that brings question banks, flashcards, OSCE cases, videos, and medical articles into one installable PWA. Success means a learner can move from practice to feedback to targeted review with minimal friction, especially inside the QBank workflow.
@@ -21,6 +23,14 @@ Osler combines a smooth, exam-focused QBank with complementary medical-learning 
 ## Operating Context
 
 Learners use Osler for focused study sessions, timed or tutor-mode question practice, spaced review, clinical-case preparation, and reference reading. It must work as an installable PWA across mobile and desktop, support offline-friendly local study data, and remain comfortable for both left-to-right English and right-to-left Arabic content and interface use.
+
+In one session a student is trying to get through a defined block of work — a set of questions, a flashcard queue, a case — and leave knowing where they stand. "Done" looks like: the block is finished, every answer has been seen with its explanation, mistakes and flags are recorded for later review, and progress is saved without the student having to think about saving. Anything that makes a student wonder whether their work counted is a failure, even if the data is technically safe.
+
+Three things must never feel wrong:
+
+- **An exam timer.** It must read as exact and calm. No jitter, no ambiguous rounding, no layout shift as digits change, and no surprise about how much time is left or what happens when it runs out.
+- **An answer key.** Correct and incorrect must be unambiguous at a glance, in both themes and both languages, and the explanation must be reachable without losing the question. A student must never be unsure which answer was right or whether theirs was recorded.
+- **Arabic RTL copy.** Arabic is a first-class interface, not a translation layer: direction, punctuation, numerals, and the percent sign (before the number, ٪50) must render correctly, and layouts must mirror without clipping or orphaned controls.
 
 ## Capabilities and Constraints
 
