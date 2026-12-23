@@ -358,6 +358,8 @@ export function Settings({
                         onClick={() => pickSection(s.id)}
                         onMouseEnter={() => SECTION_PRELOAD[s.id]()}
                         onFocus={() => SECTION_PRELOAD[s.id]()}
+                        aria-current={active ? "true" : undefined}
+                        title={t(s.labelKey)}
                         className={cn(
                           "relative w-full text-start h-9 px-3 rounded-md text-sm font-medium flex items-center gap-2 transition-colors",
                           active
@@ -366,7 +368,7 @@ export function Settings({
                         )}
                       >
                         <I className="size-4 shrink-0" />
-                        <span className="truncate">{t(s.labelKey)}</span>
+                        <span className="min-w-0 truncate">{t(s.labelKey)}</span>
                         </button>
                       );
                     })}

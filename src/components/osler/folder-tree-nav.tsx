@@ -74,7 +74,7 @@ function TreeNodeItem({
   renderExtra?: (node: ContentTreeNode) => React.ReactNode;
   selectBranches?: boolean;
 }) {
-  const { rtl } = useI18n();
+  const { rtl, t } = useI18n();
   const isBranch = node.items.length > 0;
   const [expanded, setExpanded] = React.useState(
     () => defaultExpanded?.includes(node.uid) ?? false
@@ -121,6 +121,8 @@ function TreeNodeItem({
           <span
             role="button"
             tabIndex={-1}
+            aria-label={expanded ? t("common.collapse") : t("common.expand")}
+            aria-expanded={expanded}
             onClick={(e) => {
               e.stopPropagation();
               setExpanded((e2) => !e2);

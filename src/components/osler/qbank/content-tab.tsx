@@ -143,18 +143,18 @@ function FolderCard({ node, stats, onOpen }: {
             <button
               type="button"
               onClick={() => { haptic("light"); onOpen(); }}
-              aria-label={`${node.title} — ${t("qbank.home.packsCount", { n: stats.packs })}, ${t("qbank.home.questions", { n: stats.questions })}`}
+              aria-label={`${node.title} — ${(stats.packs === 1 ? t("qbank.home.packsCountOne") : t("qbank.home.packsCount", { n: stats.packs }))}, ${(stats.questions === 1 ? t("qbank.home.questionsOne") : t("qbank.home.questions", { n: stats.questions }))}`}
               className="truncate text-start after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary/40"
             >
               {node.title}
             </button>
           </h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">{t("qbank.home.packsCount", { n: stats.packs })}</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">{(stats.packs === 1 ? t("qbank.home.packsCountOne") : t("qbank.home.packsCount", { n: stats.packs }))}</p>
         </div>
         <CardMenuButton title={node.title} />
       </div>
       <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground/80">
-        {t("qbank.home.questions", { n: stats.questions })}
+        {(stats.questions === 1 ? t("qbank.home.questionsOne") : t("qbank.home.questions", { n: stats.questions }))}
         {stats.attempted > 0 && (
           <span className="font-medium text-foreground">
             {" · "}{formatPercent(lang, acc)} {t("qbank.tracker.accuracy").toLowerCase()}
@@ -247,7 +247,7 @@ export const PackCard = React.memo(function PackCard({
             )}
           </div>
           <p className="text-xs text-muted-foreground mt-0.5 flex items-center gap-1.5 whitespace-nowrap">
-            {t("qbank.home.questions", { n: count })}
+            {(count === 1 ? t("qbank.home.questionsOne") : t("qbank.home.questions", { n: count }))}
             <span
               className="text-2xs px-1.5 py-0.5 rounded font-semibold whitespace-nowrap shrink-0"
               style={{ backgroundColor: `color-mix(in oklch, ${meta.color} 12%, transparent)`, color: meta.color }}
@@ -544,7 +544,7 @@ export function ContentTab({
             {folder.title}
           </h2>
           <p className="text-sm text-muted-foreground">
-            {t("qbank.home.packsCount", { n: fs.packs })} · {t("qbank.home.questions", { n: fs.questions })}
+            {(fs.packs === 1 ? t("qbank.home.packsCountOne") : t("qbank.home.packsCount", { n: fs.packs }))} · {(fs.questions === 1 ? t("qbank.home.questionsOne") : t("qbank.home.questions", { n: fs.questions }))}
             {fs.attempted > 0 && (
               <>
                 {" · "}

@@ -357,7 +357,7 @@ function ModuleCard({
 
           <div className="flex items-center justify-between gap-2">
             <span className="text-2xs text-muted-foreground tabular-nums">
-              {count === null ? "—" : t(`learn.count.${def.id}`, { n: count })}
+              {count === null ? "—" : count === 1 ? t(`learn.count.${def.id}One`) : t(`learn.count.${def.id}`, { n: count })}
             </span>
             <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright transition-transform group-hover:translate-x-0.5">
               {t("learn.open")}
@@ -426,7 +426,7 @@ function NotesCard({ onOpen, count }: { onOpen: () => void; count: number | null
           <p className="text-xs text-muted-foreground mb-3 line-clamp-2">{t("learn.notes.desc")}</p>
           <div className="flex items-center justify-between gap-2">
             <span className="text-2xs text-muted-foreground tabular-nums">
-              {count === null ? "—" : t("learn.count.notes", { n: count })}
+              {count === null ? "—" : count === 1 ? t("learn.count.notesOne") : t("learn.count.notes", { n: count })}
             </span>
             <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright transition-transform group-hover:translate-x-0.5">
               {t("learn.open")}

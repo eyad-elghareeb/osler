@@ -497,7 +497,7 @@ export function AccountSettingsSection() {
             </span>
           )}
           {goalSaveFailed && (
-            <span className="text-2xs font-medium text-amber-600 dark:text-amber-400">
+            <span className="text-2xs font-medium text-warning">
               {t("dash.goal.saveFailed")}
             </span>
           )}
@@ -514,6 +514,8 @@ export function AccountSettingsSection() {
               <button
                 key={presetVal}
                 type="button"
+                aria-pressed={isSelected}
+                aria-label={t("dash.goal.questionsLabel", { n: presetVal })}
                 onClick={async () => {
                   const previous = goalTarget;
                   setGoalTarget(presetVal);
@@ -541,7 +543,7 @@ export function AccountSettingsSection() {
                   {isSelected && <CheckCircle2 className="size-3 text-primary shrink-0" />}
                 </div>
                 <span className="text-2xs font-medium text-muted-foreground">
-                  {t("dash.streak.questions", { n: presetVal })}
+                  {t("dash.goal.questionsUnit")}
                 </span>
               </button>
             );

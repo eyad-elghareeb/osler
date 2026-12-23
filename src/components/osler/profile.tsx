@@ -258,7 +258,7 @@ export function Profile({
                     </Badge>
                   )}
                 </div>
-                <p className="text-xs text-muted-foreground mt-0.5 truncate">
+                <p className="text-xs text-muted-foreground mt-0.5 [overflow-wrap:anywhere]">
                   <bdi>{cloudSession ? (cloudSession.user.email || `@${cloudSession.user.username}`) : t("nav.localSession")}</bdi> · <bdi>{t("login.footer")}</bdi>
                 </p>
               </div>

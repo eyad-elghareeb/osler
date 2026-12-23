@@ -136,7 +136,7 @@ export function ExamResultView({ examId, attemptId, onBack, onReview }: ExamResu
           inlineIcon={FileBadge}
           eyebrow={t(verdictKey)}
           title={data.exam?.title ?? t("exam.result.title")}
-          subtitle={`${t("qbank.home.questions", { n: total })} · ${t("qbank.session.timedMode")}${
+          subtitle={`${(total === 1 ? t("qbank.home.questionsOne") : t("qbank.home.questions", { n: total }))} · ${t("qbank.session.timedMode")}${
             timeSpentMin != null ? ` · ${t("exam.result.timeSpent", { minutes: String(timeSpentMin) })}` : ""
           }`}
         />
