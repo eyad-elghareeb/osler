@@ -64,12 +64,6 @@ export function countPoolItems(pack: any): number {
   return total;
 }
 
-/** Which pool arrays a pack actually has — used for the "needs items" guard. */
-export function poolKinds(pack: any): string[] {
-  if (!pack || typeof pack !== "object") return [];
-  return POOL_KEYS.filter((key) => Array.isArray(pack[key]) && pack[key].length > 0);
-}
-
 /** Resolve a chapter's 1-based inclusive position range, or null if it has none. */
 function chapterRange(ch: ContentChapter): { start: number; end: number } | null {
   if (ch.start != null && ch.end != null) return { start: Math.min(ch.start, ch.end), end: Math.max(ch.start, ch.end) };

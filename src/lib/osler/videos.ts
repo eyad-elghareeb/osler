@@ -16,9 +16,7 @@ import { contentFileUrl, localContentUrl, mediaFileUrl } from "./content-url";
 import { loadConfig } from "./config";
 import type {
   ContentTreeNode,
-  ContentLang,
   VideoResource,
-  VideoContent,
 } from "./types";
 
 function videoFileUrl(relativePath: string): string {
@@ -190,35 +188,6 @@ export function getCachedVideoCount(): number | null {
   return cachedAllVideosList ? cachedAllVideosList.length : null;
 }
 
-/**
- * Find a single video by id across every leaf folder.
- * Useful for "open this video" deep links. Matches the stable id first,
- * then the pre-fix authored id and the raw YouTube id so old shared links
- * keep resolving.
- */
-export async function findVideoById(id: string): Promise<VideoListItem | null> {
-  const all = await listAllVideos();
-  return all.find((v) => v.id === id || v.rawId === id || v.source?.id === id) ?? null;
-}
-
-/** Search videos by title, specialty, instructor, or tags. */
-export async function searchVideos(query: string): Promise<VideoListItem[]> {
-  const q = query.trim().toLowerCase();
-  const all = await listAllVideos();
-  if (!q) return all;
-  return all.filter((v) => {
-    const hay = `${v.title} ${v.specialty ?? ""} ${v.topic ?? ""} ${v.instructor ?? ""} ${(v.tags ?? []).join(" ")} ${v.description ?? ""}`.toLowerCase();
-    return hay.includes(q);
-  });
-}
-
-/** Clear all caches (used by the manifest regenerate flow if any). */
-export function clearVideoCache(): void {
-  treeCache = null;
-  leafVideoCache.clear();
-  leafVideoInflight.clear();
-}
-
 /* ── Helpers ───────────────────────────────────────────────────────── */
 
 /** Format a duration in seconds as `M:SS` or `H:MM:SS`. */
@@ -251,11 +220,6 @@ export function resolveThumbnail(video: Pick<VideoResource, "thumbnail" | "sourc
 /** Helper: detect if a video source is a YouTube video. */
 export function isYouTube(video: VideoResource): boolean {
   return video.source?.type === "youtube" && Boolean(video.source.id);
-}
-
-/** Helper: detect if a video is hosted on this instance's R2 storage. */
-export function isR2Source(video: VideoResource): boolean {
-  return video.source?.type === "r2" && typeof video.source.key === "string" && video.source.key.length > 0;
 }
 
 /**

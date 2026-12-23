@@ -12,7 +12,7 @@
  */
 
 import { useRouter } from "next/navigation";
-import { CloudOff, FileWarning } from "lucide-react";
+import { FileWarning } from "lucide-react";
 import { EmptyState } from "@/components/osler/ui-primitives";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { Button } from "@/components/ui/button";
@@ -55,27 +55,3 @@ export function LoadFailedState({
   );
 }
 
-/** Cloud-bound fetch that failed because there is no Worker. */
-export function CloudUnavailableState({ onRetry }: { onRetry?: () => void }) {
-  const { t } = useI18n();
-  const router = useRouter();
-  return (
-    <EmptyState
-      icon={CloudOff}
-      title={t("admin.cloudRequired.title")}
-      description={t("admin.cloudRequired.body")}
-      actions={
-        <div className="flex flex-wrap items-center justify-center gap-2">
-          {onRetry && (
-            <Button size="sm" variant="outline" onClick={onRetry}>
-              {t("admin.loadFailed.retry")}
-            </Button>
-          )}
-          <Button size="sm" onClick={() => router.replace("/")}>
-            {t("admin.cloudRequired.back")}
-          </Button>
-        </div>
-      }
-    />
-  );
-}

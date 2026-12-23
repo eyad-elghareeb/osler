@@ -147,30 +147,5 @@ export function ContentCacheButton({
   );
 }
 
-/**
- * Helper — build the list of URLs for a content pack given its node.
- * Used by all studios (qbank, flashcard, osce) to feed ContentCacheButton.
- * Includes the pack's data files plus any images in its `images/` subfolder
- * so offline mode has full visual assets.
- */
-export function buildPackUrls(
-  basePath: string,
-  files: string[] | undefined,
-  images?: string[]
-): string[] {
-  const urls: string[] = [];
-  if (files && files.length > 0) {
-    for (const file of files) {
-      urls.push(`${basePath}${file}`);
-    }
-  }
-  if (images && images.length > 0) {
-    for (const img of images) {
-      urls.push(`${basePath}images/${img}`);
-    }
-  }
-  return urls;
-}
-
 // Re-export for convenience
 export { CloudOff };

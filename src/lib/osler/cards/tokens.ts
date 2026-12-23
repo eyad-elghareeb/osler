@@ -12,8 +12,6 @@ export const CARD_SIZES: Record<CardSizeId, { width: number; height: number }> =
   link: { width: 1200, height: 630 },
 };
 
-export const CARD_SIZE_ORDER: CardSizeId[] = ["square", "slide", "story", "link"];
-
 export interface CardPalette {
   id: CardPaletteId;
   /** Flat base colour under every gradient. */

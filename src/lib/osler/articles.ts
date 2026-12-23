@@ -356,7 +356,6 @@ const rehypeMermaid: Plugin<[]> = () => (tree: any) => {
   walk(tree, null, 0);
 };
 
-
 /**
  * Rehype plugin: rewrite image `src` attributes so relative references
  * resolve against the article's own folder (where its `images/` subfolder
@@ -1007,13 +1006,3 @@ export async function loadNodeArticles(node: ContentTreeNode): Promise<ArticleMe
   return metas;
 }
 
-/** Search articles by title, specialty, or tags. */
-export async function searchArticles(query: string): Promise<ArticleMeta[]> {
-  const q = query.trim().toLowerCase();
-  const all = await listAllArticles();
-  if (!q) return all;
-  return all.filter((a) => {
-    const hay = `${a.title} ${a.specialty ?? ""} ${(a.tags ?? []).join(" ")}`.toLowerCase();
-    return hay.includes(q);
-  });
-}

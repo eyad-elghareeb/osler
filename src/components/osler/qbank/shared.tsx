@@ -7,7 +7,6 @@ import { contentToQuestions as poolContentToQuestions, countQuestions as poolCou
 import type { AnyContent, ContentImage, EngineType, ContentTreeNode, Exhibit, RubricItem } from "@/lib/osler/types";
 import { sessions, type SavedSession, type WrittenDraft, type HighlightItem } from "@/lib/osler/storage";
 import { resolveContentAsset } from "@/lib/osler/richtext";
-import { HIGHLIGHT_COLOR_KEYS } from "@/lib/osler/highlight-palette";
 import { cn } from "@/lib/utils";
 import { parseBinding, chordMatches } from "@/lib/osler/shortcuts";
 import { useLightbox } from "@/components/osler/lightbox-provider";
@@ -18,7 +17,6 @@ import { rubricVerdict } from "@/lib/osler/grading";
 // table. Re-exported here because every session renderer imports it from this
 // module.
 export { choiceLetter } from "@/lib/osler/i18n";
-export const HIGHLIGHT_COLORS = HIGHLIGHT_COLOR_KEYS;
 
 /** How many saved sessions the Tracker tab shows before collapsing into the
  *  "View all sessions" link to /qbank/history. */
@@ -453,19 +451,6 @@ export function SessionToolRow({
 export { findNodeByUid } from "@/lib/osler/content";
 export { formatTime, formatMs, sessionDurationSec } from "@/lib/osler/format";
 
-/* Helper: collect all uids (leaf + branch) under a tree — used to
- * auto-expand every folder when a search is active. */
-export function collectAllUids(nodes: ContentTreeNode[]): string[] {
-  const out: string[] = [];
-  function walk(list: ContentTreeNode[]) {
-    for (const n of list) {
-      out.push(n.uid);
-      if (n.items.length > 0) walk(n.items);
-    }
-  }
-  walk(nodes);
-  return out;
-}
 export function Lightbulb({ className }: { className?: string }) {
   return <Sparkles className={className} />;
 }

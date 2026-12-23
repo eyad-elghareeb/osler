@@ -21,7 +21,7 @@
  */
 import * as React from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Globe2, Loader2 } from "lucide-react";
+import { Globe2 } from "lucide-react";
 import {
   Select,
   SelectContent,
@@ -116,11 +116,3 @@ export function CohortControl() {
   );
 }
 
-/** Spinner-free placeholder for the shell while the cohort list loads. */
-export function CohortControlLoading() {
-  return (
-    <div className="hidden items-center md:flex" aria-hidden="true">
-      <Loader2 className="size-3.5 animate-spin text-muted-foreground/60" />
-    </div>
-  );
-}
