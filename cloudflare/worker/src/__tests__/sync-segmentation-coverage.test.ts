@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
-import { applySyncPush } from "../sync-store";
+import { applySyncPush, getDocument } from "../sync-store";
 import { SYNC_KINDS, MAX_DOCUMENT_BYTES } from "../sync-docs";
 import { SEGMENTED_KINDS, PLAIN_ROW_WHILE_SINGLE } from "../sync-orchestrator";
 
@@ -80,13 +80,14 @@ describe("segmented sync kinds", () => {
     const big = notesOf(2_100_000);
     expect(JSON.stringify(big).length).toBeGreaterThan(MAX_DOCUMENT_BYTES);
     const res = await push("notes", big);
-    expect(res.response.notes).toBeTruthy();
+    expect(res.response.notes.updatedAt).toBeGreaterThan(0);
     const stored = await rows("notes");
     expect(stored).toEqual(["notes:1", "notes:2"]);
     // The whole document still round-trips: the next push merges against every
-    // segment, so its response carries the old records AND the new one.
-    const merged = await push("notes", { nNew: { id: "nNew", title: "new", body: "short", updatedAt: Date.now() + 10_000_000 } });
-    const mergedRecords = merged.response.notes.records as Record<string, unknown>;
+    // segment, so the stored document (read back — the push response carries
+    // only the snapshot token) holds the old records AND the new one.
+    await push("notes", { nNew: { id: "nNew", title: "new", body: "short", updatedAt: Date.now() + 10_000_000 } });
+    const mergedRecords = (await getDocument(env as any, user, "notes")).records as Record<string, unknown>;
     expect(mergedRecords.nNew).toBeTruthy();
     expect(Object.keys(mergedRecords).length).toBe(Object.keys(big).length + 1);
   });

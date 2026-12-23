@@ -1413,7 +1413,7 @@ Missing or invalid token — `401`:
 
 ### PUT /v1/sync
 
-Upload local changes and have them merged with the server-side documents. Returns the merged result so the client can update its local cache.
+Upload local changes and have them merged with the server-side documents. Returns only each pushed kind's new `updatedAt` snapshot token (plus the `quota` envelope, and an `errors` map when a kind was refused) — the merged records are not echoed back; clients converge through `GET /v1/sync`.
 
 - **Auth**: required
 - **Body**: JSON
@@ -1477,44 +1477,21 @@ curl -s -X PUT https://osler-cloud.example.workers.dev/v1/sync \
 
 #### Example success response (200 OK)
 
-Returns the merged documents — the client should replace its local cache with these.
+Returns the new snapshot token per pushed kind — no records. A kind whose
+merge changed nothing answers with its existing `updatedAt`. The `quota`
+envelope reports the account's storage usage after the push; a kind refused
+for a structural reason (e.g. a non-object `records` container) is named in
+an `errors` map alongside the kinds that applied, still under `200`.
 
 ```json
 {
-  "qbank": {
-    "records": {
-      "cardio-mi-001": {
-        "timestamp": 1735000200000,
-        "correct": 8,
-        "total": 10
-      },
-      "resp-asthma-004": {
-        "timestamp": 1735000100000,
-        "correct": 9,
-        "total": 10
-      }
-    },
-    "updatedAt": 1735000300000
-  },
-  "flashcards": {
-    "records": {
-      "pharm-ace-inhibitors": {
-        "lastReviewed": 1735000250000,
-        "interval": 172800000,
-        "ease": 2.6
-      },
-      "pharm-beta-blockers": {
-        "lastReviewed": 1735000050000,
-        "interval": 86400000,
-        "ease": 2.5
-      }
-    },
-    "updatedAt": 1735000300000
-  }
+  "qbank": { "updatedAt": 1735000300000 },
+  "flashcards": { "updatedAt": 1735000300000 },
+  "quota": { "usedBytes": 123456, "limitBytes": 25600000 }
 }
 ```
 
-Note: only the documents that were actually present in the request body appear in the response. If you only sent `qbank`, the response will only contain `qbank`.
+Note: only the kinds that were actually present (and valid) in the request body appear in the response. If you only sent `qbank`, the response will only contain `qbank` (plus `quota`).
 
 #### Example error responses
 

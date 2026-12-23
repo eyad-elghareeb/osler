@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Sync push answers with snapshot tokens, not the merged documents
+
+`PUT /v1/sync` no longer echoes every merged record back in its response.
+Each pushed kind now answers with only `{ "updatedAt": … }` — its new
+snapshot token — alongside the existing `quota` envelope and the per-kind
+`errors` map when a kind is refused. Nothing in the app read the echoed
+records (the client converges through its pull, and older clients already
+ignore everything but `updatedAt`/`errors`/`quota`), so every push was
+paying to serialize and download whole documents for nothing. External API
+consumers that read `records` from the push response should read the merged
+documents from `GET /v1/sync` instead. Stored data is untouched: no schema
+or format change, and existing documents merge exactly as before.
+
 ### Full-screen surfaces clear the window controls on desktop PWA
 
 In the installed desktop app (Window Controls Overlay), three more

@@ -284,7 +284,7 @@ import { emailEnv, validEmail, validPassword, validUsername } from "./request-he
 import { reportExamsSchemaDriftCron, runScheduled } from "./cron";
 import { closeRealtimeSockets, closeRealtimeSocketsNow } from "./realtime-close";
 import { handleAdmin, isAdmin, isAdminOrContent } from "./admin";
-import { MAX_USER_STORAGE_BYTES, applySyncPush, getAllDocuments, getDocumentsBatch, getSelectedDocuments, getSyncHead, splitValidPushKinds, SyncPushError, toSyncPushBody, userStorageLimit, type SyncUser } from "./sync-store";
+import { MAX_USER_STORAGE_BYTES, applySyncPush, getAllDocuments, getDocumentsBatch, getSelectedDocuments, getSyncHead, splitValidPushKinds, SyncPushError, toSyncPushBody, userStorageLimit, type SyncPushResponse, type SyncUser } from "./sync-store";
 import { CATEGORY_TYPE_TO_TYPE, ANNOUNCEMENTS_EDGE_TTL_MS, ANNOUNCEMENTS_R2_KEY, COHORT_CREDENTIAL_REFUSED, CONTENT_NOT_FOUND_EDGE_TTL_S, CONTENT_VERSION_EDGE_TTL_MS, COPY_MARKER_FILE, DAILY_ROLLUP_CRON, GUEST_CHAIN_EXHAUSTED_MESSAGE, MANIFEST_UNVERSIONED_EDGE_TTL_MS, PACK_ASSET_FOLDERS, RANGE_CACHE_MAX_BYTES, UNVERSIONED_JSON_EDGE_TTL_MS, adoptInsertStmt, countInserted, deleteContentObject, deleteManagedBase, hybridPublish, lastAssetCopyReports, propagateContentWrite, publishContentObject, r2Draft, r2Pending, r2Published, r2Put, readContentVersion, regenerateManifestForCategory, regenerateManifestForScope, repointPublishedKeys, staleManifestFolders, unpublishContentObject, updateManifestIncremental, writeImportAssetsHttp } from "./content";
 // Durable Object classes must be reachable from the entry module for the
 // wrangler migration to bind them.
@@ -4023,7 +4023,7 @@ export default {
         // body, conflict, quota) — re-throwing would surface them as a 500
         // from the catch below and send clients into an endless retry loop.
         // Convert to the error's own status + payload instead.
-        let pushed: { response: Record<string, any>; quota: { usedBytes: number; limitBytes: number } };
+        let pushed: { response: SyncPushResponse; quota: { usedBytes: number; limitBytes: number } };
         try {
           pushed = await applySyncPush(env, session.user, body, {
             sinceByKind: Object.keys(sinceByKind).length ? sinceByKind : undefined,
