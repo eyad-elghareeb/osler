@@ -13,6 +13,7 @@
  *    actually be weak, per family — quiz records never make a written
  *    suggestion and vice versa.
  */
+const CLAIM = "runs: the real qbank next-action module, bundled with esbuild, over written-draft progress, archived-draft offer and weakest-topic cases";
 import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
@@ -175,3 +176,4 @@ if (failures.length) {
   process.exit(1);
 }
 console.log("OK  - written drafts count as progress and weakest topics need real evidence");
+console.log(`  ${CLAIM}`);
