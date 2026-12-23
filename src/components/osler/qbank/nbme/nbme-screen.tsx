@@ -641,7 +641,7 @@ export function NbmeScreen({
             <X size={14} />
           </button>
           <div className={styles.labSearchRow}>
-            <input
+            <input aria-label={t("nbme.labSearch")}
               className={styles.labSearch}
               placeholder={t("nbme.labSearch")}
               value={labQuery}

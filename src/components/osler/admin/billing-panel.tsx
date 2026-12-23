@@ -294,7 +294,7 @@ export function BillingPanel() {
           <div className="space-y-2">
             {billing.paidPacks.map((pack, index) => (
               <div key={index} className="flex gap-2">
-                <Input
+                <Input aria-label={t("admin.billing.packs.title")}
                   value={pack}
                   placeholder="qbank/2026-cardio"
                   onChange={(event) =>

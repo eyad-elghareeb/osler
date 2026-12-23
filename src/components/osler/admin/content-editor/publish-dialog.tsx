@@ -96,7 +96,7 @@ export function PublishDialog({
               <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 {t("admin.content.publishDialogTargetPath")}
               </label>
-              <Input
+              <Input aria-label={t("admin.content.publishDialogTargetPath")}
                 value={targetPath}
                 onChange={(e) => onTargetPathChange(e.target.value)}
                 placeholder={suggestedPath}
@@ -128,7 +128,7 @@ export function PublishDialog({
 
             {showResolveReport && (
               <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-muted/20 px-3 py-2.5 transition-colors hover:border-primary/40">
-                <Checkbox
+                <Checkbox aria-label={t("admin.content.resolveReport")}
                   checked={resolveReport}
                   onCheckedChange={(value) => { haptic("selection"); onResolveReportChange(value === true); }}
                   className="mt-0.5"

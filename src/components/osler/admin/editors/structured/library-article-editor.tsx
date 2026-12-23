@@ -159,7 +159,7 @@ export function LibraryArticleEditor({ value, onChange, readOnly, r2KeyBase, raw
             <span>·</span>
             <span>{lines} lines</span>
           </div>
-          <textarea
+          <textarea aria-label={t("admin.content.editor.htmlLabel")}
             value={currentBody}
             onChange={(e) => update(e.target.value, "html")}
             readOnly={readOnly}

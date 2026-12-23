@@ -6,10 +6,26 @@ import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 
+// A name put on the root has nowhere to land in the DOM: Radix renders no
+// element for the root, and the trigger (role="combobox") is what a screen
+// reader announces. Carry `aria-label` from the root to the trigger through
+// context so `<Select aria-label={...}>` names the control it looks like it
+// names, instead of silently naming nothing.
+const SelectNameContext = React.createContext<{ label?: string; labelledBy?: string }>({})
+
 function Select({
+  "aria-label": ariaLabel,
+  "aria-labelledby": ariaLabelledBy,
   ...props
-}: React.ComponentProps<typeof SelectPrimitive.Root>) {
-  return <SelectPrimitive.Root data-slot="select" {...props} />
+}: React.ComponentProps<typeof SelectPrimitive.Root> & {
+  "aria-label"?: string
+  "aria-labelledby"?: string
+}) {
+  return (
+    <SelectNameContext.Provider value={{ label: ariaLabel, labelledBy: ariaLabelledBy }}>
+      <SelectPrimitive.Root data-slot="select" {...props} />
+    </SelectNameContext.Provider>
+  )
 }
 
 function SelectGroup({
@@ -46,8 +62,11 @@ function SelectTrigger({
 }: React.ComponentProps<typeof SelectPrimitive.Trigger> & {
   size?: "sm" | "default"
 }) {
+  const rootName = React.useContext(SelectNameContext)
   return (
     <SelectPrimitive.Trigger
+      aria-label={props["aria-label"] ?? rootName.label}
+      aria-labelledby={props["aria-labelledby"] ?? rootName.labelledBy}
       data-slot="select-trigger"
       data-size={size}
       className={cn(

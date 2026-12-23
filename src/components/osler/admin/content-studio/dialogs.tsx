@@ -118,7 +118,7 @@ export function PathInputDialog({
         </DialogHeader>
         <div className="space-y-2 py-2">
           <p className="text-xs text-muted-foreground">{t(descKey as any)}</p>
-          <Input
+          <Input aria-label={t(titleKey as any)}
             value={dialog.pathInput}
             onChange={(e) => onPathChange(e.target.value)}
             placeholder={mode === "newFile"
@@ -341,7 +341,7 @@ export function CreateContentDialog({
             <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-muted-foreground">
               {t("admin.content.titleField")}
             </label>
-            <Input
+            <Input aria-label={t("admin.content.titleField")}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               autoFocus
@@ -352,7 +352,7 @@ export function CreateContentDialog({
               <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 {t("admin.content.type")}
               </label>
-              <Select value={contentType} onValueChange={(v) => setContentType(v as ContentType)}>
+              <Select aria-label={t("admin.content.type")} value={contentType} onValueChange={(v) => setContentType(v as ContentType)}>
                 <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {CONTENT_TYPE_IDS.map((ct) => (
@@ -365,7 +365,7 @@ export function CreateContentDialog({
               <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 {t("admin.content.language")}
               </label>
-              <Select value={language} onValueChange={setLanguage}>
+              <Select aria-label={t("admin.content.language")} value={language} onValueChange={setLanguage}>
                 <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="en">English</SelectItem>
@@ -483,7 +483,7 @@ export function UploadDialog({
                 {t("admin.content.upload.destination")}
               </label>
               <div className="flex items-center gap-2">
-                <Select value={category} onValueChange={setCategory}>
+                <Select aria-label={t("admin.content.upload.destination")} value={category} onValueChange={setCategory}>
                   <SelectTrigger className="w-28 h-8 shrink-0 text-xs"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {CATEGORIES.map((cat) => (
@@ -495,7 +495,7 @@ export function UploadDialog({
                 </Select>
                 <div className="flex items-center flex-1 min-w-0 font-mono text-xs text-muted-foreground">
                   <span className="shrink-0">content-staging/</span>
-                  <Input
+                  <Input aria-label={t("admin.content.upload.destination")}
                     value={subpath}
                     onChange={(e) => setSubpath(e.target.value)}
                     placeholder="qbank/cardiology/…"

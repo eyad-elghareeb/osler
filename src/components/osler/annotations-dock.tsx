@@ -106,7 +106,7 @@ function AnnotationCard({
       ) : null}
       {editing ? (
         <div className="flex flex-col gap-2">
-          <textarea
+          <textarea aria-label={t("annotations.note.placeholder")}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             placeholder={t("annotations.note.placeholder")}

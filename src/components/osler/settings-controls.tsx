@@ -102,6 +102,17 @@ export function SettingsField({
   children: React.ReactNode;
 }) {
   const labelId = React.useId();
+  // Name the control from the visible label, the way SettingsSwitch already
+  // does for switches that opt in: a plain Switch/Input/Select dropped into
+  // a field must not be announced unnamed beside its own label.
+  const control =
+    React.isValidElement(children) &&
+    !(children.props as Record<string, unknown>)["aria-label"] &&
+    !(children.props as Record<string, unknown>)["aria-labelledby"]
+      ? React.cloneElement(children as React.ReactElement<Record<string, unknown>>, {
+          "aria-labelledby": labelId,
+        })
+      : children;
   if (row) {
     return (
       <div className="flex items-start justify-between gap-3">
@@ -116,7 +127,7 @@ export function SettingsField({
           )}
         </div>
         <div className="shrink-0 pt-0.5">
-          <FieldLabelId.Provider value={labelId}>{children}</FieldLabelId.Provider>
+          <FieldLabelId.Provider value={labelId}>{control}</FieldLabelId.Provider>
         </div>
       </div>
     );
@@ -139,7 +150,7 @@ export function SettingsField({
         </p>
       )}
       <div>
-        <FieldLabelId.Provider value={labelId}>{children}</FieldLabelId.Provider>
+        <FieldLabelId.Provider value={labelId}>{control}</FieldLabelId.Provider>
       </div>
     </div>
   );

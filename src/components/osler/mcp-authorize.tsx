@@ -251,12 +251,14 @@ export function McpAuthorizeView({ role, userName }: { role: string | null | und
 
       {needsTypedHost && (
         <FormField
+          htmlFor="mcp-confirm-host"
           label={t("mcp.auth.confirmHostLabel")}
           hint={t("mcp.auth.confirmHostHint", { host: redirectHost })}
           error={typedHost && !typedHostOk ? t("mcp.auth.confirmHostMismatch") : undefined}
           className="mt-4"
         >
           <input
+            id="mcp-confirm-host"
             value={typedHost}
             onChange={(e) => setTypedHost(e.target.value)}
             autoComplete="off"

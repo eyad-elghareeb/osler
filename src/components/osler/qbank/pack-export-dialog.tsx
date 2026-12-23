@@ -309,7 +309,7 @@ export function PackExportDialog({
                     key={p.uid}
                     className="flex items-center gap-3 px-3 py-2 cursor-pointer hover:bg-muted/40 transition-colors"
                   >
-                    <Checkbox
+                    <Checkbox aria-label={p.title}
                       checked={selectedUids.has(p.uid)}
                       onCheckedChange={() => togglePack(p.uid)}
                     />

@@ -1072,7 +1072,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                 <div className="space-y-2">
                   <p className="text-xs font-medium">{t("login.requestAccessTitle")}</p>
                   <p className="text-2xs text-muted-foreground">{t("login.requestAccessDesc")}</p>
-                  <input
+                  <input aria-label={t("login.requestAccessEmail")}
                     type="email"
                     value={accessEmail}
                     onChange={(e) => setAccessEmail(e.target.value)}
@@ -1082,7 +1082,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                     style={{ unicodeBidi: "isolate" }}
                     className="w-full h-9 px-3 bg-background border border-border-strong rounded-md text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                   />
-                  <textarea
+                  <textarea aria-label={t("login.requestAccessNote")}
                     value={accessNote}
                     onChange={(e) => setAccessNote(e.target.value)}
                     placeholder={t("login.requestAccessNote")}

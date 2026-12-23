@@ -772,7 +772,7 @@ export function CreateTestTab({
                       selectedChapterIds.includes(ch.id) ? "bg-primary/8" : "hover:bg-muted/60",
                     )}
                   >
-                    <Checkbox
+                    <Checkbox aria-label={ch.title}
                       checked={selectedChapterIds.length === 0 || selectedChapterIds.includes(ch.id)}
                       onCheckedChange={() => {
                         haptic("light");
@@ -886,7 +886,7 @@ export function CreateTestTab({
               >
                 <Minus className="size-3.5" />
               </button>
-              <input
+              <input aria-label={t("qbank.create.countStepper")}
                 type="number"
                 inputMode="numeric"
                 min={1}
@@ -970,7 +970,7 @@ export function CreateTestTab({
                 <p className="text-sm font-medium text-foreground">{t("qbank.create.autoSplit")}</p>
                 <p className="text-xs text-muted-foreground mt-0.5">{t("qbank.create.autoSplitDesc")}</p>
               </div>
-              <Switch
+              <Switch aria-label={t("qbank.create.autoSplit")}
                 checked={autoSplit}
                 onCheckedChange={(v) => { haptic("selection"); setAutoSplit(v); }}
               />
@@ -1152,7 +1152,7 @@ export function CheckboxColumn({
   return (
     <div className="rounded-xl border border-border bg-card overflow-hidden flex flex-col">
       <div className="px-3 py-2.5 bg-muted/40 border-b border-border flex items-center gap-2">
-        <Checkbox
+        <Checkbox aria-label={t("qbank.home.selectAll")}
           checked={allSelected ? true : someSelected ? "indeterminate" : false}
           onCheckedChange={toggleAll}
           className="size-4"
@@ -1176,7 +1176,7 @@ export function CheckboxColumn({
                   isSel ? "bg-primary/8" : "hover:bg-muted/60"
                 }`}
               >
-                <Checkbox
+                <Checkbox aria-label={item.label}
                   checked={isSel}
                   onCheckedChange={() => toggleOne(item.id)}
                   className="size-4"

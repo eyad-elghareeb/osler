@@ -372,7 +372,7 @@ function InlineEdit({ value, onChange, className, placeholder, labelKey }: {
 
   if (editing) {
     return (
-      <input
+      <input aria-label={t(labelKey as any)}
         ref={inputRef}
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
@@ -909,7 +909,7 @@ export function MermaidEditorModal({ open, initialCode, onSave, onClose }: Merma
               <span className="text-2xs uppercase tracking-wider font-medium block mb-1.5 text-muted-foreground">
                 {t("admin.mermaid.diagramTitle")}
               </span>
-              <Input
+              <Input aria-label={t("admin.mermaid.titlePlaceholder")}
                 value={title}
                 onChange={(e) => setState((s) => ({ ...s, title: e.target.value }))}
                 placeholder={t("admin.mermaid.titlePlaceholder")}
@@ -974,7 +974,7 @@ export function MermaidEditorModal({ open, initialCode, onSave, onClose }: Merma
                       })}
                     </div>
                     <div className="flex gap-1.5">
-                      <input
+                      <input aria-label={t("admin.mermaid.addStepPlaceholder")}
                         ref={addInputRef}
                         value={newStepLabel}
                         onChange={(e) => setNewStepLabel(e.target.value)}
