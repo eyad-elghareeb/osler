@@ -14,8 +14,12 @@
  *  - NO prose block: no strengths, no gaps, no feedback sentence, not even the
  *    full mode's fallback line.
  *
- * The default mode is fast, so this is also the proof that a student who never
- * touches a setting gets the fast card.
+ * The default mode is decisions, and a Decisions model the account cannot
+ * use (404) falls back to the text model in fast mode - so the stub answers
+ * the decisions call with that 404 and the generateContent call with the fast
+ * JSON. Answering both with the fast JSON is what broke this flow: the
+ * decisions parser rightly refused a payload with no answers, the failure
+ * was not "unavailable", and the student got the manual card instead.
  */
 import { BASE, shot } from "../lib/harness.mjs";
 
@@ -76,6 +80,24 @@ export const writtenFastSpec = {
         // JSON. Anything the card shows after this came from that reply.
         let asked = 0;
         await page.route("**/v1/account/gemini/proxy*", async (route) => {
+          // Both calls share the proxy URL; the endpoint in the body tells
+          // them apart. Decisions is the default mode, so it is asked first:
+          // answer it the way an account without the model is answered (404,
+          // "unavailable"), which is the one failure that falls back to the
+          // text model in fast mode - the card this flow exists to prove.
+          let endpoint = "";
+          try {
+            endpoint = JSON.parse(route.request().postData() || "{}").endpoint ?? "";
+          } catch {
+            /* an unparseable body is answered as the text call below */
+          }
+          if (endpoint === "decisions") {
+            await route.fulfill({
+              status: 404,
+              json: { error: { message: "models/gemini-decision-2 is not found for API version v1beta" } },
+            });
+            return;
+          }
           asked++;
           await route.fulfill({
             json: {
