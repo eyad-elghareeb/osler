@@ -1,0 +1,416 @@
+{
+  "meta": {
+    "uid": "mixed-emergency-medicine-advanced-acute-care",
+    "title": "Advanced Acute Care",
+    "description": "Demo mixed pack: exhibit-based MCQs, multi-select items, an EMQ set and structured written prompts with weighted rubrics.",
+    "lang": "en",
+    "tags": [
+      "emergency-medicine",
+      "sepsis",
+      "demo"
+    ]
+  },
+  "type": "mixed",
+  "reviewWeight": 70,
+  "chapters": [
+    {
+      "id": "ch-shock-sepsis",
+      "title": "Shock & Sepsis",
+      "description": "Recognition and first-hour management of septic shock.",
+      "questionIds": [
+        "aac-q-001",
+        "aac-q-006",
+        "aac-w-001"
+      ]
+    },
+    {
+      "id": "ch-metabolic-tox",
+      "title": "Metabolic & Toxicology",
+      "description": "Acid-base, electrolytes, DKA and overdose.",
+      "questionIds": [
+        "aac-q-002",
+        "aac-q-003",
+        "aac-q-004",
+        "aac-q-005",
+        "aac-w-002"
+      ]
+    }
+  ],
+  "questions": [
+    {
+      "id": "aac-q-001",
+      "qid": "64",
+      "chapterId": "ch-shock-sepsis",
+      "question": "A 68-year-old woman with community-acquired pneumonia has received 1 L of balanced crystalloid and broad-spectrum antibiotics. Her mean arterial pressure (MAP) remains **58 mmHg** and she is newly confused. Review the exhibits. What is the most appropriate next step?",
+      "exhibits": [
+        {
+          "id": "ex-labs",
+          "title": "Laboratory results",
+          "type": "table",
+          "content": "| Test | Result | Reference |\n|---|---|---|\n| Lactate | **4.2 mmol/L** | 0.5–2.2 |\n| WBC | 18.4 ×10⁹/L | 4.0–11.0 |\n| Creatinine | 1.9 mg/dL (baseline 0.8) | 0.6–1.3 |\n| Platelets | 132 ×10⁹/L | 150–400 |\n| Bilirubin | 1.8 mg/dL | 0.2–1.2 |"
+        },
+        {
+          "id": "ex-trend",
+          "title": "Observation chart",
+          "type": "document",
+          "content": "**Hour 0:** BP 96/54, HR 118, RR 28, SpO₂ 91% on 4 L, T 38.9 °C, alert.\n\n**Hour 1 (after 1 L crystalloid):** BP 88/46 (MAP 58), HR 124, RR 30, SpO₂ 90% on 4 L, newly confused, urine output 10 mL in the last hour, mottled knees."
+        }
+      ],
+      "options": [
+        "Give a further 2 L crystalloid bolus before any vasopressor",
+        "Start norepinephrine to target MAP ≥ 65 mmHg while continuing fluids",
+        "Start dobutamine as the first-line vasopressor",
+        "Give hydrocortisone 200 mg IV as the sole next intervention",
+        "Wait for blood culture results before escalating"
+      ],
+      "correct": 1,
+      "explanation": "This is **septic shock**: infection with vasopressor-dependent hypotension physiology — MAP 58 mmHg despite fluids, lactate 4.2 mmol/L, and new organ dysfunction (confusion, oliguria, AKI). The Surviving Sepsis Campaign recommends **norepinephrine as first-line vasopressor** targeting MAP ≥ 65 mmHg, started early (peripherally if needed) rather than after an arbitrary fluid volume. Dobutamine is an inotrope for cardiac dysfunction, not first-line for vasodilatory shock; hydrocortisone is an adjunct when vasopressor requirements persist, not a substitute.",
+      "tags": [
+        "sepsis",
+        "shock",
+        "vasopressors",
+        "emergency-medicine"
+      ],
+      "difficulty": 4
+    },
+    {
+      "id": "aac-q-002",
+      "qid": "65",
+      "chapterId": "ch-metabolic-tox",
+      "question": "A 74-year-old man with CKD stage 4 on lisinopril and spironolactone presents with weakness. Serum potassium is **6.8 mmol/L** and the ECG shows peaked T waves with a widened QRS. Select **all** interventions that should happen **immediately** (choose 4).",
+      "images": [
+        {
+          "src": "hyperkalaemia-ecg.svg",
+          "alt": "ECG strip showing tall peaked T waves and a widened QRS complex",
+          "caption": "Peaked T waves and QRS widening in severe hyperkalaemia"
+        }
+      ],
+      "options": [
+        "IV calcium gluconate for membrane stabilisation",
+        "IV insulin with dextrose to shift potassium intracellularly",
+        "Nebulised salbutamol as an adjunct shifting therapy",
+        "Stop potassium-raising drugs and place on continuous cardiac monitoring",
+        "Oral sodium polystyrene sulfonate as the only acute therapy",
+        "IV sodium bicarbonate as first-line monotherapy with a normal pH"
+      ],
+      "correct": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "multiple": true,
+      "minSelect": 4,
+      "maxSelect": 4,
+      "scoring": "partial",
+      "explanation": "K⁺ 6.8 mmol/L **with ECG changes** is life-threatening. **Calcium** stabilises the myocardium (it does not lower K⁺), **insulin-dextrose** and **salbutamol** shift K⁺ intracellularly, and the cause (ACE inhibitor + spironolactone in CKD) must be stopped under cardiac monitoring. Gut binders act over hours and are never sole acute therapy; bicarbonate is reserved for severe acidaemia.",
+      "tags": [
+        "hyperkalaemia",
+        "ecg",
+        "nephrology",
+        "pharmacology"
+      ],
+      "difficulty": 4
+    },
+    {
+      "id": "aac-q-003",
+      "qid": "66",
+      "chapterId": "ch-metabolic-tox",
+      "question": "A 29-year-old woman with type 1 diabetes, vomiting for two days, is drowsy with deep rapid breathing. Review the blood gas exhibit. Which interpretation is correct?",
+      "exhibits": [
+        {
+          "id": "ex-abg",
+          "title": "Arterial blood gas & electrolytes",
+          "type": "table",
+          "content": "| Test | Result | Reference |\n|---|---|---|\n| pH | **7.22** | 7.35–7.45 |\n| PaCO₂ | **28 mmHg** | 35–45 |\n| HCO₃⁻ | **11 mmol/L** | 22–26 |\n| Na⁺ | 140 mmol/L | 135–145 |\n| Cl⁻ | 104 mmol/L | 98–106 |\n| Glucose | 486 mg/dL | 70–140 |\n| Ketones | 5.8 mmol/L | < 0.6 |"
+        }
+      ],
+      "options": [
+        "High anion gap metabolic acidosis with appropriate respiratory compensation",
+        "High anion gap metabolic acidosis with a concurrent respiratory acidosis",
+        "Normal anion gap metabolic acidosis with respiratory alkalosis",
+        "Primary respiratory acidosis with metabolic compensation",
+        "Mixed metabolic alkalosis and respiratory acidosis"
+      ],
+      "correct": 1,
+      "explanation": "Anion gap = 140 − (104 + 11) = **25** (high), with low HCO₃⁻: a high-gap metabolic acidosis — here DKA (glucose 486, ketones 5.8). Winter's formula predicts compensatory PaCO₂ = 1.5 × 11 + 8 ± 2 = **22.5–26.5 mmHg**. The actual PaCO₂ of 28 is **higher** than predicted, so ventilation is inadequate: a concurrent **respiratory acidosis** (fatigue / depressed consciousness), which is an ominous sign in DKA.",
+      "tags": [
+        "abg",
+        "dka",
+        "acid-base",
+        "endocrinology"
+      ],
+      "difficulty": 5
+    },
+    {
+      "id": "aac-q-004",
+      "qid": "67",
+      "chapterId": "ch-metabolic-tox",
+      "question": "A 41-year-old man has been convulsing for 9 minutes. He has received two IV doses of lorazepam 4 mg without effect. Airway, oxygen and glucose have been addressed. What is the most appropriate next treatment?",
+      "options": [
+        "A third dose of IV lorazepam",
+        "IV levetiracetam 60 mg/kg (max 4500 mg) as second-line therapy",
+        "Oral carbamazepine loading",
+        "IV phenytoin pushed rapidly without cardiac monitoring",
+        "Observation, as most seizures self-terminate by 15 minutes"
+      ],
+      "correct": 1,
+      "explanation": "Convulsive **status epilepticus** persisting after two benzodiazepine doses needs a second-line agent: IV **levetiracetam**, fosphenytoin, or valproate are equivalent options (ESETT trial); levetiracetam 60 mg/kg (max 4500 mg) is a standard choice. Further benzodiazepine doses add respiratory depression without benefit, and oral agents have no role in ongoing convulsions.",
+      "tags": [
+        "status-epilepticus",
+        "neurology",
+        "emergency-medicine"
+      ],
+      "difficulty": 3
+    },
+    {
+      "id": "aac-q-005",
+      "qid": "68",
+      "chapterId": "ch-metabolic-tox",
+      "question": "A 23-year-old woman took a single paracetamol (acetaminophen) overdose of about 18 g. She presents 8 hours after ingestion, asymptomatic. Review the exhibit. What is the most appropriate management?",
+      "exhibits": [
+        {
+          "id": "ex-timeline",
+          "title": "Case timeline",
+          "type": "document",
+          "content": "**00:00** — Ingestion of ~18 g paracetamol (single acute ingestion, time certain).\n\n**04:00** — Vomiting once at home; no medical contact.\n\n**08:00** — ED arrival. Paracetamol level drawn at 8 h: **above the treatment line** on the Rumack–Matthew nomogram. ALT 32 U/L, INR 1.0, creatinine normal. No co-ingestants; pregnancy test negative."
+        }
+      ],
+      "options": [
+        "Discharge home because she is asymptomatic with normal LFTs",
+        "Start IV N-acetylcysteine now",
+        "Repeat the paracetamol level in 12 hours and decide then",
+        "Give activated charcoal now as the main therapy",
+        "Start oral methionine instead of N-acetylcysteine"
+      ],
+      "correct": 1,
+      "explanation": "A level **above the treatment line** at 8 hours after a single acute ingestion mandates **N-acetylcysteine (NAC)** — do not wait for symptoms or LFT derangement, which lag hepatocellular injury by a day or more. Charcoal is useful within ~1–2 hours of ingestion, not at 8 hours. NAC is most effective within 8 hours but remains indicated beyond it.",
+      "tags": [
+        "toxicology",
+        "paracetamol",
+        "overdose"
+      ],
+      "difficulty": 3
+    },
+    {
+      "id": "aac-q-006",
+      "qid": "69",
+      "chapterId": "ch-shock-sepsis",
+      "question": "Which of the following are the three components of the **qSOFA** score? Select exactly 3.",
+      "options": [
+        "Respiratory rate ≥ 22/min",
+        "Systolic BP ≤ 100 mmHg",
+        "Glasgow Coma Scale < 15",
+        "Heart rate > 90/min",
+        "Temperature > 38 °C",
+        "WBC > 12 ×10⁹/L"
+      ],
+      "correct": [
+        0,
+        1,
+        2
+      ],
+      "multiple": true,
+      "minSelect": 3,
+      "maxSelect": 3,
+      "scoring": "all-or-nothing",
+      "explanation": "**qSOFA** = respiratory rate ≥ 22, systolic BP ≤ 100 mmHg, and GCS < 15. Heart rate, temperature and WBC belong to the older **SIRS** criteria. A qSOFA ≥ 2 in suspected infection flags higher risk of poor outcome, but it is a prompt to assess for organ dysfunction (full SOFA), not a sepsis rule-out.",
+      "tags": [
+        "sepsis",
+        "qsofa",
+        "scores"
+      ],
+      "difficulty": 2
+    }
+  ],
+  "emqs": [
+    {
+      "id": "emq-dyspnoea-01",
+      "theme": "Causes of acute dyspnoea",
+      "instruction": "For each patient, choose the single most likely diagnosis from the shared list. Each option may be used once, more than once, or not at all.",
+      "options": [
+        "Pulmonary embolism",
+        "Spontaneous pneumothorax",
+        "Acute pulmonary oedema",
+        "Anaphylaxis",
+        "Community-acquired pneumonia",
+        "Acute asthma exacerbation",
+        "Acute coronary syndrome",
+        "Hyperventilation / panic attack"
+      ],
+      "tags": [
+        "dyspnoea",
+        "emergency-medicine"
+      ],
+      "difficulty": 3,
+      "stems": [
+        {
+          "id": "emq-dyspnoea-01-s1",
+          "qid": "70",
+          "question": "A 62-year-old woman, day 5 after hip replacement, develops sudden pleuritic chest pain and dyspnoea. HR 122, SpO₂ 88% on air, chest clear, left calf swollen.",
+          "correct": 0,
+          "explanation": "Sudden dyspnoea + pleuritic pain + tachycardia + hypoxia with a clear chest after major orthopaedic surgery is **pulmonary embolism** until proven otherwise; calf swelling suggests the DVT source.",
+          "tags": [
+            "pe",
+            "dyspnoea"
+          ],
+          "difficulty": 3
+        },
+        {
+          "id": "emq-dyspnoea-01-s2",
+          "qid": "71",
+          "question": "A tall, thin 21-year-old man develops sudden right-sided chest pain and breathlessness at rest. The right chest is hyperresonant with absent breath sounds; trachea is central, BP normal.",
+          "correct": 1,
+          "explanation": "Sudden unilateral pain with hyperresonance and absent breath sounds in a tall thin young man is a **spontaneous pneumothorax**. Central trachea and normal BP argue against tension physiology.",
+          "tags": [
+            "pneumothorax",
+            "dyspnoea"
+          ],
+          "difficulty": 2
+        },
+        {
+          "id": "emq-dyspnoea-01-s3",
+          "qid": "72",
+          "question": "A 78-year-old man wakes at 2 a.m. gasping, must sit upright, and coughs pink frothy sputum. Bilateral crackles, raised JVP and an S3 gallop are present.",
+          "correct": 2,
+          "explanation": "Paroxysmal nocturnal dyspnoea, orthopnoea, pink frothy sputum, crackles and raised JVP define **acute pulmonary oedema** from left ventricular failure.",
+          "tags": [
+            "heart-failure",
+            "dyspnoea"
+          ],
+          "difficulty": 2
+        },
+        {
+          "id": "emq-dyspnoea-01-s4",
+          "qid": "73",
+          "question": "Minutes after IV co-amoxiclav, a 35-year-old woman develops lip swelling, wheeze, flushing and BP 78/40.",
+          "correct": 3,
+          "explanation": "Airway/breathing compromise (angioedema, wheeze) plus hypotension minutes after a drug exposure is **anaphylaxis** — IM adrenaline is the immediate treatment.",
+          "tags": [
+            "anaphylaxis",
+            "dyspnoea"
+          ],
+          "difficulty": 2
+        }
+      ]
+    }
+  ],
+  "prompts": [
+    {
+      "id": "aac-w-001",
+      "qid": "74",
+      "chapterId": "ch-shock-sepsis",
+      "prompt": "A 68-year-old woman with pneumonia remains hypotensive (MAP 58 mmHg) after 1 L of crystalloid, with lactate 4.2 mmol/L, new confusion and oliguria. Outline your recognition and first-hour management of septic shock, and how you would reassess response.",
+      "modelAnswer": "Recognition: suspected infection plus organ dysfunction (confusion, AKI, oliguria) with lactate > 2 and fluid-refractory hypotension defines septic shock, a medical emergency with high mortality. First hour: call for help, ABCDE, high-flow oxygen to target SpO2 94-98%, two large-bore cannulae, blood cultures and lactate before antibiotics but without delaying them, broad-spectrum antibiotics within 1 hour, balanced crystalloid (at least 30 mL/kg within 3 hours, reassessed), and early norepinephrine (peripherally if central access would delay) targeting MAP >= 65 mmHg. Identify and control the source (imaging, drainage, line review). Reassessment: repeat lactate to confirm clearance, urine output >= 0.5 mL/kg/h, mentation, capillary refill and mottling, dynamic fluid-responsiveness measures, and escalation to critical care; add vasopressin and hydrocortisone if norepinephrine requirements escalate.",
+      "rubric": [
+        {
+          "criterion": "Recognises septic shock (infection + organ dysfunction + lactate > 2 + fluid-refractory hypotension)",
+          "points": 4
+        },
+        {
+          "criterion": "Cultures and lactate taken without delaying broad-spectrum antibiotics beyond 1 hour",
+          "points": 4
+        },
+        {
+          "criterion": "Balanced crystalloid resuscitation with reassessment rather than a fixed blind volume",
+          "points": 3
+        },
+        {
+          "criterion": "Early norepinephrine targeting MAP >= 65 mmHg, not delayed for central access",
+          "points": 4
+        },
+        {
+          "criterion": "Source identification and control considered",
+          "points": 2
+        },
+        {
+          "criterion": "Structured reassessment: repeat lactate, urine output, mentation, perfusion signs, critical-care escalation",
+          "points": 3
+        }
+      ],
+      "maxScore": 20,
+      "wordLimit": 600,
+      "explanation": "The marking points mirror the Surviving Sepsis Campaign hour-1 bundle: measure lactate, cultures before antibiotics, broad-spectrum antibiotics, fluids for hypotension/lactate >= 4, and vasopressors for MAP < 65 despite fluids.",
+      "tags": [
+        "sepsis",
+        "shock",
+        "critical-care"
+      ],
+      "children": [
+        {
+          "id": "aac-w-001-a",
+          "label": "Part A — Recognition",
+          "question": "Which findings make this septic shock rather than uncomplicated sepsis?"
+        },
+        {
+          "id": "aac-w-001-b",
+          "label": "Part B — First hour",
+          "question": "What do you do in the first 60 minutes, in order?"
+        },
+        {
+          "id": "aac-w-001-c",
+          "label": "Part C — Reassessment",
+          "question": "How do you judge response and decide on escalation?"
+        }
+      ]
+    },
+    {
+      "id": "aac-w-002",
+      "qid": "75",
+      "chapterId": "ch-metabolic-tox",
+      "prompt": "A 29-year-old woman with type 1 diabetes presents drowsy with glucose 486 mg/dL, ketones 5.8 mmol/L, pH 7.22, HCO3 11 mmol/L and K+ 5.1 mmol/L. Describe your management of diabetic ketoacidosis over the first 6 hours, including potassium and monitoring decisions.",
+      "modelAnswer": "Confirm DKA (hyperglycaemia, ketonaemia >= 3, acidosis pH < 7.3 / HCO3 < 15) and assess severity and precipitant (infection, missed insulin, new diagnosis). Resuscitate with isotonic crystalloid (e.g. 0.9% saline 1 L over the first hour, then guided by deficit, sodium and haemodynamics), start fixed-rate IV insulin 0.1 units/kg/h, and continue long-acting basal insulin. Potassium: total-body depleted despite a normal/high serum value; with K+ 5.1 withhold replacement initially, recheck hourly, add KCl once K+ falls below 5.5 (and hold insulin if K+ < 3.3 until replaced). Add 10% dextrose when glucose falls below ~250 mg/dL so insulin can continue until ketones clear. Monitor hourly glucose/ketones, venous gas and electrolytes, strict fluid balance, and watch for cerebral oedema and hypokalaemia; resolution is ketones < 0.6, pH > 7.3 and HCO3 > 18, then transition to subcutaneous insulin with overlap.",
+      "rubric": [
+        {
+          "criterion": "States DKA diagnostic triad and assesses severity/precipitant",
+          "points": 3
+        },
+        {
+          "criterion": "Isotonic fluid resuscitation sequenced before/with insulin",
+          "points": 3
+        },
+        {
+          "criterion": "Fixed-rate IV insulin 0.1 units/kg/h and continuation of basal insulin",
+          "points": 4
+        },
+        {
+          "criterion": "Potassium decisions tied to serum level thresholds, anticipating a fall with insulin",
+          "points": 4
+        },
+        {
+          "criterion": "Dextrose added as glucose falls so insulin continues until ketosis clears",
+          "points": 3
+        },
+        {
+          "criterion": "Monitoring plan and resolution criteria before switching to subcutaneous insulin",
+          "points": 3
+        }
+      ],
+      "maxScore": 20,
+      "wordLimit": 600,
+      "explanation": "DKA management is fluids, fixed-rate insulin, potassium vigilance and hourly metabolic monitoring; the endpoint is clearance of ketosis and acidosis, not merely a normal glucose.",
+      "tags": [
+        "dka",
+        "endocrinology",
+        "critical-care"
+      ],
+      "children": [
+        {
+          "id": "aac-w-002-a",
+          "label": "Part A — Diagnosis",
+          "question": "How do you confirm DKA and grade its severity?"
+        },
+        {
+          "id": "aac-w-002-b",
+          "label": "Part B — Fluids & insulin",
+          "question": "What fluids and insulin do you prescribe, and in what order?"
+        },
+        {
+          "id": "aac-w-002-c",
+          "label": "Part C — Potassium & monitoring",
+          "question": "How do you handle potassium and monitoring over 6 hours?"
+        }
+      ]
+    }
+  ]
+}

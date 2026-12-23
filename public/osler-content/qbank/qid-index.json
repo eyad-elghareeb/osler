@@ -253,6 +253,94 @@
       "neurology/stroke",
       "q-str-006"
     ],
+    "64": [
+      "emergency-medicine/advanced-acute-care",
+      "aac-q-001"
+    ],
+    "65": [
+      "emergency-medicine/advanced-acute-care",
+      "aac-q-002"
+    ],
+    "66": [
+      "emergency-medicine/advanced-acute-care",
+      "aac-q-003"
+    ],
+    "67": [
+      "emergency-medicine/advanced-acute-care",
+      "aac-q-004"
+    ],
+    "68": [
+      "emergency-medicine/advanced-acute-care",
+      "aac-q-005"
+    ],
+    "69": [
+      "emergency-medicine/advanced-acute-care",
+      "aac-q-006"
+    ],
+    "70": [
+      "emergency-medicine/advanced-acute-care",
+      "emq-dyspnoea-01-s1"
+    ],
+    "71": [
+      "emergency-medicine/advanced-acute-care",
+      "emq-dyspnoea-01-s2"
+    ],
+    "72": [
+      "emergency-medicine/advanced-acute-care",
+      "emq-dyspnoea-01-s3"
+    ],
+    "73": [
+      "emergency-medicine/advanced-acute-care",
+      "emq-dyspnoea-01-s4"
+    ],
+    "74": [
+      "emergency-medicine/advanced-acute-care",
+      "aac-w-001"
+    ],
+    "75": [
+      "emergency-medicine/advanced-acute-care",
+      "aac-w-002"
+    ],
+    "76": [
+      "arabic-advanced-acute-care",
+      "ar-aac-q-001"
+    ],
+    "77": [
+      "arabic-advanced-acute-care",
+      "ar-aac-q-002"
+    ],
+    "78": [
+      "arabic-advanced-acute-care",
+      "ar-aac-q-003"
+    ],
+    "79": [
+      "arabic-advanced-acute-care",
+      "ar-aac-w-001"
+    ],
+    "80": [
+      "arabic-advanced-acute-care",
+      "ar-aac-w-002"
+    ],
+    "ARABIC-ADVANCED-ACUTE-CARE#AR-AAC-Q-001": [
+      "arabic-advanced-acute-care",
+      "ar-aac-q-001"
+    ],
+    "ARABIC-ADVANCED-ACUTE-CARE#AR-AAC-Q-002": [
+      "arabic-advanced-acute-care",
+      "ar-aac-q-002"
+    ],
+    "ARABIC-ADVANCED-ACUTE-CARE#AR-AAC-Q-003": [
+      "arabic-advanced-acute-care",
+      "ar-aac-q-003"
+    ],
+    "ARABIC-ADVANCED-ACUTE-CARE#AR-AAC-W-001": [
+      "arabic-advanced-acute-care",
+      "ar-aac-w-001"
+    ],
+    "ARABIC-ADVANCED-ACUTE-CARE#AR-AAC-W-002": [
+      "arabic-advanced-acute-care",
+      "ar-aac-w-002"
+    ],
     "ARABIC-CLINICAL-QUIZ#AR-Q-001": [
       "arabic-clinical-quiz",
       "ar-q-001"
@@ -396,6 +484,54 @@
     "CLINICAL-WRITTEN#W-006": [
       "clinical-written",
       "w-006"
+    ],
+    "EMERGENCY-MEDICINE/ADVANCED-ACUTE-CARE#AAC-Q-001": [
+      "emergency-medicine/advanced-acute-care",
+      "aac-q-001"
+    ],
+    "EMERGENCY-MEDICINE/ADVANCED-ACUTE-CARE#AAC-Q-002": [
+      "emergency-medicine/advanced-acute-care",
+      "aac-q-002"
+    ],
+    "EMERGENCY-MEDICINE/ADVANCED-ACUTE-CARE#AAC-Q-003": [
+      "emergency-medicine/advanced-acute-care",
+      "aac-q-003"
+    ],
+    "EMERGENCY-MEDICINE/ADVANCED-ACUTE-CARE#AAC-Q-004": [
+      "emergency-medicine/advanced-acute-care",
+      "aac-q-004"
+    ],
+    "EMERGENCY-MEDICINE/ADVANCED-ACUTE-CARE#AAC-Q-005": [
+      "emergency-medicine/advanced-acute-care",
+      "aac-q-005"
+    ],
+    "EMERGENCY-MEDICINE/ADVANCED-ACUTE-CARE#AAC-Q-006": [
+      "emergency-medicine/advanced-acute-care",
+      "aac-q-006"
+    ],
+    "EMERGENCY-MEDICINE/ADVANCED-ACUTE-CARE#AAC-W-001": [
+      "emergency-medicine/advanced-acute-care",
+      "aac-w-001"
+    ],
+    "EMERGENCY-MEDICINE/ADVANCED-ACUTE-CARE#AAC-W-002": [
+      "emergency-medicine/advanced-acute-care",
+      "aac-w-002"
+    ],
+    "EMERGENCY-MEDICINE/ADVANCED-ACUTE-CARE#EMQ-DYSPNOEA-01-S1": [
+      "emergency-medicine/advanced-acute-care",
+      "emq-dyspnoea-01-s1"
+    ],
+    "EMERGENCY-MEDICINE/ADVANCED-ACUTE-CARE#EMQ-DYSPNOEA-01-S2": [
+      "emergency-medicine/advanced-acute-care",
+      "emq-dyspnoea-01-s2"
+    ],
+    "EMERGENCY-MEDICINE/ADVANCED-ACUTE-CARE#EMQ-DYSPNOEA-01-S3": [
+      "emergency-medicine/advanced-acute-care",
+      "emq-dyspnoea-01-s3"
+    ],
+    "EMERGENCY-MEDICINE/ADVANCED-ACUTE-CARE#EMQ-DYSPNOEA-01-S4": [
+      "emergency-medicine/advanced-acute-care",
+      "emq-dyspnoea-01-s4"
     ],
     "MULTISYSTEM-QUIZ#Q-001": [
       "multisystem-quiz",

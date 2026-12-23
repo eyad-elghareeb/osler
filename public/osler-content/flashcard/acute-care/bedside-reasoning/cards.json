@@ -1,0 +1,169 @@
+{
+  "meta": {
+    "uid": "flashcard-acute-care-bedside-reasoning",
+    "title": "Bedside Reasoning",
+    "description": "Demo deck with declared subdecks, basic and multi-cloze cards, and an image card.",
+    "lang": "en",
+    "tags": [
+      "acute-care",
+      "demo"
+    ]
+  },
+  "subdecks": [
+    {
+      "id": "sd-shock",
+      "title": "Sepsis & Shock",
+      "description": "Recognition and first-hour bundles."
+    },
+    {
+      "id": "sd-metabolic",
+      "title": "Metabolic",
+      "description": "DKA, potassium and acid-base."
+    },
+    {
+      "id": "sd-ecg",
+      "title": "ECG & Rhythm",
+      "description": "Patterns that change management."
+    }
+  ],
+  "cards": [
+    {
+      "id": "br-001",
+      "subdeckId": "sd-shock",
+      "front": "Septic shock definition in one line?",
+      "back": "Sepsis with **vasopressor requirement to keep MAP ≥ 65 mmHg** and **lactate > 2 mmol/L** despite adequate fluid resuscitation.",
+      "tags": [
+        "sepsis",
+        "shock",
+        "definition"
+      ]
+    },
+    {
+      "id": "br-002",
+      "type": "cloze",
+      "subdeckId": "sd-shock",
+      "text": "The hour-1 sepsis bundle: measure {{c1::lactate}}, take {{c2::blood cultures}} before antibiotics, give {{c3::broad-spectrum antibiotics}}, start fluids for hypotension or lactate ≥ {{c4::4 mmol/L}}, and start {{c5::norepinephrine}} if MAP stays < 65 mmHg.",
+      "extra": "Cultures must never delay antibiotics beyond the first hour.",
+      "tags": [
+        "sepsis",
+        "bundle",
+        "cloze"
+      ]
+    },
+    {
+      "id": "br-003",
+      "subdeckId": "sd-shock",
+      "front": "Why is **norepinephrine** first-line in septic shock, not dopamine?",
+      "back": "Dopamine causes more **arrhythmias** and higher mortality in cardiogenic-shock subgroups; norepinephrine achieves MAP targets with fewer adverse events (SOAP II).",
+      "tags": [
+        "sepsis",
+        "vasopressors",
+        "pharmacology"
+      ]
+    },
+    {
+      "id": "br-004",
+      "subdeckId": "sd-shock",
+      "front": "qSOFA ≥ 2 in suspected infection means what — and what does it **not** mean?",
+      "back": "It flags **higher risk of death/prolonged ICU stay** and should prompt full organ-dysfunction assessment. It does **not** rule sepsis in or out by itself.",
+      "tags": [
+        "sepsis",
+        "qsofa",
+        "scores"
+      ]
+    },
+    {
+      "id": "br-005",
+      "type": "cloze",
+      "subdeckId": "sd-metabolic",
+      "text": "DKA triad: glucose > {{c1::250 mg/dL}} (or known diabetes), ketones ≥ {{c2::3 mmol/L}}, and pH < {{c3::7.3}} or HCO₃⁻ < {{c4::15 mmol/L}}.",
+      "extra": "Euglycaemic DKA occurs with SGLT2 inhibitors — ketones and pH make the diagnosis.",
+      "tags": [
+        "dka",
+        "cloze",
+        "endocrinology"
+      ]
+    },
+    {
+      "id": "br-006",
+      "subdeckId": "sd-metabolic",
+      "front": "In DKA the serum K⁺ is 5.4 mmol/L. Is total-body potassium high or low?",
+      "back": "**Low.** Osmotic diuresis depletes total-body K⁺; acidosis and insulin deficiency shift K⁺ out of cells, masking the deficit. Expect a fall once insulin starts — replace proactively.",
+      "tags": [
+        "dka",
+        "potassium"
+      ]
+    },
+    {
+      "id": "br-007",
+      "type": "cloze",
+      "subdeckId": "sd-metabolic",
+      "text": "Winter's formula: expected PaCO₂ = {{c1::1.5 × HCO₃⁻ + 8}} ± {{c2::2}} mmHg. A higher actual PaCO₂ means a concurrent {{c3::respiratory acidosis}}.",
+      "tags": [
+        "abg",
+        "acid-base",
+        "cloze"
+      ]
+    },
+    {
+      "id": "br-008",
+      "subdeckId": "sd-metabolic",
+      "front": "Hyperkalaemia with ECG changes: which drug protects the heart, and which drugs actually lower K⁺?",
+      "back": "**Calcium** stabilises the membrane (no K⁺ lowering). **Insulin-dextrose** and **salbutamol** shift K⁺ intracellularly; elimination needs diuresis, binders or dialysis.",
+      "tags": [
+        "hyperkalaemia",
+        "ecg",
+        "pharmacology"
+      ]
+    },
+    {
+      "id": "br-009",
+      "subdeckId": "sd-ecg",
+      "front": "Identify the pattern and the immediate action.",
+      "back": "**Peaked T waves with widened QRS** — severe hyperkalaemia. Cardiac monitoring, IV calcium, insulin-dextrose, stop K⁺-raising drugs.",
+      "image": {
+        "src": "hyperkalaemia-ecg.svg",
+        "alt": "ECG strip with peaked T waves and widened QRS",
+        "caption": "Severe hyperkalaemia pattern"
+      },
+      "tags": [
+        "ecg",
+        "hyperkalaemia",
+        "image"
+      ]
+    },
+    {
+      "id": "br-010",
+      "type": "cloze",
+      "subdeckId": "sd-ecg",
+      "text": "Inferior STEMI (II, III, aVF) + hypotension + clear lungs + raised JVP = {{c1::right-ventricular infarct}}. Avoid {{c2::nitrates}}; give {{c3::cautious IV fluids}} and reperfuse.",
+      "tags": [
+        "stemi",
+        "ecg",
+        "cloze"
+      ]
+    },
+    {
+      "id": "br-011",
+      "subdeckId": "sd-ecg",
+      "front": "Wide-complex tachycardia, haemodynamically stable: VT or SVT with aberrancy — what do you assume?",
+      "back": "Assume **ventricular tachycardia** until proven otherwise, especially with structural heart disease. Avoid verapamil; use amiodarone/procainamide per protocol and prepare for cardioversion if unstable.",
+      "tags": [
+        "arrhythmia",
+        "ecg",
+        "vt"
+      ]
+    },
+    {
+      "id": "br-012",
+      "subdeckId": "sd-shock",
+      "front": "Anaphylaxis: first drug, dose, route, site?",
+      "back": "**Adrenaline 0.5 mg IM** (0.5 mL of 1 mg/mL) into the **anterolateral thigh**, repeated every 5 minutes as needed. Antihistamines and steroids are adjuncts, never substitutes.",
+      "tags": [
+        "anaphylaxis",
+        "emergency",
+        "pharmacology"
+      ]
+    }
+  ]
+}

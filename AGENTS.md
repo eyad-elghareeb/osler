@@ -695,7 +695,7 @@ Learn sub-views (Library, Flashcards, OSCE, Videos) support iOS-style swipe-back
 
 ### Testing
 
-- **The gate is `npm run prebuild`** — it runs the `prebuild:chain` list in `package.json` (205 steps) in one sweep through `scripts/run-chain.mjs`, which resolves `npm run <alias>` steps without spawning npm per step and times every step. `npx tsc --noEmit` and `npx eslint <files>` run alongside it.
+- **The gate is `npm run prebuild`** — it runs the `prebuild:chain` list in `package.json` (206 steps) in one sweep through `scripts/run-chain.mjs`, which resolves `npm run <alias>` steps without spawning npm per step and times every step. `npx tsc --noEmit` and `npx eslint <files>` run alongside it.
 - **The worker has its own vitest suite** under `cloudflare/worker` (`npm test` there), separate from the root sweep.
 - **CI lives in `.github/workflows/`** — `ci.yml` on every push, plus `deploy.yml`, `migrate.yml`, `release.yml` and `update.yml`, guarded to `main` by `scripts/deploy-guard.mjs` and `scripts/migrate-guard.mjs`.
 

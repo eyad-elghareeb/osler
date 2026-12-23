@@ -193,7 +193,7 @@ Going from a fresh fork to a fully white-labelled instance:
 
 ### Content
 
-- [ ] Remove or replace the demo content under `public/osler-content/`
+- [ ] Remove or replace the demo content under `public/osler-content/` (see [`demo-content.md`](./demo-content.md) for what ships and the rules for changing it)
 - [ ] Add your own content packs (see `AGENTS.md` → "Content system" for the spec)
 - [ ] Run `npm run generate-manifests` (or use the admin's Manifest view → Regenerate)
 
