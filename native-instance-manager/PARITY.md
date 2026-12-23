@@ -377,9 +377,16 @@ card (`health_check`, overall status, first problem highlighted), credentials ca
 (`credential_health`, GitHub and Cloudflare states), and a "run the wizard" call to action when
 the config is missing.
 
-Wizard (reached from the Dashboard card): 7 steps, Site, Repo, OAuth, Engines, Theme,
-Language, Review; Previous/Next/Save; writes through `write_config`, OAuth through
-`gh_set_oauth_config`; review step lists what is still disabled.
+Wizard (reached from the Dashboard card): the reference's 7 steps (Site, Repo, OAuth,
+Engines, Theme, Language, Review) became a guided 4 — what's your school called (the
+Repo and OAuth fields folded under "Advanced", defaults filled), how should it look
+(theme, language and engines together), is this computer ready (the real prerequisite
+probes; an unready computer never blocks saving), review and start. Every field is
+validated as it is typed with a plain-language sentence, a step with a problem cannot
+be left forwards, and the review lists each problem with a way back to its step.
+Saving writes `public/osler.config.json` only; publishing from the wizard is not
+connected and the review step says so, pointing at Run & Publish. The review still
+lists what is turned off.
 
 ---
 
