@@ -534,7 +534,7 @@ export function AiAssistant({
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-muted-foreground">{t("ai.apiKey")}</label>
                 <div className="flex gap-2">
-                  <input
+                  <input aria-label={t("ai.apiKeyPlaceholder")}
                     type="password"
                     value={apiKey}
                     onChange={(e) => saveApiKey(e.target.value)}
@@ -573,7 +573,7 @@ export function AiAssistant({
               </div>
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-muted-foreground">{t("ai.maxWait")}</label>
-                <select
+                <select aria-label={t("ai.maxWait")}
                   value={maxWait}
                   onChange={(e) => saveMaxWait(e.target.value)}
                   className="w-full h-8 rounded-lg border border-border bg-card px-3 text-xs outline-none focus:border-primary"

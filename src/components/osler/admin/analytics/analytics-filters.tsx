@@ -30,7 +30,7 @@ export function AnalyticsFilters({
   return (
     <div className="flex items-center gap-2">
       {showRange && (
-        <Select value={range} onValueChange={(v) => onRangeChange(v as AnalyticsRange)}>
+        <Select aria-label={t("admin.analytics.rangeLabel")} value={range} onValueChange={(v) => onRangeChange(v as AnalyticsRange)}>
           <SelectTrigger id="analytics-range" className="w-40">
             <SelectValue />
           </SelectTrigger>

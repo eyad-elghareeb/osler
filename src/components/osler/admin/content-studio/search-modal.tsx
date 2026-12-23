@@ -219,7 +219,7 @@ export function ContentSearchModal({
         {/* Search Input Bar */}
         <div className="flex items-center gap-3 border-b border-border px-4 py-3 bg-card">
           <Search className="size-4 shrink-0 text-muted-foreground" />
-          <Input
+          <Input aria-label={t("admin.studio.searchModal.placeholder")}
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}

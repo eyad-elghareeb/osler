@@ -201,7 +201,7 @@ export function PwaInstallButton({ className }: { className?: string }) {
               </p>
             )}
             <label className="mt-3 flex items-center gap-1.5 cursor-pointer border-t border-border pt-2">
-              <Checkbox
+              <Checkbox aria-label={t("pwa.dontShowAgain")}
                 className="size-4"
                 checked={dismissed}
                 onCheckedChange={(next) => {

@@ -154,7 +154,7 @@ export function WrittenItemGrader({
       <div className="grid gap-2 sm:grid-cols-[120px_1fr]">
         <div className="grid gap-1">
           <Label className="text-2xs">{t("admin.exams.gradingScore")}</Label>
-          <Input
+          <Input aria-label={t("admin.exams.gradingScore")}
             type="number"
             min={0}
             max={100}
@@ -167,7 +167,7 @@ export function WrittenItemGrader({
         </div>
         <div className="grid gap-1">
           <Label className="text-2xs">{t("admin.exams.gradingFeedback")}</Label>
-          <Textarea
+          <Textarea aria-label={t("admin.exams.gradingFeedbackPlaceholder")}
             rows={2}
             value={feedback}
             onChange={(e) => onFeedback(e.target.value)}

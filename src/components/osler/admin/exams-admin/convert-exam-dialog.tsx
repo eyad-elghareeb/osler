@@ -147,7 +147,7 @@ export function ConvertExamDialog({
         <div className="flex flex-col gap-3">
           <div className="grid gap-1.5">
             <Label className="text-xs">{t("admin.exams.convertTarget")}</Label>
-            <Select value={targetType} onValueChange={(v) => setTargetType(v as "quiz" | "bank")}>
+            <Select aria-label={t("admin.exams.convertTarget")} value={targetType} onValueChange={(v) => setTargetType(v as "quiz" | "bank")}>
               <SelectTrigger className="text-xs"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="quiz" className="text-xs">{t("admin.exams.convertToQuiz")}</SelectItem>
@@ -157,7 +157,7 @@ export function ConvertExamDialog({
           </div>
           <div className="grid gap-1.5">
             <Label className="text-xs">{t("admin.exams.convertPath")}</Label>
-            <Input
+            <Input aria-label={t("admin.exams.convertPath")}
               value={targetPath}
               onChange={(e) => setTargetPath(e.target.value)}
               placeholder="exams/cardiology-midterm"

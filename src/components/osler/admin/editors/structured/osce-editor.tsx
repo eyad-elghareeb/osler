@@ -593,7 +593,7 @@ export const OsceQuestionRow = React.memo(function OsceQuestionRow({
         className="min-h-[120px]"
         placeholder={t("admin.structured.answerExample")}
       />
-      <Textarea
+      <Textarea aria-label={t("admin.structured.rubricExample")}
         value={q.rubric ?? ""}
         onChange={(e) => onPatch(i, { rubric: e.target.value })}
         readOnly={readOnly}
@@ -729,7 +729,7 @@ export const DataTableBlock = React.memo(function DataTableBlock({
   return (
     <div className="border border-border rounded-xl p-2 space-y-2 bg-card/60">
       <div className="flex items-center justify-between gap-2">
-        <Input
+        <Input aria-label={t("admin.structured.dataTableTitle")}
           value={tb.title ?? ""}
           onChange={(e) => onPatchTable(ti, { title: e.target.value })}
           readOnly={readOnly}
@@ -797,7 +797,7 @@ export const DataTableDataRow = React.memo(function DataTableDataRow({
   return (
     <div className="flex items-center gap-1.5">
       {row.map((cell, ci) => (
-        <Input
+        <Input aria-label={t("admin.structured.tableCell", { n: ci + 1 })}
           key={ci}
           value={cell ?? ""}
           onChange={(e) => onPatchCell(ti, ri, ci, e.target.value)}
@@ -1053,14 +1053,14 @@ export const DataImageRow = React.memo(function DataImageRow({
   const handlePreview = React.useCallback(() => onPreview(i), [onPreview, i]);
   return (
     <div className="grid grid-cols-[1fr_1fr_auto] gap-1.5 items-start">
-      <Input
+      <Input aria-label={t("admin.structured.imageTitle")}
         value={img.title ?? ""}
         onChange={(e) => onPatchField(i, "title", e.target.value)}
         readOnly={readOnly}
         placeholder={t("admin.structured.imageTitle")}
         className="text-xs"
       />
-      <Input
+      <Input aria-label={t("admin.structured.imageSrc")}
         value={img.src ?? ""}
         onChange={(e) => onPatchField(i, "src", e.target.value)}
         readOnly={readOnly}
@@ -1078,14 +1078,14 @@ export const DataImageRow = React.memo(function DataImageRow({
           <Trash2 className="size-3.5" />
         </Button>
       )}
-      <Input
+      <Input aria-label={t("admin.structured.imageCaption")}
         value={img.caption ?? ""}
         onChange={(e) => onPatchField(i, "caption", e.target.value)}
         readOnly={readOnly}
         placeholder={t("admin.structured.imageCaption")}
         className="text-xs"
       />
-      <Input
+      <Input aria-label={t("admin.structured.imageAlt")}
         value={img.alt ?? ""}
         onChange={(e) => onPatchField(i, "alt", e.target.value)}
         readOnly={readOnly}

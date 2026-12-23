@@ -142,7 +142,7 @@ export function ContentDropzone({
         }
       }}
     >
-      <input
+      <input aria-label={t("admin.content.dropzone.title")}
         ref={inputRef}
         type="file"
         multiple
@@ -153,7 +153,7 @@ export function ContentDropzone({
           e.target.value = "";
         }}
       />
-      <input
+      <input aria-label={t("admin.content.dropzone.folders")}
         ref={folderInputRef}
         type="file"
         multiple

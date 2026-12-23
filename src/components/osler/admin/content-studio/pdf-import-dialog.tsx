@@ -279,7 +279,7 @@ export function PdfImportDialog({
           <DialogDescription>{t("admin.studio.pdfHint")}</DialogDescription>
         </DialogHeader>
 
-        <input
+        <input aria-label={t("admin.studio.pdfTitle")}
           ref={fileRef}
           type="file"
           accept=".pdf,application/pdf"
@@ -330,7 +330,7 @@ export function PdfImportDialog({
                 <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-muted-foreground">
                   {t("admin.studio.pdfLanguage")}
                 </label>
-                <Select value={language} onValueChange={setLanguage}>
+                <Select aria-label={t("admin.studio.pdfLanguage")} value={language} onValueChange={setLanguage}>
                   <SelectTrigger className="h-8 text-xs">
                     <SelectValue />
                   </SelectTrigger>
@@ -384,7 +384,7 @@ export function PdfImportDialog({
               <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 {t("admin.studio.pdfTitleField")}
               </label>
-              <Input value={title} onChange={(event) => setTitle(event.target.value)} />
+              <Input aria-label={t("admin.studio.pdfTitleField")} value={title} onChange={(event) => setTitle(event.target.value)} />
             </div>
           </div>
         )}
@@ -533,7 +533,7 @@ function ReviewCard({
             <label className="mb-1 block text-2xs uppercase tracking-wider text-muted-foreground">
               {t("admin.studio.pdfStem")}
             </label>
-            <Textarea
+            <Textarea aria-label={t("admin.studio.pdfStem")}
               value={row.stem}
               rows={2}
               className="text-sm"
@@ -556,7 +556,7 @@ function ReviewCard({
                     className="size-3.5 shrink-0 accent-primary"
                   />
                   <span className="w-4 shrink-0 text-xs text-muted-foreground">{LETTERS[index] ?? index + 1}</span>
-                  <Input
+                  <Input aria-label={`${t("admin.studio.pdfOptions")} ${LETTERS[index] ?? index + 1}`}
                     value={option}
                     className="h-7 text-sm"
                     onChange={(event) => {
@@ -574,7 +574,7 @@ function ReviewCard({
                 <label className="mb-1 block text-2xs uppercase tracking-wider text-muted-foreground">
                   {t("admin.studio.pdfModelAnswer")}
                 </label>
-                <Textarea
+                <Textarea aria-label={t("admin.studio.pdfModelAnswer")}
                   value={row.sampleAnswer}
                   rows={2}
                   className="text-sm"

@@ -865,7 +865,7 @@ export function UWorldQuizView(props: Props) {
             ) : (
               <div className="uw-written">
                 <div className="tab">{t("uworld.yourAnswer")}</div>
-                <textarea
+                <textarea aria-label={t("uworld.answerPlaceholder")}
                   className="uw-answer"
                   value={session.writtenDrafts[q.id]?.text ?? ""}
                   disabled={revealed || session.isReview}

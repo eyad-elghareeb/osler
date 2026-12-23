@@ -149,7 +149,7 @@ export function ArtifactEditor({
                 ? t("admin.content.editor.replacePdf")
                 : t("admin.content.editor.replaceEpub")}
           </Button>
-          <input
+          <input aria-label={kind === "pdf" ? t("admin.content.editor.replacePdf") : t("admin.content.editor.replaceEpub")}
             ref={fileRef}
             type="file"
             accept={accept}

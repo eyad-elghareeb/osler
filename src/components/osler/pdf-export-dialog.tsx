@@ -226,15 +226,15 @@ export function PdfExportDialog({
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1 sm:col-span-2">
               <Label className="text-xs">{t("pdf.coverTitle")}</Label>
-              <Input value={title} onChange={(e) => setTitle(e.target.value)} disabled={exporting} />
+              <Input aria-label={t("pdf.coverTitle")} value={title} onChange={(e) => setTitle(e.target.value)} disabled={exporting} />
             </div>
             <div className="space-y-1">
               <Label className="text-xs">{t("pdf.coverSubtitle")}</Label>
-              <Input value={subtitle} onChange={(e) => setSubtitle(e.target.value)} disabled={exporting} />
+              <Input aria-label={t("pdf.coverSubtitle")} value={subtitle} onChange={(e) => setSubtitle(e.target.value)} disabled={exporting} />
             </div>
             <div className="space-y-1">
               <Label className="text-xs">{t("pdf.author")}</Label>
-              <Input value={author} onChange={(e) => setAuthor(e.target.value)} disabled={exporting} />
+              <Input aria-label={t("pdf.author")} value={author} onChange={(e) => setAuthor(e.target.value)} disabled={exporting} />
             </div>
           </div>
 

@@ -214,7 +214,7 @@ export function AuditLogTable() {
           with the next control. Everything here is `w-full` inside a track
           that is sized to hold it. */}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-[13rem_minmax(0,1fr)_auto_auto_auto] lg:items-center">
-        <Select value={action} onValueChange={(v) => { setAction(v); resetPage(); }}>
+        <Select aria-label={t("admin.audit.filterBy")} value={action} onValueChange={(v) => { setAction(v); resetPage(); }}>
           <SelectTrigger id="audit-filter" className="w-full">
             <SelectValue />
           </SelectTrigger>

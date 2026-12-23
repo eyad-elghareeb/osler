@@ -107,15 +107,27 @@ export function Field({
   hint?: string;
   children: React.ReactNode;
 }) {
+  // The visible label names the control: clone it onto a single child that
+  // does not already carry a name, so a screen reader does not announce an
+  // unnamed field whose label is plainly on screen. A Select forwards the
+  // name to its trigger (see ui/select.tsx); a wrapper div just ignores it.
+  const control =
+    React.isValidElement(children) &&
+    !(children.props as Record<string, unknown>)["aria-label"] &&
+    !(children.props as Record<string, unknown>)["aria-labelledby"]
+      ? React.cloneElement(children as React.ReactElement<Record<string, unknown>>, {
+          "aria-label": label,
+        })
+      : children;
   return (
     <div className="space-y-1">
       <div className="flex items-baseline gap-2">
-        <label className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
+        <span className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
           {label}
-        </label>
+        </span>
         {hint && <span className="text-2xs text-muted-foreground/70">{hint}</span>}
       </div>
-      {children}
+      {control}
     </div>
   );
 }
@@ -1959,14 +1971,14 @@ export function ExhibitsEditor({
       {items.map((ex, i) => (
         <div key={ex.id ?? i} className="flex flex-col gap-2 rounded-lg border border-border p-2.5">
           <div className="flex items-center gap-2">
-            <Input
+            <Input aria-label={t("admin.structured.exhibitTitle")}
               value={ex.title ?? ""}
               readOnly={readOnly}
               placeholder={t("admin.structured.exhibitTitle")}
               className="h-8 flex-1"
               onChange={(e) => patch(i, { title: e.target.value })}
             />
-            <Select value={ex.type ?? "document"} disabled={readOnly} onValueChange={(v) => patch(i, { type: v })}>
+            <Select aria-label={t("admin.structured.type")} value={ex.type ?? "document"} disabled={readOnly} onValueChange={(v) => patch(i, { type: v })}>
               <SelectTrigger className="h-8 w-32"><SelectValue /></SelectTrigger>
               <SelectContent>
                 {types.map((type) => <SelectItem key={type} value={type}>{type}</SelectItem>)}
@@ -1978,14 +1990,14 @@ export function ExhibitsEditor({
               </Button>
             )}
           </div>
-          <Textarea
+          <Textarea aria-label={t("admin.structured.exhibitContent")}
             value={ex.content ?? ""}
             readOnly={readOnly}
             placeholder={t("admin.structured.exhibitContent")}
             className="min-h-16 text-xs"
             onChange={(e) => patch(i, { content: e.target.value })}
           />
-          <Input
+          <Input aria-label={t("admin.structured.exhibitSrc")}
             value={ex.src ?? ""}
             readOnly={readOnly}
             placeholder={t("admin.structured.exhibitSrc")}

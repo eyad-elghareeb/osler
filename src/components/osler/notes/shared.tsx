@@ -794,7 +794,7 @@ export function EditorView({
       )}
       {/* Title input + folder + tags */}
       <div className={cn("border-b border-border space-y-2.5 shrink-0", wide ? "px-5 py-4" : "px-4 py-3")}>
-        <input
+        <input aria-label={t("qbank.notes.editor.titlePlaceholder")}
           value={note.title}
           onChange={(e) => onUpdate({ title: e.target.value })}
           placeholder={t("qbank.notes.editor.titlePlaceholder")}
@@ -844,7 +844,7 @@ export function EditorView({
               </button>
             </span>
           ))}
-          <input
+          <input aria-label={t("qbank.notes.editor.tagPlaceholder")}
             value={tagInput}
             onChange={(e) => onTagInputChange(e.target.value)}
             onKeyDown={(e) => {

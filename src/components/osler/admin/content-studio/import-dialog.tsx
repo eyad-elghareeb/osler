@@ -287,7 +287,7 @@ export function ImportBundleDialog({
           <DialogDescription>{t("admin.studio.importHint")}</DialogDescription>
         </DialogHeader>
 
-        <input
+        <input aria-label={t("admin.studio.importTitle")}
           ref={fileRef}
           type="file"
           accept=".json,.zip,application/json,application/zip"

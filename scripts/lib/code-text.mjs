@@ -24,7 +24,7 @@ const blank = (src, ranges) => {
   let last = 0;
   for (const [pos, end] of ranges.sort((a, b) => a[0] - b[0])) {
     if (pos < last) continue;
-    out += src.slice(last, pos) + " ".repeat(end - pos);
+    out += src.slice(last, pos) + src.slice(pos, end).replace(/[^\n]/g, " ");
     last = end;
   }
   return out + src.slice(last);
@@ -60,5 +60,5 @@ export function stripComments(src, fileName = "source.tsx") {
  * `//` in a url() cannot be mistaken for one.
  */
 export function stripCssComments(src) {
-  return src.replace(/\/\*[\s\S]*?\*\//g, (m) => " ".repeat(m.length));
+  return src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
 }
