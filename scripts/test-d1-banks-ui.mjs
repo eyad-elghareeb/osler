@@ -8,6 +8,7 @@
  * student's, a failed load shown as "no banks", and a rate that crosses banks
  * when the decision was per bank.
  */
+const CLAIM = "source: the D1 banks section and its labels in both dictionaries, checked against the server-graded contract";
 import { readFileSync } from "node:fs";
 
 const failures = [];

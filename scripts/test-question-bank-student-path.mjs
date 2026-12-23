@@ -7,6 +7,7 @@
  * of a view, so it is checked at the query: every rate is filtered by bank_id,
  * and nothing here offers a cross-bank figure.
  */
+const CLAIM = "source: the student bank queries and payload shapes in question-banks.ts, the cohort scope on each student route, and the unavailable label in both dictionaries";
 import { readFileSync } from "node:fs";
 
 const failures = [];

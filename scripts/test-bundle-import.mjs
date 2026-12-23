@@ -11,6 +11,7 @@
  * (BUNDLE_FIXTURES=dir or the default /tmp/packs); without them the guard still
  * runs on synthetic rows, so CI keeps its teeth.
  */
+const CLAIM = "runs: the bundle mapper over synthetic rows (and the real bundles when present), checking zero counts, refused rows and kept identity";
 import { runNpx } from "./lib/npx.mjs";
 import { existsSync, readFileSync } from "node:fs";
 import { readBundleRows } from "../tools/bundle-rows.mjs";
