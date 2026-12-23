@@ -849,7 +849,7 @@ export function VideosStudio({
                   </span>
                 </div>
                 {/* Watch-history filter pills */}
-                <div className="flex items-center gap-1.5" role="tablist" aria-label={t("videos.allVideos")}>
+                <div className="flex items-center gap-1.5" role="group" aria-label={t("videos.allVideos")}>
                   {([
                     ["all", t("videos.all")],
                     ["unwatched", t("videos.unwatched")],
@@ -858,8 +858,7 @@ export function VideosStudio({
                     <button
                       key={mode}
                       type="button"
-                      role="tab"
-                      aria-selected={watchFilter === mode}
+                      aria-pressed={watchFilter === mode}
                       onClick={() => selectWatchFilter(mode)}
                       className={cn(
                         "px-3 py-1 rounded-full text-xs font-medium transition-colors",

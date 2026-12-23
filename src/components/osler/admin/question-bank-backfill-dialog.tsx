@@ -31,6 +31,7 @@ import { adminApi, type BackfillPreview, type BackfillRequest, type QuestionBank
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
+import { rovingKeyDown } from "@/lib/osler/roving-focus";
 
 type SourceKind = "pack" | "questions";
 
@@ -145,13 +146,14 @@ export function QuestionBankBackfillDialog({
         </DialogHeader>
 
         <div className="space-y-3">
-          <div role="radiogroup" aria-label={t("admin.banks.backfill.source")} className="flex flex-wrap gap-2">
+          <div role="radiogroup" aria-label={t("admin.banks.backfill.source")} onKeyDown={rovingKeyDown('[role="radio"]')} className="flex flex-wrap gap-2">
             {(["pack", "questions"] as SourceKind[]).map((k) => (
               <button
                 key={k}
                 type="button"
                 role="radio"
                 aria-checked={kind === k}
+                tabIndex={kind === k ? 0 : -1}
                 onClick={() => {
                   setKind(k);
                   setPreview(null);

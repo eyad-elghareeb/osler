@@ -207,13 +207,18 @@ pub fn gather(root: &Path, to_version: &str) -> Gathered {
     let wrangler = std::fs::read_to_string(crate::d1::worker_dir(root).join("wrangler.toml"))
         .unwrap_or_default();
 
-    let credential_saved = match crate::vault::read_instance_token(root) {
-        Ok(token) => token.is_some(),
-        Err(err) => {
-            read_failures.push(err.english());
-            false
-        }
-    };
+    let (credential_saved, credential_vault_unsupported) =
+        match crate::vault::read_instance_token(root) {
+            Ok(token) => (token.is_some(), false),
+            // The planner carries this refusal itself, in words that do
+            // not tell the operator to save a credential this platform
+            // cannot hold; pushing it here too said it twice.
+            Err(crate::vault::VaultError::Unsupported) => (false, true),
+            Err(err) => {
+                read_failures.push(err.english());
+                (false, false)
+            }
+        };
 
     let worker = worker_url(root);
     let plan = plan_upgrade(&UpgradeInput {
@@ -224,6 +229,7 @@ pub fn gather(root: &Path, to_version: &str) -> Gathered {
         files_changed,
         content_backup_bound: content_backup_bound_in(&wrangler),
         credential_saved,
+        credential_vault_unsupported,
         worker_address: worker.clone(),
         read_failures,
         flagged_migrations: Vec::new(),

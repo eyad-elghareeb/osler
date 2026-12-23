@@ -4,14 +4,13 @@
 // which function renders. This is the same shape: one screen, four tabs, and
 // each tab is the view that used to be its own sidebar entry.
 //
-// What is real here: the git tab reads the project's own .git (remote, branch
-// and `git status --porcelain`), the GitHub tab reads whether a token is in the
-// project's config, and the build tab's preview address opens in the browser.
-// The build tab really builds, starts and stops the project through the runner
-// in osler-core, which is the same one the Tauri app calls. Everything that
-// would commit, push, sign in or deploy answers with the name of the Tauri
-// command that owns it, because those still live in the Tauri backend.
-// NOT-WIRED.md is that list.
+// What is real here: the build tab builds, starts and stops through the
+// runner in osler-core; the git tab reads, stages, commits, pushes and
+// pulls; the GitHub tab lists repositories and pull requests and opens a
+// pull request; the deploy tab tests, reviews and runs the Pages, Worker
+// and script deploys. Signing in to GitHub and signing out are the two
+// controls still answered with the command they need: nothing in
+// osler-core starts or ends that sign-in yet.
 
 use std::path::PathBuf;
 use std::sync::Arc;

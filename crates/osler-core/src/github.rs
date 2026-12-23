@@ -627,6 +627,42 @@ pub fn list_user_repos(token: &str, per_page: u64) -> Result<Vec<Repo>, ReposErr
     parse_repos(&value)
 }
 
+/// Who a saved token belongs to, asked of GitHub itself. The credential
+/// check's question: a token the store holds is not a token GitHub still
+/// accepts, and only `GET /user` separates the two without reading
+/// anything the account owns.
+pub fn current_user(token: &str) -> Result<String, ReposError> {
+    let url = format!("{}/user", api_base());
+    let resp = agent()
+        .get(&url)
+        .set("Authorization", &format!("token {}", token.trim()))
+        .set("Accept", "application/vnd.github+json")
+        .set("X-GitHub-Api-Version", "2022-11-28")
+        .set("User-Agent", "osler-instance-manager")
+        .call()
+        .map_err(|error| match error {
+            ureq::Error::Status(401, _) => ReposError::Unauthorized,
+            ureq::Error::Status(403, _) => ReposError::Forbidden,
+            ureq::Error::Status(404, _) => ReposError::NotFound,
+            ureq::Error::Status(code, _) => ReposError::Status(code),
+            _ => ReposError::Unreachable,
+        })?;
+    let value: Value = resp.into_json().map_err(|_| ReposError::NotJson)?;
+    parse_current_user(&value)
+}
+
+/// The login out of a `GET /user` answer. An answer without one is not a
+/// sign-in this app can name, so it is refused rather than shown blank.
+pub fn parse_current_user(value: &Value) -> Result<String, ReposError> {
+    value
+        .get("login")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|login| !login.is_empty())
+        .map(str::to_string)
+        .ok_or(ReposError::NotJson)
+}
+
 /// The deploy workflow both windows start.
 pub const DEPLOY_WORKFLOW_FILE: &str = "deploy.yml";
 

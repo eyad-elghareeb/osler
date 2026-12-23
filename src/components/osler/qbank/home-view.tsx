@@ -17,6 +17,7 @@ import { PageHeader, ContentUnavailableState, HubSkeleton, MetricBar } from "@/c
 import { Button } from "@/components/ui/button";
 import { ToastAction } from "@/components/ui/toast";
 import { haptic } from "@/lib/osler/native";
+import { rovingKeyDown } from "@/lib/osler/roving-focus";
 import { formatPercent } from "@/lib/number-format";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
@@ -394,21 +395,7 @@ export function HomeView({
               aria-label={t("qbank.home.title")}
               className="flex min-w-0 whitespace-nowrap osler-scroll-x"
               data-walkthrough="qbank-tabs"
-              onKeyDown={(e) => {
-                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
-                const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-                const idx = tabs.indexOf(document.activeElement as HTMLButtonElement);
-                if (idx < 0) return;
-                e.preventDefault();
-                // In RTL the visual order flips, so Left/Right swap meaning.
-                const rtlNav = document.documentElement.dir === "rtl";
-                const delta = e.key === "Home" ? -idx
-                  : e.key === "End" ? tabs.length - 1 - idx
-                  : (e.key === "ArrowRight") !== rtlNav ? 1 : -1;
-                const next = tabs[(idx + delta + tabs.length) % tabs.length];
-                next.focus();
-                next.click();
-              }}
+              onKeyDown={rovingKeyDown('[role="tab"]')}
             >
               {[
                 { id: "content" as const, label: t("qbank.home.tabContent"), icon: Grid3x3 },
