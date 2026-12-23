@@ -384,7 +384,7 @@ export function ContentSearchModal({
                       <Folder className="size-3" />
                     </Button>
 
-                    <ArrowRight className={cn("size-3.5 text-muted-foreground transition-transform", highlighted && "text-primary translate-x-0.5")} />
+                    <ArrowRight className={cn("size-3.5 text-muted-foreground rtl-flip-x transition-transform", highlighted && "text-primary")} />
                   </div>
                 </div>
               );

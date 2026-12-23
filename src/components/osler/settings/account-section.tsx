@@ -468,7 +468,7 @@ export function AccountSettingsSection() {
               </span>
             </div>
             <p className="text-xs text-muted-foreground mt-0.5 truncate">
-              @{account.user.username} {account.user.email ? `· ${account.user.email}` : ""}
+              <bdi>@{account.user.username}</bdi>{account.user.email ? <> · <bdi>{account.user.email}</bdi></> : null}
             </p>
           </div>
           <Button variant="outline" size="sm" onClick={handleSignOut} className="gap-1.5 shrink-0 text-xs">

@@ -321,7 +321,7 @@ export function FloatingArticleModal({
               {article && (
                 <div className="flex items-center gap-2 text-xs text-muted-foreground flex-1 min-w-0">
                   <span className="font-medium">{article.specialty}</span>
-                  <ChevronRight className="size-3 opacity-50" />
+                  <ChevronRight className="size-3 opacity-50 rtl-flip-x" />
                   <span className="truncate">{article.system}</span>
                   <span>·</span>
                   <span className="flex items-center gap-1">

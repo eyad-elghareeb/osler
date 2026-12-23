@@ -50,9 +50,15 @@ for (const root of ROOTS) {
     lines.forEach((line, i) => {
       if (!ICON.test(line) || line.includes(OPT_OUT)) return;
       const context = lines.slice(Math.max(0, i - 3), i + 4).join(" ");
-      if (!NAV_KEY.test(context)) return;
+      // A horizontal arrow is directional by definition, nav key or not: the
+      // OSCE pack card's "open" arrow pointed right in Arabic for exactly the
+      // reason this check used to require a nav key nearby. Chevrons stay
+      // nav-key-gated — most of them are disclosure/expand affordances whose
+      // rotation, not mirroring, carries the meaning.
+      const isArrow = /^<(ArrowRight|ArrowLeft|MoveRight|MoveLeft)\b/.test(line.trim());
+      if (!isArrow && !NAV_KEY.test(context)) return;
       checked++;
-      if (!/(rtl-flip-x|\brtl:|rtl &&)/.test(line)) {
+      if (!/(rtl-flip-x|\brtl:|rtl &&)/.test(context)) {
         failures.push(
           `${relative(ROOT, file)}:${i + 1} — directional arrow with no RTL guard: ${line.trim().slice(0, 90)}`,
         );

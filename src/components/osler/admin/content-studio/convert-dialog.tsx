@@ -336,7 +336,7 @@ export function ConvertDialog({ open, onOpenChange, node, directBody, directType
             <span className="rounded-md border border-border bg-muted/40 px-2 py-0.5 font-mono text-xs">
               {isEpubSource ? t("admin.studio.convertFromEpub") : (sourceType ?? "?")}
             </span>
-            <ArrowRight className="size-3.5 text-muted-foreground" />
+            <ArrowRight className="size-3.5 text-muted-foreground rtl-flip-x" />
             <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               {t("admin.studio.convertTo")}:
             </span>
