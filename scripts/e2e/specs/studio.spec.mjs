@@ -85,8 +85,12 @@ export const studioSpec = {
         await page.goto(`${BASE}/osce/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
         // The hub lists FOLDER cards (Cardiology: 2 stations), not stations:
         // the shipped station lives one level in, so waiting for its button
-        // on the hub timed out deterministically. Descend first.
-        const folder = page.getByText("Cardiology", { exact: true }).first();
+        // on the hub timed out deterministically. Descend first. The folder
+        // card is the pack card whose accessible name carries its station
+        // count and description; matching the bare text now hits the
+        // next-action strip's suggested-station title first, and clicking
+        // that goes nowhere.
+        const folder = page.getByRole("button", { name: /Cardiology 2 stations · Cardiology/ }).first();
         await folder.waitFor({ timeout: 60_000 });
         await folder.click();
         const station = page.getByRole("button", { name: new RegExp(STATION, "i") }).first();

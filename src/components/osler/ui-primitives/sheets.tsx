@@ -849,7 +849,11 @@ export function SwipeableSideSheetContent({
       done = true;
       window.clearTimeout(timer);
       exitRef.current = null;
-      setExiting(false);
+      // exiting stays true through the close: Radix keeps the overlay
+      // mounted for the hold animation after onClose, and clearing it here
+      // put the scrim and body lock back for that window - a reopen tap
+      // landing then hit the overlay and was swallowed, however early it
+      // was aimed. The reopen paths (signal, isOpen) clear it.
       onCloseRef.current();
     };
     // Aim past the edge, not at it: a spring targeted exactly at the edge

@@ -121,7 +121,13 @@ async function seedAttemptOnFixture(page) {
   // Index 1 is wrong for q-six (the correct answer is 0), and the tracker's
   // preview hangs off the wrong tree - a correct answer would seed a record and
   // open nothing.
-  await radios.nth(Math.min(1, count - 1)).click();
+  const wrong = radios.nth(Math.min(1, count - 1));
+  // Seeding is idempotent: a flow that retries (the mid-exit reopen does)
+  // re-enters here with the session resumed on the already-answered
+  // question, whose radios are aria-disabled - clicking one waits out the
+  // full locator timeout on a record that already exists.
+  if ((await wrong.getAttribute("aria-checked")) === "true") return;
+  await wrong.click();
   await page.waitForTimeout(800);
 }
 
