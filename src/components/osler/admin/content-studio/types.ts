@@ -119,12 +119,6 @@ export function contentTypeToFolder(ct: ContentType): string {
   }
 }
 
-/** Map a category folder to its primary ContentType. */
-export function folderToContentType(folder: string): ContentType | null {
-  const cat = CATEGORIES.find((c) => c.folder === folder);
-  return cat?.contentType ?? null;
-}
-
 // ── View modes ──────────────────────────────────────────────────────────────
 
 export type ViewMode = "grid" | "list" | "tree";

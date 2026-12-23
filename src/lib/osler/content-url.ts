@@ -6,7 +6,6 @@
  * fallback. Non-cloud instances use the bundled paths directly.
  */
 
-import { getConfig } from "./config";
 import { currentContentVersion } from "./content-version";
 import { resolveContentApiUrl } from "./guest-credential";
 import { withMediaToken } from "./media-token";
@@ -136,10 +135,3 @@ export function packBasePath(category: string, nodePath: string): string {
   return localPackBasePath(category, nodePath);
 }
 
-/** Cache-busted variant of packBasePath + file resolution — use for any
- *  final file URL that will be fetched or precached. Saves bandwidth: with
- *  `?v=` the SW CacheFirst handler treats the URL as immutable, so repeat
- *  visits hit local cache only (zero Worker/R2 cost) until a publish bumps v. */
-export function packFileUrl(category: string, nodePath: string, file: string): string {
-  return withMediaToken(cacheBust(`${packBasePath(category, nodePath)}${file}`));
-}

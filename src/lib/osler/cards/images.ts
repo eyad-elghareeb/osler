@@ -26,12 +26,6 @@ export function loadCardImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
-/** The already-loaded image for a src, if there is one. */
-export function getCardImage(src: string) {
-  const cached = cache.get(src);
-  return cached?.complete && cached.naturalWidth > 0 ? cached : null;
-}
-
 /** Load every screenshot the spec references, keyed by its src. */
 export async function loadSpecImages(spec: CardSpec): Promise<Map<string, HTMLImageElement>> {
   const images = new Map<string, HTMLImageElement>();

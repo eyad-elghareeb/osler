@@ -842,24 +842,6 @@ export function findNodeByUid(nodes: ContentTreeNode[], uid: string): ContentTre
   return null;
 }
 
-/**
- * Convert a ContentTreeNode to a simple object for passing as props.
- * (Keeps interface compatibility where ManifestItem was used.)
- */
-export function nodeToItem(node: ContentTreeNode): {
-  uid: string;
-  type: EngineType;
-  title: string;
-  path: string;
-} {
-  return {
-    uid: node.uid,
-    type: node.type,
-    title: node.title,
-    path: node.path,
-  };
-}
-
 /* ── Type guards ────────────────────────────────────────────────────── */
 export function isQuiz(c: AnyContent): c is QuizContent {
   return c.type === "quiz";
