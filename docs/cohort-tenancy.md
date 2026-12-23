@@ -221,6 +221,10 @@ npm run db:migrate --prefix cloudflare/worker
 
 ## Tests
 
+Almost all of cohort + qid is testable locally, and now is: the suites below
+run in the `prebuild` gate (so `merge:dev` and the CI build both run them),
+and the Worker suite's end-to-end file runs in CI's worker job.
+
 ```bash
 npm run test:cohort-tenancy
 npm run test:cohort-origins
@@ -228,7 +232,36 @@ npm run test:search-cohorts
 npm run test:search-cohorts-scope
 npm run test:cohort-mint
 npm run test:question-banks-cohorts
+npm run test:cohort-qid-local
+npm run test:migrations
+npm run test:qid
+npm run test:qid-roundtrip
+cd cloudflare/worker && npx vitest run src/__tests__/cohort-qid-local-e2e.test.ts
 ```
+
+`scripts/test-cohort-qid-local.mjs` is the no-Worker-runtime half: every
+migration set (core, exams, sync, telemetry) applied from zero into fresh
+SQLite with integrity and foreign-key checks; a pre-cohort core database
+(built only to `0018`, seeded with a legacy admin, students and a pack
+published at its legacy R2 key) upgraded to head in place — rows land in
+the default cohort, the published key is untouched, the same logical path
+becomes publishable by a second cohort while staying unique inside one,
+and the `content_admin` grant that `users.role` could never store derives,
+grants and revokes through `user_scopes`; a pre-cohort exams database
+upgraded the same way; and the tenant bucket wrapper over a legacy key
+layout, including a crafted `tenants/<other>/…` key, which is quarantined
+under the caller's own prefix rather than resolved into the other cohort.
+
+`cloudflare/worker/src/__tests__/cohort-qid-local-e2e.test.ts` is the other
+half: the real fetch handler under workerd, against local D1 and local R2
+(miniflare), schema built by applying the real core + exams migrations from
+zero. It publishes the same pack path with the same question number on the
+default host and a cohort host through the real admin routes, runs the
+cron's search/qid index refresh once per cohort, then reads as students:
+each cohort gets its own body, manifest and answer to a typed number, a
+number that exists only in one cohort resolves only there, and another
+cohort's student is refused at the content gate before any bytes — for the
+pack, the manifest, text search and the number lookup alike.
 
 `scripts/test-cohort-tenancy.mjs` bundles `tenant.ts` and `guest-credential.ts`
 and checks the five properties the wall rests on: host resolution, the default
@@ -260,11 +293,43 @@ refused, the single-origin deployment admits exactly its primary origin and
 still resolves to the default cohort, and a config entry with a path, a query,
 plain http or no scheme is dropped.
 
+## What still needs a real deploy, and why
+
+Local proof covers the code; it cannot cover Cloudflare's edge, DNS, or a
+third party's servers. The remaining list is short and each item is there
+because the thing being proved lives outside this repository:
+
+- **Wildcard DNS + the Worker route + the certificate** (see Subdomains
+  above): a local test can prove the Worker resolves a host to a cohort,
+  not that `d2027.<domain>` reaches it over TLS.
+- **Google sign-in and Turnstile on a cohort host**: both are third-party
+  flows keyed to real hostnames; locally only the return-URL validation
+  and hostname set are provable, and they are.
+- **Static asset behaviour, `_redirects` included.** There is deliberately
+  no `public/_redirects` and no SPA fallback (query-param routing on real
+  static files; see `docs/cloudflare-static-worker.md`). A local server can
+  prove the export contains the files and the Worker serves them, but only
+  the real Pages/Worker-assets edge proves a missing path answers the
+  export's `404.html` with a 404 — rather than a redirect rule some earlier
+  deploy left behind — on every hostname, cohort subdomains included.
+- **Real D1/R2 semantics under load and across colos**: local D1 is the
+  same SQLite engine and local R2 the same key model, so schema, keys and
+  isolation are proved; what is not is production latency, quota behaviour,
+  and the per-colo edge cache (a purge in one colo can leave another
+  serving stale bytes — accepted as-is by the owner, and by construction
+  unobservable from one machine).
+- **Email delivery** (verification, password reset, invites into a cohort):
+  the routes and templates are local; deliverability is a provider and a
+  domain's reputation.
+- **The first disposable-instance trial deploy itself**: applying the
+  migrations to a real (throwaway) D1 and publishing a pack into a real R2
+  bucket remains the one rehearsal that exercises wrangler's remote paths,
+  bindings and secrets end to end. It is now a confirmation step, not a
+  discovery step: everything it would run has already run locally.
+
 ## Not built yet
 
 - Per-cohort config, engines and branding: the config document is instance-wide
   by design for now.
 - The admin screens for creating a cohort and minting invites into one. The
   invite already carries a cohort; the queue still approves into `default`.
-- Cohort-scoped question banks: they are on `v1.1/upgrade-path`, and the note
-  above says what they need when the branches meet.

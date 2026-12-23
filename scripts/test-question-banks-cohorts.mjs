@@ -28,6 +28,7 @@
  * 7. **A fresh instance and a migrated one agree.** `ensureQuestionBankSchema`
  *    builds the same shape the migration does.
  */
+const CLAIM = "runs: the real question-bank routes against migrated SQLite, over cohort-scoped slugs, reads, patches, backfill, and staff views";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { runNpx } from "./lib/npx.mjs";
@@ -277,3 +278,4 @@ if (failures) {
   process.exit(1);
 }
 console.log("question banks cohorts: all checks passed");
+console.log(`  ${CLAIM}`);
