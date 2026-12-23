@@ -963,6 +963,7 @@ export const en = {
     "qbank.written.partEvaluations": "Part Evaluations",
     "qbank.written.answerFor": "Answer for {label}\u2026",
     "qbank.written.aiUnavailable": "AI grading was unavailable; use this rubric to self-grade each criterion:",
+    "qbank.written.gradeFailed": "AI grading failed ({reason}). The rubric below is for marking it yourself.",
     "qbank.written.selfGradingRubric": "Self-Grading Rubric",
     "qbank.written.selfScore": "Self score",
     "qbank.written.points": "{n} pts",

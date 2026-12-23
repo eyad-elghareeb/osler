@@ -457,6 +457,12 @@ export const GEMINI_ENDPOINTS = [
   "streamGenerateContent",
   "countTokens",
   "embedContent",
+  // The Decisions API is not a `models/{model}:verb` path: it is
+  // `POST {base}/decisions` with the model named in the body. It is on this
+  // list so the proxy has exactly one place that says which upstream shapes a
+  // caller may reach, and the proxy builds the URL per endpoint rather than
+  // pasting the string into a path.
+  "decisions",
 ] as const;
 
 /** True only for one of the endpoints above. Anything else — a path

@@ -3938,12 +3938,18 @@ export default {
           "content-type": "application/json",
           "x-goog-api-key": decryptedKey,
         };
-        if (!/^(generateContent|streamGenerateContent|countTokens)$/.test(endpoint)) {
+        if (!/^(generateContent|streamGenerateContent|countTokens|decisions)$/.test(endpoint)) {
           const r = await upstream(`${gatewayBase}/models`, { method: "GET", headers: upstreamHeaders });
           if (!r) return json({ error: "Gemini request timed out" }, 504, origin, log);
           return new Response(r.body, { status: r.status, headers: { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });
         }
-        const url2 = `${gatewayBase}/models/${model}:${endpoint}${streamQuery}`;
+        // The Decisions API names the model in the body and lives at its own
+        // path, so it is built here rather than through `models/{model}:verb`.
+        // Everything else - the key, the timeout, the passthrough - is the
+        // same, and the caller's body is forwarded verbatim either way.
+        const url2 = endpoint === "decisions"
+          ? `${gatewayBase}/decisions`
+          : `${gatewayBase}/models/${model}:${endpoint}${streamQuery}`;
         const r = await upstream(url2, { method: "POST", headers: upstreamHeaders, body: JSON.stringify(body.body ?? {}) });
         if (!r) return json({ error: "Gemini request timed out" }, 504, origin, log);
         return new Response(r.body, { status: r.status, headers: { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });

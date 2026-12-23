@@ -15,7 +15,10 @@ export type GeminiEndpoint =
   | "generateContent"
   | "streamGenerateContent"
   | "countTokens"
-  | "models";
+  | "models"
+  // The Decisions API: `POST /v1beta/decisions`, model named in the body,
+  // calibrated probabilities back and no generated text at all.
+  | "decisions";
 
 export interface GeminiCall {
   endpoint: GeminiEndpoint;
@@ -74,6 +77,8 @@ export async function geminiRequest(call: GeminiCall): Promise<Response> {
   const model = encodeURIComponent(call.model || "");
   const direct = call.endpoint === "models"
     ? `${geminiApiBase()}/models`
+    : call.endpoint === "decisions"
+      ? `${geminiApiBase()}/decisions`
     : `${geminiApiBase()}/models/${model}:${call.endpoint}${
         call.endpoint === "streamGenerateContent" ? "?alt=sse" : ""
       }`;

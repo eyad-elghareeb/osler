@@ -7,6 +7,7 @@ import type { WrittenEvaluation, WrittenGradeMode } from "./storage";
 import { rubricEarnedPoints, rubricTotalPoints, type RubricItem } from "./types";
 import { rubricText } from "./qbank-pool";
 import { geminiRequest, hasGeminiAccess } from "./gemini-transport";
+import { gradeWithDecisions } from "./decision-grade";
 import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import { getConfig } from "./config";
 
@@ -289,8 +290,38 @@ export interface GradeOptions {
 export async function gradeWithAI(options: GradeOptions): Promise<WrittenEvaluation> {
   const apiKey = getApiKey();
   if (!hasGeminiAccess(apiKey)) throw new Error("No Gemini API key saved.");
+
+  // The Decisions API path, when the student's setting selects it. A model the
+  // account cannot use is the one failure that falls back: it says nothing
+  // about this answer, and grading a student's work is not the place to fail
+  // for a reason the student cannot act on. A content refusal and a refused key
+  // are both about this answer or this account, so they are thrown with the
+  // classifier's own message rather than silently retried on another model.
+  if ((options.mode ?? DEFAULT_WRITTEN_GRADE_MODE) === "decisions") {
+    const decision = await gradeWithDecisions({
+      question: options.question,
+      modelAnswer: options.modelAnswer,
+      rubric: rubricText(options.rubric) ?? [],
+      userAnswer: options.userAnswer,
+      signal: options.signal,
+      localKey: apiKey,
+    });
+    if (decision.evaluation) return decision.evaluation;
+    if (decision.failure?.kind !== "unavailable") {
+      throw new Error(decision.failure?.message ?? "the Decisions API could not grade this answer");
+    }
+    // Fall through to the text model, in fast mode: the prose would cost more
+    // and the student asked for the cheap path.
+  }
   const model = getSelectedModel();
-  const mode: WrittenGradeMode = options.mode ?? DEFAULT_WRITTEN_GRADE_MODE;
+  // Reaching here with mode "decisions" means the Decisions model was
+  // unavailable and the call fell through above: the text model runs in fast
+  // mode, as the comment there promises, not in the full-prose shape the
+  // "decisions" value would otherwise select below.
+  const mode: WrittenGradeMode =
+    (options.mode ?? DEFAULT_WRITTEN_GRADE_MODE) === "decisions"
+      ? "fast"
+      : (options.mode ?? DEFAULT_WRITTEN_GRADE_MODE);
 
   const userPrompt = buildUserPrompt(
     options.question,

@@ -3103,7 +3103,12 @@ export type QuizInterfaceMode = "osler" | "uworld";
  * a cycle between the two is worse than one duplicated string union. The two
  * are checked against each other by scripts/test-grading.mjs.
  */
-export type WrittenGradeMode = "fast" | "full";
+/**
+ * `fast` and `full` are the text-model paths. `decisions` is the Decisions API:
+ * calibrated probabilities, zero output tokens. It is a value a student's
+ * setting can hold, but it is NOT the default - see DEFAULT_WRITTEN_GRADE_MODE.
+ */
+export type WrittenGradeMode = "fast" | "full" | "decisions";
 
 export interface QuizSettings {
   fontFamily: "system" | "serif" | "sans" | "mono";
@@ -3231,8 +3236,13 @@ async function hydrateQuizSettings(): Promise<void> {
     // A save that predates the grading mode (or carries junk) has made no
     // choice, so it reads as the instance default
     // (`defaults.ai.writtenGradeMode`, itself defaulting to fast). An
-    // explicit student choice is stored as "fast"/"full" and is kept.
-    if (raw?.writtenGradeMode !== "full" && raw?.writtenGradeMode !== "fast") {
+    // explicit student choice is stored as "fast"/"full"/"decisions" and is
+    // kept - discarding "decisions" here would silently un-choose it on reload.
+    if (
+      raw?.writtenGradeMode !== "full" &&
+      raw?.writtenGradeMode !== "fast" &&
+      raw?.writtenGradeMode !== "decisions"
+    ) {
       cachedQuizSettings.writtenGradeMode = defaultWrittenGradeMode();
     }
     // Only now is the store hydrated. Setting this before the read meant a

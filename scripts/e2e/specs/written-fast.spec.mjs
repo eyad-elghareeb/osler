@@ -100,7 +100,11 @@ export const writtenFastSpec = {
         await grade.waitFor({ timeout: 30_000 });
         await grade.click();
 
-        const card = page.locator('[data-slot="written-verdict-rubric"]').first();
+        // The fallback is the MANUAL card, which draws under its own slot - the
+        // verdict-rubric slot belongs to the AI card. Waiting for only the AI
+        // slot is how this flow reported "the card was never drawn" against a
+        // card that was on screen under the other name.
+        const card = page.locator('[data-slot="written-verdict-rubric"], [data-slot="written-rubric"]').first();
         await card.waitFor({ timeout: 60_000 });
 
         if (asked === 0) {
@@ -160,6 +164,73 @@ export const writtenFastSpec = {
         }
 
         return `one stubbed fast reply (score ${SCORE}, ${DECISIONS.length} decisions) produced a card showing ${SCORE} and Passed with ${rows} criterion rows and no prose block (${shots.join(", ")})`;
+      },
+    },
+    {
+      name: "a grading call that fails says why, instead of showing a mark as if it were graded",
+      covers: ["/qbank"],
+      role: "student",
+      async run({ page }) {
+        // The failure this exists for: the grading call throws, the card falls
+        // back to a rubric-derived mark, and without a word on screen the
+        // student reads that mark as the grader's verdict. A wrong model name
+        // or a revoked key looks exactly like that at the surface.
+        let asked = 0;
+        await page.route("**/v1/account/gemini/proxy*", async (route) => {
+          asked++;
+          await route.fulfill({
+            status: 404,
+            json: { error: { message: "models/gemini-9.9-nope is not found for API version v1beta" } },
+          });
+        });
+
+        const editor = await openPack(page);
+        await editor.click();
+        await page.keyboard.type(
+          "Reduced ejection fraction: neurohormonal activation drives remodelling, and ACE inhibitors, beta blockers and MRAs each improve survival.",
+        );
+
+        const grade = page.getByRole("button", { name: /^\s*(grade with ai|صحح بالذكاء)\s*$/i }).first();
+        await grade.waitFor({ timeout: 30_000 });
+        await grade.click();
+
+        if (asked === 0) {
+          throw new Error("the stubbed proxy was never called, so this flow never reached the failure it claims to test");
+        }
+
+        // The failure has to be said out loud, with the transport's own reason:
+        // that is the difference between "the grader said 0" and "the grader
+        // never answered".
+        const told = await page
+          .getByText(/AI grading failed/i)
+          .first()
+          .waitFor({ timeout: 20_000 })
+          .then(() => true)
+          .catch(() => false);
+        const body = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+        if (!told) {
+          throw new Error(`a failed grading call said nothing on screen. The page reads: ${body.slice(0, 300)}`);
+        }
+        if (!/not found|is not found|404/i.test(body)) {
+          throw new Error(`the failure message does not carry the reason the call failed, so a bad model and a bad key would read the same: ${body.slice(0, 300)}`);
+        }
+
+        // And the card still explains what the rubric below is for.
+        if (!/AI grading was unavailable|self-grade/i.test(body)) {
+          throw new Error(`the card does not explain that the rubric below is for self-grading: ${body.slice(0, 300)}`);
+        }
+
+        // The button is not left spinning: a spinner that stops with no message
+        // is the other half of this defect.
+        const stuck = await page
+          .getByRole("button", { name: /^\s*(grading|جارٍ)\s*$/i })
+          .count();
+        if (stuck > 0) {
+          throw new Error("the grade button is still in its grading state after the call failed");
+        }
+
+        const shots = [await shot(page, "written-fast-failed-1280")];
+        return `a 404 from the grading endpoint produced an on-screen failure naming the reason, the self-grading line on the card, and no button left spinning (${shots.join(", ")})`;
       },
     },
   ],
