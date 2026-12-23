@@ -127,7 +127,7 @@ check("there is exactly one /v1/search route", worker.split('url.pathname === "/
 const index = readFileSync("cloudflare/worker/src/search-index.ts", "utf8");
 check("the index resolves the request's cohort", index.includes("COHORT ?? DEFAULT_COHORT"));
 check("every index read filters on cohort_id", (index.match(/cohort_id = \?/g) || []).length >= 3);
-check("the state key is per cohort", index.includes("PRIMARY KEY (cohort_id, category)"));
+check("the state key is per cohort and semester", index.includes("PRIMARY KEY (cohort_id, semester_id, category)"));
 
 /* ── The page that documents this must describe what the code does ──────── */
 

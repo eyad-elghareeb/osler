@@ -24,13 +24,14 @@
  *    the `content_admin` tier that `users.role` could never store arrives
  *    as a `user_scopes` row (0042) and derives, grants and revokes through
  *    the real `roles.ts` derivation — no hand-run UPDATE, no rebuild.
- * 4. **R2 keys need no migration, and that is simulated, not asserted.**
- *    The legacy bucket layout (unprefixed keys) is the default cohort's
- *    layout: a named cohort reads and writes only under
- *    `tenants/<cohort>/`, its listing never sees a legacy key, a crafted
- *    `tenants/<other>/…` key from its host cannot reach the other cohort
- *    (the prefix is prepended, never resolved), and the one shared key —
- *    `_osler.config.json` — is shared on purpose.
+ * 4. **R2 keys: every cohort is prefixed, legacy keys need the copy.**
+ *    The seam binds `tenants/<cohort>/` for every batch, default included
+ *    (withScope), so a legacy unprefixed object is invisible until the
+ *    operational copy step in docs/cohort-tenancy.md moves it under
+ *    `tenants/default/` — simulated here, not asserted. A named cohort
+ *    never sees a legacy or another cohort's key, a crafted
+ *    `tenants/<other>/…` key cannot reach the other cohort (the prefix
+ *    is prepended, never resolved), and `_osler.config.json` stays shared.
  * 5. **Exams upgrade the same way.** A pre-cohort exams database (to 0002)
  *    with a cohort-less exam migrates to head and the exam is the default
  *    cohort's, not nobody's.
@@ -207,7 +208,7 @@ equal(
 equal("the exams upgrade integrity_check is clean", exams.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
 exams.close();
 
-/* ── 4. R2 keys: the legacy layout IS the default cohort's ─────────────── */
+/* ── 4. R2 keys: prefixed for every cohort, legacy copy simulated ─────── */
 
 function makeBucket(seed = {}) {
   const objects = new Map(Object.entries(seed));
@@ -246,17 +247,24 @@ function makeBucket(seed = {}) {
   };
 }
 
-const settings = tenant.parseCohortSettings({ default: "default", hosts: { "d2027.example.com": "2027", "d2026.example.com": "2026" } });
+// The binding withScope hands a request: no default-cohort escape hatch.
+const seamSettings = (cohort) => ({ defaultCohort: "", hosts: {}, ids: [cohort] });
 const bucket = makeBucket({
   "_osler.config.json": '{"worker":{"cohorts":{}}}',
   "content-files/qbank/cardiology/questions.json": "LEGACY-DEFAULT",
   "content-manifests/qbank/manifest.json": "LEGACY-MANIFEST",
   "tenants/2026/content-files/qbank/cardiology/questions.json": "COHORT-2026",
 });
-const asDefault = tenant.withCohort({ CONTENT: bucket }, "default", settings).CONTENT;
-const as2027 = tenant.withCohort({ CONTENT: bucket }, "2027", settings).CONTENT;
+const asDefault = tenant.withCohort({ CONTENT: bucket }, "default", seamSettings("default")).CONTENT;
+const as2027 = tenant.withCohort({ CONTENT: bucket }, "2027", seamSettings("2027")).CONTENT;
 
-equal("the default cohort reads its legacy key at the legacy address", await (await asDefault.get("content-files/qbank/cardiology/questions.json")).text(), "LEGACY-DEFAULT");
+equal("before the copy step, the default cohort cannot see the legacy unprefixed key", await asDefault.get("content-files/qbank/cardiology/questions.json"), null);
+// The operational copy (docs/cohort-tenancy.md): every unprefixed,
+// non-instance key is copied under tenants/default/ before deploy.
+for (const [key, body] of [...bucket.objects]) {
+  if (!key.startsWith("tenants/") && !key.startsWith("_osler.")) bucket.objects.set(`tenants/default/${key}`, body);
+}
+equal("after the copy, the default cohort reads the legacy pack at its prefixed address", await (await asDefault.get("content-files/qbank/cardiology/questions.json")).text(), "LEGACY-DEFAULT");
 equal("a named cohort does not see the legacy key at the same logical address", await as2027.get("content-files/qbank/cardiology/questions.json"), null);
 await as2027.put("content-files/qbank/cardiology/questions.json", "COHORT-2027");
 equal("the named cohort's write lands under its own prefix", bucket.objects.get("tenants/2027/content-files/qbank/cardiology/questions.json"), "COHORT-2027");
@@ -282,9 +290,10 @@ equal(
   ["content-files/qbank/cardiology/questions.json"],
 );
 const listedDefault = await asDefault.list({ prefix: "content-files/" });
-check(
-  "the default listing is the legacy tree (which now also contains tenants/… physically)",
-  listedDefault.objects.some((o) => o.key === "content-files/qbank/cardiology/questions.json"),
+equal(
+  "the default listing is its own prefixed tree, logical keys only",
+  listedDefault.objects.map((o) => o.key).sort(),
+  ["content-files/qbank/cardiology/questions.json"],
 );
 
 // The one shared key, and deletes staying home.

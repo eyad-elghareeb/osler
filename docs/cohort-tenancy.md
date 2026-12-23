@@ -233,6 +233,7 @@ npm run test:search-cohorts-scope
 npm run test:cohort-mint
 npm run test:question-banks-cohorts
 npm run test:cohort-qid-local
+npm run test:cohort-legacy-upgrade
 npm run test:migrations
 npm run test:qid
 npm run test:qid-roundtrip
@@ -314,13 +315,14 @@ because the thing being proved lives outside this repository:
 - **Google sign-in and Turnstile on a cohort host**: both are third-party
   flows keyed to real hostnames; locally only the return-URL validation
   and hostname set are provable, and they are.
-- **Static asset behaviour, `_redirects` included.** There is deliberately
-  no `public/_redirects` and no SPA fallback (query-param routing on real
-  static files; see `docs/cloudflare-static-worker.md`). A local server can
-  prove the export contains the files and the Worker serves them, but only
-  the real Pages/Worker-assets edge proves a missing path answers the
-  export's `404.html` with a 404 — rather than a redirect rule some earlier
-  deploy left behind — on every hostname, cohort subdomains included.
+- **Static asset behaviour, `_redirects` included.** The app shell answers
+  under `/c/<batch>` and `/c/<batch>/s/<semester>`; only the reserved
+  `shared` cohort is prerendered and `public/_redirects` serves that shell
+  for `/c/*`. A local build proves the export emits `c/shared/index.html`
+  and a local server proves the shell renders there, but only the real
+  Pages/Worker-assets edge proves the rewrite, the RSC payload rules above
+  it, and the service worker's cache keys behave the same on a real
+  hostname.
 - **Real D1/R2 semantics under load and across colos**: local D1 is the
   same SQLite engine and local R2 the same key model, so schema, keys and
   isolation are proved; what is not is production latency, quota behaviour,
@@ -335,6 +337,47 @@ because the thing being proved lives outside this repository:
   bucket remains the one rehearsal that exercises wrangler's remote paths,
   bindings and secrets end to end. It is now a confirmation step, not a
   discovery step: everything it would run has already run locally.
+
+## Cohort-native seam (shape B): merged locally, launch deferred
+
+The scope seam from PRs #369/#370 is on `dev`: one resolution before any
+route (`request-scope.ts`) turns the reader — session, guest, MCP API
+token, realtime ticket, exam-asset ticket or support token, classified
+centrally in `seam-identities.ts` — into a batch and semester from
+`user_cohorts` + `staff_grants`, binds `tenants/<batch>/` storage for
+every cohort (default included), and the app shell answers under
+`/c/<batch>`. The MCP OAuth surface and `POST /v1/access/request` are the
+explicit pre-auth exemptions. Design record:
+`docs/cohort-native-schema/decisions.md`.
+
+**Operational launch is deferred by the owner's decision: there is no
+deploy soon, and `dev` has never met a real instance.** Merging this to
+`dev` changes nothing that is running. Before the first deploy that
+carries it, in order:
+
+1. **Apply migration 0044** (`0044_cohort_native_scope.sql`) to the
+   instance D1. It creates the seam's tables on the incremental chain and
+   backfills memberships/grants from `users.cohort_id`, `users.role` and
+   `user_scopes`. Proven locally by `npm run test:cohort-legacy-upgrade`
+   (a 0043 database with legacy admins, grants, sessions and threads).
+2. **Copy legacy R2 objects** under `tenants/default/`: every unprefixed
+   key that is not an instance document (`_osler.*`). The seam binds the
+   prefixed namespace for the default batch too, so uncopied objects are
+   invisible, not shared — simulated in `scripts/test-cohort-qid-local.mjs`.
+   Copy, verify counts, deploy, then delete the legacy keys.
+3. **Rehearse on a disposable instance** (the postponed trial deploy):
+   migrations on a real D1, a pack published into a real R2, `/c/<batch>`
+   through the real `_redirects` edge, Google/Turnstile on the cohort
+   host, email delivery. The list under "What still needs a real deploy"
+   is the checklist.
+4. Only then point a real instance at it. `osler-mu61` stays untouched
+   until the owner says otherwise.
+
+Known app-side remainder, documented in the route itself: internal links
+do not carry the `/c/<batch>` prefix yet, so navigating away from the
+scoped home drops the prefix and the session's batch decides — correct
+for the reader's own batch, but the semester scope is lost until shell
+routing is rebuilt around the prefix.
 
 ## Not built yet
 

@@ -23,3 +23,11 @@
 /learn/__next.:hash.:seg.__PAGE__.txt /learn/__next.:hash/:seg/__PAGE__.txt 200
 /qbank/__next.:hash.:seg.txt /qbank/__next.:hash/:seg.txt 200
 /qbank/__next.:hash.:seg.__PAGE__.txt /qbank/__next.:hash/:seg/__PAGE__.txt 200
+
+# Cohort scope: /c/<batch> and /c/<batch>/s/<semester> are instance data, so
+# only /c/shared is prerendered. Serve that shell for any batch; the client
+# router and scopePrefix() read the real batch/semester from the URL, and the
+# Worker's seam refuses a batch the reader is not in. The __next payload
+# rewrites above keep working because this rule comes last.
+# NOTE: this assumes the export emits c/shared/index.html (trailingSlash).
+/c/* /c/shared/index.html 200

@@ -77,6 +77,15 @@ export interface GuestIdentity {
    *  routes refuse a credential whose cohort is not the one the request is
    *  for — see cohortClaimMatches in tenant.ts. */
   cohort: string | null;
+  /** The semester the credential was minted for, or null for the whole batch.
+   *
+   *  A semester is a content scope INSIDE a batch (year 4 holds semester 7 and
+   *  semester 8, and their content differs), so a credential that carried only
+   *  the batch would put a guest reading semester 8 onto the batch-wide scope:
+   *  the right batch, the wrong content, and nothing in the response to notice.
+   *  The guest picker and the invite link both carry the pair, which is why the
+   *  credential does too. */
+  semester: string | null;
 }
 
 /** A media token carries the same shape as a guest credential: the contributor
@@ -149,6 +158,9 @@ interface SignedClaims {
   /** The cohort the credential belongs to. Absent on credentials minted
    *  before cohorts existed, which are read as the default cohort. */
   coh?: unknown;
+  /** The semester the credential belongs to. Absent means the whole batch,
+   *  which is also what a credential minted before semesters existed means. */
+  sem?: unknown;
 }
 
 /** Sign one claim set. `typ` is what keeps the token kinds apart on the way
@@ -156,13 +168,13 @@ interface SignedClaims {
  *  epoch the token was minted under: bumping `worker.guestEpoch` makes every
  *  token signed before the bump fail verification, which is the revocation
  *  switch (see currentGuestEpoch). */
-async function signClaims(key: string, typ: string, aid: string, exp: number, cohort?: string | null, firstIssuedAt?: number): Promise<string> {
+async function signClaims(key: string, typ: string, aid: string, exp: number, cohort?: string | null, firstIssuedAt?: number, semester?: string | null): Promise<string> {
   // `iat` is the chain's start, not this token's: a renewal passes the value it
   // read forward, so "how long has this device been renewing?" is answerable
   // without a D1 row per guest — the same trick `aid` uses to keep one guest
   // per device across renewals.
   const startedAt = typeof firstIssuedAt === "number" && Number.isFinite(firstIssuedAt) && firstIssuedAt > 0 ? Math.floor(firstIssuedAt) : Date.now();
-  const payload = b64url(encoder.encode(JSON.stringify({ v: 1, typ, aid, iat: startedAt, exp, ep: currentGuestEpoch(), coh: cohort || null })));
+  const payload = b64url(encoder.encode(JSON.stringify({ v: 1, typ, aid, iat: startedAt, exp, ep: currentGuestEpoch(), coh: cohort || null, sem: semester || null })));
   return `${payload}.${await hmacBytes(key, payload)}`;
 }
 
@@ -193,8 +205,9 @@ async function verifyClaims(key: string, token: string | null | undefined, typ: 
   if (typeof claims.aid !== "string" || !claims.aid || typeof claims.exp !== "number") return null;
   if (claims.exp + Math.max(0, graceMs) <= Date.now()) return null;
   const cohort = typeof claims.coh === "string" && claims.coh ? claims.coh : null;
+  const semester = typeof claims.sem === "string" && claims.sem ? claims.sem : null;
   const firstIssuedAt = typeof claims.iat === "number" && Number.isFinite(claims.iat) ? Math.floor(claims.iat) : 0;
-  return { aid: claims.aid, exp: claims.exp, cohort, firstIssuedAt };
+  return { aid: claims.aid, exp: claims.exp, cohort, semester, firstIssuedAt };
 }
 
 /** Mint a credential. Returns null when the worker has no secret to sign
@@ -213,10 +226,12 @@ export async function mintGuestToken(
   cohort?: string | null,
   /** The chain's start, carried forward on a renewal. Omitted on a first mint. */
   firstIssuedAt?: number,
+  /** The semester inside `cohort`, or null for the whole batch. */
+  semester?: string | null,
 ): Promise<{ token: string; expiresAt: number } | null> {
   if (!env.JWT_SECRET) return null;
   const exp = Date.now() + ttlMs;
-  return { token: await signClaims(await guestKey(env.JWT_SECRET), "guest", aid, exp, cohort, firstIssuedAt), expiresAt: exp };
+  return { token: await signClaims(await guestKey(env.JWT_SECRET), "guest", aid, exp, cohort, firstIssuedAt, semester), expiresAt: exp };
 }
 
 /** Verify a credential's signature, shape and expiry. */
@@ -230,10 +245,10 @@ export async function verifyGuestToken(env: GuestEnv, token: string | null | und
  *  guest credential, under its own label and `typ`; a fresh random aid unless
  *  the caller has one, so two media tokens for one device are unlinkable
  *  without the guest credential they were minted from. */
-export async function mintMediaToken(env: GuestEnv, ttlMs: number = MEDIA_TOKEN_TTL_MS, aid: string = crypto.randomUUID(), cohort?: string | null): Promise<{ token: string; expiresAt: number } | null> {
+export async function mintMediaToken(env: GuestEnv, ttlMs: number = MEDIA_TOKEN_TTL_MS, aid: string = crypto.randomUUID(), cohort?: string | null, semester?: string | null): Promise<{ token: string; expiresAt: number } | null> {
   if (!env.JWT_SECRET) return null;
   const exp = Date.now() + ttlMs;
-  return { token: await signClaims(await mediaKey(env.JWT_SECRET), "media", aid, exp, cohort), expiresAt: exp };
+  return { token: await signClaims(await mediaKey(env.JWT_SECRET), "media", aid, exp, cohort, undefined, semester), expiresAt: exp };
 }
 
 /** Verify a media token. No I/O, like the guest check. */

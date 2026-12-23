@@ -157,7 +157,9 @@ describe("UserSyncHub client messages", () => {
     const name = hubName();
     const a = await connect(name, "conn=dev-a&sid=s-1");
     a.send("notify me");
-    await settle();
+    // The close is an event, not a deadline: wait for it rather than betting
+    // a fixed sleep against a loaded machine.
+    for (let i = 0; i < 80 && !a.closed; i++) await settle();
     expect(a.closed?.code).toBe(1008);
   });
 });

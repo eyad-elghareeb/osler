@@ -73,6 +73,12 @@ function makeCtx(opts: {
       stmt.bind = (...args: unknown[]) => statement(sql, args);
       return stmt;
     },
+    // update_user syncs the scope rows in one batch (scope-sync.ts).
+    batch: async (statements: Array<{ run: () => Promise<unknown> }>) => {
+      const out = [];
+      for (const stmt of statements) out.push(await stmt.run());
+      return out;
+    },
   } as unknown as McpCtx["env"]["DB"];
 
   const bucket = {

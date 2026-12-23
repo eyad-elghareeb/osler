@@ -228,7 +228,7 @@ ok(/const sets = visibleSets\(published, access\.blockedPacks/.test(workerSearch
 ok((workerSearch.match(/\$\{filter\.sql\}/g) || []).length >= 2, "the published-pack filter is applied to the count AND the page, so a total cannot count withdrawn rows");
 ok(/raw\.status === "missing"[\s\S]{0,900}deletePackDocs/.test(workerSearch), "a missing manifest clears its rows instead of leaving them behind a zero count");
 ok(/previous\?\.indexed_at \?\? null, Number\(count\?\.n \?\? 0\), "partial"/.test(workerSearch), "a partial refresh keeps the last complete index time and says it was partial");
-ok(/catch \(error\) \{[\s\S]{0,400}deletePackDocs\(db, cohort, category, packUid\)/.test(workerSearch), "a pack that fails halfway is removed, not left half-indexed");
+ok(/catch \(error\) \{[\s\S]{0,400}deletePackDocs\(db, cohort, semester, category, packUid\)/.test(workerSearch), "a pack that fails halfway is removed, not left half-indexed");
 
 // A manifest written as raw bytes never passes through the publish flow, so it
 // has its own hook. Without it, an operator withdrawal would be invisible to the

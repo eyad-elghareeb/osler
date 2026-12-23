@@ -139,8 +139,13 @@ let scopeTable = false;
 for (const name of readdirSync(MIGRATIONS).sort()) {
   const sql = readFileSync(join(MIGRATIONS, name), "utf8");
   if (/CREATE TABLE IF NOT EXISTS user_scopes/i.test(sql)) scopeTable = true;
-  for (const m of sql.matchAll(/role\s+TEXT[^,]*CHECK\s*\(\s*role\s+IN\s*\(([^)]*)\)/gi)) {
-    checkConstraint = { file: name, values: [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]) };
+  // Only the users table's own constraint: staff_grants.role (0044) is a
+  // different column with its own tier list, and reading it as the
+  // users.role CHECK would report every stored role as unstorable.
+  for (const table of sql.matchAll(/CREATE TABLE(?: IF NOT EXISTS)?\s+users\s*\(([\s\S]*?)\n\);/gi)) {
+    for (const m of table[1].matchAll(/role\s+TEXT[^,]*CHECK\s*\(\s*role\s+IN\s*\(([^)]*)\)/gi)) {
+      checkConstraint = { file: name, values: [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]) };
+    }
   }
 }
 

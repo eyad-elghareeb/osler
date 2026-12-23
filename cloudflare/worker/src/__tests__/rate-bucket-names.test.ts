@@ -61,6 +61,7 @@ const SPENT: RateLimitBucket[] = [
   "sync_user",
   "ticket",
   "ticket_read",
+  "seam:ticket",
   "ticket_user",
 ];
 
