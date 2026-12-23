@@ -246,10 +246,10 @@ export const PackCard = React.memo(function PackCard({
               </span>
             )}
           </div>
-          <p className="text-xs text-muted-foreground mt-0.5 flex items-center gap-1.5">
+          <p className="text-xs text-muted-foreground mt-0.5 flex items-center gap-1.5 whitespace-nowrap">
             {t("qbank.home.questions", { n: count })}
             <span
-              className="text-2xs px-1.5 py-0.5 rounded font-semibold"
+              className="text-2xs px-1.5 py-0.5 rounded font-semibold whitespace-nowrap shrink-0"
               style={{ backgroundColor: `color-mix(in oklch, ${meta.color} 12%, transparent)`, color: meta.color }}
             >
               {t(`engine.${node.type}` as any)}

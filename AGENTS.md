@@ -152,7 +152,7 @@ Every hub view (Dashboard, Learn, Profile, Settings desktop, QBank hub, Flashcar
 - **`osler-page`** — outer scroll wrapper with thin scrollbar styling and mobile bottom-tab-bar padding. Replaces the previous hand-rolled `h-full overflow-y-auto` + tabbar-padding utility string.
 - **`osler-page__inner`** — centered content column at `max-w-5xl`. Use `__inner--wide` (`max-w-6xl`) for media-heavy views (Dashboard, Videos) and `__inner--narrow` (`max-w-4xl`) for text-heavy views (Profile, Settings).
 - **Standard padding**: `px-4 md:px-6 lg:px-8 py-6 md:py-8`. The previous `py-4 sm:py-6` and `py-3` variants are gone — every hub view uses `py-6 md:py-8` for consistent vertical rhythm.
-- **Standard max-widths**: `max-w-4xl` (narrow) / `max-w-5xl` (default) / `max-w-6xl` (wide) / `max-w-7xl` (extra-wide, used by QBank hub only). Never introduce a new max-width without adding it as a new `.osler-page__inner--*` variant.
+- **Standard max-widths**: `max-w-4xl` (narrow) / `max-w-5xl` (default) / `max-w-6xl` (wide) / `max-w-7xl` (extra-wide, currently unused — the QBank hub aligns its header, tab strip and content on `max-w-5xl`). Never introduce a new max-width without adding it as a new `.osler-page__inner--*` variant.
 - **Never** hardcode viewport arithmetic like `h-[calc(100vh-3.5rem)]` to subtract the app-shell header — it breaks if the header height changes. Use `h-full` and let the parent flexbox handle the layout.
 
 ### Page headers (`<PageHeader>`)

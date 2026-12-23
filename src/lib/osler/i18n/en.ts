@@ -702,6 +702,7 @@ export const en = {
     "qbank.home.subtitleTracker": "Your attempts, mistakes and flags in one place.",
     "qbank.home.subtitleReview": "Fix mistakes first, then the material that matters most.",
     "qbank.home.browse": "Browse",
+    "qbank.home.replayGuide": "Replay the Q-Bank guide",
     "qbank.home.cardActions": "Actions for {title}",
     "qbank.home.loadFailedTitle": "Could not load this pack",
     "qbank.home.loadFailedBody": "Check your connection and try again.",
