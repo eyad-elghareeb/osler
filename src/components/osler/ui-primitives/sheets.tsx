@@ -654,6 +654,11 @@ export function SwipeableSideSheetContent({
   // dismiss (below); if that tap's click does not reopen, this resumes
   // the exit so the sheet does not hang mid-screen, tap-through forever.
   const resumeExitTimer = React.useRef<number | null>(null);
+  // Radix defers onPointerDownOutside to the click, by which time a
+  // reopen tap has already rendered and cleared exiting - the deferred
+  // dismiss then closed the reopened sheet. A reopen signal suppresses
+  // that one deferred dismiss.
+  const suppressDismissUntil = React.useRef(0);
   const cancelExit = (keepScrimThrough = false) => {
     exitRef.current?.cancel();
     exitRef.current = null;
@@ -839,6 +844,7 @@ export function SwipeableSideSheetContent({
     // drops the resume-exit timer that tap scheduled, and settling home
     // is owed either way - a flight stopped at pointerdown left the
     // surface hanging at its live position.
+    suppressDismissUntil.current = performance.now() + 500;
     cancelExit();
     settleHome(x.getVelocity());
     // cancelExit/settleHome read refs and stable setters only.
@@ -967,6 +973,9 @@ export function SwipeableSideSheetContent({
         // and body lock are released above); the handlers below keep that
         // tap from losing the race against the flight itself.
         onPointerDownOutside={(e) => {
+          if (!exiting && performance.now() < suppressDismissUntil.current) {
+            e.preventDefault();
+          }
           if (exiting) {
             // Stop the flight synchronously, before the tap's click: the
             // spring crosses the edge ~100ms after release, and a reopen
