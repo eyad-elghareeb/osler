@@ -12,8 +12,18 @@
  * horizontal arrow icons (`ArrowLeft`, `ArrowRight`, `ChevronLeft`,
  * `ChevronRight`, `MoveLeft`, `MoveRight`) whose own tag or the three lines
  * around it mention a navigation key (`next`, `prev`, `back`, `forward`,
- * `continue`, `advance`). A chevron in a vertical accordion, a decorative
- * arrow, or an arrow used as a bullet is not flagged.
+ * `continue`, `advance`). A decorative arrow or an arrow used as a bullet is
+ * not flagged.
+ *
+ * Rotating disclosure chevrons are the second population. Closed, one points
+ * along the reading direction; open, it points down in both languages. That
+ * takes two mirrored halves: the icon flips (`rtl-flip-x`) AND a wrapper
+ * rotation reverses sign (`rtl ? -90 : 90`). Either half alone is wrong in
+ * Arabic — no flip leaves the closed chevron pointing right, and a flipped
+ * icon under an unreversed +90 wrapper points up when open. So a chevron
+ * rotating ±90 needs an RTL guard nearby, and a Motion `animate` rotate to
+ * ±90 needs the `rtl ? -90` reversal on the same line. A `ChevronDown`
+ * rotating 180 (down ↔ up) is direction-agnostic and stays unflagged.
  *
  * The guard can be the repo's own `.rtl-flip-x` utility (which mirrors the icon
  * with `scaleX(-1)` under `html[dir="rtl"]`), a Tailwind `rtl:` variant, or an
@@ -29,7 +39,11 @@ import { fileURLToPath } from "node:url";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ROOTS = ["src/components/osler", "src/app"];
 const ICON = /<(ArrowRight|ArrowLeft|ChevronRight|ChevronLeft|MoveRight|MoveLeft)\b/;
+const CHEVRON = /<(ChevronRight|ChevronLeft|ChevronDown|ChevronUp)\b/;
+const ROTATE_90 = /-?rotate-90\b/;
+const MOTION_ROTATE = /animate=\{\{\s*rotate:/;
 const NAV_KEY = /"[a-zA-Z.]*(next|prev|back|forward|continue|advance)[a-zA-Z.]*"/i;
+const RTL_GUARD = /(rtl-flip-x|\brtl:|rtl &&)/;
 const OPT_OUT = "rtl-icon-ok";
 
 function files(dir, acc = []) {
@@ -48,19 +62,32 @@ for (const root of ROOTS) {
   for (const file of files(join(ROOT, root))) {
     const lines = readFileSync(file, "utf8").split("\n");
     lines.forEach((line, i) => {
-      if (!ICON.test(line) || line.includes(OPT_OUT)) return;
+      if (line.includes(OPT_OUT)) return;
+      // A Motion wrapper rotating a disclosure chevron: the rotation sign
+      // has to reverse in RTL, or the mirrored icon ends up pointing up.
+      if (MOTION_ROTATE.test(line) && /\b90\b/.test(line)) {
+        checked++;
+        if (!/rtl \? -90/.test(line)) {
+          failures.push(
+            `${relative(ROOT, file)}:${i + 1} — disclosure rotation with no RTL sign reversal (want rtl ? -90 : 90): ${line.trim().slice(0, 90)}`,
+          );
+        }
+        return;
+      }
+      if (!ICON.test(line) && !CHEVRON.test(line)) return;
       const context = lines.slice(Math.max(0, i - 3), i + 4).join(" ");
       // A horizontal arrow is directional by definition, nav key or not: the
       // OSCE pack card's "open" arrow pointed right in Arabic for exactly the
-      // reason this check used to require a nav key nearby. Chevrons stay
-      // nav-key-gated — most of them are disclosure/expand affordances whose
-      // rotation, not mirroring, carries the meaning.
+      // reason this check used to require a nav key nearby. A chevron that
+      // rotates ±90 is a disclosure affordance whose closed direction
+      // mirrors, so it is checked too; other chevrons stay nav-key-gated.
       const isArrow = /^<(ArrowRight|ArrowLeft|MoveRight|MoveLeft)\b/.test(line.trim());
-      if (!isArrow && !NAV_KEY.test(context)) return;
+      const isDisclosure = CHEVRON.test(line) && ROTATE_90.test(context);
+      if (!isArrow && !isDisclosure && !(ICON.test(line) && NAV_KEY.test(context))) return;
       checked++;
-      if (!/(rtl-flip-x|\brtl:|rtl &&)/.test(context)) {
+      if (!RTL_GUARD.test(context)) {
         failures.push(
-          `${relative(ROOT, file)}:${i + 1} — directional arrow with no RTL guard: ${line.trim().slice(0, 90)}`,
+          `${relative(ROOT, file)}:${i + 1} — ${isDisclosure ? "rotating disclosure chevron" : "directional arrow"} with no RTL guard: ${line.trim().slice(0, 90)}`,
         );
       }
     });
@@ -68,8 +95,8 @@ for (const root of ROOTS) {
 }
 
 if (failures.length) {
-  console.error(`\naudit:rtl-icons — FAILED (${failures.length} of ${checked} directional arrows)\n`);
+  console.error(`\naudit:rtl-icons — FAILED (${failures.length} of ${checked} directional/disclosure icons)\n`);
   for (const f of failures) console.error(`  - ${f}`);
   process.exit(1);
 }
-console.log(`ok: ${checked} directional arrow icon(s) mirror in RTL`);
+console.log(`ok: ${checked} directional/disclosure icon(s) mirror in RTL`);

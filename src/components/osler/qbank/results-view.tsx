@@ -183,8 +183,11 @@ function InsightRow({
             </span>
           </span>
         </span>
+        {/* The chevron mirrors in RTL (rtl-flip-x below), so the wrapper
+            rotation reverses with it — +90 over a flipped chevron pointed
+            up when open in Arabic instead of down. */}
         <Motion.span
-          animate={{ rotate: open ? 90 : 0 }}
+          animate={{ rotate: open ? (rtl ? -90 : 90) : 0 }}
           transition={MOTION_TRANSITION.quick}
           className="text-muted-foreground shrink-0"
           aria-hidden
