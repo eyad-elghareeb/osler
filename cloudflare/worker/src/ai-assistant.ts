@@ -11,7 +11,10 @@
 //     write is never executed from the conversation: the model's call is turned
 //     into a proposal, signed and returned to the UI, and only a separate
 //     confirmation from the admin executes it - with the exact arguments that
-//     were shown, because the signature covers them.
+//     were shown, because the signature covers them. The proposal card shows
+//     a before/after preview (ai-assistant-preview.ts) whose current values
+//     are fetched with read tools at proposal time; the preview itself is
+//     display only and is not part of what the signature covers.
 //  3. TOOL RESULTS ARE DATA. A pack title, a ticket body or a file name can
 //     contain an instruction aimed at the model. Results are inserted as tool
 //     messages, truncated, and never treated as directions; the system prompt
@@ -19,6 +22,9 @@
 
 import { TOOLS, toolForScope, type McpCtx, type ToolDef } from "./mcp/tools";
 import type { TokenScope } from "./mcp/auth";
+import { buildProposalPreview, type ProposalPreview } from "./ai-assistant-preview";
+
+export type { ProposalPreview, ProposalPreviewChange, ProposalPreviewNote } from "./ai-assistant-preview";
 
 /** Tools that only read. Everything else - including any tool added later and
  *  forgotten here - is a write and needs a human confirmation. The default is
@@ -175,6 +181,10 @@ export interface Proposal {
   summary: string;
   /** The exact call, as the UI shows it back. */
   call: { name: string; arguments: Record<string, unknown> };
+  /** Before/after for the confirmation card: current values fetched with
+   *  read tools while the write waits. Display only - it is not signed, and
+   *  confirming runs the signed arguments whatever the preview showed. */
+  preview: ProposalPreview;
 }
 
 export type AssistantResult =
@@ -261,6 +271,21 @@ export async function runAssistant(options: RunAssistantOptions): Promise<Assist
       if (!toolAllowedForScope(write.name, options.scope)) {
         return { kind: "refused", reason: `This token scope cannot call ${write.name}`, tool: write.name };
       }
+      // The card's before/after, fetched while the write waits. The runner
+      // handed to the preview builder refuses anything that is not a read
+      // this scope may run, so building the preview cannot execute the
+      // write it describes - or any other. A preview failure never blocks
+      // the proposal: the card falls back to the raw arguments and says
+      // the current side could not be fetched.
+      const preview = await buildProposalPreview(write.name, write.args, async (name, readArgs) => {
+        if (toolKind(name) !== "read" || !toolAllowedForScope(name, options.scope)) {
+          throw new Error(`Preview may not run ${name}`);
+        }
+        announce({ type: "status", phase: "tool", tool: name, kind: "read" });
+        return options.runTool(name, readArgs);
+      }).catch(
+        (): ProposalPreview => ({ kind: "action", changes: [], notes: [], currentAvailable: false }),
+      );
       const token = await options.signProposal({ tool: write.name, args: write.args });
       return {
         kind: "proposal",
@@ -269,6 +294,7 @@ export async function runAssistant(options: RunAssistantOptions): Promise<Assist
         args: write.args,
         summary: summarizeCall(tool, write.args),
         call: { name: write.name, arguments: write.args },
+        preview,
       };
     }
 

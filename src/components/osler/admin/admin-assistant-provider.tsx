@@ -20,7 +20,11 @@ import { isAdminRole } from "@/lib/osler/roles";
 import * as React from "react";
 import { aiApi } from "@/components/osler/admin/admin-api";
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
-import type { AssistantActivity } from "@/components/osler/admin/admin-assistant-protocol";
+import {
+  parseAssistantPreview,
+  type AssistantActivity,
+  type AssistantPreview,
+} from "@/components/osler/admin/admin-assistant-protocol";
 
 export interface AssistantMessage {
   id: string;
@@ -36,6 +40,8 @@ export interface AssistantProposal {
   args: Record<string, unknown>;
   summary: string;
   call: { name: string; arguments: Record<string, unknown> };
+  /** Before/after preview for the card, or null from an older worker. */
+  preview: AssistantPreview | null;
 }
 
 interface AssistantState {
@@ -178,6 +184,7 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
             args: result.args,
             summary: result.summary,
             call: result.call,
+            preview: parseAssistantPreview(result.preview),
           });
           // The card carries the summary, because the card is what the admin
           // acts on. Repeating it in a bubble above it says the same thing

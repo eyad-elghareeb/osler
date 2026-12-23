@@ -14,7 +14,7 @@ import { isAdminRole } from "@/lib/osler/roles";
 import * as React from "react";
 import { usePathname } from "next/navigation";
 import { AnimatePresence, m as Motion } from "framer-motion";
-import { Bot, Bug, Check, ChevronDown, ChevronUp, Download, Loader2, Search, Send, Ticket, Trash2, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Bot, Bug, Check, ChevronDown, ChevronUp, Download, Loader2, Search, Send, Ticket, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -39,7 +39,9 @@ import {
 import {
   assistantToolLabelKey,
   humanizeToolName,
+  redactProposalArgsForDisplay,
   type AssistantActivity,
+  type AssistantPreviewChange,
 } from "@/components/osler/admin/admin-assistant-protocol";
 import type { StringKey } from "@/lib/osler/i18n";
 import { MOTION_DURATION, MOTION_EASE, MOTION_SPRING } from "@/lib/osler/motion";
@@ -96,6 +98,77 @@ function alertPrompt(
         days: alert.ageDays,
       })
     : t("admin.assistant.alert.repeatedErrorPrompt", { count: alert.count });
+}
+
+/** One side of a preview row: the value, "hidden" for a credential-shaped
+ *  field, or the none mark for a field that is not set on that side. */
+function PreviewValue({
+  t,
+  value,
+  hidden,
+}: {
+  t: (key: StringKey, params?: Record<string, string | number>) => string;
+  value: string | null;
+  hidden?: true;
+}) {
+  if (hidden) return <span className="italic text-muted-foreground">{t("admin.assistant.preview.hidden")}</span>;
+  if (value === null) return <span className="text-muted-foreground">{t("admin.assistant.preview.none")}</span>;
+  return <span style={{ unicodeBidi: "isolate", overflowWrap: "anywhere" }}>{value}</span>;
+}
+
+/** A before/after row. A context row - the same on both sides, naming the
+ *  pack or folder the change acts on - renders as one value instead of a
+ *  change that changes nothing. */
+function PreviewChangeRow({
+  t,
+  change,
+}: {
+  t: (key: StringKey, params?: Record<string, string | number>) => string;
+  change: AssistantPreviewChange;
+}) {
+  const isContext =
+    change.before === change.after && !change.beforeHidden && !change.afterHidden && !change.changed;
+  return (
+    <li className="rounded-lg bg-background/60 px-2 py-1.5">
+      <p
+        dir="auto"
+        style={{ unicodeBidi: "isolate", overflowWrap: "anywhere" }}
+        className="text-start font-[var(--font-code)] text-[11px] text-muted-foreground"
+      >
+        {change.label}
+      </p>
+      {change.changed ? (
+        <p className="mt-0.5 text-[11px] font-medium text-muted-foreground">
+          {t("admin.assistant.preview.changed")}
+        </p>
+      ) : null}
+      {isContext ? (
+        <p className="mt-0.5 whitespace-pre-wrap break-words text-xs">
+          <PreviewValue t={t} value={change.after} />
+        </p>
+      ) : (
+        <div className="mt-1 grid grid-cols-[1fr_auto_1fr] items-start gap-1.5">
+          <div className="min-w-0 rounded border-s-2 border-destructive/50 bg-destructive-soft px-1.5 py-1">
+            <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+              {t("admin.assistant.preview.before")}
+            </p>
+            <p className="whitespace-pre-wrap break-words text-xs">
+              <PreviewValue t={t} value={change.before} hidden={change.beforeHidden} />
+            </p>
+          </div>
+          <ArrowRight className="rtl-flip-x mt-3 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <div className="min-w-0 rounded border-s-2 border-success/60 bg-success-soft px-1.5 py-1">
+            <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+              {t("admin.assistant.preview.after")}
+            </p>
+            <p className="whitespace-pre-wrap break-words text-xs">
+              <PreviewValue t={t} value={change.after} hidden={change.afterHidden} />
+            </p>
+          </div>
+        </div>
+      )}
+    </li>
+  );
 }
 
 export function AdminAssistantWindow() {
@@ -619,28 +692,101 @@ export function AdminAssistantWindow() {
         ))}
 
         {assistant.proposal ? (
-          <div className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-3">
-            <p className="text-xs font-semibold">{t("admin.assistant.proposalTitle")}</p>
+          <div className="rounded-xl border border-warning/40 bg-warning-soft p-3">
+            <div className="flex items-center gap-2">
+              <p className="text-xs font-semibold">{t("admin.assistant.proposalTitle")}</p>
+              {assistant.proposal.preview ? (
+                <span
+                  className={cn(
+                    "rounded-full px-2 py-0.5 text-[11px] font-medium",
+                    assistant.proposal.preview.kind === "delete"
+                      ? "bg-destructive-soft text-destructive"
+                      : "bg-background/60 text-foreground",
+                  )}
+                >
+                  {t(`admin.assistant.preview.${assistant.proposal.preview.kind}` as StringKey)}
+                </span>
+              ) : null}
+            </div>
             <p className="mt-1 text-xs text-muted-foreground">{assistant.proposal.summary}</p>
-            {/* Code is code in both languages: the block is LTR whatever the
-                page direction, and it wraps rather than clipping, because an
-                admin has to be able to read the whole argument before saying
-                yes to it. */}
-            <pre
-              dir="ltr"
-              style={{ unicodeBidi: "isolate", overflowWrap: "anywhere" }}
-              // No height cap: the transcript scrolls, and a card an admin has
-              // to read in full before saying yes should be as tall as it needs.
-              className="mt-2 rounded bg-background/60 p-2 text-start text-[11px] leading-snug whitespace-pre-wrap break-words"
-            >
-              {assistant.proposal.call.name}({JSON.stringify(assistant.proposal.call.arguments, null, 2)})
-            </pre>
+            {assistant.proposal.preview?.changes.length ? (
+              <ul className="mt-2 space-y-1.5">
+                {assistant.proposal.preview.changes.map((change, index) => (
+                  <PreviewChangeRow key={`${change.label}-${index}`} t={t} change={change} />
+                ))}
+              </ul>
+            ) : null}
+            {assistant.proposal.preview && !assistant.proposal.preview.currentAvailable ? (
+              <p className="mt-2 flex items-start gap-1.5 text-[11px] text-foreground">
+                <AlertTriangle className="mt-0.5 size-3 shrink-0 text-warning" aria-hidden="true" />
+                <span>{t("admin.assistant.preview.currentUnavailable")}</span>
+              </p>
+            ) : assistant.proposal.preview?.changes.length ? (
+              <p className="mt-2 text-[11px] text-muted-foreground">{t("admin.assistant.preview.currentAsOf")}</p>
+            ) : null}
+            {assistant.proposal.preview?.notes.length ? (
+              <ul className="mt-1.5 space-y-1">
+                {assistant.proposal.preview.notes.map((note, index) => (
+                  <li key={`${note.code}-${index}`} className="flex items-start gap-1.5 text-[11px] text-foreground">
+                    <AlertTriangle className="mt-0.5 size-3 shrink-0 text-warning" aria-hidden="true" />
+                    <span>
+                      {t(`admin.assistant.preview.note.${note.code}` as StringKey, { count: note.count ?? 0 })}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {/* The exact call stays on the card for audit, folded behind the
+                readable preview when there is one. Credential-shaped fields
+                and data-URI payloads are redacted in the display copy; the
+                signed arguments the confirmation runs are untouched. Code
+                is LTR in both languages and wraps rather than clipping. */}
+            {assistant.proposal.preview ? (
+              <details className="mt-2">
+                <summary className="cursor-pointer text-[11px] font-medium text-muted-foreground">
+                  {t("admin.assistant.preview.rawArguments")}
+                </summary>
+                <pre
+                  dir="ltr"
+                  style={{ unicodeBidi: "isolate", overflowWrap: "anywhere" }}
+                  className="mt-1.5 rounded bg-background/60 p-2 text-start text-[11px] leading-snug whitespace-pre-wrap break-words"
+                >
+                  {assistant.proposal.call.name}(
+                  {JSON.stringify(redactProposalArgsForDisplay(assistant.proposal.call.arguments), null, 2)})
+                </pre>
+              </details>
+            ) : (
+              <pre
+                dir="ltr"
+                style={{ unicodeBidi: "isolate", overflowWrap: "anywhere" }}
+                className="mt-2 rounded bg-background/60 p-2 text-start text-[11px] leading-snug whitespace-pre-wrap break-words"
+              >
+                {assistant.proposal.call.name}(
+                {JSON.stringify(redactProposalArgsForDisplay(assistant.proposal.call.arguments), null, 2)})
+              </pre>
+            )}
             <div className="mt-2 flex gap-2">
-              <Button size="sm" onClick={() => void assistant.confirm()} disabled={assistant.busy}>
+              <Button
+                size="sm"
+                variant={assistant.proposal.preview?.kind === "delete" ? "destructive" : "default"}
+                onClick={() => {
+                  haptic("light");
+                  void assistant.confirm();
+                }}
+                disabled={assistant.busy}
+              >
                 {assistant.busy ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}
                 <span className="ms-1">{t("admin.assistant.confirm")}</span>
               </Button>
-              <Button size="sm" variant="outline" onClick={assistant.cancel} disabled={assistant.busy}>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  haptic("selection");
+                  assistant.cancel();
+                }}
+                disabled={assistant.busy}
+              >
                 <X className="size-4" />
                 <span className="ms-1">{t("admin.assistant.cancel")}</span>
               </Button>
