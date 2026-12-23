@@ -34,6 +34,7 @@ const {
   writtenGrade,
   WRITTEN_GRADE_BANDS,
   DEFAULT_WRITTEN_GRADE_MODE,
+  buildUserPrompt,
 } = createRequire(import.meta.url)(`../${OUT}`);
 
 const failures = [];
@@ -202,6 +203,29 @@ eq(
   "malformed rubric rows are dropped, never coerced",
 );
 eq(normalizeEvaluation({ score: 50, rubric: "none" }, "t").rubric, null, "a non-array rubric is no rubric");
+eq(
+  normalizeEvaluation({ score: 50, rubric: [{ index: 1, met: true }, { index: 1, met: false }] }, "t").rubric,
+  [{ index: 1, met: true }],
+  "a duplicated rubric index keeps its first verdict",
+);
+// The criteria in the prompt are labelled with the 0-based index the model
+// echoes back and the card looks up. Numbering them 1..N shifted every tick
+// one criterion down and hid the last line entirely.
+const prompt = buildUserPrompt("Q", "M", ["first criterion", "second criterion"], "A");
+eq(prompt.includes("[0] first criterion"), true, "the first criterion is labelled [0]");
+eq(prompt.includes("[1] second criterion"), true, "the second criterion is labelled [1]");
+eq(prompt.includes("1. first criterion"), false, "criteria are not numbered from 1");
+// Non-string strengths/gaps entries must not print as "null"/"[object Object]".
+eq(
+  normalizeEvaluation({ score: 80, strengths: ["clear", null, { text: "x" }, 42, "  "], gaps: [undefined, "doses"] }, "t").strengths,
+  ["clear"],
+  "only string strengths survive",
+);
+eq(
+  normalizeEvaluation({ score: 80, gaps: [undefined, "doses"] }, "t").gaps,
+  ["doses"],
+  "only string gaps survive",
+);
 eq(normalizeEvaluation({ score: 50, rubric: [] }, "t").rubric, [], "an empty rubric stays empty");
 
 // --- full mode is a superset, not a parallel type --------------------------

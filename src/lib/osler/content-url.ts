@@ -80,8 +80,16 @@ export function manifestUrl(folder: string): string {
  *  for callers that build file URLs by concatenating a base + filename. */
 export function cacheBust(url: string): string {
   const version = currentContentVersion();
-  if (!version || url.includes("v=")) return url;
-  return `${url}${url.includes("?") ? "&" : "?"}v=${encodeURIComponent(version)}`;
+  if (!version) return url;
+  // Only a real `v` query parameter counts as already-busted: a path or
+  // parameter merely containing "v=" (a file named `rev=2.json`, a `?rev=`
+  // param) used to suppress the stamp and serve stale content. The stamp
+  // also goes before any `#fragment`, never after it.
+  const hashAt = url.indexOf("#");
+  const base = hashAt === -1 ? url : url.slice(0, hashAt);
+  const fragment = hashAt === -1 ? "" : url.slice(hashAt);
+  if (/[?&]v=/.test(base)) return url;
+  return `${base}${base.includes("?") ? "&" : "?"}v=${encodeURIComponent(version)}${fragment}`;
 }
 
 /** Resolve a preferred content file URL (data files, images, articles).

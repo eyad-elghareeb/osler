@@ -77,6 +77,10 @@ eq(mediaFileUrl("videos", "v1/a.mp4"), "/osler-content/videos/v1/a.mp4", "a medi
 eq(cacheBust("/x/a.json"), `/x/a.json?v=${VERSION}`, "cacheBust appends to a plain URL");
 eq(cacheBust("/x/a.json?k=1"), `/x/a.json?k=1&v=${VERSION}`, "cacheBust appends to a URL that already has a query");
 eq(cacheBust("/x/a.json?v=9"), "/x/a.json?v=9", "cacheBust leaves an already-busted URL alone");
+eq(cacheBust("/x/rev=2.json"), `/x/rev=2.json?v=${VERSION}`, "a path containing v= is not already busted");
+eq(cacheBust("/x/a.json?rev=2"), `/x/a.json?rev=2&v=${VERSION}`, "a rev= parameter is not a v= parameter");
+eq(cacheBust("/x/a.json#page=2"), `/x/a.json?v=${VERSION}#page=2`, "the stamp goes before the fragment");
+eq(cacheBust("/x/a.json?v=9#page=2"), "/x/a.json?v=9#page=2", "an already-busted fragment URL is left alone");
 
 // --- cloud-enabled instance ------------------------------------------------
 process.env.NEXT_PUBLIC_CLOUD_API_URL = "https://worker.example.test";
