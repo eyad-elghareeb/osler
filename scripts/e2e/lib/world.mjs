@@ -770,6 +770,8 @@ export function answer(route, url, world, role, overrides = {}) {
   if (path.endsWith("/admin/instance/version")) return jsonBody(route, 200, JSON.stringify({ version: "0.3.0", codeVersion: "dev", schemaVersion: "0025" }));
   if (path.endsWith("/admin/entitlements")) return jsonBody(route, 200, JSON.stringify({ entitlements: [], total: 0 }));
   if (path.endsWith("/admin/question-banks")) return jsonBody(route, 200, JSON.stringify({ banks: [], total: 0 }));
+  // Student bank list (cloud.ts fetchQuestionBanks): { banks: D1Bank[] }.
+  if (path.endsWith("/v1/question-banks")) return jsonBody(route, 200, JSON.stringify({ banks: [] }));
 
   // ── Sync, exams, notifications ──
   if (path === "/v1/sync" || path.endsWith("/v1/sync")) {

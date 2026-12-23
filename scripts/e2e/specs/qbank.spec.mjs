@@ -855,7 +855,10 @@ export const qbankSpec = {
 
           if (frames.clickAt === null) throw new Error("the reopen was never dispatched, so nothing was measured");
           const sheetAtClick = frames.xs.slice(0, frames.clickAt).at(-1);
-          if (sheetAtClick === null || sheetAtClick === undefined || sheetAtClick >= frames.width - 2 || frames.clickState !== "open") {
+          // Within 80px of the edge the spring's own momentum carries it
+          // past the edge before the reversal, however correct the
+          // reopen is; that attempt clicked too late to judge.
+          if (sheetAtClick === null || sheetAtClick === undefined || sheetAtClick >= frames.width - 80 || frames.clickState !== "open") {
             // The exit finished (or had already flown past the edge)
             // before the click landed: nothing about the mid-exit reopen
             // was measured, and a reopen from the edge after a finished
