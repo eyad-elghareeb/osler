@@ -55,6 +55,10 @@ eq(chunkItems(nineteen).map((c) => c.length), [10, 9], "19 answers are two reque
 const prompt = buildBulkPrompt([item("q1"), item("q2")]);
 eq(prompt.includes("id=q1") && prompt.includes("id=q2"), true, "each answer is labelled with its own id");
 eq(prompt.includes("S q1") && prompt.includes("S q2"), true, "each answer carries its own text");
+// Criteria carry their 0-based bracketed index: that is what the model echoes
+// back and what the verdict card looks up, so 1..N numbering shifted ticks.
+eq(prompt.includes("[0] c1") && prompt.includes("[1] c2"), true, "criteria are labelled with 0-based indices");
+eq(prompt.includes("1. c1"), false, "criteria are not numbered from 1");
 
 // --- matching: by id, never by position ------------------------------------
 const requested = [item("q1"), item("q2"), item("q3")];
