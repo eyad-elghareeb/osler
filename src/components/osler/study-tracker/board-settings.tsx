@@ -11,6 +11,7 @@ import { Trash2 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
+import { rovingKeyDown } from "@/lib/osler/roving-focus";
 import {
   TRACKER_COLORS,
   addField,
@@ -41,15 +42,17 @@ function pickNextColor(options: Array<{ color: TrackerColor }>): TrackerColor {
 }
 
 function ColorPicker({ value, onChange, className }: { value: TrackerColor; onChange: (c: TrackerColor) => void; className?: string }) {
+  const { t } = useI18n();
   return (
-    <div className={cn("flex flex-wrap items-center gap-1", className)} role="radiogroup">
+    <div className={cn("flex flex-wrap items-center gap-1", className)} role="radiogroup" aria-label={t("studyTracker.settings.color")} onKeyDown={rovingKeyDown('[role="radio"]')}>
       {TRACKER_COLORS.map((c) => (
         <button
           key={c}
           type="button"
           role="radio"
           aria-checked={c === value}
-          aria-label={c}
+          tabIndex={c === value ? 0 : -1}
+          aria-label={t(`studyTracker.color.${c}` as "studyTracker.color.primary")}
           onClick={() => onChange(c)}
           className={cn(
             "size-5 shrink-0 rounded-full transition-transform",

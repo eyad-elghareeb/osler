@@ -27,6 +27,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { errText } from "@/components/osler/admin/admin-api";
 import { SegmentedControl, SectionHeading } from "@/components/osler/ui-primitives";
 import { haptic } from "@/lib/osler/native";
+import { rovingKeyDown } from "@/lib/osler/roving-focus";
 import { useToast } from "@/hooks/use-toast";
 import { ensureUiLang } from "@/lib/osler/i18n";
 import {
@@ -306,7 +307,10 @@ export function AdvancedExport() {
         key={value}
         type="button"
         role="tab"
+        id={`export-tab-${value}`}
         aria-selected={active}
+        aria-controls="export-panel"
+        tabIndex={active ? 0 : -1}
         onClick={() => { haptic("selection"); setFormat(value); }}
         className={
           active
@@ -323,7 +327,7 @@ export function AdvancedExport() {
   return (
     <div className="space-y-4">
       {/* Format tabs — the selection and the tag filter are shared by both. */}
-      <div role="tablist" aria-label={t("admin.export.format")} className="flex gap-1 border-b border-border">
+      <div role="tablist" aria-label={t("admin.export.format")} onKeyDown={rovingKeyDown('[role="tab"]')} className="flex gap-1 border-b border-border">
         {tabButton("pdf", t("admin.export.format.pdf"), FileText)}
         {tabButton("csv", t("admin.export.format.csv"), FileSpreadsheet)}
       </div>
@@ -337,7 +341,7 @@ export function AdvancedExport() {
         </div>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div role="tabpanel" id="export-panel" aria-labelledby={`export-tab-${format}`} className="grid gap-4 lg:grid-cols-2">
         <div className="space-y-4">
           <SourcePicker
             sources={sources}
