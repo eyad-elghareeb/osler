@@ -8,6 +8,7 @@ import { rubricEarnedPoints, rubricTotalPoints, type RubricItem } from "./types"
 import { rubricText } from "./qbank-pool";
 import { geminiRequest, hasGeminiAccess } from "./gemini-transport";
 import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
+import { getConfig } from "./config";
 
 // Resolve at CALL time: config may load after this module is evaluated.
 export const WRITTEN_PASSING_PERCENT = 50;
@@ -147,7 +148,15 @@ export function clearApiKey(): boolean {
 
 export function getSelectedModel(): string {
   if (typeof window === "undefined") return DEFAULT_GEMINI_MODEL;
-  return readLocal(STORAGE_KEYS.model) ?? DEFAULT_GEMINI_MODEL;
+  const stored = readLocal(STORAGE_KEYS.model);
+  if (stored) return stored;
+  // No student choice yet: the instance default (`defaults.ai.model`),
+  // then the built-in. A stored choice always wins.
+  try {
+    return getConfig().defaults.ai.model || DEFAULT_GEMINI_MODEL;
+  } catch {
+    return DEFAULT_GEMINI_MODEL;
+  }
 }
 
 export function setSelectedModel(modelId: string): boolean {

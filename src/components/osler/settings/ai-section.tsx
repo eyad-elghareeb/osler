@@ -19,6 +19,7 @@ import {
   DEFAULT_GEMINI_LIVE_MODEL,
 } from "@/lib/osler/gemini-models";
 import { geminiApiBase } from "@/lib/osler/gemini-url";
+import { getConfig } from "@/lib/osler/config";
 import { toast } from "@/hooks/use-toast";
 
 const STORAGE_KEYS = {
@@ -44,7 +45,7 @@ interface AiFormState {
 function loadAiForm(): AiFormState {
   return {
     apiKey: readLocal(STORAGE_KEYS.apiKey) ?? "",
-    model: readLocal(STORAGE_KEYS.model) ?? DEFAULT_GEMINI_MODEL,
+    model: readLocal(STORAGE_KEYS.model) ?? (getConfig().defaults.ai.model || DEFAULT_GEMINI_MODEL),
     maxWait: readLocal(STORAGE_KEYS.maxWait) ?? "30",
   };
 }

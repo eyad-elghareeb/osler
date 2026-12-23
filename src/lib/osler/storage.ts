@@ -22,6 +22,7 @@
  */
 
 import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
+import { getConfig } from "./config";
 import { resetPatch } from "./exam-settings";
 import type { EngineType, ProgressResolution } from "./types";
 import type { AchievementRecord } from "./achievements";
@@ -3021,6 +3022,24 @@ function getDefaultQuestionAlign(): QuestionAlign {
   return "left";
 }
 
+/** Instance default for written grading (`defaults.ai.writtenGradeMode`). */
+function defaultWrittenGradeMode(): WrittenGradeMode {
+  try {
+    return getConfig().defaults.ai.writtenGradeMode === "full" ? "full" : "fast";
+  } catch {
+    return "fast";
+  }
+}
+
+/** Quiz settings for a student with no save yet, instance defaults applied. */
+function freshQuizSettings(): QuizSettings {
+  return {
+    ...DEFAULT_QUIZ_SETTINGS,
+    questionAlign: getDefaultQuestionAlign(),
+    writtenGradeMode: defaultWrittenGradeMode(),
+  };
+}
+
 const QUIZ_SETTINGS_KEY = "quiz-settings-v1";
 const QUIZ_SETTINGS_EVENT = "osler-quiz-settings-changed";
 const quizSettingsSubscribers = new Set<() => void>();
@@ -3035,7 +3054,7 @@ async function hydrateQuizSettings(): Promise<void> {
     const raw = await idbGet<QuizSettings>("settings", QUIZ_SETTINGS_KEY);
     cachedQuizSettings = raw
       ? { ...DEFAULT_QUIZ_SETTINGS, ...raw }
-      : { ...DEFAULT_QUIZ_SETTINGS, questionAlign: getDefaultQuestionAlign() };
+      : freshQuizSettings();
     // Fix any invalid weight values from older saves
     const validWeights = [400, 500, 600, 700];
     if (!validWeights.includes(cachedQuizSettings.fontWeight)) {
@@ -3053,10 +3072,12 @@ async function hydrateQuizSettings(): Promise<void> {
     if (cachedQuizSettings.interfaceMode !== "uworld") {
       cachedQuizSettings.interfaceMode = "osler";
     }
-    // Older saves predate the fast grading mode — they read as fast, which is
-    // the default for every student.
-    if (cachedQuizSettings.writtenGradeMode !== "full") {
-      cachedQuizSettings.writtenGradeMode = "fast";
+    // A save that predates the grading mode (or carries junk) has made no
+    // choice, so it reads as the instance default
+    // (`defaults.ai.writtenGradeMode`, itself defaulting to fast). An
+    // explicit student choice is stored as "fast"/"full" and is kept.
+    if (raw?.writtenGradeMode !== "full" && raw?.writtenGradeMode !== "fast") {
+      cachedQuizSettings.writtenGradeMode = defaultWrittenGradeMode();
     }
     // Only now is the store hydrated. Setting this before the read meant a
     // failed read latched: the defaults below became the student's settings for
@@ -3075,7 +3096,7 @@ if (typeof window !== "undefined") {
 
 export const quizSettings = {
   getSync(): QuizSettings {
-    if (!cachedQuizSettings) return { ...DEFAULT_QUIZ_SETTINGS, questionAlign: getDefaultQuestionAlign() };
+    if (!cachedQuizSettings) return freshQuizSettings();
     return { ...cachedQuizSettings };
   },
 
@@ -3087,7 +3108,7 @@ export const quizSettings = {
   async save(patch: Partial<QuizSettings>): Promise<QuizSettings> {
     await hydrateQuizSettings();
     const next: QuizSettings = {
-      ...(cachedQuizSettings ?? { ...DEFAULT_QUIZ_SETTINGS, questionAlign: getDefaultQuestionAlign() }),
+      ...(cachedQuizSettings ?? freshQuizSettings()),
       ...patch,
     };
     await idbPut("settings", QUIZ_SETTINGS_KEY, next);
@@ -3104,7 +3125,7 @@ export const quizSettings = {
   },
 
   async reset(examMode = false): Promise<QuizSettings> {
-    return quizSettings.save(resetPatch({ ...DEFAULT_QUIZ_SETTINGS, questionAlign: getDefaultQuestionAlign() }, examMode));
+    return quizSettings.save(resetPatch(freshQuizSettings(), examMode));
   },
 
   subscribe(cb: () => void): () => void {

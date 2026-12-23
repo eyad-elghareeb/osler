@@ -193,7 +193,7 @@ cargo run --release           # development
 
 ## 6. الثيمات
 
-إضافة `themes.custom[]` بتعرّف لوحات ببراندك. كل إدخال له `id` و `name` و `variant` (`"dark"` | `"light"`) وتجاوزات oklch اختيارية لكل رموز التصميم. انظر [`docs/hosting.md`](docs/hosting.md) لمثال.
+الثيمات الجاهزة (14 لوحة) في الكود (`src/lib/osler/themes.ts`) وتختار الافتراضي بـ `themes.default`. وإضافة `themes.custom[]` غير فاضية **بتستبدل** المجموعة كلها بلوحات ببراندك (غيابها أو فراغها يعني الجاهزة). كل إدخال له `id` و `name` و `variant` (`"dark"` | `"light"`) وتجاوزات oklch اختيارية لكل رموز التصميم. انظر [`docs/hosting.md`](docs/hosting.md) لمثال.
 
 ---
 

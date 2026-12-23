@@ -8,7 +8,7 @@ import { OslerI18nProvider } from "@/components/osler/i18n-provider";
 import { AnimationsProvider } from "@/components/osler/animations-provider";
 import { SerwistProvider } from "@/components/osler/serwist-provider";
 import { AnalyticsProvider } from "@/components/osler/analytics-provider";
-import { LANG_INIT_SCRIPT, UI_LANG_STORAGE_KEY } from "@/lib/osler/i18n";
+import { langInitScript, UI_LANG_STORAGE_KEY } from "@/lib/osler/i18n";
 import { getBuildTimeSiteConfig } from "@/lib/osler/config.server";
 import { FIRST_PAINT_CARD_CSS, FIRST_PAINT_CARD_SCRIPT } from "@/lib/osler/first-paint-card";
 
@@ -323,7 +323,7 @@ export default function RootLayout({
         <meta name="apple-mobile-web-app-title" content={siteShortName} />
         <meta name="mobile-web-app-title" content={siteShortName} />
         <meta name="format-detection" content="telephone=no" />
-        <script dangerouslySetInnerHTML={{ __html: LANG_INIT_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: langInitScript(siteConfig.defaultUiLang) }} />
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       <script dangerouslySetInnerHTML={{ __html: LOW_POWER_INIT_SCRIPT }} />
       <script dangerouslySetInnerHTML={{ __html: IOS_PWA_BLUR_FIX_SCRIPT }} />
@@ -350,7 +350,7 @@ export default function RootLayout({
          * legible even when the stylesheet is one of the files that broke.
          *
          * Copy is shipped in both languages and selected by <html lang>, which
-         * `LANG_INIT_SCRIPT` sets from the user's stored choice — pre-hydration
+         * `langInitScript` sets from the user's stored choice (or the instance default) — pre-hydration
          * markup cannot reach the i18n provider. */}
         <style>{BOOT_GATE_CSS}</style>
         <script dangerouslySetInnerHTML={{ __html: BOOT_GATE_SCRIPT }} />

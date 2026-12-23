@@ -177,8 +177,8 @@ Going from a fresh fork to a fully white-labelled instance:
 
 ### Theme
 
-- [ ] Add at least one custom theme in `themes.custom` with your brand colours
-- [ ] Set `themes.default` to your custom theme id
+- [ ] Pick a default theme: set `themes.default` to `dark`, `light`, or one of the 14 built-in palette ids in `src/lib/osler/themes.ts`
+- [ ] (Optional) Brand palettes of your own: a non-empty `themes.custom` array **replaces** the built-in set, so include every palette you want to offer
 
 ### Engines
 
