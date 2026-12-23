@@ -519,8 +519,8 @@ export function CreateTestTab({
               labels={{
                 back: t("qbank.home.allPacks"),
                 empty: t("qbank.home.noItems"),
-                folderCount: (n) => t("qbank.home.packsCount", { n }),
-                questionCount: (n) => t("qbank.home.questions", { n }),
+                folderCount: (n) => (n === 1 ? t("qbank.home.packsCountOne") : t("qbank.home.packsCount", { n })),
+                questionCount: (n) => (n === 1 ? t("qbank.home.questionsOne") : t("qbank.home.questions", { n })),
                 selectAll: t("qbank.home.selectAll"),
                 clearAll: t("qbank.create.clearSelection"),
               }}
