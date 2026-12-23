@@ -648,9 +648,17 @@ export function SwipeableSideSheetContent({
   // dismisses (already dismissing) and then acts on what it hit, so a row
   // tap reopens from the live position instead of after a finished exit.
   const [exiting, setExiting] = React.useState(false);
+  // An outside tap during the flight stops it and suppresses Radix's
+  // dismiss (below); if that tap's click does not reopen, this resumes
+  // the exit so the sheet does not hang mid-screen, tap-through forever.
+  const resumeExitTimer = React.useRef<number | null>(null);
   const cancelExit = (keepScrimThrough = false) => {
     exitRef.current?.cancel();
     exitRef.current = null;
+    if (resumeExitTimer.current !== null) {
+      window.clearTimeout(resumeExitTimer.current);
+      resumeExitTimer.current = null;
+    }
     if (!keepScrimThrough) setExiting(false);
   };
   // Radix's modal layer also locks the body (pointer-events: none) while
@@ -717,6 +725,7 @@ export function SwipeableSideSheetContent({
     () => () => {
       exitRef.current?.cancel();
       exitRef.current = null;
+      if (resumeExitTimer.current !== null) window.clearTimeout(resumeExitTimer.current);
     },
     [],
   );
@@ -822,9 +831,10 @@ export function SwipeableSideSheetContent({
     seenReopenSignal.current = reopenSignal;
     // Clear the tap-through scrim even when the flight was already
     // stopped at pointerdown: exiting stuck true left the reopened
-    // sheet's scrim and body lock released for good.
-    setExiting(false);
-    if (!exitRef.current) return;
+    // sheet's scrim and body lock released for good. cancelExit also
+    // drops the resume-exit timer that tap scheduled, and settling home
+    // is owed either way - a flight stopped at pointerdown left the
+    // surface hanging at its live position.
     cancelExit();
     settleHome(x.getVelocity());
     // cancelExit/settleHome read refs and stable setters only.
@@ -937,10 +947,17 @@ export function SwipeableSideSheetContent({
             // Stop the flight synchronously, before the tap's click: the
             // spring crosses the edge ~100ms after release, and a reopen
             // signal processed after finish() lost to its onClose. The
-            // dismiss itself proceeds (the sheet is leaving anyway), the
-            // click then reopens from the live position - and the scrim
-            // stays tap-through until then, or it would swallow that click.
+            // scrim stays tap-through until the click, or it would
+            // swallow it. Radix's own dismiss is suppressed: it raced the
+            // click's reopen and closed the sheet again after it had
+            // settled home. If the click does not reopen (the tap hit
+            // empty page), the exit resumes on the timer.
+            e.preventDefault();
             cancelExit(true);
+            resumeExitTimer.current = window.setTimeout(() => {
+              resumeExitTimer.current = null;
+              if (isOpenRef.current) flyOut(0, sheetRef.current?.offsetWidth ?? 0);
+            }, 400);
           }
           props.onPointerDownOutside?.(e);
         }}

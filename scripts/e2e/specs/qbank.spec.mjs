@@ -785,7 +785,7 @@ export const qbankSpec = {
             for (const type of ["pointerdown", "pointerup", "click"]) {
               document.addEventListener(type, (e) => {
                 const sheetEl = document.querySelector('[data-slot="sheet-content"]');
-                window.__e2eEvents.push(`${type}@${Math.round(e.clientX)},${Math.round(e.clientY)} target=${e.target?.getAttribute?.("aria-label") || e.target?.dataset?.slot || e.target?.tagName} sheet=${sheetEl ? `${sheetEl.getAttribute("data-state")}@${Math.round(sheetEl.getBoundingClientRect().x)}` : "gone"} bodyPE=${document.body.style.pointerEvents || "-"} overlayPE=${(() => { const o = document.querySelector('[data-slot="sheet-overlay"]'); return o ? `${getComputedStyle(o).pointerEvents}[${o.className}]` : "none-el"; })()}`);
+                window.__e2eEvents.push(`${type}@${Math.round(e.clientX)},${Math.round(e.clientY)} t=${Math.round(performance.now())} target=${e.target?.getAttribute?.("aria-label") || e.target?.dataset?.slot || e.target?.tagName} sheet=${sheetEl ? `${sheetEl.getAttribute("data-state")}@${Math.round(sheetEl.getBoundingClientRect().x)}` : "gone"} bodyPE=${document.body.style.pointerEvents || "-"} overlayPE=${getComputedStyle(document.querySelector('[data-slot="sheet-overlay"]') || document.body).pointerEvents}`);
               }, true);
             }
             document.addEventListener("click", (e) => {
@@ -812,11 +812,21 @@ export const qbankSpec = {
             h: detailsBox.height,
           });
 
-          // Swipe it away: horizontal, past the hook's 80px threshold.
+          // Swipe it away: horizontal, past the hook's 80px threshold, then
+          // a held pause before release. A flick's flight crosses the edge
+          // in ~100ms - less than dispatching the reopen click takes on a
+          // loaded runner, so every attempt measured a finished exit. A
+          // drag released from rest still commits (travel past the
+          // threshold) and its spring flight is the slower, wider window a
+          // real second tap actually has.
           await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
           await page.mouse.down();
-          await page.mouse.move(box.x + box.width / 2 + 220, box.y + box.height / 2, { steps: 10 });
+          await page.mouse.move(box.x + box.width / 2 + 140, box.y + box.height / 2, { steps: 14 });
+          await page.waitForTimeout(200);
           await page.mouse.up();
+          // Pre-position over the details control while the sheet flies:
+          // the reopen below is then a press, not a move plus a press.
+          await page.mouse.move(detailsBox.x + detailsBox.width / 2, detailsBox.y + detailsBox.height / 2);
 
           // The reopen is a REAL click, not a dispatched event, and it lands
           // immediately: the side-sheet commit makes the overlay
@@ -835,7 +845,8 @@ export const qbankSpec = {
             const el = document.querySelector('[data-slot="sheet-content"]');
             return !el || el.getBoundingClientRect().x > dx;
           }, detailsBox.x, { timeout: 3_000 }).catch(() => {});
-          await page.mouse.click(detailsBox.x + detailsBox.width / 2, detailsBox.y + detailsBox.height / 2);
+          await page.mouse.down();
+          await page.mouse.up();
 
           // Wait for the sheet to settle back (or the deadline to say it
           // never did), rather than sampling after a fixed sleep.
