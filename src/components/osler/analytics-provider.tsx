@@ -32,6 +32,7 @@ import {
   stopAnalytics,
   flush,
   subscribeAnalyticsState,
+  isBenignJsError,
   __internal,
 } from "@/lib/osler/analytics";
 
@@ -44,25 +45,6 @@ function readServerTiming(header: string | null): number | null {
   if (!match) return null;
   const ms = Math.round(Number(match[1]));
   return Number.isFinite(ms) ? ms : null;
-}
-
-/**
- * Errors thrown by a BROWSER EXTENSION, not by Osler.
- *
- * Extensions inject their own scripts into the page, and their failures land
- * in `window.onerror` like any other: a wallet extension writing to
- * `window.ethereum`, a Firefox extension reaching for `window.__firefox__`.
- * They are not Osler defects, but they arrive on our route and land in the
- * client-error panel — on the live instance they were the majority of the
- * recorded errors, which is exactly what hides a real one.
- *
- * Matched on the extension's own global rather than on the message shape, so
- * a genuine Osler failure is never swallowed.
- */
-const EXTENSION_ERROR_RE = /\b(__firefox__|ethereum)\b/;
-
-function isExtensionError(message: string): boolean {
-  return EXTENSION_ERROR_RE.test(message);
 }
 
 /**
@@ -394,17 +376,11 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
       ) {
         return;
       }
-      // Benign framework/browser notices, not defects. React 19 surfaces
-      // "Skipping view transition because skipTransition() was called" as an
-      // ErrorEvent when a startViewTransition is superseded — expected during
-      // fast navigation, and `view-transitions.ts` already treats every such
-      // skip as a normal path. Keep it out of js_error so the panel keeps
-      // meaning "something broke".
-      if (event.message.includes("skipTransition() was called")) {
-        return;
-      }
-      // A browser extension's own failure, not ours. See EXTENSION_ERROR_RE.
-      if (isExtensionError(event.message)) {
+      // Benign browser/framework notices, not defects (ResizeObserver loop
+      // notices from the analytics charts, view-transition skips, extension
+      // failures). See isBenignJsError in analytics.ts — keeping them out of
+      // js_error is what lets the panel keep meaning "something broke".
+      if (isBenignJsError(event.message)) {
         return;
       }
       analytics.jsError(event.message || "(unknown error)", {
@@ -421,11 +397,9 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
       else if (reason && typeof reason === "object" && "message" in reason) {
         message = String((reason as any).message);
       }
-      // Same benign view-transition skip as onError — it can surface as a
-      // rejection too when a superseded transition drops its `finished`.
-      if (message.includes("skipTransition() was called")) return;
-      // A browser extension's own failure, not ours. See EXTENSION_ERROR_RE.
-      if (isExtensionError(message)) return;
+      // Same benign notices as onError — a superseded view transition can
+      // also surface as a rejection when it drops its `finished`.
+      if (isBenignJsError(message)) return;
       analytics.jsError(message, {
         type: reason?.name || "PromiseRejection",
       });
