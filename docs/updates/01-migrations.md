@@ -107,22 +107,34 @@ never this one to the core.
 | 0004 | `default_cohort_backfill.sql` | Fills `cohort_id` on existing exam rows | Yes: a data write |
 | 0005 | `exam_attempt_answer_key.sql` | `exam_attempts.answer_key`, the key an attempt was graded against | No (additive column) |
 
-**0005 needs care, and for a different reason than 0033, 0034 or 0038: it is an
-unguarded `ALTER TABLE ... ADD COLUMN`.** SQLite has no `ADD COLUMN IF NOT
-EXISTS`, so the file fails with "duplicate column name: answer_key" if the column
-is already there. The Worker creates that column itself on first use -
-`ensureExamSchema` reads `PRAGMA table_info(exam_attempts)` and runs the same
-`ALTER` when it is missing - so the two collide in exactly one order:
+**Four of the five need care, for the same reason: they are unguarded.**
+0001 is plain `CREATE TABLE`, and 0002, 0003 and 0005 are unguarded
+`ALTER TABLE ... ADD COLUMN` (SQLite has no `ADD COLUMN IF NOT EXISTS`).
+The Worker creates the same schema itself on first use -
+`ensureExamSchema` batches `CREATE TABLE IF NOT EXISTS` for the tables,
+then adds `folder_id`, `cohort_id` and `answer_key` (among others)
+behind `PRAGMA table_info` guards - so the two collide whenever the
+Worker reaches the database first:
 
-- **Migrations first, then the Worker** (the order `docs/deployment.md` already
-  gives): 0005 adds the column, `ensureExamSchema` finds it and skips. Nothing to
-  do.
-- **Worker first**: the Worker adds the column, and the later `migrations apply`
-  fails on 0005. The database is then behind a migration that cannot be applied,
-  and the repair is a hand edit of the migration history, not a re-run.
+- **Migrations first, then the Worker** (the order `docs/deployment.md`
+  already gives): the files create everything, `ensureExamSchema` finds
+  it present and skips. Nothing to do.
+- **Worker first, existing database behind on 0005**: the Worker adds
+  `answer_key`, and the later `migrations apply` fails on 0005 with
+  "duplicate column name: answer_key". The database is then behind a
+  migration that cannot be applied, and the repair is a hand edit of
+  the migration history, not a re-run. The same shape holds for 0002
+  and 0003 on a database behind on those.
+- **Worker first, brand-new exams database - the worst case, not the
+  safest one**: the self-heal creates the tables and columns, so four
+  of the five files fail (0001 `table exams already exists`, 0002
+  `table exam_folders already exists` / duplicate `folder_id`, 0003
+  duplicate `cohort_id`, 0005 duplicate `answer_key`); only 0004, the
+  data backfill, applies.
 
-So on an instance with exam mode on, apply the exams migrations before deploying
-the Worker that needs them.
+So on an instance with exam mode on, apply the exams migrations before
+deploying - or first letting the Worker reach - the database that needs
+them. 0004 is the only file that is safe in either order.
 
 ## Notes on the others
 
