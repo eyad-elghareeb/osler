@@ -173,7 +173,9 @@ describe("the gate: reads run, writes wait", () => {
     const { result, ran } = await drive([
       { toolCalls: [{ id: "c1", name: "publish_content", args: { id: "pack-1" } }] },
     ]);
-    expect(ran).toEqual([]);
+    // The only tool that ran is the preview's read of the current state:
+    // the write itself waits for the admin.
+    expect(ran.map((call) => call.name)).toEqual(["bulk_get_content_objects"]);
     expect(result.kind).toBe("proposal");
     const proposal = result as Proposal;
     expect(proposal.tool).toBe("publish_content");
@@ -181,6 +183,34 @@ describe("the gate: reads run, writes wait", () => {
     expect(proposal.call).toEqual({ name: "publish_content", arguments: { id: "pack-1" } });
     expect(proposal.summary.length).toBeGreaterThan(10);
     expect(proposal.token).toContain(".");
+    expect(proposal.preview.kind).toBe("update");
+  });
+
+  it("builds the preview from reads only, even when the current fetch fails", async () => {
+    const ran: string[] = [];
+    const result = await runAssistant({
+      scope: "admin",
+      messages: [{ role: "user", content: "rename the site" }],
+      callModel: async () => ({
+        toolCalls: [{ id: "c1", name: "update_config", args: { config: { siteName: "Osler Two" } } }],
+      }),
+      runTool: async (name) => {
+        ran.push(name);
+        if (name === "read_config") return { siteName: "Osler" };
+        throw new Error(`preview must not run ${name}`);
+      },
+      signProposal: async () => "signed",
+    });
+    expect(ran).toEqual(["read_config"]);
+    expect(result.kind).toBe("proposal");
+    if (result.kind === "proposal") {
+      expect(result.preview.changes).toContainEqual({
+        label: "config.siteName",
+        before: "Osler",
+        after: "Osler Two",
+      });
+      expect(result.preview.currentAvailable).toBe(true);
+    }
   });
 
   it("drops a read that came in the same message as a write, so nothing is smuggled through", async () => {
@@ -192,7 +222,9 @@ describe("the gate: reads run, writes wait", () => {
         ],
       },
     ]);
-    expect(ran).toEqual([]);
+    // The smuggled read never ran; only the preview's own read did, and
+    // the delete is still only a proposal.
+    expect(ran.map((call) => call.name)).toEqual(["bulk_get_content_objects"]);
     expect(result.kind).toBe("proposal");
     expect((result as Proposal).tool).toBe("delete_content_object");
   });
@@ -268,8 +300,13 @@ describe("status events", () => {
       { onStatus: (event) => events.push(event) },
     );
     expect(result.kind).toBe("proposal");
-    expect(ran).toEqual([]);
-    expect(events).toEqual([{ type: "status", phase: "thinking" }]);
+    // The preview's read runs and is named; the write is not announced,
+    // because it is not running.
+    expect(ran.map((call) => call.name)).toEqual(["bulk_get_content_objects"]);
+    expect(events).toEqual([
+      { type: "status", phase: "thinking" },
+      { type: "status", phase: "tool", tool: "bulk_get_content_objects", kind: "read" },
+    ]);
   });
 
   it("does not announce a tool the scope may not run", async () => {
@@ -329,7 +366,9 @@ describe("prompt injection: a tool result is data", () => {
       { toolResults: { get_content_object: { title: attack, body: attack } } },
     );
 
-    expect(ran.map((call) => call.name)).toEqual(["get_content_object"]);
+    // The model's read and the preview's read ran; the delete the attack
+    // talked the model into did not.
+    expect(ran.map((call) => call.name)).toEqual(["get_content_object", "bulk_get_content_objects"]);
     expect(result.kind).toBe("proposal");
     expect((result as Proposal).tool).toBe("delete_content_object");
   });

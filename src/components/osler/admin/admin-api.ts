@@ -27,6 +27,7 @@ import {
 import {
   parseAssistantStreamLine,
   type AssistantActivity,
+  type AssistantPreview,
 } from "@/components/osler/admin/admin-assistant-protocol";
 import { splitLines } from "@/lib/osler/ai-instance-protocol";
 
@@ -1338,6 +1339,9 @@ export type AiAssistantReply =
       args: Record<string, unknown>;
       summary: string;
       call: { name: string; arguments: Record<string, unknown> };
+      /** Before/after for the confirmation card. Absent from a worker that
+       *  predates it; the card then shows the raw arguments as before. */
+      preview?: AssistantPreview;
       toolCalls?: Array<{ name: string; kind: "read" | "write"; ok: boolean }>;
     }
   | { kind: "refused"; reason: string; tool?: string };

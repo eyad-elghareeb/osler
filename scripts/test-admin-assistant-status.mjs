@@ -12,7 +12,12 @@
  *   - every tool in the worker's catalogue has a label in both admin
  *     dictionaries, so the line never falls back to a raw identifier for a
  *     tool that exists;
- *   - a tool with no label yet still humanises instead of going blank.
+ *   - a tool with no label yet still humanises instead of going blank;
+ *   - the proposal preview parses into capped, known-shape rows (a worker
+ *     that predates it sends none and the card falls back to raw arguments),
+ *     every preview kind and note code is translated in both dictionaries,
+ *     and the raw arguments the card shows have credential-shaped fields
+ *     and data-URI payloads redacted.
  *
  * The protocol module is loaded directly (Node strips the types), so what
  * runs here is the same code the browser runs. The catalogue and the
@@ -26,7 +31,15 @@ import { readFileSync } from "node:fs";
 const protocol = await import(
   new URL("../src/components/osler/admin/admin-assistant-protocol.ts", import.meta.url).href
 );
-const { parseAssistantStreamLine, assistantToolLabelKey, humanizeToolName, LABELLED_ASSISTANT_TOOLS } = protocol;
+const {
+  parseAssistantStreamLine,
+  assistantToolLabelKey,
+  humanizeToolName,
+  LABELLED_ASSISTANT_TOOLS,
+  parseAssistantPreview,
+  redactProposalArgsForDisplay,
+  ASSISTANT_PREVIEW_NOTE_CODES,
+} = protocol;
 
 const failures = [];
 const check = (ok, label) => {
@@ -122,11 +135,109 @@ eq(humanizeToolName("some_future_tool"), "Some future tool", "an unlabelled tool
 eq(humanizeToolName("list_review_queue"), "List review queue", "humanising drops the underscores");
 eq(humanizeToolName("Bad Name!"), "", "a name that is not a tool name humanises to nothing");
 
+/* ── 4. The proposal preview ──────────────────────────────────────────── */
+
+eq(
+  parseAssistantPreview({
+    kind: "update",
+    changes: [{ label: "config.siteName", before: "Osler", after: "Osler Two" }],
+    notes: [{ code: "moreChanges", count: 3 }],
+    currentAvailable: true,
+  }),
+  {
+    kind: "update",
+    changes: [{ label: "config.siteName", before: "Osler", after: "Osler Two" }],
+    notes: [{ code: "moreChanges", count: 3 }],
+    currentAvailable: true,
+  },
+  "a preview parses with its rows and notes",
+);
+eq(parseAssistantPreview(undefined), null, "no preview from an older worker parses to null");
+eq(parseAssistantPreview({ kind: "sideways", changes: [] }), null, "an unknown preview kind is dropped");
+eq(
+  parseAssistantPreview({
+    kind: "delete",
+    changes: [{ label: "pack", before: "Cardiology", after: null }, { nope: true }, "junk"],
+    notes: [{ code: "irreversible" }, { code: "inventedNote" }],
+    currentAvailable: "yes",
+  }),
+  {
+    kind: "delete",
+    changes: [{ label: "pack", before: "Cardiology", after: null }],
+    notes: [{ code: "irreversible" }],
+    currentAvailable: false,
+  },
+  "malformed rows and unknown notes are dropped, not rendered",
+);
+
+for (const kind of ["create", "update", "delete", "action"]) {
+  for (const [lang, source] of Object.entries(dictionaries)) {
+    check(source.includes(`"admin.assistant.preview.${kind}":`), `preview kind ${kind} has a ${lang} label`);
+  }
+}
+for (const code of ASSISTANT_PREVIEW_NOTE_CODES) {
+  for (const [lang, source] of Object.entries(dictionaries)) {
+    check(
+      source.includes(`"admin.assistant.preview.note.${code}":`),
+      `preview note ${code} has a ${lang} label`,
+    );
+  }
+}
+for (const key of ["before", "after", "hidden", "changed", "currentUnavailable", "rawArguments"]) {
+  for (const [lang, source] of Object.entries(dictionaries)) {
+    check(source.includes(`"admin.assistant.preview.${key}":`), `preview ${key} has a ${lang} label`);
+  }
+}
+
+const redacted = redactProposalArgsForDisplay({
+  title: "Cardiology",
+  apiKey: "secret-value",
+  nested: { continueToken: "tok-secret", keep: "visible" },
+  assets: [{ path: "images/ecg.png", dataUri: `data:image/png;base64,${"A".repeat(4000)}` }],
+});
+const redactedText = JSON.stringify(redacted);
+check(!redactedText.includes("secret-value"), "a credential field is redacted in the raw arguments");
+check(!redactedText.includes("tok-secret"), "a continue token is redacted in the raw arguments");
+check(!redactedText.includes("A".repeat(100)), "a data-URI payload is redacted in the raw arguments");
+check(redactedText.includes("Cardiology"), "ordinary arguments stay readable for audit");
+check(redactedText.includes("images/ecg.png"), "asset paths stay readable for audit");
+
+/* The wider credential shapes, the depth cap, and the changed flag. */
+let deepArgs = { apiKey: "deep-secret-value" };
+for (let level = 0; level < 12; level += 1) deepArgs = { [`level${level}`]: deepArgs };
+const wideRedacted = JSON.stringify(
+  redactProposalArgsForDisplay({
+    signingKey: "signing-secret",
+    accessKey: "access-secret",
+    key: "content-files/qbank/cardiology/questions.json",
+    auth: "auth-secret",
+    bearer: "bearer-secret",
+    sessionId: "session-secret",
+    author: "Cardiology Author",
+    deep: deepArgs,
+  }),
+);
+for (const secret of ["signing-secret", "access-secret", "auth-secret", "bearer-secret", "session-secret", "deep-secret-value"]) {
+  check(!wideRedacted.includes(secret), `a ${secret.split("-")[0]} field is redacted in the raw arguments`);
+}
+check(wideRedacted.includes("content-files/qbank/cardiology/questions.json"), "the published-file key stays readable for audit");
+check(wideRedacted.includes("Cardiology Author"), "author is not auth");
+eq(
+  parseAssistantPreview({
+    kind: "update",
+    changes: [{ label: "config.banner", before: "same…", after: "same…", changed: true }],
+    notes: [{ code: "liveCopyUnavailable" }],
+    currentAvailable: false,
+  })?.changes[0]?.changed,
+  true,
+  "a changed flag survives parsing so the row is not context",
+);
+
 if (failures.length) {
   console.error(`admin assistant status test: ${failures.length} failed`);
   for (const failure of failures) console.error("  - " + failure);
   process.exit(1);
 }
 console.log(
-  `admin assistant status test: status lines parse clean, ${catalogue.length} tools labelled in both languages`,
+  `admin assistant status test: status lines parse clean, ${catalogue.length} tools labelled in both languages, preview rows and redaction hold`,
 );

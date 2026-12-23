@@ -172,9 +172,21 @@ describe("POST /v1/admin/ai/assistant", () => {
     expect(body.args).toEqual({ config: { siteName: "Osler Two" } });
     expect(body.summary.toLowerCase()).toContain("update");
     expect(body.token).toContain(".");
-    // Nothing happened: no config write, and no audit for a write.
+    // The card's before/after: the current site name beside the proposed
+    // one, fetched with the read tool while the write waits.
+    expect(body.preview.kind).toBe("update");
+    expect(body.preview.currentAvailable).toBe(true);
+    expect(body.preview.changes).toContainEqual({
+      label: "config.siteName",
+      before: "Osler",
+      after: "Osler Two",
+    });
+    // Nothing happened: no config write, and no audit for a write. The
+    // preview's read is audited as the read it is.
     expect(h.configWrites).toHaveLength(0);
     expect(h.audits.filter((row) => row.detail?.kind === "write")).toHaveLength(0);
+    expect(h.audits).toHaveLength(1);
+    expect(h.audits[0].detail).toMatchObject({ assistant: true, kind: "read", tool: "read_config" });
   });
 
   it("refuses an admin-only tool for a content admin", async () => {
@@ -227,7 +239,7 @@ describe("POST /v1/admin/ai/assistant with stream: true", () => {
     expect(closing.result.toolCalls).toEqual([{ name: "read_config", kind: "read", ok: true }]);
   });
 
-  it("streams a proposal as the closing result and runs nothing", async () => {
+  it("streams a proposal as the closing result and runs no write", async () => {
     const h = harness({ script: [readCall("update_config", { config: { siteName: "Osler Two" } })] });
     const response = await handleAiRoutes(
       withBody(h.ctx, "/v1/admin/ai/assistant", {
@@ -236,12 +248,20 @@ describe("POST /v1/admin/ai/assistant with stream: true", () => {
       }),
     );
     const frames = await lines(response!);
-    // No tool status: the write is waiting for the admin, not running.
-    expect(frames.filter((frame) => frame.phase === "tool")).toEqual([]);
+    // The only tool status names the preview's read; the write itself is
+    // waiting for the admin, not running, and is never announced.
+    expect(frames.filter((frame) => frame.phase === "tool")).toEqual([
+      { type: "status", phase: "tool", tool: "read_config", kind: "read" },
+    ]);
     const closing = frames[frames.length - 1];
     expect(closing.type).toBe("result");
     expect(closing.result.kind).toBe("proposal");
     expect(closing.result.tool).toBe("update_config");
+    expect(closing.result.preview.changes).toContainEqual({
+      label: "config.siteName",
+      before: "Osler",
+      after: "Osler Two",
+    });
     expect(h.configWrites).toHaveLength(0);
   });
 

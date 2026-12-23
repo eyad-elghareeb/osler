@@ -156,3 +156,175 @@ export function humanizeToolName(tool: string): string {
   if (!words.length) return "";
   return words.map((word, index) => (index === 0 ? word[0].toUpperCase() + word.slice(1) : word)).join(" ");
 }
+
+/* ── The proposal preview: before/after on the confirmation card ─────────
+ *
+ * The worker builds the preview while the write waits (current values
+ * fetched with read tools) and sends it beside the signed call. It is
+ * display only - confirming runs the signed arguments - so this parser
+ * treats it as untrusted shape: known kinds, capped rows, capped text, and
+ * note codes from a fixed list the window can translate. A worker that
+ * predates the preview sends none, and the card falls back to the raw
+ * arguments exactly as it did before. */
+
+export type AssistantPreviewKind = "create" | "update" | "delete" | "action";
+
+export interface AssistantPreviewChange {
+  label: string;
+  before: string | null;
+  after: string | null;
+  beforeHidden?: true;
+  afterHidden?: true;
+  /** Full values differ although the capped display text reads the same. */
+  changed?: true;
+}
+
+export const ASSISTANT_PREVIEW_NOTE_CODES = [
+  "irreversible",
+  "dryRun",
+  "secondConfirmation",
+  "tracksCleared",
+  "moreChanges",
+  "bodyFromUpload",
+  "assetExistenceUnknown",
+  "matchByPublishedKey",
+  "pendingCandidateAlsoUpdated",
+  "currentTruncated",
+  "noDifference",
+  "liveCopyUnavailable",
+  "curriculumTreeReplaced",
+  "lecturesListTruncated",
+  "importTitleNotApplied",
+] as const;
+
+export type AssistantPreviewNoteCode = (typeof ASSISTANT_PREVIEW_NOTE_CODES)[number];
+
+export interface AssistantPreview {
+  kind: AssistantPreviewKind;
+  changes: AssistantPreviewChange[];
+  notes: Array<{ code: AssistantPreviewNoteCode; count?: number }>;
+  currentAvailable: boolean;
+}
+
+const PREVIEW_KINDS: ReadonlySet<string> = new Set(["create", "update", "delete", "action"]);
+const PREVIEW_NOTE_CODES: ReadonlySet<string> = new Set(ASSISTANT_PREVIEW_NOTE_CODES);
+
+function previewText(value: unknown): string | null {
+  return typeof value === "string" ? value.slice(0, 1_000) : null;
+}
+
+/** The preview as sent, or null when it is not one this client can show. */
+export function parseAssistantPreview(value: unknown): AssistantPreview | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.kind !== "string" || !PREVIEW_KINDS.has(raw.kind)) return null;
+  if (!Array.isArray(raw.changes)) return null;
+  const changes: AssistantPreviewChange[] = [];
+  for (const entry of raw.changes.slice(0, 60)) {
+    if (!entry || typeof entry !== "object") continue;
+    const change = entry as Record<string, unknown>;
+    if (typeof change.label !== "string" || !change.label) continue;
+    changes.push({
+      label: change.label.slice(0, 200),
+      before: previewText(change.before),
+      after: previewText(change.after),
+      ...(change.beforeHidden === true ? { beforeHidden: true as const } : {}),
+      ...(change.afterHidden === true ? { afterHidden: true as const } : {}),
+      ...(change.changed === true ? { changed: true as const } : {}),
+    });
+  }
+  const notes: AssistantPreview["notes"] = [];
+  if (Array.isArray(raw.notes)) {
+    for (const entry of raw.notes.slice(0, 12)) {
+      if (!entry || typeof entry !== "object") continue;
+      const note = entry as Record<string, unknown>;
+      if (typeof note.code !== "string" || !PREVIEW_NOTE_CODES.has(note.code)) continue;
+      notes.push({
+        code: note.code as AssistantPreviewNoteCode,
+        ...(typeof note.count === "number" && Number.isFinite(note.count)
+          ? { count: Math.max(0, Math.floor(note.count)) }
+          : {}),
+      });
+    }
+  }
+  return {
+    kind: raw.kind as AssistantPreviewKind,
+    changes,
+    notes,
+    currentAvailable: raw.currentAvailable === true,
+  };
+}
+
+/** Field names whose values the card never shows, even in the raw
+ *  arguments kept for audit. Mirrors the worker preview's rule. */
+const SENSITIVE_ARG_TOKENS = new Set([
+  "password",
+  "passphrase",
+  "passwd",
+  "secret",
+  "token",
+  "credential",
+  "credentials",
+  "authorization",
+  "authentication",
+  "auth",
+  "bearer",
+  "session",
+  "cookie",
+  "signature",
+]);
+
+/** Token-matched like the worker: signingKey / accessKey / a bare key /
+ *  auth / bearer / session hide, author does not, and the student-file
+ *  publishedKey identity stays readable. A bare `key` argument holding a
+ *  content-files/ path is that same identity (the published-file tools),
+ *  not a credential. */
+function isSensitiveArgKey(key: string, value: unknown): boolean {
+  const tokens = key
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  if (tokens.some((token) => SENSITIVE_ARG_TOKENS.has(token))) return true;
+  if (!tokens.includes("key")) return false;
+  const joined = tokens.join(" ");
+  if (tokens.slice(-2).join(" ") === "published key" || tokens.slice(-3).join(" ") === "published r2 key") return false;
+  if (
+    joined === "key" &&
+    typeof value === "string" &&
+    (value.startsWith("content-files/") || value.startsWith("content-manifests/"))
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/** The raw arguments as the card may show them: structure and values for
+ *  audit, with credential-shaped fields and data-URI payloads removed.
+ *  Display only - the signed arguments on the server are untouched. */
+export function redactProposalArgsForDisplay(value: unknown, depth = 0): unknown {
+  if (typeof value === "string") {
+    const dataUri = /^data:([^;,]+)?(;base64)?,([\s\S]*)$/.exec(value);
+    if (dataUri) {
+      const payload = dataUri[3] ?? "";
+      const bytes = dataUri[2]
+        ? Math.floor((payload.replace(/\s+/g, "").length * 3) / 4)
+        : payload.length;
+      return `data:${dataUri[1] || "application/octet-stream"} (~${bytes} B)`;
+    }
+    return value
+      .replace(/Bearer\s+[A-Za-z0-9._~+/=-]{12,}/gi, "Bearer •••")
+      .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}\b/g, "•••");
+  }
+  if (!value || typeof value !== "object") return value;
+  // Past the walk depth the subtree is replaced, never passed through.
+  if (depth > 8) return "•••";
+  if (Array.isArray(value)) return value.map((entry) => redactProposalArgsForDisplay(entry, depth + 1));
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).map(([key, entry]) => [
+      key,
+      isSensitiveArgKey(key, entry) ? "•••" : redactProposalArgsForDisplay(entry, depth + 1),
+    ]),
+  );
+}

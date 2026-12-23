@@ -315,9 +315,20 @@ change swaps the page and leaves the window, its open state and its scroll
 alone. It is one button in the corner when closed, a 420px panel at desktop
 widths and a full-width sheet at phone widths, so it never covers the panel's
 own controls on a small screen. An answer shows the tools it used beneath it; a
-write shows as a card with the plain-language summary, the exact call and its
-arguments, and Confirm and Cancel. Nothing in the conversation can run a write -
-the confirm button is the only path, and the route behind it spends the
+write shows as a card with the plain-language summary, a before/after preview,
+and Confirm and Cancel. The preview is built while the write waits
+(`ai-assistant-preview.ts`): for each field the write changes, the current
+value - fetched with the catalogue's own read tools, in the caller's scope -
+beside the proposed one; a creation or deletion shows what will appear or
+disappear, and a current value that could not be fetched is said out loud
+rather than shown as empty. Credential-shaped fields are shown as hidden on
+both sides and a data URI as its type and size, never its payload. The exact
+call and its arguments stay on the card for audit, folded behind the preview
+and redacted the same way. The preview is display only: it is not signed, and
+confirming runs exactly the signed arguments whatever the preview showed, so
+a current value that moved after the preview was fetched is still caught by
+the tool's own guards. Nothing in the conversation can run a write - the
+confirm button is the only path, and the route behind it spends the
 proposal. It is admin-only twice: the window renders nothing unless the role is
 admin, and the route refuses anyone else whatever the browser sends.
 
