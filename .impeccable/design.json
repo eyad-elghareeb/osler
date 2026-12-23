@@ -1,0 +1,135 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-22T19:50:00+02:00",
+  "title": "Design System: Osler",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Osler Blue",
+        "canonical": "oklch(0.54 0.15 245)",
+        "tonalRamp": [
+          "oklch(0.2 0.08 245)",
+          "oklch(0.32 0.12 245)",
+          "oklch(0.42 0.14 245)",
+          "oklch(0.54 0.15 245)",
+          "oklch(0.64 0.14 245)",
+          "oklch(0.72 0.14 245)",
+          "oklch(0.84 0.09 245)",
+          "oklch(0.94 0.04 245)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Page titles and editorial serif moments."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "UI text in English (Google Sans) and Arabic (Cairo)."
+      }
+    },
+    "shadows": [
+      {
+        "name": "e1",
+        "value": "0 1px 2px 0 oklch(0 0 0 / 0.04), 0 1px 1px -1px oklch(0 0 0 / 0.04)",
+        "purpose": "Resting cards"
+      },
+      {
+        "name": "e2",
+        "value": "0 2px 4px -1px oklch(0 0 0 / 0.06), 0 4px 8px -2px oklch(0 0 0 / 0.05)",
+        "purpose": "Hover/raised cards"
+      },
+      {
+        "name": "e3",
+        "value": "0 8px 16px -4px oklch(0 0 0 / 0.10), 0 4px 6px -2px oklch(0 0 0 / 0.05)",
+        "purpose": "Popovers/dialogs"
+      },
+      {
+        "name": "e4",
+        "value": "0 16px 32px -8px oklch(0 0 0 / 0.14), 0 8px 16px -4px oklch(0 0 0 / 0.06)",
+        "purpose": "Highest surfaces"
+      }
+    ],
+    "motion": [
+      {
+        "name": "ui-duration",
+        "value": "150ms",
+        "purpose": "Button and control transitions; UI motion stays under 0.3s"
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "md",
+        "value": "768px"
+      },
+      {
+        "name": "lg",
+        "value": "1024px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Main action, 36px, 10px radius.",
+      "html": "<button class=\"ds-btn-primary\">Start test</button>",
+      "css": ".ds-btn-primary{background:oklch(0.54 0.15 245);color:oklch(0.99 0 0);height:36px;padding:8px 16px;border:none;border-radius:10px;font-size:14px;font-weight:500;cursor:pointer;transition:background-color 150ms,transform 150ms}.ds-btn-primary:hover{background:oklch(0.49 0.16 245)}.ds-btn-primary:active{transform:scale(0.97)}.ds-btn-primary:focus-visible{outline:3px solid oklch(0.54 0.15 245 / 0.5);outline-offset:1px}"
+    },
+    {
+      "name": "Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Resting card surface on dark navy.",
+      "html": "<div class=\"ds-card\">Cardiology · 120 questions</div>",
+      "css": ".ds-card{background:oklch(0.19 0.022 260);color:oklch(0.96 0.005 240);border:1px solid oklch(1 0 0 / 14%);border-radius:16px;padding:16px;box-shadow:0 1px 2px 0 oklch(0 0 0 / 0.04),0 1px 1px -1px oklch(0 0 0 / 0.04);font-size:14px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Quiet Exam Room",
+    "overview": "Osler's interface is built for long, focused study sessions. The default theme is a deep navy dark surface with a single blue primary; light theme mirrors it with near-white surfaces and a deeper navy primary. Color is semantic, never decorative: success, warning, destructive, and info carry answer and status meaning, and per-engine chart colors identify content kinds. English UI uses Google Sans with Oswald for uppercase labels and numeric values; Arabic UI uses Cairo throughout, and page titles carry an editorial serif moment (Playfair, falling back to Cairo) that Latin faces cannot serve for Arabic glyphs.",
+    "keyCharacteristics": [
+      "Dark-first navy, light theme at parity, custom palettes via semantic tokens",
+      "One blue primary; status colors reserved for answer/status meaning",
+      "12px base radius — cards 16px, menus 12px, buttons 10px",
+      "Soft layered elevation (shadow-e1 to shadow-e4), glow reserved for one focal element",
+      "English LTR and Arabic RTL as first-class, mirrored layouts"
+    ],
+    "rules": [
+      {
+        "name": "The Semantic Color Rule",
+        "body": "Never hardcode palette colors in components; use success / warning / destructive / info tokens so meaning survives theme changes.",
+        "section": "colors"
+      },
+      {
+        "name": "The Neutral Accent Rule",
+        "body": "Accent stays near-neutral in every palette.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do use semantic tokens (text-primary, bg-muted, success/warning/…) so both themes and custom palettes stay correct.",
+      "Do use PageHeader, StatTile, OslerCard and friends instead of re-rolling header/card/stat recipes.",
+      "Do ship every English string with its Arabic translation in the same commit, and check RTL mirroring, safe areas, and reduced motion on new surfaces.",
+      "Do keep the exam timer, answer key, and Arabic copy exact — see PRODUCT.md."
+    ],
+    "donts": [
+      "Don't hardcode hex or Tailwind palette colors (text-emerald-500 etc.) in components.",
+      "Don't saturate the accent token or spend the glow shadow on more than one focal element per viewport.",
+      "Don't render text below the 11px floor, and don't fold env(safe-area-inset-top) directly — use --osler-top-inset.",
+      "Don't add per-view search inputs; content search lives in the global search bar."
+    ]
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "842b8806b867e9877cc6f9cfbef41aa6359f90418c4fa2428bae8eabf1de1b07"
+  }
+}
