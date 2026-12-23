@@ -825,6 +825,8 @@ export function SwipeableSideSheetContent({
   // A reopen asked for mid-fly-out returns from the live position,
   // carrying the exit velocity through the reversal like a caught sheet.
   const seenReopenSignal = React.useRef(reopenSignal);
+  const reopenSignalRef = React.useRef(reopenSignal);
+  reopenSignalRef.current = reopenSignal;
   // Layout phase: the flight crosses the edge ~100ms after release, and a
   // passive effect could run after finish() had already closed the sheet
   // under a reopen tap that landed in time.
@@ -856,11 +858,21 @@ export function SwipeableSideSheetContent({
     }
     let done = false;
     setExiting(true);
+    const signalAtStart = reopenSignalRef.current;
     const finish = () => {
       if (done) return;
       done = true;
       window.clearTimeout(timer);
       exitRef.current = null;
+      // A reopen tap that landed during the flight wins over the close:
+      // its click and this finish race, and when finish processed after
+      // the click's reopen it closed the sheet the user had just
+      // reopened, after it had already settled home.
+      if (reopenSignalRef.current !== signalAtStart) {
+        setExiting(false);
+        settleHome(x.getVelocity());
+        return;
+      }
       // exiting stays true through the close: Radix keeps the overlay
       // mounted for the hold animation after onClose, and clearing it here
       // put the scrim and body lock back for that window - a reopen tap
