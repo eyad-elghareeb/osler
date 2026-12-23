@@ -213,7 +213,12 @@ export function AuditLogTable() {
           inputs rendered wider than their own column and visually collided
           with the next control. Everything here is `w-full` inside a track
           that is sized to hold it. */}
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-[13rem_minmax(0,1fr)_auto_auto_auto] lg:items-center">
+      {/* The date tracks are explicit widths, never `auto`: an empty native
+          date input on iPad Safari reports a near-zero intrinsic width, so
+          `auto` tracks collapsed both fields into one blank, overlapping
+          strip next to Export. The entry count lives below the row — as a
+          sixth grid child it wrapped under the select and looked displaced. */}
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-[13rem_minmax(0,1fr)_10.5rem_10.5rem] xl:grid-cols-[13rem_minmax(0,1fr)_10.5rem_10.5rem_auto] lg:items-center">
         <Select aria-label={t("admin.audit.filterBy")} value={action} onValueChange={(v) => { setAction(v); resetPage(); }}>
           <SelectTrigger id="audit-filter" className="w-full">
             <SelectValue />
@@ -260,28 +265,37 @@ export function AuditLogTable() {
             )}
           </div>
         </form>
-        <Input
-          type="date"
-          value={from}
-          max={to || undefined}
-          onChange={(e) => { setFrom(e.target.value); resetPage(); }}
-          aria-label={t("admin.audit.from")}
-          title={t("admin.audit.from")}
-          className="w-full h-9"
-        />
-        <Input
-          type="date"
-          value={to}
-          min={from || undefined}
-          onChange={(e) => { setTo(e.target.value); resetPage(); }}
-          aria-label={t("admin.audit.to")}
-          title={t("admin.audit.to")}
-          className="w-full h-9"
-        />
+        {([
+          { value: from, set: setFrom, labelKey: "admin.audit.from", min: undefined, max: to || undefined },
+          { value: to, set: setTo, labelKey: "admin.audit.to", min: from || undefined, max: undefined },
+        ] as const).map((field) => (
+          <div key={field.labelKey} className="relative min-w-0">
+            <Input
+              type="date"
+              value={field.value}
+              min={field.min}
+              max={field.max}
+              onChange={(e) => { field.set(e.target.value); resetPage(); }}
+              aria-label={t(field.labelKey)}
+              title={t(field.labelKey)}
+              className={cn("peer w-full min-w-0 h-9", !field.value && "text-transparent focus:text-foreground")}
+            />
+            {/* iOS Safari renders an empty date input as a blank box with no
+                placeholder, so name the field until a date is picked. The
+                input's own mm/dd/yyyy segments are transparent while empty
+                (desktop browsers draw them) and both return on focus, so
+                keyboard entry stays visible. */}
+            {!field.value && (
+              <span aria-hidden="true" className="pointer-events-none absolute start-3 end-3 rtl:start-10 top-1/2 -translate-y-1/2 truncate text-sm text-muted-foreground peer-focus:hidden">
+                {t(field.labelKey)}
+              </span>
+            )}
+          </div>
+        ))}
         <Button
           size="sm"
           variant="outline"
-          className="h-9 w-full lg:w-auto"
+          className="h-9 w-full xl:w-auto"
           disabled={exporting || total === 0}
           onClick={() => void exportCsv()}
         >
@@ -292,10 +306,10 @@ export function AuditLogTable() {
           )}
           {t("admin.audit.export")}
         </Button>
-        <span className="text-sm text-muted-foreground whitespace-nowrap lg:ms-auto">
-          {t("admin.audit.total", { n: String(total) })}
-        </span>
       </div>
+      <p className="text-sm text-muted-foreground">
+        {t("admin.audit.total", { n: String(total) })}
+      </p>
 
       <AdminTable
         columns={[
