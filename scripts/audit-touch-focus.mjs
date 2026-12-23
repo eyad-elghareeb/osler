@@ -26,6 +26,7 @@ const css = stripCssComments(readFileSync(join(ROOT, "src/app/globals.css"), "ut
 const required = [
   ["coarse-pointer button halo", /button::after \{\s*content: "";\s*position: absolute;[^}]*width: max\(100%, 44px\);[^}]*height: max\(100%, 44px\);/],
   ["coarse-pointer field height", /@media \(pointer: coarse\) \{[\s\S]*?textarea \{\s*min-height: 44px;/],
+  ["halo keeps positioned buttons positioned", /button:not\(\.fixed\):not\(\.absolute\):not\(\.sticky\) \{\s*position: relative;/],
   ["focus-visible fallback outline", /:focus-visible:not\(\[class\*="focus-visible:ring"\]\):not\(\[class\*="focus:ring"\]\) \{\s*outline: 2px solid var\(--ring\);/],
 ];
 
