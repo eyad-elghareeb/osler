@@ -42,7 +42,7 @@ import type {
 } from "@/lib/osler/types";
 import { resolveContentAsset } from "@/lib/osler/richtext";
 import { flashcardReview, type CardFontFamily } from "@/lib/osler/storage";
-import { type ReviewRating } from "@/lib/osler/srs";
+import { classifyCards, pickOneUnitPerCard, DECK_CAP_CHOICES, type ReviewRating } from "@/lib/osler/srs";
 import { useFlashcardSettings } from "@/hooks/use-flashcard-settings";
 import type { RawReviewRecord } from "@/lib/osler/srs";
 import type { FlashcardReviewRecord } from "@/lib/osler/storage";
@@ -109,6 +109,7 @@ import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
 import { ctxLinkAttrs, syncUrlParam } from "@/lib/osler/deep-link";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
+import { NextActionStrip } from "@/components/osler/next-action-strip";
 
 import { markdownToAnkiHtml, clozeToAnkiHtml, ankiField, appendImagesHtml, downloadTextFile } from "@/components/osler/flashcard/anki-export";
 
@@ -124,7 +125,7 @@ import {
 import { AnkiExportDialog } from "./anki-export-dialog";
 import { RateButton } from "./rate-button";
 import { useDeckDueCounts, useReviewTick } from "./hooks";
-import type { ActiveFlashcardSession, FlashcardStudioProps, ViewMode, WalkthroughActionBridge } from "./types";
+import type { ActiveFlashcardSession, FlashcardStudioProps, SessionCard, ViewMode, WalkthroughActionBridge } from "./types";
 
 export function FlashcardStudio(props: FlashcardStudioProps = {}) {
   const [walkthroughOpen, setWalkthroughOpen] = React.useState(false);
@@ -282,6 +283,10 @@ function FlashcardStudioInner({
   const [stats, setStats] = React.useState({
     new: 0,
     due: 0,
+    /** Due breakdown for the next-action strip; the three sum to `due`. */
+    overdue: 0,
+    dueToday: 0,
+    dueNew: 0,
     total: 0,
     decks: 0,
     /** Started but not graduated — in a relearning step, or a lapsed card. */
@@ -383,7 +388,7 @@ function FlashcardStudioInner({
         totalCorrectCount += r.correctCount ?? 0;
         if ((r.lastReviewed ?? 0) >= todayStart) reviewsToday += 1;
       }
-      let newC = 0, dueC = 0, totalC = 0, basicC = 0, clozeC = 0;
+      let newC = 0, dueC = 0, overdueC = 0, dueTodayC = 0, dueNewC = 0, totalC = 0, basicC = 0, clozeC = 0;
       let learningC = 0, matureC = 0;
       for (const [uid, content] of leafContent) {
         if (content.type !== "flashcard") continue;
@@ -397,6 +402,9 @@ function FlashcardStudioInner({
           if (isClozeCard(card)) clozeC += 1;
           else basicC += 1;
           let cardDue = false;
+          let cardOverdue = false;
+          let cardDueToday = false;
+          let cardDueNew = false;
           let units = 0;
           let reviewed = 0;
           let matureUnits = 0;
@@ -405,16 +413,29 @@ function FlashcardStudioInner({
             const r = reviews[`${uid}:${sc.reviewId}`];
             if (!r || r.deletedAt) {
               cardDue = true; // a never-seen blank is due now
+              cardDueNew = true;
               continue;
             }
             reviewed += 1;
-            if (r.dueDate <= now) cardDue = true;
+            if (r.dueDate <= now) {
+              cardDue = true;
+              if (r.dueDate < todayStart) cardOverdue = true;
+              else cardDueToday = true;
+            }
             // A record with no positive interval is mid-relearning: it was
             // rated again and the scheduler parked it in a short step. Interval
             // is in days, so `0` is the only "not graduated" value.
             if (r.interval >= MATURE_INTERVAL_DAYS) matureUnits += 1;
           }
-          if (cardDue) dueC += 1;
+          if (cardDue) {
+            dueC += 1;
+            // One bucket per card, worst first, so the strip's breakdown
+            // sums to the due total even for a cloze card whose blanks are
+            // in different states.
+            if (cardOverdue) overdueC += 1;
+            else if (cardDueToday) dueTodayC += 1;
+            else if (cardDueNew) dueNewC += 1;
+          }
           // Worst blank wins: a card is only as learned as its least-learned
           // deletion, so a half-mature cloze card is learning, not mature.
           if (reviewed === 0) newC += 1;
@@ -425,6 +446,9 @@ function FlashcardStudioInner({
       setStats({
         new: newC,
         due: dueC,
+        overdue: overdueC,
+        dueToday: dueTodayC,
+        dueNew: dueNewC,
         total: totalC,
         decks: flattenTree(tree).length,
         learning: learningC,
@@ -812,11 +836,17 @@ function FlashcardStudioInner({
         deckUid: leafUidByCardId.get(study.card.id) ?? studyNode.uid,
         study,
       }));
+    beginSession(cards, "deck");
+  }
+
+  /** Mount a frozen session snapshot and enter study mode. */
+  function beginSession(cards: SessionCard[], scope: "deck" | "library") {
     if (cards.length === 0) return;
     haptic("selection");
     setActiveSession({
       id: nextSessionId(),
       cards,
+      scope,
     });
     setCardIndex(0);
     setFlipped(false);
@@ -824,6 +854,58 @@ function FlashcardStudioInner({
     setSessionResults([]);
     setUndoEntry(null);
     setMode("study");
+  }
+
+  /**
+   * The hub next action: start the due queue directly, across the whole
+   * library, with no session sheet in between. Same pool rules as the sheet
+   * (due scope, one unit per source card, the default cap) — only the order
+   * differs: most-overdue first, then due today, then new, because a
+   * one-tap queue should clear the oldest debt before teaching fresh cards.
+   * Cards come from the already-loaded leaf content and records from the
+   * storage wrapper, so this needs no fetch and no new backend state.
+   */
+  /** Returns false when the due queue is empty, so callers that offer a
+   *  "new session" button can say so instead of appearing dead. */
+  function startDueReview(): boolean {
+    const reviews = flashcardReview.getAll();
+    const now = Date.now();
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const todayStart = startOfToday.getTime();
+    const byReviewId = new Map<string, SessionCard>();
+    for (const [deckUid, content] of leafContent) {
+      if (content.type !== "flashcard") continue;
+      for (const study of expandCards((content as FlashcardContent).cards)) {
+        // First deck wins on a duplicate review id, matching the folder
+        // session's dedupe (results and undo are keyed by review id).
+        if (!byReviewId.has(study.reviewId)) byReviewId.set(study.reviewId, { deckUid, study });
+      }
+    }
+    const lookup = (reviewId: string) => {
+      const card = byReviewId.get(reviewId);
+      return card ? reviews[`${card.deckUid}:${reviewId}`] : undefined;
+    };
+    const dueIds = classifyCards([...byReviewId.keys()], lookup, now)
+      .filter((card) => card.isDue)
+      .map((card) => card.reviewId)
+      .sort((a, b) => {
+        const rank = (id: string) => {
+          const dueDate = lookup(id)?.dueDate;
+          if (!dueDate) return 2; // new
+          return dueDate < todayStart ? 0 : 1; // overdue, then due today
+        };
+        return rank(a) - rank(b) || (lookup(a)?.dueDate ?? 0) - (lookup(b)?.dueDate ?? 0);
+      });
+    const picked = pickOneUnitPerCard(dueIds, lookup, DECK_CAP_CHOICES[0]);
+    const cards = picked
+      .map((id) => byReviewId.get(id))
+      .filter((card): card is SessionCard => card !== undefined);
+    if (cards.length === 0) return false;
+    setStudyNodeUid(null);
+    setSessionDialogOpen(false);
+    beginSession(cards, "library");
+    return true;
   }
 
   /** Load a deck/folder and open the session-setup sheet on it.
@@ -903,6 +985,18 @@ function FlashcardStudioInner({
    * a separate, explicit, confirmed action (`resetDeckProgress`).
    */
   async function restartDeck() {
+    if (activeSession?.scope === "library") {
+      // The queue the student just cleared may have nothing left in it;
+      // say so rather than leaving the button looking dead.
+      if (!startDueReview()) {
+        haptic("success");
+        toast({
+          title: t("flash.session.noDueLeft"),
+          description: t("flash.session.noDueLeftDesc"),
+        });
+      }
+      return;
+    }
     if (!studyNode) return;
     setSessionDialogOpen(true);
     await warmDeck(studyNode);
@@ -1514,6 +1608,38 @@ function FlashcardStudioInner({
           </p>
         </div>
 
+        {/* Next action: the due queue, above the catalogue — the flashcard
+            counterpart of the QBank resume strip. Hidden when nothing is
+            due; the library card below still reports the zero. */}
+        {stats.due > 0 && (
+          <NextActionStrip
+            className="mb-6"
+            icon={Clock}
+            eyebrow={t("common.nextAction")}
+            title={stats.due === 1
+              ? t("flash.home.dueTitleOne")
+              : t("flash.home.dueTitle", { n: stats.due })}
+            description={[
+              stats.overdue === 1
+                ? t("flash.home.overdueCountOne")
+                : stats.overdue > 1 ? t("flash.home.overdueCount", { n: stats.overdue }) : null,
+              stats.dueToday === 1
+                ? t("flash.home.dueTodayCountOne")
+                : stats.dueToday > 1 ? t("flash.home.dueTodayCount", { n: stats.dueToday }) : null,
+              stats.dueNew === 1
+                ? t("flash.home.newCountOne")
+                : stats.dueNew > 1 ? t("flash.home.newCount", { n: stats.dueNew }) : null,
+            ].filter(Boolean).join(" · ")}
+            actionLabel={t("flash.home.reviewDue")}
+            actionAriaLabel={Math.min(stats.due, DECK_CAP_CHOICES[0]) === 1
+              ? t("flash.home.reviewDueAriaOne")
+              : t("flash.home.reviewDueAria", {
+                  n: Math.min(stats.due, DECK_CAP_CHOICES[0]),
+                })}
+            onAction={startDueReview}
+          />
+        )}
+
         {/* ── Library: every metric, in one place ──────────────────────────
             This was two surfaces — a 4-up stat grid and the card below it —
             reporting new / learning / mature TWICE, so the same three numbers
@@ -1804,7 +1930,7 @@ function FlashcardStudioInner({
     </AlertDialog>
   );
 
-  if (mode === "complete" && studyNode) {
+  if (mode === "complete" && (studyNode || activeSession?.scope === "library")) {
     return (
       <div className="h-full overflow-y-auto osler-scroll">
         <div className="max-w-lg mx-auto px-4 py-16 text-center">
@@ -1819,7 +1945,7 @@ function FlashcardStudioInner({
 
           <h2 className="text-2xl font-bold tracking-tight mb-2">{t("flash.session.completeTitle")}</h2>
           <p className="text-sm text-muted-foreground mb-8">
-            {t("flash.session.reviewedIn", { count: doneCount, deck: studyTrail.map((n) => n.title).join(" :: ") || studyNode.title })}
+            {t("flash.session.reviewedIn", { count: doneCount, deck: activeSession?.scope === "library" ? t("flash.home.allDecks") : studyTrail.map((n) => n.title).join(" :: ") || studyNode?.title || t("flash.home.allDecks") })}
           </p>
 
           <div className="grid grid-cols-3 gap-3 mb-8">
@@ -1848,16 +1974,24 @@ function FlashcardStudioInner({
                 {t("flash.undo")}
               </Button>
             )}
-            <Button size="lg" onClick={restartDeck} className="w-full">
-              <Play className="size-4" />
-              {t("flash.session.newSession")}
-            </Button>
+            {/* A library session has no sheet to reopen: "new session" can
+                only re-run the due queue, so once it is empty the button
+                would do nothing — hide it (undoing a rating can make a
+                card due again, and stats refresh brings it back). */}
+            {(activeSession?.scope !== "library" || stats.due > 0) && (
+              <Button size="lg" onClick={restartDeck} className="w-full">
+                <Play className="size-4" />
+                {t("flash.session.newSession")}
+              </Button>
+            )}
             {/* Forgetting the deck is destructive and irreversible, so it is a
                 separate, confirmed action rather than the same button. */}
-            <Button size="lg" variant="outline" onClick={() => setResetConfirmOpen(true)} className="w-full">
-              <Trash2 className="size-4" />
-              {t("flash.deck.resetAction")}
-            </Button>
+            {activeSession?.scope !== "library" && (
+              <Button size="lg" variant="outline" onClick={() => setResetConfirmOpen(true)} className="w-full">
+                <Trash2 className="size-4" />
+                {t("flash.deck.resetAction")}
+              </Button>
+            )}
             <Button size="lg" variant="outline" onClick={backToDecks} className="w-full">
               <Layers className="size-4" />
               {t("flash.home.allDecks")}
@@ -1871,7 +2005,7 @@ function FlashcardStudioInner({
   }
 
   /* ── Study view (full-screen) ────────────────────────────────────── */
-  if (mode === "study" && studyNode && currentCard) {
+  if (mode === "study" && (studyNode || activeSession?.scope === "library") && currentCard) {
     return (
       <div className="fixed inset-0 z-50 bg-background flex flex-col safe-pb safe-px">
         {/* Outer owns side + bottom insets only: the header grows its own
@@ -1894,7 +2028,7 @@ function FlashcardStudioInner({
           <div className="hidden sm:flex items-center gap-2 text-xs text-muted-foreground min-w-0">
             <BookOpen className="size-3.5 shrink-0" />
             <span className="font-medium text-foreground truncate">
-              {studyTrail.map((n) => n.title).join(" / ") || studyNode.title}
+              {activeSession?.scope === "library" ? t("flash.home.allDecks") : studyTrail.map((n) => n.title).join(" / ") || studyNode?.title}
             </span>
           </div>
 
