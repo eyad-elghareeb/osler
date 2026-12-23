@@ -103,7 +103,11 @@ export const motionSpec = {
       // does on a slow network, and the shimmer is exactly what a student sees.
       overrides: {
         "/content-manifests/library/manifest.json": async (route, url, world) => {
-          await new Promise((resolve) => setTimeout(resolve, 25_000));
+          // 25s expired under local-prod concurrency (4 flows): the empty
+          // manifest landed mid-measurement, the skeletons unmounted, and
+          // assertResumed reported the shimmer "replaced". Hold well past
+          // any load the flow itself tolerates (its gotos allow 120s).
+          await new Promise((resolve) => setTimeout(resolve, 180_000));
           return route.fulfill({ status: 200, json: { items: [] } });
         },
       },

@@ -88,9 +88,12 @@ export const accountSpec = {
         }
 
         await page.reload({ waitUntil: "domcontentloaded" });
-        await page.waitForTimeout(1_500);
+        // Wait for the article to reopen, not a fixed sleep: under local
+        // prod load the manifest+article fetch outlasted 1.5s and the hub
+        // (1 bookmarked, no article yet) read as a lost bookmark.
         const remove = page.getByRole("button", { name: /remove bookmark/i }).first();
-        if (!(await remove.count())) throw new Error("the bookmark did not survive a reload: the button still offers to bookmark");
+        const survived = await remove.waitFor({ timeout: 60_000 }).then(() => true).catch(() => false);
+        if (!survived) throw new Error("the bookmark did not survive a reload: the button still offers to bookmark");
         await remove.click();
         await page.waitForTimeout(500);
         const afterRemove = await stored();
@@ -121,9 +124,13 @@ export const accountSpec = {
         await titleField.fill(marker);
         const bodyField = page.getByPlaceholder(/write your note in markdown/i).first();
         if (await bodyField.count()) await bodyField.fill(`Body for ${marker}`);
-        await page.waitForTimeout(1_800); // the editor's debounce, plus slack
+        // Poll the store below instead of sleeping past the debounce: a
+        // fixed 1.8s is a load bet, not a condition.
 
-        const stored = await page.evaluate(async (needle) => {
+        let stored = { found: false };
+        for (let attempt = 0; attempt < 40 && !stored.found; attempt++) {
+          if (attempt) await page.waitForTimeout(500);
+          stored = await page.evaluate(async (needle) => {
           const open = () =>
             new Promise((resolve, reject) => {
               const req = indexedDB.open("osler-db-v1");
@@ -155,7 +162,8 @@ export const accountSpec = {
             folderId: hit ? (hit.folderId ?? null) : null,
             bodyHasMarker: hit ? String(hit.body ?? "").includes(needle) : false,
           };
-        }, marker);
+          }, marker);
+        }
         if (!stored.found) {
           throw new Error(`the editor shows the note but the notes store does not hold it (${stored.count ?? 0} row(s)): it will be gone after a refresh`);
         }
@@ -168,9 +176,17 @@ export const accountSpec = {
         // from a list that never reads the store, and the message has to tell
         // them apart.
         let shown = false;
-        const deadline = Date.now() + 10_000;
+        const deadline = Date.now() + 60_000;
+        let openedBucket = false;
         while (Date.now() < deadline) {
           if ((await text(page)).includes(marker)) { shown = true; break; }
+          // The notes root lists FOLDERS only; a loose note lives inside
+          // the Unfiled bucket card, so its title is not on the root at
+          // any wait length. Open the bucket the way a student does.
+          if (!openedBucket) {
+            const bucket = page.getByRole("button", { name: /unfiled/i }).first();
+            if (await bucket.count()) { await bucket.click().catch(() => {}); openedBucket = true; }
+          }
           await page.waitForTimeout(500);
         }
         if (!shown) {
@@ -329,8 +345,16 @@ export const accountSpec = {
           throw new Error(`the videos hub does not list the shipped Cardiology folder: ${body.slice(0, 240)}`);
         }
         await page.goto(`${BASE}/videos/?video=ecg-basic-interpretation`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-        await page.waitForTimeout(2_000);
-        const opened = await text(page);
+        // listAllVideos() resolves async; a fixed 2s read the hub (or a
+        // half-loaded player) under local load and called it the wrong
+        // video. Poll for the opened video's own title + chapters.
+        let opened = "";
+        const openDeadline = Date.now() + 60_000;
+        while (Date.now() < openDeadline) {
+          opened = await text(page);
+          if (/ECG Interpretation/i.test(opened) && /\bAxis\b/.test(opened)) break;
+          await page.waitForTimeout(500);
+        }
         if (!/ECG Interpretation/i.test(opened)) {
           throw new Error(`opening the ECG video showed a different video: ${opened.slice(0, 240)}`);
         }

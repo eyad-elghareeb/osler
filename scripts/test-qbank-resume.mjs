@@ -18,7 +18,7 @@ import { readFileSync } from "node:fs";
 
 const OUT = "out/.qbank-resume.cjs";
 runNpx(["esbuild", "src/lib/osler/qbank/resume.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"]);
-const { decideResume } = createRequire(import.meta.url)(`../${OUT}`);
+const { decideResume, hasExplicitQbankDestination } = createRequire(import.meta.url)(`../${OUT}`);
 
 const failures = [];
 const check = (ok, msg) => { if (!ok) failures.push(msg); };
@@ -62,6 +62,22 @@ const base = { sessionId: "s1", questions: [1, 2, 3], startedAt: NOW - 60_000, m
   for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
     check(readFileSync(dict, "utf8").includes('"qbank.session.timerLost"'), `${dict} is missing qbank.session.timerLost`);
   }
+}
+
+// ── an arrival that named its destination is not overridden ────────────
+{
+  check(hasExplicitQbankDestination({}) === false, "a bare /qbank arrival may auto-restore");
+  check(hasExplicitQbankDestination({ tab: null }) === false, "no tab is not a destination");
+  check(hasExplicitQbankDestination({ tab: "tracker" }) === true, "?tab=tracker lands on the tracker, not back in the quiz");
+  check(hasExplicitQbankDestination({ tab: "review" }) === true, "?tab=review is a destination");
+  check(hasExplicitQbankDestination({ tab: "nonsense" }) === false, "an unknown tab names nothing the hub can show");
+  check(hasExplicitQbankDestination({ folder: "f1" }) === true, "a folder deep link is a destination");
+  check(hasExplicitQbankDestination({ examId: "e1" }) === true, "an exam result is a destination");
+  check(hasExplicitQbankDestination({ reviewSessionId: "s1" }) === true, "a review deep link is a destination");
+  check(hasExplicitQbankDestination({ retakeSessionId: "s1" }) === true, "a retake deep link is a destination");
+  check(hasExplicitQbankDestination({ examLaunch: true }) === true, "an exam launch is a destination");
+  const studio = readFileSync("src/components/osler/qbank-studio/index.tsx", "utf8");
+  check(/hasExplicitQbankDestination\(\{/.test(studio), "the restore effect must consult the destination rule");
 }
 
 if (failures.length) {

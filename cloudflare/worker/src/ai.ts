@@ -882,6 +882,36 @@ async function captureUndoPriorState(
 }
 
 /**
+ * The audited read runner both assistant routes hand to the proposal
+ * machinery: the conversation's reads and preview fetches, and the undo
+ * card's preview fetch after a confirmed call. Authority is re-checked per
+ * call - the schema was filtered, but a model can name anything it likes -
+ * and the audit row lands before the tool runs: a tool call that cannot be
+ * recorded does not happen.
+ */
+function assistantReadRunner(
+  ctx: AiRouteCtx,
+  env: any,
+  log: any,
+  userId: string,
+  scope: "admin" | "content_admin",
+  mcpCtx: ReturnType<typeof createMcpCtx>,
+): (name: string, args: Record<string, unknown>) => Promise<unknown> {
+  return async (name, args) => {
+    if (!toolAllowedForScope(name, scope)) throw new Error(`Tool ${name} is not available to you`);
+    const tool = findTool(name);
+    if (!tool) throw new Error(`Unknown tool: ${name}`);
+    await ctx.auditLog(env, userId, "ai_assistant_tool", null, {
+      assistant: true,
+      kind: "read",
+      tool: name,
+      args,
+    }, log);
+    return tool.run(mcpCtx, args);
+  };
+}
+
+/**
  * The undo offer for one executed call, or null. Minting is best-effort:
  * the executed action already happened, so a failure here must not turn
  * its success response into an error the admin might retry - it only
@@ -1247,22 +1277,7 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
             })),
         ],
         callModel: (messages, tools) => callAssistantModel(ctx, env, settings, userId, messages, tools),
-        runTool: async (name, args) => {
-          // Authority again, per call: the schema was filtered, but a model can
-          // name anything it likes.
-          if (!toolAllowedForScope(name, scope)) throw new Error(`Tool ${name} is not available to you`);
-          const tool = findTool(name);
-          if (!tool) throw new Error(`Unknown tool: ${name}`);
-          // Audited before it runs. A tool call that cannot be recorded does
-          // not happen.
-          await ctx.auditLog(env, userId, "ai_assistant_tool", null, {
-            assistant: true,
-            kind: "read",
-            tool: name,
-            args,
-          }, log);
-          return tool.run(mcpCtx, args);
-        },
+        runTool: assistantReadRunner(ctx, env, log, userId, scope, mcpCtx),
         // The same minting path an undo proposal takes after execution:
         // one function, so the two token kinds cannot drift apart.
         signProposal: async (payload) =>

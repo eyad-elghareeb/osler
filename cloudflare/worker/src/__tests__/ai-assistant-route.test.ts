@@ -511,6 +511,15 @@ describe("undo: an inverse proposal, confirmed the same way", () => {
     expect(undo.call).toEqual({ name: "unpublish_content", arguments: { id: PACK_ID } });
     expect(undo.token).toContain(".");
     expect(undo.expiresAt).toBeGreaterThan(Date.now());
+    // The undo card carries the same before/after as a fresh proposal: the
+    // state the publish just left beside the state confirming restores.
+    expect(undo.preview.kind).toBe("update");
+    expect(undo.preview.currentAvailable).toBe(true);
+    expect(undo.preview.changes).toContainEqual({
+      label: "Cardiology pack — status",
+      before: "published",
+      after: "draft",
+    });
 
     const undone = await confirm(h, undo.token);
     expect(undone.status).toBe(200);
