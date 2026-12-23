@@ -867,18 +867,28 @@ export function SwipeableSideSheetContent({
       // A reopen tap that landed during the flight wins over the close:
       // its click and this finish race, and when finish processed after
       // the click's reopen it closed the sheet the user had just
-      // reopened, after it had already settled home.
-      if (reopenSignalRef.current !== signalAtStart) {
+      // reopened, after it had already settled home. The check runs a
+      // frame later because the click's state update may not have
+      // rendered (and updated the signal ref) when finish fires.
+      const reopened = () => reopenSignalRef.current !== signalAtStart;
+      if (reopened()) {
         setExiting(false);
         settleHome(x.getVelocity());
         return;
       }
-      // exiting stays true through the close: Radix keeps the overlay
-      // mounted for the hold animation after onClose, and clearing it here
-      // put the scrim and body lock back for that window - a reopen tap
-      // landing then hit the overlay and was swallowed, however early it
-      // was aimed. The reopen paths (signal, isOpen) clear it.
-      onCloseRef.current();
+      requestAnimationFrame(() => {
+        if (reopened()) {
+          setExiting(false);
+          settleHome(x.getVelocity());
+          return;
+        }
+        // exiting stays true through the close: Radix keeps the overlay
+        // mounted for the hold animation after onClose, and clearing it
+        // here put the scrim and body lock back for that window - a
+        // reopen tap landing then hit the overlay and was swallowed,
+        // however early it was aimed. The reopen paths clear it.
+        onCloseRef.current();
+      });
     };
     // Aim past the edge, not at it: a spring targeted exactly at the edge
     // decelerates into it and takes ~450ms to cover the last pixels,
