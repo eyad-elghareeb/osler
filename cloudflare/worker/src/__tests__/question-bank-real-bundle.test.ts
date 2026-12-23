@@ -127,5 +127,7 @@ describe("drillmed_General, end to end", () => {
     await call(handleQuestionBankRoutes, "PATCH", `/v1/admin/question-banks/${bank.id}`, { status: "closed" });
     const afterClose = await (await call(handleQuestionBankStudentRoutes, "GET", "/v1/question-banks", undefined, studentId))!.json<any>();
     expect(afterClose.banks.map((b: any) => b.id)).not.toContain(bank.id);
-  });
+    // Importing 1,281 rows through the real apply path takes seconds on its
+    // own; the default 5s test timeout made this a coin flip under load.
+  }, 60_000);
 });

@@ -222,8 +222,17 @@ async function publishPack(host: string, marker: string, cohort: string) {
 beforeAll(async () => {
   const core = await applyMigrations(testEnv.DB, CORE_MIGRATIONS);
   const exams = await applyMigrations(testEnv.EXAMS_DB, EXAMS_MIGRATIONS);
-  expect(core.length, "core migrations applied from zero").toBeGreaterThanOrEqual(43);
-  expect(core[core.length - 1]).toMatch(/^0044_/);
+  expect(core.length, "core migrations applied from zero").toBeGreaterThanOrEqual(44);
+  // 0044's tables are what the seam below seeds from, so 0044 must be in the
+  // applied set — but it stopped being the last migration when 0045
+  // (question-bank attempts) landed, and later migrations must not break
+  // this suite again. Assert presence plus contiguous numbering from 0001
+  // (no gap, no duplicate number), never "0044 is last".
+  expect(core, "0044 cohort-native scope applied").toContain("0044_cohort_native_scope.sql");
+  expect(
+    core.map((name) => Number(name.slice(0, 4))),
+    "core migration numbering is contiguous from 0001",
+  ).toEqual(core.map((_, i) => i + 1));
   expect(exams.length, "exams migrations applied from zero").toBeGreaterThanOrEqual(5);
   console.log(`[cohort-qid-local] migrations from zero: core ${core.length} (${core[0]}..${core[core.length - 1]}), exams ${exams.length}`);
 
