@@ -36,6 +36,18 @@ check(parseSavedEpubPosition(JSON.stringify({ cfi: "" })) === null, "an empty cf
   check(legacy?.href === undefined, "a legacy record has no href");
   const modern = parseSavedEpubPosition(JSON.stringify({ cfi: "epubcfi(/6/4!/2/1:0)", href: "chapter3.xhtml", updatedAt: 2 }));
   check(modern?.href === "chapter3.xhtml", "the section href must survive parsing");
+  check(modern?.percent === undefined, "a record written before the resume strip has no percent");
+  check(modern?.chapter === undefined, "a record written before the resume strip has no chapter");
+  // Resume-strip fields: percent is clamped, the chapter label is capped,
+  // and junk from a synced payload is dropped rather than displayed.
+  const strip = parseSavedEpubPosition(JSON.stringify({ cfi: "epubcfi(/6/4!/2/1:0)", percent: 42, chapter: "  Cardiology  ", updatedAt: 3 }));
+  check(strip?.percent === 42, "the recorded percent must survive parsing");
+  check(strip?.chapter === "Cardiology", "the recorded chapter label must survive parsing");
+  check(parseSavedEpubPosition(JSON.stringify({ cfi: "x", percent: 140 }))?.percent === 100, "percent must clamp to 100");
+  check(parseSavedEpubPosition(JSON.stringify({ cfi: "x", percent: -5 }))?.percent === 0, "percent must clamp to 0");
+  check(parseSavedEpubPosition(JSON.stringify({ cfi: "x", percent: "42" }))?.percent === undefined, "a non-numeric percent must be dropped");
+  check(parseSavedEpubPosition(JSON.stringify({ cfi: "x", chapter: "   " }))?.chapter === undefined, "a blank chapter label must be dropped");
+  check((parseSavedEpubPosition(JSON.stringify({ cfi: "x", chapter: "y".repeat(500) }))?.chapter ?? "").length === 200, "the chapter label must be capped");
 }
 
 // ── resuming ───────────────────────────────────────────────────────────────
@@ -60,9 +72,14 @@ check(/const startCfi = resume && saved \? saved\.cfi : null;/.test(reader), "an
 check(/opened\.book\.spine\.get\(href\)/.test(reader), "the check must be against the book that just opened");
 check(/library\.epub\.positionReset/.test(reader), "the reader must say when a saved place was dropped");
 check(/settings\.set\(epubProgressKey\(fileKey\), ""\)/.test(reader), "a dropped position must be cleared, not retried on every open");
-check(/JSON\.stringify\(\{ cfi, \.\.\.\(href \? \{ href \} : \{\}\), updatedAt: now \}\)/.test(reader), "the position must record its section href");
+check(/\.\.\.\(href \? \{ href \} : \{\}\)/.test(reader), "the position must record its section href");
+check(/\.\.\.\(percent !== null \? \{ percent \} : \{\}\)/.test(reader), "the position must record its percent for the resume strip");
+check(/\.\.\.\(chapter \? \{ chapter \} : \{\}\)/.test(reader), "the position must record its chapter label for the resume strip");
 for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
-  check(readFileSync(dict, "utf8").includes('"library.epub.positionReset"'), `${dict} is missing library.epub.positionReset`);
+  const text = readFileSync(dict, "utf8");
+  check(text.includes('"library.epub.positionReset"'), `${dict} is missing library.epub.positionReset`);
+  check(text.includes('"library.resume.continue"'), `${dict} is missing library.resume.continue`);
+  check(text.includes('"videos.resume.at"'), `${dict} is missing videos.resume.at`);
 }
 
 if (failures.length) {

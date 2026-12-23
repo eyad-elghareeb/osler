@@ -19,18 +19,47 @@ export interface SavedEpubPosition {
   /** Section href the CFI was taken in; absent on records written earlier. */
   href?: string;
   updatedAt?: number;
+  /** Spine progress 0–100 when recorded, so the library hub's resume strip
+   *  can show how far into the book the student is without reopening it.
+   *  Absent on records written before the strip existed. */
+  percent?: number;
+  /** TOC label of the chapter the CFI sits in (content language, as authored).
+   *  Absent when the book has no TOC label for that section, or on older
+   *  records — the strip then shows the book alone rather than inventing a
+   *  chapter name. */
+  chapter?: string;
 }
+
+/** Cap on a stored chapter label — synced payloads are untrusted, and a TOC
+ *  label is a line of text, never a paragraph. */
+const EPUB_CHAPTER_LABEL_LIMIT = 200;
 
 /** Parse a stored `epub-progress:` value. Returns null for anything unusable. */
 export function parseSavedEpubPosition(raw: string | null | undefined): SavedEpubPosition | null {
   if (typeof raw !== "string" || !raw) return null;
   try {
-    const parsed = JSON.parse(raw) as { cfi?: unknown; href?: unknown; updatedAt?: unknown };
+    const parsed = JSON.parse(raw) as {
+      cfi?: unknown;
+      href?: unknown;
+      updatedAt?: unknown;
+      percent?: unknown;
+      chapter?: unknown;
+    };
     if (typeof parsed?.cfi !== "string" || !parsed.cfi) return null;
+    const percent =
+      typeof parsed.percent === "number" && Number.isFinite(parsed.percent)
+        ? Math.min(100, Math.max(0, Math.round(parsed.percent)))
+        : undefined;
+    const chapter =
+      typeof parsed.chapter === "string" && parsed.chapter.trim()
+        ? parsed.chapter.trim().slice(0, EPUB_CHAPTER_LABEL_LIMIT)
+        : undefined;
     return {
       cfi: parsed.cfi,
       ...(typeof parsed.href === "string" && parsed.href ? { href: parsed.href } : {}),
       ...(typeof parsed.updatedAt === "number" ? { updatedAt: parsed.updatedAt } : {}),
+      ...(percent !== undefined ? { percent } : {}),
+      ...(chapter ? { chapter } : {}),
     };
   } catch {
     return null;

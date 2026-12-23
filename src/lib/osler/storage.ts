@@ -49,6 +49,7 @@ import { annotationsStore } from "./annotations-store";
 import { mergeNotesWithConflicts } from "./notes-merge";
 import type { Annotation } from "./annotations";
 import { VIDEO_WATCH_EVENT, videoWatch } from "./video-watch";
+import { parseSavedEpubPosition, type SavedEpubPosition } from "./epub/position";
 import type { VideoWatchEntry } from "./video-watch";
 import {
   DB_NAME,
@@ -2623,6 +2624,30 @@ export const settings = {
   async getBool(key: string): Promise<boolean> {
     const val = await settings.get(key);
     return val === "true";
+  },
+};
+
+/* ── EPUB reading positions (synced settings keys) ──────────────────── *
+ *  One `epub-progress:<fileKey>` settings record per book (see
+ *  lib/osler/epub/position.ts). The reader writes through `settings.set`;
+ *  this is the synchronous all-books view the library hub's resume strip
+ *  joins against the article list, read off the hydrated memory cache the
+ *  same way `videoProgress.all()` reads its store. Records that no longer
+ *  parse (corrupt, or a cleared "" value) are dropped, never surfaced. */
+
+const EPUB_PROGRESS_SETTINGS_PREFIX = "epub-progress:";
+
+export const epubPositions = {
+  /** Every saved book position, keyed by the article file path. */
+  all(): Record<string, SavedEpubPosition> {
+    const out: Record<string, SavedEpubPosition> = {};
+    const cachePrefix = `settings:${EPUB_PROGRESS_SETTINGS_PREFIX}`;
+    for (const [k, v] of memoryCache) {
+      if (!k.startsWith(cachePrefix)) continue;
+      const parsed = parseSavedEpubPosition(typeof v === "string" ? v : null);
+      if (parsed) out[k.slice(cachePrefix.length)] = parsed;
+    }
+    return out;
   },
 };
 

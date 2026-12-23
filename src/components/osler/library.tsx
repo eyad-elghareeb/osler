@@ -43,7 +43,8 @@ import {
   type Article,
 } from "@/lib/osler/articles";
 import { contentFileUrl } from "@/lib/osler/content-url";
-import { articleBookmarks } from "@/lib/osler/storage";
+import { articleBookmarks, epubPositions, storage } from "@/lib/osler/storage";
+import { ResumeStrip } from "./resume-strip";
 import {
   LINE_HEIGHTS,
   loadDisplayPrefs,
@@ -627,6 +628,89 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
     [bookmarks, visibleArticles]
   );
 
+  // Next-action strip: the most recently read book, from the saved EPUB
+  // positions (the only library content with a real reading position —
+  // articles keep none, so the strip never promises a place it cannot
+  // return to). Joined against the visible articles so a removed book
+  // cannot surface as a ghost entry; reactive across position writes,
+  // hydration, and sync pulls landing in the settings store.
+  const [positionsTick, setPositionsTick] = React.useState(0);
+  const positionsSigRef = React.useRef("");
+  const activeFileRef = React.useRef(activeFile);
+  activeFileRef.current = activeFile;
+  React.useEffect(() => {
+    // The settings event fires for every settings write — including the
+    // open book's own position saves every 1.5s of reading. Only a change
+    // to some *other* book's position can move the strip, so compare a
+    // signature of those and skip the re-render otherwise.
+    const bump = () => {
+      const sig = Object.entries(epubPositions.all())
+        .filter(([file]) => file !== activeFileRef.current)
+        .map(([file, p]) => `${file}:${p.updatedAt ?? 0}:${p.percent ?? ""}:${p.chapter ?? ""}`)
+        .sort()
+        .join("|");
+      if (sig === positionsSigRef.current) return;
+      positionsSigRef.current = sig;
+      setPositionsTick((n) => n + 1);
+    };
+    bump();
+    window.addEventListener("osler-settings-changed", bump);
+    const unsubHydrated = storage.onHydrated(bump);
+    return () => {
+      window.removeEventListener("osler-settings-changed", bump);
+      unsubHydrated();
+    };
+  }, []);
+  const resumeBook = React.useMemo(() => {
+    void positionsTick;
+    const byFile = new Map(visibleArticles.map((a) => [a.file, a]));
+    let best: { article: ArticleMeta; percent?: number; chapter?: string; at: number } | null = null;
+    for (const [file, pos] of Object.entries(epubPositions.all())) {
+      const article = byFile.get(file);
+      if (!article || file === activeFile) continue;
+      const at = pos.updatedAt ?? 0;
+      if (!best || at > best.at) {
+        best = {
+          article,
+          ...(pos.percent !== undefined ? { percent: pos.percent } : {}),
+          ...(pos.chapter ? { chapter: pos.chapter } : {}),
+          at,
+        };
+      }
+    }
+    return best;
+  }, [visibleArticles, activeFile, positionsTick]);
+  const resumeStrip = resumeBook ? (
+    <ResumeStrip
+      icon={BookOpen}
+      eyebrow={t("library.resume.inProgress")}
+      title={resumeBook.article.title}
+      meta={
+        [
+          resumeBook.chapter,
+          resumeBook.percent !== undefined
+            ? t("library.epub.progress", { n: resumeBook.percent })
+            : undefined,
+        ]
+          .filter(Boolean)
+          .join(" · ") || resumeBook.article.specialty
+      }
+      percent={resumeBook.percent}
+      percentLabel={
+        resumeBook.percent !== undefined
+          ? t("library.epub.progress", { n: resumeBook.percent })
+          : undefined
+      }
+      actionLabel={t("library.resume.continue")}
+      actionAriaLabel={t("library.resume.continueAria", { title: resumeBook.article.title })}
+      actionIcon={BookOpen}
+      onAction={() => {
+        haptic("selection");
+        openArticleByFile(resumeBook.article.file);
+      }}
+    />
+  ) : null;
+
   const notesPanel = (
     <NotesPanel open={notesOpen} boundaryOpen={notesOpen} onClose={() => setNotesOpen(false)} variant="sidebar" />
   );
@@ -654,6 +738,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
           onRetry={loadLibraryData}
           onOpenArticle={openArticleByFile}
           onToggleBookmark={toggleBookmark}
+          resumeStrip={resumeStrip}
         />
       }
       subpage={
@@ -927,10 +1012,17 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
             onRetry={() => setArticleAttempt((n) => n + 1)}
           />
         ) : (
-          <EmptyState
-            onOpen={openArticleByFile}
-            allArticles={visibleArticles}
-          />
+          <>
+            {resumeStrip && (
+              <div className="shrink-0 px-4 pt-4 md:px-6">
+                <div className="mx-auto w-full max-w-3xl">{resumeStrip}</div>
+              </div>
+            )}
+            <EmptyState
+              onOpen={openArticleByFile}
+              allArticles={visibleArticles}
+            />
+          </>
         )}
       </main>
 
@@ -969,6 +1061,7 @@ function MobileHub({
   onRetry,
   onOpenArticle,
   onToggleBookmark,
+  resumeStrip,
 }: {
   tree: ContentTreeNode[];
   allArticles: ArticleMeta[];
@@ -979,6 +1072,9 @@ function MobileHub({
   onRetry: () => void;
   onOpenArticle: (file: string) => void;
   onToggleBookmark: (file: string) => void;
+  /** Next-action strip for the last-read book, built by the host (it owns
+   *  the positions join); rendered above the catalogue on the All filter. */
+  resumeStrip?: React.ReactNode;
 }) {
   const { t } = useI18n();
   const [filter, setFilter] = React.useState<"all" | "bookmarked">("all");
@@ -1041,6 +1137,7 @@ function MobileHub({
       </div>
 
       <div className="px-4 pb-4" data-walkthrough="library-tree">
+        {filter === "all" && resumeStrip && <div className="mt-3">{resumeStrip}</div>}
         {filter === "bookmarked" ? (
           bookmarkedArticles.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 text-center">

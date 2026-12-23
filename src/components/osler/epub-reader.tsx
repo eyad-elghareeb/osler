@@ -246,6 +246,13 @@ export const EpubReader = React.memo(function EpubReader({
   // position is only resumed when its section still exists (see
   // lib/osler/epub/position.ts).
   const pendingHrefRef = React.useRef("");
+  // Spine progress + TOC chapter label for the pending CFI, recorded with
+  // the position so the library hub's resume strip can name where the
+  // student stopped without reopening the book. Percent is set by
+  // `onRelocated` (it owns the spine math); the chapter label is mirrored
+  // from render, where the TOC lookup already happens.
+  const pendingPercentRef = React.useRef<number | null>(null);
+  const pendingChapterRef = React.useRef("");
   const savedCfiRef = React.useRef("");
   const savedAtRef = React.useRef(0);
 
@@ -294,8 +301,19 @@ export const EpubReader = React.memo(function EpubReader({
       savedCfiRef.current = cfi;
       savedAtRef.current = now;
       const href = pendingHrefRef.current;
+      const percent = pendingPercentRef.current;
+      const chapter = pendingChapterRef.current;
       void settings
-        .set(epubProgressKey(fileKey), JSON.stringify({ cfi, ...(href ? { href } : {}), updatedAt: now }))
+        .set(
+          epubProgressKey(fileKey),
+          JSON.stringify({
+            cfi,
+            ...(href ? { href } : {}),
+            ...(percent !== null ? { percent } : {}),
+            ...(chapter ? { chapter } : {}),
+            updatedAt: now,
+          }),
+        )
         .catch(() => {});
     },
     [fileKey],
@@ -305,15 +323,18 @@ export const EpubReader = React.memo(function EpubReader({
     (loc: Location) => {
       const start = loc?.start;
       const cfi = typeof start?.cfi === "string" ? start.cfi : "";
-      if (cfi) {
-        pendingCfiRef.current = cfi;
-        persistPosition(cfi);
-      }
       const index = typeof start?.index === "number" ? start.index : 0;
       const href = typeof start?.href === "string" ? start.href : "";
       if (href) pendingHrefRef.current = href;
       const total = spineRef.current;
       const percent = total > 0 ? Math.min(100, Math.round(((index + 1) / total) * 100)) : 0;
+      // Only a real spine gives a meaningful percent; before it loads the
+      // record keeps whatever the last write stored instead of a fake 0.
+      if (total > 0) pendingPercentRef.current = percent;
+      if (cfi) {
+        pendingCfiRef.current = cfi;
+        persistPosition(cfi);
+      }
       const atStart = !!loc?.atStart;
       const atEnd = !!loc?.atEnd;
       setPosition((prev) =>
@@ -747,6 +768,11 @@ function stripBlockedSectionNodes(contents: Contents): void {
     if (spineLength > 0) return t("library.epub.chapter", { n: position.index + 1, total: spineLength });
     return meta?.title || title;
   }, [chapterIndex, chapters, spineLength, position.index, meta, title, t]);
+
+  // Mirror the authored TOC label (never the localized "Chapter n of m"
+  // fallback — that would freeze today's language into the synced record)
+  // for the next position write.
+  pendingChapterRef.current = (chapterIndex >= 0 ? chapters[chapterIndex]?.label : undefined) ?? "";
 
   const readerState = React.useMemo<EpubReaderState>(
     () => ({

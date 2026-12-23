@@ -37,7 +37,8 @@ import {
   type VideoListItem,
 } from "@/lib/osler/videos";
 import { ENGINE_META, findNodeByUid, getCachedCategoryTree } from "@/lib/osler/content";
-import { videoWatch } from "@/lib/osler/storage";
+import { storage, videoProgress, videoWatch, VIDEO_PROGRESS_EVENT } from "@/lib/osler/storage";
+import { ResumeStrip } from "../resume-strip";
 import { useVideoWatch } from "@/hooks/use-video-watch";
 import type { VideoResource, ContentTreeNode } from "@/lib/osler/types";
 import { cn } from "@/lib/utils";
@@ -138,6 +139,68 @@ export function VideosStudio({
   // unviewed state follows the user across devices.
   const [watchFilter, setWatchFilter] = React.useState<"all" | "watched" | "unwatched">("all");
   const watchedIds = useVideoWatch();
+
+  // Next-action strip: the most recently watched unfinished video, from
+  // the saved resume positions. The same gate the player applies on open
+  // (`resumeFromEntry`: past the intro, not inside the finish margin), so
+  // the strip never promises a resume the player would not perform. The
+  // full video list is only fetched when a resumable position exists —
+  // the hub otherwise stays manifest-only. Reactive across position
+  // writes (closing the player), hydration, and sync pulls.
+  const [resumeVideo, setResumeVideo] = React.useState<{
+    video: VideoListItem;
+    position: number;
+    duration?: number;
+  } | null>(null);
+  const [progressTick, setProgressTick] = React.useState(0);
+  React.useEffect(() => {
+    const bump = () => setProgressTick((n) => n + 1);
+    window.addEventListener(VIDEO_PROGRESS_EVENT, bump);
+    const unsubHydrated = storage.onHydrated(bump);
+    return () => {
+      window.removeEventListener(VIDEO_PROGRESS_EVENT, bump);
+      unsubHydrated();
+    };
+  }, []);
+  React.useEffect(() => {
+    void progressTick;
+    const entries = Object.entries(videoProgress.all())
+      .filter(([, e]) => resumeFromEntry(e) !== undefined)
+      .sort((a, b) => b[1].updatedAt - a[1].updatedAt);
+    if (entries.length === 0) {
+      setResumeVideo(null);
+      return;
+    }
+    let cancelled = false;
+    listAllVideos()
+      .then((all) => {
+        if (cancelled) return;
+        const byId = new Map<string, VideoListItem>();
+        for (const v of all) {
+          byId.set(v.id, v);
+          if (v.rawId && v.rawId !== v.id && !byId.has(v.rawId)) byId.set(v.rawId, v);
+        }
+        // Newest first; a position whose video was removed falls through
+        // to the next one instead of surfacing a ghost entry.
+        for (const [id, e] of entries) {
+          const video = byId.get(id);
+          if (!video) continue;
+          setResumeVideo({
+            video,
+            position: e.t,
+            ...(typeof e.d === "number" && e.d > 0 ? { duration: e.d } : {}),
+          });
+          return;
+        }
+        setResumeVideo(null);
+      })
+      .catch(() => {
+        if (!cancelled) setResumeVideo(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [progressTick]);
 
   // The active video being played (or null = hub view).
   const [activeVideo, setActiveVideo] = React.useState<VideoListItem | null>(null);
@@ -742,6 +805,44 @@ export function VideosStudio({
         title={t("videos.title")}
         subtitle={t("videos.subtitle")}
       />
+      {resumeVideo && resumeVideo.video.id !== activeVideo?.id && (() => {
+        const total =
+          resumeVideo.duration && resumeVideo.duration > 0
+            ? resumeVideo.duration
+            : resumeVideo.video.duration;
+        const pct =
+          total && total > 0
+            ? Math.min(100, Math.round((resumeVideo.position / total) * 100))
+            : undefined;
+        return (
+          <ResumeStrip
+            className="mt-4"
+            icon={PlayCircle}
+            eyebrow={t("videos.resume.inProgress")}
+            title={resumeVideo.video.title}
+            meta={
+              total && total > 0
+                ? t("videos.resume.atOf", {
+                    time: fmtTime(resumeVideo.position),
+                    total: fmtTime(total),
+                  })
+                : t("videos.resume.at", { time: fmtTime(resumeVideo.position) })
+            }
+            percent={pct}
+            percentLabel={pct !== undefined ? t("videos.resume.percent", { n: pct }) : undefined}
+            actionLabel={t("common.resume")}
+            actionAriaLabel={t("videos.resume.aria", {
+              title: resumeVideo.video.title,
+              time: fmtTime(resumeVideo.position),
+            })}
+            actionIcon={Play}
+            onAction={() => {
+              haptic("selection");
+              openVideo(resumeVideo.video);
+            }}
+          />
+        );
+      })()}
       <div className="mt-4">
         {tree.length === 0 ? (
           treeError ? (
