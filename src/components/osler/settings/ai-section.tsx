@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { type StringKey } from "@/lib/osler/i18n";
 import { cn } from "@/lib/utils";
-import { applyGeminiKeyInfo, GEMINI_CLOUD_SYNCED_FLAG } from "@/lib/osler/cloud";
+import { applyGeminiKeyInfo, GEMINI_CLOUD_SYNCED_FLAG, readCloudSession } from "@/lib/osler/cloud";
+import { syncBlockedByAccountConflict } from "@/lib/osler/account-conflict";
 import { ToggleSwitch } from "./backup-native-section";
 import { FormField } from "@/components/osler/ui-primitives";
 import {
@@ -76,8 +77,22 @@ async function syncAiFormFromCloud(onUpdate: (next: AiFormState) => void) {
   try {
     const { cloudEnabled } = await import("@/lib/osler/cloud");
     if (!(await cloudEnabled())) return;
+    // Same account-conflict gate as syncGeminiKeyFromCloud: the saved
+    // key must not land in local state before the keep-local /
+    // keep-cloud / merge choice. The session provider applies it when
+    // the gate clears.
+    const session = readCloudSession();
+    if (
+      session &&
+      syncBlockedByAccountConflict(readLocal("osler-last-cloud-user-id"), session.user.id)
+    ) {
+      return;
+    }
     const { geminiApi } = await import("@/components/osler/admin/admin-api");
     const info = await geminiApi.get();
+    const current = readCloudSession();
+    if (!current || (session && current.user.id !== session.user.id)) return;
+    if (syncBlockedByAccountConflict(readLocal("osler-last-cloud-user-id"), current.user.id)) return;
     if (info.hasKey && info.apiKey) {
       // Write to localStorage so the AI assistant etc. pick it up, flagged as
       // cloud-synced so a future removal can be reconciled across devices.

@@ -69,10 +69,12 @@ import {
   isSafeImportKey,
   resetIdbConnection,
   resetMemoryCache,
+  SYNC_BASELINE_STORE,
 } from "./idb-cache";
 import type { BookmarkEntry } from "./article-bookmarks";
 import { folderContains } from "./folder-tree";
 import { localCacheRegistry } from "./local-store";
+import { clearAllBaselines } from "./sync-baseline";
 
 
 /** Local account namespace for data that must never cross account boundaries. */
@@ -98,14 +100,19 @@ export function setActiveAccountScope(accountId: string | null): void {
   }
 }
 
-/** Claim guest-scoped settings for a newly established account only when the
- * device has no prior cloud account (or the same account is returning). */
+/** Claim guest-scoped settings for an account only once the conflict
+ * check has cleared for it — the marker names this account. Claiming
+ * earlier (and writing the marker here, as this used to) told the sync
+ * gate the guest's data already belonged to the new account, so it
+ * pushed and pull-merged before the user made the keep-local /
+ * keep-cloud / merge choice. The session provider re-runs the claim
+ * when the check clears, so the guest-upgrade flow still lands. */
 export async function claimGuestScopedSettings(keys: string[]): Promise<void> {
   if (!activeAccountScope.startsWith("user:")) return;
   const currentUserId = activeAccountScope.slice(5);
   try {
     const lastUserId = readLocal("osler-last-cloud-user-id");
-    if (lastUserId && lastUserId !== currentUserId) return;
+    if (lastUserId !== currentUserId) return;
     for (const key of keys) {
       const guestKey = `${key}::account:guest`;
       const accountKey = accountScopedKey(key);
@@ -117,7 +124,6 @@ export async function claimGuestScopedSettings(keys: string[]): Promise<void> {
         await settings.delete(guestKey);
       }
     }
-    if (!lastUserId) writeLocal("osler-last-cloud-user-id", currentUserId);
   } catch {}
 }
 
@@ -544,6 +550,18 @@ function byteSizeOf(value: unknown, seen: WeakSet<object> = new WeakSet()): numb
  *  store would leave tombstones behind). */
 async function deleteEntireDatabase(): Promise<void> {
   if (typeof window === "undefined") return;
+  // Reset in-memory caches FIRST, not only after the delete: stores
+  // with a generation guard (annotations) abort in-flight loads and
+  // writes the moment the wipe starts, instead of landing pre-wipe
+  // records in the fresh database while deletion is in flight. The
+  // reset after the delete below still runs for anything that
+  // repopulated meanwhile.
+  localCacheRegistry.resetAll();
+  // Clear the delta baselines explicitly first: if another tab blocks
+  // the database deletion below, a surviving baseline would describe
+  // records this wipe removed, and only the ghost guards would stand
+  // between it and a delta that skips them.
+  await clearAllBaselines();
   resetIdbConnection();
   await new Promise<void>((resolve, reject) => {
     const req = indexedDB.deleteDatabase(DB_NAME);
@@ -609,7 +627,9 @@ function summarizeProgress(uid: string, records: QuestionRecord[]): PackProgress
 /* ── Merge helpers (shared by cloud snapshot merge) ─────────────────── */
 
 function sessionVersion(s: SavedSession): number {
-  return (s?.completedAt ?? s?.startedAt ?? 0) as number;
+  const base = (s?.completedAt ?? s?.startedAt ?? 0) as number;
+  const edited = typeof s?.updatedAt === "number" && Number.isFinite(s.updatedAt) ? s.updatedAt : 0;
+  return Math.max(base, edited);
 }
 
 function itemVersion(item: any): number {
@@ -801,6 +821,15 @@ export interface SavedSession {
   flaggedCount: number;
   startedAt: number;
   completedAt?: number;
+  /** Last local edit stamp, bumped by `sessions.save` when the record's
+   *  content changes after completion (a verdict landing, a rating, a
+   *  highlight). `completedAt` cannot carry that: analytics date the
+   *  session by it. The worker merge ranks by `completedAt` and accepts
+   *  an equal-`completedAt` content change; this stamp is what lets
+   *  another device's pull rank the edit above the copy it replaced
+   *  instead of rejecting it as the same version. Absent on records
+   *  written before the stamp existed. */
+  updatedAt?: number;
   answers: Record<number, number>;
   /** Selected index sets for multi-select questions. */
   multiAnswers?: Record<number, number[]>;
@@ -1088,7 +1117,14 @@ export const storage = {
   async snapshotLocal(): Promise<LocalBackup> {
     await storage.flush();
     const db = await openDB();
-    const names = Array.from(db.objectStoreNames);
+    // The delta-sync baseline is excluded on purpose: it describes a
+    // server state this snapshot may be restored away from, and restoring
+    // it could let a later delta skip records the server no longer has.
+    // The wipe in restoreLocal destroys it; the next sync re-establishes
+    // it from a pull or a full push.
+    const names = Array.from(db.objectStoreNames).filter(
+      (name) => name !== SYNC_BASELINE_STORE,
+    );
     const stores: Record<string, unknown[]> = {};
     if (names.length) {
       const tx = db.transaction(names, "readonly");
@@ -1122,6 +1158,9 @@ export const storage = {
     await storage.resetAll();
     const db = await openDB();
     for (const [name, rows] of Object.entries(backup.stores)) {
+      // Never restore a baseline, even from a snapshot taken before it was
+      // excluded: see snapshotLocal. The reset above already destroyed it.
+      if (name === SYNC_BASELINE_STORE) continue;
       if (!rows.length || !db.objectStoreNames.contains(name)) continue;
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(name, "readwrite");
@@ -1311,11 +1350,22 @@ export const storage = {
     progress: Record<string, QuestionRecord> | undefined,
     flashcards: Record<string, FlashcardReviewRecord> | undefined,
   ): Promise<void> {
+    // Equal timestamps resolve to the incoming record when content
+    // differs — the same tie-break the worker merge applies. Rejecting
+    // an equal-ts remote edit here while the baseline refreshed to it
+    // made the hash scan re-push the stale local copy over the edit,
+    // ping-ponging forever; accepting it converges in one pull.
     const progressEntries = Object.entries(progress ?? {})
       .filter(([key, incoming]) => {
         if (!isSafeImportKey(key)) return false;
         const local = getCached<QuestionRecord>("progress", key);
-        return !!incoming && (!local || incoming.timestamp > local.timestamp);
+        return (
+          !!incoming &&
+          (!local ||
+            incoming.timestamp > local.timestamp ||
+            (incoming.timestamp === local.timestamp &&
+              JSON.stringify(incoming) !== JSON.stringify(local)))
+        );
       })
       .map(([key, value]) => ({ key, value: mergeQuestionRecord(getCached<QuestionRecord>("progress", key), value) }));
     if (progressEntries.length) {
@@ -1327,7 +1377,16 @@ export const storage = {
     const flashcardEntries = Object.entries(flashcards ?? {}).filter(([key, incoming]) => {
       if (!isSafeImportKey(key)) return false;
       const local = getCached<FlashcardReviewRecord>("flashcardReviews", key);
-      return !!incoming && (!local || incoming.lastReviewed > local.lastReviewed);
+      // Equal lastReviewed: incoming owns the schedule, counters still
+      // max-merge below — matching the worker, so an equal-ts remote
+      // review is accepted instead of being reverted by the hash scan.
+      return (
+        !!incoming &&
+        (!local ||
+          incoming.lastReviewed > local.lastReviewed ||
+          (incoming.lastReviewed === local.lastReviewed &&
+            JSON.stringify(incoming) !== JSON.stringify(local)))
+      );
     }).map(([key, value]) => {
       // The newer review owns the schedule; the counters only ever grow. Two
       // devices that each reviewed this card produced two records, and taking
@@ -1382,7 +1441,9 @@ export const storage = {
     }
     if (shouldExport("sessions")) {
       const sessionRecords: Record<string, unknown> = {};
-      for (const s of sessions.list()) {
+      // listSync, not list: tombstones must export or a deletion never
+      // leaves this device and the next pull resurrects the session.
+      for (const s of sessions.listSync()) {
         if (s.id === "__active__") continue;
         sessionRecords[s.id] = s;
       }
@@ -1430,8 +1491,20 @@ export const storage = {
    * Merge a full cloud snapshot (all kinds) into local storage, newest-wins.
    * Item-array kinds (highlights) and bookmarks merge by union so no device's
    * additions are ever lost.
+   *
+   * `opts.mayProceed`, when given, is invoked synchronously immediately
+   * before the settings batch loop below — after every awaited section
+   * above it — and a false result skips the settings merge entirely.
+   * Settings keys are unscoped, so a caller merging one account's
+   * settings (the settings pull) re-checks identity there: a check made
+   * before calling in would still leave the awaited sections above as
+   * a window for an account switch to interleave. Callers that merge a
+   * full snapshot for the live session pass nothing and are unaffected.
    */
-  async mergeCloudSnapshot(snapshot: Record<string, { records?: Record<string, any> }>): Promise<void> {
+  async mergeCloudSnapshot(
+    snapshot: Record<string, { records?: Record<string, any> }>,
+    opts?: { mayProceed?: () => boolean },
+  ): Promise<void> {
     await storage.mergeCloudProgress(
       snapshot.qbank?.records as Record<string, QuestionRecord> | undefined,
       snapshot.flashcards?.records as Record<string, FlashcardReviewRecord> | undefined,
@@ -1443,7 +1516,20 @@ export const storage = {
         .filter(([id, incoming]) => {
           if (id === "__active__" || !isSafeImportKey(id)) return false;
           const local = getCached<SavedSession>("sessions", sessionKey(id));
-          return !!incoming && typeof incoming === "object" && (!local || sessionVersion(incoming as SavedSession) > sessionVersion(local));
+          // Equal version with different content goes to the incoming
+          // record (an older client's edit carries no updatedAt stamp,
+          // so its version equals the copy it replaced). The worker
+          // already accepted it on that tie-break; rejecting it here
+          // made the baseline refresh to the edit while the scan
+          // re-pushed the stale local session over it.
+          return (
+            !!incoming &&
+            typeof incoming === "object" &&
+            (!local ||
+              sessionVersion(incoming as SavedSession) > sessionVersion(local) ||
+              (sessionVersion(incoming as SavedSession) === sessionVersion(local) &&
+                JSON.stringify(incoming) !== JSON.stringify(local)))
+          );
         })
         .map(([id, value]) => ({ key: sessionKey(id), value }));
       if (entries.length) {
@@ -1552,6 +1638,11 @@ export const storage = {
       let syncPrefChanged = false;
       let newSyncPref: boolean | null = null;
       const batch: Array<{ key: string; value: unknown }> = [];
+      // Synchronous identity re-check, immediately before the batch
+      // loop: no await between here and the setCached/batch writes in
+      // the loop, so an account switch cannot interleave and land the
+      // previous account's unscoped settings on the new sign-in.
+      if (opts?.mayProceed && !opts.mayProceed()) return;
       for (const [key, incoming] of Object.entries(settingsRecords)) {
         if (!isSafeImportKey(key) || !isSyncedSettingsKey(key)) continue;
         const current = getCached<unknown>("settings", key);
@@ -2042,10 +2133,42 @@ export const sessions = {
     return sessions.sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0));
   },
 
+  /** Raw view (tombstones included, active session excluded) — sync
+   *  exports only, so deletions propagate instead of resurrecting. */
+  listSync(): SavedSession[] {
+    const out: SavedSession[] = [];
+    for (const [k, v] of memoryCache) {
+      if (k.startsWith("sessions:session:") && k !== "sessions:session:__active__") {
+        out.push(v as SavedSession);
+      }
+    }
+    return out;
+  },
+
   save(session: SavedSession) {
     const key = sessionKey(session.id);
-    setCached("sessions", key, session);
-    idbPut("sessions", key, session).catch(console.warn);
+    const existing = getCached<SavedSession>("sessions", key);
+    // A post-completion edit (verdict, rating, highlight) re-saves with
+    // the same completedAt, so without a version bump the server accepts
+    // it (equal-timestamp content change) but every other device's pull
+    // rejects it as the version it already holds — the edit never
+    // converges. Stamp `updatedAt` past the existing version when the
+    // content actually changed; an identical re-save keeps the old stamp
+    // and stays silent, so review screens cannot dirty the kind by
+    // merely opening. completedAt itself is never moved: analytics date
+    // the session by it.
+    const comparable = (s: SavedSession) => JSON.stringify({ ...s, updatedAt: undefined });
+    if (existing && comparable(existing) === comparable(session)) return;
+    const stamped: SavedSession = {
+      ...session,
+      updatedAt: Math.max(
+        Date.now(),
+        session.updatedAt ?? 0,
+        existing ? sessionVersion(existing) + 1 : 0,
+      ),
+    };
+    setCached("sessions", key, stamped);
+    idbPut("sessions", key, stamped).catch(console.warn);
     dispatchChange("osler-sessions-changed");
   },
 
@@ -2054,7 +2177,8 @@ export const sessions = {
     const existing = getCached<SavedSession>("sessions", key);
     if (!existing || existing.deletedAt) return;
     // Tombstone so the deletion wins the per-key union merge on every device.
-    const tombstone: SavedSession = { ...existing, completedAt: Date.now(), deletedAt: Date.now() };
+    const now = Math.max(Date.now(), sessionVersion(existing) + 1);
+    const tombstone: SavedSession = { ...existing, completedAt: now, updatedAt: now, deletedAt: now };
     setCached("sessions", key, tombstone);
     idbPut("sessions", key, tombstone).catch(console.warn);
     dispatchChange("osler-sessions-changed");

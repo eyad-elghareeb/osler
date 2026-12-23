@@ -141,4 +141,93 @@ describe("pre-existing stored data (old instance)", () => {
     expect(docs.notes.records.del1.deletedAt).toBe(2000);
     expect(Object.keys(docs.notes.records).sort()).toEqual(["del1", "edit1", "keep1", "keep2"]);
   });
+
+  it("merges a delta push (one edit + one tombstone per kind) into segmented and plain pre-existing data without touching the rest", async () => {
+    await ensureTables();
+    const user = freshUser();
+    // Segmented kind as an older instance left it: a legacy plain row
+    // beside a numbered segment, records disjoint across the two.
+    const qbankPlain = {
+      "cardio:q1": { uid: "cardio", qid: "q1", correct: true, timestamp: 1000 },
+      "cardio:q2": { uid: "cardio", qid: "q2", correct: false, timestamp: 1000 },
+    };
+    const qbankSegment = {
+      "renal:q1": { uid: "renal", qid: "q1", correct: true, timestamp: 1000 },
+      "renal:q2": { uid: "renal", qid: "q2", correct: true, timestamp: 1000 },
+    };
+    // Plain kind, legacy row, no snapshot claim.
+    const notesStored = {
+      keep: { id: "keep", title: "Keep", body: "untouched", updatedAt: 1000 },
+      edit: { id: "edit", title: "Old", body: "b", updatedAt: 1000 },
+      del: { id: "del", title: "Gone", body: "b", updatedAt: 1000 },
+    };
+    const insert = async (kind: string, records: unknown, updatedAt: number) => {
+      const payload = JSON.stringify(records);
+      await env.DB.prepare(
+        "INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, updated_at, record_count) VALUES (?, ?, ?, 0, ?, ?, 0)",
+      ).bind(user.id, kind, payload, new TextEncoder().encode(payload).length, updatedAt).run();
+    };
+    await insert("qbank", qbankPlain, 1111);
+    await insert("qbank:1", qbankSegment, 1111);
+    await insert("notes", notesStored, 2222);
+
+    // The delta a hash-baseline client sends: only what changed since
+    // the tokens it holds, tombstones included, in the existing
+    // { kind: { records } } body. No format change on either side.
+    const out = await applySyncPush(env as any, user, {
+      qbank: {
+        records: {
+          "cardio:q2": { uid: "cardio", qid: "q2", correct: true, timestamp: 2000 },
+          "renal:q2": { uid: "renal", qid: "q2", correct: true, timestamp: 2000, deletedAt: 2000 },
+        },
+      },
+      notes: {
+        records: {
+          edit: { id: "edit", title: "New", body: "b", updatedAt: 2000 },
+          del: { id: "del", title: "", body: "", updatedAt: 2000, deletedAt: 2000 },
+        },
+      },
+    }, { sinceByKind: { qbank: 1111, notes: 2222 }, waitUntil: () => {} });
+
+    expect(Object.keys(out.response.qbank)).toEqual(["updatedAt"]);
+    expect(Object.keys(out.response.notes)).toEqual(["updatedAt"]);
+    expect(out.response.qbank.updatedAt).toBeGreaterThan(1111);
+    expect(out.response.notes.updatedAt).toBeGreaterThan(2222);
+
+    const { docs } = await getDocumentsBatch(env as any, user, ["qbank", "notes"]);
+    // Untouched records survive byte-for-byte in both layouts.
+    expect(JSON.stringify(docs.qbank.records["cardio:q1"])).toBe(JSON.stringify(qbankPlain["cardio:q1"]));
+    expect(JSON.stringify(docs.qbank.records["renal:q1"])).toBe(JSON.stringify(qbankSegment["renal:q1"]));
+    expect(JSON.stringify(docs.notes.records.keep)).toBe(JSON.stringify(notesStored.keep));
+    // The edit and the tombstone land in each kind.
+    expect(docs.qbank.records["cardio:q2"].correct).toBe(true);
+    expect(docs.qbank.records["renal:q2"].deletedAt).toBe(2000);
+    expect(docs.notes.records.edit.title).toBe("New");
+    expect(docs.notes.records.del.deletedAt).toBe(2000);
+    expect(Object.keys(docs.qbank.records).sort()).toEqual([
+      "cardio:q1", "cardio:q2", "renal:q1", "renal:q2",
+    ]);
+    expect(Object.keys(docs.notes.records).sort()).toEqual(["del", "edit", "keep"]);
+  });
+
+  it("mints a real token for a legacy document stored at updated_at 0", async () => {
+    await ensureTables();
+    const user = freshUser();
+    const note = { id: "n1", title: "Note", body: "b", updatedAt: 1000 };
+    const payload = JSON.stringify({ n1: note });
+    await env.DB.prepare(
+      "INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, updated_at, record_count) VALUES (?, ?, ?, 0, ?, 0, 0)",
+    ).bind(user.id, "notes", payload, new TextEncoder().encode(payload).length).run();
+
+    // A no-op re-push of the identical record: ack 0 would leave the
+    // client unable to baseline the kind, so the identical document is
+    // rewritten once under a fresh token.
+    const out = await applySyncPush(env as any, user, {
+      notes: { records: { n1: note } },
+    }, { sinceByKind: { notes: 0 }, waitUntil: () => {} });
+    expect(out.response.notes.updatedAt).toBeGreaterThan(0);
+    const { docs } = await getDocumentsBatch(env as any, user, ["notes"]);
+    expect(docs.notes.records).toEqual({ n1: note });
+    expect(docs.notes.updatedAt).toBe(out.response.notes.updatedAt);
+  });
 });

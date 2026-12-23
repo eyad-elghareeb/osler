@@ -2638,6 +2638,7 @@ export const en = {
     "conflict.kindTracker": "Tracker records",
     "conflict.kindAchievements": "Achievements",
     "conflict.errorGeneric": "Sync failed. Check your connection and try again.",
+    "conflict.errorMarkerWrite": "Your choice could not be saved on this device. Check storage space, then choose again.",
 
     /* Sync */
     "sync.title": "Progress Sync",

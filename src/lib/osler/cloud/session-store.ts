@@ -9,6 +9,7 @@
 import { readLocal, writeLocal, removeLocal, readSession, writeSession, removeSession } from "@/lib/osler/local";
 import { setActiveAccountScope } from "@/lib/osler/storage";
 import { setSessionBearerReader } from "../guest-credential";
+import { clearAllBaselines } from "../sync-baseline";
 import type { AuthResponse, CloudSession } from "../cloud";
 
 const SESSION_STORAGE_KEY = "osler-cloud-session-v1";
@@ -182,6 +183,18 @@ export function saveCloudSession(session: CloudSession | AuthResponse, opts?: { 
   // same identity and must not move the epoch, or its own write would be
   // dropped by the check it just passed.
   if (!opts?.silent) sessionEpoch += 1;
+  // Signing in as a different account than the stored session: the delta
+  // baselines on this device describe the previous account's server
+  // state (and carry its record ids). They are keyed by account so they
+  // could never delta the new account, but they do not outlive the
+  // switch on a shared device. A silent rotation is the same identity
+  // and keeps them; a re-login of the same account keeps them too.
+  if (!opts?.silent) {
+    const previous = readStoredCloudSession();
+    if (previous && previous.user.id !== session.user.id) {
+      void clearAllBaselines();
+    }
+  }
   const { refreshToken, refreshExpiresAt, ...pure } = session as AuthResponse;
   writeSession(SESSION_STORAGE_KEY, JSON.stringify(pure));
   removeLocal(SESSION_STORAGE_KEY);
@@ -234,6 +247,10 @@ export function clearCloudSession(opts?: { notify?: "logout" | "expired" | "none
   removeLocal(REFRESH_TOKEN_KEY);
   removeSession(REFRESH_TOKEN_KEY);
   removeLocal(DIRTY_KINDS_STORAGE_KEY);
+  // Delta baselines carry the account's record ids; they go with the
+  // session. The next sign-in re-establishes them from a pull or a full
+  // push — the safe direction, never a delta against a stale claim.
+  void clearAllBaselines();
   setActiveAccountScope(null);
   const kind = opts?.notify ?? "logout";
   if (kind === "none") return;

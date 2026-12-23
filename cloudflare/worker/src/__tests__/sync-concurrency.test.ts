@@ -31,11 +31,17 @@ describe("sync optimistic concurrency", () => {
     for (const result of conflicted) {
       expect(result.reason).toMatchObject({ status: 409, payload: { conflict: true, kind: "tracker" } });
     }
+    // The stored document is exactly the winner's: a loser's batch must
+    // not write through the winner's claim even when both minted the
+    // same snapshot token in the same millisecond (the delta client
+    // baselines the winner clean and would never re-push the loss).
+    let server = await getDocument(env as any, user, "tracker");
+    const acceptedKey = Object.keys(server.records)[0];
+    expect(Object.keys(server.records)).toHaveLength(1);
+    expect(server.updatedAt).toBe(accepted[0].value.response.tracker.updatedAt);
     // The push response carries only the snapshot token, so a conflicted
     // device converges the way the real client does: pull the stored
     // document, merge its record in, and re-push against the pulled token.
-    let server = await getDocument(env as any, user, "tracker");
-    const acceptedKey = Object.keys(server.records)[0];
     for (const records of devices) {
       const key = Object.keys(records)[0];
       if (key === acceptedKey) continue;
@@ -65,6 +71,12 @@ describe("sync optimistic concurrency", () => {
 
     const server = await getDocument(env as any, user, "tracker");
     expect(server.updatedAt).toBe(accepted[0].value.response.tracker.updatedAt);
+    // Stored state is the winner's record alone — never the loser's
+    // overwrite landing before its 409 (same-millisecond token mint).
+    const winningRecord = outcomes[0].status === "fulfilled"
+      ? { "device-a": { value: "A" } }
+      : { "device-b": { value: "B" } };
+    expect(server.records).toEqual(winningRecord);
     const losingRecord = outcomes.find((result) => result.status === "rejected") === outcomes[0]
       ? { "device-a": { value: "A" } }
       : { "device-b": { value: "B" } };

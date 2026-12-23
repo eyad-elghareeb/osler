@@ -18,7 +18,7 @@ runNpx(
   ["esbuild", "src/lib/osler/support.ts", "--bundle", "--platform=node", "--format=cjs", "--alias:@=./src", `--outfile=${OUT}`, "--log-level=error"],
 );
 
-const { groupTicketsIntoThreads, ticketThreadId } = createRequire(import.meta.url)(`../${OUT}`);
+const { groupTicketsIntoThreads, ticketThreadId, flushDueTickets } = createRequire(import.meta.url)(`../${OUT}`);
 
 const failures = [];
 const eq = (actual, expected, label) => {
@@ -144,9 +144,92 @@ eq(
   eq(threads, [], "no receipts means no threads");
 }
 
+/* -- Flush: an identity switch mid-flush aborts, rest stays queued - */
+// flushPendingTickets captures the signed-in identity (or guest) and
+// re-checks it via mayProceed before each delivery and before the
+// receipt write, because delivery re-reads the live token and the
+// write lands in the active account scope. Drive that loop here with
+// the identity flipping during a delivery.
+{
+  const due = [{ id: "t1" }, { id: "t2" }, { id: "t3" }];
+  const deliveredIds = [];
+  let persisted = null;
+  let currentUserId = "user-a";
+  const result = await flushDueTickets({
+    due,
+    mayProceed: () => currentUserId === "user-a",
+    deliver: async (t) => {
+      deliveredIds.push(t.id);
+      currentUserId = "user-b"; // switch lands during the first delivery
+      return { ...t, synced: true };
+    },
+    persist: async (done) => { persisted = [...done.keys()]; },
+  });
+  eq(deliveredIds, ["t1"], "switch mid-flush: only the in-flight ticket was delivered");
+  eq([...result.delivered.keys()], ["t1"], "switch mid-flush: t2/t3 were never attempted");
+  eq(result.persisted, false, "switch mid-flush: receipts are not written under the new account");
+  eq(persisted, null, "switch mid-flush: persist was never called");
+}
+{
+  // Guest signing in mid-flush is the same abort (captured null).
+  const deliveredIds = [];
+  let currentUserId = null;
+  const result = await flushDueTickets({
+    due: [{ id: "g1" }, { id: "g2" }],
+    mayProceed: () => currentUserId === null,
+    deliver: async (t) => {
+      deliveredIds.push(t.id);
+      currentUserId = "user-a";
+      return { ...t, synced: true };
+    },
+    persist: async () => { throw new Error("must not persist"); },
+  });
+  eq(deliveredIds, ["g1"], "guest sign-in mid-flush: the rest stays queued");
+  eq(result.persisted, false, "guest sign-in mid-flush: no receipt write under the account");
+}
+{
+  // Switch during the LAST delivery: everything delivered, but the
+  // receipt write still aborts (they re-deliver by id next flush).
+  let currentUserId = "user-a";
+  let persistCalls = 0;
+  const result = await flushDueTickets({
+    due: [{ id: "t1" }],
+    mayProceed: () => currentUserId === "user-a",
+    deliver: async (t) => { currentUserId = null; return { ...t, synced: true }; },
+    persist: async () => { persistCalls++; },
+  });
+  eq([...result.delivered.keys()], ["t1"], "sign-out during last delivery: ticket delivered");
+  eq(result.persisted, false, "sign-out during last delivery: receipt write aborted");
+  eq(persistCalls, 0, "sign-out during last delivery: persist never called");
+}
+{
+  // Stable identity: every due ticket delivers, persist runs once.
+  let persisted = null;
+  const result = await flushDueTickets({
+    due: [{ id: "t1" }, { id: "t2" }],
+    mayProceed: () => true,
+    deliver: async (t) => ({ ...t, synced: true }),
+    persist: async (done) => { persisted = [...done.keys()]; },
+  });
+  eq(persisted, ["t1", "t2"], "stable identity: receipts persist for every delivery");
+  eq(result.persisted, true, "stable identity: flush reports persisted");
+}
+{
+  // Gate already closed at the first check: nothing is attempted.
+  let attempts = 0;
+  const result = await flushDueTickets({
+    due: [{ id: "t1" }],
+    mayProceed: () => false,
+    deliver: async (t) => { attempts++; return t; },
+    persist: async () => { attempts++; },
+  });
+  eq(attempts, 0, "closed gate: no delivery and no persist attempted");
+  eq(result.persisted, false, "closed gate: flush reports not persisted");
+}
+
 if (failures.length) {
   console.error(`test:support-threads FAILED (${failures.length})`);
   for (const f of failures) console.error(" - " + f);
   process.exit(1);
 }
-console.log("test:support-threads ok: grouping, root fields, newest-message status, order");
+console.log("test:support-threads ok: grouping, root fields, newest-message status, order, switch-mid-flush abort");
