@@ -125,6 +125,11 @@ eq(sameTarget.duplicates, ["CARDIOLOGY/ACUTE-CORONARY#Q-AC-001"], "the second sp
 const order = resolveQuestionRefs(["12-0044", "12-0042"], index);
 eq(order.found.map((f) => f.ref), ["12-0044", "12-0042"], "paste order is preserved");
 
+const numbered = { version: 1, entries: { "1042": ["cardiology/acute-coronary", "q-ac-001"] } };
+eq(resolveQuestionRefs(["Q-1042"], numbered).found.map((f) => f.id), ["q-ac-001"], "a pasted Q-1042 resolves against the bare-number key");
+eq(resolveQuestionRefs(["Q1042"], numbered).found.map((f) => f.id), ["q-ac-001"], "a pasted Q1042 resolves the same way");
+eq(resolveQuestionRefs(["T-1042"], numbered).missing, ["T-1042"], "a ticket number never resolves to a question");
+
 const emptyIndex = resolveQuestionRefs(["12-0042"], { version: 1, entries: {} });
 eq(emptyIndex.found.length, 0, "an empty index resolves nothing");
 eq(emptyIndex.missing, ["12-0042"], "and says so instead of failing");

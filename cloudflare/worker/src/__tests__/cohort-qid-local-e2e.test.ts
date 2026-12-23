@@ -315,8 +315,9 @@ describe("cohort + qid on local D1/R2, through the real Worker", () => {
 
     const defaultIndex = JSON.parse(await (await testEnv.CONTENT.get("content-files/qbank/qid-index.json"))!.text());
     const index2027 = JSON.parse(await (await testEnv.CONTENT.get("tenants/2027/content-files/qbank/qid-index.json"))!.text());
-    expect(Object.keys(defaultIndex.entries).sort()).toEqual(["1042"]);
-    expect(Object.keys(index2027.entries).sort()).toEqual(["1042", "1043"]);
+    // Bare number plus the pre-numbering path alias, per item, per cohort.
+    expect(Object.keys(defaultIndex.entries).sort()).toEqual(["1042", "CARDIOLOGY#Q-CARDIO-1"]);
+    expect(Object.keys(index2027.entries).sort()).toEqual(["1042", "1043", "CARDIOLOGY#Q-CARDIO-1", "NEUROLOGY#Q-NEURO-1"]);
 
     const rows = await testEnv.DB.prepare(
       "SELECT cohort_id, published_r2_key, status FROM content_objects WHERE id IN (?, ?) ORDER BY cohort_id",

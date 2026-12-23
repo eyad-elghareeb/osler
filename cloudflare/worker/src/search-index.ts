@@ -232,6 +232,26 @@ export async function ensureSearchSchema(db: D1Database): Promise<void> {
  *
  * Never throws: search must not be able to fail a publish.
  */
+/**
+ * Empty the category's question-reference index.
+ *
+ * The index file is served to students as a plain content file (the
+ * Build-from-IDs panel resolves pasted numbers against it directly), so a
+ * stale one keeps naming packs that are no longer published — the typed
+ * search path re-checks the manifest and is safe, the panel is not. When
+ * nothing in the category is published, the only honest index is an empty
+ * one, and it is written at withdrawal time rather than left for the hourly
+ * refresh: a manifest deleted outright never reaches a refresh that would
+ * rewrite the file (the missing-manifest branch below clears it too, for a
+ * category whose sync never ran).
+ */
+async function clearQidIndex(env: any, category: string): Promise<void> {
+  if (!env?.CONTENT) return;
+  await env.CONTENT.put(qidIndexKey(category), JSON.stringify(buildQidIndex([]), null, 2), {
+    httpMetadata: { contentType: "application/json" },
+  });
+}
+
 export async function syncPublishedState(
   env: any,
   category: string,
@@ -239,9 +259,14 @@ export async function syncPublishedState(
   version: string | null,
   nowMs: number,
 ): Promise<{ deletedPacks: number }> {
+  if (!(SEARCH_CATEGORIES as readonly string[]).includes(category)) return { deletedPacks: 0 };
+  if (publishedPackUids.length === 0) {
+    // The last pack is gone (or the manifest was deleted): the reference
+    // index must stop naming it now, not at the next refresh.
+    await clearQidIndex(env, category).catch(() => {});
+  }
   const db = env?.DB as D1Database | undefined;
   if (!db) return { deletedPacks: 0 };
-  if (!(SEARCH_CATEGORIES as readonly string[]).includes(category)) return { deletedPacks: 0 };
   const cohort = cohortOf(env);
   let deletedPacks = 0;
   try {
@@ -839,6 +864,14 @@ export async function refreshCategory(
         await deletePackDocs(db, cohort, category, row.pack_uid);
         result.deletedPacks += 1;
       }
+      // The reference index goes with the documents: left behind, it would
+      // keep resolving numbers into packs nobody publishes, and no later
+      // pass would rewrite it while the manifest stays missing. The put
+      // runs before the state write, as on the complete path, so a failure
+      // here leaves the category dirty and the next sweep retries.
+      ledger.used += 1;
+      await clearQidIndex(env, category);
+      result.refs = 0;
       await writeState(db, cohort, category, nowMs, 0, null, false, null, 0);
       return result;
     }
