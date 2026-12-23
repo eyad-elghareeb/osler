@@ -24,6 +24,7 @@
 // native-instance-manager/CRATE-SPLIT.md. The Tauri app it was extracted from
 // was removed in 0.6.0, so every module here is the only copy.
 
+pub mod checks;
 pub mod cli;
 pub mod config_edit;
 pub mod content;
