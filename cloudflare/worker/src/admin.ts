@@ -9,6 +9,7 @@
  */
 import { accessPreview, generateInviteCode, inviteCodeHash, parseMintInvite } from "./access";
 import { effectiveRole, isAdminRole, isMissingScopeTable, isRole, isStaffRole, parseScopes, roleWritePlan } from "./roles";
+import { syncMembership, syncStaffGrant } from "./scope-sync";
 import { adminCohortScope } from "./admin-cohort";
 import { closeRealtimeSockets } from "./realtime-close";
 import { beginAccountDeletion, completePersistedAccountDeletion, findAccountDeletionIntent } from "./account-deletion-complete";
@@ -55,7 +56,8 @@ import { getAllDocuments, type SyncUser } from "./sync-store";
 import { DEFAULT_COHORT, cohortOf } from "./tenant";
 import { MAX_UPLOAD_BYTES, MULTIPART_DEFAULT_PART_BYTES, MULTIPART_MAX_PARTS, MULTIPART_MAX_PART_BYTES, MULTIPART_MIN_PART_BYTES, completePartsError, contentWriteKeyError, planParts, readBinaryBody } from "./upload-multipart";
 import { claimUploadSlot, findUploadForAdmin } from "./upload-slots";
-import { accessSettings, billingSettings, cohortSettings, invalidateWorkerPlan } from "./worker-plan";
+import { billingSettings, cohortSettings, invalidateWorkerPlan } from "./worker-plan";
+import { loadAccessSettings } from "./request-scope";
 // ─── Admin helpers ───────────────────────────────────────────────────────────
 
 export function isAdmin(session: SessionRow | null): boolean { return isAdminRole(session?.user?.role); }
@@ -957,6 +959,10 @@ function parseAuditDetail(raw: unknown): unknown {
         } else {
           await env.DB.prepare("DELETE FROM user_scopes WHERE user_id = ?").bind(targetId).run().catch(() => undefined);
         }
+        // The seam reads memberships and grants, not the legacy mirrors
+        // above — keep both halves of the account in step (scope-sync.ts).
+        await syncMembership(env.DB, { userId: targetId, cohortId, source: "manual", grantedBy: session.user.id, nowMs: now() });
+        await syncStaffGrant(env.DB, { userId: targetId, role: newRole, grantedBy: session.user.id, nowMs: now() });
         await auditLog(env, session.user.id, "change_role", targetId, cohortChanged
           ? { from: user.role, to: newRole, displayName: newName, cohortId, cohortFrom: fromCohort, cohortTo: cohortId, reason, entitlements: cohortMove }
           : { from: user.role, to: newRole, displayName: newName, cohortId }, log);
@@ -3354,10 +3360,11 @@ function parseAuditDetail(raw: unknown): unknown {
       env.DB.prepare("SELECT COUNT(*) AS n FROM access_requests WHERE status = 'pending'").first<{ n: number }>(),
       env.DB.prepare("SELECT COUNT(*) AS n FROM users").first<{ n: number }>(),
     ]);
+    const access = await loadAccessSettings(env);
     return json({
-      settings: accessSettings(),
+      settings: access,
       ...accessPreview({
-        settings: accessSettings(),
+        settings: access,
         activeInvites: Number(activeInvites?.n ?? 0),
         pendingRequests: Number(pendingRequests?.n ?? 0),
         registeredUsers: Number(registeredUsers?.n ?? 0),

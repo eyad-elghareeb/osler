@@ -36,27 +36,6 @@ function difficultyLevel(difficulty?: string): 1 | 2 | 3 | null {
   return n <= 2 ? 1 : n === 3 ? 2 : 3;
 }
 
-/** Accuracy per difficulty tier — only tiers present in the session, easy → hard. */
-export function difficultyBreakdown(session: SessionData): DifficultyBucket[] {
-  const byLevel = new Map<1 | 2 | 3, DifficultyBucket>();
-  session.questions.forEach((q, i) => {
-    const level = difficultyLevel(q.difficulty);
-    if (level == null) return;
-    const bucket = byLevel.get(level) ?? {
-      key: level === 1 ? "easy" : level === 2 ? "medium" : "hard",
-      label: "",
-      total: 0,
-      answered: 0,
-      correct: 0,
-    };
-    bucket.total++;
-    if (questionIsAnswered(session, q, i)) bucket.answered++;
-    if (questionIsCorrect(session, q, i)) bucket.correct++;
-    byLevel.set(level, bucket);
-  });
-  return [...byLevel.entries()].sort((a, b) => a[0] - b[0]).map(([, b]) => b);
-}
-
 /** Accuracy per topic tag — only tags with answered questions (zero-signal
  *  rows like `0/0 · 0%` carry no information and drown the real topics),
  *  most-answered first, weakest first on ties, capped at `max`. */

@@ -8,20 +8,27 @@
  * same pack, needs no content rewrite, and can be rebuilt from the content at
  * any time.
  *
- * Two forms live in one map:
+ * Every form a reader can name an item by lives in one map, all pointing at
+ * the same [pack path, item id]:
  *
- *   · a question's site-wide `qid` when the content carries one (Q-1042);
- *   · otherwise the path-qualified item id (`cardiology/acute-coronary#q-ac-001`),
+ *   · the bare site-wide number (`1042`) — what a student types into search;
+ *   · the stored `qid` verbatim when it is not that number (a legacy
+ *     `Q-1042`, or any other authored ID) — what a paste of the old form names;
+ *   · the path-qualified item id (`cardiology/acute-coronary#q-ac-001`),
  *     which is already unique across packs and needs no content change.
  *
- * The alias is a permanent fallback, not a migration step: content that ships
- * in the repo and lands on many instances keeps it forever, because a
- * per-instance number cannot be the identity of a shared file. A stored qid
- * always wins over the alias for the same item.
+ * The keys are additive, never either/or. The alias is a permanent fallback,
+ * not a migration step: content that ships in the repo and lands on many
+ * instances keeps it forever, because a per-instance number cannot be the
+ * identity of a shared file — and a reference written before the corpus was
+ * numbered must keep resolving after it is. The local manifest generator
+ * (`scripts/generate-content-manifests.js`) emits the same keys; the two
+ * builders disagreeing is how a ref resolved on a bundled instance and
+ * stopped resolving on a cloud one.
  *
  * This module is pure on purpose. The search-index rebuild feeds it the pack
  * bodies it has already read and writes the result; the rules here are pinned
- * by __tests__/qid-index.test.ts without a bucket or a database.
+ * by the question-reference section of __tests__/search-index.test.ts.
  */
 
 /** File name, beside the category's packs. Also the name the pack scan must
@@ -64,8 +71,24 @@ export function collectQuestionRefs(data: unknown, packPath: string): QuestionRe
     if (!item || typeof item !== "object") return;
     if (typeof item.id !== "string" || !item.id.trim()) return;
     const id = item.id.trim();
-    const qid = typeof item.qid === "string" && item.qid.trim() ? item.qid.trim().toUpperCase() : null;
-    out.push({ ref: qid ?? `${path}#${id}`.toUpperCase(), path, id });
+    const keys = new Set<string>([`${path}#${id}`.toUpperCase()]);
+    // The stored form, verbatim: a legacy `Q-1042` or any other authored ID
+    // stays pasteable exactly as written.
+    if (typeof item.qid === "string" && item.qid.trim()) keys.add(item.qid.trim().toUpperCase());
+    // The bare number, whenever the stored value names one. The editor and
+    // the backfill store bare digits, but a pack that arrived by import or
+    // raw JSON can carry the number as a JSON number or in the legacy
+    // `Q-1042` form — both display as question 1042 and both must answer to
+    // a typed "1042", which only ever looks up the bare key (ref-lookup.ts).
+    // Canonical digits only: `Q-007` is a distinct legacy ID, not question 7.
+    const bare =
+      typeof item.qid === "number" && Number.isSafeInteger(item.qid) && item.qid >= 1 && item.qid <= 9_999_999
+        ? String(item.qid)
+        : typeof item.qid === "string"
+          ? (/^(?:[qQ]\s*[-_ ]?\s*)?([1-9][0-9]{0,6})$/.exec(item.qid.trim())?.[1] ?? null)
+          : null;
+    if (bare) keys.add(bare);
+    for (const ref of keys) out.push({ ref, path, id });
   };
 
   const body = (data ?? {}) as any;

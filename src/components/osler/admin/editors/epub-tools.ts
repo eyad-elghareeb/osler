@@ -8,24 +8,6 @@
  * tool actually runs.
  */
 
-export interface EpubChapterRef {
-  /** File path inside the archive (e.g. "OEBPS/ch1.xhtml"). */
-  path: string;
-  /** Chapter title from the TOC ("" when the book has no nav map). */
-  title: string;
-}
-
-export interface EpubMeta {
-  title: string;
-  creator: string;
-  language: string;
-  /** Total spine items (sections) in reading order. */
-  spineLength: number;
-  chapters: EpubChapterRef[];
-  /** Approximate word count across all text sections. */
-  words: number;
-}
-
 export interface EpubToMarkdownResult {
   markdown: string;
   chaptersConverted: number;
@@ -141,11 +123,6 @@ export function isEpubDataUri(body: string): boolean {
   // the whole archive (100MB+ base64 → 75MB+ bytes) just to inspect 4 bytes.
   const head = dataUriHeadBytes(body, 4);
   return head !== null && head.length >= 4 && hasZipMagic(head);
-}
-
-/** True when a staged body is a PDF artifact. */
-export function isPdfDataUri(body: string): boolean {
-  return body.startsWith("data:application/pdf");
 }
 
 type ZipEntry = { async: (kind: "string" | "uint8array") => Promise<string | Uint8Array> };
@@ -268,42 +245,6 @@ async function readTocTitles(zip: ZipLike, opfDir: string, opf: string | null): 
   return titles;
 }
 
-/** Read OPF metadata + TOC + word count without rendering anything. */
-export async function readEpubMeta(data: ArrayBuffer): Promise<EpubMeta> {
-  const zip = await loadZip(data);
-  const loc = opfDirOf(await readText(zip, "META-INF/container.xml"));
-  const opf = loc.opfPath ? await readText(zip, loc.opfPath) : null;
-  let title = "";
-  let creator = "";
-  let language = "en";
-  if (opf) {
-    const doc = new DOMParser().parseFromString(opf, "application/xml");
-    title = doc.getElementsByTagName("dc:title")[0]?.textContent?.trim() ?? "";
-    creator = doc.getElementsByTagName("dc:creator")[0]?.textContent?.trim() ?? "";
-    language = doc.getElementsByTagName("dc:language")[0]?.textContent?.trim() || "en";
-  }
-  const hrefs = await readSpineHrefs(zip, opf);
-  const paths = hrefs.map((h) => resolveOpfPath(loc.opfDir, h)).filter(Boolean);
-  const titles = await readTocTitles(zip, loc.opfDir, opf);
-  const chapters: EpubChapterRef[] = paths.map((path) => ({ path, title: titles.get(path) ?? "" }));
-  let words = 0;
-  const parser = new DOMParser();
-  for (const path of paths) {
-    const entry = zip.file(path);
-    if (!entry) continue;
-    try {
-      const raw = (await entry.async("uint8array")) as Uint8Array;
-      const text = parser
-        .parseFromString(new TextDecoder().decode(raw), "text/html")
-        .documentElement?.textContent?.replace(/\s+/g, " ").trim() ?? "";
-      if (text) words += text.split(" ").length;
-    } catch {
-      // Metadata stays best-effort — skip unreadable sections.
-    }
-  }
-  return { title, creator, language, spineLength: paths.length, chapters, words };
-}
-
 /** Convert an EPUB archive to markdown (one `## chapter` block per section). */
 export async function epubToMarkdown(data: ArrayBuffer): Promise<EpubToMarkdownResult> {
   const zip = await loadZip(data);
@@ -336,30 +277,3 @@ export async function epubToMarkdown(data: ArrayBuffer): Promise<EpubToMarkdownR
   return { markdown: blocks.join("\n").trim(), chaptersConverted: converted, chaptersTotal: paths.length };
 }
 
-/** Extract the book's cover image as a blob URL (for the preview header). */
-export async function epubCoverUrl(data: ArrayBuffer): Promise<string | null> {
-  try {
-    const zip = await loadZip(data);
-    const loc = opfDirOf(await readText(zip, "META-INF/container.xml"));
-    if (!loc.opfPath) return null;
-    const opf = await readText(zip, loc.opfPath);
-    if (!opf) return null;
-    const doc = new DOMParser().parseFromString(opf, "application/xml");
-    const items = Array.from(doc.getElementsByTagName("item"));
-    const coverItem =
-      items.find((el) => (el.getAttribute("properties") ?? "").split(/\s+/).includes("cover-image")) ??
-      items.find((el) => (el.getAttribute("id") ?? "").toLowerCase().includes("cover"));
-    const href = coverItem?.getAttribute("href") ?? "";
-    if (!href) return null;
-    const entry = zip.file(resolveOpfPath(loc.opfDir, href));
-    if (!entry) return null;
-    const raw = (await entry.async("uint8array")) as Uint8Array;
-    const ext = href.split(".").pop()?.toLowerCase() ?? "";
-    const mime = ext === "png" ? "image/png" : ext === "svg" ? "image/svg+xml" : ext === "gif" ? "image/gif" : "image/jpeg";
-    const bytes = new Uint8Array(raw.length);
-    bytes.set(raw);
-    return URL.createObjectURL(new Blob([bytes.buffer as ArrayBuffer], { type: mime }));
-  } catch {
-    return null;
-  }
-}

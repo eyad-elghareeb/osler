@@ -10,14 +10,16 @@
  * The flow is the one a deployment would run:
  *
  * 1. Apply core + exams migrations from zero to the local D1 bindings.
- * 2. Seed an admin and one student per cohort, and an instance config in R2
- *    that maps two subdomains to two cohorts.
- * 3. Publish the same pack path — same target, same question number — on
- *    the default host and on the 2027 host, through the real admin routes.
+ * 2. Seed an admin and one student per cohort, with the memberships and
+ *    grants the scope seam resolves from (0044's tables).
+ * 3. Publish the same pack path — same target, same question number — into
+ *    the default batch and the 2027 batch, through the real admin routes
+ *    under each batch's /c/<batch> prefix.
  * 4. Run the search/qid index refresh the cron runs, once per cohort.
  * 5. Read as students: each cohort's student gets their own body, their own
- *    manifest and their own answer to "1042"; the other cohort's student is
- *    refused at the gate, and a crafted physical key cannot cross either.
+ *    manifest and their own answer to "1042"; naming another batch in the
+ *    path is refused by the seam before any bytes, and a crafted physical
+ *    key cannot cross either. The host decides nothing any more.
  *
  * The companion script `scripts/test-cohort-qid-local.mjs` covers what needs
  * no Worker runtime (all four migration sets from zero, a pre-cohort
@@ -31,7 +33,7 @@ import { env as testEnv } from "cloudflare:test";
 import worker from "../index";
 import { resetCacheFlags } from "../caching";
 import { invalidateWorkerPlan } from "../worker-plan";
-import { parseCohortSettings, withCohort } from "../tenant";
+import { withCohort } from "../tenant";
 import { refreshDirtyCategories } from "../search-index";
 
 const CORE_MIGRATIONS = import.meta.glob("../../migrations/*.sql", {
@@ -202,8 +204,8 @@ function packBody(marker: string) {
   });
 }
 
-async function publishPack(host: string, marker: string) {
-  const created = await call("admin", "POST", host, "/v1/admin/content", {
+async function publishPack(host: string, marker: string, cohort: string) {
+  const created = await call("admin", "POST", host, `/c/${cohort}/v1/admin/content`, {
     contentType: "quiz",
     title: `Cardiology ${marker}`,
     targetPath: "cardiology",
@@ -211,7 +213,7 @@ async function publishPack(host: string, marker: string) {
   });
   expect(created.status, `create on ${host}: ${created.text}`).toBe(201);
   const id = created.json.id as string;
-  const res = await call("admin", "POST", host, `/v1/admin/content/${id}/publish`, { targetPath: "cardiology" });
+  const res = await call("admin", "POST", host, `/c/${cohort}/v1/admin/content/${id}/publish`, { targetPath: "cardiology" });
   expect(res.status, `publish on ${host}: ${res.text}`).toBe(200);
   expect(res.json.status).toBe("published");
   return { id, publishedKey: res.json.publishedKey as string };
@@ -221,7 +223,7 @@ beforeAll(async () => {
   const core = await applyMigrations(testEnv.DB, CORE_MIGRATIONS);
   const exams = await applyMigrations(testEnv.EXAMS_DB, EXAMS_MIGRATIONS);
   expect(core.length, "core migrations applied from zero").toBeGreaterThanOrEqual(43);
-  expect(core[core.length - 1]).toMatch(/^0043_/);
+  expect(core[core.length - 1]).toMatch(/^0044_/);
   expect(exams.length, "exams migrations applied from zero").toBeGreaterThanOrEqual(5);
   console.log(`[cohort-qid-local] migrations from zero: core ${core.length} (${core[0]}..${core[core.length - 1]}), exams ${exams.length}`);
 
@@ -234,11 +236,22 @@ beforeAll(async () => {
     )
       .bind(p.id, p.id, `${p.id}@example.invalid`, p.id, "h", "s", p.role, p.cohort, t, t)
       .run();
+    await testEnv.DB.prepare(
+      "INSERT OR IGNORE INTO cohorts (id, label, kind, listed, guest_open, created_at, updated_at) VALUES (?, ?, 'batch', 1, 1, ?, ?)",
+    ).bind(p.cohort, p.cohort, t, t).run();
+    await testEnv.DB.prepare(
+      "INSERT INTO user_cohorts (user_id, cohort_id, role, is_primary, source, joined_at) VALUES (?, ?, 'student', 1, 'manual', ?)",
+    ).bind(p.id, p.cohort, t).run();
+    if (p.role === "admin") {
+      await testEnv.DB.prepare(
+        "INSERT INTO staff_grants (id, user_id, cohort_id, role, granted_at) VALUES (?, ?, NULL, 'instance_admin', ?)",
+      ).bind(`grant-${p.id}`, p.id, t).run();
+    }
     const sid = `s-${p.id}`;
     const payload = b64url(enc.encode(JSON.stringify({ sub: p.id, sid, role: p.role, exp: Math.floor((t + 7 * 86400_000) / 1000) })));
     const token = `${payload}.${await hmacb64(payload, JWT_SECRET)}`;
-    await testEnv.DB.prepare("INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at) VALUES (?,?,?,?,?)")
-      .bind(sid, p.id, await sha256b64(token), t + 7 * 86400_000, t)
+    await testEnv.DB.prepare("INSERT INTO sessions (id, user_id, active_cohort_id, token_hash, expires_at, created_at) VALUES (?,?,?,?,?,?)")
+      .bind(sid, p.id, p.cohort, await sha256b64(token), t + 7 * 86400_000, t)
       .run();
     tokens[name] = token;
   }
@@ -246,15 +259,15 @@ beforeAll(async () => {
   resetCacheFlags();
   invalidateWorkerPlan();
 
-  // The same logical pack, published on both hosts. If the registry or the
-  // bucket were not cohort-scoped, the second publish would collide with
-  // the first instead of landing beside it.
-  published.default = await publishPack("osler.example.com", "DEFAULT-MARKER");
-  published["2027"] = await publishPack("d2027.example.com", "MARKER-2027");
+  // The same logical pack, published into both batches. If the registry or
+  // the bucket were not cohort-scoped, the second publish would collide
+  // with the first instead of landing beside it.
+  published.default = await publishPack("osler.example.com", "DEFAULT-MARKER", "default");
+  published["2027"] = await publishPack("d2027.example.com", "MARKER-2027", "2027");
   // A second pack that exists only in 2027, carrying the next question
   // number: the qid index is per cohort, so 1043 must resolve there and
   // nowhere else.
-  const only2027 = await call("admin", "POST", "d2027.example.com", "/v1/admin/content", {
+  const only2027 = await call("admin", "POST", "d2027.example.com", "/c/2027/v1/admin/content", {
     contentType: "quiz",
     title: "Neurology 2027 only",
     targetPath: "neurology",
@@ -264,7 +277,7 @@ beforeAll(async () => {
     }),
   });
   expect(only2027.status, only2027.text).toBe(201);
-  const onlyPublished = await call("admin", "POST", "d2027.example.com", `/v1/admin/content/${only2027.json.id}/publish`, {
+  const onlyPublished = await call("admin", "POST", "d2027.example.com", `/c/2027/v1/admin/content/${only2027.json.id}/publish`, {
     targetPath: "neurology",
   });
   expect(onlyPublished.status, onlyPublished.text).toBe(200);
@@ -286,9 +299,9 @@ beforeAll(async () => {
   // The cron's index pass, once per cohort, with each cohort's scoped env —
   // the same call runScheduled makes (cron.ts), without the rest of the
   // hourly sweep.
-  const settings = parseCohortSettings(JSON.parse(CONFIG).worker.cohorts);
-  for (const cohort of settings.ids) {
-    const scoped = withCohort(env(), cohort, settings);
+  for (const cohort of ["default", "2026", "2027"]) {
+    // The binding withScope/cron hand out: every batch prefixed.
+    const scoped = withCohort(env(), cohort, { defaultCohort: "", hosts: {}, ids: [cohort] });
     const results = await refreshDirtyCategories(scoped);
     // 2026 published nothing, so its sweep is empty; the cohorts that
     // published must each have had their dirty category refreshed.
@@ -306,17 +319,19 @@ describe("cohort + qid on local D1/R2, through the real Worker", () => {
     const listed = await testEnv.CONTENT.list({ prefix: "" });
     const keys = listed.objects.map((o) => o.key);
     console.log(`[cohort-qid-local] R2 keys: ${keys.sort().join(", ")}`);
-    expect(keys).toContain("content-files/qbank/cardiology/questions.json");
+    expect(keys).toContain("tenants/default/content-files/qbank/cardiology/questions.json");
     expect(keys).toContain("tenants/2027/content-files/qbank/cardiology/questions.json");
-    expect(keys).toContain("content-manifests/qbank/manifest.json");
+    expect(keys).toContain("tenants/default/content-manifests/qbank/manifest.json");
     expect(keys).toContain("tenants/2027/content-manifests/qbank/manifest.json");
-    expect(keys).toContain("content-files/qbank/qid-index.json");
+    expect(keys).toContain("tenants/default/content-files/qbank/qid-index.json");
     expect(keys).toContain("tenants/2027/content-files/qbank/qid-index.json");
+    expect(keys).not.toContain("content-files/qbank/cardiology/questions.json");
 
-    const defaultIndex = JSON.parse(await (await testEnv.CONTENT.get("content-files/qbank/qid-index.json"))!.text());
+    const defaultIndex = JSON.parse(await (await testEnv.CONTENT.get("tenants/default/content-files/qbank/qid-index.json"))!.text());
     const index2027 = JSON.parse(await (await testEnv.CONTENT.get("tenants/2027/content-files/qbank/qid-index.json"))!.text());
-    expect(Object.keys(defaultIndex.entries).sort()).toEqual(["1042"]);
-    expect(Object.keys(index2027.entries).sort()).toEqual(["1042", "1043"]);
+    // Bare number plus the pre-numbering path alias, per item, per cohort.
+    expect(Object.keys(defaultIndex.entries).sort()).toEqual(["1042", "CARDIOLOGY#Q-CARDIO-1"]);
+    expect(Object.keys(index2027.entries).sort()).toEqual(["1042", "1043", "CARDIOLOGY#Q-CARDIO-1", "NEUROLOGY#Q-NEURO-1"]);
 
     const rows = await testEnv.DB.prepare(
       "SELECT cohort_id, published_r2_key, status FROM content_objects WHERE id IN (?, ?) ORDER BY cohort_id",
@@ -342,14 +357,16 @@ describe("cohort + qid on local D1/R2, through the real Worker", () => {
     expect(own.text).not.toContain("DEFAULT-MARKER");
   });
 
-  it("refuses another cohort's student at the gate, before any bytes", async () => {
-    const path = "/v1/content/qbank/cardiology/questions.json";
+  it("refuses another cohort's student at the seam, before any bytes", async () => {
+    // Naming 2027 in the path asks for that batch; the seam refuses a
+    // reader who is not in it, whichever host served the request.
     for (const who of ["student2026", "studentDefault"] as const) {
-      const res = await call(who, "GET", "d2027.example.com", path);
-      expect(res.status, `${who} on the 2027 host`).toBe(401);
+      const res = await call(who, "GET", "d2027.example.com", "/c/2027/v1/content/qbank/cardiology/questions.json");
+      expect(res.status, `${who} naming 2027`).toBe(403);
+      expect(res.json?.code).toBe("cohort_forbidden");
       expect(res.text).not.toContain("MARKER-2027");
     }
-    const anon = await call(null, "GET", "d2027.example.com", path);
+    const anon = await call(null, "GET", "d2027.example.com", "/c/2027/v1/content/qbank/cardiology/questions.json");
     expect(anon.status).toBe(401);
     expect(anon.text).not.toContain("MARKER-2027");
   });
@@ -409,11 +426,11 @@ describe("cohort + qid on local D1/R2, through the real Worker", () => {
     expect(def.status, def.text).toBe(200);
     expect(def.json.items).toHaveLength(0);
 
-    // The same number, asked by the wrong cohort's student on 2027's host:
-    // refused at the same gate as the pack itself, so the number is not an
-    // oracle for another batch's content.
-    const cross = await call("student2026", "GET", "d2027.example.com", "/v1/search?q=1043");
-    expect(cross.status).toBe(401);
+    // The same number, asked by the wrong cohort's student naming 2027:
+    // refused at the seam, so the number is not an oracle for another
+    // batch's content.
+    const cross = await call("student2026", "GET", "d2027.example.com", "/c/2027/v1/search?q=1043");
+    expect(cross.status).toBe(403);
     expect(cross.text).not.toContain("q-neuro-1");
   });
 
@@ -427,20 +444,18 @@ describe("cohort + qid on local D1/R2, through the real Worker", () => {
     expect(def.json.items).toHaveLength(0);
   });
 
-  it("a student MCP token cannot read another cohort by pointing at its host", async () => {
-    // The web gate refuses a 2026 student on the 2027 host. The MCP student
-    // suite reads the same manifests, index and stems, so it must refuse
-    // the same identity on the same host — the bucket being host-scoped is
-    // not a check, it is what makes the read land in 2027's tree.
+  it("a student MCP token cannot read another cohort by naming it in the path", async () => {
+    // The seam classifies the MCP token as its account and refuses a batch
+    // the account is not in, before the MCP route runs.
     const raw = `osler_mcp_${b64url(crypto.getRandomValues(new Uint8Array(32)))}`;
     await testEnv.DB.prepare(
       "INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, scopes, created_at) VALUES (?,?,?,?,?,?,?)",
     )
       .bind(`tok-${suffix}`, PEOPLE.student2026.id, "e2e", raw.slice(0, 16), await sha256b64(raw), "student", Date.now())
       .run();
-    const mcp = async (host: string, name: string, args: Record<string, unknown>) => {
+    const mcp = async (host: string, name: string, args: Record<string, unknown>, prefix = "") => {
       const res = await worker.fetch(
-        new Request(`https://${host}/v1/mcp`, {
+        new Request(`https://${host}${prefix}/v1/mcp`, {
           method: "POST",
           headers: {
             origin: `https://${host}`,
@@ -456,7 +471,7 @@ describe("cohort + qid on local D1/R2, through the real Worker", () => {
       return { status: res.status, text: await res.text() };
     };
 
-    const cross = await mcp("d2027.example.com", "search_published_questions", { query: "betaunique" });
+    const cross = await mcp("d2027.example.com", "search_published_questions", { query: "betaunique" }, "/c/2027");
     expect(cross.text, "2026 student token searching 2027 via MCP").not.toContain("betaunique stem");
     expect(cross.text).not.toContain("q-neuro-1");
     expect([401, 403]).toContain(cross.status);
@@ -467,7 +482,7 @@ describe("cohort + qid on local D1/R2, through the real Worker", () => {
   });
 
   it("staff still read across cohorts (the documented exception)", async () => {
-    const res = await call("admin", "GET", "d2027.example.com", "/v1/content/qbank/cardiology/questions.json");
+    const res = await call("admin", "GET", "d2027.example.com", "/c/2027/v1/content/qbank/cardiology/questions.json");
     expect(res.status, res.text).toBe(200);
     expect(res.text).toContain("MARKER-2027");
   });

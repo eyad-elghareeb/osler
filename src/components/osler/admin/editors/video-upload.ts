@@ -48,11 +48,6 @@ export function isVideoFile(file: File): boolean {
   return (VIDEO_UPLOAD_EXTS as readonly string[]).includes(ext);
 }
 
-/** True when an r2 source key points at a supported pack-media file. */
-export function isSupportedMediaKey(key: string): boolean {
-  return /\.(mp4|webm|m4v|mov|m3u8)$/i.test(key.trim());
-}
-
 /** Sanitise a video filename for safe R2 storage (same rules as images). */
 export function sanitizeVideoFilename(name: string): string {
   const lower = name.toLowerCase();

@@ -87,6 +87,8 @@ import { contentServeDecision } from "./content-serve";
 import { imageDimensions, imageTooLargeMessage } from "./image-probe";
 import { percentile } from "./shared/stats";
 import { SESSION_BEAT_INTERVAL_MS, requireUser, writeSessionHeartbeat } from "./shared/session";
+import { resolveSessionCohort, SessionScopeRefused } from "./session-scope";
+import { syncMembership } from "./scope-sync";
 import { UNAUTH_WRITE_SESSION_RESERVE, unauthWriteDailyCapFor, guestWriteCounter, contentAccessGranted } from "./shared/access";
 import { r2Get } from "./shared/r2";
 import {
@@ -228,13 +230,19 @@ import type { EmailJob } from "./queue";
 import { turnstileResponseValid } from "./turnstile-check";
 import { GUEST_RENEW_GRACE_MS, GUEST_TOKEN_TTL_MS, guestTokenFromRequest, mediaTokenFromRequest, mintGuestToken, mintMediaToken, verifyGuestToken, verifyMediaToken, type GuestIdentity } from "./guest-credential";
 import { MAX_PDF_BYTES, extractPdfPages, looksLikePdf } from "./mcp/pdf-text";
-import { refreshWorkerPlan, invalidateWorkerPlan, accessSettings, billingSettings, cohortSettings, allowedOrigins, emailProviderChoice, engineCategoryEnabled } from "./worker-plan";
+import { refreshWorkerPlan, invalidateWorkerPlan, billingSettings, allowedOrigins, emailProviderChoice, engineCategoryEnabled } from "./worker-plan";
 import { COHORT_ECHO_HEADER, adminCohortScope, cohortEchoFor } from "./admin-cohort";
 import { DEFAULT_ALLOWANCE, DEFAULT_VOICE, capWindows, geminiEndpointAllowed, readAiSettings } from "./ai-policy";
 import { planCohortMove, type CohortMoveEntitlements } from "./cohort-move";
 import { planViewFor } from "./me-plan";
 import { TOKENS_PER_ANSWER, allowanceForPlan, billingEnabled, grantEntitlement, isPaidPack, listEntitlements, packAllowed, packIdFromContentPath, parseBillingSettings, parseGrant, protectionHeaderValue, readEntitlementsForUser, resolveAccess, revokeEntitlement, storageLimitFor } from "./entitlements";
-import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortForHost, cohortOf, hostSetOf, mayMintForCohort, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
+import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortOf, hostSetOf, mayMintForCohort, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
+import { normalizeCohortId, normalizeSemesterId, pathWithoutCohort, staffScope } from "./cohort-context";
+import { planCohortSwitch, planSemesterSet } from "./me-scope";
+import { REVIEW_BATCH_MAX, applyReviewBatch, parseReviewItem, type ReviewRequestItem } from "./reviews";
+import { ATTEMPT_BATCH_MAX, MIN_PEER_SET, applyAttemptBatch, parseAttemptItem, percentileFor, type AttemptItemInput } from "./attempts";
+import { announcementVisibilityClause, exportAccess, parseAnnouncementInput, parseExportRequest, planAnnouncementPlacement } from "./announcements";
+import { loadAccessPolicy, loadAccessSettings, loadAccountScope, refusalResponse, resolveGuestClaim, resolveRequestScope, withScope } from "./request-scope";
 import { blockedPacksFor, filterManifestTree, isStaffRole, packAccessFor, paidGuardBucket, readerCoversCohort, requestReader, type ContentReader } from "./pack-access";
 import { effectiveRole, isAdminRole, isMissingScopeTable, isRole, parseScopes, roleWritePlan } from "./roles";
 import { publicConfig } from "./public-config";
@@ -756,14 +764,23 @@ async function issueSession(user: UserRow, env: Env, userAgent?: string | null) 
   const sessionId = id();
   const expiresAt = now() + SESSION_TTL_MS;
   const ua = typeof userAgent === "string" && userAgent.trim() ? userAgent.trim().slice(0, 300) : null;
+  // The batch this session stands in, decided once, here. Every request that
+  // carries this session inherits it: a student does not have to name their
+  // batch on each call, and a teacher who belongs to three switches with one
+  // UPDATE rather than a re-login.
+  //
+  // A user in no batch, with no instance-wide grant, is refused rather than
+  // given a session that reads nothing — see session-scope.ts.
+  const scope = await resolveSessionCohort(env.DB, user.id);
+  if (scope.why === "none") throw new SessionScopeRefused();
   const payload = b64url(encoder.encode(JSON.stringify({ sub: user.id, sid: sessionId, role: user.role, exp: Math.floor(expiresAt / 1000) })));
   const token = `${payload}.${await hmac(payload, env.JWT_SECRET)}`;
   const tokenHash = await sha256(token);
   const result = await env.DB.prepare(`
-    INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at, user_agent, last_seen_at)
-    SELECT ?, ?, ?, ?, ?, ?, ?
+    INSERT INTO sessions (id, user_id, active_cohort_id, token_hash, expires_at, created_at, user_agent, last_seen_at)
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?
     WHERE (SELECT COUNT(*) FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?) < ?
-  `).bind(sessionId, user.id, tokenHash, expiresAt, now(), ua, now(), user.id, now(), MAX_SESSIONS_PER_USER).run();
+  `).bind(sessionId, user.id, scope.cohortId, tokenHash, expiresAt, now(), ua, now(), user.id, now(), MAX_SESSIONS_PER_USER).run();
   if ((result.meta?.rows_written ?? 1) === 0) {
     // The cap evicts the user's oldest session. Read it first so its socket can
     // be closed: a device pushed out by a sixth login must not keep receiving
@@ -772,7 +789,7 @@ async function issueSession(user: UserRow, env: Env, userAgent?: string | null) 
     const evicted = await env.DB.prepare("SELECT id FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at ASC LIMIT 1").bind(user.id, now()).first<{ id: string }>();
     await env.DB.batch([
       env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id IN (SELECT id FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at ASC LIMIT 1)").bind(now(), user.id, now()),
-      env.DB.prepare("INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at, user_agent, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(sessionId, user.id, tokenHash, expiresAt, now(), ua, now()),
+      env.DB.prepare("INSERT INTO sessions (id, user_id, active_cohort_id, token_hash, expires_at, created_at, user_agent, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(sessionId, user.id, scope.cohortId, tokenHash, expiresAt, now(), ua, now()),
     ]);
     if (evicted?.id) await closeRealtimeSocketsNow(env, user.id, { sessionId: evicted.id });
   }
@@ -1056,6 +1073,9 @@ async function googleUser(env: Env, claims: any, cohortId: string = "default"): 
     }
     if (!user) {
       user = (await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(userId).first<UserRow>())!;
+      // The seam resolves from memberships, not the legacy column this
+      // insert stamped — without the row, the first login is refused.
+      await syncMembership(env.DB, { userId, cohortId: cohortId || "default", source: "self", nowMs: now() });
     }
   }
   try {
@@ -1244,6 +1264,27 @@ export default {
     // paid key is touched. /v1/mcp is the exception: its identity is an API
     // token resolved inside the MCP server, which wraps its own bucket once it
     // knows who is calling (see handleMcpRequest).
+    // ── Scope resolution: one call, before any route ───────────────────────
+    // The batch and the semester come from the READER, never from the host, and
+    // there is no default cohort to fall back to: a request with no cohort in
+    // the path and no credential that carries one is refused here, not guessed.
+    //
+    // Every route in this handler runs after this line. That is not a comment,
+    // it is a check: `npm run check:seam` fails if a route comparison appears
+    // above the call, if a second call site is added, or if host resolution
+    // comes back.
+    const scope = await resolveRequestScope({
+      request,
+      env,
+      url,
+      session: () => requireUser(request, env, ctx),
+    });
+    if (!scope.ok) return refusalResponse(scope.code, cors(origin));
+    if (scope.kind === "scoped") env = withScope(env, scope);
+    // Route on the path with the scope segments removed, so the route table
+    // below sees exactly the paths it always saw. Done for public routes too:
+    // a prefixed public URL must still answer.
+    url.pathname = pathWithoutCohort(url.pathname);
     if (url.pathname !== "/v1/mcp" && env.CONTENT && billingSettings().paidPacks.length) {
       env = {
         ...env,
@@ -1259,17 +1300,6 @@ export default {
     // TTL-bounded, so this is one config read/minute per isolate, not per call.
     await refreshWorkerPlan(env);
 
-    // ── Cohort (tenant) resolution ─────────────────────────────────────────
-    // One host lookup against the config read the plan flag just cached, so
-    // this costs no I/O and no extra request. Everything below — storage
-    // keys, cache keys, guest and media credentials — is scoped by it.
-    //
-    // An unmapped host resolves to the default cohort, which is exactly the
-    // single-tenant behaviour this instance has always had: an instance that
-    // never configures `worker.cohorts` takes the same path it took before
-    // cohorts existed, with no prefix on any key.
-    const cohortMap = cohortSettings();
-    env = withCohort(env, cohortForHost(url.hostname, cohortMap), cohortMap);
 
     try {
       // ── Public health check ──
@@ -1540,6 +1570,7 @@ export default {
             : url.pathname,
           env.COHORT,
           env.COHORT_DEFAULT,
+          env.SEMESTER,
         );
         // Range requests use range-aware cache keys (the full-body key plus
         // the exact byte range), so a cached slice can never satisfy a
@@ -1803,7 +1834,7 @@ export default {
       if (request.method === "GET" && url.pathname === "/v1/content-version") {
         // The route takes no query params — strip them so a junk `?x=` cannot
         // fragment the cache into one entry per unique query string.
-        const versionCacheKey = canonicalCacheKey(url.pathname, env.COHORT, env.COHORT_DEFAULT);
+        const versionCacheKey = canonicalCacheKey(url.pathname, env.COHORT, env.COHORT_DEFAULT, env.SEMESTER);
         const versionCacheEnabled = (await getCacheFlags(env)).enabled;
         try {
           if (versionCacheEnabled) {
@@ -1833,7 +1864,7 @@ export default {
       if (request.method === "GET" && (url.pathname === "/v1/config" || url.pathname === "/v1/curriculum")) {
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
         const result = await servePublicMetadata({
-          key: canonicalCacheKey(url.pathname, env.COHORT, env.COHORT_DEFAULT),
+          key: canonicalCacheKey(url.pathname, env.COHORT, env.COHORT_DEFAULT, env.SEMESTER),
           cache: (await getCacheFlags(env)).enabled ? caches.default : undefined,
           allowMiss: () => rateLimit(ip, "public:metadata"),
           waitUntil: (work) => ctx.waitUntil(work),
@@ -1898,6 +1929,7 @@ export default {
             : url.pathname,
           env.COHORT,
           env.COHORT_DEFAULT,
+          env.SEMESTER,
         );
         try {
           if (manifestCacheEnabled) {
@@ -2007,7 +2039,7 @@ export default {
         // id so the callback that creates the account can spend the use. The
         // gate is on creation only — an existing account signs in as before.
         let inviteId: string | null = null;
-        if (accessSettings().mode === "invite") {
+        if ((await loadAccessSettings(env)).mode === "invite") {
           const submitted = url.searchParams.get("invite") || "";
           const verdict = inviteVerdict(await findInviteByCode(env.DB, submitted), now());
           if (!verdict.usable) return startFail(403, "This instance is invite-only");
@@ -2072,11 +2104,12 @@ export default {
           // the start route parked on the state row, claimed before the insert
           // and given back if the insert does not happen.
           let claimedInvite: InviteRow | null = null;
-          if (accessSettings().mode === "invite") {
+          const signInSettings = await loadAccessSettings(env);
+          if (signInSettings.mode === "invite") {
             const parked = typeof authState.invite_id === "string" && authState.invite_id ? authState.invite_id : "";
             const parkedInvite = parked ? await env.DB.prepare("SELECT * FROM invites WHERE id = ?").bind(parked).first<InviteRow>() : null;
             const gate = googleSignInGate({
-              settings: accessSettings(),
+              settings: signInSettings,
               accountExists: await googleAccountExists(env, claims),
               parkedInvite,
               nowMs: now(),
@@ -2156,7 +2189,7 @@ export default {
         // An instance that requires an address refuses here, before Turnstile
         // and before any invite use is claimed: a refusal must not spend a
         // single-use code or a siteverify call on a request that cannot land.
-        const emailRefusal = emailRequirementRefusal(accessSettings(), email);
+        const emailRefusal = emailRequirementRefusal(await loadAccessSettings(env), email);
         if (emailRefusal) return json(emailRefusal, 400, origin, log);
         if (!await verifyTurnstile(body.turnstileToken, env, "osler-auth")) return json({ error: "Verification failed" }, 400, origin, log);
         // Invite-only mode. Checked after Turnstile (a bot never reaches the
@@ -2164,7 +2197,7 @@ export default {
         // code cannot be used and never whether it exists, so the endpoint is
         // not an oracle for guessing codes.
         let invite: InviteRow | null = null;
-        if (accessSettings().mode === "invite") {
+        if ((await loadAccessSettings(env)).mode === "invite") {
           const submitted = typeof body.inviteCode === "string" ? body.inviteCode : "";
           const verdict = inviteVerdict(await findInviteByCode(env.DB, submitted), now());
           if (!verdict.usable) return json({ error: INVITE_REFUSED_MESSAGE, code: "invite_required" }, 403, origin, log);
@@ -2185,6 +2218,7 @@ export default {
           if (invite) await releaseInviteUse(env.DB, invite.id).catch(() => {});
           return json({ error: "That username or email is already in use" }, 409, origin, log);
         }
+        await syncMembership(env.DB, { userId, cohortId: invite?.cohort_id || "default", source: invite ? "invite" : "self", nowMs: now() });
         if (invite) {
           // The audit row outlives the account: the invite spent a use whether
           // or not that person stays.
@@ -2515,7 +2549,8 @@ export default {
         // stops at the operator's horizon (default 180 days, see access.ts).
         // Open instances are untouched: the cap is null unless the tier is
         // closed, so their renewal behaviour is exactly what it was.
-        const renewalCapMs = guestRenewalCapMs(accessSettings());
+        const guestSettings = await loadAccessSettings(env);
+        const renewalCapMs = guestRenewalCapMs(guestSettings);
         if (renewing && renewalCapMs !== null) {
           const chainStart = renewing.firstIssuedAt || renewing.exp - GUEST_TOKEN_TTL_MS;
           if (now() - chainStart >= renewalCapMs) {
@@ -2526,9 +2561,8 @@ export default {
         // content without an account, which is the door this mode is closing.
         // A renewal still goes through, so a device already inside keeps
         // working until its credential lapses instead of breaking mid-session.
-        if (!renewing && !guestsOpen(accessSettings())) {
-          const settings = accessSettings();
-          return json({ error: settings.emailRequired ? EMAIL_REQUIRED_GUEST_MESSAGE : "This instance is invite-only. Ask for an invite to read content." }, 403, origin, log);
+        if (!renewing && !guestsOpen(guestSettings)) {
+          return json({ error: guestSettings.emailRequired ? EMAIL_REQUIRED_GUEST_MESSAGE : "This instance is invite-only. Ask for an invite to read content." }, 403, origin, log);
         }
         let mintSession: SessionRow | null = null;
         if (!renewing && env.TURNSTILE_ENABLED === "true") {
@@ -2545,12 +2579,29 @@ export default {
             if (!await verifyTurnstile(turnstileToken, env, "osler-guest")) return json({ error: "Verification failed" }, 400, origin, log);
           }
         }
-        // The credential is stamped with THIS host's cohort, so this is the one
-        // place where a credential for one cohort could become a credential for
-        // another: a device renewing 2026's credential on 2027's host, or a
-        // student signed in to 2026 asking 2027 for one. Refuse rather than
-        // re-stamp — the cohort a credential carries is the cohort it was
-        // minted for, and the content gate trusts that claim on its own.
+        // What the credential may claim: the batch, and the semester inside it
+        // when one was picked. Checked in one place — resolveGuestClaim — because
+        // the content gate trusts both claims on their own, so a second mint site
+        // that skipped the check would be a second way to mint a claim.
+        const claim = await resolveGuestClaim(env, {
+          instanceCohort: env.COHORT ?? DEFAULT_COHORT,
+          namedCohort: typeof body?.cohort === "string" ? normalizeCohortId(body.cohort) : null,
+          namedSemester: typeof body?.semester === "string" ? normalizeSemesterId(body.semester) : null,
+          carriedCohort: renewing ? renewing.cohort : null,
+          carriedSemester: renewing ? renewing.semester : (mintSession ? mintSession.user.semester_id ?? null : null),
+        });
+        if (!claim.ok) {
+          const message =
+            claim.code === "cohort_unknown" ? "No such batch"
+            : claim.code === "cohort_guest_closed" ? "This batch is not open to guests"
+            : "No such semester in this batch";
+          return json({ error: message, code: claim.code }, claim.code === "cohort_unknown" ? 404 : 403, origin, log);
+        }
+        // The claim has just been resolved; this asks whether THIS identity may
+        // be minted for that batch. A credential is never re-stamped onto
+        // another cohort — it carries the cohort it was minted for, and the
+        // content gate trusts that claim on its own — so the question is only
+        // whether the caller could have read that batch with what they hold.
         if (renewing || mintSession) {
           const identity = renewing
             ? { kind: "guest" as const, cohort: renewing.cohort }
@@ -2558,14 +2609,18 @@ export default {
           const allowed = mayMintForCohort({
             staff: !renewing && isAdminOrContent(mintSession),
             ...identity,
-            current: env.COHORT ?? DEFAULT_COHORT,
+            // The batch being minted for, not the instance's. A guest may name
+            // any batch that is open to guests (resolveGuestClaim has just
+            // checked that); a signed-in caller may only be minted for one of
+            // their own, which is what this comparison enforces.
+            current: claim.cohort,
             instanceDefault: env.COHORT_DEFAULT ?? DEFAULT_COHORT,
           });
           if (!allowed) return json({ error: COHORT_CREDENTIAL_REFUSED }, 403, origin, log);
         }
         // A renewal keeps the presented credential's contributor id, so stats
         // dedup and presence see one stable guest per device (see mintGuestToken).
-        const minted = await mintGuestToken(env, undefined, renewing?.aid, env.COHORT, renewing?.firstIssuedAt);
+        const minted = await mintGuestToken(env, undefined, renewing?.aid, claim.cohort, renewing?.firstIssuedAt, claim.semester);
         if (!minted) return json({ error: "Worker is not configured" }, 503, origin, log);
         return json({ ok: true, token: minted.token, expiresAt: minted.expiresAt }, 200, origin, log);
       }
@@ -2577,15 +2632,31 @@ export default {
       // call passes and guests are unaffected. The response also carries a
       // content credential so the guest login path gets both in one round trip.
       if (request.method === "POST" && url.pathname === "/v1/guest/verify") {
-        if (!guestsOpen(accessSettings())) {
-          const settings = accessSettings();
-          return json({ error: settings.emailRequired ? EMAIL_REQUIRED_GUEST_MESSAGE : "This instance is invite-only. Ask for an invite to read content." }, 403, origin, log);
+        const verifySettings = await loadAccessSettings(env);
+        if (!guestsOpen(verifySettings)) {
+          return json({ error: verifySettings.emailRequired ? EMAIL_REQUIRED_GUEST_MESSAGE : "This instance is invite-only. Ask for an invite to read content." }, 403, origin, log);
         }
         if (!rateLimit(ip, "guest")) return json({ error: "Too many requests" }, 429, origin, log);
         const body = await readJson(request).catch(() => null);
         if (!body || typeof body.turnstileToken !== "string") return json({ error: "Invalid request" }, 400, origin, log);
         if (!await verifyTurnstile(body.turnstileToken, env, "osler-guest")) return json({ error: "Verification failed" }, 400, origin, log);
-        const minted = await mintGuestToken(env, undefined, undefined, env.COHORT);
+        // Same claim rule as /v1/guest/token: this endpoint is the other door to
+        // a guest credential, so it must not be the one that skips the check.
+        const verifyClaim = await resolveGuestClaim(env, {
+          instanceCohort: env.COHORT ?? DEFAULT_COHORT,
+          namedCohort: typeof body.cohort === "string" ? normalizeCohortId(body.cohort) : null,
+          namedSemester: typeof body.semester === "string" ? normalizeSemesterId(body.semester) : null,
+          carriedCohort: null,
+          carriedSemester: null,
+        });
+        if (!verifyClaim.ok) {
+          const message =
+            verifyClaim.code === "cohort_unknown" ? "No such batch"
+            : verifyClaim.code === "cohort_guest_closed" ? "This batch is not open to guests"
+            : "No such semester in this batch";
+          return json({ error: message, code: verifyClaim.code }, verifyClaim.code === "cohort_unknown" ? 404 : 403, origin, log);
+        }
+        const minted = await mintGuestToken(env, undefined, undefined, verifyClaim.cohort, undefined, verifyClaim.semester);
         return json({ ok: true, ...(minted ? { token: minted.token, expiresAt: minted.expiresAt } : {}) }, 200, origin, log);
       }
 
@@ -2604,17 +2675,31 @@ export default {
         // alone — so a token minted here has to be one this identity could have
         // read with. Without this, a student signed in to one cohort could mint
         // a media token on another cohort's host and read it.
+        // The token carries the identity's OWN batch, not the instance's: a
+        // guest may be reading a batch that is not the default one, and a
+        // media token stamped with the instance batch would be refused by the
+        // content gate on the very URL it was minted for.
+        // `?? env.COHORT` is the case the old code always took: a credential
+        // with no cohort claim, or a session on a schema that predates
+        // `active_cohort_id`, means the instance's own batch.
+        const mediaIdentityCohort = (mediaGuest ? mediaGuest.cohort : (mediaSession!.activeCohortId ?? mediaSession!.user.cohort_id))
+          ?? env.COHORT ?? DEFAULT_COHORT;
         const mediaAllowed = mayMintForCohort({
           staff: isAdminOrContent(mediaSession),
           kind: mediaGuest ? "guest" : "session",
-          cohort: mediaGuest ? mediaGuest.cohort : mediaSession!.user.cohort_id,
-          current: env.COHORT ?? DEFAULT_COHORT,
+          cohort: mediaIdentityCohort,
+          current: mediaIdentityCohort,
           instanceDefault: env.COHORT_DEFAULT ?? DEFAULT_COHORT,
         });
         if (!mediaAllowed) return json({ error: COHORT_CREDENTIAL_REFUSED }, 403, origin, log);
         // A guest keeps its contributor id, the same rule the renewal follows,
         // so stats dedup and presence still see one guest per device.
-        const mintedMedia = await mintMediaToken(env, undefined, mediaGuest?.aid, env.COHORT);
+        // The media token inherits the semester with the rest of the claim: a
+        // guest keeps the one its credential carries, and a signed-in reader
+        // gets the one their pointer names. No extra read on this path — it
+        // mints every twelve minutes per open tab and must stay one HMAC.
+        const mediaSemester = mediaGuest ? mediaGuest.semester : (mediaSession?.user.semester_id ?? null);
+        const mintedMedia = await mintMediaToken(env, undefined, mediaGuest?.aid, mediaIdentityCohort, mediaSemester);
         if (!mintedMedia) return json({ error: "Worker is not configured" }, 503, origin, log);
         return json({ ok: true, token: mintedMedia.token, expiresAt: mintedMedia.expiresAt }, 200, origin, log);
       }
@@ -3282,7 +3367,7 @@ export default {
       // a row for an admin to work through; nothing here grants anything, and
       // the response never says whether the address is already known.
       if (request.method === "POST" && url.pathname === "/v1/access/request") {
-        if (!accessSettings().requestsOpen) return json({ error: "This instance is not taking access requests" }, 404, origin, log);
+        if (!(await loadAccessSettings(env)).requestsOpen) return json({ error: "This instance is not taking access requests" }, 404, origin, log);
         if (!rateLimit(ip, "access:request")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const body = await readJson(request).catch(() => null);
         const parsed = parseAccessRequest(body);
@@ -3924,6 +4009,322 @@ export default {
       // an outcome, never asked to work one out. An instance that sells nothing
       // answers `{ plan: null }` without reading a single row, so the app has
       // something honest to render nothing from.
+      // ── Announcements ──
+      // GET /v1/announcements — this batch's, narrowed by the semester the reader
+      // is in: batch-wide ones always, semester ones only for that semester.
+      if (request.method === "GET" && url.pathname === "/v1/announcements") {
+        const resolution = scope.ok && scope.kind === "scoped" ? scope.resolution : null;
+        if (!resolution) return json({ error: "Authentication required" }, 401, origin, log);
+        const clause = announcementVisibilityClause({
+          cohortId: resolution.cohortId,
+          semesterId: resolution.semesterId,
+          nowMs: now(),
+        });
+        const rows = await env.DB.prepare(
+          `SELECT id, cohort_id, semester_id, title, body_md, level, pinned, publish_at, expires_at
+             FROM announcements WHERE ${clause.sql}
+            ORDER BY pinned DESC, COALESCE(publish_at, created_at) DESC LIMIT 50`,
+        ).bind(...clause.params).all<Record<string, unknown>>();
+        return json({
+          announcements: (rows.results ?? []).map((r) => ({
+            id: String(r.id), cohort: String(r.cohort_id), semester: r.semester_id === null ? null : String(r.semester_id),
+            title: String(r.title), body: String(r.body_md), level: String(r.level), pinned: Number(r.pinned) === 1,
+            publishAt: r.publish_at === null ? null : Number(r.publish_at), expiresAt: r.expires_at === null ? null : Number(r.expires_at),
+          })),
+        }, 200, origin, log);
+      }
+
+      // POST /v1/admin/announcements — the author's scope decides where it lands.
+      if (request.method === "POST" && url.pathname === "/v1/admin/announcements") {
+        const session = await requireUser(request, env, ctx);
+        if (!session) return json({ error: "Authentication required" }, 401, origin, log);
+        const resolution = scope.ok && scope.kind === "scoped" ? scope.resolution : null;
+        if (!resolution) return json({ error: "Authentication required" }, 401, origin, log);
+        const parsed = parseAnnouncementInput(await readJson(request).catch(() => null));
+        if (!parsed.ok) return json({ error: parsed.code, code: parsed.code }, 400, origin, log);
+        const actorRows = await loadAccountScope(env, session.user.id, session.sessionId);
+        const actorScope = staffScope({ kind: "account", userId: session.user.id, memberships: actorRows.memberships, grants: actorRows.grants, emailVerified: true });
+        const placement = planAnnouncementPlacement({
+          scopeCohort: resolution.cohortId,
+          scopeSemester: resolution.semesterId,
+          mayPost: actorScope.covers(resolution.cohortId),
+        });
+        if (!placement.ok) return json({ error: "You cannot post in this batch", code: placement.code }, 403, origin, log);
+        const item = parsed.item;
+        const id = crypto.randomUUID();
+        const at = now();
+        await env.DB.prepare(
+          `INSERT INTO announcements (id, cohort_id, semester_id, title, body_md, level, status, pinned, publish_at, expires_at, created_by, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).bind(
+          id, placement.cohortId, placement.semesterId, item.title, item.bodyMd, item.level,
+          item.publish ? "published" : "draft", item.pinned ? 1 : 0, item.publishAt, item.expiresAt,
+          session.user.id, at, at,
+        ).run();
+        return json({ ok: true, id, cohort: placement.cohortId, semester: placement.semesterId, status: item.publish ? "published" : "draft" }, 201, origin, log);
+      }
+
+      // ── apkg exports ──
+      // POST /v1/exports — queue an export of this reader's own cards. The row
+      // carries the scope it was built in; the file is the owner's to download.
+      if (request.method === "POST" && url.pathname === "/v1/exports") {
+        const session = await requireUser(request, env, ctx);
+        if (!session) return json({ error: "Authentication required" }, 401, origin, log);
+        const resolution = scope.ok && scope.kind === "scoped" ? scope.resolution : null;
+        if (!resolution) return json({ error: "Authentication required" }, 401, origin, log);
+        const parsed = parseExportRequest(await readJson(request).catch(() => null));
+        if (!parsed.ok) return json({ error: parsed.code, code: parsed.code }, 400, origin, log);
+        const id = crypto.randomUUID();
+        const at = now();
+        await env.DB.prepare(
+          `INSERT INTO apkg_exports (id, user_id, cohort_id, semester_id, scope, scope_ref, status, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'queued', ?)`,
+        ).bind(id, session.user.id, resolution.cohortId, resolution.semesterId, parsed.request.scope, parsed.request.scopeRef, at).run();
+        return json({ ok: true, id, status: "queued", scope: parsed.request.scope, scopeRef: parsed.request.scopeRef }, 202, origin, log);
+      }
+
+      // GET /v1/exports/<id> — the owner's, and only once it is ready.
+      if (request.method === "GET" && url.pathname.startsWith("/v1/exports/")) {
+        const session = await requireUser(request, env, ctx);
+        if (!session) return json({ error: "Authentication required" }, 401, origin, log);
+        const id = url.pathname.slice("/v1/exports/".length);
+        if (!id) return json({ error: "Not found" }, 404, origin, log);
+        const row = await env.DB.prepare(
+          "SELECT user_id, status, r2_key, bytes, card_count, media_count, expires_at, error FROM apkg_exports WHERE id = ?",
+        ).bind(id).first<Record<string, unknown>>();
+        const access = exportAccess({
+          row: row ? {
+            userId: String(row.user_id), status: String(row.status),
+            r2Key: row.r2_key === null ? null : String(row.r2_key),
+            expiresAt: row.expires_at === null ? null : Number(row.expires_at),
+          } : null,
+          callerUserId: session.user.id,
+          nowMs: now(),
+        });
+        if (!access.ok) {
+          // `export_unknown` covers "not yours" on purpose: a student should not
+          // be able to probe for other students' export ids.
+          const status = access.code === "export_unknown" ? 404 : access.code === "export_expired" ? 410 : 409;
+          return json({ error: access.code, code: access.code }, status, origin, log);
+        }
+        return json({
+          ok: true, status: String(row?.status ?? "ready"), bytes: Number(row?.bytes ?? 0),
+          cards: Number(row?.card_count ?? 0), media: Number(row?.media_count ?? 0),
+          expiresAt: row?.expires_at === null ? null : Number(row?.expires_at),
+        }, 200, origin, log);
+      }
+
+      // ── Attempt ingest, and the percentile it feeds ──
+      // POST /v1/attempts — one finished session: its items, the pack score, the
+      // histogram bucket and the per-question counters, all stamped with the
+      // scope the student is studying in.
+      if (request.method === "POST" && url.pathname === "/v1/attempts") {
+        const session = await requireUser(request, env, ctx);
+        if (!session) return json({ error: "Authentication required" }, 401, origin, log);
+        // Answering happens IN a semester: the attempt, the score and the
+        // histogram are all keyed by it, and `semester_id` is NOT NULL on every
+        // one of those tables. A batch-level scope has nowhere to put the row,
+        // so it is refused with a code rather than guessed at.
+        const resolution = scope.ok && scope.kind === "scoped" ? scope.resolution : null;
+        const scopeSemester = resolution?.semesterId ?? null;
+        if (!resolution || !scopeSemester) return json({ error: "Pick a semester before answering", code: "semester_required" }, 409, origin, log);
+        const body = await readJson(request).catch(() => null);
+        const rawItems = Array.isArray(body?.items) ? body.items : null;
+        const source = body?.source === "exam" ? "exam" : body?.source === "session" ? "session" : null;
+        const sessionId = typeof body?.sessionId === "string" ? body.sessionId : "";
+        const packUid = typeof body?.packUid === "string" ? body.packUid : "";
+        if (!rawItems || !source || !sessionId || !packUid) return json({ error: "Invalid session", code: "invalid_body" }, 400, origin, log);
+        if (rawItems.length > ATTEMPT_BATCH_MAX) return json({ error: `At most ${ATTEMPT_BATCH_MAX} items per request`, code: "batch_too_large" }, 413, origin, log);
+        const items: AttemptItemInput[] = [];
+        const refused: { itemId: string; code: string }[] = [];
+        for (const raw of rawItems) {
+          const one = parseAttemptItem(raw);
+          if (one.ok) items.push({ ...one.item, sessionId, packUid, source });
+          else refused.push({ itemId: typeof raw?.itemId === "string" ? raw.itemId : "", code: one.code });
+        }
+        const applied = await applyAttemptBatch({
+          db: env.DB,
+          userId: session.user.id,
+          cohortId: resolution.cohortId,
+          semesterId: scopeSemester,
+          source,
+          sessionId,
+          packUid,
+          examId: typeof body?.examId === "string" ? body.examId : null,
+          percent: typeof body?.percent === "number" ? body.percent : null,
+          items,
+          nowMs: now(),
+        });
+        return json({ ok: true, ...applied, refused: [...refused, ...applied.refused] }, 200, origin, log);
+      }
+
+      // GET /v1/stats/percentile?pack=<uid> — the number that replaces the
+      // fabricated one. The peer set is this batch, this semester and this pack;
+      // under MIN_PEER_SET students there is no number, and the response says so
+      // instead of rendering something that looks like a statistic.
+      if (request.method === "GET" && url.pathname === "/v1/stats/percentile") {
+        const session = await requireUser(request, env, ctx);
+        if (!session) return json({ error: "Authentication required" }, 401, origin, log);
+        const resolution = scope.ok && scope.kind === "scoped" ? scope.resolution : null;
+        const cohortId = resolution?.cohortId ?? null;
+        const semesterId = resolution?.semesterId ?? null;
+        const packUid = url.searchParams.get("pack") ?? "";
+        if (!cohortId || !semesterId) return json({ error: "Pick a semester first", code: "semester_required" }, 409, origin, log);
+        if (!packUid) return json({ error: "pack is required", code: "invalid_body" }, 400, origin, log);
+        const own = await env.DB.prepare(
+          "SELECT last_percent FROM pack_scores WHERE user_id = ? AND cohort_id = ? AND semester_id = ? AND pack_uid = ?",
+        ).bind(session.user.id, cohortId, semesterId, packUid).first<{ last_percent: number | null }>();
+        if (!own || own.last_percent === null || own.last_percent === undefined) {
+          return json({ percentile: null, peers: 0, reason: "no_score" }, 200, origin, log);
+        }
+        const rows = await env.DB.prepare(
+          "SELECT bucket, n FROM score_buckets WHERE cohort_id = ? AND semester_id = ? AND source = 'pack' AND item_key = ?",
+        ).bind(cohortId, semesterId, packUid).all<{ bucket: number; n: number }>();
+        const buckets = new Array(10).fill(0);
+        for (const row of rows.results ?? []) {
+          const i = Number(row.bucket);
+          if (Number.isInteger(i) && i >= 0 && i < 10) buckets[i] += Number(row.n ?? 0);
+        }
+        const peers = buckets.reduce((sum: number, n: number) => sum + n, 0);
+        const percentile = percentileFor({ percent: Number(own.last_percent), buckets, peers });
+        return json({ percentile, peers, ...(percentile === null ? { reason: peers < MIN_PEER_SET ? "peer_set_too_small" : "histogram_mismatch" } : {}) }, 200, origin, log);
+      }
+
+      // ── Review outbox ──
+      // POST /v1/reviews — a device that reviewed offline sends the batch.
+      //
+      // Three answers per review, and they are different on purpose: a duplicate
+      // is success-shaped so the outbox clears it, a refusal is permanent so it
+      // stops retrying, and a stale review is recorded in the history without
+      // rewinding the card. The scope is the CARD's, never the reader's current
+      // one: a student in semester 8 reviewing a semester-7 card records it
+      // against 7, which is what makes last term's statistics correct.
+      if (request.method === "POST" && url.pathname === "/v1/reviews") {
+        const session = await requireUser(request, env, ctx);
+        if (!session) return json({ error: "Authentication required" }, 401, origin, log);
+        const body = await readJson(request).catch(() => null);
+        if (!Array.isArray(body?.reviews)) return json({ error: "reviews must be an array", code: "invalid_body" }, 400, origin, log);
+        if (body.reviews.length > REVIEW_BATCH_MAX) {
+          return json({ error: `At most ${REVIEW_BATCH_MAX} reviews per request`, code: "batch_too_large" }, 413, origin, log);
+        }
+        const parsed: ReviewRequestItem[] = [];
+        const refused: { cardId: string; code: string }[] = [];
+        for (const raw of body.reviews) {
+          const one = parseReviewItem(raw);
+          if (one.ok) parsed.push(one.item);
+          else refused.push({ cardId: typeof raw?.cardId === "string" ? raw.cardId : "", code: one.code });
+        }
+        // The cohorts this reader may see. A card from another batch is refused
+        // rather than stored: it would be a row the reader's own lists could
+        // never show them again.
+        const reviewResolution = scope.ok && scope.kind === "scoped" ? scope.resolution : null;
+        const readableCohorts = reviewResolution?.readableCohorts ?? [];
+        const applied = await applyReviewBatch({
+          db: env.DB,
+          userId: session.user.id,
+          readableCohorts,
+          reviews: parsed,
+          nowMs: now(),
+        });
+        return json({
+          ok: true,
+          accepted: applied.accepted,
+          duplicates: applied.duplicates,
+          stale: applied.stale,
+          refused: [...refused, ...applied.refused],
+        }, 200, origin, log);
+      }
+
+      // ── The two pointers the seam reads ──
+      // PUT /v1/me/cohort — which batch this session is working in.
+      // PUT /v1/me/semester — which semester this student is studying in (and,
+      // for staff, moving a student inside a batch they cover).
+      //
+      // Neither is a permission: the session's batch has to be one of the
+      // reader's live memberships, and the semester has to belong to a batch
+      // they are in. The decision is `planCohortSwitch` / `planSemesterSet`,
+      // pure functions, so the rule is testable without a database; the schema's
+      // triggers refuse the same two things a second time, which makes a plan
+      // that disagrees with the rule a loud failure instead of a quiet write.
+      if (request.method === "PUT" && url.pathname === "/v1/me/cohort") {
+        const session = await requireUser(request, env, ctx);
+        if (!session) return json({ error: "Authentication required" }, 401, origin, log);
+        const body = await readJson(request).catch(() => null);
+        const requested = normalizeCohortId(body?.cohort);
+        if (!requested) return json({ error: "Invalid batch", code: "cohort_unknown" }, 400, origin, log);
+        const rows = await loadAccountScope(env, session.user.id, session.sessionId);
+        const plan = planCohortSwitch({ memberships: rows.memberships, requested });
+        if (!plan.ok) {
+          // `single_membership` is the ordinary answer for a student: one live
+          // membership per account means there is no switch to make, so a client
+          // should not offer one. The route says which case it is rather than a
+          // bare refusal, because a control that always refuses is worse than no
+          // control at all.
+          const message = plan.code === "single_membership"
+            ? "You belong to one batch; an admin moves you between batches"
+            : "You are not a member of that batch";
+          return json({ error: message, code: plan.code }, 403, origin, log);
+        }
+        // The trigger refuses a batch that is not a live membership, so a write
+        // that reports no change means the membership vanished between the read
+        // and the write. Report that instead of claiming success.
+        const applied = await env.DB.prepare(
+          "UPDATE sessions SET active_cohort_id = ? WHERE id = ? AND revoked_at IS NULL AND active_cohort_id <> ?",
+        ).bind(plan.cohortId, session.sessionId, plan.cohortId).run();
+        if ((applied.meta?.changes ?? 0) < 1) {
+          const current = await env.DB.prepare("SELECT active_cohort_id FROM sessions WHERE id = ?").bind(session.sessionId).first<{ active_cohort_id: string }>();
+          if (current?.active_cohort_id !== plan.cohortId) return json({ error: "You are not a member of that batch", code: "not_a_member" }, 403, origin, log);
+        }
+        return json({ ok: true, cohort: plan.cohortId }, 200, origin, log);
+      }
+
+      if (request.method === "PUT" && url.pathname === "/v1/me/semester") {
+        const session = await requireUser(request, env, ctx);
+        if (!session) return json({ error: "Authentication required" }, 401, origin, log);
+        const body = await readJson(request).catch(() => null);
+        const targetUserId = typeof body?.user === "string" && body.user ? body.user : null;
+        if (!targetUserId) return json({ error: "Name the student to move", code: "user_required" }, 400, origin, log);
+        const requested = normalizeSemesterId(body?.semester);
+        if (!requested) return json({ error: "Invalid semester", code: "semester_unknown" }, 400, origin, log);
+        const rows = await loadAccountScope(env, session.user.id, session.sessionId);
+        const actorScope = staffScope({ kind: "account", userId: session.user.id, memberships: rows.memberships, grants: rows.grants, emailVerified: true });
+        const holdsPeople = actorScope.global || actorScope.batches.some((c) => actorScope.holds("batch_admin", c));
+        // Nobody moves their own semester: the invite sets it at enrolment and
+        // staff move it after. A student who could move their own pointer could
+        // open next semester's material before the college publishes it for
+        // their group, and access should not depend on publication timing when
+        // the enrolment record already knows the answer.
+        const semesterRow = await env.DB.prepare("SELECT id, cohort_id, status FROM semesters WHERE id = ?")
+          .bind(requested).first<{ id: string; cohort_id: string; status: string }>();
+        const targetRows = await loadAccountScope(env, targetUserId, null);
+        const plan = planSemesterSet({
+          target: { memberships: targetRows.memberships },
+          semester: semesterRow ? { id: semesterRow.id, cohortId: semesterRow.cohort_id, status: semesterRow.status } : null,
+          actorHoldsPeople: holdsPeople,
+          // A role that HOLDS PEOPLE, not merely one that covers the batch:
+          // content_admin manages content and must not move a student.
+          mayMoveStudents: (cohortId) => actorScope.holds("batch_admin", cohortId) || actorScope.holds("instance_admin", cohortId),
+        });
+        if (!plan.ok) {
+          const status = plan.code === "semester_unknown" ? 404 : plan.code === "staff_only" ? 403 : 403;
+          const message = plan.code === "semester_unknown" ? "No such semester"
+            : plan.code === "semester_not_yours" ? "That student is not in that batch"
+            : plan.code === "staff_only" ? "An admin moves a student's semester"
+            : "You do not hold that batch";
+          return json({ error: message, code: plan.code }, status, origin, log);
+        }
+        const at = now();
+        await env.DB.batch([
+          env.DB.prepare("UPDATE users SET semester_id = ?, updated_at = ? WHERE id = ?").bind(plan.semesterId, at, targetUserId),
+          // The history is not a membership: it is what keeps last semester's
+          // content reachable after the pointer moves. Re-picking a semester the
+          // student already had must not duplicate the row.
+          env.DB.prepare("INSERT INTO user_semesters (user_id, semester_id, joined_at) VALUES (?, ?, ?) ON CONFLICT(user_id, semester_id) DO UPDATE SET left_at = NULL")
+            .bind(targetUserId, plan.semesterId, at),
+        ]);
+        return json({ ok: true, user: targetUserId, semester: plan.semesterId, cohort: plan.cohortId }, 200, origin, log);
+      }
+
       if (request.method === "GET" && url.pathname === "/v1/me/plan") {
         const billing = billingSettings();
         if (!billing.plans.length) return json({ plan: null, ai: null, storage: null, packs: [] }, 200, origin, log);
@@ -4043,6 +4444,11 @@ export default {
       if (notFoundPage) return notFoundPage;
       return json({ error: "Not found" }, 404, origin, log);
     } catch (error: any) {
+      // A login that cannot be given a batch is a refusal the person can act on
+      // ("ask an admin to add you to a batch"), not a server error.
+      if (error instanceof SessionScopeRefused) {
+        return json({ error: error.message, code: error.code }, 403, origin, log);
+      }
       console.error("Unhandled error:", error);
       return json({ error: "Internal server error" }, 500, origin, log);
     }

@@ -7,7 +7,6 @@ import { contentToQuestions as poolContentToQuestions, countQuestions as poolCou
 import type { AnyContent, ContentImage, EngineType, ContentTreeNode, Exhibit, RubricItem } from "@/lib/osler/types";
 import { sessions, type SavedSession, type WrittenDraft, type HighlightItem } from "@/lib/osler/storage";
 import { resolveContentAsset } from "@/lib/osler/richtext";
-import { HIGHLIGHT_COLOR_KEYS } from "@/lib/osler/highlight-palette";
 import { cn } from "@/lib/utils";
 import { parseBinding, chordMatches } from "@/lib/osler/shortcuts";
 import { useLightbox } from "@/components/osler/lightbox-provider";
@@ -18,7 +17,6 @@ import { rubricVerdict } from "@/lib/osler/grading";
 // table. Re-exported here because every session renderer imports it from this
 // module.
 export { choiceLetter } from "@/lib/osler/i18n";
-export const HIGHLIGHT_COLORS = HIGHLIGHT_COLOR_KEYS;
 
 /** How many saved sessions the Tracker tab shows before collapsing into the
  *  "View all sessions" link to /qbank/history. */
@@ -157,6 +155,40 @@ export function nodeFromPack(uid: string, content: AnyContent): ContentTreeNode 
 export type QuizMode = "home" | "quiz" | "results" | "review";
 export type TestMode = SessionMode;
 export type HomeTab = "content" | "create" | "tracker" | "review" | "exams";
+
+/** Start a custom session from a built pool — the one signature the hub,
+ *  Create Test, Tracker and the next-action strip all hand to the studio.
+ *  Awaitable on purpose: the studio archives the displaced active session
+ *  before the new one exists, so a caller retiring the archived copy it
+ *  just reopened must await this first or it can delete the only copy of
+ *  the work before the replacement session is guaranteed. */
+export type StartCustomSession = (
+  pool: PoolQuestion[],
+  meta: {
+    title: string;
+    engine: EngineType;
+    mode?: TestMode;
+    timerMinutes?: number;
+    dismissAfterCorrect?: boolean;
+    tagsFilter?: string[];
+    onlyMode?: OnlyMode;
+    progressResolution?: import("@/lib/osler/types").ProgressResolution;
+    autoBlocks?: AutoBlockRun;
+    isReview?: boolean;
+    /** Landing question index (continuing a draft opens where it stopped). */
+    current?: number;
+    packLang?: string;
+    savedDrafts?: Record<string, WrittenDraft>;
+    savedRubricState?: Record<string, boolean[]>;
+    savedAnswers?: Record<number, number>;
+    savedMultiAnswers?: Record<number, number[]>;
+    savedRevealed?: Record<number, boolean>;
+    savedFlagged?: Record<number, boolean>;
+    savedRatings?: Record<string, "easy" | "hard" | "unknown">;
+    savedQuestionTimes?: Record<string, number>;
+    savedHighlights?: Record<number, HighlightItem[]>;
+  },
+) => Promise<void>;
 
 export interface SessionData {
   itemId: string;
@@ -453,19 +485,6 @@ export function SessionToolRow({
 export { findNodeByUid } from "@/lib/osler/content";
 export { formatTime, formatMs, sessionDurationSec } from "@/lib/osler/format";
 
-/* Helper: collect all uids (leaf + branch) under a tree — used to
- * auto-expand every folder when a search is active. */
-export function collectAllUids(nodes: ContentTreeNode[]): string[] {
-  const out: string[] = [];
-  function walk(list: ContentTreeNode[]) {
-    for (const n of list) {
-      out.push(n.uid);
-      if (n.items.length > 0) walk(n.items);
-    }
-  }
-  walk(nodes);
-  return out;
-}
 export function Lightbulb({ className }: { className?: string }) {
   return <Sparkles className={className} />;
 }

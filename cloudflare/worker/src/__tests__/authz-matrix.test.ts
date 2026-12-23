@@ -17,6 +17,7 @@ import { EMPTY_BILLING } from "../entitlements";
 import { ensureExamSchema } from "../exams";
 import worker from "../index";
 import { effectiveRole, ROLES } from "../roles";
+import { adoptCohortSchema, backfillCohortScope } from "./helpers/schema";
 import { withCohort } from "../tenant";
 
 const enc = new TextEncoder();
@@ -201,6 +202,10 @@ const env = envFor(content);
 
 beforeAll(async () => {
   await seed();
+  // The fixture writes its own users/sessions DDL; the scope needs the cohort
+  // tables and a batch on every session, or every request from it is a 401.
+  await adoptCohortSchema(testEnv.DB);
+  await backfillCohortScope(testEnv.DB);
   resetCacheFlags();
   invalidateWorkerPlan();
   // The worker resolves the request cohort from its cached settings, so without
@@ -290,12 +295,11 @@ const probes: Array<{ name: string; method: string; path: string; body?: unknown
     cells: [{ who: "studentC", expect: [401, 403, 404], note: "student C, same cohort" }],
   },
   {
-    name: "guest minting a media token on another cohort's host",
+    name: "guest minting a media token for another cohort",
     method: "POST",
-    path: "/v1/media/token",
-    host: "d2027.example.com",
+    path: "/c/2027/v1/media/token",
     body: { key: "content-files/qbank/pack-a/pack.json" },
-    cells: [{ who: "studentA", expect: [401, 403], note: "default-cohort student on the 2027 host" }],
+    cells: [{ who: "studentA", expect: [401, 403], note: "default-cohort student naming the 2027 batch in the path" }],
   },
   {
     name: "account export",
@@ -417,7 +421,12 @@ describe("authorization matrix, first slice", () => {
       broken,
       ctx,
     );
-    expect(res.status, "a failing scope read must not answer as a student").toBe(500);
+    // 503, not 500: the seam now distinguishes "we could not resolve your scope
+    // right now" from "we crashed", and it still must not answer as a student.
+    // The expectation was 500 when every failure inside the seam was caught and
+    // answered as `no_identity`; the code changed deliberately, so the test
+    // changes with it.
+    expect(res.status, "a failing scope read must not answer as a student").toBe(503);
   });
 });
 
@@ -462,26 +471,19 @@ describe("MCP surface: a token cannot reach past its scope", () => {
     expect(out.text).toMatch(/requires an API token|not found|forbidden|not yours|owner/i);
   });
 
-  // PENDING (reported): the worker resolves the request cohort from its own
-  // cached config, and this harness has not yet made a request actually resolve
-  // to cohort 2027, so these three cannot prove anything either way. The rule
-  // itself is proven below ("the cohort authority rule itself").
   it("refuses a content_admin token reading a draft from another cohort", async () => {
     const token = await mcpToken(principals.contentAdmin.id, "content_admin");
-    // The 2027 host: the request cohort is the one the account does not belong
-    // to, which is the cell that matters.
-    const res = await worker.fetch(new Request("https://d2027.example.com/v1/mcp", {
+    // The path names the 2027 batch — the host no longer chooses a cohort, so
+    // naming one the account does not belong to is the cell that matters. The
+    // seam classifies the token centrally and refuses before the route runs.
+    const res = await worker.fetch(new Request("https://worker.example/c/2027/v1/mcp", {
       method: "POST",
       headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_content_object", arguments: { id: OBJ_OTHER_AUTHOR_2027 } } }),
     }), env, ctx);
     const out = { status: res.status, text: await res.text() };
-    // FIXED (A1): a token acting for one cohort no longer reaches another
-    // cohort's object - the request cohort is the authority and the account's
-    // cohort is checked against it.
-    // Refused - by ownership first, since this object belongs to another
-    // author, and by the cohort rule for anything ownership lets through.
-    expect(out.text).toMatch(/not authorized|scoped to cohort/i);
+    expect(out.status).toBe(403);
+    expect(out.text).toMatch(/cohort_forbidden/i);
     expect(out.text).not.toContain(OBJ_OTHER_AUTHOR_2027);
   });
 });
@@ -516,30 +518,27 @@ describe("A1: the bytes behind a cross-cohort object", () => {
       headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_content_object", arguments: { id: OBJ_OTHER_COHORT } } }),
     }), defaultEnv, ctx)).text();
-    // The body is read through env.CONTENT, which is prefix-scoped to the
-    // REQUEST host's cohort, so another cohort's bytes are not reachable here.
+    // The body is read through env.CONTENT, which the seam prefix-scopes to
+    // the reader's own cohort, so another cohort's bytes are not reachable.
     expect(onDefault).not.toContain("SECRET-2027-ANSWER");
     expect(onDefault).not.toContain("SECRET-2027-ANSWER");
 
-    // On the 2027 host, with the same token whose user is in the default cohort.
-    const scopedEnv = withCohort({ ...testEnv, CONTENT: raw as any, JWT_SECRET, ALLOWED_ORIGIN: ALLOWED }, "2027", COHORTS as any) as any;
-    const on2027 = await (await worker.fetch(new Request("https://d2027.example.com/v1/mcp", {
+    // Naming the 2027 batch in the path, with the same token whose user is
+    // in the default cohort: the seam refuses the scope outright, so neither
+    // the row nor the bytes are reachable.
+    const scopedEnv = { ...testEnv, CONTENT: raw as any, JWT_SECRET, ALLOWED_ORIGIN: ALLOWED } as any;
+    const on2027 = await (await worker.fetch(new Request("https://worker.example/c/2027/v1/mcp", {
       method: "POST",
       headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_content_object", arguments: { id: OBJ_OTHER_COHORT } } }),
     }), scopedEnv, ctx)).text();
-    // With the rule in place the 2027 host refuses this token outright, so the
-    // body is unreachable from either host - which is the point.
-    // The caller authored this object, so the read rule lets it through on both
-    // hosts; what stays out of reach is the BYTES, which live under the 2027
-    // prefix and are not there for a default-cohort request to read.
-    expect(on2027).toContain(OBJ_OTHER_COHORT);
+    expect(on2027).toMatch(/cohort_forbidden/i);
     expect(on2027).not.toContain("SECRET-2027-ANSWER");
   });
 });
 
 describe("A1 write side: does an authoring token write into another cohort", () => {
-  it("a default-cohort content_admin creating a draft on the 2027 host", async () => {
+  it("a default-cohort content_admin creating a draft naming the 2027 batch", async () => {
     const store = new Map<string, string>([["_osler.config.json", CONFIG]]);
     const raw = {
       get: async (k: string) => (store.has(k) ? { text: async () => store.get(k)!, body: new Response(store.get(k)!).body, arrayBuffer: async () => enc.encode(store.get(k)!), httpMetadata: {}, customMetadata: {} } : null),
@@ -549,21 +548,18 @@ describe("A1 write side: does an authoring token write into another cohort", () 
       list: async (o: { prefix?: string } = {}) => ({ objects: [...store.keys()].filter((k) => k.startsWith(o.prefix ?? "")).map((k) => ({ key: k })), truncated: false, delimitedPrefixes: [] }),
     };
     const token = await mcpToken(principals.contentAdmin.id, "content_admin");
-    // The worker resolves the request cohort from its own cached settings, so a
-    // test that only wraps env would stay on the default cohort and prove
-    // nothing. Seed the plan memory the way a config read would.
     __setWorkerPlanForTests(false, 0, ACCESS_OPEN, COHORTS as any, new Set([ALLOWED]), null, EMPTY_BILLING);
     const scopedEnv = { ...testEnv, CONTENT: raw as any, JWT_SECRET, ALLOWED_ORIGIN: ALLOWED } as any;
-    const res = await worker.fetch(new Request("https://d2027.example.com/v1/mcp", {
+    // The path asks for 2027; the token's account belongs to default, so the
+    // seam refuses before the tool can write a row or a byte.
+    const res = await worker.fetch(new Request("https://worker.example/c/2027/v1/mcp", {
       method: "POST",
       headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "create_content_draft", arguments: { title: "Injected into 2027", contentType: "quiz" } } }),
     }), scopedEnv, ctx);
     const text = await res.text();
-    // FIXED (A2): a token whose account is in the default cohort cannot author
-    // into the 2027 tree, so the row and the bytes can never name different
-    // cohorts.
-    expect(text).toMatch(/scoped to cohort/i);
+    expect(res.status).toBe(403);
+    expect(text).toMatch(/cohort_forbidden/i);
     const rows = await testEnv.DB.prepare("SELECT id, cohort_id, title FROM content_objects WHERE title = ?").bind("Injected into 2027").all<any>();
     expect(rows.results ?? []).toEqual([]);
   });
@@ -680,12 +676,12 @@ describe("a guest reaches free content and not a paid pack", () => {
   it("drops the paid pack from the guest's manifest and keeps the free one", async () => {
     const store = new Map<string, string>([
       ["_osler.config.json", PAID_CONFIG],
-      ["content-manifests/qbank/manifest.json", JSON.stringify({ category: "qbank", items: [
+      ["tenants/default/content-manifests/qbank/manifest.json", JSON.stringify({ category: "qbank", items: [
         { uid: "u-paid", title: "Paid pack", path: "paid-pack", files: ["pack.json"] },
         { uid: "u-free", title: "Free pack", path: "free-pack", files: ["pack.json"] },
       ] })],
-      ["content-files/qbank/paid-pack/pack.json", '{"questions":[]}'],
-      ["content-files/qbank/free-pack/pack.json", '{"questions":[]}'],
+      ["tenants/default/content-files/qbank/paid-pack/pack.json", '{"questions":[]}'],
+      ["tenants/default/content-files/qbank/free-pack/pack.json", '{"questions":[]}'],
     ]);
     const raw = {
       get: async (k: string) => (store.has(k) ? { text: async () => store.get(k)!, body: new Response(store.get(k)!).body, arrayBuffer: async () => enc.encode(store.get(k)!), httpMetadata: {}, customMetadata: {} } : null),
@@ -1044,11 +1040,11 @@ describe("MCP OAuth consent and realtime tickets", () => {
 describe("content access beyond the manifest: search, edit-events and /v1/content/", () => {
   const ROUTES = ["/v1/search?q=cardio", "/v1/content/edit-events?since=0", "/v1/content/qbank/pack-a/pack.json"];
 
-  async function mintGuest(host: string) {
+  async function mintGuest(host: string, cohort?: string) {
     const res = await worker.fetch(new Request(`https://${host}/v1/guest/token`, {
       method: "POST",
       headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", "content-type": "application/json" },
-      body: "{}",
+      body: JSON.stringify(cohort ? { cohort } : {}),
     }), env, ctx);
     const body: any = await res.json();
     return (body?.token ?? body?.guestToken ?? body?.guest?.token) as string;
@@ -1084,62 +1080,65 @@ describe("content access beyond the manifest: search, edit-events and /v1/conten
     }
   });
 
-  it("that same credential is refused on the 2027 host", async () => {
+  it("that same credential is refused the 2027 batch in the path", async () => {
     __setWorkerPlanForTests(false, 0, ACCESS_OPEN, COHORTS as any, new Set([ALLOWED]), null, EMPTY_BILLING);
     const guest = await mintGuest("worker.example");
     for (const path of ROUTES) {
-      const res = await asGuest(guest, path, "d2027.example.com");
-      console.log(`[content] default-minted guest on 2027 host ${path} -> ${res.status}`);
-      expect(res.status).toBe(401);
+      const res = await asGuest(guest, `/c/2027${path}`, "worker.example");
+      console.log(`[content] default-claim guest naming 2027 ${path} -> ${res.status}`);
+      expect(res.status).toBe(403);
     }
   });
 
-  it("a 2027 guest credential browses the 2027 host", async () => {
+  it("a 2027 guest credential browses the 2027 batch", async () => {
     __setWorkerPlanForTests(false, 0, ACCESS_OPEN, COHORTS as any, new Set([ALLOWED]), null, EMPTY_BILLING);
-    const guest = await mintGuest("d2027.example.com");
+    const guest = await mintGuest("worker.example", "2027");
     expect(guest).toBeTruthy();
     for (const path of ROUTES) {
-      const res = await asGuest(guest, path, "d2027.example.com");
-      console.log(`[content] 2027 guest on 2027 host ${path} -> ${res.status}`);
+      const res = await asGuest(guest, `/c/2027${path}`, "worker.example");
+      console.log(`[content] 2027 guest in 2027 ${path} -> ${res.status}`);
       expect([401, 403]).not.toContain(res.status);
     }
   });
 
-  it("a default-cohort student is refused the 2027 host", async () => {
+  it("a default-cohort student is refused the 2027 batch in the path", async () => {
     for (const path of ROUTES) {
-      const res = await call(env, "studentA", "GET", path, undefined, "d2027.example.com");
-      console.log(`[content] default student on 2027 host ${path} -> ${res.status}`);
-      expect(res.status).toBe(401);
+      const res = await call(env, "studentA", "GET", `/c/2027${path}`);
+      console.log(`[content] default student naming 2027 ${path} -> ${res.status}`);
+      expect(res.status).toBe(403);
     }
   });
 
-  it("a 2027 student browses the 2027 host", async () => {
+  it("a 2027 student browses the 2027 batch", async () => {
     for (const path of ROUTES) {
-      const res = await call(env, "studentB", "GET", path, undefined, "d2027.example.com");
-      console.log(`[content] 2027 student on 2027 host ${path} -> ${res.status}`);
+      const res = await call(env, "studentB", "GET", `/c/2027${path}`);
+      console.log(`[content] 2027 student in 2027 ${path} -> ${res.status}`);
       expect([401, 403]).not.toContain(res.status);
     }
   });
 
-  it("a 2027 student on the DEFAULT host reads it, and that is the documented rule", async () => {
-    // tenant.ts:191 - on the default-cohort host any signed-in student reads,
-    // whatever their cohort_id, which is the pre-cohort behaviour an instance
-    // that only uses cohort_id for exam grouping depends on. Pinned so a change
-    // to that rule cannot happen silently; it is a read, never a write.
+  it("a 2027 student with no batch in the path reads their own batch, never the default one", async () => {
+    // The host used to select the cohort, and on the default host any signed-in
+    // student read the default content. The scope now comes from the reader:
+    // an unscoped path resolves to the student's own membership, and naming
+    // the default batch is refused like naming any other foreign batch.
     for (const path of ROUTES) {
       const res = await call(env, "studentB", "GET", path);
-      console.log(`[content] 2027 student on default host ${path} -> ${res.status}`);
+      console.log(`[content] 2027 student unscoped ${path} -> ${res.status}`);
       expect([401, 403]).not.toContain(res.status);
+      const foreign = await call(env, "studentB", "GET", `/c/default${path}`);
+      console.log(`[content] 2027 student naming default ${path} -> ${foreign.status}`);
+      expect(foreign.status).toBe(403);
     }
   });
 });
 
 describe("the edit-events feed is per cohort", () => {
-  async function guestOn(host: string) {
+  async function guestOn(host: string, cohort?: string) {
     const minted = await worker.fetch(new Request(`https://${host}/v1/guest/token`, {
       method: "POST",
       headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", "content-type": "application/json" },
-      body: "{}",
+      body: JSON.stringify(cohort ? { cohort } : {}),
     }), env, ctx);
     const body: any = await minted.json();
     return (body?.token ?? body?.guestToken ?? body?.guest?.token) as string;
@@ -1160,8 +1159,8 @@ describe("the edit-events feed is per cohort", () => {
 
   it("a 2027 reader gets only the 2027 rows", async () => {
     __setWorkerPlanForTests(false, 0, ACCESS_OPEN, COHORTS as any, new Set([ALLOWED]), null, EMPTY_BILLING);
-    const guest = await guestOn("d2027.example.com");
-    const out = await feed("d2027.example.com", { guest });
+    const guest = await guestOn("worker.example", "2027");
+    const out = await feed("worker.example", { guest });
     console.log(`[edits] 2027 guest -> ${out.status} ${out.text.slice(0, 240)}`);
     expect(out.status).not.toBe(401);
     expect(out.text).toContain("qbank/pack-2027");
@@ -1200,13 +1199,16 @@ describe("search returns a result set, and only this cohort's", () => {
       await testEnv.DB.prepare("INSERT INTO search_fts (rowid, title, body) VALUES (?,?,?)").bind(d.id, d.title, d.snippet).run();
     }
 
+    await env.CONTENT.put("tenants/default/content-manifests/qbank/manifest.json", JSON.stringify({
+      category: "qbank", items: [{ uid: "u-a", title: "Pack A", path: "pack-a", files: ["pack.json"] }],
+    }));
     const res = await call(env, "studentA", "GET", "/v1/search?q=cardio");
     console.log(`[search] default reader -> ${res.status} ${res.text.slice(0, 300)}`);
     expect(res.status).toBe(200);
     expect(res.text).toContain("Cardiology");
     expect(res.text).not.toContain("secret");
 
-    const other = await call(env, "studentB", "GET", "/v1/search?q=cardio", undefined, "d2027.example.com");
+    const other = await call(env, "studentB", "GET", "/c/2027/v1/search?q=cardio");
     console.log(`[search] 2027 reader -> ${other.status} ${other.text.slice(0, 240)}`);
     expect(other.status).toBe(200);
     expect(other.text).not.toContain("which enzyme rises first");
@@ -1228,7 +1230,7 @@ describe("search returns a result set, and only this cohort's", () => {
       .bind(3, "2027:qbank/u-b/q1", "question", "qbank", "2027", "u-b", "Pack B", "q1", 0, "en", "Cardiology 2027", "cardiology 2027", "Cardiology: the 2027 pack", Date.now()).run();
     await testEnv.DB.prepare("INSERT INTO search_fts (rowid, title, body) VALUES (?,?,?)").bind(3, "Cardiology 2027", "Cardiology: the 2027 pack").run();
 
-    const res = await call(env, "studentB", "GET", "/v1/search?q=cardio", undefined, "d2027.example.com");
+    const res = await call(env, "studentB", "GET", "/c/2027/v1/search?q=cardio");
     console.log(`[search] 2027 reader with its own manifest -> ${res.status} ${res.text.slice(0, 300)}`);
     expect(res.status).toBe(200);
     expect(res.text).toContain("the 2027 pack");

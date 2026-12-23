@@ -16,10 +16,12 @@ import {
   WORKER_CONFIG_KEY,
   canonicalCacheKey,
   getCacheFlags,
+  purgePublishedCache,
   readConfigForRequest,
   readWorkerConfig,
   resetCacheFlags,
 } from "../caching";
+import { cohortCacheKeyPath } from "../tenant";
 
 function r2Env(text: string | null): any {
   return {
@@ -129,5 +131,76 @@ describe("getCacheFlags", () => {
       purgeOnPublish: true,
       realtimePoke: false,
     });
+  });
+});
+
+/**
+ * The semester half of the cache key, and the purge that depends on it.
+ *
+ * This is the failure that leaves no trace: two semesters of one batch share an
+ * edge entry, one of them is served the other's bytes with a 200, and nothing
+ * logs it. The client puts the scope in the URL, but the key is built here from
+ * the resolved scope, so a client that forgot the prefix cannot cause it either.
+ */
+describe("the semester in the cache key", () => {
+  it("keys two semesters of one batch to different entries", () => {
+    const sem7 = canonicalCacheKey("/v1/content/qbank/a.json", "b1", "", "sem-7");
+    const sem8 = canonicalCacheKey("/v1/content/qbank/a.json", "b1", "", "sem-8");
+    expect(sem7.url).not.toBe(sem8.url);
+    expect(sem7.url).toBe(`${CACHE_KEY_ORIGIN}/c/b1/s/sem-7/v1/content/qbank/a.json`);
+    expect(sem8.url).toBe(`${CACHE_KEY_ORIGIN}/c/b1/s/sem-8/v1/content/qbank/a.json`);
+  });
+
+  it("keys a batch-wide entry apart from every semester's", () => {
+    const batchWide = canonicalCacheKey("/v1/content/qbank/a.json", "b1", "", null);
+    expect(batchWide.url).toBe(`${CACHE_KEY_ORIGIN}/c/b1/v1/content/qbank/a.json`);
+    expect(batchWide.url).not.toBe(canonicalCacheKey("/v1/content/qbank/a.json", "b1", "", "sem-7").url);
+  });
+
+  it("keys two batches apart, with and without a semester", () => {
+    expect(canonicalCacheKey("/x", "b1", "", "sem-7").url).not.toBe(canonicalCacheKey("/x", "b2", "", "sem-7").url);
+    expect(canonicalCacheKey("/x", "b1", "", "sem-7").url).not.toBe(canonicalCacheKey("/x", "b1", "", "sem-8").url);
+  });
+
+  it("keeps the legacy bare path when there is no cohort and no semester", () => {
+    // The default-cohort namespace is what every existing cached entry is keyed
+    // under, and a semester never exists in that world, so the shape stays.
+    expect(cohortCacheKeyPath("/v1/content/qbank/a.json", "default", "default")).toBe("/v1/content/qbank/a.json");
+    expect(cohortCacheKeyPath("/v1/content/qbank/a.json", "default", "default", "sem-7")).toBe("/c/default/s/sem-7/v1/content/qbank/a.json");
+  });
+});
+
+/**
+ * The purge, by the keys it deletes rather than by cache contents, so the test
+ * does not depend on the Cache API being enabled in the test runtime. A shared
+ * key would show up here as one deletion covering both semesters.
+ */
+describe("purgePublishedCache", () => {
+  async function keysDeleted(run: () => Promise<void>): Promise<string[]> {
+    const deleted: string[] = [];
+    const spy = vi.spyOn(caches.default, "delete").mockImplementation(async (key: RequestInfo | URL) => {
+      deleted.push(typeof key === "string" ? key : key instanceof Request ? key.url : String(key));
+      return true;
+    });
+    try {
+      await run();
+    } finally {
+      spy.mockRestore();
+    }
+    return deleted;
+  }
+
+  it("evicts the publishing semester and leaves the others alone", async () => {
+    const deleted = await keysDeleted(() => purgePublishedCache(["qbank"], "b1", "", "sem-7"));
+    expect(deleted).toContain(canonicalCacheKey("/v1/content-manifests/qbank/manifest.json", "b1", "", "sem-7").url);
+    expect(deleted).toContain(canonicalCacheKey("/v1/content-version", "b1", "", "sem-7").url);
+    expect(deleted).not.toContain(canonicalCacheKey("/v1/content-manifests/qbank/manifest.json", "b1", "", "sem-8").url);
+    expect(deleted).not.toContain(canonicalCacheKey("/v1/content-manifests/qbank/manifest.json", "b1", "", null).url);
+  });
+
+  it("with no semester, evicts the batch-wide entries", async () => {
+    const deleted = await keysDeleted(() => purgePublishedCache(["qbank"], "b1", "", null));
+    expect(deleted).toContain(canonicalCacheKey("/v1/content-manifests/qbank/manifest.json", "b1", "", null).url);
+    expect(deleted).not.toContain(canonicalCacheKey("/v1/content-manifests/qbank/manifest.json", "b1", "", "sem-7").url);
   });
 });

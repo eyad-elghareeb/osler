@@ -62,17 +62,25 @@ export interface ContentReader {
   /** The cohort this identity belongs to: the account's cohort for a session,
    *  the claim for a guest or media token, null when there is no identity. */
   cohort: string | null;
+  /** The semester inside that cohort, when the identity names one. Optional
+   *  because most readers do not: a staff reader covers every semester of the
+   *  batches it holds, and an identity minted before semesters existed has
+   *  none. Absent and null both mean the whole batch. */
+  semester?: string | null;
 }
 
 export const ANONYMOUS_READER: ContentReader = { kind: "anonymous", userId: null, role: null, cohort: null };
 
-export function staffReader(userId: string | null, role: string | null, cohort: string | null): ContentReader {
-  return { kind: "staff", userId, role, cohort };
+export function staffReader(userId: string | null, role: string | null, cohort: string | null, semester: string | null = null): ContentReader {
+  return { kind: "staff", userId, role, cohort, semester };
 }
 
 /** Structural subset of a session row this module needs. */
 export interface ReaderSession {
-  user: { id: string; role: string; cohort_id?: string | null };
+  user: { id: string; role: string; cohort_id?: string | null; semester_id?: string | null };
+  /** The batch this session is working in. Optional so a caller that only has a
+   *  user row still type-checks; absent means "fall back to the home batch". */
+  activeCohortId?: string | null;
 }
 
 /**
@@ -115,9 +123,9 @@ async function resolveReader(args: {
   session: () => Promise<ReaderSession | null>;
 }): Promise<ContentReader> {
   const guest = await verifyGuestToken(args.env, guestTokenFromRequest(args.request, args.url));
-  if (guest) return { kind: "guest", userId: null, role: null, cohort: guest.cohort };
+  if (guest) return { kind: "guest", userId: null, role: null, cohort: guest.cohort, semester: guest.semester };
   const media = await verifyMediaToken(args.env, mediaTokenFromRequest(args.url));
-  if (media) return { kind: "media", userId: null, role: null, cohort: media.cohort };
+  if (media) return { kind: "media", userId: null, role: null, cohort: media.cohort, semester: media.semester };
   const session = await args.session();
   if (!session) return ANONYMOUS_READER;
   const role = session.user.role ?? null;
@@ -125,7 +133,12 @@ async function resolveReader(args: {
     kind: isStaffRole(role) ? "staff" : "student",
     userId: session.user.id,
     role,
-    cohort: session.user.cohort_id ?? null,
+    // The session's batch, not the account's home batch. A reader who switched
+    // batch would otherwise be judged against the batch they came from: the
+    // paid-pack verdict, the entitlement lookup and the cohort claim are all
+    // read off this value, so the wrong one is the wrong content, silently.
+    cohort: session.activeCohortId ?? session.user.cohort_id ?? null,
+    semester: session.user.semester_id ?? null,
   };
 }
 

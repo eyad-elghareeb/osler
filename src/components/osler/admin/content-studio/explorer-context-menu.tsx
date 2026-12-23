@@ -46,7 +46,7 @@ import {
 } from "@/components/ui/context-menu";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
 import type { ContextMenuActions } from "./file-explorer";
-import { collectStagedKeys, nodeContainsStaged, folderPathOf, stripKeyspace, isDraftsFolder } from "./types";
+import { nodeContainsStaged, folderPathOf, stripKeyspace, isDraftsFolder } from "./types";
 
 interface ExplorerContextMenuProps {
   node: ContentTreeNode | null;
@@ -375,10 +375,4 @@ export function ExplorerContextMenu({ node, canManage, actions }: ExplorerContex
 
 // Exported for parents that want to know if a folder has staged children
 // without importing the types module.
-export function hasStagedChildren(node: ContentTreeNode): boolean {
-  return nodeContainsStaged(node);
-}
 
-export function stagedKeysIn(node: ContentTreeNode): string[] {
-  return collectStagedKeys(node);
-}
