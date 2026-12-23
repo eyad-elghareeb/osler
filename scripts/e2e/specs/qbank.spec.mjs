@@ -750,7 +750,7 @@ export const qbankSpec = {
         // and only an attempt that clicked while the sheet was still on
         // screen is judged. The frames say which happened: if the sheet was
         // already gone in the frame before the click, the exit had finished.
-        for (let attempt = 1; attempt <= 3; attempt++) {
+        for (let attempt = 1; attempt <= 5; attempt++) {
           const { sheet, detailsBox } = await openTrackerPreview(page);
           // Rects read straight from the DOM: locator.boundingBox() waits
           // for the element to be stable, and under load the sheet's own
@@ -812,41 +812,29 @@ export const qbankSpec = {
             h: detailsBox.height,
           });
 
-          // Swipe it away: horizontal, past the hook's 80px threshold, then
-          // a held pause before release. A flick's flight crosses the edge
-          // in ~100ms - less than dispatching the reopen click takes on a
-          // loaded runner, so every attempt measured a finished exit. A
-          // drag released from rest still commits (travel past the
-          // threshold) and its spring flight is the slower, wider window a
-          // real second tap actually has.
+          // Swipe it away: drag past the point where the sheet uncovers
+          // the details control, hold, then release from rest. A flick's
+          // flight crosses the edge in ~100ms, and waiting in-page for
+          // the uncover then dispatching a click through a loaded runner
+          // took longer than the whole flight - every attempt measured a
+          // finished exit. Released from rest just past the uncover, the
+          // control is already reachable and the spring still has most
+          // of its travel ahead: the window a real second tap has.
+          const uncoverTravel = Math.round(detailsBox.x + detailsBox.width / 2 - openX) + 30;
           await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
           await page.mouse.down();
-          await page.mouse.move(box.x + box.width / 2 + 140, box.y + box.height / 2, { steps: 14 });
+          await page.mouse.move(box.x + box.width / 2 + uncoverTravel, box.y + box.height / 2, { steps: 16 });
           await page.waitForTimeout(200);
           await page.mouse.up();
-          // Pre-position over the details control while the sheet flies:
-          // the reopen below is then a press, not a move plus a press.
-          await page.mouse.move(detailsBox.x + detailsBox.width / 2, detailsBox.y + detailsBox.height / 2);
 
-          // The reopen is a REAL click, not a dispatched event, and it lands
-          // immediately: the side-sheet commit makes the overlay
-          // pointer-events-none from the start of the close, so the row
-          // behind it is genuinely reachable during the exit - which is the
-          // thing worth proving, since the overlay used to be a wall for
-          // those 200ms. clickAt is stamped by the in-page listener at
-          // the click itself (above), not by the runner before dispatch.
-          // The details control sits under the sheet's resting position,
-          // so it is only reachable once the flight has uncovered it:
-          // clicking before then lands on the sheet itself, and clicking
-          // after it crosses the edge is a fresh open. Wait in-page for
-          // the uncover, then click immediately - that window is the
-          // mid-exit reopen this flow exists to measure.
-          await page.waitForFunction((dx) => {
-            const el = document.querySelector('[data-slot="sheet-content"]');
-            return !el || el.getBoundingClientRect().x > dx;
-          }, detailsBox.x, { timeout: 3_000 }).catch(() => {});
-          await page.mouse.down();
-          await page.mouse.up();
+          // The reopen is a REAL click, not a dispatched event, and it
+          // lands immediately: the exiting sheet makes the overlay
+          // pointer-events-none and releases the body lock, so the row
+          // behind it is genuinely reachable during the exit - which is
+          // the thing worth proving, since the overlay used to be a wall
+          // for those 200ms. clickAt is stamped by the in-page listener
+          // at the click itself (above), not by the runner before dispatch.
+          await page.mouse.click(detailsBox.x + detailsBox.width / 2, detailsBox.y + detailsBox.height / 2);
 
           // Wait for the sheet to settle back (or the deadline to say it
           // never did), rather than sampling after a fixed sleep.
@@ -869,7 +857,7 @@ export const qbankSpec = {
             // before the click landed: nothing about the mid-exit reopen
             // was measured, and a reopen from the edge after a finished
             // exit is correct. Retry while attempts remain.
-            if (attempt < 3) {
+            if (attempt < 5) {
               // The click may have reopened the sheet after its exit; close
               // it before the next attempt so openTrackerPreview starts
               // from the tracker, not from under an open sheet.
@@ -877,7 +865,7 @@ export const qbankSpec = {
               await sheet.waitFor({ state: "hidden", timeout: 10_000 }).catch(() => {});
               continue;
             }
-            throw new Error("the exit finished before the reopen click landed on all 3 attempts, so the mid-exit reopen could not be measured");
+            throw new Error("the exit finished before the reopen click landed on all 5 attempts, so the mid-exit reopen could not be measured");
           }
           const after = frames.xs.slice(frames.clickAt).filter((x) => x !== null);
           if (!after.length) throw new Error(`the sheet never rendered again after the reopen (sheet at x=${sheetAtClick} at click, events: ${(frames.events || []).join(" | ")})`);

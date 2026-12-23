@@ -648,6 +648,8 @@ export function SwipeableSideSheetContent({
   // dismisses (already dismissing) and then acts on what it hit, so a row
   // tap reopens from the live position instead of after a finished exit.
   const [exiting, setExiting] = React.useState(false);
+  const exitingRef = React.useRef(exiting);
+  exitingRef.current = exiting;
   // An outside tap during the flight stops it and suppresses Radix's
   // dismiss (below); if that tap's click does not reopen, this resumes
   // the exit so the sheet does not hang mid-screen, tap-through forever.
@@ -956,7 +958,13 @@ export function SwipeableSideSheetContent({
             cancelExit(true);
             resumeExitTimer.current = window.setTimeout(() => {
               resumeExitTimer.current = null;
-              if (isOpenRef.current) flyOut(0, sheetRef.current?.offsetWidth ?? 0);
+              // Radix defers this handler to the click, so it can run
+              // after the reopen signal already settled the sheet and
+              // cleared exiting; resuming then would close a sheet the
+              // user just reopened. Only a still-exiting sheet resumes.
+              if (isOpenRef.current && exitingRef.current) {
+                flyOut(0, sheetRef.current?.offsetWidth ?? 0);
+              }
             }, 400);
           }
           props.onPointerDownOutside?.(e);
