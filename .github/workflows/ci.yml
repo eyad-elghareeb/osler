@@ -22,6 +22,9 @@ jobs:
   frontend:
     name: "Frontend: lint, typecheck, build"
     runs-on: ubuntu-latest
+    # A hung build blocks every merge behind it exactly as a red one does.
+    # The measured job is single-digit minutes; 30 is a backstop, not a budget.
+    timeout-minutes: 30
     env:
       # next build requires an absolute metadataBase; CI has no instance config.
       NEXT_PUBLIC_SITE_URL: http://localhost:3000
@@ -36,11 +39,29 @@ jobs:
       - name: Install
         run: npm ci
 
+      # Next's incremental build cache, ESLint's cache and tsc's build info
+      # survive between runs. None of these can turn a red gate green: Next
+      # and tsc key their caches on file contents, and ESLint's cache is
+      # keyed on the config and file contents it linted. The key carries the
+      # lockfile so a dependency change starts cold instead of restoring a
+      # cache built against other packages.
+      - name: Restore build caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            .next/cache
+            .eslintcache
+            .tsbuildinfo
+          key: frontend-${{ runner.os }}-${{ hashFiles('package-lock.json', 'next.config.ts', 'eslint.config.mjs', 'tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            frontend-${{ runner.os }}-${{ hashFiles('package-lock.json', 'next.config.ts', 'eslint.config.mjs', 'tsconfig.json') }}-
+            frontend-${{ runner.os }}-
+
       - name: Generate content manifests
         run: npm run generate-manifests
 
       - name: Lint
-        run: npm run lint
+        run: npm run lint -- --cache --cache-location .eslintcache
 
       # Blocking. This step was advisory while there was a type-error backlog,
       # waiting on `typescript.ignoreBuildErrors` in next.config.ts; neither is
@@ -49,7 +70,7 @@ jobs:
       # checked on both before this was changed. A step that cannot fail is a
       # step nobody reads, so a type error here now fails the build.
       - name: Typecheck
-        run: npx tsc --noEmit
+        run: npx tsc --noEmit --incremental --tsBuildInfoFile .tsbuildinfo
 
       # The question-number round trip, over the whole bundled corpus rather
       # than a sample: every stored number resolves back to the pack and item it
@@ -114,7 +135,14 @@ jobs:
       # the log, so performance work can be argued with numbers. Report only:
       # it never fails the build.
       - name: Report bundle sizes
-        run: npm run report:chunks
+        run: |
+          npm run report:chunks | tee /tmp/bundle-report.txt
+          {
+            echo '## Bundle sizes'
+            echo '```'
+            cat /tmp/bundle-report.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # Worker-only hosting, verified by serving the real build rather than by
   # reading it. `check-built-config.mjs` proves the artifact carries the baked
@@ -179,6 +207,15 @@ jobs:
 
       - name: Install
         run: npm ci
+
+      - name: Restore Next build cache
+        uses: actions/cache@v4
+        with:
+          path: .next/cache
+          key: frontend-${{ runner.os }}-${{ hashFiles('package-lock.json', 'next.config.ts', 'eslint.config.mjs', 'tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            frontend-${{ runner.os }}-${{ hashFiles('package-lock.json', 'next.config.ts', 'eslint.config.mjs', 'tsconfig.json') }}-
+            frontend-${{ runner.os }}-
 
       # A ratchet, not a wish: scripts/e2e/uncovered-baseline.json lists the
       # routes that are uncovered today, and this fails when that list moves -
@@ -255,6 +292,15 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Restore Next build cache
+        uses: actions/cache@v4
+        with:
+          path: .next/cache
+          key: frontend-${{ runner.os }}-${{ hashFiles('package-lock.json', 'next.config.ts', 'eslint.config.mjs', 'tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            frontend-${{ runner.os }}-${{ hashFiles('package-lock.json', 'next.config.ts', 'eslint.config.mjs', 'tsconfig.json') }}-
+            frontend-${{ runner.os }}-
+
       # It does not fail for a route's sake: a route that throws, redirects or
       # returns 500 is captured and named in the manifest. It DOES fail on its
       # own coverage - a route it photographed and found unpainted (no painted
@@ -282,6 +328,7 @@ jobs:
   worker:
     name: "Worker: typecheck, tests"
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: cloudflare/worker
@@ -328,6 +375,7 @@ jobs:
   native:
     name: "Native Instance Manager"
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     # Every command runs from inside the crate on purpose: cargo reads
     # .cargo/config.toml from the working directory upwards, not from the
     # manifest's folder, and that file is what sets FASTFRAME_EGUI_BIDI=1 for
@@ -350,10 +398,10 @@ jobs:
 
       - name: Core tests
         working-directory: .
-        run: cargo test --manifest-path crates/osler-core/Cargo.toml --release
+        run: cargo test --manifest-path crates/osler-core/Cargo.toml --release --locked
 
       - name: Native app tests
-        run: cargo test --release
+        run: cargo test --release --locked
 
       - name: Build
         run: cargo build --release --locked
