@@ -52,7 +52,7 @@ The full, interlinked documentation index is **[`docs/README.md`](docs/README.md
 
 ## Contributing
 
-Pull requests are welcome. Read [`AGENTS.md`](AGENTS.md) for conventions — notably, every new English UI string must ship with its Arabic translation in the same commit. See [`docs/contributing.md`](docs/contributing.md) for the development workflow and [`docs/forking.md`](docs/forking.md) for staying in sync with upstream.
+Pull requests are welcome — branch from `dev` and target `dev`; `main` is the released line. Start with [`CONTRIBUTING.md`](CONTRIBUTING.md), agree to the [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), and read [`SECURITY.md`](SECURITY.md) before reporting anything security-related. Read [`AGENTS.md`](AGENTS.md) for conventions — notably, every new English UI string must ship with its Arabic translation in the same commit. See [`docs/contributing.md`](docs/contributing.md) for the development workflow and [`docs/forking.md`](docs/forking.md) for staying in sync with upstream.
 
 ## License
 
