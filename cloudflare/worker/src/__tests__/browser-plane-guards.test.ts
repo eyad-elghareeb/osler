@@ -78,6 +78,13 @@ describe("the Gemini proxy endpoint is an allowlist", () => {
     expect(indexSource).toContain("`${gatewayBase}/decisions`");
   });
 
+  it("pins the decisions model server-side, since the body names it", () => {
+    // The model regex guards `body.model`, but a decisions call names its
+    // model inside `body.body`, where the regex never looks. The proxy
+    // overwrites it, so the reachable model is the one the app grades with.
+    expect(indexSource).toContain('model: "gemini-decision-2"');
+  });
+
   it("is the check the route actually uses", () => {
     // A route that reads body.endpoint without the guard is the regression
     // this pins; the fallback keeps a harmless unknown value from 400ing.
