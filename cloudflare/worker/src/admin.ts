@@ -622,14 +622,18 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     // Support tickets: active (open+in_progress — same wording the tickets
     // list uses) and non-deleted total. Table is in the 0001 baseline, so
     // these run unconditionally like the users/sessions/content counts.
-    const [ticketCount, ticketTotalCount] = await Promise.all([
+    const [ticketCount, ticketTotalCount, stalestTicket] = await Promise.all([
       env.DB.prepare("SELECT COUNT(*) as n FROM support_tickets WHERE deleted_at IS NULL AND status IN ('open', 'in_progress')").first<{ n: number }>(),
       env.DB.prepare("SELECT COUNT(*) as n FROM support_tickets WHERE deleted_at IS NULL").first<{ n: number }>(),
+      // The longest-untouched active ticket, as a bare timestamp: the
+      // assistant's stale-ticket card shows an age and a count, never a
+      // subject, a message, or who filed it.
+      env.DB.prepare("SELECT MIN(updated_at) as at FROM support_tickets WHERE deleted_at IS NULL AND status IN ('open', 'in_progress')").first<{ at: number | null }>(),
     ]);
     // Exam counters come from the exams DB (or core fallback) and degrade
     // to zero when the tables are absent — an older Worker keeps working.
     const exams = await examAdminStats(env);
-    return json({ userCount: (userCount as any)?.n ?? 0, sessionCount: (sessionCount as any)?.n ?? 0, contentCount: (contentCount as any)?.n ?? 0, pendingCount: (pendingCount as any)?.n ?? 0, publishedCount: (publishedCount as any)?.n ?? 0, draftCount: (draftCount as any)?.n ?? 0, guestCount, ticketCount: (ticketCount as any)?.n ?? 0, ticketTotalCount: (ticketTotalCount as any)?.n ?? 0, activeExams: exams.activeExams, pendingGrading: exams.pendingGrading }, 200, origin, log);
+    return json({ userCount: (userCount as any)?.n ?? 0, sessionCount: (sessionCount as any)?.n ?? 0, contentCount: (contentCount as any)?.n ?? 0, pendingCount: (pendingCount as any)?.n ?? 0, publishedCount: (publishedCount as any)?.n ?? 0, draftCount: (draftCount as any)?.n ?? 0, guestCount, ticketCount: (ticketCount as any)?.n ?? 0, ticketTotalCount: (ticketTotalCount as any)?.n ?? 0, stalestActiveTicketAt: (stalestTicket as any)?.at ?? null, activeExams: exams.activeExams, pendingGrading: exams.pendingGrading }, 200, origin, log);
   }
 
   /* ── Audit log ── */
