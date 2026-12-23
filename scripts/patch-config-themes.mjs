@@ -1,6 +1,7 @@
 /**
- * Patch the theme palettes inside public/osler.config.json to the audited
- * DEFAULT_CONFIG values. Scoped per theme id and per key, so it can never
+ * Patch theme palettes (an instance `themes.custom` override in
+ * public/osler.config.json, or the built-in set in src/lib/osler/themes.ts)
+ * to the audited values. Scoped per theme id and per key, so it can never
  * touch an identity field (site.*, cloud.*, email.*) or a sibling palette
  * that happens to share a colour literal.
  *
@@ -15,7 +16,7 @@ if (!file) {
   process.exit(2);
 }
 
-/* the audited-correct values, mirroring src/lib/osler/config.ts */
+/* the audited-correct values, mirroring src/lib/osler/themes.ts */
 const FIX = {
   "warm-sand-dark": { destructive: "oklch(0.7 0.2 22)" },
   /* A status LABEL normally sits on a tint of itself, so each palette's
@@ -29,17 +30,17 @@ const FIX = {
     ring: "oklch(0.58 0.22 16)",
     sidebarPrimary: "oklch(0.58 0.22 16)",
     sidebarRing: "oklch(0.58 0.22 16)",
-    primaryBright: "oklch(0.63 0.22 16)",
+    primaryBright: "oklch(0.71 0.21 16)",
   },
   midnight: {
     primary: "oklch(0.56 0.16 285)",
     ring: "oklch(0.56 0.16 285)",
     sidebarPrimary: "oklch(0.56 0.16 285)",
     sidebarRing: "oklch(0.56 0.16 285)",
-    primaryBright: "oklch(0.6 0.16 285)",
+    primaryBright: "oklch(0.69 0.16 285)",
   },
   slate: { destructive: "oklch(0.69 0.18 22)" },
-  "slate-light": { destructive: "oklch(0.51 0.2 27)" },
+  "slate-light": { destructive: "oklch(0.46 0.2 27)" },
   "warm-sand": { destructive: "oklch(0.5 0.2 27)" },
   starlight: { destructive: "oklch(0.7 0.21 22)" },
 };
@@ -75,7 +76,7 @@ const DROP = {
 let text = readFileSync(file, "utf8");
 const lines = text.split(/\r?\n/);
 
-/* osler.config.json quotes its keys; the TS DEFAULT_CONFIG block does not. The
+/* osler.config.json quotes its keys; the TS palette block does not. The
  * scoping logic is identical, so only the two regex shapes differ. */
 const TS = file.endsWith(".ts");
 const ID_RE = TS ? /^\s*id:\s*"([^"]+)",?\s*$/ : /^\s*"id":\s*"([^"]+)",?\s*$/;
@@ -84,17 +85,16 @@ const keyRe = (key) => (TS
   : new RegExp(`^(\\s*)"${key}":\\s*"([^"]*)"(,?)\\s*$`));
 const nameOf = (id) => (TS ? `id: "${id}"` : `"id": "${id}"`);
 
-/* In the TS file only the `custom: [...]` palette array is in scope — the same
- * shape of object also appears in the engines/defaults sections above it. The
- * bounds are LINE numbers, because that is how `lines` is indexed. */
+/* In the TS file only the BUILTIN_CUSTOM_THEMES palette array is in scope.
+ * The bounds are LINE numbers, because that is how `lines` is indexed. */
 let scopeFrom = 0;
 let scopeTo = lines.length;
 if (TS) {
-  const startLine = lines.findIndex((l) => /custom:\s*\[/.test(l));
+  const startLine = lines.findIndex((l) => /BUILTIN_CUSTOM_THEMES[^=]*=\s*\[/.test(l) || /custom:\s*\[/.test(l));
   let endLine = -1;
-  for (let i = startLine + 1; i < lines.length; i++) if (/^\s{4}\],/.test(lines[i])) { endLine = i; break; }
+  for (let i = startLine + 1; i < lines.length; i++) if (/^\];/.test(lines[i]) || /^\s{4}\],/.test(lines[i])) { endLine = i; break; }
   if (startLine < 0 || endLine < 0) {
-    console.error(`${file}: could not bound the "custom: [" block — refusing to patch`);
+    console.error(`${file}: could not bound the palette array — refusing to patch`);
     process.exit(2);
   }
   scopeFrom = startLine;

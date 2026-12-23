@@ -222,30 +222,16 @@ impl Default for CloudState {
 /// The Starting-points tab. Every field keeps what the file had (or none, when
 /// the file had no such key), so a save writes only what changed.
 struct DefaultsState {
-    view: String,
-    was_view: Option<String>,
     ui: String,
     was_ui: Option<String>,
     content: String,
     was_content: Option<String>,
-    quiz_count: String,
-    was_quiz_count: Option<f64>,
-    quiz_secs: String,
-    was_quiz_secs: Option<f64>,
-    quiz_tutor: bool,
-    was_quiz_tutor: Option<bool>,
-    quiz_shuffle: bool,
-    was_quiz_shuffle: Option<bool>,
     ai_model: String,
     was_ai_model: Option<String>,
-    ai_enabled: bool,
-    was_ai_enabled: Option<bool>,
-    ai_temp: String,
-    was_ai_temp: Option<f64>,
-    sync_method: String,
-    was_sync_method: Option<String>,
-    sync_room: String,
-    was_sync_room: Option<String>,
+    ai_gateway_url: String,
+    was_ai_gateway_url: Option<String>,
+    ai_written_grade_mode: String,
+    was_ai_written_grade_mode: Option<String>,
 }
 
 impl Default for DefaultsState {
@@ -253,30 +239,16 @@ impl Default for DefaultsState {
         // The fallbacks are the reference's own schema defaults, which is what
         // it shows for a key the file does not carry yet.
         Self {
-            view: "dashboard".into(),
-            was_view: None,
             ui: "en".into(),
             was_ui: None,
             content: "all".into(),
             was_content: None,
-            quiz_count: "10".into(),
-            was_quiz_count: None,
-            quiz_secs: "60".into(),
-            was_quiz_secs: None,
-            quiz_tutor: false,
-            was_quiz_tutor: None,
-            quiz_shuffle: true,
-            was_quiz_shuffle: None,
             ai_model: "gemini-3.5-flash-lite".into(),
             was_ai_model: None,
-            ai_enabled: true,
-            was_ai_enabled: None,
-            ai_temp: "0.4".into(),
-            was_ai_temp: None,
-            sync_method: "network".into(),
-            was_sync_method: None,
-            sync_room: "osler-default".into(),
-            was_sync_room: None,
+            ai_gateway_url: String::new(),
+            was_ai_gateway_url: None,
+            ai_written_grade_mode: "fast".into(),
+            was_ai_written_grade_mode: None,
         }
     }
 }
@@ -2050,24 +2022,6 @@ impl Configure {
                         ui.add(Label::new(i18n::t(lang, "config.tab.defaults")).text_size(18.0));
                         ui.add_space(12.0);
 
-                        cell_label(ui, lang, theme, "config.defaults.view");
-                        let views: Vec<(&'static str, &'static str)> = [
-                            "dashboard",
-                            "learn",
-                            "library",
-                            "qbank",
-                            "flashcards",
-                            "osce",
-                            "videos",
-                            "profile",
-                            "settings",
-                        ]
-                        .iter()
-                        .map(|v| (*v, *v))
-                        .collect();
-                        select(ui, lang, theme, "view", &mut open, &mut d.view, &views);
-                        ui.add_space(16.0);
-
                         let gap = 16.0;
                         let cell = ((ui.available_width() - gap) / 2.0).max(80.0);
                         row_ui(ui, lang, 58.0, |ui| {
@@ -2101,36 +2055,6 @@ impl Configure {
                         });
 
                         ui.add_space(16.0);
-                        section_label(ui, lang, theme, "config.defaults.quiz");
-                        row_ui(ui, lang, 58.0, |ui| {
-                            ui.spacing_mut().item_spacing.x = gap;
-                            ui.allocate_ui_with_layout(Vec2::new(cell, 58.0), column(lang), |ui| {
-                                ui.set_min_width(cell);
-                                cell_label(ui, lang, theme, "config.defaults.quizCount");
-                                input_box(ui, theme, &mut d.quiz_count, cell);
-                            });
-                            ui.allocate_ui_with_layout(Vec2::new(cell, 58.0), column(lang), |ui| {
-                                ui.set_min_width(cell);
-                                cell_label(ui, lang, theme, "config.defaults.quizSecPerQ");
-                                input_box(ui, theme, &mut d.quiz_secs, cell);
-                            });
-                        });
-                        ui.add_space(12.0);
-                        row_ui(ui, lang, 54.0, |ui| {
-                            ui.spacing_mut().item_spacing.x = gap;
-                            ui.allocate_ui_with_layout(Vec2::new(cell, 54.0), column(lang), |ui| {
-                                ui.set_min_width(cell);
-                                cell_label(ui, lang, theme, "config.defaults.quizTutor");
-                                switch(ui, theme, &mut d.quiz_tutor);
-                            });
-                            ui.allocate_ui_with_layout(Vec2::new(cell, 54.0), column(lang), |ui| {
-                                ui.set_min_width(cell);
-                                cell_label(ui, lang, theme, "config.defaults.quizShuffle");
-                                switch(ui, theme, &mut d.quiz_shuffle);
-                            });
-                        });
-
-                        ui.add_space(16.0);
                         section_label(ui, lang, theme, "config.defaults.ai");
                         row_ui(ui, lang, 58.0, |ui| {
                             ui.spacing_mut().item_spacing.x = gap;
@@ -2141,43 +2065,21 @@ impl Configure {
                             });
                             ui.allocate_ui_with_layout(Vec2::new(cell, 58.0), column(lang), |ui| {
                                 ui.set_min_width(cell);
-                                cell_label(ui, lang, theme, "config.defaults.aiTemp");
-                                input_box(ui, theme, &mut d.ai_temp, cell);
-                            });
-                        });
-                        ui.add_space(12.0);
-                        row_ui(ui, lang, 54.0, |ui| {
-                            ui.spacing_mut().item_spacing.x = gap;
-                            ui.allocate_ui_with_layout(Vec2::new(cell, 54.0), column(lang), |ui| {
-                                ui.set_min_width(cell);
-                                cell_label(ui, lang, theme, "config.defaults.aiEnabled");
-                                switch(ui, theme, &mut d.ai_enabled);
-                            });
-                        });
-
-                        ui.add_space(16.0);
-                        section_label(ui, lang, theme, "config.defaults.sync");
-                        row_ui(ui, lang, 58.0, |ui| {
-                            ui.spacing_mut().item_spacing.x = gap;
-                            ui.allocate_ui_with_layout(Vec2::new(cell, 58.0), column(lang), |ui| {
-                                ui.set_min_width(cell);
-                                cell_label(ui, lang, theme, "config.defaults.syncMethod");
+                                cell_label(ui, lang, theme, "config.defaults.aiWrittenGradeMode");
                                 select(
                                     ui,
                                     lang,
                                     theme,
-                                    "method",
+                                    "writtenGradeMode",
                                     &mut open,
-                                    &mut d.sync_method,
-                                    &[("network", "network"), ("file", "file")],
+                                    &mut d.ai_written_grade_mode,
+                                    &[("fast", "fast"), ("full", "full")],
                                 );
                             });
-                            ui.allocate_ui_with_layout(Vec2::new(cell, 58.0), column(lang), |ui| {
-                                ui.set_min_width(cell);
-                                cell_label(ui, lang, theme, "config.defaults.syncRoom");
-                                input_box(ui, theme, &mut d.sync_room, cell);
-                            });
                         });
+                        ui.add_space(12.0);
+                        cell_label(ui, lang, theme, "config.defaults.aiGatewayUrl");
+                        input_box(ui, theme, &mut d.ai_gateway_url, ui.available_width());
                     });
                 }
                 self.config.open_select = open;
@@ -2469,19 +2371,17 @@ impl ConfigEditor {
             self.file["defaults"] = serde_json::json!({});
         }
         let now = &self.defaults;
-        let view = now.view.clone();
-        let was_view = now.was_view.clone();
         let ui = now.ui.clone();
         let was_ui = now.was_ui.clone();
         let content = now.content.clone();
         let was_content = now.was_content.clone();
         let model = now.ai_model.clone();
         let was_model = now.was_ai_model.clone();
-        let method = now.sync_method.clone();
-        let was_method = now.was_sync_method.clone();
-        let room = now.sync_room.clone();
-        let was_room = now.was_sync_room.clone();
-        for section in ["language", "quiz", "ai", "sync"] {
+        let gateway = now.ai_gateway_url.clone();
+        let was_gateway = now.was_ai_gateway_url.clone();
+        let grade_mode = now.ai_written_grade_mode.clone();
+        let was_grade_mode = now.was_ai_written_grade_mode.clone();
+        for section in ["language", "ai"] {
             if !self.file["defaults"]
                 .get(section)
                 .map(|s| s.is_object())
@@ -2491,27 +2391,14 @@ impl ConfigEditor {
             }
         }
         let defaults = self.file["defaults"].as_object_mut().unwrap();
-        put_str(defaults, "view", &view, &was_view);
         if let Some(map) = defaults.get_mut("language").and_then(|s| s.as_object_mut()) {
             put_str(map, "ui", &ui, &was_ui);
             put_str(map, "content", &content, &was_content);
         }
         if let Some(map) = defaults.get_mut("ai").and_then(|s| s.as_object_mut()) {
             put_str(map, "model", &model, &was_model);
-        }
-        if let Some(map) = defaults.get_mut("sync").and_then(|s| s.as_object_mut()) {
-            put_str(map, "method", &method, &was_method);
-            put_str(map, "defaultRoom", &room, &was_room);
-        }
-        if let Some(map) = defaults.get_mut("quiz").and_then(|s| s.as_object_mut()) {
-            put_num(map, "questionCount", &now.quiz_count, now.was_quiz_count);
-            put_num(map, "secondsPerQuestion", &now.quiz_secs, now.was_quiz_secs);
-            put_flag(map, "tutorMode", now.quiz_tutor, now.was_quiz_tutor);
-            put_flag(map, "shuffle", now.quiz_shuffle, now.was_quiz_shuffle);
-        }
-        if let Some(map) = defaults.get_mut("ai").and_then(|s| s.as_object_mut()) {
-            put_num(map, "temperature", &now.ai_temp, now.was_ai_temp);
-            put_flag(map, "enabled", now.ai_enabled, now.was_ai_enabled);
+            put_str(map, "gatewayUrl", &gateway, &was_gateway);
+            put_str(map, "writtenGradeMode", &grade_mode, &was_grade_mode);
         }
         Ok(())
     }
@@ -2579,7 +2466,15 @@ impl ConfigEditor {
             if was_default.as_deref() != Some(default.as_str()) {
                 themes.insert("default".to_string(), serde_json::Value::String(default));
             }
-            themes.insert("custom".to_string(), serde_json::Value::Array(custom));
+            // An empty list means "the built-in palettes" (themes.ts), so
+            // it is written as NO key: writing `custom: []` for a file that
+            // never carried palettes used to read as an override and drop
+            // every built-in theme.
+            if custom.is_empty() {
+                themes.remove("custom");
+            } else {
+                themes.insert("custom".to_string(), serde_json::Value::Array(custom));
+            }
         }
         Ok(())
     }
@@ -2828,22 +2723,18 @@ impl ConfigEditor {
             return true;
         }
         let d = &self.defaults;
-        if d.view != d.was_view.clone().unwrap_or(d.view.clone())
-            || d.ui != d.was_ui.clone().unwrap_or(d.ui.clone())
+        if d.ui != d.was_ui.clone().unwrap_or(d.ui.clone())
             || d.content != d.was_content.clone().unwrap_or(d.content.clone())
             || d.ai_model != d.was_ai_model.clone().unwrap_or(d.ai_model.clone())
-            || d.sync_method != d.was_sync_method.clone().unwrap_or(d.sync_method.clone())
-            || d.sync_room != d.was_sync_room.clone().unwrap_or(d.sync_room.clone())
+            || d.ai_gateway_url
+                != d.was_ai_gateway_url
+                    .clone()
+                    .unwrap_or(d.ai_gateway_url.clone())
+            || d.ai_written_grade_mode
+                != d.was_ai_written_grade_mode
+                    .clone()
+                    .unwrap_or(d.ai_written_grade_mode.clone())
         {
-            return true;
-        }
-        if Some(d.quiz_tutor) != d.was_quiz_tutor && d.was_quiz_tutor.is_some() {
-            return true;
-        }
-        if Some(d.quiz_shuffle) != d.was_quiz_shuffle && d.was_quiz_shuffle.is_some() {
-            return true;
-        }
-        if Some(d.ai_enabled) != d.was_ai_enabled && d.was_ai_enabled.is_some() {
             return true;
         }
         let t = &self.themes;
@@ -2944,21 +2835,7 @@ impl ConfigEditor {
                 .and_then(|v| v.as_str())
                 .map(|v| v.to_string())
         };
-        let number = |section: &str, field: &str| -> Option<f64> {
-            d.and_then(|d| d.get(section))
-                .and_then(|s| s.get(field))
-                .and_then(|v| v.as_f64())
-        };
-        let flag = |section: &str, field: &str| -> Option<bool> {
-            d.and_then(|d| d.get(section))
-                .and_then(|s| s.get(field))
-                .and_then(|v| v.as_bool())
-        };
         let mut state = DefaultsState::default();
-        if let Some(view) = d.and_then(|d| d.get("view")).and_then(|v| v.as_str()) {
-            state.view = view.to_string();
-            state.was_view = Some(view.to_string());
-        }
         if let Some(v) = text("language", "ui") {
             state.ui = v.clone();
             state.was_ui = Some(v);
@@ -2967,41 +2844,17 @@ impl ConfigEditor {
             state.content = v.clone();
             state.was_content = Some(v);
         }
-        if let Some(n) = number("quiz", "questionCount") {
-            state.quiz_count = plain_number(n);
-            state.was_quiz_count = Some(n);
-        }
-        if let Some(n) = number("quiz", "secondsPerQuestion") {
-            state.quiz_secs = plain_number(n);
-            state.was_quiz_secs = Some(n);
-        }
-        if let Some(b) = flag("quiz", "tutorMode") {
-            state.quiz_tutor = b;
-            state.was_quiz_tutor = Some(b);
-        }
-        if let Some(b) = flag("quiz", "shuffle") {
-            state.quiz_shuffle = b;
-            state.was_quiz_shuffle = Some(b);
-        }
         if let Some(v) = text("ai", "model") {
             state.ai_model = v.clone();
             state.was_ai_model = Some(v);
         }
-        if let Some(b) = flag("ai", "enabled") {
-            state.ai_enabled = b;
-            state.was_ai_enabled = Some(b);
+        if let Some(v) = text("ai", "gatewayUrl") {
+            state.ai_gateway_url = v.clone();
+            state.was_ai_gateway_url = Some(v);
         }
-        if let Some(n) = number("ai", "temperature") {
-            state.ai_temp = plain_number(n);
-            state.was_ai_temp = Some(n);
-        }
-        if let Some(v) = text("sync", "method") {
-            state.sync_method = v.clone();
-            state.was_sync_method = Some(v);
-        }
-        if let Some(v) = text("sync", "defaultRoom") {
-            state.sync_room = v.clone();
-            state.was_sync_room = Some(v);
+        if let Some(v) = text("ai", "writtenGradeMode") {
+            state.ai_written_grade_mode = v.clone();
+            state.was_ai_written_grade_mode = Some(v);
         }
         self.defaults = state;
     }
@@ -3211,15 +3064,6 @@ fn inner_bar(
     ui.painter().rect_filled(line, 0.0, theme.border());
 }
 
-/// A number as the reference prints it: 60, not 60.0.
-fn plain_number(value: f64) -> String {
-    if value.fract() == 0.0 {
-        format!("{}", value as i64)
-    } else {
-        format!("{value}")
-    }
-}
-
 fn put_str(
     map: &mut serde_json::Map<String, serde_json::Value>,
     key: &str,
@@ -3230,37 +3074,6 @@ fn put_str(
         return;
     }
     map.insert(key.to_string(), serde_json::Value::String(now.to_string()));
-}
-
-/// A number field the reader may leave unreadable: the file keeps its value
-/// rather than taking a zero.
-fn put_num(
-    map: &mut serde_json::Map<String, serde_json::Value>,
-    key: &str,
-    text: &str,
-    was: Option<f64>,
-) {
-    let Ok(now) = text.trim().parse::<f64>() else {
-        return;
-    };
-    if was == Some(now) {
-        return;
-    }
-    if let Some(number) = serde_json::Number::from_f64(now) {
-        map.insert(key.to_string(), serde_json::Value::Number(number));
-    }
-}
-
-fn put_flag(
-    map: &mut serde_json::Map<String, serde_json::Value>,
-    key: &str,
-    now: bool,
-    was: Option<bool>,
-) {
-    if was == Some(now) {
-        return;
-    }
-    map.insert(key.to_string(), serde_json::Value::Bool(now));
 }
 
 /// One labelled field: the label, the input, and the line that says what it

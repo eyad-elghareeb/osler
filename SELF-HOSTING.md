@@ -257,7 +257,7 @@ Content authoring is intentionally **not** part of the admin app — do it in th
 
 ## 6. Themes
 
-Beyond the built-in dark/light themes, `themes.custom[]` defines brand palettes. Each entry has `id`, `name`, `variant` (`"dark"` | `"light"`), and optional oklch overrides for every design token — core (`primary`, `background`, `foreground`, `accent`, `border`, `ring`, …), surfaces (`card`, `popover`, `secondary`, …), and the 9 `sidebar*` tokens. The provider injects one CSS rule per theme scoped to `.theme-<id>`, so existing `.dark`/`.light` checks keep working. See [`docs/hosting.md`](docs/hosting.md) for a filled-in example.
+Osler ships 14 curated palettes in code (`src/lib/osler/themes.ts`) beside the built-in dark/light; pick one with `themes.default`. A non-empty `themes.custom[]` in the config **replaces** that set with your own brand palettes (absent/empty keeps the built-ins). Each entry has `id`, `name`, `variant` (`"dark"` | `"light"`), and optional oklch overrides for every design token — core (`primary`, `background`, `foreground`, `accent`, `border`, `ring`, …), surfaces (`card`, `popover`, `secondary`, …), and the 9 `sidebar*` tokens. The provider injects one CSS rule per theme scoped to `.theme-<id>`, so existing `.dark`/`.light` checks keep working. See [`docs/hosting.md`](docs/hosting.md) for a filled-in example.
 
 ---
 

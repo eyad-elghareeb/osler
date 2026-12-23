@@ -130,14 +130,14 @@ const lightBase = {};
 for (const t of blocksFor(".light")) Object.assign(lightBase, t);
 
 /* ── 2. the palettes that ACTUALLY render ───────────────────────────────
- * `loadConfig` -> `mergeConfig` REPLACES `themes.custom` wholesale with
- * whatever `public/osler.config.json` carries, falling back to
- * DEFAULT_CONFIG only when the file is missing or has no array. So the live
- * palette set is the public config's, not config.ts's - auditing only the
- * defaults would have missed every palette an instance actually ships. */
-const cfgSrc = readFileSync(new URL("../src/lib/osler/config.ts", import.meta.url), "utf8");
-const start = cfgSrc.indexOf("custom: [");
-const end = cfgSrc.indexOf("\n    ],\n  },", start);
+ * The built-in palettes are product code in `src/lib/osler/themes.ts`.
+ * `loadConfig` -> `mergeConfig` replaces them wholesale only when the
+ * instance config carries a NON-EMPTY `themes.custom`; absent/empty keeps
+ * the built-in set. So the live set is the public config's override when
+ * there is one, and themes.ts otherwise - audit whichever renders. */
+const cfgSrc = readFileSync(new URL("../src/lib/osler/themes.ts", import.meta.url), "utf8");
+const start = cfgSrc.indexOf("BUILTIN_CUSTOM_THEMES");
+const end = cfgSrc.indexOf("\n];", start);
 const customSrc = cfgSrc.slice(start, end);
 const defaults = [];
 const re = /\{\s*\n\s*id:\s*"([^"]+)",\s*\n\s*name:\s*"([^"]+)",\s*\n\s*variant:\s*"(dark|light)",([\s\S]*?)\n\s*\},/g;
@@ -154,10 +154,10 @@ while ((m = re.exec(customSrc))) {
 
 /* the live set: public config wins, exactly as mergeConfig resolves it */
 let themes = defaults;
-let source = "DEFAULT_CONFIG (src/lib/osler/config.ts)";
+let source = "BUILTIN_CUSTOM_THEMES (src/lib/osler/themes.ts)";
 try {
   const pub = JSON.parse(readFileSync(new URL("../public/osler.config.json", import.meta.url), "utf8"));
-  if (Array.isArray(pub?.themes?.custom)) {
+  if (Array.isArray(pub?.themes?.custom) && pub.themes.custom.length > 0) {
     themes = pub.themes.custom.filter((t) => t && typeof t.id === "string" && (t.variant === "dark" || t.variant === "light"));
     source = "public/osler.config.json (LIVE)";
     const ids = new Set(themes.map((t) => t.id));
@@ -171,7 +171,7 @@ try {
     process.exitCode = 1;
   }
 } catch {
-  source = "DEFAULT_CONFIG (no readable public/osler.config.json)";
+  source = "BUILTIN_CUSTOM_THEMES (no readable public/osler.config.json)";
 }
 console.log(`auditing ${themes.length} palettes from ${source}\n`);
 

@@ -2091,6 +2091,7 @@ export const en = {
     "settings.about.tagline": "Tagline",
     "settings.about.shortName": "Short name",
     "settings.about.organisation": "Organisation",
+    "settings.about.supportEmail": "Support email",
     "settings.about.themes": "Available themes",
     "settings.about.themesCount": "{n} themes available: customize in Appearance.",
     "settings.about.activeTheme": "Active theme: {name}",

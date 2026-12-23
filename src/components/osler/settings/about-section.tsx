@@ -83,6 +83,14 @@ export function AboutSettingsSection() {
             <div className="text-2xs uppercase text-muted-foreground">{t("settings.about.organisation")}</div>
             <div className="font-medium">{cfg.site.organisation || "—"}</div>
           </div>
+          {cfg.site.supportEmail ? (
+            <div>
+              <div className="text-2xs uppercase text-muted-foreground">{t("settings.about.supportEmail")}</div>
+              <a href={`mailto:${cfg.site.supportEmail}`} className="font-medium text-primary hover:underline">
+                {cfg.site.supportEmail}
+              </a>
+            </div>
+          ) : null}
         </div>
       </Card>
 
