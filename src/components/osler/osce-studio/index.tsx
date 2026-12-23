@@ -1312,7 +1312,15 @@ function OsceStudioInner({
       // and clock restored — the lobby detour is for a fresh start.
       setTranscript(resume.transcript);
       setRenderedCount(resume.transcript.length);
-      resetTimer(resume.timerRemaining || normalized[0]?.time || EXAM_TIME);
+      // Clamp the restored clock to this station's range: a saved value
+      // past the station duration (corrupt, or the station was shortened
+      // since) would otherwise run a longer exam than the station allows.
+      const stationTime = normalized[0]?.time || EXAM_TIME;
+      resetTimer(
+        resume.timerRemaining > 0
+          ? Math.min(resume.timerRemaining, stationTime)
+          : stationTime,
+      );
       setPhase("conversation");
       return;
     }
@@ -1412,11 +1420,22 @@ function OsceStudioInner({
         if (transcript.length === 0) continue;
         const turns = userTurnCount(transcript);
         if (!best || turns > best.turns) {
+          // Saved state is untrusted: a corrupt or hand-edited value must
+          // not resurrect as a negative or multi-hour clock. Clamp to the
+          // station range — the manifest's longest station time when known
+          // (selectPack clamps again to the actual first station on resume).
+          const rawRemaining = typeof saved.timerRemaining === "number"
+            && Number.isFinite(saved.timerRemaining)
+            ? saved.timerRemaining
+            : 0;
+          const capSeconds = pack.node.stationTimeMax
+            ? pack.node.stationTimeMax * 60
+            : Number.POSITIVE_INFINITY;
           best = {
             node: pack.node,
             content: pack.content,
             transcript,
-            timerRemaining: typeof saved.timerRemaining === "number" ? saved.timerRemaining : 0,
+            timerRemaining: Math.min(Math.max(0, rawRemaining), capSeconds),
             turns,
           };
         }
@@ -1631,10 +1650,14 @@ function OsceStudioInner({
                 progress={{
                   value: Math.min(100, Math.round((nextAction.turns / MAX_TURNS) * 100)),
                   label: t("osce.home.progress"),
-                  detail: t("osce.home.resumeDetail", {
-                    turns: nextAction.turns,
-                    time: formatTime(Math.max(0, nextAction.timerRemaining)),
-                  }),
+                  detail: nextAction.turns === 1
+                    ? t("osce.home.resumeDetailOne", {
+                        time: formatTime(Math.max(0, nextAction.timerRemaining)),
+                      })
+                    : t("osce.home.resumeDetail", {
+                        turns: nextAction.turns,
+                        time: formatTime(Math.max(0, nextAction.timerRemaining)),
+                      }),
                 }}
                 actionLabel={t("common.resume")}
                 actionAriaLabel={t("osce.home.resumeAria", { title: nextAction.node.title })}
@@ -1656,6 +1679,9 @@ function OsceStudioInner({
                     || nextAction.node.stationSummary?.length
                     || nextAction.node.itemCount
                     || 0;
+                  // An unknown count (manifest without station metadata)
+                  // reads as no description, never "0 stations".
+                  if (count === 0) return undefined;
                   return count === 1
                     ? t("osce.home.oneStation")
                     : t("osce.home.stationsCount", { n: count });
@@ -1836,7 +1862,12 @@ function OsceStudioInner({
       const saved = loadSession();
       if (saved && saved.transcript && saved.transcript.length) {
         setTranscript(saved.transcript);
-        resetTimer(saved.timerRemaining || stationDuration);
+        // Same clamp as the hub resume: never restore past the station.
+        resetTimer(
+          saved.timerRemaining > 0
+            ? Math.min(saved.timerRemaining, stationDuration)
+            : stationDuration,
+        );
       } else {
         setTranscript([]);
         resetTimer(stationDuration);

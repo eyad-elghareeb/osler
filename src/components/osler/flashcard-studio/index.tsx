@@ -865,7 +865,9 @@ function FlashcardStudioInner({
    * Cards come from the already-loaded leaf content and records from the
    * storage wrapper, so this needs no fetch and no new backend state.
    */
-  function startDueReview() {
+  /** Returns false when the due queue is empty, so callers that offer a
+   *  "new session" button can say so instead of appearing dead. */
+  function startDueReview(): boolean {
     const reviews = flashcardReview.getAll();
     const now = Date.now();
     const startOfToday = new Date();
@@ -899,10 +901,11 @@ function FlashcardStudioInner({
     const cards = picked
       .map((id) => byReviewId.get(id))
       .filter((card): card is SessionCard => card !== undefined);
-    if (cards.length === 0) return;
+    if (cards.length === 0) return false;
     setStudyNodeUid(null);
     setSessionDialogOpen(false);
     beginSession(cards, "library");
+    return true;
   }
 
   /** Load a deck/folder and open the session-setup sheet on it.
@@ -983,7 +986,15 @@ function FlashcardStudioInner({
    */
   async function restartDeck() {
     if (activeSession?.scope === "library") {
-      startDueReview();
+      // The queue the student just cleared may have nothing left in it;
+      // say so rather than leaving the button looking dead.
+      if (!startDueReview()) {
+        haptic("success");
+        toast({
+          title: t("flash.session.noDueLeft"),
+          description: t("flash.session.noDueLeftDesc"),
+        });
+      }
       return;
     }
     if (!studyNode) return;
@@ -1605,16 +1616,26 @@ function FlashcardStudioInner({
             className="mb-6"
             icon={Clock}
             eyebrow={t("common.nextAction")}
-            title={t("flash.home.dueTitle", { n: stats.due })}
+            title={stats.due === 1
+              ? t("flash.home.dueTitleOne")
+              : t("flash.home.dueTitle", { n: stats.due })}
             description={[
-              stats.overdue > 0 ? t("flash.home.overdueCount", { n: stats.overdue }) : null,
-              stats.dueToday > 0 ? t("flash.home.dueTodayCount", { n: stats.dueToday }) : null,
-              stats.dueNew > 0 ? t("flash.home.newCount", { n: stats.dueNew }) : null,
+              stats.overdue === 1
+                ? t("flash.home.overdueCountOne")
+                : stats.overdue > 1 ? t("flash.home.overdueCount", { n: stats.overdue }) : null,
+              stats.dueToday === 1
+                ? t("flash.home.dueTodayCountOne")
+                : stats.dueToday > 1 ? t("flash.home.dueTodayCount", { n: stats.dueToday }) : null,
+              stats.dueNew === 1
+                ? t("flash.home.newCountOne")
+                : stats.dueNew > 1 ? t("flash.home.newCount", { n: stats.dueNew }) : null,
             ].filter(Boolean).join(" · ")}
             actionLabel={t("flash.home.reviewDue")}
-            actionAriaLabel={t("flash.home.reviewDueAria", {
-              n: Math.min(stats.due, DECK_CAP_CHOICES[0]),
-            })}
+            actionAriaLabel={Math.min(stats.due, DECK_CAP_CHOICES[0]) === 1
+              ? t("flash.home.reviewDueAriaOne")
+              : t("flash.home.reviewDueAria", {
+                  n: Math.min(stats.due, DECK_CAP_CHOICES[0]),
+                })}
             onAction={startDueReview}
           />
         )}
@@ -1953,10 +1974,16 @@ function FlashcardStudioInner({
                 {t("flash.undo")}
               </Button>
             )}
-            <Button size="lg" onClick={restartDeck} className="w-full">
-              <Play className="size-4" />
-              {t("flash.session.newSession")}
-            </Button>
+            {/* A library session has no sheet to reopen: "new session" can
+                only re-run the due queue, so once it is empty the button
+                would do nothing — hide it (undoing a rating can make a
+                card due again, and stats refresh brings it back). */}
+            {(activeSession?.scope !== "library" || stats.due > 0) && (
+              <Button size="lg" onClick={restartDeck} className="w-full">
+                <Play className="size-4" />
+                {t("flash.session.newSession")}
+              </Button>
+            )}
             {/* Forgetting the deck is destructive and irreversible, so it is a
                 separate, confirmed action rather than the same button. */}
             {activeSession?.scope !== "library" && (
