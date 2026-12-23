@@ -3950,7 +3950,16 @@ export default {
         const url2 = endpoint === "decisions"
           ? `${gatewayBase}/decisions`
           : `${gatewayBase}/models/${model}:${endpoint}${streamQuery}`;
-        const r = await upstream(url2, { method: "POST", headers: upstreamHeaders, body: JSON.stringify(body.body ?? {}) });
+        // The Decisions API names its model in the body, so the model regex
+        // above never sees it. Pin it server-side, the same way the endpoint
+        // is an allowlist: a caller may reach exactly the one decisions model
+        // this app grades with, not any present or future variant their key
+        // happens to unlock. The call spends the caller's own quota either
+        // way; this keeps the reachable upstream surface deliberate.
+        const upstreamBody = endpoint === "decisions" && body.body && typeof body.body === "object" && !Array.isArray(body.body)
+          ? { ...body.body, model: "gemini-decision-2" }
+          : (body.body ?? {});
+        const r = await upstream(url2, { method: "POST", headers: upstreamHeaders, body: JSON.stringify(upstreamBody) });
         if (!r) return json({ error: "Gemini request timed out" }, 504, origin, log);
         return new Response(r.body, { status: r.status, headers: { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });
       }
