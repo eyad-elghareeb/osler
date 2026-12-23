@@ -305,7 +305,7 @@ export const PackCard = React.memo(function PackCard({
  * Walk the tree and return the ancestor chain (root → target) for a node uid.
  * Returns null when no node matches.
  */
-function findFolderChain(nodes: ContentTreeNode[], uid: string, trail: ContentTreeNode[] = []): ContentTreeNode[] | null {
+export function findFolderChain(nodes: ContentTreeNode[], uid: string, trail: ContentTreeNode[] = []): ContentTreeNode[] | null {
   for (const node of nodes) {
     if (node.uid === uid) return [...trail, node];
     if (node.items?.length) {
@@ -321,18 +321,26 @@ export function ContentTab({
   onLoadPack,
   onOpenPack,
   onPickForCreateTest,
-  folderUid,
+  selectedFolders,
+  onSelectedFoldersChange,
+  footer,
 }: {
   data: { items: PackEntry[]; trees: Record<string, ContentTreeNode[]> } | null;
   onLoadPack: (node: ContentTreeNode) => Promise<AnyContent | null>;
   onOpenPack?: (item: ContentTreeNode) => void;
   /** P1-2: leaf pack click hands off to Create Test instead of starting a quiz. */
   onPickForCreateTest?: (node: ContentTreeNode) => void;
-  /** Deep-link target (?folder=<uid>) — opens the subfolder view at this node. */
-  folderUid?: string | null;
+  /** Open-folder chain, owned by HomeView: this tab unmounts on every tab
+   *  switch, so state kept here reset the student to the root whenever
+   *  they peeked at Create/Tracker and came back. */
+  selectedFolders: ContentTreeNode[];
+  onSelectedFoldersChange: React.Dispatch<React.SetStateAction<ContentTreeNode[]>>;
+  /** Rendered last, under the grid, on the root and every folder layer
+   *  (the next-action suggestion lives below the content now). */
+  footer?: React.ReactNode;
 }) {
   const { t, rtl, contentFilter, setContentFilter, lang } = useI18n();
-  const [selectedFolders, setSelectedFolders] = React.useState<ContentTreeNode[]>([]);
+  const setSelectedFolders = onSelectedFoldersChange;
 
   // Build a uid → content map for O(1) lookup when computing per-folder stats.
   const contentByUid = React.useMemo(() => {
@@ -351,17 +359,6 @@ export function ContentTab({
     // Try quiz first, then bank, then written — they all share the same tree.
     return data.trees.quiz ?? data.trees.bank ?? data.trees.written ?? [];
   }, [data]);
-
-  // Deep link: resolve the folder uid into its ancestor chain once the tree
-  // is available. A leaf-pack uid opens its parent folder instead.
-  React.useEffect(() => {
-    if (!folderUid || qbankTree.length === 0) return;
-    if (selectedFolders[selectedFolders.length - 1]?.uid === folderUid) return;
-    const chain = findFolderChain(qbankTree, folderUid);
-    if (!chain) return;
-    const last = chain[chain.length - 1];
-    setSelectedFolders(last.items?.length ? chain : chain.slice(0, -1));
-  }, [folderUid, qbankTree]);
 
   // Persist the innermost folder so exiting a session can land back here.
   React.useEffect(() => {
@@ -463,7 +460,7 @@ export function ContentTab({
 
   // ── DECKS VIEW (root-level pack/folder grid) ──────────────────────────
   const decksView = (
-    <div className="max-w-5xl mx-auto px-4 md:px-6 lg:px-8 py-6 md:py-8">
+    <div className="max-w-5xl mx-auto px-4 md:px-6 lg:px-8 py-4 md:py-6">
 
       {/* Pack / folder grid */}
       {filteredRootTree.length === 0 ? (
@@ -502,6 +499,7 @@ export function ContentTab({
           })}
         </div>
       )}
+      {footer}
     </div>
   );
 
@@ -528,7 +526,7 @@ export function ContentTab({
       depth > 0 ? selectedFolders[depth - 1]?.title ?? t("qbank.home.allPacks") : t("qbank.home.allPacks");
 
     return (
-      <div key={folder.uid} className="max-w-5xl mx-auto px-4 md:px-6 lg:px-8 py-6 md:py-8">
+      <div key={folder.uid} className="max-w-5xl mx-auto px-4 md:px-6 lg:px-8 py-4 md:py-6">
         {/* Header with back button */}
         <div className="mb-6">
           <button
@@ -582,6 +580,7 @@ export function ContentTab({
             })}
           </div>
         )}
+        {footer}
       </div>
     );
   };

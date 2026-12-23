@@ -805,6 +805,32 @@ export function VideosStudio({
         title={t("videos.title")}
         subtitle={t("videos.subtitle")}
       />
+      <div className="mt-4">
+        {tree.length === 0 ? (
+          treeError ? (
+            <EmptyState
+              icon={VideoIcon}
+              title={t("videos.loadFailed")}
+              description={t("videos.loadFailedDesc")}
+              actions={
+                <Button variant="outline" onClick={() => { haptic("selection"); loadTreeData(); }}>
+                  <RotateCcw className="size-4 me-1.5" />
+                  {t("common.retry")}
+                </Button>
+              }
+            />
+          ) : (
+            <ComingSoonState icon={VideoIcon} />
+          )
+        ) : filteredRoots.length === 0 ? (
+          <EmptyState icon={Folder} title={t("videos.empty")} description={t("videos.emptyDesc")} />
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {filteredRoots.map((node, idx) => renderFolderCard(node, idx))}
+          </div>
+        )}
+      </div>
+      {/* Next action last, under the folder grid. */}
       {resumeVideo && resumeVideo.video.id !== activeVideo?.id && (() => {
         const total =
           resumeVideo.duration && resumeVideo.duration > 0
@@ -850,31 +876,6 @@ export function VideosStudio({
           />
         );
       })()}
-      <div className="mt-4">
-        {tree.length === 0 ? (
-          treeError ? (
-            <EmptyState
-              icon={VideoIcon}
-              title={t("videos.loadFailed")}
-              description={t("videos.loadFailedDesc")}
-              actions={
-                <Button variant="outline" onClick={() => { haptic("selection"); loadTreeData(); }}>
-                  <RotateCcw className="size-4 me-1.5" />
-                  {t("common.retry")}
-                </Button>
-              }
-            />
-          ) : (
-            <ComingSoonState icon={VideoIcon} />
-          )
-        ) : filteredRoots.length === 0 ? (
-          <EmptyState icon={Folder} title={t("videos.empty")} description={t("videos.emptyDesc")} />
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {filteredRoots.map((node, idx) => renderFolderCard(node, idx))}
-          </div>
-        )}
-      </div>
     </div>
   );
 

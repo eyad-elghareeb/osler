@@ -1608,45 +1608,13 @@ function FlashcardStudioInner({
           </p>
         </div>
 
-        {/* Next action: the due queue, above the catalogue — the flashcard
-            counterpart of the QBank resume strip. Hidden when nothing is
-            due; the library card below still reports the zero. */}
-        {stats.due > 0 && (
-          <NextActionStrip
-            className="mb-6"
-            icon={Clock}
-            eyebrow={t("common.nextAction")}
-            title={stats.due === 1
-              ? t("flash.home.dueTitleOne")
-              : t("flash.home.dueTitle", { n: stats.due })}
-            description={[
-              stats.overdue === 1
-                ? t("flash.home.overdueCountOne")
-                : stats.overdue > 1 ? t("flash.home.overdueCount", { n: stats.overdue }) : null,
-              stats.dueToday === 1
-                ? t("flash.home.dueTodayCountOne")
-                : stats.dueToday > 1 ? t("flash.home.dueTodayCount", { n: stats.dueToday }) : null,
-              stats.dueNew === 1
-                ? t("flash.home.newCountOne")
-                : stats.dueNew > 1 ? t("flash.home.newCount", { n: stats.dueNew }) : null,
-            ].filter(Boolean).join(" · ")}
-            actionLabel={t("flash.home.reviewDue")}
-            actionAriaLabel={Math.min(stats.due, DECK_CAP_CHOICES[0]) === 1
-              ? t("flash.home.reviewDueAriaOne")
-              : t("flash.home.reviewDueAria", {
-                  n: Math.min(stats.due, DECK_CAP_CHOICES[0]),
-                })}
-            onAction={startDueReview}
-          />
-        )}
-
         {/* ── Library: every metric, in one place ──────────────────────────
             This was two surfaces — a 4-up stat grid and the card below it —
             reporting new / learning / mature TWICE, so the same three numbers
             were on screen at once and either copy could disagree with the
             other. One card now, and every number has exactly one home. */}
         <ChartCard
-          className="mb-6"
+          className="mb-4"
           data-walkthrough="flash-stats"
           title={
             <span className="flex items-center gap-1.5">
@@ -1858,6 +1826,38 @@ function FlashcardStudioInner({
             })}
           </div>
         )}
+        {/* Next action: the due queue, last, under the deck grid — the flashcard
+            counterpart of the QBank resume strip. Hidden when nothing is
+            due; the library card below still reports the zero. */}
+        {stats.due > 0 && (
+          <NextActionStrip
+            className="mt-4"
+            icon={Clock}
+            eyebrow={t("common.nextAction")}
+            title={stats.due === 1
+              ? t("flash.home.dueTitleOne")
+              : t("flash.home.dueTitle", { n: stats.due })}
+            description={[
+              stats.overdue === 1
+                ? t("flash.home.overdueCountOne")
+                : stats.overdue > 1 ? t("flash.home.overdueCount", { n: stats.overdue }) : null,
+              stats.dueToday === 1
+                ? t("flash.home.dueTodayCountOne")
+                : stats.dueToday > 1 ? t("flash.home.dueTodayCount", { n: stats.dueToday }) : null,
+              stats.dueNew === 1
+                ? t("flash.home.newCountOne")
+                : stats.dueNew > 1 ? t("flash.home.newCount", { n: stats.dueNew }) : null,
+            ].filter(Boolean).join(" · ")}
+            actionLabel={t("flash.home.reviewDue")}
+            actionAriaLabel={Math.min(stats.due, DECK_CAP_CHOICES[0]) === 1
+              ? t("flash.home.reviewDueAriaOne")
+              : t("flash.home.reviewDueAria", {
+                  n: Math.min(stats.due, DECK_CAP_CHOICES[0]),
+                })}
+            onAction={startDueReview}
+          />
+        )}
+
       </div>
     </div>
     );

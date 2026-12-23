@@ -40,6 +40,7 @@ import { remapSessionIndexMaps, type PackEntry, type SessionData, type StartCust
 const TRAIN_CAPS: Record<NextActionFamily, number> = { quiz: 10, written: 5 };
 
 export function QbankNextActionStrip({
+  className,
   activeSession,
   resumable,
   onResumeActive,
@@ -49,6 +50,9 @@ export function QbankNextActionStrip({
   items,
   onStartCustomSession,
 }: {
+  /** Placement spacing from the host tab (the strip now sits last, under
+   *  the tab's content, so the host owns the gap above it). */
+  className?: string;
   activeSession: SessionData | null;
   resumable: boolean;
   onResumeActive?: () => boolean;
@@ -290,11 +294,10 @@ export function QbankNextActionStrip({
   ) : null;
 
   return (
-    <section aria-label={t("qbank.next.title")} className="shrink-0 border-b border-border bg-background">
-      <div className="mx-auto w-full max-w-5xl space-y-3 px-4 py-3 md:px-6 lg:px-8">
+    <section aria-label={t("qbank.next.title")} className={cn("space-y-4", className)}>
         {resumeRow}
         {focusCards.length > 0 && (
-          <div className={cn("grid gap-3", focusCards.length > 1 && "sm:grid-cols-2")}>
+          <div className={cn("grid gap-4", focusCards.length > 1 && "sm:grid-cols-2")}>
             {focusCards.map((family) => {
               const topic = weakest[family]!;
               return (
@@ -324,7 +327,6 @@ export function QbankNextActionStrip({
             })}
           </div>
         )}
-      </div>
     </section>
   );
 }

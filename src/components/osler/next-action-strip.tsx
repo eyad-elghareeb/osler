@@ -10,9 +10,10 @@ import { haptic } from "@/lib/osler/native";
 
 /**
  * The one hub "next action" strip: one resumable/due/suggested thing,
- * named, with the button that starts it — so every hub (Q-Bank,
- * flashcards, OSCE, library, video) greets a returning student with the
- * next step instead of a catalogue. Callers own the data and the target;
+ * named, with the button that starts it. Every hub (Q-Bank, flashcards,
+ * OSCE, library, video) renders it LAST, under its content — the
+ * catalogue leads, the suggestion closes the page. Callers own the data
+ * and the target;
  * this owns the shape. In-flow (never a floating bar), so the page's own
  * safe-area padding owns the insets; the only motion is the press scale,
  * dropped under reduced-motion. On a phone the action wraps to its own
