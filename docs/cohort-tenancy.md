@@ -263,6 +263,15 @@ number that exists only in one cohort resolves only there, and another
 cohort's student is refused at the content gate before any bytes — for the
 pack, the manifest, text search and the number lookup alike.
 
+The qid index lifecycle is pinned in the question-reference section of
+`cloudflare/worker/src/__tests__/search-index.test.ts`: every item is keyed
+additively — bare number, stored form verbatim (a legacy `Q-1042`, a JSON
+number), and the pre-numbering path alias — the same keys the bundled
+manifest generator emits, so a ref resolves identically on both. Withdrawing
+the last pack in a category empties the index at withdrawal time, and a
+refresh that finds the manifest gone empties it too; the file is served to
+students directly, so a stale one would keep naming unpublished packs.
+
 `scripts/test-cohort-tenancy.mjs` bundles `tenant.ts` and `guest-credential.ts`
 and checks the five properties the wall rests on: host resolution, the default
 cohort's untouched keys, two cohorts never sharing a storage key, a credential

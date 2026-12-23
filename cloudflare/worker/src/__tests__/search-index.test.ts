@@ -719,7 +719,7 @@ describe("the question-reference index", () => {
     await env.CONTENT.delete(QID_KEY);
   });
 
-  it("prefers a stored question id over the alias, and covers prompts, EMQ stems and passage questions", async () => {
+  it("keys a stored id additively — verbatim, bare number and alias — and covers prompts, EMQ stems and passage questions", async () => {
     await env.CONTENT.delete(QID_KEY);
     const mixed: PackSpec = {
       uid: "quiz-ent-mock-01",
@@ -739,8 +739,12 @@ describe("the question-reference index", () => {
     expect(result.complete).toBe(true);
 
     const index = await readQidIndex();
+    // All three names for the same item: the stored form a paste carries,
+    // the bare number a typed search looks up, and the pre-numbering alias.
+    // Any one replacing the others is a ref that used to resolve and stops.
     expect(index!.entries["Q-1042"]).toEqual(["ent/mock-01", "q-e-001"]);
-    expect(index!.entries["ENT/MOCK-01#Q-E-001"]).toBeUndefined();
+    expect(index!.entries["1042"]).toEqual(["ent/mock-01", "q-e-001"]);
+    expect(index!.entries["ENT/MOCK-01#Q-E-001"]).toEqual(["ent/mock-01", "q-e-001"]);
     expect(index!.entries["ENT/MOCK-01#W1"]).toEqual(["ent/mock-01", "w1"]);
     expect(index!.entries["ENT/MOCK-01#E1"]).toEqual(["ent/mock-01", "e1"]);
     expect(index!.entries["ENT/MOCK-01#PQ1"]).toEqual(["ent/mock-01", "pq1"]);
@@ -781,12 +785,68 @@ describe("the question-reference index", () => {
 
     await env.CONTENT.delete(QID_KEY);
   });
+
+  it("answers a typed number for a qid stored as a JSON number", async () => {
+    await env.CONTENT.delete(QID_KEY);
+    const numeric: PackSpec = {
+      uid: "quiz-numeric-qid",
+      title: "Numeric",
+      path: "numeric/",
+      file: "questions.json",
+      data: {
+        type: "questions",
+        questions: [{ id: "n1", qid: 2002, question: "A stem.", options: ["a"], correct: 0 }],
+      },
+    };
+    await publish([numeric]);
+    const result = await refreshCategory(env, CATEGORY);
+    expect(result.complete).toBe(true);
+
+    const index = await readQidIndex();
+    expect(index!.entries["2002"]).toEqual(["numeric", "n1"]);
+    expect(index!.entries["NUMERIC#N1"]).toEqual(["numeric", "n1"]);
+
+    await env.CONTENT.delete(`content-files/${CATEGORY}/${numeric.path}${numeric.file}`);
+    await env.CONTENT.delete(QID_KEY);
+  });
+
+  it("empties the index when the last pack is withdrawn, without waiting for a refresh", async () => {
+    await publish([STEM_PACK]);
+    await refreshCategory(env, CATEGORY);
+    expect(Object.keys((await readQidIndex())!.entries).length).toBeGreaterThan(0);
+
+    // The unpublish hand-off: the new manifest lists nothing. The panel
+    // reads the index file directly, so it must stop naming the pack now.
+    await syncPublishedState(env, CATEGORY, [], "2", Date.now());
+    expect((await readQidIndex())!.entries).toEqual({});
+    await env.CONTENT.delete(QID_KEY);
+  });
+
+  it("empties the index on a refresh whose manifest is gone", async () => {
+    await publish([STEM_PACK]);
+    await refreshCategory(env, CATEGORY);
+    expect(Object.keys((await readQidIndex())!.entries).length).toBeGreaterThan(0);
+
+    // An operator deleted the manifest object itself. The refresh deletes
+    // the documents; the index file must not be left naming the packs.
+    await env.CONTENT.delete(MANIFEST_KEY);
+    const result = await refreshCategory(env, CATEGORY);
+    expect(result.complete).toBe(true);
+    expect(result.refs).toBe(0);
+    expect((await readQidIndex())!.entries).toEqual({});
+    await env.CONTENT.delete(QID_KEY);
+  });
 });
 
 describe("question-reference collection", () => {
   it("skips items with no id rather than inventing a positional key", () => {
     const refs = collectQuestionRefs({ questions: [{ id: "q1" }, { question: "no id" }] }, "pack/");
     expect(refs).toEqual([{ ref: "PACK#Q1", path: "pack", id: "q1" }]);
+  });
+
+  it("does not fold a padded legacy id into a bare number", () => {
+    const refs = collectQuestionRefs({ questions: [{ id: "q1", qid: "Q-007" }] }, "pack");
+    expect(refs.map((r) => r.ref).sort()).toEqual(["PACK#Q1", "Q-007"]);
   });
 
   it("is deterministic when two packs claim the same id", () => {

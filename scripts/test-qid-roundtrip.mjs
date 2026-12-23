@@ -148,6 +148,15 @@ check("the labelled forms narrow the space without changing the question", () =>
       const ref = normalizeQuestionRef(item.qid);
       if (ref !== item.qid) throw new Error(`normalizeQuestionRef("${item.qid}") returned ${JSON.stringify(ref)}`);
     }
+    // And the prefixed spellings a teacher writes must resolve through the
+    // builder, not just parse: "Q-9" pasted into the box lands on question 9.
+    for (const written of [`Q-${item.qid}`, `Q${item.qid}`]) {
+      const resolved = resolveQuestionRefs([written], index, "qbank");
+      const hit = resolved.found[0];
+      if (!hit || hit.path !== item.path || hit.id !== item.id) {
+        throw new Error(`"${written}" did not resolve to ${item.path}#${item.id}`);
+      }
+    }
   }
 });
 
