@@ -31,6 +31,8 @@ async function call(handler: typeof handleQuestionBankRoutes, method: string, pa
     r2Get: async () => null,
     auditLog: async () => {},
     now: () => clock,
+    cohort: "default",
+    cohortDefault: "default",
     newId: () => `qb-${crypto.randomUUID()}`,
   });
 }
@@ -190,5 +192,37 @@ describe("a question withdrawn while the bank stays open", () => {
     });
     expect(third!.status).toBe(200);
     expect((await third!.json<any>()).bankStats.answered).toBe(2);
+  });
+
+  it("never shows another cohort's bank, and ?cohort=all does not widen a student", async () => {
+    // A bank opened for a different cohort. The registry carries the cohort
+    // (migration 0038); the student path predates it, so this pins the scope
+    // the merge onto dev had to add.
+    const slug = `other-${crypto.randomUUID().slice(0, 8)}`;
+    const created = await call(handleQuestionBankRoutes, "POST", "/v1/admin/question-banks?cohort=2027", {
+      slug, name: slug, tableName: `bank_${slug.replace(/-/g, "_")}`,
+    });
+    const { bank: other } = await created!.json<any>();
+    await call(handleQuestionBankRoutes, "PATCH", `/v1/admin/question-banks/${other.id}?cohort=2027`, { status: "open" });
+    await env.DB.prepare(
+      `INSERT INTO ${other.tableName} (id, stem, options, correct, explanation, status, created_at, updated_at)
+       VALUES (?, 'Other cohort question?', '["A","B"]', '[0]', 'Because.', 'published', 1, 1)`,
+    ).bind(`${other.id}-q1`).run();
+
+    const listed = await (await call(handleQuestionBankStudentRoutes, "GET", "/v1/question-banks"))!.json<any>();
+    expect(listed.banks.map((b: any) => b.id)).not.toContain(other.id);
+    // The staff cross-cohort view is not a student switch.
+    const widened = await (await call(handleQuestionBankStudentRoutes, "GET", "/v1/question-banks?cohort=all"))!.json<any>();
+    expect(widened.banks.map((b: any) => b.id)).not.toContain(other.id);
+
+    const questions = await call(handleQuestionBankStudentRoutes, "GET", `/v1/question-banks/${other.id}/questions`);
+    expect(questions?.status).toBe(404);
+    const answered = await call(handleQuestionBankStudentRoutes, "POST", `/v1/question-banks/${other.id}/answer`, {
+      questionId: `${other.id}-q1`, chosen: [0],
+    });
+    expect(answered?.status).toBe(404);
+    const attempts = await env.DB.prepare("SELECT COUNT(*) AS n FROM question_bank_attempts WHERE bank_id = ?")
+      .bind(other.id).first<{ n: number }>();
+    expect(Number(attempts?.n)).toBe(0);
   });
 });

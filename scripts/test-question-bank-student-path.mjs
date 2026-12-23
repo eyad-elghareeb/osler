@@ -66,6 +66,14 @@ check(/qbank\.banks\.unavailable/.test(en) && /qbank\.banks\.unavailable/.test(a
 const cloud = readFileSync("src/lib/osler/cloud.ts", "utf8");
 check(/available: boolean;/.test(cloud), "the client type carries available");
 
+// ── a student sees only their own cohort's banks ──────────────────────────
+// The registry is cohort-scoped (migration 0038) and the student path
+// predates it. The scope is the request's cohort, never one the request
+// names: ?cohort=all is the staff view and must not widen a student.
+check(/bankCohortScope\(ctx\)/.test(listSection), "the bank list is scoped to the request's cohort");
+check((src.match(/rowInScope\(bank, bankCohortScope\(ctx\)\)/g) ?? []).length === 2, "questions and answering both refuse another cohort's bank");
+check(!/bankCohortScope\(ctx, ctx\.url\.searchParams/.test(src.slice(src.indexOf("Student read path"))), "the student path never honours a cohort the request names");
+
 if (failures.length) {
   console.error(`FAIL - ${failures.length} student path problem(s):`);
   for (const f of failures) console.error(`  - ${f}`);

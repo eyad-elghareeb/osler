@@ -793,12 +793,19 @@ async function questions(ctx: QuestionBankCtx, id: string, questionId: string | 
  *  - a student's own rate is computed for the bank they are sitting, filtered
  *    by bank_id. Stats are per bank by his decision, so there is no cross-bank
  *    figure to compute, and none is offered.
+ *  - a bank belongs to a cohort (migration 0038), and a student sees only
+ *    their own cohort's banks. The scope is the request's cohort and nothing
+ *    the request names: `?cohort=all` is the staff view on the admin routes
+ *    and is never honoured here, so a student cannot widen their own list.
+ *    A bank in another cohort answers 404, the same as a bank that does not
+ *    exist, so the difference does not leak which ids exist elsewhere.
  */
 
 async function openBanksForStudent(ctx: QuestionBankCtx): Promise<Response> {
   const db = questionBankDb(ctx.env, "DB");
   if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
-  const rows = await db.prepare("SELECT * FROM question_banks WHERE status = 'open' ORDER BY name").all<QuestionBankRow>();
+  const scope = bankCohortScope(ctx);
+  const rows = await db.prepare(`SELECT * FROM question_banks WHERE status = 'open'${scope.clause} ORDER BY name`).bind(...scope.params).all<QuestionBankRow>();
   const banks = await Promise.all(
     (rows.results ?? []).map(async (row) => {
       const bankDb = questionBankDb(ctx.env, row.db_binding);
@@ -828,7 +835,7 @@ async function studentQuestions(ctx: QuestionBankCtx, id: string): Promise<Respo
   const db = questionBankDb(ctx.env, "DB");
   if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const bank = await db.prepare("SELECT * FROM question_banks WHERE id = ? AND status = 'open'").bind(id).first<QuestionBankRow>();
-  if (!bank) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
+  if (!bank || !rowInScope(bank, bankCohortScope(ctx))) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
   const bankDb = questionBankDb(ctx.env, bank.db_binding);
   if (!bankDb || !QUESTION_BANK_TABLE_PATTERN.test(bank.table_name)) {
     return ctx.json({ error: "This bank is not available right now", code: "bank_unavailable" }, 503, ctx.origin, ctx.log);
@@ -883,7 +890,7 @@ async function answerQuestion(ctx: QuestionBankCtx, id: string): Promise<Respons
   const db = questionBankDb(ctx.env, "DB");
   if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const bank = await db.prepare("SELECT * FROM question_banks WHERE id = ? AND status = 'open'").bind(id).first<QuestionBankRow>();
-  if (!bank) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
+  if (!bank || !rowInScope(bank, bankCohortScope(ctx))) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
   const bankDb = questionBankDb(ctx.env, bank.db_binding);
   if (!bankDb || !QUESTION_BANK_TABLE_PATTERN.test(bank.table_name)) {
     return ctx.json({ error: "This bank is not available right now", code: "bank_unavailable" }, 503, ctx.origin, ctx.log);

@@ -75,6 +75,8 @@ async function call(handler: typeof handleQuestionBankRoutes, method: string, pa
     r2Get: async () => null,
     auditLog: async () => {},
     now: () => clock,
+    cohort: "default",
+    cohortDefault: "default",
     newId: () => `qb-${crypto.randomUUID()}`,
   });
 }

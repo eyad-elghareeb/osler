@@ -78,6 +78,8 @@ function ctxWith(db: D1Database, handlerPath: string, method: string, body?: unk
     r2Get: async () => null,
     auditLog: async () => {},
     now: () => clock,
+    cohort: "default",
+    cohortDefault: "default",
     newId: () => `qb-${crypto.randomUUID()}`,
   } as any;
 }
