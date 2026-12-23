@@ -123,6 +123,22 @@ check("an answer the API did not return is an error naming it, never a zero", ()
   eq(mapped.evaluation, undefined, "no verdict may be invented");
 });
 
+check("a probability outside 0..1 is a missing answer, not a verdict", () => {
+  for (const noul of [1.5, -0.2, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const mapped = mod.mapDecisionResponse(
+      { answers: { c0: { type: "noul", noul }, score: { type: "score", score: 2 } } },
+      1,
+    );
+    ok(mapped.error, `noul=${noul} has to fail the mapping`);
+    eq(mapped.evaluation, undefined, "no verdict may be invented");
+  }
+  const badScore = mod.mapDecisionResponse(
+    { answers: { c0: { type: "noul", noul: 0.9 }, score: { type: "score", score: Number.NaN } } },
+    1,
+  );
+  ok(badScore.error, "a non-finite level has to fail the mapping");
+});
+
 check("no answers at all is an error, not an empty verdict", () => {
   const mapped = mod.mapDecisionResponse({ usage: { total_output_tokens: 0 } }, 2);
   ok(mapped.error, "a response with no answers has to fail");
