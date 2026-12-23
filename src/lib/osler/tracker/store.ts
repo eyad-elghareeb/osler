@@ -626,12 +626,6 @@ export function useTracker(): TrackerState {
   };
 }
 
-/* ── Group-by options for the segmented control (status/subject/due/fields) ── */
-
-export function boardGroupOptions(board: TrackerBoard): TrackerGroupBy[] {
-  return ["status", "subject", "due", ...board.fields.map((f) => `field:${f.id}` as TrackerGroupBy)];
-}
-
 /* ── ids (tracker-scoped, sub-ms-unique) ────────────────────────────── */
 
 let seq = 0;

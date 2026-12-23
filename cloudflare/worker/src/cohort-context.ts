@@ -553,10 +553,6 @@ export function scopeFromPath(pathname: string): { cohortId: string | null; seme
   return { cohortId: normalizeCohortId(match[1]), semesterId: match[2] ? normalizeSemesterId(match[2]) : null };
 }
 
-export function cohortFromPath(pathname: string): string | null {
-  return scopeFromPath(pathname).cohortId;
-}
-
 /** Strip both segments, so the route table below sees the path it always saw:
  *  `/c/4/s/7/v1/content/x` → `/v1/content/x`. */
 export function pathWithoutCohort(pathname: string): string {

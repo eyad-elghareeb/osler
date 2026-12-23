@@ -11,4 +11,3 @@ export function savePairingSecret(secret: string): void {
 export function clearPairingSecret(): void {
   try { removeLocal(KEY); } catch { /* ignore */ }
 }
-export const PAIRING_STORAGE_KEY = KEY;

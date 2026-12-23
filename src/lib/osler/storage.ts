@@ -78,14 +78,8 @@ import { folderContains } from "./folder-tree";
 import { localCacheRegistry } from "./local-store";
 import { clearAllBaselines } from "./sync-baseline";
 
-
 /** Local account namespace for data that must never cross account boundaries. */
 let activeAccountScope = "guest";
-
-/** The current local account scope. Guest data is intentionally device-local. */
-export function getActiveAccountScope(): string {
-  return activeAccountScope;
-}
 
 /** Namespace a local key by the active account. */
 export function accountScopedKey(key: string): string {
@@ -519,7 +513,6 @@ export type SyncKind = (typeof SYNC_KINDS)[number];
 
 /* ── IndexedDB helpers ──────────────────────────────────────────────── */
 
-
 /** Rough JSON-size estimate of an arbitrary value (strings, arrays, plain
  *  objects, primitives). Used to enforce import caps before touching IDB —
  *  not a byte-perfect measurement, but it's O(n) and bounds the same
@@ -544,7 +537,6 @@ function byteSizeOf(value: unknown, seen: WeakSet<object> = new WeakSet()): numb
   }
   return n;
 }
-
 
 /** Wipe every Osler IndexedDB store at once. Used by the danger-zone "reset
  *  all local data" button. The whole IDBDatabase is deleted and re-opened
@@ -578,7 +570,6 @@ async function deleteEntireDatabase(): Promise<void> {
   // added later cannot be forgotten the way folders and flashcard settings were.
   localCacheRegistry.resetAll();
 }
-
 
 /** Raw copy of local data taken by `storage.snapshotLocal()`. */
 export interface LocalBackup {
@@ -623,8 +614,6 @@ function summarizeProgress(uid: string, records: QuestionRecord[]): PackProgress
     lastAttempt,
   };
 }
-
-
 
 /* ── Merge helpers (shared by cloud snapshot merge) ─────────────────── */
 
@@ -2096,19 +2085,6 @@ export interface DataSummary {
   settings: DataSummaryKind;
 }
 
-export const EMPTY_DATA_SUMMARY: DataSummary = {
-  annotations: { count: 0, latestTimestamp: 0 },
-  bookmarks: { count: 0, latestTimestamp: 0 },
-  tracker: { count: 0, latestTimestamp: 0 },
-  settings: { count: 0, latestTimestamp: 0 },
-  qbank: { count: 0, latestTimestamp: 0 },
-  flashcards: { count: 0, latestTimestamp: 0 },
-  sessions: { count: 0, latestTimestamp: 0 },
-  notes: { count: 0, latestTimestamp: 0 },
-  articleHighlights: { count: 0, latestTimestamp: 0 },
-  achievements: { count: 0, latestTimestamp: 0 },
-};
-
 /** Heuristic: does this summary contain any non-trivial local data? Used
  *  to skip the conflict prompt when the device is effectively empty. */
 export function hasLocalData(summary: DataSummary): boolean {
@@ -2276,7 +2252,6 @@ export const articleHighlights = {
     dispatchChange("osler-article-highlights-changed");
   },
 };
-
 
 /* ── Flashcard Review Data (spaced repetition) ──────────────────────── */
 

@@ -430,11 +430,6 @@ export async function listMyTickets(): Promise<SupportTicket[]> {
  *  async (code-split), so senders retry delivery a few times. */
 export const OPEN_SUPPORT_THREAD_EVENT = "osler-open-support-thread";
 
-export function openSupportThread(threadId: string): void {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent(OPEN_SUPPORT_THREAD_EVENT, { detail: { threadId } }));
-}
-
 /** Root thread id for a ticket — follow-ups point at the first report. */
 export function ticketThreadId(ticket: Pick<SupportTicket, "id" | "context" | "threadId">): string {
   return ticket.threadId ?? ticket.context?.threadId ?? ticket.id;

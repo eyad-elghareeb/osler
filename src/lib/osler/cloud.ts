@@ -100,7 +100,6 @@ export interface AuthResponse extends CloudSession {
   refreshExpiresAt?: number;
 }
 
-
 export class CloudApiError extends Error {
   constructor(
     public readonly status: number,
@@ -1678,13 +1677,6 @@ export async function fetchSupportThreads(cursor = "", accessTokens: Record<stri
   if (cursor) qs.set("cursor", cursor);
   return request<{ threads: SupportThreadSummary[]; nextCursor: string | null }>(`/v1/support/threads?${qs}`, {}, session.token);
 }
-
-export async function fetchSupportThread(threadId: string, accessToken?: string): Promise<SupportThreadResponse | null> {
-  const session = readCloudSession();
-  if (!session && !accessToken) return null;
-  return request<SupportThreadResponse>(`/v1/support/threads/${encodeURIComponent(threadId)}`, {}, session?.token, accessToken ? { "x-support-token": accessToken } : undefined);
-}
-
 
 /** The signed-in user's tickets. Returns null when there is no cloud session
  *  (guests keep their receipts locally only). Throws on transport failure. */

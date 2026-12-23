@@ -869,10 +869,6 @@ export function findNodeByUid(nodes: ContentTreeNode[], uid: string): ContentTre
   return null;
 }
 
-/* ── Type guards ────────────────────────────────────────────────────── */
-export function isQuiz(c: AnyContent): c is QuizContent {
-  return c.type === "quiz";
-}
 export function isBank(c: AnyContent): c is BankContent {
   return c.type === "bank";
 }
@@ -881,15 +877,6 @@ export function isFlashcard(c: AnyContent): c is FlashcardContent {
 }
 export function isWritten(c: AnyContent): c is WrittenContent {
   return c.type === "written";
-}
-export function isOsce(c: AnyContent): c is OsceContent {
-  return c.type === "osce";
-}
-export function isVideo(c: AnyContent): c is VideoContent {
-  return c.type === "video";
-}
-export function isMixed(c: AnyContent): c is MixedContent {
-  return c.type === "mixed";
 }
 export function isExam(c: AnyContent): c is ExamContent {
   return c.type === "exam";

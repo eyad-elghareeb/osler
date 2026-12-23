@@ -63,18 +63,6 @@ export function poolToFullQuestions(
   }));
 }
 
-/** Every distinct tag across a pool, sorted, upper-cased duplicates merged. */
-export function collectPoolTags(pool: PoolQuestion[]): string[] {
-  const set = new Set<string>();
-  for (const q of pool) {
-    for (const tag of q.tags ?? []) {
-      const trimmed = tag.trim();
-      if (trimmed) set.add(trimmed);
-    }
-  }
-  return [...set].sort((a, b) => a.localeCompare(b));
-}
-
 /**
  * Resolve a pack's chapters against a question pool.
  *
@@ -235,27 +223,6 @@ export function stripChapters(part: AdvancedPdfPart): AdvancedPdfPart {
 }
 
 /**
- * Split a flat pool into blocks of `size` questions.
- *
- * Used when a pack declares no chapters and the admin asked for block
- * chapters — the house standard for packs over 20 questions is a chapter
- * per block of 20, and the booklet mirrors it.
- */
-export function blockChapters(pool: PoolQuestion[], size = 20, prefix = "Block"): AdvancedPdfChapter[] {
-  if (pool.length === 0) return [];
-  const out: AdvancedPdfChapter[] = [];
-  for (let i = 0; i < pool.length; i += size) {
-    const slice = pool.slice(i, i + size);
-    out.push({
-      id: `${prefix.toLowerCase()}-${Math.floor(i / size) + 1}`,
-      title: `${prefix} ${Math.floor(i / size) + 1}`,
-      questions: poolToFullQuestions(slice),
-    });
-  }
-  return out;
-}
-
-/**
  * Regroup a part's questions into chapters of exactly `size` questions.
  *
  * The admin's "chapter size" option (1 / 10 / 20 / 50) splits the part's
@@ -314,10 +281,3 @@ export function totalQuestions(parts: AdvancedPdfPart[]): number {
   return parts.reduce((n, p) => n + p.chapters.reduce((m, c) => m + c.questions.length, 0), 0);
 }
 
-/**
- * The content tree node that owns a pack — used to resolve the pack's
- * category folder so the booklet can label each part with its category.
- */
-export function categoryOfNode(node: ContentTreeNode): string {
-  return node.path?.split("/")[0] ?? "";
-}

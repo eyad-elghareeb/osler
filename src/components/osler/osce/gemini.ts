@@ -27,7 +27,6 @@ export const STORAGE = {
 
 export const API_KEY = "osler_gemini_api_key";
 export const API_MODEL = "osler_gemini_model";
-export const API_MAX_WAIT = "osler_gemini_max_wait";
 export const LIVE_MODEL_KEY = "osler_osce_live_model";
 
 // The streaming caller below resolves the base at request time so a gateway

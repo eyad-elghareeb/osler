@@ -105,10 +105,6 @@ export async function loadPdfFonts(): Promise<void> {
   return inFlight;
 }
 
-export function pdfFontsLoaded(): boolean {
-  return cache !== null && cache.size > 0;
-}
-
 /**
  * Registers every cached font family/style into a jsPDF document.
  * Returns `true` if fonts were available to register, `false` if the

@@ -151,17 +151,6 @@ export function saveBindings(bindings: Record<string, string>): boolean {
   }
 }
 
-export function resetBindings(): Record<string, string> {
-  const d = defaultBindings();
-  if (typeof window !== "undefined") {
-    try {
-      removeLocal(STORAGE_KEY);
-      window.dispatchEvent(new CustomEvent("osler:shortcuts-changed"));
-    } catch {}
-  }
-  return d;
-}
-
 export interface ParsedChord {
   mod: boolean;
   shift: boolean;

@@ -17,7 +17,6 @@ export const P2P_PREFIX = "QTF:";
 export const P2P_END = "QTF:END";
 
 export const P2P_CHUNK_SIZE = 16_384;
-export const MQTT_RELAY_MAX = 262_144;
 
 /** Hard size cap on the wire-format payload — protects against OOM / main-
  *  thread freeze when an oversized or hostile packet is decoded. The cap is

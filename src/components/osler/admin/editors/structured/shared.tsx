@@ -21,7 +21,6 @@ import { BlocksPanel } from "@/components/osler/admin/editors/blocks-panel";
 import { AnimatedDisclosure } from "@/components/osler/ui-primitives";
 import { reidItem, useItemClipboard, freshId, type ItemKind } from "@/components/osler/admin/editors/item-clipboard";
 
-
 /**
  * Structured content editors — full React port of
  * tauri-admin/frontend/views/content-editor.js.
@@ -32,19 +31,6 @@ import { reidItem, useItemClipboard, freshId, type ItemKind } from "@/components
  * `images/<name>` convention as the student app — uploads land in the
  * content_object's R2 folder via the adminApi.uploadFile helper.
  */
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // Milkdown is a heavyweight WYSIWYG framework that this module only needs
 // for rich-text fields. Loading it lazily keeps the entire @milkdown/* stack
@@ -57,11 +43,6 @@ export const MilkdownEditor = dynamic(
     loading: () => <div className="h-24 rounded-lg bg-muted/40 animate-pulse" />,
   },
 );
-
-
-
-
-
 
 // ── Shared types ───────────────────────────────────────────────────────────
 
@@ -152,12 +133,6 @@ export const CollapseContext = React.createContext<{
   expandAll: () => void;
   total: number;
 }>({ collapsed: {}, toggle: () => {}, collapseAll: () => {}, expandAll: () => {}, total: 0 });
-
-/** Lists longer than this mount their rows folded (kept for the existing
- *  "large bank" commentary + anyone importing the constant). All lists now
- *  seed collapsed regardless of size — the constant only documents the
- *  point at which every row would otherwise mount. */
-export const LARGE_LIST = 30;
 
 /** Collapsed-row title suffix: a short single-line preview of the question
  *  text, so a bank with hundreds of collapsed rows is still navigable. */
@@ -1224,15 +1199,6 @@ export interface ArticleMetaDraft {
   lang: "en" | "ar";
 }
 
-export const EMPTY_META_DRAFT: ArticleMetaDraft = {
-  title: "",
-  specialty: "",
-  system: "",
-  readTimeMin: "",
-  tags: [],
-  lang: "en",
-};
-
 export function metaDraftFrom(fields: Record<string, unknown>, sidecar: Record<string, unknown> | null | undefined): ArticleMetaDraft {
   const pick = (key: string) => String(sidecar?.[key] ?? fields[key] ?? "").trim();
   const rt = sidecar?.readTimeMin ?? fields.readTimeMin;
@@ -1615,64 +1581,6 @@ export function ImageListField({
           fileName={arr[previewIdx].src.split("/").pop()}
         />
       )}
-    </Field>
-  );
-}
-
-// ── String list (one per line) ─────────────────────────────────────────────
-
-export function StringListField({
-  label,
-  items,
-  onChange,
-  readOnly,
-  placeholder,
-  hint,
-}: {
-  label: string;
-  items: string[];
-  onChange: (next: string[]) => void;
-  readOnly?: boolean;
-  placeholder?: string;
-  hint?: string;
-}) {
-  const { t } = useI18n();
-  return (
-    <Field label={label} hint={hint}>
-      <div className="space-y-1.5">
-        {items.map((item, i) => (
-          <div key={i} className="flex items-center gap-2">
-            <Input
-              value={item}
-              onChange={(e) => onChange(items.map((it, idx) => (idx === i ? e.target.value : it)))}
-              readOnly={readOnly}
-              placeholder={placeholder}
-            />
-            {!readOnly && (
-              <Button
-                size="iconSm"
-                variant="ghost"
-                className="text-destructive hover:text-destructive hover:bg-destructive/10"
-                onClick={() => onChange(items.filter((_, idx) => idx !== i))}
-                aria-label={t("admin.structured.removeItem")}
-              >
-                <Trash2 className="size-3.5" />
-              </Button>
-            )}
-          </div>
-        ))}
-        {!readOnly && (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => onChange([...items, ""])}
-            className="text-xs"
-          >
-            <Plus className="size-3 me-1" />
-            Add {label.toLowerCase()}
-          </Button>
-        )}
-      </div>
     </Field>
   );
 }

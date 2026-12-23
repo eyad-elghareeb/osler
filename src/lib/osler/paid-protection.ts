@@ -71,15 +71,6 @@ export function notePaidResponse(response: Response): void {
   publish({ paid: true, protection });
 }
 
-export function currentPaidState(): PaidState {
-  return state;
-}
-
-/** Test seam: reset between cases. */
-export function __resetPaidStateForTests(): void {
-  publish(OPEN);
-}
-
 /**
  * Apply the switches for as long as a paid page is on screen.
  *
