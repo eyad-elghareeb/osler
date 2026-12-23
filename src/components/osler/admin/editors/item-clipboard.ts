@@ -246,13 +246,6 @@ function pluckList(parsed: unknown): unknown[] {
   return obj && Object.keys(obj).length ? [obj] : [];
 }
 
-/* ────────────────────────── React binding ──────────────────────── */
-
-/** Test hook — clears the module mirror. */
-export function __resetItemClipboardMirror(): void {
-  mirror.envelope = null;
-}
-
 /**
  * Clipboard state for one editor list.
  *

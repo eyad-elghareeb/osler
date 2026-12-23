@@ -74,6 +74,3 @@ export function recallScroll(key: string): number | null {
   }
 }
 
-export function forgetScroll(key: string): void {
-  rememberScroll(key, 0);
-}

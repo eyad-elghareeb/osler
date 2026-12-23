@@ -124,10 +124,6 @@ const FAST_SYSTEM_PROMPT = [
   "Do not write any prose. The score and the rubric decisions are the whole answer.",
 ].join("\n");
 
-export function getGradingModels() {
-  return GRADING_MODELS;
-}
-
 const STORAGE_KEYS = {
   apiKey: "osler_gemini_api_key",
   model: "osler_gemini_model",
@@ -143,10 +139,6 @@ export function setApiKey(key: string): boolean {
   return writeLocal(STORAGE_KEYS.apiKey, key);
 }
 
-export function clearApiKey(): boolean {
-  return removeLocal(STORAGE_KEYS.apiKey);
-}
-
 export function getSelectedModel(): string {
   if (typeof window === "undefined") return DEFAULT_GEMINI_MODEL;
   const stored = readLocal(STORAGE_KEYS.model);
@@ -158,10 +150,6 @@ export function getSelectedModel(): string {
   } catch {
     return DEFAULT_GEMINI_MODEL;
   }
-}
-
-export function setSelectedModel(modelId: string): boolean {
-  return writeLocal(STORAGE_KEYS.model, modelId);
 }
 
 /** Exported for the test that pins the rubric numbering (see below). */

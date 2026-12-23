@@ -71,10 +71,6 @@ export interface ContentReader {
 
 export const ANONYMOUS_READER: ContentReader = { kind: "anonymous", userId: null, role: null, cohort: null };
 
-export function staffReader(userId: string | null, role: string | null, cohort: string | null, semester: string | null = null): ContentReader {
-  return { kind: "staff", userId, role, cohort, semester };
-}
-
 /** Structural subset of a session row this module needs. */
 export interface ReaderSession {
   user: { id: string; role: string; cohort_id?: string | null; semester_id?: string | null };

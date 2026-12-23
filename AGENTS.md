@@ -44,7 +44,7 @@
     - **`@/lib/osler/storage`** — for any persistent state. Never touch `localStorage` or IndexedDB directly.
     - **`@/lib/osler/cloud`** — for Cloudflare Worker account sessions, Google OAuth, profile/password updates, data export, account deletion, and automated cloud sync. Never bypass `cloud.ts` or make direct fetch calls to the Worker endpoints outside of it.
     - **`@/lib/osler/sync`** — for P2P cross-device sync. Never open a new PeerJS / MQTT channel outside the existing `NetworkTransport`.
-    - **`@tanstack/react-query`** + **`zustand`** are in deps but largely unused. Prefer the existing `storage` singleton + React local state unless a feature genuinely needs query caching or cross-component stores.
+    - Prefer the existing `storage` singleton + React local state; there is no query-cache or global-store library in deps.
     - If a third-party library in `package.json` already solves the problem, use it. Do not add a new dependency when an existing one covers the case.
 
 16. **Plan before executing.** Before writing any code:
@@ -588,7 +588,7 @@ The UI language selector and the content-language filter both derive their optio
 - `src/components/osler/admin/editors/` — the admin structured editors. `item-clipboard.ts` (copy/duplicate/paste envelope + id re-stamping) and `blocks.ts` / `blocks-panel.tsx` (20-item chapter splitting) are framework-free logic; `structured/shared.tsx` holds the shared row primitives and `structured/*.tsx` the eight per-engine editors.
 - `src/components/osler/admin/` — admin panel (content studio, review queue, users, tickets, audit, analytics, settings)
 - `src/components/osler/` — app-specific components (including `pdf-export-dialog.tsx` for PDF customization)
-- `src/components/ui/` — shadcn/ui primitives (49 files, do not add custom logic here)
+- `src/components/ui/` — shadcn/ui primitives (27 files, do not add custom logic here)
 - `src/lib/osler/` — business logic, types, data loading, storage, grading. Larger subsystems are folder modules with a single public barrel — e.g. the PDF engine lives in `src/lib/osler/pdf/` (`tokens` / `text` / `fonts` / `icons` / `layout` / `types` / `doc` / `generators/*`, lazy-loaded via `index.ts`). See also `arabic.ts`, `pdf-fonts.ts`.
 - `src/hooks/` — shared React hooks: `useContentTree`, `useArticleHighlighter`, `useGestures`, `useContentCache`, `useQuizSettings`, `useResizableSidebar`, `useShortcuts` (`useShortcutBindings` / `useShortcutListener` / `useShortcutSequenceReset`), `useSwipeBackDismiss`, `useSwipeTabs`, `useToast`, `usePlatform`, `useMobile`, `useNative`, `useCountUp`
 - `public/osler-content/` — folder-based content (see Content system)
@@ -645,7 +645,7 @@ The UI language selector and the content-language filter both derive their optio
 - Component-local state with `React.useState` for UI state
 - `storage` singleton (IndexedDB-backed reactive store with in-memory cache) for progress and user data
 - `React.useReducer` only for complex state machines within a component
-- Avoid global state libraries — zustand is available in deps but not used
+- Avoid global state libraries — none is in deps
 
 ### i18n & RTL
 
@@ -695,7 +695,7 @@ Learn sub-views (Library, Flashcards, OSCE, Videos) support iOS-style swipe-back
 
 ### Testing
 
-- **The gate is `npm run prebuild`** — it runs every `test:*` and `audit:*` script in `package.json` (about 140 of them) in one sweep. `npx tsc --noEmit` and `npx eslint <files>` run alongside it.
+- **The gate is `npm run prebuild`** — it runs the `prebuild:chain` list in `package.json` (206 steps) in one sweep through `scripts/run-chain.mjs`, which resolves `npm run <alias>` steps without spawning npm per step and times every step. `npx tsc --noEmit` and `npx eslint <files>` run alongside it.
 - **The worker has its own vitest suite** under `cloudflare/worker` (`npm test` there), separate from the root sweep.
 - **CI lives in `.github/workflows/`** — `ci.yml` on every push, plus `deploy.yml`, `migrate.yml`, `release.yml` and `update.yml`, guarded to `main` by `scripts/deploy-guard.mjs` and `scripts/migrate-guard.mjs`.
 
@@ -841,7 +841,7 @@ existing scripts/endpoints rather than reimplementing them.
 
 ## Build Quirks
 
-- `next.config.ts`: `output: "export"`, `trailingSlash: true`, `images.unoptimized: true`, `typescript: { ignoreBuildErrors: true }`, `reactStrictMode: false`
+- `next.config.ts`: `output: "export"`, `trailingSlash: true`, `images.unoptimized: true`, no `typescript.ignoreBuildErrors` (type errors fail the build), `reactStrictMode: false`
 - Build produces `out/` (static export) — the `start` script serves it via `npx serve out -p 3000`
 - The service worker is built separately by `scripts/build-sw.js` (esbuild) into `public/sw.js`, before `next build` runs
 - Deployment via Cloudflare Pages (`npm run deploy:pages`) + Cloudflare Worker (`npm run deploy:worker`); see `docs/cloudflare-static-worker.md`

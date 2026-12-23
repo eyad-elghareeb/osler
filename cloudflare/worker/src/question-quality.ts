@@ -66,11 +66,6 @@ export const QQ_SKIP_RATE = 0.25;
 /** Share of attempts that flagged the item before it reads as disputed. */
 export const QQ_FLAG_RATE = 0.1;
 
-/** Timing: an item slower than this multiple of the pack median is an outlier. */
-export const QQ_SLOW_ITEM_FACTOR = 3;
-/** Below this many ms with a below-half p-value the item looks like guessing. */
-export const QQ_FAST_ITEM_MS = 15_000;
-
 /** Score deciles used for the discrimination matrix and the upper band.
  *  The upper band is the top three deciles (~top 30%), the streaming
  *  equivalent of the classic 27% upper group: incremental counters cannot know

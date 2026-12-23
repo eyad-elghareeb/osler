@@ -65,20 +65,6 @@ export function useMediaPermissions(kinds: MediaPermissionKind[]): {
   return { states, request };
 }
 
-/* ── Document visibility (used by wake-lock + viewport helpers) ──── */
-
-export function useDocumentVisibility(): "visible" | "hidden" {
-  const [state, setState] = React.useState<"visible" | "hidden">(
-    typeof document !== "undefined" ? (document.visibilityState as "visible" | "hidden") : "visible"
-  );
-  React.useEffect(() => {
-    const handler = () => setState(document.visibilityState as "visible" | "hidden");
-    document.addEventListener("visibilitychange", handler);
-    return () => document.removeEventListener("visibilitychange", handler);
-  }, []);
-  return state;
-}
-
 /* ── Window Controls Overlay ─────────────────────────────────────── */
 
 /**

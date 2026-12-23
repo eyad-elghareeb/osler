@@ -60,7 +60,11 @@ function scriptsIn(chain, seen = new Set(), depth = 0) {
 }
 
 const inBuild = scriptsIn(pkg.scripts.build);
-const inPrebuild = scriptsIn(pkg.scripts.prebuild);
+// prebuild itself is the chain runner; the gate list it executes lives in
+// prebuild:chain, so that is the chain the claim rule expands. Reading
+// pkg.scripts.prebuild here would see only the runner and every gate
+// behind it would escape the rule.
+const inPrebuild = scriptsIn(pkg.scripts["prebuild:chain"] || pkg.scripts.prebuild);
 const all = [...new Set([...inPrebuild, ...inBuild])];
 
 const baselinePath = resolve(ROOT, BASELINE);

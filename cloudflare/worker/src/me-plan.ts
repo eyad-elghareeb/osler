@@ -61,10 +61,4 @@ export function planViewFor(access: ResolvedAccess, baseStorageBytes: number): P
   };
 }
 
-/** Billing configured but nothing live: the screen still owes the student the
- *  free tier and any pack they own. */
-export function emptyBillingView(): PlanView {
-  return { plan: null, ai: null, storage: null, packs: [] };
-}
-
 export type { BillingSettings };

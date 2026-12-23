@@ -183,14 +183,3 @@ export function renderMermaidInFrame(code: string, options: MermaidRenderOptions
   });
 }
 
-/** Test seam: drop the frame so a fresh document starts clean. */
-export function resetMermaidFrame(): void {
-  if (!state) return;
-  try {
-    state.iframe.remove();
-  } catch {
-    /* already detached */
-  }
-  for (const [, entry] of state.pending) clearTimeout(entry.timer);
-  state = null;
-}

@@ -471,8 +471,3 @@ export async function loadAccessSettings(env: Env, nowMs: number = Date.now()): 
   }
 }
 
-/** Tests and the admin's policy write use this so a flip takes effect on the
- *  next request rather than up to 30 seconds later. */
-export function resetAccessPolicyCache(): void {
-  policyCache = null;
-}

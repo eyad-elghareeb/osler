@@ -506,29 +506,6 @@ export const MODULES = [
   },
 ];
 
-/**
- * Capabilities that LOOK like modules and are not.
- *
- * The test is measurable, not aesthetic: leaving a module out has to shrink the
- * bundle (scripts/modules/measure.mjs). These two fail that test by
- * construction, so they are config flags, not switches:
- *
- *  - `audit`: every admin mutation calls it (admin.ts, exams.ts, ai.ts,
- *    qbank-analysis.ts, question-banks.ts, cron.ts). An optional audit module
- *    would be imported by all of them, so turning it off would remove nothing —
- *    it lives in `accounts` and is always on.
- *  - `autoCards` (the "make a card from this question" rule): it is a branch in
- *    the attempts ingest, a handful of lines next to `fsrs`. It is a flag on
- *    `fsrs`, and the user-facing button is part of the review UI.
- *
- * Anything else that measures zero on the gate gets demoted the same way rather
- * than shipped as a switch that lies.
- */
-export const CONFIG_CANDIDATES = [
-  { id: "audit", reason: "called by every admin path; stripping removes nothing" },
-  { id: "autoCards", reason: "a branch in the attempts ingest next to fsrs" },
-];
-
 export const MANDATORY = MODULES.filter((m) => m.kind === "mandatory").map((m) => m.id);
 
 /**

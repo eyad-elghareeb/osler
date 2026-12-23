@@ -38,29 +38,6 @@ export const BEHAVIOUR_VERBS = [
   "submits",
 ];
 
-/**
- * Verbs deliberately NOT on the list, recorded here so the omission is a
- * decision a reader can see rather than a gap they have to guess at.
- *
- *   source facts an audit is allowed to claim:
- *     exists, declared, exported, imported, defined, spread, re-exported
- *   too generic - they would make the lint noise rather than signal:
- *     is, has, contains, includes, matches, passes
- *   ambiguous between structure and behaviour, which a lint cannot decide:
- *     guards, prevents, allows, supports, keeps, holds, owns, enforces
- *   modality:
- *     must, should
- *
- * THE HONEST GAP: a behaviour verb that is not in the set - "dismisses", "tears
- * down", "lands", "settles" - passes this rule. That is a limit of the approach,
- * not an oversight, and it is why the set is closed rather than "any verb that
- * sounds behavioural": a reviewer reading the claim is still the check for
- * those, and the list above is what they should compare against.
- */
-export const ALLOWED_SOURCE_FACTS = [
-  "exists", "declared", "exported", "imported", "defined", "spread", "re-exported",
-];
-
 export const NOT_VERBS = {
   "too generic": ["is", "has", "contains", "includes", "matches", "passes"],
   ambiguous: ["guards", "prevents", "allows", "supports", "keeps", "holds", "owns", "enforces"],

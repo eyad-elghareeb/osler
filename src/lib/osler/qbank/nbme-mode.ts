@@ -18,10 +18,7 @@
  * counts and gets numbers back.
  */
 
-/** The block sizes the real exam uses in its own practice material. 40 is the
- *  common one; the smaller sizes exist so a student can rehearse a shorter
- *  sitting without the mode changing shape. */
-export const NBME_BLOCK_SIZES = [20, 25, 40] as const;
+/** 40 is the common block size in the real exam practice material. */
 export const NBME_DEFAULT_BLOCK_SIZE = 40;
 
 export interface NbmeBlock {

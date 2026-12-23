@@ -55,9 +55,6 @@ export const MODAL_DIALOG_SELECTOR = [
 
 export const dialogLocator = (page) => page.locator(MODAL_DIALOG_SELECTOR);
 
-/** Non-modal role="dialog" containers on the page: the walkthrough is one. */
-export const nonModalDialogLocator = (page) => page.locator('[role="dialog"][aria-modal="false"]');
-
 /**
  * Read and check a dialog's origin. Returns the origin, throws otherwise.
  *

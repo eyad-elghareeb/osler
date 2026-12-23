@@ -31,9 +31,6 @@ export interface RemotePdfOutcome {
   reason?: "disabled" | "no-cloud" | "too-large" | "refused" | "network" | "empty";
 }
 
-/** The instance config key that turns the Worker path off for a release. */
-export const REMOTE_PDF_CONFIG_KEY = "workerPdfExtraction";
-
 /**
  * Whether to try the Worker first.
  *

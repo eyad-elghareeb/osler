@@ -436,16 +436,5 @@ async function legacyGeminiKey(env: { DB: D1Database; GEMINI_ENCRYPTION_KEY?: st
   }
 }
 
-/** Exported for the usage chart and the admin panel, so a voice minute and a
- *  chat token can be shown side by side without a second query language. */
-export async function voiceUsageToday(ctx: AiRouteCtx, userId: string): Promise<{ ms: number; costUsd: number }> {
-  const counters = voiceCounters("instance", userId);
-  const [ms, micros] = await Promise.all([
-    ctx.readDailyCounter(ctx.env, counters.ms),
-    ctx.readDailyCounter(ctx.env, counters.micros),
-  ]);
-  return { ms, costUsd: fromMicroUsd(micros) };
-}
-
 export type { VoiceSettings };
 export { toMicroUsd };

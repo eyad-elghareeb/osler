@@ -49,10 +49,6 @@ export function isStaffRole(role: string | null | undefined): boolean {
   return role != null && ADMIN_NAMESPACE_SET.has(role);
 }
 
-/** The role set as a plain array, for the places that build a Set, a SQL
- *  allowlist or a dropdown out of it. */
-export const ROLE_LIST: readonly string[] = ROLES;
-
 // ---------------------------------------------------------------------------
 // Scopes: a grant that is not a role.
 //
@@ -82,10 +78,6 @@ const SCOPE_SET: ReadonlySet<string> = new Set(SCOPES);
  *  through a scope row, and `npm run audit:roles` fails if the two lists stop
  *  covering ROLES between them. */
 export const STORED_ROLES = ["student", "admin"] as const;
-
-export function isScope(value: unknown): value is Scope {
-  return typeof value === "string" && SCOPE_SET.has(value);
-}
 
 /**
  * The role a user acts as, from the stored column and their scope rows.

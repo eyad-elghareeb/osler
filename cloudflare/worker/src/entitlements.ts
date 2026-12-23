@@ -278,8 +278,6 @@ export interface ResolvedAccess {
   planExpiresAt: number | null;
 }
 
-export const NO_ACCESS: ResolvedAccess = { plan: null, packs: new Set<string>(), planExpiresAt: null };
-
 /**
  * The access a person holds, from their own rows and their cohort's.
  *

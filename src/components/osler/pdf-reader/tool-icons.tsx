@@ -34,7 +34,6 @@ export type ToolName =
 
 type Art = { box: string; w: number; h: number; body: ReactNode };
 
-
 /** Every drawing is laid out as fractions of its own length and width, so the
  *  shapes can be compared with the reference bar number for number: 0 is the
  *  tip, 1 is the foot, and a width of 1 is the widest point of the tool. */
@@ -68,7 +67,6 @@ function nib(points: Array<[number, number]>) {
 function tipBlade(from: number, to: number, topWidth: number, bottomWidth: number) {
   return `M${px(halfW(topWidth))} ${py(from + (to - from) * 0.28)} L${px2(halfW(topWidth))} ${py(from)} L${px2(halfW(bottomWidth))} ${py(to)} L${px(halfW(bottomWidth))} ${py(to)} Z`;
 }
-
 
 /** A flat tip cut on a slant: the reference's chisel and highlighter blades both
  *  run up to one corner rather than ending in a level edge. */
@@ -138,8 +136,6 @@ function penDefs(id: string, w: number, bandFrom = 0.62, bandTo = 1) {
     </>
   );
 }
-
-
 
 /** The technical pen is the one tool that is not a plain taper: a long needle
  *  that narrows to a collar, then a barrel that flares out under it. The neck is
@@ -303,8 +299,6 @@ const ART: Record<ToolName, Art> = {
 /** How long a tool is drawn standing in the bar, in CSS pixels. Longer than the
  *  bar is tall: the bar crops it, which is what makes the row read as a tray. */
 export const TRAY_LENGTH = 76;
-/** How long the armed tool is drawn where it stands out of the bar. */
-export const RISEN_LENGTH = 76;
 /** The height of one slot in the bar. */
 export const ROW_HEIGHT = 34;
 /** How far a standing tool is lifted above its slot, so its tip sits just under
@@ -318,12 +312,6 @@ export const TRAY_TOP = -6.5;
  *  one length. */
 const ROW_UNIT = 26;
 
-/** Whether a tool is longer than the row, and so stands in the bar with the
- *  bar cropping its foot. A drawing that fits sits whole in the middle instead. */
-export function toolStands(name: ToolName) {
-  return (ART[name].h * TRAY_LENGTH) / ROW_UNIT > ROW_HEIGHT;
-}
-
 /** How long the icon tools are drawn: a step shorter than the pens, so the
  *  group on the right of the tray reads as a different kind of control. */
 export const ICON_TRAY_LENGTH = 46;
@@ -334,11 +322,6 @@ export const ICON_TRAY_LENGTH = 46;
 export function toolSlotWidthAt(name: ToolName, length: number) {
   const art = ART[name];
   return (art.w * length) / ROW_UNIT;
-}
-
-/** How wide a tool stands in the tray. */
-export function toolSlotWidth(name: ToolName) {
-  return toolSlotWidthAt(name, TRAY_LENGTH);
 }
 
 export function ToolArt({
