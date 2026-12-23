@@ -50,11 +50,27 @@ const cases = [
   ["two claims, one dirty", sample('"source: the handler is declared once";\n' + "const CLAIM" + ' = "source: the panel closes";'), false, "closes"],
   ["a claim that is not a literal", sample("someFunction();"), false, null],
   ["a claim with no prefix", sample('"the panel closes on Escape";'), false, null],
+  // An under-claim: the script imports the app's own module and calls it, so it
+  // executes rather than reads. test-admin-cohort-control was exactly this -
+  // eight cases through cohortAnswerFor, one of them the real defect, labelled
+  // source: - and the pass line looked fine either way.
+  [
+    "a source: claim on a script that runs the app's code",
+    sample('"source: the cohort control reads the pathname";') + '\nimport { cohortAnswerFor } from "@/lib/osler/cohort-answer";\ncohortAnswerFor(1);',
+    false,
+    null,
+  ],
 
   // ── must stay green ──
   ["the false-positive guard: a source fact", sample('"source: the handler is declared exactly once";'), true, null],
   ["calls is not a behaviour verb", sample('"source: the effect registers a keydown listener and calls onClose()";'), true, null],
   ["any runs: claim", sample('"runs: the panel closes on Escape";'), true, null],
+  [
+    "a runs: claim on a script that runs the app's code",
+    sample('"runs: the cohort control answers for this screen";') + '\nimport { cohortAnswerFor } from "@/lib/osler/cohort-answer";\ncohortAnswerFor(1);',
+    true,
+    null,
+  ],
   ["a source claim about a selector", sample('"source: the modal selector is [role=dialog][aria-modal=true]";'), true, null],
 ];
 
