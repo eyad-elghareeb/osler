@@ -185,7 +185,7 @@ eq(normalizeEvaluation({ score: 82, grade: "A" }, "test").grade, "B", "the model
 eq(normalizeEvaluation({ score: 82 }, "test").grade, "B", "the letter is filled in when the model sends none");
 
 // --- fast mode: the verdict shape, and a rubric decision per criterion -----
-eq(DEFAULT_WRITTEN_GRADE_MODE, "fast", "fast is the default for every student");
+eq(DEFAULT_WRITTEN_GRADE_MODE, "decisions", "decisions is the default for every student");
 const fast = normalizeEvaluation({ score: 75, rubric: [{ index: 0, met: true }, { index: 1, met: false }] }, "Gemini test", "fast");
 eq(fast.score, 75, "fast keeps the score");
 eq(fast.passed, true, "fast derives passed from the score");

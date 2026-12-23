@@ -92,7 +92,7 @@ test("removed defaults keys in a legacy document are ignored, not fatal", async 
   assert.equal(cfg.defaults.ai.enabled, undefined);
   assert.equal(cfg.defaults.ai.temperature, undefined);
   // A junk writtenGradeMode falls back to the built-in default.
-  assert.equal(cfg.defaults.ai.writtenGradeMode, "fast");
+  assert.equal(cfg.defaults.ai.writtenGradeMode, "decisions");
   assert.equal(cfg.defaults.ai.model, "gemini-3.5-flash-lite");
 });
 

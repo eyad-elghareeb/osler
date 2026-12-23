@@ -79,7 +79,7 @@
     },
     "ai": {
       "model": "gemini-3.5-flash-lite",
-      "writtenGradeMode": "fast"
+      "writtenGradeMode": "decisions"
     }
   },
   "cloud": {

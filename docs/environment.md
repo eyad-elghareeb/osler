@@ -500,7 +500,7 @@ client reads live here; the student's stored choice always wins afterwards.
 ```jsonc
 "defaults": {
   "language": { "ui": "en", "content": "all" },
-  "ai": { "model": "gemini-3.5-flash-lite", "gatewayUrl": "", "writtenGradeMode": "fast" }
+  "ai": { "model": "gemini-3.5-flash-lite", "gatewayUrl": "", "writtenGradeMode": "decisions" }
 }
 ```
 
@@ -510,7 +510,7 @@ client reads live here; the student's stored choice always wins afterwards.
 | `language.content` | `"all" \| "en" \| "ar"` | `"all"` | Starting content-language filter. |
 | `ai.model` | `string` | `"gemini-3.5-flash-lite"` | Gemini model for a student who has not picked one. |
 | `ai.gatewayUrl` | `string` | `""` | AI Gateway base URL (with `/v1beta`) for browser-direct BYOK calls; empty calls Google directly. |
-| `ai.writtenGradeMode` | `"fast" \| "full"` | `"fast"` | How AI first marks a written answer for a new student. |
+| `ai.writtenGradeMode` | `"decisions" \| "fast" \| "full"` | `"decisions"` | How AI first marks a written answer for a new student. |
 
 Removed (no reader — flipping them did nothing): `defaults.view`,
 `defaults.quiz.*`, `defaults.ai.enabled`, `defaults.ai.temperature`,
