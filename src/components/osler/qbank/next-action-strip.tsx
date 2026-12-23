@@ -121,6 +121,16 @@ export function NextActionStrip({
     setBusy("draft");
     try {
       const pool = await buildPoolForSaved(writtenDraft);
+      // A pack that failed to load (or a question that vanished from it)
+      // leaves the pool short of the saved refs. Starting anyway would
+      // reopen a truncated session and then retire the archived draft —
+      // the only complete copy. Abort and keep the draft untouched.
+      const expected = writtenDraft.questionRefs?.length ?? 0;
+      if (pool.length < expected) {
+        haptic("error");
+        toast({ title: t("qbank.next.continueIncomplete"), variant: "destructive" });
+        return;
+      }
       if (pool.length === 0) {
         haptic("error");
         toast({ title: t("qbank.next.continueFailed"), variant: "destructive" });
@@ -133,7 +143,11 @@ export function NextActionStrip({
         const draft = writtenDraft.writtenDrafts?.[q.id];
         return !draft?.submitted && !draft?.evaluation;
       });
-      onStartCustomSession(pool, {
+      // Await the start: it archives the displaced active session before
+      // the new session exists, and only once it resolves is the draft
+      // guaranteed to live somewhere other than the archived copy below.
+      // If it throws, the catch keeps the archived draft intact.
+      await onStartCustomSession(pool, {
         title: writtenDraft.packTitle,
         engine: writtenDraft.engine,
         // Tutor, never timed: an archived draft has no honest clock left,
@@ -211,7 +225,7 @@ export function NextActionStrip({
         return;
       }
       const engine: EngineType = family === "written" ? "written" : "quiz";
-      onStartCustomSession(finalPool, {
+      await onStartCustomSession(finalPool, {
         title: t("qbank.next.trainTitle", { topic: topic.label }),
         engine,
         mode: "tutor",
@@ -228,16 +242,18 @@ export function NextActionStrip({
   };
 
   const resumeRow = showActiveResume && activeSession ? (
-    <div className="flex items-center gap-3 rounded-xl border border-warning/30 bg-warning/5 px-3.5 py-3">
+    <div className="flex flex-wrap items-center gap-3 rounded-xl border border-warning/30 bg-warning/5 px-3.5 py-3">
       <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-warning/15 text-warning" aria-hidden="true">
         <PlayCircle className="size-5" />
       </div>
-      <div className="min-w-0 flex-1">
+      <div className="min-w-48 flex-1">
         <p className="text-2xs font-semibold uppercase tracking-wider text-warning">
           {activeSession.engine === "written" ? t("qbank.next.writtenDraft") : t("qbank.tracker.inProgress")}
         </p>
         <p className="truncate text-sm font-semibold text-foreground" title={activeSession.itemTitle}>
-          {activeSession.itemTitle}
+          <span dir="auto" lang={activeSession.packLang} className="[unicode-bidi:isolate]">
+            {activeSession.itemTitle}
+          </span>
         </p>
         <div className="mt-1.5 flex items-center gap-2.5">
           <MetricBar value={activePct} color="warning" label={t("qbank.tracker.attempted")} className="flex-1" />
@@ -250,7 +266,7 @@ export function NextActionStrip({
         </div>
       </div>
       <Button
-        className="min-h-11 shrink-0 rounded-xl motion-safe:active:scale-[0.97]"
+        className="min-h-11 w-full shrink-0 rounded-xl motion-safe:active:scale-[0.97] sm:w-auto"
         aria-label={`${t("qbank.tracker.continue")} — ${activeSession.itemTitle}`}
         onClick={() => {
           haptic("selection");
@@ -261,16 +277,18 @@ export function NextActionStrip({
       </Button>
     </div>
   ) : showWrittenDraft && writtenDraft && draftCounts ? (
-    <div className="flex items-center gap-3 rounded-xl border border-warning/30 bg-warning/5 px-3.5 py-3">
+    <div className="flex flex-wrap items-center gap-3 rounded-xl border border-warning/30 bg-warning/5 px-3.5 py-3">
       <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-warning/15 text-warning" aria-hidden="true">
         <PenTool className="size-5" />
       </div>
-      <div className="min-w-0 flex-1">
+      <div className="min-w-48 flex-1">
         <p className="text-2xs font-semibold uppercase tracking-wider text-warning">
           {t("qbank.next.writtenDraft")}
         </p>
         <p className="truncate text-sm font-semibold text-foreground" title={writtenDraft.packTitle}>
-          {writtenDraft.packTitle}
+          <span dir="auto" lang={writtenDraft.packLang} className="[unicode-bidi:isolate]">
+            {writtenDraft.packTitle}
+          </span>
         </p>
         <div className="mt-1.5 flex items-center gap-2.5">
           <MetricBar value={draftPct} color="warning" label={t("qbank.next.writtenDraft")} className="flex-1" />
@@ -281,7 +299,7 @@ export function NextActionStrip({
         </div>
       </div>
       <Button
-        className="min-h-11 shrink-0 rounded-xl motion-safe:active:scale-[0.97]"
+        className="min-h-11 w-full shrink-0 rounded-xl motion-safe:active:scale-[0.97] sm:w-auto"
         disabled={busy !== null}
         aria-busy={busy === "draft"}
         aria-label={`${t("qbank.next.continueDraft")} — ${writtenDraft.packTitle}`}
@@ -307,18 +325,20 @@ export function NextActionStrip({
               return (
                 <div
                   key={family}
-                  className="flex items-center gap-3 rounded-xl border border-border bg-card px-3.5 py-3"
+                  className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-3.5 py-3"
                 >
                   <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary" aria-hidden="true">
                     <Icon className="size-5" />
                   </div>
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-48 flex-1">
                     <p className="flex items-center gap-1.5 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
                       <Target className="size-3.5" aria-hidden="true" />
                       {t(family === "written" ? "qbank.next.writtenFocus" : "qbank.next.quizFocus")}
                     </p>
                     <p className="truncate text-sm font-semibold text-foreground" title={topic.label}>
-                      {topic.label}
+                      <span dir="auto" className="[unicode-bidi:isolate]">
+                        {topic.label}
+                      </span>
                     </p>
                     <p className="mt-0.5 text-2xs tabular-nums text-muted-foreground">
                       {formatPercent(lang, topic.accuracy ?? 0)} {t("qbank.tracker.accuracy").toLowerCase()}
@@ -327,7 +347,7 @@ export function NextActionStrip({
                   </div>
                   <Button
                     variant="outline"
-                    className="min-h-11 shrink-0 rounded-xl motion-safe:active:scale-[0.97]"
+                    className="min-h-11 w-full shrink-0 rounded-xl motion-safe:active:scale-[0.97] sm:w-auto"
                     disabled={busy !== null}
                     aria-busy={busy === family}
                     aria-label={t("qbank.next.trainAria", { topic: topic.label })}

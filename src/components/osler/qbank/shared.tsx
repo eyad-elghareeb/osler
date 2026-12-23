@@ -159,7 +159,11 @@ export type TestMode = SessionMode;
 export type HomeTab = "content" | "create" | "tracker" | "review" | "exams";
 
 /** Start a custom session from a built pool — the one signature the hub,
- *  Create Test, Tracker and the next-action strip all hand to the studio. */
+ *  Create Test, Tracker and the next-action strip all hand to the studio.
+ *  Awaitable on purpose: the studio archives the displaced active session
+ *  before the new one exists, so a caller retiring the archived copy it
+ *  just reopened must await this first or it can delete the only copy of
+ *  the work before the replacement session is guaranteed. */
 export type StartCustomSession = (
   pool: PoolQuestion[],
   meta: {
@@ -186,7 +190,7 @@ export type StartCustomSession = (
     savedQuestionTimes?: Record<string, number>;
     savedHighlights?: Record<number, HighlightItem[]>;
   },
-) => void;
+) => Promise<void>;
 
 export interface SessionData {
   itemId: string;

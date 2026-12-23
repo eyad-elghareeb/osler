@@ -757,6 +757,7 @@ export const en = {
     "qbank.next.drafted": "{n}/{total} drafted",
     "qbank.next.continueDraft": "Continue draft",
     "qbank.next.continueFailed": "Could not reopen that draft.",
+    "qbank.next.continueIncomplete": "Some questions in this draft could not be loaded, so the draft was kept. Please try again.",
     "qbank.next.quizFocus": "Quiz focus",
     "qbank.next.writtenFocus": "Written focus",
     "qbank.next.train": "Train this topic",

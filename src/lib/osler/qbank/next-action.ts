@@ -49,10 +49,27 @@ export function weakestTopicForFamily(
 }
 
 export interface DraftProgress {
-  /** Prompts with any draft text (submitted or not). */
+  /** Prompts with work in them (see isDraftTouched) — always >= submitted. */
   drafted: number;
   /** Prompts whose draft was submitted / graded. */
   submitted: number;
+}
+
+/**
+ * The one definition of "this prompt has work in it", shared by the
+ * archived-draft row (`draftProgress`) and the active-session row
+ * (`countTouchedQuestions`) so the two can never disagree about the same
+ * draft: any written text — the main answer or a sub-answer — or a
+ * submission/grading, even if the text was later cleared.
+ */
+export function isDraftTouched(draft: WrittenDraft | undefined | null): boolean {
+  if (!draft || draft.deletedAt) return false;
+  return !!(
+    draft.text?.trim() ||
+    (draft.childAnswers ?? []).some((a) => a?.trim()) ||
+    draft.submitted ||
+    draft.evaluation
+  );
 }
 
 export function draftProgress(
@@ -61,8 +78,8 @@ export function draftProgress(
   let drafted = 0;
   let submitted = 0;
   for (const draft of Object.values(drafts ?? {})) {
-    if (!draft || draft.deletedAt) continue;
-    if (draft.text?.trim() || (draft.childAnswers ?? []).some((a) => a?.trim())) drafted++;
+    if (!isDraftTouched(draft)) continue;
+    drafted++;
     if (draft.submitted || draft.evaluation) submitted++;
   }
   return { drafted, submitted };
@@ -89,9 +106,7 @@ export function countTouchedQuestions(session: SessionProgressLike): number {
   questions.forEach((q, i) => {
     const answered =
       session.answers?.[i] !== undefined || (session.multiAnswers?.[i]?.length ?? 0) > 0;
-    const draft = session.writtenDrafts?.[q.id];
-    const drafted = !!draft && !draft.deletedAt && (!!draft.text?.trim() || !!draft.submitted);
-    if (answered || drafted || session.revealed?.[i]) touched++;
+    if (answered || isDraftTouched(session.writtenDrafts?.[q.id]) || session.revealed?.[i]) touched++;
   });
   return touched;
 }

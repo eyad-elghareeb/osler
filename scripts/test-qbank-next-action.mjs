@@ -79,6 +79,26 @@ const record = (engine, tags, correct, attempts = 1, correctCount = correct ? 1 
   check(counts.drafted === 2 && counts.submitted === 1, "draftProgress separates drafted from submitted");
   check(countTouchedQuestions({ questions: [{ id: "m1", correct: 0 }], multiAnswers: { 0: [0, 2] } }) === 1,
     "multi-select answers still count");
+
+  // One definition of touched: sub-answers alone, a submission whose text
+  // was cleared, and a graded-but-unsubmitted draft must count the same in
+  // the archived row (draftProgress) and the active row
+  // (countTouchedQuestions) — the two used to disagree on all three.
+  const edgeDrafts = {
+    sub: { text: "", rubricChecked: [], submitted: false, childAnswers: ["", "part b"] },
+    cleared: { text: "", rubricChecked: [], submitted: true },
+    graded: { text: "", rubricChecked: [], submitted: false, evaluation: { score: 1 } },
+    blank: { text: "  ", rubricChecked: [], submitted: false, childAnswers: [" "] },
+    gone: { text: "essay", rubricChecked: [], submitted: false, deletedAt: NOW },
+  };
+  const edgeCounts = draftProgress(edgeDrafts);
+  check(edgeCounts.drafted === 3 && edgeCounts.submitted === 2,
+    "draftProgress counts sub-answers, cleared submissions and graded drafts");
+  check(countTouchedQuestions({
+    questions: Object.keys(edgeDrafts).map((id) => ({ id })),
+    writtenDrafts: edgeDrafts,
+  }) === edgeCounts.drafted,
+    "countTouchedQuestions agrees with draftProgress on the same drafts");
 }
 
 // ── archived written draft: offered once, only while unfinished ──────────
@@ -125,10 +145,25 @@ const record = (engine, tags, correct, attempts = 1, correctCount = correct ? 1 
   const strip = readFileSync("src/components/osler/qbank/next-action-strip.tsx", "utf8");
   check(strip.includes("countTouchedQuestions"), "the strip counts written drafts as progress");
   check(strip.includes("min-h-11"), "strip actions keep a 44px touch target");
+  check(strip.includes("w-full shrink-0") && strip.includes("sm:w-auto"),
+    "strip actions go full-width on mobile like the other hub strips");
+  check(strip.includes("[unicode-bidi:isolate]"),
+    "pack/topic titles are bidi-isolated content runs");
+  // The archived draft is the only complete copy until the new session
+  // exists: the start must be awaited before the delete, and a pool short
+  // of the saved refs (a pack failed to load) must abort before either.
+  const awaitAt = strip.indexOf("await onStartCustomSession(pool");
+  const deleteAt = strip.indexOf("sessions.delete(writtenDraft.id)");
+  check(awaitAt >= 0 && deleteAt > awaitAt,
+    "the new session is awaited before the archived draft is deleted");
+  const guardAt = strip.indexOf("pool.length < expected");
+  check(guardAt >= 0 && guardAt < awaitAt && strip.includes("qbank.next.continueIncomplete"),
+    "a pool short of questionRefs aborts with its own message, draft kept");
   for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
     const text = readFileSync(dict, "utf8");
     for (const key of ["qbank.next.title", "qbank.next.writtenDraft", "qbank.next.continueDraft",
-      "qbank.next.quizFocus", "qbank.next.writtenFocus", "qbank.next.train"]) {
+      "qbank.next.quizFocus", "qbank.next.writtenFocus", "qbank.next.train",
+      "qbank.next.continueIncomplete"]) {
       check(text.includes(`"${key}"`), `${dict} is missing ${key}`);
     }
   }
