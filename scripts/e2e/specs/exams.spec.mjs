@@ -112,30 +112,16 @@ function fixtureAttempt(now = Date.now()) {
 async function seedAttempt(page, state) {
   // The exams tab, not the hub: this is what makes the app open its database.
   await page.goto(`${BASE}/qbank/?tab=exams`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-  // Wait for the settings store, not merely the database: the database is
-  // listed by indexedDB.databases() while its upgrade is still creating
-  // the stores, and opening it in that window reads an empty database
-  // with no settings store at all.
-  await page
-    .waitForFunction(
-      async (dbName) => {
-        const db = await new Promise((resolve) => {
-          const req = indexedDB.open(dbName);
-          req.onsuccess = () => resolve(req.result);
-          req.onerror = () => resolve(null);
-          req.onblocked = () => resolve(null);
-        });
-        if (!db) return false;
-        const ready = db.objectStoreNames.contains("settings");
-        db.close();
-        return ready;
-      },
-      DB_NAME,
-      { timeout: 30_000 },
-    )
-    .catch(() => {});
-
-  const seeded = await page.evaluate(async ([dbName, activeKey, payload]) => {
+  // Retry the seed until the settings store exists: the database is
+  // created lazily and listed while its upgrade is still creating the
+  // stores, and opening it in that window reads an empty database with
+  // no settings store at all. (An async waitForFunction predicate is
+  // not awaited by the poller - its promise is truthy on the first
+  // frame - so the wait lives here, around the seed itself.)
+  const seedDeadline = Date.now() + 30_000;
+  let seeded = null;
+  for (;;) {
+    seeded = await page.evaluate(async ([dbName, activeKey, payload]) => {
     const open = (version) =>
       new Promise((resolve, reject) => {
         const req = version ? indexedDB.open(dbName, version) : indexedDB.open(dbName);
@@ -196,7 +182,11 @@ async function seedAttempt(page, state) {
     } finally {
       db.close();
     }
-  }, [DB_NAME, ACTIVE_KEY, state]);
+    }, [DB_NAME, ACTIVE_KEY, state]);
+    if (seeded && !seeded.missingStore) break;
+    if (Date.now() > seedDeadline) break;
+    await page.waitForTimeout(500);
+  }
 
   if (!seeded) {
     throw new Error(

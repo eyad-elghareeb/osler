@@ -774,6 +774,7 @@ export const qbankSpec = {
           await page.evaluate((target) => {
             window.__e2eFrames = [];
             window.__e2eClickAt = null;
+            window.__e2eClickState = null;
             // Stamp the click where it lands, in the page: stamping from
             // the runner before dispatching counted the exit's own
             // past-the-edge frames (x beyond the viewport, mid fly-out)
@@ -792,6 +793,8 @@ export const qbankSpec = {
               if (window.__e2eClickAt !== null) return;
               if (Math.abs(e.clientX - target.x) <= target.w && Math.abs(e.clientY - target.y) <= target.h) {
                 window.__e2eClickAt = window.__e2eFrames.length;
+                const sheetEl = document.querySelector('[data-slot="sheet-content"]');
+                window.__e2eClickState = sheetEl ? sheetEl.getAttribute("data-state") : "gone";
               }
             }, true);
             const find = () => document.querySelector('[data-slot="sheet-content"]');
@@ -848,11 +851,11 @@ export const qbankSpec = {
             await page.waitForTimeout(250);
           }
           await page.waitForTimeout(300);
-          const frames = await page.evaluate(() => ({ xs: window.__e2eFrames, clickAt: window.__e2eClickAt, width: window.innerWidth, events: window.__e2eEvents }));
+          const frames = await page.evaluate(() => ({ xs: window.__e2eFrames, clickAt: window.__e2eClickAt, clickState: window.__e2eClickState, width: window.innerWidth, events: window.__e2eEvents }));
 
           if (frames.clickAt === null) throw new Error("the reopen was never dispatched, so nothing was measured");
           const sheetAtClick = frames.xs.slice(0, frames.clickAt).at(-1);
-          if (sheetAtClick === null || sheetAtClick === undefined || sheetAtClick >= frames.width - 2) {
+          if (sheetAtClick === null || sheetAtClick === undefined || sheetAtClick >= frames.width - 2 || frames.clickState !== "open") {
             // The exit finished (or had already flown past the edge)
             // before the click landed: nothing about the mid-exit reopen
             // was measured, and a reopen from the edge after a finished
