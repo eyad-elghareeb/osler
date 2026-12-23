@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /** Roving tabindex arithmetic: arrows wrap, RTL flips Left/Right, Home/End jump. */
+const CLAIM = "runs: rovingTargetIndex from src/lib/osler/roving-focus.ts, bundled with esbuild, over arrow, Home and End keys in LTR and RTL";
 import assert from "node:assert/strict";
 import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
@@ -21,3 +22,4 @@ assert.equal(rovingTargetIndex("Tab", 0, 3, false), -1);
 assert.equal(rovingTargetIndex("ArrowRight", -1, 3, false), -1);
 
 console.log("test:roving-focus - ok");
+console.log(`  ${CLAIM}`);
