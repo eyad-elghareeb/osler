@@ -44,7 +44,7 @@ import {
 } from "@/lib/osler/articles";
 import { contentFileUrl } from "@/lib/osler/content-url";
 import { articleBookmarks, epubPositions, storage } from "@/lib/osler/storage";
-import { ResumeStrip } from "./resume-strip";
+import { NextActionStrip } from "@/components/osler/next-action-strip";
 import {
   LINE_HEIGHTS,
   loadDisplayPrefs,
@@ -684,34 +684,37 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
     }
     return best;
   }, [visibleArticles, activeFile, positionsTick]);
+  const resumeMeta =
+    [
+      resumeBook?.chapter,
+      resumeBook?.percent !== undefined
+        ? t("library.epub.progress", { n: resumeBook.percent })
+        : undefined,
+    ]
+      .filter(Boolean)
+      .join(" · ") || resumeBook?.article.specialty;
   const resumeStrip = resumeBook ? (
-    <ResumeStrip
+    <NextActionStrip
       icon={BookOpen}
       eyebrow={t("library.resume.inProgress")}
       title={resumeBook.article.title}
-      meta={
-        [
-          resumeBook.chapter,
-          resumeBook.percent !== undefined
-            ? t("library.epub.progress", { n: resumeBook.percent })
-            : undefined,
-        ]
-          .filter(Boolean)
-          .join(" · ") || resumeBook.article.specialty
-      }
-      percent={resumeBook.percent}
-      percentLabel={
+      // With a percent the meta rides beside the bar; a legacy record has
+      // no bar, so the meta is the description line instead.
+      description={resumeBook.percent === undefined ? resumeMeta : undefined}
+      descriptionClassName="text-2xs"
+      progress={
         resumeBook.percent !== undefined
-          ? t("library.epub.progress", { n: resumeBook.percent })
+          ? {
+              value: resumeBook.percent,
+              label: t("library.epub.progress", { n: resumeBook.percent }),
+              detail: resumeMeta,
+            }
           : undefined
       }
       actionLabel={t("library.resume.continue")}
       actionAriaLabel={t("library.resume.continueAria", { title: resumeBook.article.title })}
       actionIcon={BookOpen}
-      onAction={() => {
-        haptic("selection");
-        openArticleByFile(resumeBook.article.file);
-      }}
+      onAction={() => openArticleByFile(resumeBook.article.file)}
     />
   ) : null;
 

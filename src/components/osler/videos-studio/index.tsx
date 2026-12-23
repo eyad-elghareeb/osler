@@ -38,7 +38,7 @@ import {
 } from "@/lib/osler/videos";
 import { ENGINE_META, findNodeByUid, getCachedCategoryTree } from "@/lib/osler/content";
 import { storage, videoProgress, videoWatch, VIDEO_PROGRESS_EVENT } from "@/lib/osler/storage";
-import { ResumeStrip } from "../resume-strip";
+import { NextActionStrip } from "@/components/osler/next-action-strip";
 import { useVideoWatch } from "@/hooks/use-video-watch";
 import type { VideoResource, ContentTreeNode } from "@/lib/osler/types";
 import { cn } from "@/lib/utils";
@@ -815,31 +815,38 @@ export function VideosStudio({
             ? Math.min(100, Math.round((resumeVideo.position / total) * 100))
             : undefined;
         return (
-          <ResumeStrip
+          <NextActionStrip
             className="mt-4"
             icon={PlayCircle}
             eyebrow={t("videos.resume.inProgress")}
             title={resumeVideo.video.title}
-            meta={
-              total && total > 0
-                ? t("videos.resume.atOf", {
-                    time: fmtTime(resumeVideo.position),
-                    total: fmtTime(total),
-                  })
-                : t("videos.resume.at", { time: fmtTime(resumeVideo.position) })
+            // With a percent the resume point rides beside the bar; without
+            // a duration there is no bar, so it is the description line.
+            description={
+              pct === undefined
+                ? t("videos.resume.at", { time: fmtTime(resumeVideo.position) })
+                : undefined
             }
-            percent={pct}
-            percentLabel={pct !== undefined ? t("videos.resume.percent", { n: pct }) : undefined}
+            descriptionClassName="text-2xs"
+            progress={
+              pct !== undefined
+                ? {
+                    value: pct,
+                    label: t("videos.resume.percent", { n: pct }),
+                    detail: t("videos.resume.atOf", {
+                      time: fmtTime(resumeVideo.position),
+                      total: fmtTime(total ?? 0),
+                    }),
+                  }
+                : undefined
+            }
             actionLabel={t("common.resume")}
             actionAriaLabel={t("videos.resume.aria", {
               title: resumeVideo.video.title,
               time: fmtTime(resumeVideo.position),
             })}
             actionIcon={Play}
-            onAction={() => {
-              haptic("selection");
-              openVideo(resumeVideo.video);
-            }}
+            onAction={() => openVideo(resumeVideo.video)}
           />
         );
       })()}

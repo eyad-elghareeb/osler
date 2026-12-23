@@ -142,13 +142,16 @@ const record = (engine, tags, correct, attempts = 1, correctCount = correct ? 1 
 // ── the hub actually renders it, in both languages ────────────────────────
 {
   const home = readFileSync("src/components/osler/qbank/home-view.tsx", "utf8");
-  check(home.includes("<NextActionStrip"), "home view renders the next-action strip");
+  check(home.includes("<QbankNextActionStrip"), "home view renders the next-action strip");
   const strip = readFileSync("src/components/osler/qbank/next-action-strip.tsx", "utf8");
   check(strip.includes("countTouchedQuestions"), "the strip counts written drafts as progress");
-  check(strip.includes("min-h-11"), "strip actions keep a 44px touch target");
-  check(strip.includes("w-full shrink-0") && strip.includes("sm:w-auto"),
+  check(strip.includes("@/components/osler/next-action-strip"),
+    "qbank rows render through the shared next-action shell");
+  const shell = readFileSync("src/components/osler/next-action-strip.tsx", "utf8");
+  check(shell.includes("min-h-11"), "strip actions keep a 44px touch target");
+  check(shell.includes("w-full shrink-0") && shell.includes("sm:w-auto"),
     "strip actions go full-width on mobile like the other hub strips");
-  check(strip.includes("[unicode-bidi:isolate]"),
+  check(shell.includes("[unicode-bidi:isolate]"),
     "pack/topic titles are bidi-isolated content runs");
   // The archived draft is the only complete copy until the new session
   // exists: the start must be awaited before the delete, and a pool short

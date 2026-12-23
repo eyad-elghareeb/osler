@@ -83,7 +83,7 @@ check(!/pendingChapterRef\.current = \(chapterIndex/.test(reader), "the chapter 
 check(/pendingChapterRef\.current = "";/.test(reader), "a book switch must clear the pending chapter");
 check(/pendingPercentRef\.current = null;/.test(reader), "a book switch must clear the pending percent");
 {
-  const strip = readFileSync("src/components/osler/resume-strip.tsx", "utf8");
+  const strip = readFileSync("src/components/osler/next-action-strip.tsx", "utf8");
   check(strip.includes("aria-label={`${eyebrow}: ${title}`}"), "the strip section must name the book/video it resumes");
   check(strip.includes("[unicode-bidi:isolate]"), "the strip title must be bidi-isolated, not dir=auto on the paragraph");
   const library = readFileSync("src/components/osler/library.tsx", "utf8");

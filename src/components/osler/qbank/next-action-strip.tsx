@@ -1,7 +1,8 @@
 "use client";
 
 /**
- * Next-action strip for the Q-Bank hub landing pane.
+ * Q-Bank next actions for the hub landing pane, rendered through the
+ * shared NextActionStrip shell (@/components/osler/next-action-strip).
  *
  * The hub used to greet a returning student with a catalogue. The resume
  * strip (critique F1) fixed that for the active session; this strip keeps
@@ -14,7 +15,7 @@
  */
 
 import * as React from "react";
-import { ClipboardCheck, Loader2, PenTool, Play, PlayCircle, Target } from "lucide-react";
+import { ClipboardCheck, PenTool, PlayCircle, Target } from "lucide-react";
 import { loadContentByUid } from "@/lib/osler/content";
 import {
   contentToQuestions as poolContentToQuestions,
@@ -31,15 +32,14 @@ import type { EngineType } from "@/lib/osler/types";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
-import { MetricBar } from "@/components/osler/ui-primitives";
-import { Button } from "@/components/ui/button";
+import { NextActionStrip } from "@/components/osler/next-action-strip";
 import { haptic } from "@/lib/osler/native";
 import { formatPercent } from "@/lib/number-format";
 import { remapSessionIndexMaps, type PackEntry, type SessionData, type StartCustomSession } from "./shared";
 
 const TRAIN_CAPS: Record<NextActionFamily, number> = { quiz: 10, written: 5 };
 
-export function NextActionStrip({
+export function QbankNextActionStrip({
   activeSession,
   resumable,
   onResumeActive,
@@ -242,75 +242,51 @@ export function NextActionStrip({
   };
 
   const resumeRow = showActiveResume && activeSession ? (
-    <div className="flex flex-wrap items-center gap-3 rounded-xl border border-warning/30 bg-warning/5 px-3.5 py-3">
-      <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-warning/15 text-warning" aria-hidden="true">
-        <PlayCircle className="size-5" />
-      </div>
-      <div className="min-w-48 flex-1">
-        <p className="text-2xs font-semibold uppercase tracking-wider text-warning">
-          {activeSession.engine === "written" ? t("qbank.next.writtenDraft") : t("qbank.tracker.inProgress")}
-        </p>
-        <p className="truncate text-sm font-semibold text-foreground" title={activeSession.itemTitle}>
-          <span dir="auto" lang={activeSession.packLang} className="[unicode-bidi:isolate]">
-            {activeSession.itemTitle}
-          </span>
-        </p>
-        <div className="mt-1.5 flex items-center gap-2.5">
-          <MetricBar value={activePct} color="warning" label={t("qbank.tracker.attempted")} className="flex-1" />
-          <span className="whitespace-nowrap text-2xs tabular-nums text-muted-foreground">
+    <NextActionStrip
+      icon={PlayCircle}
+      eyebrow={activeSession.engine === "written" ? t("qbank.next.writtenDraft") : t("qbank.tracker.inProgress")}
+      title={activeSession.itemTitle}
+      titleLang={activeSession.packLang}
+      progress={{
+        value: activePct,
+        label: t("qbank.tracker.attempted"),
+        detail: (
+          <>
             {activeSession.engine === "written"
               ? t("qbank.next.drafted", { n: activeTouched, total: activeTotal })
               : `${activeTouched}/${activeTotal} ${t("qbank.tracker.attempted").toLowerCase()}`}
             {" · "}{formatPercent(lang, activePct)}
-          </span>
-        </div>
-      </div>
-      <Button
-        className="min-h-11 w-full shrink-0 rounded-xl motion-safe:active:scale-[0.97] sm:w-auto"
-        aria-label={`${t("qbank.tracker.continue")} — ${activeSession.itemTitle}`}
-        onClick={() => {
-          haptic("selection");
-          if (!onResumeActive?.()) toast({ title: t("qbank.tracker.noActive") });
-        }}
-      >
-        <Play className="me-1.5 size-4" aria-hidden="true" /> {t("qbank.tracker.continue")}
-      </Button>
-    </div>
+          </>
+        ),
+      }}
+      actionLabel={t("qbank.tracker.continue")}
+      actionAriaLabel={`${t("qbank.tracker.continue")} — ${activeSession.itemTitle}`}
+      onAction={() => {
+        if (!onResumeActive?.()) toast({ title: t("qbank.tracker.noActive") });
+      }}
+    />
   ) : showWrittenDraft && writtenDraft && draftCounts ? (
-    <div className="flex flex-wrap items-center gap-3 rounded-xl border border-warning/30 bg-warning/5 px-3.5 py-3">
-      <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-warning/15 text-warning" aria-hidden="true">
-        <PenTool className="size-5" />
-      </div>
-      <div className="min-w-48 flex-1">
-        <p className="text-2xs font-semibold uppercase tracking-wider text-warning">
-          {t("qbank.next.writtenDraft")}
-        </p>
-        <p className="truncate text-sm font-semibold text-foreground" title={writtenDraft.packTitle}>
-          <span dir="auto" lang={writtenDraft.packLang} className="[unicode-bidi:isolate]">
-            {writtenDraft.packTitle}
-          </span>
-        </p>
-        <div className="mt-1.5 flex items-center gap-2.5">
-          <MetricBar value={draftPct} color="warning" label={t("qbank.next.writtenDraft")} className="flex-1" />
-          <span className="whitespace-nowrap text-2xs tabular-nums text-muted-foreground">
+    <NextActionStrip
+      icon={PenTool}
+      eyebrow={t("qbank.next.writtenDraft")}
+      title={writtenDraft.packTitle}
+      titleLang={writtenDraft.packLang}
+      progress={{
+        value: draftPct,
+        label: t("qbank.next.writtenDraft"),
+        detail: (
+          <>
             {t("qbank.next.drafted", { n: draftCounts.drafted, total: writtenDraft.totalQuestions })}
             {" · "}{formatPercent(lang, draftPct)}
-          </span>
-        </div>
-      </div>
-      <Button
-        className="min-h-11 w-full shrink-0 rounded-xl motion-safe:active:scale-[0.97] sm:w-auto"
-        disabled={busy !== null}
-        aria-busy={busy === "draft"}
-        aria-label={`${t("qbank.next.continueDraft")} — ${writtenDraft.packTitle}`}
-        onClick={() => { haptic("selection"); void continueWrittenDraft(); }}
-      >
-        {busy === "draft"
-          ? <Loader2 className="me-1.5 size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-          : <Play className="me-1.5 size-4" aria-hidden="true" />}
-        {t("qbank.next.continueDraft")}
-      </Button>
-    </div>
+          </>
+        ),
+      }}
+      actionLabel={t("qbank.next.continueDraft")}
+      actionAriaLabel={`${t("qbank.next.continueDraft")} — ${writtenDraft.packTitle}`}
+      actionBusy={busy === "draft"}
+      actionDisabled={busy !== null}
+      onAction={() => { void continueWrittenDraft(); }}
+    />
   ) : null;
 
   return (
@@ -321,44 +297,29 @@ export function NextActionStrip({
           <div className={cn("grid gap-3", focusCards.length > 1 && "sm:grid-cols-2")}>
             {focusCards.map((family) => {
               const topic = weakest[family]!;
-              const Icon = family === "written" ? PenTool : ClipboardCheck;
               return (
-                <div
+                <NextActionStrip
                   key={family}
-                  className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-3.5 py-3"
-                >
-                  <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary" aria-hidden="true">
-                    <Icon className="size-5" />
-                  </div>
-                  <div className="min-w-48 flex-1">
-                    <p className="flex items-center gap-1.5 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
-                      <Target className="size-3.5" aria-hidden="true" />
-                      {t(family === "written" ? "qbank.next.writtenFocus" : "qbank.next.quizFocus")}
-                    </p>
-                    <p className="truncate text-sm font-semibold text-foreground" title={topic.label}>
-                      <span dir="auto" className="[unicode-bidi:isolate]">
-                        {topic.label}
-                      </span>
-                    </p>
-                    <p className="mt-0.5 text-2xs tabular-nums text-muted-foreground">
+                  tone="neutral"
+                  icon={family === "written" ? PenTool : ClipboardCheck}
+                  eyebrow={t(family === "written" ? "qbank.next.writtenFocus" : "qbank.next.quizFocus")}
+                  eyebrowIcon={Target}
+                  title={topic.label}
+                  description={
+                    <>
                       {formatPercent(lang, topic.accuracy ?? 0)} {t("qbank.tracker.accuracy").toLowerCase()}
                       {" · "}{t("qbank.tracker.attemptsCount", { n: topic.attempts })}
-                    </p>
-                  </div>
-                  <Button
-                    variant="outline"
-                    className="min-h-11 w-full shrink-0 rounded-xl motion-safe:active:scale-[0.97] sm:w-auto"
-                    disabled={busy !== null}
-                    aria-busy={busy === family}
-                    aria-label={t("qbank.next.trainAria", { topic: topic.label })}
-                    onClick={() => { haptic("selection"); void trainWeakest(family, topic); }}
-                  >
-                    {busy === family && (
-                      <Loader2 className="me-1.5 size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                    )}
-                    {t("qbank.next.train")}
-                  </Button>
-                </div>
+                    </>
+                  }
+                  descriptionClassName="text-2xs"
+                  actionLabel={t("qbank.next.train")}
+                  actionAriaLabel={t("qbank.next.trainAria", { topic: topic.label })}
+                  actionIcon={null}
+                  actionVariant="outline"
+                  actionBusy={busy === family}
+                  actionDisabled={busy !== null}
+                  onAction={() => { void trainWeakest(family, topic); }}
+                />
               );
             })}
           </div>

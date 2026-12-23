@@ -19,7 +19,7 @@ import { rovingKeyDown } from "@/lib/osler/roving-focus";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
 import { TestMode, HomeTab, PackEntry, type SessionData, type StartCustomSession } from "./shared";
-import { NextActionStrip } from "./next-action-strip";
+import { QbankNextActionStrip } from "./next-action-strip";
 import { findResumableWrittenDraft, weakestTopicForFamily } from "@/lib/osler/qbank/next-action";
 import { ContentTab } from "./content-tab";
 import { CreateTestTab } from "./create-test-tab";
@@ -443,7 +443,7 @@ export function HomeView({
             session kind); focus cards only on Content, where the student
             is choosing what to do next rather than already building. */}
         {activeTab !== "tracker" && activeTab !== "exams" && (
-          <NextActionStrip
+          <QbankNextActionStrip
             activeSession={activeSession}
             resumable={resumable}
             onResumeActive={onResumeActive}
