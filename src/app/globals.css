@@ -1708,6 +1708,46 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
   }
 }
 
+/* Every button clears 44px on a coarse pointer, not just the compact icon
+ * sizes above: measured 2026-12-23, the app ships size-8/9 icon buttons,
+ * h-7/h-8 text buttons, 16px checkboxes and 32x18px switches, all under
+ * Apple's 44pt guideline. The hit area grows, the visual does not: a
+ * centred ::after at least 44px in both axes, exactly the button's own box
+ * once the button is already that big. Positioned buttons keep their
+ * position (the utility class outranks this element rule). Fields cannot
+ * carry a pseudo-element, so they grow to a real 44px height instead.
+ * Inline links in prose are the WCAG inline exception and stay inline. */
+@media (pointer: coarse) {
+  button {
+    position: relative;
+  }
+  button::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    translate: -50% -50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+  }
+  input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
+  select,
+  textarea {
+    min-height: 44px;
+  }
+}
+
+/* A visible focus indicator everywhere, not only where a component
+ * remembered its ring. Components that already draw a focus ring keep
+ * exactly that ring (the :not guards); everything else — raw buttons,
+ * links, tab stops, fields without a ring recipe — gets a 2px outline in
+ * the theme's ring token. :focus-visible only, so a tap or click does not
+ * paint it. */
+:focus-visible:not([class*="focus-visible:ring"]):not([class*="focus:ring"]) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
 /* iOS Safari auto-zooms on field focus whenever the field's font is below
  * 16px — the jarring zoom-and-pan on every chat/search/login focus. The
  * shadcn input/textarea primitives already dodge this with text-base
