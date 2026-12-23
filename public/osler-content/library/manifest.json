@@ -22,11 +22,25 @@
           "packCount": 1,
           "questionCount": 0,
           "itemCount": 1
+        },
+        {
+          "uid": "library-arabic-endocrine",
+          "title": "Endocrine",
+          "type": "library",
+          "path": "arabic/endocrine/",
+          "files": [
+            "dka-arabic.md"
+          ],
+          "images": [],
+          "items": [],
+          "packCount": 1,
+          "questionCount": 0,
+          "itemCount": 1
         }
       ],
-      "packCount": 1,
+      "packCount": 2,
       "questionCount": 0,
-      "itemCount": 1
+      "itemCount": 2
     },
     {
       "uid": "library-cardiology",
@@ -100,6 +114,33 @@
       "itemCount": 1
     },
     {
+      "uid": "library-endocrine",
+      "title": "Endocrine",
+      "type": "library",
+      "path": "endocrine/",
+      "files": [],
+      "images": [],
+      "items": [
+        {
+          "uid": "library-endocrine-diabetes",
+          "title": "Diabetes",
+          "type": "library",
+          "path": "endocrine/diabetes/",
+          "files": [
+            "diabetic-ketoacidosis.md"
+          ],
+          "images": [],
+          "items": [],
+          "packCount": 1,
+          "questionCount": 0,
+          "itemCount": 1
+        }
+      ],
+      "packCount": 1,
+      "questionCount": 0,
+      "itemCount": 1
+    },
+    {
       "uid": "library-gastroenterology",
       "title": "Gastroenterology",
       "type": "library",
@@ -114,6 +155,33 @@
           "path": "gastroenterology/hepatobiliary/",
           "files": [
             "cirrhosis.md"
+          ],
+          "images": [],
+          "items": [],
+          "packCount": 1,
+          "questionCount": 0,
+          "itemCount": 1
+        }
+      ],
+      "packCount": 1,
+      "questionCount": 0,
+      "itemCount": 1
+    },
+    {
+      "uid": "library-infectious-disease",
+      "title": "Infectious Disease",
+      "type": "library",
+      "path": "infectious-disease/",
+      "files": [],
+      "images": [],
+      "items": [
+        {
+          "uid": "library-infectious-disease-sepsis",
+          "title": "Sepsis",
+          "type": "library",
+          "path": "infectious-disease/sepsis/",
+          "files": [
+            "septic-shock.md"
           ],
           "images": [],
           "items": [],
@@ -198,5 +266,5 @@
       "itemCount": 3
     }
   ],
-  "version": "1787823197166"
+  "version": "1798057665236"
 }

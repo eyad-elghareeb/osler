@@ -45,6 +45,7 @@ This folder contains the complete documentation for the Osler medical study plat
 | [`hosting.md`](./hosting.md) | Operators | All hosting options (Cloudflare, Vercel, VPS, Docker, static), custom domains, post-deploy verification, monitoring, upgrades. |
 | [`skills/osler-content-authoring.md`](./skills/osler-content-authoring.md) | Content authors & agents | The content-authoring skill for MCP-driven packs, images and chapters, with the question-quality, markdown, figure and explanation rules (§6-§9). |
 | [`forking.md`](./forking.md) | Fork maintainers | Fork workflow, white-labelling, keeping in sync with upstream, resolving merge conflicts, contributing back. |
+| [`demo-content.md`](./demo-content.md) | Fork maintainers / Content authors | The bundled demo packs under `public/osler-content/`, which schema corners each one exercises, and the qid/manifest/validation rules for changing them. |
 | [`deployment.md`](./deployment.md) | Operators / DevOps | Per-host deployment runbooks (Cloudflare Pages+Worker, Vercel, VPS, Docker, GitHub Pages, Netlify), CI/CD pipelines, blue/green & canary, rollback procedures. |
 | [`security.md`](./security.md) | Operators / Security teams | Threat model, authentication, RBAC, CORS, security headers, rate limiting, audit logging, hardening checklist, known limitations. |
 | [`admin-guide.md`](./admin-guide.md) | Admins | Walkthrough of every admin page, common workflows, D1 SQL cheatsheet, troubleshooting. |

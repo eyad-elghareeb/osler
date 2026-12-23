@@ -2,6 +2,111 @@
   "type": "osce",
   "items": [
     {
+      "uid": "osce-advanced-acute-care",
+      "title": "Advanced Acute Care",
+      "type": "osce",
+      "path": "advanced-acute-care/",
+      "files": [
+        "stations.json"
+      ],
+      "images": [],
+      "items": [],
+      "packCount": 1,
+      "questionCount": 2,
+      "itemCount": 2,
+      "description": "Demo OSCE pack: a delirium history station and a two-table DKA data-interpretation station.",
+      "lang": "en",
+      "tags": [
+        "Endocrinology",
+        "Geriatric Medicine",
+        "data-interp",
+        "history"
+      ],
+      "stationSummary": [
+        {
+          "id": "osce-aac-001",
+          "title": "Acute Confusion in an Older Adult — Delirium",
+          "specialty": "Geriatric Medicine",
+          "difficulty": "Hard",
+          "type": "history",
+          "time": 12
+        },
+        {
+          "id": "osce-aac-002",
+          "title": "Diabetic Ketoacidosis — Gas and Electrolytes",
+          "specialty": "Endocrinology",
+          "difficulty": "Hard",
+          "type": "data-interp",
+          "time": 12
+        }
+      ],
+      "stationSpecialties": [
+        "Endocrinology",
+        "Geriatric Medicine"
+      ],
+      "stationDifficulties": [
+        "Hard"
+      ],
+      "stationTypes": [
+        "data-interp",
+        "history"
+      ],
+      "stationTimeMax": 12
+    },
+    {
+      "uid": "osce-arabic-clinical",
+      "title": "Arabic Clinical",
+      "type": "osce",
+      "path": "arabic-clinical/",
+      "files": [
+        "stations.json"
+      ],
+      "images": [],
+      "items": [],
+      "packCount": 1,
+      "questionCount": 2,
+      "itemCount": 2,
+      "description": "حزمة OSCE تجريبية عربية: محطة أخذ قصة مرضية ومحطة تفسير بيانات مخبرية.",
+      "lang": "ar",
+      "tags": [
+        "data-interp",
+        "history",
+        "الجراحة العامة",
+        "الغدد الصماء"
+      ],
+      "stationSummary": [
+        {
+          "id": "osce-ar-001",
+          "title": "ألم بطن حاد — التهاب الزائدة الدودية",
+          "specialty": "الجراحة العامة",
+          "difficulty": "Medium",
+          "type": "history",
+          "time": 10
+        },
+        {
+          "id": "osce-ar-002",
+          "title": "الحماض الكيتوني السكري — تفسير الغازات والمختبر",
+          "specialty": "الغدد الصماء",
+          "difficulty": "Hard",
+          "type": "data-interp",
+          "time": 12
+        }
+      ],
+      "stationSpecialties": [
+        "الجراحة العامة",
+        "الغدد الصماء"
+      ],
+      "stationDifficulties": [
+        "Hard",
+        "Medium"
+      ],
+      "stationTypes": [
+        "data-interp",
+        "history"
+      ],
+      "stationTimeMax": 12
+    },
+    {
       "uid": "osce-cardiology",
       "title": "Cardiology",
       "type": "osce",
@@ -309,5 +414,5 @@
       "stationTimeMax": 12
     }
   ],
-  "version": "1787823197166"
+  "version": "1798057665236"
 }

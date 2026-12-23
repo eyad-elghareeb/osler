@@ -2,6 +2,61 @@
   "type": "flashcard",
   "items": [
     {
+      "uid": "flashcard-acute-care",
+      "title": "Acute Care",
+      "type": "flashcard",
+      "path": "acute-care/",
+      "files": [],
+      "images": [],
+      "items": [
+        {
+          "uid": "flashcard-acute-care-bedside-reasoning",
+          "title": "Bedside Reasoning",
+          "type": "flashcard",
+          "path": "acute-care/bedside-reasoning/",
+          "files": [
+            "cards.json"
+          ],
+          "images": [
+            "hyperkalaemia-ecg.svg"
+          ],
+          "items": [],
+          "packCount": 1,
+          "questionCount": 12,
+          "itemCount": 12,
+          "description": "Demo deck with declared subdecks, basic and multi-cloze cards, and an image card.",
+          "lang": "en",
+          "tags": [
+            "abg",
+            "acid-base",
+            "anaphylaxis",
+            "arrhythmia",
+            "bundle",
+            "cloze",
+            "definition",
+            "dka",
+            "ecg",
+            "emergency",
+            "endocrinology",
+            "hyperkalaemia",
+            "image",
+            "pharmacology",
+            "potassium",
+            "qsofa",
+            "scores",
+            "sepsis",
+            "shock",
+            "stemi",
+            "vasopressors",
+            "vt"
+          ]
+        }
+      ],
+      "packCount": 1,
+      "questionCount": 12,
+      "itemCount": 12
+    },
+    {
       "uid": "flashcard-clinical-rotation",
       "title": "Clinical Rotation",
       "type": "flashcard",
@@ -266,6 +321,39 @@
       "images": [],
       "items": [
         {
+          "uid": "flashcard-medical-board-review-ar-acute-care",
+          "title": "Acute Care",
+          "type": "flashcard",
+          "path": "medical-board-review-ar/acute-care/",
+          "files": [
+            "cards.json"
+          ],
+          "images": [],
+          "items": [],
+          "packCount": 1,
+          "questionCount": 8,
+          "itemCount": 8,
+          "description": "مجموعة تجريبية عربية بمجموعات فرعية وبطاقات إكمال فراغات متعددة.",
+          "lang": "ar",
+          "tags": [
+            "إكمال فراغات",
+            "إنتان",
+            "احتشاء",
+            "بوتاسيوم",
+            "تأق",
+            "تخطيط قلب",
+            "تعريف",
+            "حزمة",
+            "حماض كيتوني",
+            "سكري",
+            "صدمة",
+            "طوارئ",
+            "علم الأدوية",
+            "فرط بوتاسيوم",
+            "قابضات الأوعية"
+          ]
+        },
+        {
           "uid": "flashcard-medical-board-review-ar-cardiology",
           "title": "Cardiology",
           "type": "flashcard",
@@ -298,9 +386,9 @@
           ]
         }
       ],
-      "packCount": 1,
-      "questionCount": 10,
-      "itemCount": 10
+      "packCount": 2,
+      "questionCount": 18,
+      "itemCount": 18
     },
     {
       "uid": "flashcard-sample-deck",
@@ -324,5 +412,5 @@
       ]
     }
   ],
-  "version": "1787823197166"
+  "version": "1798057665236"
 }

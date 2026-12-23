@@ -1,0 +1,242 @@
+{
+  "meta": {
+    "uid": "osce-advanced-acute-care",
+    "title": "Advanced Acute Care",
+    "description": "Demo OSCE pack: a delirium history station and a two-table DKA data-interpretation station.",
+    "lang": "en",
+    "tags": [
+      "osce",
+      "acute-care",
+      "demo"
+    ]
+  },
+  "stations": [
+    {
+      "id": "osce-aac-001",
+      "title": "Acute Confusion in an Older Adult — Delirium",
+      "type": "history",
+      "specialty": "Geriatric Medicine",
+      "difficulty": "Hard",
+      "task": "Take a focused history from the patient's daughter, assess for delirium and its causes, and outline your initial management.",
+      "time": 12,
+      "examiner": {
+        "name": "Dr. Patel",
+        "title": "Geriatric Medicine Consultant"
+      },
+      "patient": {
+        "name": "Margaret Ellis (daughter, speaking for her father)",
+        "age": 58,
+        "gender": "female",
+        "avatarSeed": "margaret-e",
+        "opening": "Doctor, Dad has not been himself since yesterday — he keeps saying there are people in the room who are not there."
+      },
+      "hiddenProfile": {
+        "diagnosis": "Hyperactive delirium secondary to urinary tract infection and dehydration, on a background of mild cognitive impairment",
+        "keySymptoms": [
+          "Acute onset over 24 hours with fluctuating course",
+          "Visual hallucinations and inattention",
+          "Worse in the evening (sundowning)",
+          "New urinary frequency and offensive urine"
+        ],
+        "redFlags": [
+          "Fever 38.4 °C with tachycardia",
+          "Reduced oral intake and dry mucous membranes",
+          "Recent start of oxybutynin (anticholinergic burden)"
+        ],
+        "pastHistory": [
+          "Mild cognitive impairment",
+          "Hypertension",
+          "Benign prostatic hyperplasia"
+        ],
+        "vitalSigns": "BP 104/64, HR 108, RR 20, SpO2 96% air, Temp 38.4 °C"
+      },
+      "rubric": {
+        "mustAsk": [
+          "Establish baseline cognition and the acute, fluctuating time course",
+          "Ask about attention, hallucinations and sleep-wake disturbance",
+          "Screen for precipitants: infection, dehydration, pain, constipation, urinary retention, new drugs",
+          "Review the drug chart for anticholinergics and sedatives",
+          "Ask about safety, falls and supervision at home"
+        ],
+        "bonus": [
+          "Uses a validated tool such as 4AT or CAM",
+          "Discusses involving family, orientation, glasses/hearing aids and early mobilisation (non-drug measures first)",
+          "Explains delirium to the daughter and its difference from dementia"
+        ]
+      },
+      "dataPresented": null,
+      "questions": [
+        {
+          "question": "How do you distinguish delirium from dementia here?",
+          "answer": "Acute onset, fluctuating course, inattention and altered awareness point to delirium; dementia is chronic and progressive with clear consciousness early on. Delirium can be superimposed on cognitive impairment.",
+          "rubric": "Contrasts onset, fluctuation, attention and awareness"
+        },
+        {
+          "question": "What investigations do you order first?",
+          "answer": "Vitals and glucose, urinalysis and culture, bloods including FBC, U&E, calcium, LFTs and CRP, ECG, and review for retention/constipation; imaging only if focal signs, head injury or no cause found.",
+          "rubric": "Targets common precipitants without blanket scanning"
+        },
+        {
+          "question": "When would you use an antipsychotic?",
+          "answer": "Only if severe agitation poses a risk to the patient or others, or distressing psychotic symptoms persist despite treating causes and non-drug measures — lowest dose, shortest time, with QTc and Parkinsonism cautions.",
+          "rubric": "Reserves sedation for risk/distress, not as first line"
+        }
+      ]
+    },
+    {
+      "id": "osce-aac-002",
+      "title": "Diabetic Ketoacidosis — Gas and Electrolytes",
+      "type": "data-interp",
+      "specialty": "Endocrinology",
+      "difficulty": "Hard",
+      "task": "Interpret the blood gas and laboratory panel, grade the severity, and outline the first 6 hours of management including potassium decisions.",
+      "time": 12,
+      "examiner": {
+        "name": "Dr. Osei",
+        "title": "Endocrinology Consultant"
+      },
+      "dataPresented": {
+        "scenario": "A 29-year-old woman with type 1 diabetes, vomiting for two days after a gastroenteritis illness, is drowsy with deep rapid breathing. Her results are below.",
+        "tables": [
+          {
+            "title": "Venous blood gas",
+            "headers": [
+              "Test",
+              "Result",
+              "Reference"
+            ],
+            "rows": [
+              [
+                "pH",
+                "7.22",
+                "7.35–7.45"
+              ],
+              [
+                "PaCO2",
+                "28 mmHg",
+                "35–45"
+              ],
+              [
+                "HCO3-",
+                "11 mmol/L",
+                "22–26"
+              ],
+              [
+                "Lactate",
+                "2.1 mmol/L",
+                "0.5–2.2"
+              ]
+            ]
+          },
+          {
+            "title": "Laboratory panel",
+            "headers": [
+              "Test",
+              "Result",
+              "Reference"
+            ],
+            "rows": [
+              [
+                "Glucose",
+                "486 mg/dL",
+                "70–140"
+              ],
+              [
+                "Ketones",
+                "5.8 mmol/L",
+                "< 0.6"
+              ],
+              [
+                "Sodium",
+                "140 mmol/L",
+                "135–145"
+              ],
+              [
+                "Potassium",
+                "5.1 mmol/L",
+                "3.5–5.0"
+              ],
+              [
+                "Chloride",
+                "104 mmol/L",
+                "98–106"
+              ],
+              [
+                "Creatinine",
+                "1.4 mg/dL",
+                "0.6–1.3"
+              ],
+              [
+                "WBC",
+                "14.2 x10^9/L",
+                "4.0–11.0"
+              ]
+            ]
+          }
+        ],
+        "images": []
+      },
+      "patient": {
+        "name": "N.A.",
+        "age": 29,
+        "gender": "female",
+        "avatarSeed": "na-dka",
+        "opening": ""
+      },
+      "hiddenProfile": {
+        "diagnosis": "Moderate diabetic ketoacidosis precipitated by gastroenteritis, with a concurrent respiratory acidosis",
+        "keySymptoms": [
+          "High anion gap metabolic acidosis (gap 25)",
+          "Ketonaemia 5.8 with hyperglycaemia",
+          "PaCO2 higher than Winter's prediction"
+        ],
+        "redFlags": [
+          "Drowsiness with inadequate respiratory compensation",
+          "Potassium will fall sharply with insulin",
+          "AKI from volume depletion"
+        ],
+        "pastHistory": [
+          "Type 1 diabetes for 11 years",
+          "Gastroenteritis for 2 days, reduced insulin doses"
+        ],
+        "vitalSigns": "BP 98/60, HR 122, RR 30, SpO2 97% air, Temp 37.8 °C"
+      },
+      "rubric": {
+        "mustAsk": [
+          "Calculates the anion gap and names a high-gap metabolic acidosis",
+          "Applies Winter's formula and identifies inadequate compensation",
+          "Grades DKA severity and seeks the precipitant",
+          "Sequences fluids and fixed-rate insulin correctly",
+          "States potassium thresholds for replacement and for holding insulin"
+        ],
+        "bonus": [
+          "Continues long-acting basal insulin",
+          "Adds dextrose as glucose falls so insulin can continue",
+          "Defines resolution criteria before switching to subcutaneous insulin"
+        ]
+      },
+      "questions": [
+        {
+          "question": "Interpret the gas. Is compensation appropriate?",
+          "answer": "pH 7.22, HCO3 11, anion gap 25: high-gap metabolic acidosis from ketoacidosis. Winter's expected PaCO2 is 22.5-26.5 mmHg; the actual 28 is too high, so there is a concurrent respiratory acidosis — a warning sign of fatigue or depressed consciousness.",
+          "rubric": "Gap, Winter's formula and the second disorder all named"
+        },
+        {
+          "question": "What fluids and insulin do you prescribe first?",
+          "answer": "Isotonic crystalloid resuscitation (e.g. 1 L 0.9% saline over the first hour, then guided), fixed-rate IV insulin 0.1 units/kg/h, continue basal insulin, and treat the precipitant.",
+          "rubric": "Fluids and fixed-rate insulin in the right order"
+        },
+        {
+          "question": "Potassium is 5.1 mmol/L. What do you do?",
+          "answer": "Withhold replacement initially, recheck hourly, add KCl once K+ falls below 5.5 mmol/L, and hold insulin if K+ drops below 3.3 until replaced — total-body potassium is depleted despite the high-normal serum value.",
+          "rubric": "Threshold-based potassium plan"
+        },
+        {
+          "question": "When is the DKA resolved?",
+          "answer": "Ketones < 0.6 mmol/L, pH > 7.3 and HCO3 > 18 mmol/L, with the patient eating and drinking; then switch to subcutaneous insulin with an overlap.",
+          "rubric": "Resolution defined by ketones and acidosis, not glucose alone"
+        }
+      ]
+    }
+  ]
+}
