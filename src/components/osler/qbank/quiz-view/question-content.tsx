@@ -319,6 +319,7 @@ export function QuestionContent({
                 disabled={!interactive}
                 role="radio"
                 aria-checked={isSelected}
+                tabIndex={isSelected || (qSelected.length === 0 && idx === 0) ? 0 : -1}
                 aria-disabled={qSubmitted || undefined}
                 onClick={() => {
                   if (!interactive || qSubmitted) return;
