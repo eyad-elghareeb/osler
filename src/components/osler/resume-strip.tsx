@@ -24,7 +24,10 @@ interface ResumeStripProps {
   icon: LucideIcon;
   /** Small caps status line, e.g. "In progress". */
   eyebrow: string;
-  /** Content title (book / video) — truncated, direction from content. */
+  /** Content title (book / video) — truncated; alignment stays at the UI's
+   *  inline start and the title's own runs are bidi-isolated, so an English
+   *  title in the Arabic UI sits under its eyebrow instead of jumping to
+   *  the opposite edge (the `dir="auto"`-on-the-paragraph trap). */
   title: string;
   /** Chapter / resume-point line under the title. */
   meta?: React.ReactNode;
@@ -56,7 +59,7 @@ export function ResumeStrip({
 }: ResumeStripProps) {
   return (
     <section
-      aria-label={eyebrow}
+      aria-label={`${eyebrow}: ${title}`}
       className={cn(
         "flex flex-col gap-3 rounded-xl border border-warning/30 bg-warning/5 px-3.5 py-3 sm:flex-row sm:items-center",
         className,
@@ -71,8 +74,12 @@ export function ResumeStrip({
         </div>
         <div className="min-w-0 flex-1">
           <p className="text-2xs font-semibold uppercase tracking-wider text-warning">{eyebrow}</p>
-          <p dir="auto" className="truncate text-sm font-semibold text-foreground" title={title}>
-            {title}
+          <p className="truncate text-sm font-semibold text-foreground" title={title}>
+            {/* Isolated run: the title keeps its own direction internally
+                while the paragraph aligns to the UI's inline start. */}
+            <span dir="auto" className="[unicode-bidi:isolate]">
+              {title}
+            </span>
           </p>
           {(meta || percent !== undefined) && (
             <div className="mt-1.5 flex items-center gap-2.5">
@@ -85,8 +92,10 @@ export function ResumeStrip({
                 />
               )}
               {meta && (
-                <span dir="auto" className="min-w-0 truncate text-2xs tabular-nums text-muted-foreground">
-                  {meta}
+                <span className="min-w-0 truncate text-2xs tabular-nums text-muted-foreground">
+                  <span dir="auto" className="[unicode-bidi:isolate]">
+                    {meta}
+                  </span>
                 </span>
               )}
             </div>

@@ -75,6 +75,20 @@ check(/settings\.set\(epubProgressKey\(fileKey\), ""\)/.test(reader), "a dropped
 check(/\.\.\.\(href \? \{ href \} : \{\}\)/.test(reader), "the position must record its section href");
 check(/\.\.\.\(percent !== null \? \{ percent \} : \{\}\)/.test(reader), "the position must record its percent for the resume strip");
 check(/\.\.\.\(chapter \? \{ chapter \} : \{\}\)/.test(reader), "the position must record its chapter label for the resume strip");
+// The chapter/percent recorded with a CFI must describe that CFI: computed
+// in onRelocated from its own href/index, and cleared on a book switch so a
+// previous book's chapter can never be written into the next book's record.
+check(/activeChapterIndex\(chaptersRef\.current, href, index\)/.test(reader), "the chapter label must be resolved inside onRelocated");
+check(!/pendingChapterRef\.current = \(chapterIndex/.test(reader), "the chapter label must not be mirrored from a previous render");
+check(/pendingChapterRef\.current = "";/.test(reader), "a book switch must clear the pending chapter");
+check(/pendingPercentRef\.current = null;/.test(reader), "a book switch must clear the pending percent");
+{
+  const strip = readFileSync("src/components/osler/resume-strip.tsx", "utf8");
+  check(strip.includes("aria-label={`${eyebrow}: ${title}`}"), "the strip section must name the book/video it resumes");
+  check(strip.includes("[unicode-bidi:isolate]"), "the strip title must be bidi-isolated, not dir=auto on the paragraph");
+  const library = readFileSync("src/components/osler/library.tsx", "utf8");
+  check(/pos\.percent >= 100/.test(library), "a finished (100%) book must not surface as in progress");
+}
 for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
   const text = readFileSync(dict, "utf8");
   check(text.includes('"library.epub.positionReset"'), `${dict} is missing library.epub.positionReset`);

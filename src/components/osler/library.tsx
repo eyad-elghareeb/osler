@@ -668,6 +668,10 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
     for (const [file, pos] of Object.entries(epubPositions.all())) {
       const article = byFile.get(file);
       if (!article || file === activeFile) continue;
+      // A finished book is not "in progress": skip it so the strip falls
+      // through to the next unfinished one (legacy records carry no
+      // percent and still surface).
+      if (pos.percent !== undefined && pos.percent >= 100) continue;
       const at = pos.updatedAt ?? 0;
       if (!best || at > best.at) {
         best = {

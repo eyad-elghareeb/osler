@@ -248,11 +248,17 @@ export const EpubReader = React.memo(function EpubReader({
   const pendingHrefRef = React.useRef("");
   // Spine progress + TOC chapter label for the pending CFI, recorded with
   // the position so the library hub's resume strip can name where the
-  // student stopped without reopening the book. Percent is set by
-  // `onRelocated` (it owns the spine math); the chapter label is mirrored
-  // from render, where the TOC lookup already happens.
+  // student stopped without reopening the book. Both are computed inside
+  // `onRelocated` from that relocation's own href/index — never mirrored
+  // from a previous render, which lagged one chapter behind the CFI being
+  // written and could carry the previous book's chapter across a switch.
   const pendingPercentRef = React.useRef<number | null>(null);
   const pendingChapterRef = React.useRef("");
+  // TOC for `onRelocated`'s chapter lookup. Set when the navigation
+  // document lands (after the first page), cleared with the book switch;
+  // until it loads the chapter stays "" and the record omits it rather
+  // than naming a chapter the CFI may not sit in.
+  const chaptersRef = React.useRef<EpubTocEntry[]>([]);
   const savedCfiRef = React.useRef("");
   const savedAtRef = React.useRef(0);
 
@@ -331,6 +337,12 @@ export const EpubReader = React.memo(function EpubReader({
       // Only a real spine gives a meaningful percent; before it loads the
       // record keeps whatever the last write stored instead of a fake 0.
       if (total > 0) pendingPercentRef.current = percent;
+      // Authored TOC label only (never the localized "Chapter n of m"
+      // fallback — that would freeze today's language into synced data),
+      // resolved from this relocation before the write below reads it.
+      const chapterIdx = activeChapterIndex(chaptersRef.current, href, index);
+      pendingChapterRef.current =
+        (chapterIdx >= 0 ? chaptersRef.current[chapterIdx]?.label : undefined) ?? "";
       if (cfi) {
         pendingCfiRef.current = cfi;
         persistPosition(cfi);
@@ -530,6 +542,10 @@ function stripBlockedSectionNodes(contents: Contents): void {
     progressAtRef.current = 0;
     appliedRef.current = new Set();
     pendingCfiRef.current = "";
+    pendingHrefRef.current = "";
+    pendingPercentRef.current = null;
+    pendingChapterRef.current = "";
+    chaptersRef.current = [];
     savedCfiRef.current = "";
     savedAtRef.current = 0;
     spineRef.current = 0;
@@ -612,6 +628,7 @@ function stripBlockedSectionNodes(contents: Contents): void {
           .loadChapters()
           .then((list) => {
             if (cancelled) return;
+            chaptersRef.current = list;
             setChapters(list);
             setChaptersLoading(false);
           })
@@ -768,11 +785,6 @@ function stripBlockedSectionNodes(contents: Contents): void {
     if (spineLength > 0) return t("library.epub.chapter", { n: position.index + 1, total: spineLength });
     return meta?.title || title;
   }, [chapterIndex, chapters, spineLength, position.index, meta, title, t]);
-
-  // Mirror the authored TOC label (never the localized "Chapter n of m"
-  // fallback — that would freeze today's language into the synced record)
-  // for the next position write.
-  pendingChapterRef.current = (chapterIndex >= 0 ? chapters[chapterIndex]?.label : undefined) ?? "";
 
   const readerState = React.useMemo<EpubReaderState>(
     () => ({
