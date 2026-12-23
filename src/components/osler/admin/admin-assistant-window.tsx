@@ -14,8 +14,15 @@ import { isAdminRole } from "@/lib/osler/roles";
 import * as React from "react";
 import { usePathname } from "next/navigation";
 import { AnimatePresence, m as Motion } from "framer-motion";
-import { Bot, Check, ChevronDown, Loader2, Send, Trash2, X } from "lucide-react";
+import { Bot, Check, ChevronDown, ChevronUp, Download, Loader2, Search, Send, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
@@ -29,6 +36,17 @@ import {
 import { haptic } from "@/lib/osler/native";
 import type { StringKey } from "@/lib/osler/i18n";
 import { MOTION_DURATION, MOTION_EASE, MOTION_SPRING } from "@/lib/osler/motion";
+import {
+  buildTranscriptExport,
+  findTranscriptMatches,
+  highlightSegments,
+  stepMatchIndex,
+  transcriptExportFilename,
+  type TranscriptExportFormat,
+  type TranscriptMatch,
+} from "@/components/osler/admin/admin-assistant-transcript";
+import { dateLocale } from "@/lib/osler/i18n";
+import { downloadBlob } from "@/lib/osler/download";
 import { cn } from "@/lib/utils";
 
 /** The waiting line's words: thinking, or the tool that is running by its
@@ -46,7 +64,7 @@ function activityLabel(
 }
 
 export function AdminAssistantWindow() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const identity = useAdminIdentity();
   const assistant = useAdminAssistant();
   // The quick actions follow the page under the window. The provider above
@@ -56,14 +74,72 @@ export function AdminAssistantWindow() {
   const chipSet = assistantChipsForPathname(pathname);
   const [draft, setDraft] = React.useState("");
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
+  // Find-in-conversation: this transcript only, never platform content (the
+  // global search bar owns that). Export is the same shape - the file is
+  // built from the messages already in this window and downloaded locally,
+  // so tool output in the conversation never leaves the admin's session.
+  const [searchOpen, setSearchOpen] = React.useState(false);
+  const [query, setQuery] = React.useState("");
+  const [activeMatch, setActiveMatch] = React.useState(-1);
+  const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+  const searchButtonRef = React.useRef<HTMLButtonElement | null>(null);
+  const matchRefs = React.useRef(new Map<number, HTMLElement>());
+  const searchOpenRef = React.useRef(false);
+  searchOpenRef.current = searchOpen;
 
-  // A new message scrolls the transcript, never the page behind it.
+  const matches = React.useMemo(
+    () => (searchOpen ? findTranscriptMatches(assistant.messages, query) : []),
+    [searchOpen, assistant.messages, query],
+  );
+  const matchesByMessage = React.useMemo(() => {
+    const grouped = new Map<string, TranscriptMatch[]>();
+    for (const match of matches) {
+      const list = grouped.get(match.messageId);
+      if (list) list.push(match);
+      else grouped.set(match.messageId, [match]);
+    }
+    return grouped;
+  }, [matches]);
+  // Clamped, not stored back: a reply landing mid-search can shrink or grow
+  // the match list under the admin, and the count must stay honest either way.
+  const currentMatch = matches.length ? Math.min(Math.max(activeMatch, 0), matches.length - 1) : -1;
+
+  // A new message scrolls the transcript, never the page behind it. While
+  // searching it does not: the admin is reading a match, and a reply landing
+  // must not yank the transcript to the bottom.
   React.useEffect(() => {
+    if (searchOpenRef.current) return;
     const node = scrollRef.current;
     if (node) node.scrollTop = node.scrollHeight;
     // Opening the window scrolls to the newest turn: a restored conversation
     // would otherwise open at the oldest message with the latest one cut off.
   }, [assistant.messages.length, assistant.proposal, assistant.busy, assistant.open]);
+
+  React.useEffect(() => {
+    if (searchOpen) searchInputRef.current?.focus();
+  }, [searchOpen]);
+
+  // Jump to the active match. Keyed on the query too, so typing lands on the
+  // first match even when the active index was already 0. The transcript
+  // container scrolls, never the admin page behind the window:
+  // scrollIntoView would walk every scrollable ancestor and move both.
+  React.useEffect(() => {
+    if (!searchOpen || currentMatch < 0) return;
+    const node = matchRefs.current.get(currentMatch);
+    const container = scrollRef.current;
+    if (!node || !container) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const nodeRect = node.getBoundingClientRect();
+    const containerRect = container.getBoundingClientRect();
+    container.scrollTo({
+      top:
+        container.scrollTop +
+        (nodeRect.top - containerRect.top) -
+        container.clientHeight / 2 +
+        nodeRect.height / 2,
+      behavior: reduced ? "auto" : "smooth",
+    });
+  }, [searchOpen, query, currentMatch]);
 
   // The waiting line changing phase follows only an admin already reading at
   // the bottom; one scrolled up into the transcript stays where they are.
@@ -130,6 +206,41 @@ export function AdminAssistantWindow() {
     void assistant.send(text);
   };
 
+  const closeSearch = () => {
+    setSearchOpen(false);
+    setQuery("");
+    setActiveMatch(-1);
+    // The input unmounts with the search row; without this, focus falls to
+    // the page body and the next Tab starts over from the top.
+    searchButtonRef.current?.focus();
+  };
+
+  const stepMatch = (direction: 1 | -1) => {
+    haptic("selection");
+    setActiveMatch(stepMatchIndex(currentMatch, matches.length, direction));
+  };
+
+  const exportConversation = (format: TranscriptExportFormat) => {
+    haptic("light");
+    const now = new Date();
+    const text = buildTranscriptExport(assistant.messages, format, {
+      title: t("admin.assistant.title"),
+      you: t("admin.assistant.exportYou"),
+      assistant: t("admin.assistant.title"),
+      tools: t("admin.assistant.exportTools"),
+      toolRead: t("admin.assistant.toolRead"),
+      toolWrite: t("admin.assistant.toolWrite"),
+      toolFailed: t("admin.assistant.toolFailed"),
+      exportedAt: t("admin.assistant.exportedAt", {
+        date: now.toLocaleString(dateLocale(lang), { dateStyle: "medium", timeStyle: "short" }),
+      }),
+    });
+    downloadBlob(
+      new Blob([text], { type: format === "markdown" ? "text/markdown;charset=utf-8" : "text/plain;charset=utf-8" }),
+      transcriptExportFilename(format, now),
+    );
+  };
+
   return (
     <>
       {/* At phone width the window is a sheet, and a sheet needs something
@@ -150,11 +261,64 @@ export function AdminAssistantWindow() {
       // requires every role="dialog" to declare which it is.
       aria-modal="false"
       aria-label={t("admin.assistant.title")}
+      onKeyDown={(event) => {
+        // event.code, not event.key: on an Arabic layout the F key reports
+        // a different character, and Ctrl+F must still find. Shift or Alt
+        // means a different shortcut (Ctrl+Shift+F is the browser's own
+        // search-everywhere on some platforms) - never hijack it.
+        if (
+          (event.metaKey || event.ctrlKey) &&
+          !event.shiftKey &&
+          !event.altKey &&
+          event.code === "KeyF"
+        ) {
+          event.preventDefault();
+          setSearchOpen(true);
+          searchInputRef.current?.select();
+        }
+      }}
     >
       <div className="flex items-center gap-2 border-b border-border px-3 py-2">
         <Bot className="size-4 text-primary" />
         <span className="text-sm font-semibold">{t("admin.assistant.title")}</span>
         <div className="ms-auto flex items-center gap-1">
+          <Button
+            ref={searchButtonRef}
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            aria-label={t("admin.assistant.search")}
+            aria-pressed={searchOpen}
+            onClick={() => {
+              haptic("light");
+              if (searchOpen) closeSearch();
+              else setSearchOpen(true);
+            }}
+            disabled={assistant.messages.length === 0}
+          >
+            <Search className="size-4" />
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-7"
+                aria-label={t("admin.assistant.export")}
+                disabled={assistant.messages.length === 0}
+              >
+                <Download className="size-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem className="cursor-pointer" onClick={() => exportConversation("markdown")}>
+                {t("admin.assistant.exportMarkdown")}
+              </DropdownMenuItem>
+              <DropdownMenuItem className="cursor-pointer" onClick={() => exportConversation("text")}>
+                {t("admin.assistant.exportText")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button
             variant="ghost"
             size="icon"
@@ -186,6 +350,68 @@ export function AdminAssistantWindow() {
         </div>
       </div>
 
+      {searchOpen ? (
+        <div className="flex items-center gap-1 border-b border-border px-2 py-1.5">
+          <Input
+            ref={searchInputRef}
+            value={query}
+            dir="auto"
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setActiveMatch(0);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                stepMatch(event.shiftKey ? -1 : 1);
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                closeSearch();
+              }
+            }}
+            placeholder={t("admin.assistant.searchPlaceholder")}
+            aria-label={t("admin.assistant.search")}
+            className="h-8 min-w-0 flex-1 text-sm"
+          />
+          <span aria-live="polite" className="shrink-0 px-1 text-xs tabular-nums text-muted-foreground">
+            {query.trim()
+              ? matches.length
+                ? t("admin.assistant.searchCount", { current: currentMatch + 1, total: matches.length })
+                : t("admin.assistant.searchNoResults")
+              : ""}
+          </span>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7 shrink-0"
+            aria-label={t("admin.assistant.searchPrevious")}
+            onClick={() => stepMatch(-1)}
+            disabled={!matches.length}
+          >
+            <ChevronUp className="size-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7 shrink-0"
+            aria-label={t("admin.assistant.searchNext")}
+            onClick={() => stepMatch(1)}
+            disabled={!matches.length}
+          >
+            <ChevronDown className="size-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7 shrink-0"
+            aria-label={t("admin.assistant.searchClose")}
+            onClick={closeSearch}
+          >
+            <X className="size-4" />
+          </Button>
+        </div>
+      ) : null}
+
       <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto px-3 py-3">
         {assistant.messages.length === 0 ? (
           assistant.restoring ? (
@@ -209,7 +435,29 @@ export function AdminAssistantWindow() {
                   message.role === "user" ? "bg-primary text-primary-foreground" : "bg-muted",
                 )}
               >
-                {message.content}
+                {searchOpen && query.trim()
+                  ? highlightSegments(message.content, matchesByMessage.get(message.id) ?? []).map((segment, index) =>
+                      segment.matchIndex === null ? (
+                        <React.Fragment key={index}>{segment.text}</React.Fragment>
+                      ) : (
+                        <mark
+                          key={index}
+                          ref={(node) => {
+                            if (node) matchRefs.current.set(segment.matchIndex as number, node);
+                            else matchRefs.current.delete(segment.matchIndex as number);
+                          }}
+                          className={cn(
+                            "rounded-sm px-px text-inherit",
+                            segment.matchIndex === currentMatch
+                              ? "bg-warning text-warning-foreground"
+                              : "bg-warning-soft",
+                          )}
+                        >
+                          {segment.text}
+                        </mark>
+                      ),
+                    )
+                  : message.content}
               </div>
             ) : null}
             {message.tools?.length ? (
