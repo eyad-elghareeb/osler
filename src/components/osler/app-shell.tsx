@@ -596,13 +596,12 @@ export function AppShell({ children }: AppShellProps) {
               </div>
             </button>
 
-            {/* The tabs are a capsule, not a bare row of links: same material
-             * and edge as the phone bar (globals .osler-tab-capsule), with the
-             * selection pill inside it. Placement note: it sits after the logo
-             * rather than dead-centre, because the search pill owns the centre
-             * of this row and moving either one changes a wide layout that is
-             * working. */}
-            <nav className="osler-tab-capsule flex items-center gap-1">
+            {/* Desktop tabs sit flat in the bar itself — no capsule, shadow,
+             * blur or border around them (owner direction); the phone bar
+             * keeps its floating capsule. Placement note: it sits after the
+             * logo rather than dead-centre, because the search pill owns the
+             * centre of this row. */}
+            <nav className="flex items-center gap-1">
               <NavButton
                 active={isDashboard}
                 href={routeFor("dashboard")}
@@ -873,7 +872,7 @@ function NavButton({
       onTouchStart={onPrefetch}
       onFocus={onPrefetch}
       className={cn(
-        "relative h-9 px-3 rounded-full text-sm font-medium transition-colors flex items-center gap-2 active:scale-[0.97]",
+        "relative h-9 px-3 rounded-md text-sm font-medium transition-colors flex items-center gap-2 active:scale-[0.97]",
         active
           ? "text-primary-bright"
           : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
@@ -884,7 +883,7 @@ function NavButton({
       {active && (
         <Motion.div
           layoutId={layoutId}
-          className="absolute inset-0 rounded-full bg-primary/10 border border-primary/30 -z-10"
+          className="absolute inset-0 rounded-md bg-primary/10 -z-10"
           transition={MOTION_SPRING.push}
         />
       )}
