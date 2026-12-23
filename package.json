@@ -54,6 +54,7 @@
     "audit:modal-a11y": "node scripts/audit-modal-a11y.mjs",
     "test:modal-focus": "node scripts/test-modal-focus.mjs",
     "merge:dev": "node scripts/merge-dev.mjs",
+    "push:gate": "node scripts/push-gate.mjs",
     "test:realtime-reconnect": "node scripts/test-realtime-reconnect.mjs",
     "test:ai-cloud-sync": "node scripts/test-ai-cloud-sync.mjs",
     "test:menu-nav": "node scripts/test-menu-nav.mjs",
