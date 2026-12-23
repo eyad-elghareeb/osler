@@ -15,6 +15,7 @@ import { m as Motion } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { MOTION_SPRING, pressFeedback } from "@/lib/osler/motion";
+import { rovingKeyDown } from "@/lib/osler/roving-focus";
 
 /* ─── SegmentedControl ────────────────────────────────────────────────
  * Origin/Coss UI pattern, adapted to Osler tokens. A compact option
@@ -60,6 +61,7 @@ export function SegmentedControl<T extends string = string>({
     <div
       role="radiogroup"
       aria-label={label}
+      onKeyDown={rovingKeyDown('[role="radio"]')}
       className={cn("osler-segmented relative", fullWidth && "w-full", className)}
     >
       {options.map((opt) => {
@@ -71,6 +73,7 @@ export function SegmentedControl<T extends string = string>({
             type="button"
             role="radio"
             aria-checked={selected}
+            tabIndex={selected ? 0 : -1}
             disabled={opt.disabled}
             onClick={() => !opt.disabled && onChange(opt.value)}
             className={cn(

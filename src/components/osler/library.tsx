@@ -53,6 +53,7 @@ import {
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { cn } from "@/lib/utils";
+import { rovingKeyDown } from "@/lib/osler/roving-focus";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { EmptyState as SharedEmptyState, ComingSoonState, ContentUnavailableState } from "./ui-primitives";
@@ -1800,19 +1801,22 @@ function DisplayPills<T extends string>({
   value,
   onChange,
   options,
+  label,
 }: {
   value: T;
   onChange: (v: T) => void;
   options: Array<{ value: T; label: string }>;
+  label: string;
 }) {
   return (
-    <div className="flex gap-1">
+    <div className="flex gap-1" role="radiogroup" aria-label={label} onKeyDown={rovingKeyDown('[role="radio"]')}>
       {options.map((opt) => (
         <button
           key={opt.value}
           type="button"
           role="radio"
           aria-checked={value === opt.value}
+          tabIndex={value === opt.value ? 0 : -1}
           onClick={() => {
             if (opt.value === value) return;
             haptic("selection");
@@ -1931,6 +1935,7 @@ function DisplayMenu({
         <div className="space-y-1.5">
           <MenuLabel>{t("library.fontFamily")}</MenuLabel>
           <DisplayPills
+            label={t("library.fontFamily")}
             value={display.fontFamily}
             onChange={(v) => onChange({ fontFamily: v })}
             options={[
@@ -1944,6 +1949,7 @@ function DisplayMenu({
         <div className="space-y-1.5">
           <MenuLabel>{t("library.lineSpacing")}</MenuLabel>
           <DisplayPills
+            label={t("library.lineSpacing")}
             value={display.lineSpacing}
             onChange={(v) => onChange({ lineSpacing: v })}
             options={[
@@ -1959,6 +1965,7 @@ function DisplayMenu({
           <div className="space-y-1.5">
             <MenuLabel>{t("library.readingWidth")}</MenuLabel>
             <DisplayPills
+              label={t("library.readingWidth")}
               value={display.width}
               onChange={(v) => onChange({ width: v })}
               options={[

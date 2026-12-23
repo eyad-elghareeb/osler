@@ -1,5 +1,6 @@
 "use client";
 
+import { rovingKeyDown } from "@/lib/osler/roving-focus";
 import * as React from "react";
 import {
   Download,
@@ -82,14 +83,16 @@ function PillRow<T extends string>({
   onChange,
   options,
   disabled,
+  label,
 }: {
   value: T;
   onChange: (v: T) => void;
   options: Array<{ value: T; label: string; className?: string }>;
   disabled?: boolean;
+  label: string;
 }) {
   return (
-    <div className="flex gap-1.5 flex-wrap">
+    <div className="flex gap-1.5 flex-wrap" role="radiogroup" aria-label={label} onKeyDown={rovingKeyDown('[role="radio"]')}>
       {options.map((opt) => (
         <button
           key={opt.value}
@@ -97,6 +100,7 @@ function PillRow<T extends string>({
           type="button"
           role="radio"
           aria-checked={value === opt.value}
+          tabIndex={value === opt.value ? 0 : -1}
           onClick={() => {
             if (opt.value === value) return;
             haptic("selection");
@@ -250,6 +254,7 @@ export function PdfExportDialog({
           <div className="space-y-1">
             <Label className="text-xs">{t("pdf.lang")}</Label>
             <PillRow
+              label={t("pdf.lang")}
               value={langMode}
               onChange={(v) => { haptic("selection"); setLangMode(v); }}
               disabled={exporting}
@@ -261,6 +266,7 @@ export function PdfExportDialog({
           <div className="space-y-1">
             <Label className="text-xs">{t("pdf.styleMode")}</Label>
             <PillRow
+              label={t("pdf.styleMode")}
               value={styleMode}
               onChange={setStyleMode}
               options={STYLE_MODES.map((mode) => ({
@@ -275,6 +281,7 @@ export function PdfExportDialog({
             <div className="space-y-1">
               <Label className="text-xs">{t("pdf.answersMode")}</Label>
               <PillRow
+                label={t("pdf.answersMode")}
                 value={answersMode}
                 onChange={setAnswersMode}
                 options={ANSWER_MODES.map((mode) => ({
@@ -307,6 +314,7 @@ export function PdfExportDialog({
               <div className="space-y-1">
                 <Label className="text-xs">{t("pdf.pageSize")}</Label>
                 <PillRow
+                  label={t("pdf.pageSize")}
                   value={pageSize}
                   onChange={setPageSize}
                   options={PAGE_SIZES.map((ps) => ({
@@ -321,6 +329,7 @@ export function PdfExportDialog({
               <div className="space-y-1">
                 <Label className="text-xs">{t("pdf.orientation")}</Label>
                 <PillRow
+                  label={t("pdf.orientation")}
                   value={orientation}
                   onChange={setOrientation}
                   options={[
@@ -334,6 +343,7 @@ export function PdfExportDialog({
               <div className="space-y-1">
                 <Label className="text-xs">{t("pdf.fontSize")}</Label>
                 <PillRow
+                  label={t("pdf.fontSize")}
                   value={fontSize}
                   onChange={setFontSize}
                   options={(["small", "medium", "large"] as const).map((sz) => ({
@@ -348,6 +358,7 @@ export function PdfExportDialog({
               <div className="space-y-1">
                 <Label className="text-xs">{t("pdf.fontType")}</Label>
                 <PillRow
+                  label={t("pdf.fontType")}
                   value={fontType}
                   onChange={setFontType}
                   options={[

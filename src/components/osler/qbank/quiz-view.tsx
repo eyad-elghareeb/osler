@@ -23,6 +23,7 @@ import { useSwipeTabs } from "@/hooks/use-swipe-tabs";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
 import { useProximitySidebar } from "@/hooks/use-proximity-sidebar";
 import { haptic } from "@/lib/osler/native";
+import { rovingKeyDown } from "@/lib/osler/roving-focus";
 import { useTopSurfaceColor } from "@/lib/osler/native/top-surface";
 import { QuestionContent } from "./quiz-view/question-content";
 import { MOTION_DURATION, MOTION_EASE_CSS, MOTION_SPRING, tabIndicator, useAnimationsEnabled } from "@/lib/osler/motion";
@@ -1712,10 +1713,14 @@ export function QuizView({
               and shift the gallery. The answer tab dims until submit; the
               active indicator slides between tabs on a shared layoutId. */}
           {isSplitMode && (
-            <div className="lg:hidden flex border-b border-border bg-muted/30" role="tablist" aria-label={qIsWritten ? t("qbank.session.gradingTab") : t("qbank.session.explanation")}>
+            <div className="lg:hidden flex border-b border-border bg-muted/30" role="tablist" aria-label={qIsWritten ? t("qbank.session.gradingTab") : t("qbank.session.explanation")} onKeyDown={rovingKeyDown('[role="tab"]')}>
               <button
+                type="button"
                 role="tab"
+                id="qbank-tutor-tab-question"
                 aria-selected={mobileTutorTab === "question"}
+                aria-controls="qbank-tutor-panel"
+                tabIndex={mobileTutorTab === "question" ? 0 : -1}
                 onClick={() => { haptic("selection"); setMobileTutorTab("question"); }}
                 className={cn(
                   "relative flex-1 min-h-[44px] flex items-center justify-center py-2.5 text-xs font-medium transition-colors",
@@ -1728,8 +1733,12 @@ export function QuizView({
                 )}
               </button>
               <button
+                type="button"
                 role="tab"
+                id="qbank-tutor-tab-answer"
                 aria-selected={mobileTutorTab === "answer"}
+                aria-controls="qbank-tutor-panel"
+                tabIndex={mobileTutorTab === "answer" ? 0 : -1}
                 aria-disabled={!submitted}
                 onClick={() => {
                   if (!submitted) { haptic("error"); return; }
@@ -1756,6 +1765,9 @@ export function QuizView({
               gesture). Vertical stays with the inner snap galleries
               (touch-action:none wins for touches starting inside them). */}
           <div
+            role={isSplitMode ? "tabpanel" : undefined}
+            id="qbank-tutor-panel"
+            aria-labelledby={isSplitMode ? `qbank-tutor-tab-${mobileTutorTab}` : undefined}
             ref={(el) => {
               tabSwipeRef.current = el;
               splitContainerRef.current = el;
