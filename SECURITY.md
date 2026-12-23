@@ -39,6 +39,14 @@ We will acknowledge receipt within **72 hours** and aim to provide an initial as
 - **Day 30–45**: Coordinated public disclosure. Credit is given to the reporter unless they prefer to remain anonymous.
 - For critical vulnerabilities with active exploitation, this timeline may be shortened to as little as 7 days from report to public disclosure.
 
+## Testing boundaries
+
+Test only against your own local checkout or an instance you operate. The
+maintainers' live instance (`osler-mu61`) holds real student data and is
+completely off limits: do not probe it, do not test against it, and do not
+include data from it in a report. A proof-of-concept against a local or
+self-hosted instance is always enough.
+
 ## Scope
 
 The following are **in scope**:

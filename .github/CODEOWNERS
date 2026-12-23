@@ -1,0 +1,8 @@
+# Osler code owners. The maintainer reviews everything; paths below call out
+# the areas where a second, deliberate look matters most.
+* @eyad-elghareeb
+/.github/ @eyad-elghareeb
+/cloudflare/ @eyad-elghareeb
+/src/lib/osler/i18n/ @eyad-elghareeb
+/CONTRIBUTING.md @eyad-elghareeb
+/SECURITY.md @eyad-elghareeb
