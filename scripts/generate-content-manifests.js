@@ -15,6 +15,13 @@
  *   qbank/     → auto-detected from data file keys
  */
 
+if (process.argv.includes("--help") || process.argv.includes("-h")) {
+  console.log(`generate-content-manifests — rebuild manifest.json per content category.
+Usage: node scripts/generate-content-manifests.js
+       osler content manifests [--live] [--json]   (dry-run plan without --live)
+Writes into public/osler-content/. Exit 0/1.`);
+  process.exit(0);
+}
 const fs = require("fs");
 const path = require("path");
 

@@ -83,6 +83,15 @@ function parseArgs(argv) {
   return args;
 }
 
+if (process.argv.includes("--help") || process.argv.includes("-h")) {
+  console.log(`cloudflare-init — first-time Cloudflare setup for both layers (idempotent).
+Usage: node scripts/cloudflare-init.js --origin <url> [--worker-url <url>]
+         [--worker-name <name>] [--project <name>] [--d1 <name>] [--r2 <name>]
+         [--env-file <file>] [--skip-build] [--skip-pages] [--skip-worker]
+       osler deploy init --live -- --origin <url> [same flags]
+Needs wrangler auth. Full guide: SELF-HOSTING.md. Exit 0/1.`);
+  process.exit(0);
+}
 const args = parseArgs(process.argv.slice(2));
 
 if (!args.origin) {

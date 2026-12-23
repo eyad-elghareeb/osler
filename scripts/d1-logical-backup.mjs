@@ -491,7 +491,18 @@ function manifestSelfTest() {
   console.log("PASS backup manifest checks: per-table counts enforce required rows; observed schema hash is deterministic SHA-256.");
 }
 
+const BACKUP_USAGE = `d1-logical-backup — logical, table-by-table D1 backup/restore.
+Usage:
+  node scripts/d1-logical-backup.mjs backup --database <name> --output <dir>
+      [--migrations <dir>] [--local|--remote] [--account-name <name>]
+  node scripts/d1-logical-backup.mjs restore --database <name> --backup <dir>
+      [--migrations <dir>] --local [--no-verify]
+  node scripts/d1-logical-backup.mjs self-test
+  osler backup d1 --output <dir> [--live] · osler restore d1 --backup <dir> [--live]
+Remote backup asks for typed confirmation. Restore is local-only. Exit 0/1.`;
+
 async function main() {
+  if (process.argv.includes("--help") || process.argv.includes("-h")) { console.log(BACKUP_USAGE); return; }
   const args = parseArgs(process.argv.slice(2));
   if (args.action === "self-test") return selfTest();
   if (args.action === "manifest-self-test") return manifestSelfTest();
@@ -515,7 +526,7 @@ async function main() {
       context,
     });
   }
-  throw new Error("Usage: d1-logical-backup.mjs self-test | backup --database NAME --migrations DIR --output DIR [--local|--remote] [--account-name NAME] | restore --database NAME --migrations DIR --backup DIR --local [--no-verify]");
+  throw new Error(BACKUP_USAGE + "\nUsage: d1-logical-backup.mjs self-test | backup --database NAME --migrations DIR --output DIR [--local|--remote] [--account-name NAME] | restore --database NAME --migrations DIR --backup DIR --local [--no-verify]");
 }
 
 main().catch((error) => {

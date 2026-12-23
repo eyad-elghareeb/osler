@@ -45,6 +45,13 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const workerDir = join(here, "..");
+if (process.argv.includes("--help") || process.argv.includes("-h")) {
+  console.log(`restore-rehearsal — prove D1 backup+restore on throwaway local databases.
+Usage: node cloudflare/worker/scripts/restore-rehearsal.mjs [--all] [--keep]
+       osler backup rehearsal [--all] [--keep] [--live] [--json]
+Local and synthetic only; never --remote. Needs wrangler installed. Exit 0/1.`);
+  process.exit(0);
+}
 const args = process.argv.slice(2);
 const keep = args.includes("--keep");
 const allTables = args.includes("--all");

@@ -815,6 +815,25 @@ The desktop app reads and writes the config through
 | `npm run audit:button-fills` | Find `<Button>` / `<Badge>` surfaces that render as a filled brand CTA because their className never names a bare `bg-*`. `--all` lists the whole population including real CTAs. |
 | `npm run audit:heavy-libs` | After a build: assert recharts / plyr / epubjs / peerjs never leak into any page's first-load script set (dynamic-import boundary audit against `out/`). |
 | `npm run generate-manifests` | Regenerate content manifests after adding/removing content |
+| `npm run osler -- ops --json` | The operations catalog: every operational job and its CLI (see below) |
+
+### Operations: one CLI for every job
+
+Every operational job — setup, running locally, verify gates, health,
+deploy, migrations, content publishing, backup/restore — has instructions
+and a CLI an agent can run without inventing a recipe. The index is
+[`docs/agent-operations.md`](docs/agent-operations.md); the command is
+`npm run osler -- <command>` (`scripts/osler.mjs`), which delegates to the
+existing scripts/endpoints rather than reimplementing them.
+
+- Start with `npm run osler -- ops --json`, then `osler <command> --help`.
+- Writes are **dry-run plans until `--live`**; remote/destructive work also
+  needs `--confirm <target>`. Read the plan before adding `--live`.
+- `--json` on every command; exit `0` ok/plan, `1` refused/failed, `2` bad
+  command line. Secrets come from the environment only, never argv.
+- A new operational script/endpoint is not done until it is in the index
+  with `--help`, a safe default, and a test (`scripts/test-agent-cli.mjs`,
+  wired into `prebuild`, enforces the mechanical half).
 
 ## Build Quirks
 

@@ -13,6 +13,14 @@
  *   node scripts/upload-content-to-r2.js [api_url] [user] [pass]  # custom Worker
  */
 
+if (process.argv.includes("--help") || process.argv.includes("-h")) {
+  console.log(`upload-content-to-r2 — upload local packs to a Worker, or copy locally.
+Usage: OSLER_ADMIN_USER=… OSLER_ADMIN_PASS=… node scripts/upload-content-to-r2.js [api_url]
+       node scripts/upload-content-to-r2.js --local
+       osler content upload [--url <base>] [--local] [--live] [--json]
+Prefer credentials from the environment, never argv. Exit 0/1.`);
+  process.exit(0);
+}
 const fs = require("fs");
 const path = require("path");
 
