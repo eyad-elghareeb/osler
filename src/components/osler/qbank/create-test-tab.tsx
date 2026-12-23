@@ -401,7 +401,15 @@ export function CreateTestTab({
     // blocks of `effectiveCount` questions (order applied first), start block
     // 1 now, and hand the run plan to the session so the results screen
     // chains the next block exactly like the packaged chapters Auto run.
-    quizSettings.save({ progressResolution }).catch(() => {});
+    // The chosen progress setting has to survive this session or the next
+    // test silently reverts. A rejected write is reported, not swallowed.
+    quizSettings.save({ progressResolution }).catch((err: unknown) => {
+      toast({
+        title: t("qbank.create.settingsSaveFailed"),
+        description: err instanceof Error ? err.message : String(err),
+        variant: "destructive",
+      });
+    });
     if (autoSplit && workingPool.length > effectiveCount) {
       const ordered = pickQuestions(workingPool, workingPool.length, order);
       const blockPools: PoolQuestion[][] = [];

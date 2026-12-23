@@ -27,7 +27,7 @@
     "dev:worker": "npm run dev --prefix cloudflare/worker",
     "dev:full": "concurrently -n fe,worker -c cyan,yellow \"npm run dev\" \"npm run dev:worker\"",
     "build:sw": "node scripts/build-sw.js --prod",
-    "build": "node scripts/copy-mermaid-vendor.mjs && node scripts/build-csp-headers.mjs && node scripts/fix-safari-lookbehind.mjs && node scripts/test-flashcard-note-text.mjs && node scripts/test-cloud-session-store.mjs && node scripts/test-ai-cloud-sync.mjs && node scripts/test-ai-instance-client.mjs && node scripts/test-voice-budget.mjs && node scripts/test-menu-nav.mjs && node scripts/test-editor-autosave-flush.mjs && node scripts/test-load-error-states.mjs && node scripts/test-search-index.mjs && node scripts/test-qbank-jump.mjs && node scripts/test-admin-assistant-transcript.mjs && node scripts/test-settings-sections.mjs && node scripts/audit-date-locale.mjs && node scripts/audit-local-storage.mjs && node scripts/test-qid.mjs && node scripts/test-question-bank-editor.mjs && node scripts/test-question-bank-backfill-ui.mjs && node scripts/test-question-bank-entry.mjs && node scripts/test-qbank-resume.mjs && node scripts/test-tracker-orphans.mjs && node scripts/test-notes-conflict.mjs && node scripts/test-epub-position.mjs && node scripts/test-app-update-prompt.mjs && node scripts/test-content-cache-watchdog.mjs && node scripts/test-admin-destructive-actions.mjs && node scripts/audit-backup-coverage.mjs && node scripts/test-article-bookmarks.mjs && node scripts/test-video-playback.mjs && node scripts/test-modal-focus.mjs && node scripts/build-sw.js --prod && node scripts/generate-social-images.js && next build && node scripts/strip-public-config.mjs && npm run test:claim-lint && npm run audit:claim-text",
+    "build": "node scripts/copy-mermaid-vendor.mjs && node scripts/build-csp-headers.mjs && node scripts/fix-safari-lookbehind.mjs && node scripts/test-flashcard-note-text.mjs && node scripts/test-cloud-session-store.mjs && node scripts/test-ai-cloud-sync.mjs && node scripts/test-ai-instance-client.mjs && node scripts/test-voice-budget.mjs && node scripts/test-menu-nav.mjs && node scripts/test-editor-autosave-flush.mjs && node scripts/test-load-error-states.mjs && node scripts/test-search-index.mjs && node scripts/test-qbank-jump.mjs && node scripts/test-admin-assistant-transcript.mjs && node scripts/test-settings-sections.mjs && node scripts/audit-date-locale.mjs && node scripts/audit-local-storage.mjs && node scripts/test-qid.mjs && npm run --silent test:bundle-import && node scripts/test-question-bank-student-path.mjs && node scripts/test-question-bank-editor.mjs && node scripts/test-question-bank-backfill-ui.mjs && node scripts/test-question-bank-entry.mjs && node scripts/test-qbank-resume.mjs && node scripts/test-tracker-orphans.mjs && node scripts/test-notes-conflict.mjs && node scripts/test-epub-position.mjs && node scripts/test-app-update-prompt.mjs && node scripts/test-content-cache-watchdog.mjs && node scripts/test-admin-destructive-actions.mjs && node scripts/audit-backup-coverage.mjs && node scripts/test-article-bookmarks.mjs && node scripts/test-video-playback.mjs && node scripts/test-modal-focus.mjs && node scripts/build-sw.js --prod && node scripts/generate-social-images.js && next build && node scripts/strip-public-config.mjs && npm run test:claim-lint && npm run audit:claim-text",
     "start": "npx serve out -p 3000",
     "preview:pages": "npx wrangler pages dev out --port 3000",
     "deploy:pages": "node scripts/deploy-pages.mjs",
@@ -281,6 +281,7 @@
     "test:admin-assistant-undo": "node scripts/test-admin-assistant-undo.mjs",
     "test:routes": "node scripts/e2e/routes.mjs",
     "audit:local-storage": "node scripts/audit-local-storage.mjs",
+    "test:question-bank-student-path": "node scripts/test-question-bank-student-path.mjs",
     "test:question-bank-editor": "node scripts/test-question-bank-editor.mjs",
     "test:question-bank-backfill-ui": "node scripts/test-question-bank-backfill-ui.mjs",
     "test:question-bank-entry": "node scripts/test-question-bank-entry.mjs",
@@ -301,7 +302,10 @@
     "verify:worker-hosting": "node scripts/verify-worker-hosting.mjs",
     "audit:touch-focus": "node scripts/audit-touch-focus.mjs",
     "audit:tab-semantics": "node scripts/audit-tab-semantics.mjs",
-    "test:roving-focus": "node scripts/test-roving-focus.mjs"
+    "test:roving-focus": "node scripts/test-roving-focus.mjs",
+    "build:bundle-mapper": "esbuild src/lib/osler/banks/bundle.ts --bundle --platform=node --format=esm --outfile=out/bundle-mapper.mjs --log-level=error",
+    "test:bundle-import": "node scripts/test-bundle-import.mjs",
+    "test:d1-banks-ui": "node scripts/test-d1-banks-ui.mjs"
   },
   "dependencies": {
     "@milkdown/crepe": "^7.22.1",

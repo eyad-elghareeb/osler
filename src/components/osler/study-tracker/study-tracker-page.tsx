@@ -77,7 +77,7 @@ type GroupChoice = TrackerGroupBy;
 export function StudyTrackerPage() {
   const { t } = useI18n();
   const { toast } = useToast();
-  const { boards, items, hydrated, rehomed, clearRehomed } = useTracker();
+  const { boards, items, hydrated, readFailed, retryRead, rehomed, clearRehomed } = useTracker();
   // Cards that came back from a board deleted on another device: say it once
   // rather than have them quietly appear in a board the student did not choose.
   React.useEffect(() => {
@@ -243,6 +243,13 @@ export function StudyTrackerPage() {
         <div className="grid place-items-center py-16 text-sm text-muted-foreground" aria-busy="true">
           {t("studyTracker.loading")}
         </div>
+      ) : readFailed ? (
+        <EmptyState
+          icon={SquareKanban}
+          title={t("studyTracker.readFailed.title")}
+          description={t("studyTracker.readFailed.desc")}
+          actions={<Button onClick={() => { haptic("light"); retryRead(); }}>{t("common.retry")}</Button>}
+        />
       ) : boards.length === 0 ? (
         <EmptyState
           icon={SquareKanban}
