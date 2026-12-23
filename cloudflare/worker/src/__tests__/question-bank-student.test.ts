@@ -88,7 +88,17 @@ describe("a student sitting a D1 bank", () => {
     expect(q.correct).toBeUndefined();
     expect(q.correctAnswers).toBeUndefined();
     expect(q.sourcePassRate).toBeUndefined();
-    expect(JSON.stringify(payload)).not.toContain("65");
+    // The source's 65% must not ride along under any key — checked as a
+    // value, not a substring: the bank/question ids are random UUIDs and a
+    // UUID containing "65" failed this on CI while leaking nothing.
+    const values: unknown[] = [];
+    const collect = (v: unknown): void => {
+      values.push(v);
+      if (v && typeof v === "object") Object.values(v).forEach(collect);
+    };
+    collect(payload);
+    expect(values).not.toContain(65);
+    expect(values).not.toContain("65");
   });
 
   it("grades after the answer, shows the source's rate as the source's, and counts per bank", async () => {
