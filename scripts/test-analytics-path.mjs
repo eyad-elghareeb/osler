@@ -20,7 +20,7 @@ runNpx(
 );
 
 const requireBundle = createRequire(import.meta.url);
-const { normalizePath } = requireBundle("../out/.analytics.cjs");
+const { normalizePath, isBenignJsError } = requireBundle("../out/.analytics.cjs");
 
 const failures = [];
 const eq = (actual, expected, label) => {
@@ -78,6 +78,18 @@ const samples = [
 for (const sample of samples) {
   eq(normalizePath(sample), sample, `normalising an already-normalised path is a no-op: ${sample}`);
 }
+
+// --- benign js_error notices ------------------------------------------------
+// The ResizeObserver loop notice the admin analytics panel was showing: a
+// browser delivery notice, not a defect, so it must never reach js_error.
+// A real failure that merely mentions resizing must still be recorded.
+eq(isBenignJsError("ResizeObserver loop completed with undelivered notifications."), true, "the ResizeObserver loop notice is benign");
+eq(isBenignJsError("ResizeObserver loop limit exceeded"), true, "the older Chrome wording is benign");
+eq(isBenignJsError("Skipping view transition because skipTransition() was called"), true, "a view-transition skip is benign");
+eq(isBenignJsError("Cannot read properties of undefined (reading 'ethereum')"), true, "an extension global failure is benign");
+eq(isBenignJsError("ResizeObserver is not defined"), false, "a real ResizeObserver failure is recorded");
+eq(isBenignJsError("TypeError: chart data is not iterable"), false, "a real chart failure is recorded");
+eq(isBenignJsError(""), false, "an empty message is not classified benign");
 
 if (failures.length) {
   console.error(`test:analytics-path - ${failures.length} failure(s)`);

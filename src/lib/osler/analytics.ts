@@ -340,6 +340,32 @@ export function normalizePath(path: string): string {
   return p || "/";
 }
 
+// ─── Benign js_error notices ───────────────────────────────────────────────
+//
+// Messages that reach `window.onerror` but are not Osler defects. Recording
+// them makes the client-error panel cry wolf and hides a real failure, so
+// the provider drops them before they enter the buffer:
+//
+//   • "ResizeObserver loop completed with undelivered notifications." (and
+//     the older Chrome wording "ResizeObserver loop limit exceeded") — the
+//     browser could not deliver every resize notification in one frame
+//     because a callback resized something it observes (Recharts'
+//     ResponsiveContainer on the admin analytics charts is the usual
+//     source, especially when a scrollbar appears/disappears on iPad). The
+//     remaining notifications are delivered on the next frame; nothing
+//     throws, nothing is lost, and the chart still renders. Sentry ignores
+//     this notice by default for the same reason.
+//   • React 19's view-transition skip when a transition is superseded —
+//     expected during fast navigation.
+//   • A browser extension's own failure (matched on the extension's global,
+//     e.g. a wallet's `window.ethereum`, never on message shape alone).
+const BENIGN_JS_ERROR_RE =
+  /ResizeObserver loop (completed with undelivered notifications|limit exceeded)|skipTransition\(\) was called|\b(__firefox__|ethereum)\b/;
+
+export function isBenignJsError(message: string): boolean {
+  return BENIGN_JS_ERROR_RE.test(message);
+}
+
 // ─── PII scrubbing (client-side, defense in depth) ─────────────────────────
 //
 // The worker also scrubs PII from detail before storing, but we scrub on the

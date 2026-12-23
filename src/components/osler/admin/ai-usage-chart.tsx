@@ -65,12 +65,24 @@ export function AiUsageChart({ days, capUsdPerDay }: Props) {
     if (!node) return;
     setWidth(node.clientWidth);
     if (typeof ResizeObserver === "undefined") return;
+    // Defer the state write to the next frame: setting it synchronously in
+    // the observer callback re-renders the SVG at the new width inside the
+    // same delivery pass, which is exactly what makes the browser report
+    // "ResizeObserver loop completed with undelivered notifications".
+    let frame = 0;
     const observer = new ResizeObserver((entries) => {
       const next = entries[0]?.contentRect.width ?? 0;
-      if (next > 0) setWidth(next);
+      if (next <= 0) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        setWidth((prev) => (Math.round(prev) === Math.round(next) ? prev : next));
+      });
     });
     observer.observe(node);
-    return () => observer.disconnect();
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
   }, []);
 
   const W = Math.max(240, Math.round(width || 320));
