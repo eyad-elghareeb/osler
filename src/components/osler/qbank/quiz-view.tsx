@@ -613,7 +613,7 @@ export function QuizView({
           userAnswer: draft.text,
           // The student's own setting: fast is the default, full keeps the
           // prose. Read here, at the call, so grading.ts stays a pure module.
-          mode: quizSettingsState.writtenGradeMode ?? "fast",
+          mode: quizSettingsState.writtenGradeMode ?? "decisions",
           signal: abort.signal,
         });
         onWrittenDraftChange(q.id, {
@@ -668,7 +668,7 @@ export function QuizView({
           question: child.question || q.stem,
           modelAnswer: child.modelAnswer || q.modelAnswer,
           userAnswer: childAns,
-          mode: quizSettingsState.writtenGradeMode ?? "fast",
+          mode: quizSettingsState.writtenGradeMode ?? "decisions",
         });
         const childEvals = [...(draft.childEvaluations ?? [])];
         childEvals[childIdx] = evaluation;

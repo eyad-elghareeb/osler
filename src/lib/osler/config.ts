@@ -118,12 +118,13 @@ export interface AiDefaultsConfig {
    */
   gatewayUrl?: string;
   /**
-   * What a NEW student starts with when AI marks a written answer: "fast"
-   * (score and rubric decisions, no prose) or "full" (adds strengths, gaps and
+   * What a NEW student starts with when AI marks a written answer:
+   * "decisions" (the Decisions API, the built-in default), "fast" (score and
+   * rubric decisions, no prose) or "full" (adds strengths, gaps and
    * feedback). A default, not a lock - the student switches it in the quiz
    * settings panel and their own choice is what is used.
    */
-  writtenGradeMode?: "fast" | "full";
+  writtenGradeMode?: "fast" | "full" | "decisions";
 }
 
 /** Optional Cloudflare Worker account and progress-sync service. */
@@ -423,12 +424,12 @@ export const DEFAULT_CONFIG: OslerConfig = {
       model: "gemini-3.5-flash-lite",
       gatewayUrl: "",
       /**
-       * What a NEW student starts with when AI marks a written answer: "fast"
-       * (score and rubric decisions, no prose) or "full" (adds strengths, gaps
-       * and feedback). A default, not a lock - the student switches it in the
-       * quiz settings panel, and their own choice is what is used.
+       * What a NEW student starts with when AI marks a written answer:
+       * "decisions" (the Decisions API, the default), "fast" or "full". A
+       * default, not a lock - the student switches it in the quiz settings
+       * panel, and their own choice is what is used.
        */
-      writtenGradeMode: "fast",
+      writtenGradeMode: "decisions",
     },
   },
   cloud: {
@@ -558,7 +559,7 @@ function mergeConfig(user: unknown): OslerConfig {
     if (ai && typeof ai === "object") {
       if (typeof ai.model === "string" && ai.model.trim()) out.defaults.ai.model = ai.model.trim();
       if (typeof ai.gatewayUrl === "string") out.defaults.ai.gatewayUrl = ai.gatewayUrl;
-      if (ai.writtenGradeMode === "fast" || ai.writtenGradeMode === "full") {
+      if (ai.writtenGradeMode === "fast" || ai.writtenGradeMode === "full" || ai.writtenGradeMode === "decisions") {
         out.defaults.ai.writtenGradeMode = ai.writtenGradeMode;
       }
     }

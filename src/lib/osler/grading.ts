@@ -21,12 +21,12 @@ export const WRITTEN_PASSING_PERCENT = 50;
  * rubric, one met/not-met per criterion - and no prose. The prose is most of
  * the model's output, so this is the difference between roughly 62 output
  * tokens per answer and roughly 22. Full keeps the strengths, gaps and
- * feedback paragraph. Fast is the default for every student and the full mode
- * is still there; the mode is a student setting (QuizSettings.writtenGradeMode)
+ * feedback paragraph. Decisions is the default for every student (owner decision,
+ * 2026-12-23) and fast/full are still there; the mode is a student setting (QuizSettings.writtenGradeMode)
  * that an admin default seeds, not a lock.
  */
 export type { WrittenGradeMode };
-export const DEFAULT_WRITTEN_GRADE_MODE: WrittenGradeMode = "fast";
+export const DEFAULT_WRITTEN_GRADE_MODE: WrittenGradeMode = "decisions";
 
 /**
  * The letter grade bands, in ONE place.
@@ -281,7 +281,7 @@ export interface GradeOptions {
   modelAnswer?: string;
   rubric?: string[];
   userAnswer: string;
-  /** Fast asks for the decision only; full adds the prose. Defaults to fast. */
+  /** Decisions is the default; fast/full remain student choices. */
   mode?: WrittenGradeMode;
   signal?: AbortSignal;
   onProgress?: (model: string) => void;

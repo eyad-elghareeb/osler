@@ -342,7 +342,7 @@ export function QBankStudio({
 
       const result = await gradePack({
         items: targets,
-        mode: quizSettingsStore.getSync().writtenGradeMode ?? "fast",
+        mode: quizSettingsStore.getSync().writtenGradeMode ?? "decisions",
         signal: controller.signal,
         onVerdict: (verdict) => {
           setSession((prev) => {

@@ -3106,7 +3106,7 @@ export type QuizInterfaceMode = "osler" | "uworld";
 /**
  * `fast` and `full` are the text-model paths. `decisions` is the Decisions API:
  * calibrated probabilities, zero output tokens. It is a value a student's
- * setting can hold, but it is NOT the default - see DEFAULT_WRITTEN_GRADE_MODE.
+ * setting can hold, and it IS the default - see DEFAULT_WRITTEN_GRADE_MODE.
  */
 export type WrittenGradeMode = "fast" | "full" | "decisions";
 
@@ -3143,11 +3143,11 @@ export interface QuizSettings {
   /** Session UI skin. Defaults to Osler; switching to UWorld is a user choice. */
   interfaceMode: QuizInterfaceMode;
   /**
-   * How AI marks a written answer. "fast" asks for the score and the rubric
-   * decisions only - most of the model's output is the prose, so this is much
-   * cheaper and quicker - and "full" adds strengths, gaps and feedback. Fast is
-   * the default for every student; an unset value reads as fast, so existing
-   * students get it without a migration.
+   * How AI marks a written answer. "decisions" (the Decisions API) is the
+   * default for every student; "fast" asks the text model for the score and
+   * rubric decisions only, and "full" adds strengths, gaps and feedback. An
+   * explicit stored choice is kept; an unset value reads as the instance
+   * default, itself defaulting to decisions.
    */
   writtenGradeMode: WrittenGradeMode;
 }
@@ -3170,7 +3170,7 @@ export const DEFAULT_QUIZ_SETTINGS: QuizSettings = {
   scrolling: true,
   progressResolution: "override",
   interfaceMode: "osler",
-  writtenGradeMode: "fast",
+  writtenGradeMode: "decisions",
 };
 
 function getDefaultQuestionAlign(): QuestionAlign {
@@ -3186,9 +3186,10 @@ function getDefaultQuestionAlign(): QuestionAlign {
 /** Instance default for written grading (`defaults.ai.writtenGradeMode`). */
 function defaultWrittenGradeMode(): WrittenGradeMode {
   try {
-    return getConfig().defaults.ai.writtenGradeMode === "full" ? "full" : "fast";
+    const mode = getConfig().defaults.ai.writtenGradeMode;
+    return mode === "fast" || mode === "full" ? mode : "decisions";
   } catch {
-    return "fast";
+    return "decisions";
   }
 }
 
@@ -3235,7 +3236,7 @@ async function hydrateQuizSettings(): Promise<void> {
     }
     // A save that predates the grading mode (or carries junk) has made no
     // choice, so it reads as the instance default
-    // (`defaults.ai.writtenGradeMode`, itself defaulting to fast). An
+    // (`defaults.ai.writtenGradeMode`, itself defaulting to decisions). An
     // explicit student choice is stored as "fast"/"full"/"decisions" and is
     // kept - discarding "decisions" here would silently un-choose it on reload.
     if (

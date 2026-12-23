@@ -90,7 +90,7 @@ not chosen yet; the student's stored choice wins afterwards.
 | `defaults.language.content` | `all` \| `en` \| `ar` | `"all"` | Starting content-language filter. |
 | `defaults.ai.model` | model id string | `gemini-3.5-flash-lite` | Gemini model for a student who has not picked one. |
 | `defaults.ai.gatewayUrl` | URL string | `""` (direct) | AI Gateway base URL (with `/v1beta`) for browser-direct BYOK Gemini calls; the student's own key is still sent. |
-| `defaults.ai.writtenGradeMode` | `fast` \| `full` | `"fast"` | How AI first marks a written answer for a new student. |
+| `defaults.ai.writtenGradeMode` | `decisions` \| `fast` \| `full` | `"decisions"` | How AI first marks a written answer for a new student. |
 
 Removed in the flags audit (they had **no reader** — an admin could flip them
 and nothing happened): `defaults.view`, `defaults.quiz.*`
