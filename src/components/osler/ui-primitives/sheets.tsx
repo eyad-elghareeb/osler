@@ -992,8 +992,13 @@ export function SwipeableSideSheetContent({
           props.onPointerDownOutside?.(e);
         }}
         onFocusOutside={(e) => {
-          if (exiting) e.preventDefault();
-          else props.onFocusOutside?.(e);
+          // Always suppressed: this is a modal sheet, so focus leaving
+          // is the trap's business, not a dismiss. A reopen tap focuses
+          // the row behind the sheet; that focus event can be delivered
+          // after the reopen settled, and Radix's dismiss then closed
+          // the sheet the user had just reopened.
+          e.preventDefault();
+          props.onFocusOutside?.(e);
         }}
         // No permanent will-change: a permanently promoted layer around an
         // editor makes iPadOS float the keyboard instead of docking it.
