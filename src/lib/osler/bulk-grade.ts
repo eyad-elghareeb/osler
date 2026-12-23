@@ -60,14 +60,17 @@ export function buildBulkPrompt(items: BulkItem[]): string {
     parts.push(item.modelAnswer || "(No model answer supplied.)");
     if (item.rubric && item.rubric.length > 0) {
       parts.push("RUBRIC:");
-      parts.push(item.rubric.map((r, i) => `${i + 1}. ${r}`).join("\n"));
+      // 0-based bracketed labels, as in grading.ts: the index the model
+      // echoes back is stored and looked up 0-based, so numbering the
+      // criteria 1..N shifted every tick one line down.
+      parts.push(item.rubric.map((r, i) => `[${i}] ${r}`).join("\n"));
     }
     parts.push("STUDENT'S ANSWER:");
     parts.push(item.userAnswer);
     parts.push("");
   }
   parts.push(
-    `Return a JSON array with one object per answer, each carrying its id back: {"id": "<the id you were given>", "score": <integer 0-100>, "rubric": [{"index": <criterion number>, "met": <true|false>}]}. Return nothing else.`,
+    `Return a JSON array with one object per answer, each carrying its id back: {"id": "<the id you were given>", "score": <integer 0-100>, "rubric": [{"index": <the bracketed criterion number, starting at 0>, "met": <true|false>}]}. Return nothing else.`,
   );
   return parts.join("\n");
 }
