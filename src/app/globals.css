@@ -1684,9 +1684,9 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
   }
 }
 @media (pointer: coarse) and (max-width: 767.98px) {
-  button.size-7,
-  button.h-7.w-7,
-  button.h-8.w-8 {
+  button.size-7:not(.fixed):not(.absolute):not(.sticky),
+  button.h-7.w-7:not(.fixed):not(.absolute):not(.sticky),
+  button.h-8.w-8:not(.fixed):not(.absolute):not(.sticky) {
     position: relative;
   }
   button.size-7::after,
@@ -1698,7 +1698,7 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
   }
   /* 24px admin-density buttons that leaked into session chrome: keep the
    * visuals, grow the finger target to 44px via the same halo. */
-  button.size-6 {
+  button.size-6:not(.fixed):not(.absolute):not(.sticky) {
     position: relative;
   }
   button.size-6::after {
@@ -1714,11 +1714,14 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
  * Apple's 44pt guideline. The hit area grows, the visual does not: a
  * centred ::after at least 44px in both axes, exactly the button's own box
  * once the button is already that big. Positioned buttons keep their
- * position (the utility class outranks this element rule). Fields cannot
+ * position: this rule is unlayered, so it would outrank Tailwind's layered
+ * .fixed/.absolute/.sticky utilities and drag a floating button (the admin
+ * assistant pill on touch devices) back into the flow at the top of the
+ * page — hence the :not guards. Fields cannot
  * carry a pseudo-element, so they grow to a real 44px height instead.
  * Inline links in prose are the WCAG inline exception and stay inline. */
 @media (pointer: coarse) {
-  button {
+  button:not(.fixed):not(.absolute):not(.sticky) {
     position: relative;
   }
   button::after {
