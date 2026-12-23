@@ -15,6 +15,7 @@
  * holds a record must plan a full push or a reconcile pull, never an
  * empty delta.
  */
+const CLAIM = "runs: the real sync-baseline, storage and annotations modules, bundled with esbuild against the in-memory IndexedDB, over delta plan and ack cases";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -1172,3 +1173,4 @@ if (failures.length) {
   process.exit(1);
 }
 console.log("sync-delta: all assertions passed");
+console.log(`  ${CLAIM}`);
