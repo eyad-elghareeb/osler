@@ -1489,8 +1489,8 @@ function OsceStudioInner({
             "w-full h-full text-start group relative overflow-hidden bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow,background-color,transform,width] duration-200 active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 flex flex-col",
             node.lang === "ar" && "osler-content-ar",
           )}
-          dir={dirForContent(node.lang)}
-          lang={node.lang ?? undefined}
+          dir={dirForContent(lang)}
+          lang={lang ?? undefined}
         >
           <div className="absolute top-0 start-0 end-0 h-0.5 bg-gradient-to-r from-primary/60 to-primary/20 opacity-0 group-hover:opacity-100 transition-opacity" />
           <div className="flex items-start justify-between gap-3 mb-3">
@@ -1505,11 +1505,15 @@ function OsceStudioInner({
               <ArrowRight className="size-3.5 text-muted-foreground rtl-flip-x group-hover:text-primary transition-[border-color,box-shadow,background-color,transform,width]" />
             </div>
           </div>
-          <h3 className="font-semibold text-sm mb-1 group-hover:text-primary transition-colors leading-snug">
+          {/* Title/description carry their own direction: the card-level
+              dir=auto resolves from the first strong character (often the
+              Arabic station count), which scrambled an English description
+              into "stations · Cardiology 2" in the Arabic UI. */}
+          <h3 dir="auto" className="font-semibold text-sm mb-1 group-hover:text-primary transition-colors leading-snug">
             {node.title}
           </h3>
           {description && (
-            <p className="text-xs text-muted-foreground line-clamp-2 mb-3 leading-relaxed">
+            <p dir="auto" className="text-xs text-muted-foreground line-clamp-2 mb-3 leading-relaxed">
               {description}
             </p>
           )}
