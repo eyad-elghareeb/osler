@@ -4,9 +4,11 @@
  * bodies.
  */
 
-/** Seconds → clock string: "mm:ss", or "h:mm:ss" past an hour. Clamps negatives to 0. */
+/** Seconds → clock string: "mm:ss", or "h:mm:ss" past an hour. Clamps
+ *  negatives to 0, floors fractions (61.5 is "01:01", not "01:1.5"), and
+ *  reads a non-finite input as 0 rather than printing "NaN:NaN". */
 export function formatTime(sec: number): string {
-  if (sec < 0) sec = 0;
+  sec = Number.isFinite(sec) ? Math.max(0, Math.floor(sec)) : 0;
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
   const s = sec % 60;
@@ -17,7 +19,7 @@ export function formatTime(sec: number): string {
 
 /** Compact duration for a single question — "42s" or "1m 12s". */
 export function formatMs(ms: number): string {
-  const total = Math.max(0, Math.round(ms / 1000));
+  const total = Number.isFinite(ms) ? Math.max(0, Math.round(ms / 1000)) : 0;
   const m = Math.floor(total / 60);
   const s = total % 60;
   return m > 0 ? `${m}m ${s}s` : `${s}s`;
@@ -34,5 +36,6 @@ export function sessionDurationSec(
   now = Date.now(),
 ): number {
   const elapsed = (s.completedAt ?? now) - (s.startedAt ?? 0) - (s.pausedMs ?? 0);
-  return Math.max(0, Math.floor(elapsed / 1000));
+  // A corrupt timestamp makes elapsed NaN, and Math.max(0, NaN) is NaN.
+  return Number.isFinite(elapsed) ? Math.max(0, Math.floor(elapsed / 1000)) : 0;
 }
