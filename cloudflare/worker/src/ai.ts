@@ -32,6 +32,7 @@ import {
   inverseForExecutedCall,
   loadConversation,
   findTool,
+  guardedProposalPreview,
   runAssistant,
   saveConversation,
   saveProposal,
@@ -881,6 +882,36 @@ async function captureUndoPriorState(
 }
 
 /**
+ * The audited read runner both assistant routes hand to the proposal
+ * machinery: the conversation's reads and preview fetches, and the undo
+ * card's preview fetch after a confirmed call. Authority is re-checked per
+ * call - the schema was filtered, but a model can name anything it likes -
+ * and the audit row lands before the tool runs: a tool call that cannot be
+ * recorded does not happen.
+ */
+function assistantReadRunner(
+  ctx: AiRouteCtx,
+  env: any,
+  log: any,
+  userId: string,
+  scope: "admin" | "content_admin",
+  mcpCtx: ReturnType<typeof createMcpCtx>,
+): (name: string, args: Record<string, unknown>) => Promise<unknown> {
+  return async (name, args) => {
+    if (!toolAllowedForScope(name, scope)) throw new Error(`Tool ${name} is not available to you`);
+    const tool = findTool(name);
+    if (!tool) throw new Error(`Unknown tool: ${name}`);
+    await ctx.auditLog(env, userId, "ai_assistant_tool", null, {
+      assistant: true,
+      kind: "read",
+      tool: name,
+      args,
+    }, log);
+    return tool.run(mcpCtx, args);
+  };
+}
+
+/**
  * The undo offer for one executed call, or null. Minting is best-effort:
  * the executed action already happened, so a failure here must not turn
  * its success response into an error the admin might retry - it only
@@ -895,6 +926,9 @@ async function mintUndoProposal(
     args: Record<string, unknown>;
     result: unknown;
     prior: UndoPriorState;
+    /** Runs one read tool, audited - for the card's before/after, exactly
+     *  as the conversation route fetches a fresh proposal's preview. */
+    runTool: (name: string, args: Record<string, unknown>) => Promise<unknown>;
   },
 ): Promise<Proposal | null> {
   try {
@@ -929,6 +963,11 @@ async function mintUndoProposal(
       undoGuard = { contentObjectId: id, status: row.status, updatedAt: row.updated_at };
     }
 
+    // The same before/after a fresh proposal carries: the undo card shows
+    // the state the executed call just left beside the state confirming
+    // would restore. Display only, fetched through read tools this scope
+    // may run, and a failed fetch degrades the card, never the offer.
+    const preview = await guardedProposalPreview(inverse.tool, inverse.args, input.scope, input.runTool);
     const minted = await mintAssistantProposal(env, {
       userId: input.userId,
       scope: input.scope,
@@ -944,6 +983,7 @@ async function mintUndoProposal(
       args: inverse.args,
       summary: summarizeCall(inverseTool, inverse.args),
       call: { name: inverse.tool, arguments: inverse.args },
+      preview,
       undoOf: input.tool,
       expiresAt: minted.expiresAt,
     };
@@ -1225,22 +1265,7 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
             })),
         ],
         callModel: (messages, tools) => callAssistantModel(ctx, env, settings, userId, messages, tools),
-        runTool: async (name, args) => {
-          // Authority again, per call: the schema was filtered, but a model can
-          // name anything it likes.
-          if (!toolAllowedForScope(name, scope)) throw new Error(`Tool ${name} is not available to you`);
-          const tool = findTool(name);
-          if (!tool) throw new Error(`Unknown tool: ${name}`);
-          // Audited before it runs. A tool call that cannot be recorded does
-          // not happen.
-          await ctx.auditLog(env, userId, "ai_assistant_tool", null, {
-            assistant: true,
-            kind: "read",
-            tool: name,
-            args,
-          }, log);
-          return tool.run(mcpCtx, args);
-        },
+        runTool: assistantReadRunner(ctx, env, log, userId, scope, mcpCtx),
         // The same minting path an undo proposal takes after execution:
         // one function, so the two token kinds cannot drift apart.
         signProposal: async (payload) =>
@@ -1474,6 +1499,7 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
         args: payload.args,
         result,
         prior,
+        runTool: assistantReadRunner(ctx, env, log, userId, scope, mcpCtx),
       });
       return json(
         { ok: true, tool: payload.tool, summary: summarizeCall(tool, payload.args), result, undo },

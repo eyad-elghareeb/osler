@@ -274,7 +274,10 @@ describe("1500-file import converges without loss or duplication", () => {
     }
     const leftover = keys2.filter((k: string) => k.endsWith(".json") && !registry.has(k));
     expect(leftover).toEqual([]);
-  });
+    // 1500 packs through budget-starved runs is seconds of real work — past
+    // vitest's 5s default on a loaded runner, where this timed out instead of
+    // failing on anything it asserts. The timeout bounds a hang, not the work.
+  }, 30_000);
 
   it("a transient fault records an error but the retry adopts the file", async () => {    const key = "content-files/qbank/x/flaky.json";
     const faults = new Map([[key, 1]]);

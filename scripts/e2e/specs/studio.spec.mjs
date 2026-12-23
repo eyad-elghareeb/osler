@@ -83,6 +83,12 @@ export const studioSpec = {
       route: "/osce",
       async run({ page }) {
         await page.goto(`${BASE}/osce/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        // The hub lists FOLDER cards (Cardiology: 2 stations), not stations:
+        // the shipped station lives one level in, so waiting for its button
+        // on the hub timed out deterministically. Descend first.
+        const folder = page.getByText("Cardiology", { exact: true }).first();
+        await folder.waitFor({ timeout: 60_000 });
+        await folder.click();
         const station = page.getByRole("button", { name: new RegExp(STATION, "i") }).first();
         const listed = await station
           .waitFor({ timeout: 60_000 })
@@ -93,7 +99,7 @@ export const studioSpec = {
           throw new Error(`the OSCE hub does not list the shipped station "${STATION}": ${shown}`);
         }
         await station.click();
-        const start = page.getByRole("button", { name: /^\s*start station\s*$/i }).first();
+        const start = page.getByRole("button", { name: /^\s*(start station|enter consultation room)\s*$/i }).first();
         if (await start.count()) {
           await start.click();
         }
