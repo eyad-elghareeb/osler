@@ -1,0 +1,478 @@
+/**
+ * The request's scope, resolved once.
+ *
+ * This is the single call site the whole design leans on: the reader is turned
+ * into a batch and a semester here, before any route runs, and every route
+ * below consumes `env.COHORT` / `env.SEMESTER`. There is no host lookup and no
+ * default cohort to fall back to, so a request with no cohort in the path and
+ * no credential that carries one is refused rather than guessed.
+ *
+ * WHY ONE PLACE
+ * An endpoint that resolves its own scope is how a guard becomes decoration.
+ * `resolveRequestScope` is called once in `fetch`, its result is memoized on the
+ * Request, and `src/__tests__/request-scope-guard.test.ts` fails if a route
+ * comparison ever appears above the call or if a second call is added.
+ *
+ * IDENTITY IS NOT RE-RESOLVED
+ * The identity comes from `requestReader` (pack-access.ts), which already
+ * memoizes per Request and already answers "guest, media, session or nobody".
+ * This module adds only what the scope needs on top: the memberships, the staff
+ * grants, the semester pointer and the semester history, in ONE batched D1
+ * read.
+ *
+ * The credentials `requestReader` does not know — MCP API tokens, the realtime
+ * ticket, the exam-asset ticket, support access tokens — are classified centrally in
+ * `seam-identities.ts` (shape B): a valid one becomes the same account/guest
+ * identity a session or guest credential becomes, and the batch is decided
+ * here from memberships and grants, never inside the route. The one explicit
+ * exemption is the MCP OAuth surface below: it mints identities and carries
+ * none of its own.
+ */
+
+import type { Env } from "./env";
+import { requestReader, type ContentReader } from "./pack-access";
+import { classifySeamIdentity } from "./seam-identities";
+import { scopedBucket, semesterScopedBucket, tenantPrefix, withCohort, type TenantEnv } from "./tenant";
+import { accessSettings } from "./worker-plan";
+import type { AccessSettings } from "./access";
+import { normalizeAccessPolicy, type AccessPolicy } from "./cohort-context";
+import {
+  resolveCohortContext,
+  scopeFromPath,
+  pathWithoutCohort,
+  type CohortRefusalCode,
+  type CohortResolutionOk,
+  type ReaderIdentity,
+} from "./cohort-context";
+
+/** API routes that answer without a scope. Everything else under `/v1/` needs
+ *  one, and every path outside `/v1/` is the app shell or a static asset. */
+const PUBLIC_API: RegExp[] = [
+  /^\/v1\/health$/,
+  /^\/v1\/config$/,
+  /^\/v1\/instance\/modules$/,
+  /^\/v1\/content-version$/,
+  /^\/v1\/auth\//,
+  /^\/v1\/guest\/(token|renew)$/,
+  /^\/v1\/webhooks\//,
+  // The MCP OAuth surface, exempt explicitly: the token endpoint exchanges a
+  // code + PKCE verifier for an identity and has none of its own to scope,
+  // registration and the authorize redirect are anonymous by design, and
+  // authorize-POST checks the web session itself. None of it touches
+  // cohort-scoped state. The identity it mints — an api_tokens row — is
+  // scoped by the seam when it is used at /v1/mcp (seam-identities.ts).
+  /^\/v1\/mcp\/oauth\//,
+  // Requesting access to a private instance is pre-auth by design — the
+  // person asking has no identity to scope, and the row it writes grants
+  // nothing. The exemption is safe only while the handler keeps all three
+  // of its guards: the per-IP `access:request` rate limit, the Turnstile
+  // check, and the uniform answer that never says whether the address is
+  // already known. Remove one and this line has to go with it. (The exam
+  // asset door is deliberately NOT here: its handler reads `env.CONTENT`
+  // with database keys, so its ticket is classified as an account in
+  // seam-identities.ts instead of exempted raw.)
+  /^\/v1\/access\/request$/,
+];
+
+/**
+ * Does this path answer without a cohort?
+ *
+ * The rule is deliberately about the PATH, not about whether a credential
+ * happens to be present: a public route that later wants a scope asks for one
+ * explicitly, and a scoped route can never become public by omitting a header.
+ */
+export function isPublicPath(pathname: string): boolean {
+  const path = pathWithoutCohort(pathname);
+  if (!path.startsWith("/v1/")) return true; // app shell, static assets, manifests
+  return PUBLIC_API.some((re) => re.test(path));
+}
+
+/** `rate_limited` is the seam's own refusal, not a cohort resolution: the
+ *  per-IP classification budget (seam-identities.ts) was spent before any
+ *  identity work ran. */
+export type ScopeRefusal = { ok: false; code: CohortRefusalCode | "rate_limited" };
+
+export type RequestScope =
+  | ScopeRefusal
+  | { ok: true; kind: "public" }
+  | { ok: true; kind: "scoped"; cohortId: string; semesterId: string | null; resolution: CohortResolutionOk; identity: ReaderIdentity };
+
+const REFUSAL_STATUS: Record<ScopeRefusal["code"], number> = {
+  rate_limited: 429,
+  no_identity: 401,
+  no_membership: 403,
+  cohort_forbidden: 403,
+  semester_forbidden: 403,
+  cohort_unknown: 404,
+  email_unverified: 403,
+  policy_unavailable: 503,
+  scope_unavailable: 503,
+};
+
+/** What a refused request is told. The code is the machine-readable half: a
+ *  client branches on `email_unverified` to open the verification screen, and
+ *  on the others to show "ask your admin" rather than a login form. */
+export function refusalResponse(code: ScopeRefusal["code"], extraHeaders: Record<string, string> = {}): Response {
+  const message =
+    code === "no_identity" ? "This route needs a session or a guest credential"
+    : code === "no_membership" ? "This account is not in a batch"
+    : code === "cohort_forbidden" ? "You cannot open that batch"
+    : code === "semester_forbidden" ? "You cannot open that semester"
+    : code === "cohort_unknown" ? "No such batch"
+    : code === "policy_unavailable" ? "This instance cannot read its access policy right now"
+    : code === "scope_unavailable" ? "This instance cannot resolve your batch right now"
+    : code === "rate_limited" ? "Too many requests"
+    : "Verify your email address to continue";
+  return new Response(JSON.stringify({ error: message, code }), {
+    status: REFUSAL_STATUS[code],
+    headers: {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      ...(code === "rate_limited" ? { "retry-after": "60" } : {}),
+      ...extraHeaders,
+    },
+  });
+}
+
+/** The identity the scope needs, on top of what requestReader already knows. */
+interface AccountScopeRows {
+  memberships: { cohortId: string; role: "student" | "teacher" }[];
+  grants: { cohortId: string | null; role: "instance_admin" | "batch_admin" | "content_admin" }[];
+  activeCohortId: string | null;
+  semesterId: string | null;
+  semesterHistory: string[];
+  emailVerified: boolean;
+}
+
+export async function loadAccountScope(env: Env, userId: string, sessionId: string | null): Promise<AccountScopeRows> {
+  const [memberships, grants, semesters, user, session] = await env.DB.batch([
+    env.DB.prepare("SELECT cohort_id, role FROM user_cohorts WHERE user_id = ? AND left_at IS NULL").bind(userId),
+    env.DB.prepare("SELECT cohort_id, role FROM staff_grants WHERE user_id = ? AND revoked_at IS NULL").bind(userId),
+    env.DB.prepare("SELECT semester_id FROM user_semesters WHERE user_id = ?").bind(userId),
+    env.DB.prepare("SELECT semester_id, email_verified_at FROM users WHERE id = ?").bind(userId),
+    sessionId
+      ? env.DB.prepare("SELECT active_cohort_id FROM sessions WHERE id = ?").bind(sessionId)
+      : env.DB.prepare("SELECT NULL AS active_cohort_id"),
+  ]);
+  const rowsOf = (result: unknown): Record<string, unknown>[] => ((result as { results?: Record<string, unknown>[] })?.results ?? []);
+  const userRow = rowsOf(user)[0] ?? {};
+  const sessionRow = rowsOf(session)[0] ?? {};
+  return {
+    memberships: rowsOf(memberships).map((r) => ({ cohortId: String(r.cohort_id), role: r.role === "teacher" ? "teacher" : "student" })),
+    grants: rowsOf(grants).map((r) => ({
+      cohortId: r.cohort_id === null || r.cohort_id === undefined ? null : String(r.cohort_id),
+      role: (r.role === "instance_admin" || r.role === "batch_admin" ? r.role : "content_admin") as AccountScopeRows["grants"][number]["role"],
+    })),
+    activeCohortId: sessionRow.active_cohort_id ? String(sessionRow.active_cohort_id) : null,
+    semesterId: userRow.semester_id ? String(userRow.semester_id) : null,
+    semesterHistory: rowsOf(semesters).map((r) => String(r.semester_id)),
+    emailVerified: userRow.email_verified_at !== null && userRow.email_verified_at !== undefined,
+  };
+}
+
+/**
+ * What a guest credential may be minted for.
+ *
+ * A guest credential names a batch and (when one was picked) a semester. Both
+ * are claims the content gate trusts on their own, so both are checked HERE,
+ * once, instead of at each endpoint that mints one.
+ *
+ * The batch is whatever the guest asked for, not the instance's own. The picker
+ * exists for guests: on an instance that serves a whole college, the guest is
+ * choosing which batch they belong to, and pinning them to one instance-wide
+ * batch would mean a guest could only ever enter one. What closes a batch to
+ * guests is `cohorts.guest_open`, which an admin sets — closing is the
+ * exception, so the column defaults to open and a fresh instance has no batch
+ * that silently refuses everyone.
+ *
+ * A claim the credential ALREADY carries is not re-read. It was checked when it
+ * was minted, which is what a signed claim is for, and a weekly renewal must not
+ * grow a D1 read; the same rule is why a closed batch keeps its existing guests
+ * until their credential lapses, exactly as the instance-wide guest switch does.
+ */
+export async function resolveGuestClaim(
+  env: Env,
+  input: {
+    /** The instance's own batch: what a guest gets when they name none. */
+    instanceCohort: string;
+    namedCohort: string | null;
+    namedSemester: string | null;
+    /** What the credential being renewed already carries. */
+    carriedCohort: string | null;
+    carriedSemester: string | null;
+  },
+): Promise<{ ok: true; cohort: string; semester: string | null } | { ok: false; code: "cohort_unknown" | "cohort_guest_closed" | "semester_unknown" }> {
+  const cohort = input.namedCohort ?? input.carriedCohort ?? input.instanceCohort;
+  const semester = input.namedSemester ?? input.carriedSemester;
+  const cohortIsNew = !!input.namedCohort && input.namedCohort !== input.carriedCohort;
+  const semesterIsNew = !!input.namedSemester && input.namedSemester !== input.carriedSemester;
+  if (!cohortIsNew && !semesterIsNew) return { ok: true, cohort, semester };
+
+  // One read for both halves: the batch row, and the semester row when the
+  // claim names a new one.
+  const row = await env.DB.prepare(
+    `SELECT c.id AS cohort_id, c.guest_open AS cohort_guest_open, c.status AS cohort_status,
+            s.id AS semester_id, s.guest_open AS semester_guest_open, s.status AS semester_status
+       FROM cohorts c
+       LEFT JOIN semesters s ON s.cohort_id = c.id AND s.id = ?
+      WHERE c.id = ?`,
+  ).bind(semesterIsNew ? semester : null, cohort).first<{
+    cohort_id: string; cohort_guest_open: number | null; cohort_status: string | null;
+    semester_id: string | null; semester_guest_open: number | null; semester_status: string | null;
+  }>();
+  if (!row) return { ok: false, code: "cohort_unknown" };
+  if (Number(row.cohort_guest_open) !== 1 || row.cohort_status !== "active") return { ok: false, code: "cohort_guest_closed" };
+  if (semesterIsNew && (!row.semester_id || Number(row.semester_guest_open) !== 1 || row.semester_status !== "active")) {
+    return { ok: false, code: "semester_unknown" };
+  }
+  return { ok: true, cohort, semester };
+}
+
+/** Memoized per Request: the scope is one answer, and a second caller gets the
+ *  same promise rather than a second set of D1 reads. */
+const scopeCache = new WeakMap<Request, Promise<RequestScope>>();
+
+/**
+ * Resolve the scope for one request. Call this exactly once, in `fetch`,
+ * before any route comparison.
+ */
+export function resolveRequestScope(args: {
+  request: Request;
+  env: Env;
+  url: URL;
+  session: () => Promise<{ user: { id: string; role: string; cohort_id?: string | null }; sessionId: string } | null>;
+}): Promise<RequestScope> {
+  const cached = scopeCache.get(args.request);
+  if (cached) return cached;
+  const resolved = resolveScope(args).catch((error): RequestScope => {
+    // A failure here used to answer `no_identity`, which is a 401 — so a
+    // database that was missing a scope table told every signed-in reader they
+    // were not signed in, and the app would show a login form to someone whose
+    // session was perfectly good. A failure must read as a failure.
+    console.error("scope resolution failed", { path: args.url.pathname, error: String(error) });
+    return { ok: false, code: "scope_unavailable" };
+  });
+  scopeCache.set(args.request, resolved);
+  return resolved;
+}
+
+/** An account identity with everything the resolution reads, in the one
+ *  batched read — the same shape whether the account arrived by session, by
+ *  MCP token or by realtime ticket. */
+async function accountIdentity(env: Env, userId: string, sessionId: string | null): Promise<ReaderIdentity> {
+  const rows = await loadAccountScope(env, userId, sessionId);
+  return {
+    kind: "account",
+    userId,
+    memberships: rows.memberships,
+    grants: rows.grants,
+    activeCohortId: rows.activeCohortId,
+    semesterId: rows.semesterId,
+    semesterHistory: rows.semesterHistory,
+    emailVerified: rows.emailVerified,
+  };
+}
+
+async function resolveScope(args: {
+  request: Request;
+  env: Env;
+  url: URL;
+  session: () => Promise<{ user: { id: string; role: string; cohort_id?: string | null }; sessionId: string } | null>;
+}): Promise<RequestScope> {
+  const { request, env, url } = args;
+  if (isPublicPath(url.pathname)) return { ok: true, kind: "public" };
+
+  const requested = scopeFromPath(url.pathname);
+  const reader: ContentReader = await requestReader({ request, env, url, session: args.session });
+
+  let identity: ReaderIdentity;
+  if (reader.kind === "guest" || reader.kind === "media") {
+    identity = { kind: "guest", userId: null, guestCohortId: reader.cohort, guestSemesterId: reader.semester ?? null };
+  } else if (reader.kind !== "anonymous") {
+    // No catch: the reader already resolved through this session, so a throw
+    // here is infrastructure, and the outer catch answers scope_unavailable.
+    const session = await args.session();
+    identity = await accountIdentity(env, reader.userId as string, session?.sessionId ?? null);
+  } else {
+    // Nobody the reader knows. The seam's own classifier (seam-identities.ts)
+    // decides whether this request carries an MCP token, a realtime ticket
+    // or a support token — centrally, bound to its door — and a valid one
+    // becomes the same identity shape as above, so the batch is decided by
+    // the one resolution below. `route-owned` binds no scope and lets the
+    // route answer its own refusal to a caller who established nothing.
+    const seam = await classifySeamIdentity({ request, env, url });
+    if (!seam) return { ok: false, code: "no_identity" };
+    if (seam.kind === "rate-limited") return { ok: false, code: "rate_limited" };
+    if (seam.kind === "route-owned") return { ok: true, kind: "public" };
+    identity =
+      seam.kind === "guest"
+        ? { kind: "guest", userId: null, guestCohortId: seam.cohortId, guestSemesterId: null }
+        : await accountIdentity(env, seam.userId, seam.sessionId);
+  }
+
+  // Read here, not before the public check: a public route has no scope to
+  // resolve, so it must not pay a database read — and must not fail because the
+  // policy row is missing.
+  const policy = await loadAccessPolicy(env);
+  // A policy that cannot be read is a refusal, not a 500 and not a default.
+  if (!policy) return { ok: false, code: "policy_unavailable" };
+  const resolution = resolveCohortContext({
+    identity,
+    policy,
+    requested: requested.cohortId,
+    requestedSemester: requested.semesterId,
+  });
+  if (!resolution.ok) return { ok: false, code: resolution.code };
+
+  return {
+    ok: true,
+    kind: "scoped",
+    cohortId: resolution.cohortId,
+    semesterId: resolution.semesterId,
+    resolution,
+    identity,
+  };
+}
+
+/**
+ * Bind the scope into the environment, the same way the old chain bound the
+ * host's cohort — except that the default cohort is now the empty string, which
+ * no real cohort can equal. That is what removes the single-tenant escape hatch
+ * structurally: every cohort gets a storage prefix (`tenants/<id>/`) and every
+ * cache key a namespace, with no special case left to collapse.
+ */
+export function withScope<T extends { CONTENT?: R2Bucket }>(
+  env: T,
+  scope: { cohortId: string; semesterId: string | null },
+): TenantEnv<T> & { SEMESTER: string | null } {
+  const bound = withCohort(env, scope.cohortId, { defaultCohort: "", hosts: {}, ids: [scope.cohortId] });
+  // `tenantPrefix` returns "" for an id it will not normalise. The scope's id is
+  // already normalised by resolveCohortContext, so that cannot happen here — but
+  // if it ever did, an empty prefix would mean UNSCOPED storage, which is the
+  // one failure worth not risking. The fallback keeps the key scoped either way.
+  const batchPrefix = tenantPrefix(scope.cohortId, { defaultCohort: "", hosts: {}, ids: [scope.cohortId] }) || `tenants/${scope.cohortId}/`;
+  // Semester-scoped content lives under the semester prefix, and a read that
+  // misses there falls back to the batch-wide object — the read clause is "this
+  // semester OR the whole batch", answered by the key so a content request never
+  // pays a D1 read for it. A refusal never reaches this layer: the scope was
+  // resolved and enforced before any route ran.
+  const content =
+    env.CONTENT && scope.semesterId
+      ? semesterScopedBucket(env.CONTENT, batchPrefix, `${batchPrefix}s/${scope.semesterId}/`)
+      : bound.CONTENT;
+  // The batch-wide view, for the one caller that has to see both prefixes at
+  // once: the manifest builder, because a reader in a semester also sees the
+  // batch-wide objects. Undefined when there is no semester — then CONTENT
+  // already IS the batch-wide view.
+  const shared = env.CONTENT && scope.semesterId ? scopedBucket(env.CONTENT, batchPrefix) : undefined;
+  return { ...bound, CONTENT: content, CONTENT_SHARED: shared, SEMESTER: scope.semesterId };
+}
+
+/**
+ * The instance's access policy, from the one row that holds it.
+ *
+ * Cached per isolate for 30 seconds: the policy changes when an admin flips a
+ * switch, and a request must not pay a D1 read for it every time. The cache is
+ * deliberately short and there is no KV copy — a stale "guests closed" is
+ * harmless, a stale "guests open" after the door was shut is not, and 30
+ * seconds bounds both.
+ */
+let policyCache: { policy: AccessPolicy; fromRow: boolean; at: number } | null = null;
+const POLICY_TTL_MS = 30_000;
+
+async function loadPolicyState(env: Env, nowMs: number = Date.now()): Promise<{ policy: AccessPolicy; fromRow: boolean }> {
+  if (policyCache && nowMs - policyCache.at < POLICY_TTL_MS) return policyCache;
+  const row = await env.DB.prepare(
+    "SELECT access_mode, guests, requests_open, require_email, require_email_verified, guest_renewal_days FROM instance_settings WHERE id = 1",
+  ).first<Record<string, unknown>>();
+  const state = { policy: normalizeAccessPolicy(row), fromRow: !!row };
+  policyCache = { ...state, at: nowMs };
+  return state;
+}
+
+export async function loadAccessPolicy(env: Env, nowMs: number = Date.now()): Promise<AccessPolicy | null> {
+  try {
+    return (await loadPolicyState(env, nowMs)).policy;
+  } catch {
+    // The row could not be read. That is expected on a database that has not
+    // applied this chain — the policy then lives where it always did, in the
+    // worker plan — and a policy read that fails must never take the instance
+    // down: this is on the path of every scoped request.
+    return policyFromPlan();
+  }
+}
+
+/**
+ * The worker plan's access switches, in policy shape: what the operator
+ * configured, used when the row cannot be read.
+ *
+ * Returns null when even the plan cannot be read, and then the caller REFUSES
+ * rather than guessing. The one thing that must not happen is falling back to a
+ * default that opens a door: "the policy is unreadable" is not "guests are
+ * welcome".
+ */
+function policyFromPlan(): AccessPolicy | null {
+  try {
+    const plan = accessSettings();
+    return {
+      accessMode: plan.mode,
+      guests: plan.guestsAllowed ? "open" : "closed",
+      requestsOpen: plan.requestsOpen,
+      requireEmail: plan.emailRequired,
+      requireEmailVerified: false,
+      guestRenewalDays: plan.guestRenewalDays,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The D1 row in the shape the access helpers already read.
+ *
+ * The field-by-field mapping, because the two shapes are not the same and a
+ * silent mismatch here would be a guest door or an email requirement:
+ *
+ *   accessMode          → mode            ("open" | "invite")
+ *   guests === "open"   → guestsAllowed
+ *   requestsOpen        → requestsOpen
+ *   requireEmail        → emailRequired
+ *   guestRenewalDays    → guestRenewalDays
+ *
+ * `requireEmailVerified` has no counterpart on purpose: it is not an access
+ * setting the helpers act on, it is the gate `resolveCohortContext` applies to a
+ * signed-in account, and it is read from the policy directly.
+ */
+export function accessSettingsFrom(policy: AccessPolicy): AccessSettings {
+  return {
+    mode: policy.accessMode,
+    guestsAllowed: policy.guests === "open",
+    requestsOpen: policy.requestsOpen,
+    emailRequired: policy.requireEmail,
+    guestRenewalDays: policy.guestRenewalDays,
+  };
+}
+
+/**
+ * The one access policy, for the call sites that predate the row.
+ *
+ * PRECEDENCE: the `instance_settings` row wins, because that is the row an admin
+ * actually edits; the worker plan covers an instance that has never had the row
+ * written. Same rule as the rest of the design — one source of truth — and it is
+ * the only place both sources are read, so there is nowhere else for them to
+ * disagree.
+ */
+export async function loadAccessSettings(env: Env, nowMs: number = Date.now()): Promise<AccessSettings> {
+  try {
+    const state = await loadPolicyState(env, nowMs);
+    return state.fromRow ? accessSettingsFrom(state.policy) : accessSettings();
+  } catch {
+    return accessSettings();
+  }
+}
+
+/** Tests and the admin's policy write use this so a flip takes effect on the
+ *  next request rather than up to 30 seconds later. */
+export function resetAccessPolicyCache(): void {
+  policyCache = null;
+}

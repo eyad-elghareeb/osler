@@ -120,19 +120,6 @@ export function bidiReorder(text: string): string {
 }
 
 /**
- * Convenience: shape + BiDi in one call, for SINGLE-LINE text only.
- *
- * For multi-line text (anything that will be passed to
- * `splitTextToSize`), use `shapeArabicLetters` first, then
- * `bidiReorder` per line. Using this on multi-line text will reverse
- * the line order.
- */
-export function shapeArabic(text: string): string {
-  if (!hasArabic(text)) return text;
-  return bidiReorder(shapeArabicLetters(text));
-}
-
-/**
  * Apply only the Cairo isolated-form fallback to already-shaped text.
  *
  * Kept for backwards compatibility with the `preProcessText` hook in

@@ -22,6 +22,7 @@
     "typescript-eslint": "^8.74.0"
   },
   "scripts": {
+    "check:seam": "node scripts/check-seam-guard.mjs",
     "dev": "node scripts/build-sw.js && next dev -p 3000",
     "dev:worker": "npm run dev --prefix cloudflare/worker",
     "dev:full": "concurrently -n fe,worker -c cyan,yellow \"npm run dev\" \"npm run dev:worker\"",
@@ -96,6 +97,7 @@
     "test:search-cohorts-scope": "node scripts/test-search-scope-cohorts.mjs",
     "test:cohort-mint": "node scripts/test-cohort-credential-mint.mjs",
     "test:cohort-qid-local": "node scripts/test-cohort-qid-local.mjs",
+    "test:cohort-legacy-upgrade": "node scripts/test-cohort-legacy-upgrade.mjs",
     "test:batch-undo-manifest": "node scripts/test-batch-undo-manifest.mjs",
     "test:email-provider": "node scripts/test-email-provider.mjs",
     "test:question-banks-cohorts": "node scripts/test-question-banks-cohorts.mjs",
@@ -134,7 +136,6 @@
     "check:instances": "node scripts/check-instance-parity.mjs",
     "generate-manifests": "node scripts/generate-content-manifests.js",
     "generate-social-images": "node scripts/generate-social-images.js",
-    "db:push": "echo 'Osler does not use Prisma — skipping db:push'",
     "smoke:pdf-import": "esbuild scripts/pdf-import-smoke.ts --bundle --platform=node --format=cjs --outfile=out/.pdf-import-smoke.cjs --log-level=error && node out/.pdf-import-smoke.cjs",
     "smoke:pdf": "esbuild scripts/pdf-smoke.ts --bundle --platform=node --format=cjs --outfile=out/.pdf-smoke.cjs --log-level=error && node out/.pdf-smoke.cjs",
     "smoke:pdf:advanced": "esbuild scripts/pdf-advanced-smoke.ts --bundle --platform=node --format=cjs --outfile=out/.pdf-advanced-smoke.cjs --log-level=error && node out/.pdf-advanced-smoke.cjs",
@@ -337,7 +338,6 @@
     "lz-string": "^1.5.0",
     "mermaid": "12.4.1",
     "next": "16.4.5",
-    "next-themes": "^0.4.6",
     "paho-mqtt": "^1.1.0",
     "pdfjs-dist": "5.4.149",
     "peerjs": "^1.5.5",

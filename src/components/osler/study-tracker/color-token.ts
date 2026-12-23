@@ -17,7 +17,3 @@ export function colorSoft(color: TrackerColor): string {
   return `color-mix(in oklch, ${colorVar(color)} 14%, transparent)`;
 }
 
-/** A stronger mix for borders of soft-filled chips. */
-export function colorBorder(color: TrackerColor): string {
-  return `color-mix(in oklch, ${colorVar(color)} 40%, transparent)`;
-}

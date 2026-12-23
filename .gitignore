@@ -87,6 +87,7 @@ lite/.verify/
 .image-upload-cap-build/
 .local-store-build/
 .wipe-cache-build/
+.upload-limits-build/
 
 # Copied from node_modules by scripts/copy-mermaid-vendor.mjs (5.7 MB).
 public/vendor/mermaid.min.js

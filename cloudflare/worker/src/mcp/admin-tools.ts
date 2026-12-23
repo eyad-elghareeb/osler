@@ -24,6 +24,7 @@
 import { generateInviteCode, inviteCodeHash, parseMintInvite } from "../access";
 import { planUndo, undoCategories, type BatchItemFacts } from "../content-batch-undo";
 import { effectiveRole, parseScopes, ROLES, roleWritePlan, type Role } from "../roles";
+import { syncMembership, syncStaffGrant } from "../scope-sync";
 import { requireConfirmation, ToolError, type McpCtx, type ToolDef } from "./tools";
 
 const str = (description: string) => ({ type: "string", description });
@@ -226,6 +227,8 @@ export const ADMIN_TOOLS: ToolDef[] = [
       } else {
         await ctx.env.DB.prepare("DELETE FROM user_scopes WHERE user_id = ?").bind(id).run();
       }
+      await syncMembership(ctx.env.DB, { userId: id, cohortId, source: "manual", grantedBy: ctx.userId, nowMs: Date.now() });
+      await syncStaffGrant(ctx.env.DB, { userId: id, role: newRole as Role, grantedBy: ctx.userId, nowMs: Date.now() });
       await ctx.audit("mcp_change_role", id, { from: currentRole, to: newRole, displayName, cohortId, via: "mcp" });
       const updated = await ctx.env.DB.prepare(`SELECT ${USER_COLUMNS} FROM users WHERE id = ?`).bind(id).first<any>();
       return { ok: true, user: publicUser(updated), changed: { role: newRole !== currentRole, displayName: displayName !== user.display_name, cohortId: cohortId !== (user.cohort_id?.trim() || "default") } };

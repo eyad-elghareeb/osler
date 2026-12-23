@@ -25,73 +25,6 @@ import { Switch } from "@/components/ui/switch";
 /** The engine families QBank owns — the source browser only offers these. */
 const QBANK_LEAF_TYPES = ["quiz", "bank", "written", "mixed"] as const;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 export function CreateTestTab({
   data,
   onLoadPack,
@@ -130,12 +63,11 @@ export function CreateTestTab({
     }
   ) => void;
 }) {
-  const { t, rtl } = useI18n();
+  const { t } = useI18n();
   const reduceMotion = useReducedMotion() ?? false;
   const sourceTransition = reduceMotion
     ? { duration: MOTION_DURATION.fast }
     : MOTION_SPRING.snappy;
-  const sourceOffset = reduceMotion ? 0 : 4;
   // Source picker state — list of selected pack uids (any folder; the
   // qbank families quiz/bank/written/mixed combine freely in one session).
   const [selectedSourceUids, setSelectedSourceUids] = React.useState<string[]>([]);
@@ -763,7 +695,6 @@ export function CreateTestTab({
             </SectionHeading>
             <div className="mt-3 max-h-56 overflow-y-auto osler-scroll space-y-1">
               {availableChapters.map((ch) => {
-                const isChecked = selectedChapterIds.includes(ch.id) || selectedChapterIds.length === 0;
                 return (
                   <label
                     key={ch.id}
@@ -1118,77 +1049,6 @@ export function CreateTestTab({
             </p>
           </OslerCard>
         </div>
-      </div>
-    </div>
-  );
-}
-export function CheckboxColumn({
-  title,
-  items,
-  selected,
-  onChange,
-  onClear,
-}: {
-  title: string;
-  items: { id: string; label: string; count: number }[];
-  selected: string[];
-  onChange: (ids: string[]) => void;
-  onClear: () => void;
-}) {
-  const { t } = useI18n();
-  const allSelected = items.length > 0 && selected.length === items.length;
-  const someSelected = selected.length > 0 && !allSelected;
-
-  const toggleAll = () => {
-    if (allSelected) onClear();
-    else onChange(items.map((i) => i.id));
-  };
-
-  const toggleOne = (id: string) => {
-    if (selected.includes(id)) onChange(selected.filter((x) => x !== id));
-    else onChange([...selected, id]);
-  };
-
-  return (
-    <div className="rounded-xl border border-border bg-card overflow-hidden flex flex-col">
-      <div className="px-3 py-2.5 bg-muted/40 border-b border-border flex items-center gap-2">
-        <Checkbox aria-label={t("qbank.home.selectAll")}
-          checked={allSelected ? true : someSelected ? "indeterminate" : false}
-          onCheckedChange={toggleAll}
-          className="size-4"
-          title={t("qbank.home.selectAll")}
-        />
-        <span className="text-xs font-semibold uppercase tracking-wider text-foreground flex-1">{title}</span>
-        <span className="text-2xs text-muted-foreground tabular-nums">
-          {selected.length}/{items.length}
-        </span>
-      </div>
-      <div className="max-h-48 overflow-y-auto osler-scroll p-1.5">
-        {items.length === 0 ? (
-          <p className="text-xs text-muted-foreground text-center py-4">{t("qbank.home.noItems")}</p>
-        ) : (
-          items.map((item) => {
-            const isSel = selected.includes(item.id);
-            return (
-              <label
-                key={item.id}
-                className={`flex items-center gap-2 px-2 py-1.5 rounded-lg cursor-pointer transition-colors ${
-                  isSel ? "bg-primary/8" : "hover:bg-muted/60"
-                }`}
-              >
-                <Checkbox aria-label={item.label}
-                  checked={isSel}
-                  onCheckedChange={() => toggleOne(item.id)}
-                  className="size-4"
-                />
-                <span className={`text-sm flex-1 truncate ${isSel ? "text-foreground font-medium" : "text-foreground"}`}>
-                  {item.label}
-                </span>
-                <span className="text-2xs text-muted-foreground tabular-nums shrink-0">({item.count})</span>
-              </label>
-            );
-          })
-        )}
       </div>
     </div>
   );
