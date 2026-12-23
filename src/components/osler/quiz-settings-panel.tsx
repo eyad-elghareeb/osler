@@ -278,7 +278,9 @@ export function QuizSettingsPanel({
             title={t("qbank.settings.writtenGradeMode")}
             description={t("qbank.settings.writtenGradeMode.desc")}
           >
-            <div className="grid grid-cols-3 gap-2">
+            {/* Stacked full-width rows: three side-by-side cards read
+                crammed, especially with the longer fast (manual) label. */}
+            <div className="grid grid-cols-1 gap-2.5">
               <LayoutOption
                 active={settings.writtenGradeMode === "decisions"}
                 onClick={() => { haptic("selection"); update({ writtenGradeMode: "decisions" }); }}
