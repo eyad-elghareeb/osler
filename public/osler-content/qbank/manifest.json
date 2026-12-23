@@ -2,6 +2,39 @@
   "type": "quiz",
   "items": [
     {
+      "uid": "mixed-arabic-advanced-acute-care",
+      "title": "Arabic Advanced Acute Care",
+      "type": "mixed",
+      "path": "arabic-advanced-acute-care/",
+      "files": [
+        "questions.json"
+      ],
+      "images": [],
+      "items": [],
+      "packCount": 1,
+      "questionCount": 5,
+      "itemCount": 5,
+      "reviewWeight": 60,
+      "description": "حزمة تجريبية عربية مختلطة: أسئلة اختيار من متعدد متعددة الإجابات وأسئلة مقالية بسلم تصحيح موزون.",
+      "lang": "ar",
+      "tags": [
+        "STEMI",
+        "أمراض الأعصاب",
+        "أمراض القلب",
+        "إنتان",
+        "احتشاء سفلي",
+        "بطين أيمن",
+        "حالّ للخثرة",
+        "حماض كيتوني",
+        "سكتة دماغية",
+        "سكري",
+        "صدمة",
+        "طب الأطفال",
+        "علامات إنذار",
+        "عناية مركزة"
+      ]
+    },
+    {
       "uid": "quiz-arabic-clinical-quiz",
       "title": "Arabic Clinical Quiz",
       "type": "quiz",
@@ -130,6 +163,65 @@
         "pulmonology",
         "stroke"
       ]
+    },
+    {
+      "uid": "quiz-emergency-medicine",
+      "title": "Emergency Medicine",
+      "type": "quiz",
+      "path": "emergency-medicine/",
+      "files": [],
+      "images": [],
+      "items": [
+        {
+          "uid": "mixed-emergency-medicine-advanced-acute-care",
+          "title": "Advanced Acute Care",
+          "type": "mixed",
+          "path": "emergency-medicine/advanced-acute-care/",
+          "files": [
+            "questions.json"
+          ],
+          "images": [
+            "hyperkalaemia-ecg.svg"
+          ],
+          "items": [],
+          "packCount": 1,
+          "questionCount": 12,
+          "itemCount": 9,
+          "reviewWeight": 70,
+          "description": "Demo mixed pack: exhibit-based MCQs, multi-select items, an EMQ set and structured written prompts with weighted rubrics.",
+          "lang": "en",
+          "tags": [
+            "abg",
+            "acid-base",
+            "anaphylaxis",
+            "critical-care",
+            "dka",
+            "dyspnoea",
+            "ecg",
+            "emergency-medicine",
+            "endocrinology",
+            "heart-failure",
+            "hyperkalaemia",
+            "nephrology",
+            "neurology",
+            "overdose",
+            "paracetamol",
+            "pe",
+            "pharmacology",
+            "pneumothorax",
+            "qsofa",
+            "scores",
+            "sepsis",
+            "shock",
+            "status-epilepticus",
+            "toxicology",
+            "vasopressors"
+          ]
+        }
+      ],
+      "packCount": 1,
+      "questionCount": 12,
+      "itemCount": 9
     },
     {
       "uid": "quiz-multisystem-quiz",
@@ -267,5 +359,5 @@
       "itemCount": 9
     }
   ],
-  "version": "1787823197166"
+  "version": "1798057665236"
 }
