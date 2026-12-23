@@ -14,6 +14,7 @@
  * so deleting one fails here instead of silently shrinking targets again,
  * and reports how many sub-44 size utilities the halo is covering.
  */
+const CLAIM = "source: the coarse-pointer halo, field-height and focus-visible rules declared in src/app/globals.css, plus a count of sub-44 size utilities in src tsx";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,3 +52,4 @@ if (failures.length) {
   process.exit(1);
 }
 console.log(`audit:touch-focus - ok (44px halo + field height + focus outline pinned; ${small} sub-44 size utilities covered)`);
+console.log(`  ${CLAIM}`);

@@ -16,6 +16,7 @@
  * same file. Radios in a hand-rolled radiogroup get the same treatment.
  * Radix Tabs need none of this — the primitive owns the pattern.
  */
+const CLAIM = "source: role=\"tab\" and role=\"radio\" definitions in src tsx, their aria wiring and rovingKeyDown handlers as written";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -110,3 +111,4 @@ if (failures.length) {
   process.exit(1);
 }
 console.log(`audit:tab-semantics - ok (${tabs} tab definitions, ${radios} radio definitions, all wired)`);
+console.log(`  ${CLAIM}`);
