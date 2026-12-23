@@ -274,7 +274,9 @@ describe("1500-file import converges without loss or duplication", () => {
     }
     const leftover = keys2.filter((k: string) => k.endsWith(".json") && !registry.has(k));
     expect(leftover).toEqual([]);
-  });
+    // 1500 files across budget-starved runs is the point of the case; the
+    // default 5s ceiling measures the machine, not the convergence.
+  }, 60_000);
 
   it("a transient fault records an error but the retry adopts the file", async () => {    const key = "content-files/qbank/x/flaky.json";
     const faults = new Map([[key, 1]]);

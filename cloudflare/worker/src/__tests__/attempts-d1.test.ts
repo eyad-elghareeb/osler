@@ -1,0 +1,96 @@
+import { beforeAll, describe, expect, it } from "vitest";
+import { env } from "cloudflare:test";
+import { applyAttemptBatch, type AttemptItemInput } from "../attempts";
+import { applyBaselineSchema, seedScope } from "./helpers/schema";
+
+/**
+ * The idempotency, against the REAL schema in a real SQLite.
+ *
+ * The unit tests around `applyAttemptBatch` use a stub whose `changes` value is
+ * whatever the test hands it, so they cannot tell `INSERT OR IGNORE` from
+ * `INSERT` — a stubbed zero is a zero either way. That is a test that cannot
+ * fail for the reason it was written, which is worse than no test at all.
+ *
+ * So this file applies the seven migration files themselves and lets the
+ * database answer: a replayed session must leave ONE row, and must not move the
+ * peer count. Remove the `OR IGNORE` and the second call throws on the UNIQUE
+ * constraint, which is exactly the failure this file exists to catch.
+ */
+
+const db = () => (env as any).DB as D1Database;
+
+const ITEM: AttemptItemInput = {
+  source: "session",
+  sessionId: "session-1",
+  packUid: "pack-a",
+  itemId: "q1",
+  itemIndex: 0,
+  correct: true,
+  skipped: false,
+  chosen: "1",
+  ms: 6_000,
+  flagged: false,
+  revealed: false,
+};
+
+beforeAll(async () => {
+  await applyBaselineSchema(db());
+  await seedScope(db());
+});
+
+describe("the real schema", () => {
+  it("refuses a second row for the same attempt, which is what makes a replay safe", async () => {
+    const insert = () => db().prepare(
+      `INSERT INTO attempt_items (id, user_id, cohort_id, semester_id, source, session_id, pack_uid, item_id, created_at)
+       VALUES (?, 'u1', 'b1', 'sem-7', 'session', 'session-x', 'pack-a', 'q1', 1000)`,
+    ).bind(crypto.randomUUID()).run();
+    await insert();
+    await expect(insert()).rejects.toThrow();
+  });
+});
+
+describe("applyAttemptBatch against the real schema", () => {
+  const run = () => applyAttemptBatch({
+    db: db(),
+    userId: "u1",
+    cohortId: "b1",
+    semesterId: "sem-7",
+    source: "session",
+    sessionId: "session-1",
+    packUid: "pack-a",
+    percent: 80,
+    items: [ITEM],
+    nowMs: 2_000,
+  });
+
+  it("records the session once and reports the replay as a duplicate", async () => {
+    const first = await run();
+    expect(first).toMatchObject({ inserted: 1, duplicates: 0 });
+
+    const second = await run();
+    expect(second).toMatchObject({ inserted: 0, duplicates: 1 });
+
+    const rows = await db().prepare("SELECT COUNT(*) AS n FROM attempt_items WHERE session_id = 'session-1'").first<{ n: number }>();
+    expect(Number(rows?.n)).toBe(1);
+  });
+
+  it("does not move the peer count when the session is replayed", async () => {
+    const rows = await db().prepare("SELECT COALESCE(SUM(n), 0) AS n FROM score_buckets WHERE cohort_id = 'b1'").first<{ n: number }>();
+    expect(Number(rows?.n)).toBe(1);
+  });
+
+  it("writes the pack score and the per-question counters on the first pass", async () => {
+    const score = await db().prepare(
+      "SELECT attempts, last_percent FROM pack_scores WHERE user_id = 'u1' AND cohort_id = 'b1' AND semester_id = 'sem-7' AND pack_uid = 'pack-a'",
+    ).first<{ attempts: number; last_percent: number }>();
+    expect(Number(score?.attempts)).toBe(1);
+    expect(Number(score?.last_percent)).toBe(80);
+
+    const stats = await db().prepare(
+      "SELECT attempts, correct, ms_count FROM question_item_stats WHERE cohort_id = 'b1' AND semester_id = 'sem-7' AND pack_uid = 'pack-a' AND item_id = 'q1'",
+    ).first<{ attempts: number; correct: number; ms_count: number }>();
+    expect(Number(stats?.attempts)).toBe(1);
+    expect(Number(stats?.correct)).toBe(1);
+    expect(Number(stats?.ms_count)).toBe(1);
+  });
+});

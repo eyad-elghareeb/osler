@@ -27,10 +27,11 @@ export type TokenScope = "admin" | "content_admin" | "student";
 /** Structural subset of the worker Env that the MCP module touches. */
 export interface McpEnv {
   DB: D1Database;
-  /** The cohort the calling request resolved to (see tenant.ts). Set by the
-   *  Worker before it hands its env to the MCP server, so an MCP write made on
-   *  a cohort's host lands in that cohort's tree and registry rows. Absent
-   *  reads as the default cohort. */
+  /** The cohort the calling request resolved to. Bound by the scope seam
+   *  (request-scope.ts) from the token owner's memberships/grants before the
+   *  MCP server sees the env, so an MCP write lands in that batch's tree and
+   *  registry rows. Absent only where no scope was bound (tests that build
+   *  an env by hand), which reads as the default cohort. */
   COHORT?: string;
   /** Dedicated exams database — optional: every exams MCP tool answers
    *  exams_not_configured when the binding is absent (mirrors the HTTP
@@ -65,8 +66,11 @@ export interface TokenAuthResult {
   username: string;
   displayName: string;
   role: string;
-  /** The account's cohort: a student token reads the packs of the cohort the
-   *  account belongs to, exactly as the HTTP content gate does. */
+  /** The account's cohort: its live membership, falling back to the legacy
+   *  `users.cohort_id` column only where no membership exists. A student
+   *  token reads the packs of the cohort the account belongs to, exactly as
+   *  the HTTP content gate does, and an authoring token is checked against
+   *  the same batch the seam scoped the request to. */
   cohortId: string | null;
   /** The user's sync shard — feeds the student sync host so MCP reads/writes
    *  land in the same shard the app pushes to (no extra user lookup). */
@@ -101,13 +105,28 @@ function bearerToken(request: Request): string | null {
 export async function verifyApiToken(env: McpEnv, request: Request): Promise<TokenAuthResult | null> {
   const raw = bearerToken(request);
   if (!raw || !raw.startsWith(TOKEN_PREFIX)) return null;
-  const row = await env.DB.prepare(
-    "SELECT t.id AS token_id, t.scopes, t.expires_at, t.revoked_at, u.id, u.username, u.display_name, u.role, u.cohort_id, u.sync_shard," +
-      " (SELECT group_concat(scope) FROM user_scopes WHERE user_id = u.id) AS _scopes" +
-      " FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?"
-  )
-    .bind(await sha256B64Url(raw))
-    .first<any>();
+  const tokenHash = await sha256B64Url(raw);
+  const lookup = (withMembership: boolean) =>
+    env.DB.prepare(
+      "SELECT t.id AS token_id, t.scopes, t.expires_at, t.revoked_at, u.id, u.username, u.display_name, u.role, u.cohort_id, u.sync_shard," +
+        " (SELECT group_concat(scope) FROM user_scopes WHERE user_id = u.id) AS _scopes" +
+        (withMembership
+          ? ", (SELECT cohort_id FROM user_cohorts WHERE user_id = u.id AND left_at IS NULL ORDER BY is_primary DESC LIMIT 1) AS membership_cohort_id"
+          : "") +
+        " FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?",
+    )
+      .bind(tokenHash)
+      .first<any>();
+  let row: any;
+  try {
+    row = await lookup(true);
+  } catch (error) {
+    // A database that has not applied the cohort chain has no user_cohorts;
+    // the legacy column is then the only cohort there is. Any other failure
+    // propagates — a broken read must not demote a token to invalid.
+    if (!/no such (table|column)/i.test(String(error))) throw error;
+    row = await lookup(false);
+  }
   if (!row) return null;
   const t = nowMs();
   if (row.revoked_at != null || (row.expires_at != null && row.expires_at < t)) return null;
@@ -118,7 +137,7 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
   // on themselves, and it can only ever read/organize their OWN data — so the
   // admin-role gate below deliberately does not apply to this scope.
   if (row.scopes === "student") {
-    return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role, cohortId: row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope: "student" };
+    return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role, cohortId: row.membership_cohort_id ?? row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope: "student" };
   }
   if (!isStaffRole(role)) return null;
 
@@ -126,7 +145,7 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
     role === "admin" && (row.scopes === "admin" || row.scopes === "full_admin")
       ? "admin"
       : "content_admin";
-  return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role, cohortId: row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope };
+  return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role, cohortId: row.membership_cohort_id ?? row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope };
 }
 
 const nowMs = () => Date.now();

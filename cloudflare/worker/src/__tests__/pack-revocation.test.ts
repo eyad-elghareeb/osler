@@ -15,6 +15,7 @@ import { invalidateWorkerPlan, __setWorkerPlanForTests } from "../worker-plan";
 import { ACCESS_OPEN } from "../access";
 import { parseBillingSettings } from "../entitlements";
 import worker from "../index";
+import { adoptCohortSchema, backfillCohortScope } from "./helpers/schema";
 
 const enc = new TextEncoder();
 function b64url(bytes: ArrayBuffer | Uint8Array): string {
@@ -42,7 +43,7 @@ const billing = parseBillingSettings({ plans: [], paidPacks: ["qbank/pack-a"] })
 const content = (() => {
   const store = new Map<string, string>([
     ["_osler.config.json", CONFIG],
-    ["content-files/qbank/pack-a/pack.json", '{"questions":[{"id":"q1","question":"Q","options":["A","B"],"correct":0}]}'],
+    ["tenants/default/content-files/qbank/pack-a/pack.json", '{"questions":[{"id":"q1","question":"Q","options":["A","B"],"correct":0}]}'],
   ]);
   return {
     bucket: {
@@ -76,6 +77,8 @@ async function seed() {
   token = `${payload}.${await hmacb64(payload, JWT_SECRET)}`;
   await db.prepare("INSERT OR REPLACE INTO sessions (id, user_id, token_hash, expires_at, created_at, revoked_at, last_seen_at) VALUES (?,?,?,?,?,NULL,?)")
     .bind(sid, STUDENT, await sha256b64(token), t + 86400_000, t, t).run();
+  await adoptCohortSchema(db);
+  await backfillCohortScope(db);
 }
 
 async function get(path: string) {
