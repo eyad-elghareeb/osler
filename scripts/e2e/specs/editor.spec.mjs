@@ -157,11 +157,14 @@ export const editorSpec = {
         // presents with crushing substernal chest p…"), so the ST-elevation
         // half is not in innerText until expanded - asserting it collapsed
         // failed a correctly loaded body every time.
-        const expand = page.getByRole("button", { name: /^expand$/i }).first();
-        if (await expand.count()) await expand.click().catch(() => {});
         let text = "";
-        const bodyDeadline = Date.now() + 30_000;
+        const bodyDeadline = Date.now() + 60_000;
         while (Date.now() < bodyDeadline) {
+          // Expand from inside the loop: clicked once up front, a button
+          // that had not painted yet was never clicked, the stem stayed
+          // truncated, and a loaded body failed for a missing click.
+          const expand = page.getByRole("button", { name: /^expand$/i }).first();
+          if (await expand.count()) await expand.click().catch(() => {});
           text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
           if (text.includes("52-year-old") && /ST-segment elevation/i.test(text)) break;
           await page.waitForTimeout(500);

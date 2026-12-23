@@ -451,7 +451,7 @@ export function SwipeableSheetContent({ onClose, className, children, ...props }
               startOffset: seed,
               current: seed,
               height: contentRef.current?.offsetHeight ?? 0,
-              samples: [{ t: performance.now(), y: seed }],
+              samples: [{ t: e.timeStamp, y: seed }],
             };
             haptic("selection");
           }}
@@ -471,7 +471,7 @@ export function SwipeableSheetContent({ onClose, className, children, ...props }
             const progress = g.height > 0 ? Math.max(0, Math.min(next / g.height, 1)) : 0;
             const overlay = findScrim();
             if (overlay) overlay.style.opacity = (1 - progress * 0.7).toFixed(3);
-            g.samples.push({ t: performance.now(), y: next });
+            g.samples.push({ t: e.timeStamp, y: next });
             if (g.samples.length > 14) g.samples.shift();
           }}
           onPointerUp={endGesture}
@@ -755,9 +755,15 @@ export function SwipeableSideSheetContent({
   // Release velocity from ~100-140ms of recent pointer samples (px/s,
   // signed x). A finger that paused before lifting has no release velocity,
   // however fast it was moving before the pause.
-  const releaseVelocity = (g: SideSheetGesture) => {
+  const releaseVelocity = (g: SideSheetGesture, endTimeStamp: number) => {
     const last = g.samples[g.samples.length - 1];
-    if (!last || performance.now() - last.t > 80) return 0;
+    // Sample times are the pointer events' own timeStamps, not handler
+    // times: on a busy main thread the handler runs late, and measuring
+    // from then stretches a fast flick into a slow drag (and the 80ms
+    // pause guard below fired on handler delay alone, zeroing the
+    // velocity of a flick that never paused). The event knows when the
+    // finger actually moved; performance.now() in the handler does not.
+    if (!last || endTimeStamp - last.t > 80) return 0;
     const ref = g.samples.find((s) => last.t - s.t > 100) ?? g.samples[0];
     const dt = last.t - ref.t;
     return dt > 0 ? ((last.x - ref.x) / dt) * 1000 : 0;
@@ -834,7 +840,7 @@ export function SwipeableSideSheetContent({
     // The drag already acted; the click it ends with must not also press
     // whatever row or button the finger started on.
     suppressClickUntil.current = performance.now() + 350;
-    const velocity = allowCommit ? releaseVelocity(g) : 0;
+    const velocity = allowCommit ? releaseVelocity(g, e.timeStamp) : 0;
     const travelled = x.get() * sign;
     const exitVelocity = velocity * sign;
     // Judge the resting point, not the release point: a drag heading for
@@ -888,7 +894,7 @@ export function SwipeableSideSheetContent({
             locked: false,
             dead: false,
             width: sheetRef.current?.offsetWidth ?? 0,
-            samples: [{ t: performance.now(), x: startOffset }],
+            samples: [{ t: e.timeStamp, x: startOffset }],
           };
         }}
         onPointerMove={(e) => {
@@ -915,7 +921,7 @@ export function SwipeableSideSheetContent({
             if (sheetRef.current) sheetRef.current.style.userSelect = "none";
             // Velocity samples start at the lock, so time spent deciding
             // (or holding still before the drag) cannot dilute the flick.
-            g.samples = [{ t: performance.now(), x: x.get() }];
+            g.samples = [{ t: e.timeStamp, x: x.get() }];
             haptic("selection");
           }
           const raw = g.startOffset + (e.clientX - g.startClientX);
@@ -934,7 +940,7 @@ export function SwipeableSideSheetContent({
           // physics and the scrim read the same position.
           if (sheetRef.current) sheetRef.current.style.transform = `translateX(${shown}px)`;
           x.jump(shown);
-          g.samples.push({ t: performance.now(), x: shown });
+          g.samples.push({ t: e.timeStamp, x: shown });
           if (g.samples.length > 14) g.samples.shift();
         }}
         onPointerUp={(e) => endGesture(e, true)}

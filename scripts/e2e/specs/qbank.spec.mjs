@@ -200,7 +200,7 @@ async function startPointerTrace(page) {
     window.__e2ePointer = [];
     window.addEventListener(
       "pointermove",
-      (e) => window.__e2ePointer.push({ t: performance.now(), x: e.clientX }),
+      (e) => window.__e2ePointer.push({ t: e.timeStamp, x: e.clientX }),
       true,
     );
   });
@@ -645,16 +645,25 @@ export const qbankSpec = {
         const startX = box.x + box.width / 2;
         const y = box.y + box.height / 2;
         await startPointerTrace(page);
-        await page.mouse.move(startX, y);
-        await page.mouse.down();
-        // Stepped with a frame between moves: one instant 40px jump gives
-        // the hook a single sample pair at one timestamp - velocity zero,
-        // however fast the hand was. 40px over ~50ms is the flick.
+        // The flick is dispatched with explicit input timestamps, not slept
+        // between moves. A waitForTimeout(16) between steps is a load bet:
+        // on a busy runner each sleep stretches, the same 40px arrives over
+        // hundreds of milliseconds, and the release speed the hook computes
+        // falls under its threshold - the flow then reports the velocity
+        // rule dead when only the hand was slow. CDP timestamps make the
+        // gesture 40px over 64ms however loaded the machine is, which is
+        // the gesture this flow claims to make.
+        const cdp = await page.context().newCDPSession(page);
+        const t0 = Date.now() / 1000;
+        const send = (type, x, dt, extra = {}) =>
+          cdp.send("Input.dispatchMouseEvent", { type, x, y, timestamp: t0 + dt, ...extra });
+        await send("mouseMoved", startX, 0);
+        await send("mousePressed", startX, 0, { button: "left", clickCount: 1 });
         for (let step = 1; step <= 4; step++) {
-          await page.mouse.move(startX + step * 10, y);
-          await page.waitForTimeout(16);
+          await send("mouseMoved", startX + step * 10, step * 0.016, { buttons: 1 });
         }
-        await page.mouse.up();
+        await send("mouseReleased", startX + 40, 0.08, { button: "left", clickCount: 1 });
+        await cdp.detach().catch(() => {});
         const velocity = await observedVelocity(page);
         await page.waitForTimeout(900);
 
@@ -706,66 +715,101 @@ export const qbankSpec = {
         // account needs one attempt before there is a row to open. The
         // helper owns that seeding and the sheet opening; this flow only
         // needs the details control again for the mid-exit reopen.
-        const { sheet, details } = await openTrackerPreview(page);
-        const openX = Math.round((await sheet.boundingBox()).x);
-
-        // Swipe it away: horizontal, past the hook's 80px threshold.
-        const box = await sheet.boundingBox();
-        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-        await page.mouse.down();
-        await page.mouse.move(box.x + box.width / 2 + 220, box.y + box.height / 2, { steps: 10 });
-        await page.mouse.up();
-        await page.waitForTimeout(60);
-
-        // Sample the surface every frame across the reopen. The exit is 200ms
-        // and the click lands inside it: a sheet that restarts from the edge
-        // shows up as a frame at the closed position (x at the viewport edge).
         //
-        // The reopen is a REAL click, not a dispatched event. The side-sheet
-        // commit makes the overlay pointer-events-none from the start of the
-        // close, so the row behind it is genuinely reachable during the exit -
-        // which is the thing worth proving, since the overlay used to be a wall
-        // for those 200ms.
-        await page.evaluate(() => {
-          window.__e2eFrames = [];
-          window.__e2eClickAt = null;
-          const find = () => document.querySelector('[data-slot="sheet-content"]');
-          const t0 = performance.now();
-          const tick = () => {
-            const el = find();
-            window.__e2eFrames.push(el ? Math.round(el.getBoundingClientRect().x) : null);
-            if (performance.now() - t0 < 900) requestAnimationFrame(tick);
-          };
-          requestAnimationFrame(tick);
-        });
-        const detailsBox = await details.boundingBox();
-        if (!detailsBox) throw new Error("the details control has no box to reopen from");
-        // clickAt is stamped at the click, not before it: stamped earlier,
-        // the exit's own frames at the edge counted as the reopen
-        // restarting there. And the click lands during the exit - waiting
-        // for data-state=closed first lets the exit finish, after which a
-        // reopen from the edge is the correct behaviour, not the defect.
-        await page.evaluate(() => {
-          window.__e2eClickAt = window.__e2eFrames.length;
-        });
-        await page.mouse.click(detailsBox.x + detailsBox.width / 2, detailsBox.y + detailsBox.height / 2);
-        await page.waitForTimeout(900);
-        const frames = await page.evaluate(() => ({ xs: window.__e2eFrames, clickAt: window.__e2eClickAt, width: window.innerWidth }));
+        // The exit is 200ms of wall clock, and dispatching a real click
+        // through a loaded runner can itself take longer than that. An
+        // attempt whose click lands after the sheet has unmounted measured
+        // the machine, not the reopen - a reopen from the edge after a
+        // finished exit is correct behaviour - so that attempt is retried,
+        // and only an attempt that clicked while the sheet was still on
+        // screen is judged. The frames say which happened: if the sheet was
+        // already gone in the frame before the click, the exit had finished.
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          const { sheet, details } = await openTrackerPreview(page);
+          const openX = Math.round((await sheet.boundingBox()).x);
+          const box = await sheet.boundingBox();
+          const detailsBox = await details.boundingBox();
+          if (!detailsBox) throw new Error("the details control has no box to reopen from");
 
-        if (frames.clickAt === null) throw new Error("the reopen was never dispatched, so nothing was measured");
-        const after = frames.xs.slice(frames.clickAt).filter((x) => x !== null);
-        if (!after.length) throw new Error("the sheet never rendered again after the reopen");
-        const edge = frames.width;
-        const jumped = after.filter((x) => x >= edge - 2);
-        if (jumped.length) {
-          throw new Error(`the reopened sheet restarted from the closed edge: ${jumped.length} frame(s) at x=${jumped[0]} of ${edge}`);
+          // Sample the surface every frame across the swipe and the reopen.
+          // A sheet that restarts from the edge shows up as a frame at the
+          // closed position (x at the viewport edge) after the click.
+          await page.evaluate(() => {
+            window.__e2eFrames = [];
+            window.__e2eClickAt = null;
+            const find = () => document.querySelector('[data-slot="sheet-content"]');
+            const t0 = performance.now();
+            const tick = () => {
+              const el = find();
+              window.__e2eFrames.push(el ? Math.round(el.getBoundingClientRect().x) : null);
+              if (performance.now() - t0 < 4_000) requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
+          });
+
+          // Swipe it away: horizontal, past the hook's 80px threshold.
+          await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+          await page.mouse.down();
+          await page.mouse.move(box.x + box.width / 2 + 220, box.y + box.height / 2, { steps: 10 });
+          await page.mouse.up();
+
+          // The reopen is a REAL click, not a dispatched event, and it lands
+          // immediately: the side-sheet commit makes the overlay
+          // pointer-events-none from the start of the close, so the row
+          // behind it is genuinely reachable during the exit - which is the
+          // thing worth proving, since the overlay used to be a wall for
+          // those 200ms. clickAt is stamped at the click, not before it:
+          // stamped earlier, the exit's own frames at the edge counted as
+          // the reopen restarting there.
+          await page.evaluate(() => {
+            window.__e2eClickAt = window.__e2eFrames.length;
+          });
+          await page.mouse.click(detailsBox.x + detailsBox.width / 2, detailsBox.y + detailsBox.height / 2);
+
+          // Wait for the sheet to settle back (or the deadline to say it
+          // never did), rather than sampling after a fixed sleep.
+          const settleDeadline = Date.now() + 10_000;
+          while (Date.now() < settleDeadline) {
+            const settledNow = await page.evaluate((x) => {
+              const el = document.querySelector('[data-slot="sheet-content"]');
+              return Boolean(el) && Math.abs(Math.round(el.getBoundingClientRect().x) - x) <= 4;
+            }, openX).catch(() => false);
+            if (settledNow) break;
+            await page.waitForTimeout(250);
+          }
+          await page.waitForTimeout(300);
+          const frames = await page.evaluate(() => ({ xs: window.__e2eFrames, clickAt: window.__e2eClickAt, width: window.innerWidth }));
+
+          if (frames.clickAt === null) throw new Error("the reopen was never dispatched, so nothing was measured");
+          const sheetAtClick = frames.xs.slice(0, frames.clickAt).at(-1);
+          if (sheetAtClick === null || sheetAtClick === undefined) {
+            // The exit finished before the click landed: nothing about the
+            // mid-exit reopen was measured. Retry while attempts remain.
+            if (attempt < 3) {
+              // The click may have reopened the sheet after its exit; close
+              // it before the next attempt so openTrackerPreview starts
+              // from the tracker, not from under an open sheet.
+              await page.keyboard.press("Escape").catch(() => {});
+              await sheet.waitFor({ state: "hidden", timeout: 10_000 }).catch(() => {});
+              continue;
+            }
+            throw new Error("the exit finished before the reopen click landed on all 3 attempts, so the mid-exit reopen could not be measured");
+          }
+          const after = frames.xs.slice(frames.clickAt).filter((x) => x !== null);
+          if (!after.length) throw new Error("the sheet never rendered again after the reopen");
+          const edge = frames.width;
+          const jumped = after.filter((x) => x >= edge - 2);
+          if (jumped.length) {
+            throw new Error(`the reopened sheet restarted from the closed edge: ${jumped.length} frame(s) at x=${jumped[0]} of ${edge}`);
+          }
+          const settled = after[after.length - 1];
+          if (Math.abs(settled - openX) > 4) {
+            throw new Error(`the sheet came back to x=${settled}, not the ${openX} it opened at`);
+          }
+          if (!(await sheet.count())) throw new Error("the sheet is not on screen after the reopen");
+          return `swiped away, reopened mid-exit, never at the edge (opened ${openX}, returned ${settled}, attempt ${attempt})`;
         }
-        const settled = after[after.length - 1];
-        if (Math.abs(settled - openX) > 4) {
-          throw new Error(`the sheet came back to x=${settled}, not the ${openX} it opened at`);
-        }
-        if (!(await sheet.count())) throw new Error("the sheet is not on screen after the reopen");
-        return `swiped away, reopened mid-exit, never at the edge (opened ${openX}, returned ${settled})`;
+        throw new Error("the mid-exit reopen could not be measured");
       },
     },
   ],

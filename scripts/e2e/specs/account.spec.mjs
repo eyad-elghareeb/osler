@@ -276,9 +276,16 @@ export const accountSpec = {
         }
         await titleInput.fill(marker);
         await page.getByRole("button", { name: /^\s*create\s*$/i }).first().click();
-        await page.waitForTimeout(1_000);
 
-        const shown = await text(page);
+        // Poll for the card: a fixed 1s sample under load read the board
+        // before the create settled and called a stored card missing.
+        let shown = "";
+        const shownDeadline = Date.now() + 30_000;
+        while (Date.now() < shownDeadline) {
+          shown = await text(page);
+          if (shown.includes(marker)) break;
+          await page.waitForTimeout(500);
+        }
         if (!shown.includes(marker)) {
           throw new Error(`the new card never appeared on the board: ${shown.slice(0, 240)}`);
         }
@@ -312,8 +319,16 @@ export const accountSpec = {
         }
 
         await page.reload({ waitUntil: "domcontentloaded" });
-        await page.waitForTimeout(1_500);
-        if (!(await text(page)).includes(marker)) {
+        // The board re-reads its store async after a reload; sampling at a
+        // fixed 1.5s measured the machine, not the card. Poll with a
+        // deadline - a card that never comes back still fails, by name.
+        let survived = false;
+        const reloadDeadline = Date.now() + 30_000;
+        while (Date.now() < reloadDeadline) {
+          if ((await text(page)).includes(marker)) { survived = true; break; }
+          await page.waitForTimeout(500);
+        }
+        if (!survived) {
           throw new Error("the card did not survive a reload");
         }
         return `created "${marker}", present in trackerRecords, survived a reload`;
