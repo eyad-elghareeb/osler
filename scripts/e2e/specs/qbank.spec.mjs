@@ -802,10 +802,11 @@ export const qbankSpec = {
             const tick = () => {
               const el = find();
               window.__e2eFrames.push(el ? Math.round(el.getBoundingClientRect().x) : null);
-              // Long enough to outlast the settle wait below: a 4s window
-              // ended mid-spring on a loaded runner, and the last sampled
-              // frame then read as where the sheet came back to.
-              if (performance.now() - t0 < 12_000) requestAnimationFrame(tick);
+              // Long enough to outlast the drag itself plus the settle
+              // wait below: on a loaded runner the drag alone took 11s,
+              // the sampling window ended at the click, and every frame
+              // after it read as the sheet never rendering again.
+              if (performance.now() - t0 < 60_000) requestAnimationFrame(tick);
             };
             requestAnimationFrame(tick);
           }, {
