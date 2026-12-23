@@ -16,6 +16,7 @@
  * record, a certificate or a browser, so the parts that need a real hostname are
  * listed at the end rather than pretended.
  */
+const CLAIM = "runs: the real tenant origin rules, bundled with esbuild, over cohort hosts, admitted origins, and Turnstile host sets";
 import { runNpx } from "./lib/npx.mjs";
 
 const TENANT_OUT = "out/.cohort-origins.cjs";
@@ -159,6 +160,7 @@ if (failures) {
   process.exit(1);
 }
 console.log("cohort origins: all checks passed");
+console.log(`  ${CLAIM}`);
 console.log(`
 Not provable without a real domain, and left for the first deployment:
   - a wildcard DNS record and the *.example.com/* route actually reaching this

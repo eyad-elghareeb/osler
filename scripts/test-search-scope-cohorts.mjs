@@ -20,6 +20,7 @@
  *    single-cohort deployment runs exactly the query it always ran.
  * 5. **The handler uses it.** The clause is not a function nobody calls.
  */
+const CLAIM = "runs: the real search cohort clause builder against migrated SQLite, and reads the worker route that calls it";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { runNpx } from "./lib/npx.mjs";
@@ -113,7 +114,12 @@ equal(
 const worker = readFileSync("cloudflare/worker/src/index.ts", "utf8");
 const routeAt = worker.indexOf('url.pathname === "/v1/search"');
 check("the Worker registers GET /v1/search", routeAt >= 0);
-const routeBody = routeAt >= 0 ? worker.slice(routeAt, routeAt + 1800) : "";
+// The route body runs to the next route registration, not a fixed number of
+// characters: the exact-number lookup landed between the gate and the text
+// search, and a fixed 1800-char window silently stopped reaching the call
+// this check exists to pin.
+const nextRouteAt = routeAt >= 0 ? worker.indexOf('url.pathname === "', routeAt + 1) : -1;
+const routeBody = routeAt >= 0 ? worker.slice(routeAt, nextRouteAt > routeAt ? nextRouteAt : undefined) : "";
 check("the route authorizes before it searches", routeBody.includes("contentAccessGranted("));
 check("the route runs the index query", routeBody.includes("searchContent(env, { query"));
 check("there is exactly one /v1/search route", worker.split('url.pathname === "/v1/search"').length - 1 === 1);
@@ -133,3 +139,4 @@ if (failures) {
   process.exit(1);
 }
 console.log("content search scope: all checks passed");
+console.log(`  ${CLAIM}`);
