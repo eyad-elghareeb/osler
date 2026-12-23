@@ -60,7 +60,7 @@ import { SwipeableSheetContent } from "./ui-primitives";
 import type { SearchResult } from "@/lib/osler/search";
 import { VIEW_PLACEHOLDER_KEY } from "@/lib/osler/search/placeholder-keys";
 import type { StringKey } from "@/lib/osler/i18n";
-import { clearShortcutSequence } from "@/lib/osler/shortcuts";
+import { clearShortcutSequence, isTextInput } from "@/lib/osler/shortcuts";
 import { useShortcutListener, usePendingShortcutSequence } from "@/hooks/use-shortcuts";
 import { useWindowControlsOverlay } from "@/hooks/use-native";
 import { cn } from "@/lib/utils";
@@ -239,6 +239,36 @@ export function AppShell({ children }: AppShellProps) {
   }, []);
 
   const [searchOpen, setSearchOpen] = React.useState(false);
+  // Keystrokes typed between opening search and the panel input taking
+  // focus. The panel is a lazy chunk, so on a cold open that gap is real:
+  // characters used to land on the page behind the popover — letters lost,
+  // `?` opening the shortcut sheet, `g`+`d` navigating away. Buffer them
+  // here and hand them to the panel as its seed query.
+  const [searchSeed, setSearchSeed] = React.useState("");
+  React.useEffect(() => {
+    if (!searchOpen) {
+      setSearchSeed("");
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      // The input owns typing once focused; chords and Escape stay global.
+      if (isTextInput(e.target) || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+      // Space still activates a focused button/link (browse chips, clear).
+      if (e.key === " " && e.target instanceof HTMLElement
+        && e.target.closest("button, a, [role='button']")) return;
+      if (e.key === "Backspace") {
+        e.preventDefault();
+        e.stopPropagation();
+        setSearchSeed((s) => s.slice(0, -1));
+      } else if (e.key.length === 1) {
+        e.preventDefault();
+        e.stopPropagation();
+        setSearchSeed((s) => s + e.key);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [searchOpen]);
   const [cloudSession, setCloudSession] = React.useState<CloudSession | null>(() => sessionContextCloudSession || readCloudSession());
   // Initialize from the module status cache — the sync loop lives in the
   // root session provider and keeps running across AppShell remounts (e.g.
@@ -655,6 +685,7 @@ export function AppShell({ children }: AppShellProps) {
                 <GlobalSearchPanel
                   onSelect={handleSearchSelect}
                   view={view}
+                  seedQuery={searchSeed}
                 />
               </PopoverContent>
             </Popover>
@@ -721,6 +752,7 @@ export function AppShell({ children }: AppShellProps) {
             onSelect={handleSearchSelect}
             view={view}
             variant="sheet"
+            seedQuery={searchSeed}
           />
         </SwipeableSheetContent>
       </Sheet>

@@ -199,6 +199,19 @@ ok(/t\("search\.questionsFailed"\)/.test(panel), "a failed question search is sh
 // "Not built" is said out loud instead of being folded into "no results".
 ok(/!remote\.result\.built &&/.test(panel), "an index that was never built is reported as such");
 
+// Opening search and typing immediately must lose nothing: the panel chunk
+// is warmed at idle, the shell buffers keystrokes until the input owns
+// focus, and the panel seeds its query from that buffer. Without the
+// buffer, a cold Ctrl+K dropped letters on the page behind the popover
+// and `?` opened the shortcut sheet instead of searching.
+const shell = readFileSync("src/components/osler/app-shell.tsx", "utf8");
+const lazyTools = readFileSync("src/components/osler/lazy-tools.tsx", "utf8");
+ok(/import\("@\/components\/osler\/global-search-panel"\)/.test(lazyTools), "the search panel chunk is warmed before the first Ctrl+K");
+ok(/seedQuery=\{searchSeed\}/.test(shell), "the shell hands buffered keystrokes to the panel");
+ok(/addEventListener\("keydown", onKeyDown, true\)/.test(shell), "the buffer captures keys before page shortcuts can claim them");
+ok(/useState\(seedQuery\)/.test(panel), "the panel seeds its query from the buffer");
+ok(/useLayoutEffect\(\(\) => \{[\s\S]{0,400}inputRef\.current\?\.focus/.test(panel), "autofocus runs in a layout effect, before the next keystroke");
+
 // The Worker route: authorized before it searches, its own rate bucket, and a
 // 503 with a code on failure rather than an empty page.
 const routeAt = workerIndex.indexOf('url.pathname === "/v1/search"');
