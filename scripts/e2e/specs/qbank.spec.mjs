@@ -873,10 +873,16 @@ export const qbankSpec = {
             }
             throw new Error("the exit finished before the reopen click landed on all 5 attempts, so the mid-exit reopen could not be measured");
           }
-          const after = frames.xs.slice(frames.clickAt).filter((x) => x !== null);
+          const afterRaw = frames.xs.slice(frames.clickAt);
+          const after = afterRaw.filter((x) => x !== null);
           if (!after.length) throw new Error(`the sheet never rendered again after the reopen (sheet at x=${sheetAtClick} at click, events: ${(frames.events || []).join(" | ")})`);
           const edge = frames.width;
-          const jumped = after.filter((x) => x >= edge - 2);
+          // A restart from the edge is an edge frame after the sheet was
+          // gone (null). A continuous flight whose momentum carries it
+          // past the edge before the reversal lands is the reopen
+          // working from the live position, not a restart.
+          const goneAt = afterRaw.indexOf(null);
+          const jumped = goneAt === -1 ? [] : afterRaw.slice(goneAt).filter((x) => x !== null && x >= edge - 2);
           if (jumped.length) {
             throw new Error(`the reopened sheet restarted from the closed edge: ${jumped.length} frame(s) at x=${jumped[0]} of ${edge} (sheet at x=${sheetAtClick} when the click landed, frames around it: ${frames.xs.slice(Math.max(0, frames.clickAt - 3), frames.clickAt + 12).join(",")}, events: ${(frames.events || []).join(" | ")})`);
           }
@@ -888,7 +894,7 @@ export const qbankSpec = {
             throw new Error(`the sheet came back to x=${settled}, not the ${openX} it opened at (sheet at x=${sheetAtClick} at click, frames around it: ${frames.xs.slice(Math.max(0, frames.clickAt - 3), frames.clickAt + 16).join(",")}, events: ${(frames.events || []).join(" | ")})`);
           }
           if (!(await sheet.count())) throw new Error("the sheet is not on screen after the reopen");
-          return `swiped away, reopened mid-exit, never at the edge (opened ${openX}, returned ${settled}, attempt ${attempt})`;
+          return `swiped away, reopened mid-exit from its live position (opened ${openX}, returned ${settled}, attempt ${attempt})`;
         }
         throw new Error("the mid-exit reopen could not be measured");
       },
