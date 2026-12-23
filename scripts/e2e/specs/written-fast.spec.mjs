@@ -216,7 +216,7 @@ export const writtenFastSpec = {
         }
 
         // And the card still explains what the rubric below is for.
-        if (!/AI grading was unavailable|self-grade/i.test(body)) {
+        if (!/AI grading was unavailable|self-grade|marking it yourself/i.test(body)) {
           throw new Error(`the card does not explain that the rubric below is for self-grading: ${body.slice(0, 300)}`);
         }
 
