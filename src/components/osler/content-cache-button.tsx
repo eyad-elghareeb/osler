@@ -5,6 +5,9 @@ import { Download, Check, Loader2, CloudOff, AlertCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useContentCache } from "@/hooks/use-content-cache";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { useToast } from "@/hooks/use-toast";
+import { ToastAction } from "@/components/ui/toast";
+import { haptic } from "@/lib/osler/native";
 
 /**
  * ContentCacheButton — small per-pack download/remove button.
@@ -48,19 +51,34 @@ export function ContentCacheButton({
     }
   }, [packId, urls, state, checkStatus, swReady]);
 
+  const { toast } = useToast();
   const handleClick = (e: React.MouseEvent) => {
     e.stopPropagation();
     e.preventDefault();
     if (!swReady) return;
-    if (state === "cached" || state === "partial") {
+    if (state === "cached") {
+      // Removing the offline copy is destructive but reversible: undo
+      // re-downloads instead of a confirm dialog training click-through.
+      haptic("warning");
       remove(packId, urls);
+      toast({
+        title: t("cache.removed"),
+        action: (
+          <ToastAction altText={t("cache.undo")} onClick={() => { haptic("light"); precache(packId, urls); }}>
+            {t("cache.undo")}
+          </ToastAction>
+        ),
+      });
     } else if (state !== "downloading") {
+      // "partial" lands here too: its label promises re-download, so the
+      // tap completes the download instead of removing what arrived.
+      haptic("light");
       precache(packId, urls);
     }
   };
 
-  const sizeClass = size === "sm" ? "size-7" : "size-8";
-  const iconSize = size === "sm" ? "size-3.5" : "size-4";
+  const sizeClass = size === "sm" ? "size-8" : "size-9";
+  const iconSize = size === "sm" ? "size-4" : "size-[1.125rem]";
 
   const { t } = useI18n();
   // Choose icon + color based on state
@@ -100,7 +118,7 @@ export function ContentCacheButton({
     case "unknown":
     default:
       icon = <Download className={iconSize} />;
-      label = "Download for offline";
+      label = t("cache.download");
       colorClass =
         tone === "muted"
           ? "text-muted-foreground/60 hover:text-foreground hover:bg-muted/60"
