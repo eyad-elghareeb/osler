@@ -56,6 +56,9 @@ near(ev("3-(-2)"), 5, "a negative operand after a minus adds");
 near(ev("--3"), 3, "double negation cancels");
 near(ev("-3!"), -6, "unary minus applies to the factorial result");
 near(ev("7+-3"), 4, "a unary minus after an operator is a sign");
+near(ev("+5"), 5, "a leading unary plus is a sign, not an error");
+near(ev("2^+3"), 8, "a unary plus in the exponent keeps the value");
+near(ev("7++3"), 10, "a unary plus after an operator is a sign");
 
 /* ── Implicit multiplication ──────────────────────────────────────── */
 near(ev("2(3+4)"), 14, "a number before a group multiplies it");
@@ -119,6 +122,8 @@ throws("5..5", "deg", "a doubled decimal point is an error, not a truncated numb
 throws("5..5+1", "deg", "a doubled decimal point inside a longer expression is an error");
 throws("1.2.3", "deg", "two decimal points in one literal are an error");
 throws("..5", "deg", "a doubled leading decimal point is an error");
+throws(")2+3", "deg", "a leading closing paren is an error");
+throws("+", "deg", "a lone plus is an error");
 
 /* ── Out-of-domain results must not display as numbers ────────────── */
 throws("1/0", "deg", "division by zero is an error");

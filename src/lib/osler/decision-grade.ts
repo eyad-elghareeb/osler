@@ -127,7 +127,12 @@ export function mapDecisionResponse(
   const missing: string[] = [];
   for (let index = 0; index < rubricLength; index++) {
     const answer = answers[`c${index}`];
-    const probability = typeof answer?.noul === "number" ? answer.noul : null;
+    // A probability outside 0..1 (or not finite) is not an answer: treating
+    // it as one would invent a met/not-met verdict the model never gave.
+    const probability =
+      typeof answer?.noul === "number" && Number.isFinite(answer.noul) && answer.noul >= 0 && answer.noul <= 1
+        ? answer.noul
+        : null;
     if (probability === null) {
       missing.push(`criterion ${index + 1}`);
       continue;
@@ -137,7 +142,8 @@ export function mapDecisionResponse(
     rubric.push({ index, met: probability >= 0.5 });
   }
   const scoreAnswer = answers.score;
-  const expected = typeof scoreAnswer?.score === "number" ? scoreAnswer.score : null;
+  const expected =
+    typeof scoreAnswer?.score === "number" && Number.isFinite(scoreAnswer.score) ? scoreAnswer.score : null;
   if (expected === null) missing.push("the rubric level");
   if (missing.length > 0) {
     return { error: `the Decisions API answered nothing for ${missing.join(", ")}` };

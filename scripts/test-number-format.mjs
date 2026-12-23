@@ -20,6 +20,12 @@ runNpx(
 
 const { formatNumber, formatPercent } = createRequire(import.meta.url)(`../${OUT}`);
 
+const FORMAT_OUT = "out/.format.cjs";
+runNpx(
+  ["esbuild", "src/lib/osler/format.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${FORMAT_OUT}`, "--log-level=error"],
+);
+const { formatTime, formatMs, sessionDurationSec } = createRequire(import.meta.url)(`../${FORMAT_OUT}`);
+
 const failures = [];
 const eq = (actual, expected, label) => {
   const a = JSON.stringify(actual);
@@ -70,6 +76,18 @@ eq(formatPercent("ar", "−4", { isolate: false }), "٪−4", "a negative delta 
 eq(formatPercent("en", 45.678, { maximumFractionDigits: 1 }), "45.7%", "number options pass through");
 eq(formatPercent("ar", 45.678, { maximumFractionDigits: 1, isolate: false }), "٪45.7", "number options pass through in Arabic too");
 ok(!/[\u0660-\u0669]/.test(formatPercent("ar", 50)), "Arabic percent keeps Western digits");
+
+/* -- Clock formatting: fractions and corrupt values never print raw -- */
+eq(formatTime(0), "00:00", "zero seconds");
+eq(formatTime(61.5), "01:01", "fractional seconds floor, not print as 01:1.5");
+eq(formatTime(3661.9), "1:01:01", "fractional seconds floor past an hour");
+eq(formatTime(-5), "00:00", "negatives clamp to zero");
+eq(formatTime(Number.NaN), "00:00", "NaN reads as zero, not NaN:NaN");
+eq(formatTime(Number.POSITIVE_INFINITY), "00:00", "Infinity reads as zero");
+eq(formatMs(42000), "42s", "milliseconds under a minute");
+eq(formatMs(Number.NaN), "0s", "NaN milliseconds read as zero");
+eq(sessionDurationSec({ startedAt: 1000, completedAt: 61000, pausedMs: 10000 }), 50, "paused time is excluded");
+eq(sessionDurationSec({ startedAt: Number.NaN, completedAt: 61000 }), 0, "a corrupt timestamp is zero, not NaN");
 
 if (failures.length) {
   console.error(`test:number-format FAILED (${failures.length})`);

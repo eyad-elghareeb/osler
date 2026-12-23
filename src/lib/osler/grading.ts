@@ -114,7 +114,7 @@ const FAST_SYSTEM_PROMPT = [
   "No markdown fences, no backticks, no preamble, no explanation, no trailing text.",
   'The JSON object must contain exactly these keys:',
   '  "score"  : integer 0–100, or null if the answer cannot be assessed at all',
-  '  "rubric" : array of {"index": integer, "met": boolean}, one entry for every rubric criterion you were given, using the criterion numbers you were given, or [] when no rubric was supplied',
+  '  "rubric" : array of {"index": integer, "met": boolean}, one entry for every rubric criterion you were given, where index is the bracketed number the criterion was labelled with (the first criterion is [0]), or [] when no rubric was supplied',
   "",
   "# METHOD",
   "Step 1. Decompose the model answer into distinct key points.",
@@ -164,7 +164,8 @@ export function setSelectedModel(modelId: string): boolean {
   return writeLocal(STORAGE_KEYS.model, modelId);
 }
 
-function buildUserPrompt(
+/** Exported for the test that pins the rubric numbering (see below). */
+export function buildUserPrompt(
   question: string,
   modelAnswer: string,
   rubric: string[],
@@ -180,7 +181,14 @@ function buildUserPrompt(
   ];
   if (rubric && rubric.length > 0) {
     parts.push("## RUBRIC");
-    parts.push(rubric.map((r, i) => `${i + 1}. ${r}`).join("\n"));
+    // Criteria are labelled with their 0-based index, in brackets, because
+    // that index is what the model echoes back and what the verdict stores
+    // and the card looks up (`r.index === i`). Numbering them 1..N here
+    // shifted every tick one criterion down: the first line showed the
+    // second criterion's verdict and the last line never showed at all.
+    // The Decisions path already stores 0-based indices; this keeps the
+    // text paths on the same numbering.
+    parts.push(rubric.map((r, i) => `[${i}] ${r}`).join("\n"));
     parts.push("");
   }
   parts.push("## STUDENT'S ANSWER");
@@ -236,17 +244,16 @@ export function normalizeEvaluation(
 
   const passed = score !== null && score >= WRITTEN_PASSING_PERCENT;
 
-  const strengths = Array.isArray(raw.strengths)
-    ? raw.strengths.map(String).filter(Boolean)
-    : typeof raw.strengths === "string"
-      ? raw.strengths.split("\n").map((s) => s.replace(/^[-*•]\s*/, "").trim()).filter(Boolean)
-      : [];
-
-  const gaps = Array.isArray(raw.gaps)
-    ? raw.gaps.map(String).filter(Boolean)
-    : typeof raw.gaps === "string"
-      ? raw.gaps.split("\n").map((s) => s.replace(/^[-*•]\s*/, "").trim()).filter(Boolean)
-      : [];
+  // Only strings survive: `map(String)` turned a null entry into the word
+  // "null" and an object entry into "[object Object]" on the student's card.
+  const lines = (value: unknown): string[] =>
+    Array.isArray(value)
+      ? value.filter((v): v is string => typeof v === "string").map((s) => s.trim()).filter(Boolean)
+      : typeof value === "string"
+        ? value.split("\n").map((s) => s.replace(/^[-*•]\s*/, "").trim()).filter(Boolean)
+        : [];
+  const strengths = lines(raw.strengths);
+  const gaps = lines(raw.gaps);
 
   // Trim before the emptiness check: a reply of "   " used to pass the truthy
   // test and then trim to "", leaving the card with a blank feedback body.
@@ -270,6 +277,10 @@ export function normalizeEvaluation(
           return { index, met: row?.met === true };
         })
         .filter((row): row is { index: number; met: boolean } => row !== null)
+        // A duplicated index keeps its first verdict: the card looks rows up
+        // by index, so a second row for the same criterion is dead weight
+        // that could only disagree with the one actually shown.
+        .filter((row, i, rows) => rows.findIndex((r) => r.index === row.index) === i)
     : null;
 
   // `grade` is derived here, from the score, and never read from the model.

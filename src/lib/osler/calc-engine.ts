@@ -80,7 +80,8 @@ function tokenize(src: string): Tok[] {
       toks.push({ t: "p", v: "(" });
       i++;
     } else if (c === ")") {
-      if (prev().t === "op" || prev().t === "fn" || prev().t === "p" && prev().v === "(") throw new Error("empty group");
+      const last = prev();
+      if (!last || last.t === "op" || last.t === "fn" || (last.t === "p" && last.v === "(")) throw new Error("empty group");
       toks.push({ t: "p", v: ")" });
       i++;
     } else if (c === "%") {
@@ -93,11 +94,13 @@ function tokenize(src: string): Tok[] {
       i++;
     } else if (c === "+" || c === "-" || c === "*" || c === "/" || c === "^") {
       // Unary minus: at the start or right after an operator / "(" (or a
-      // "^" — 2^−3 keeps its sign for the exponent).
+      // "^" — 2^−3 keeps its sign for the exponent). Unary plus is the same
+      // position with no sign to apply, so it is simply dropped: "+5",
+      // "2^+3" and "2++3" are values, not errors.
       const last = prev();
       const unaryOK = !last || last.t === "op" || (last.t === "p" && last.v === "(") || last.t === "fn";
-      const isUnary = c === "-" && unaryOK;
-      if (isUnary) toks.push({ t: "op", v: "u-" });
+      const isUnary = (c === "-" || c === "+") && unaryOK;
+      if (isUnary) { if (c === "-") toks.push({ t: "op", v: "u-" }); }
       else {
         if (prev()?.t === "op" && !isUnary) throw new Error("double op");
         toks.push({ t: "op", v: c });
