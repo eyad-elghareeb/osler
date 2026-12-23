@@ -18,6 +18,35 @@ The shared logic the Tauri app used to carry a copy of lives in
 [`crates/osler-core/`](../crates/osler-core/): prerequisites, GitHub, instances,
 D1 and R2, the content pipeline, and the CLI's parser.
 
+## Testing locally
+
+Run every command from inside `native-instance-manager/`, not the
+repository root: cargo reads `.cargo/config.toml` from the working
+directory upwards, and that file sets `FASTFRAME_EGUI_BIDI=1`, without
+which Arabic labels render in logical order and the bidi tests fail.
+The local sequence mirrors the CI `native` job:
+
+```sh
+cd native-instance-manager
+cargo test --manifest-path ../crates/osler-core/Cargo.toml --release
+cargo test --release
+cargo build --release --locked
+./target/release/osler --help   # the console binary; must list Commands:
+./target/release/osler deploy   # refuses without --instance, exit 2
+```
+
+On Linux this proves the core logic, the app's unit tests (including
+the Arabic bidi layout tests), the release build, and the CLI
+answering a shell. The GUI binary can also be smoke-launched under a
+virtual display (`xvfb-run ./target/release/osler-instance-manager`)
+to prove it starts and stays up; that is a launch check, not a visual
+review. The X11 path needs `libxkbcommon-x11` installed — without it
+the window panics at startup in `xkbcommon-dl` before drawing
+anything, which is a missing system library, not an app failure. What Linux cannot prove: the Windows installer, Credential
+Manager behaviour, registry/shortcut handling, and rendering on a
+real Windows graphics stack — those remain Windows/CI evidence, and a
+green Linux run must not be reported as covering them.
+
 ## Moving from Tauri on Windows
 
 The native setup is a first-install installer. It refuses when Windows still
