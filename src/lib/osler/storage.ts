@@ -55,6 +55,7 @@ import {
   DB_NAME,
   hydrateCache,
   isCacheHydrated,
+  isCacheHydrationFailed,
   idbRetry,
   openDB,
   idbGet,
@@ -1309,6 +1310,12 @@ export const storage = {
   /** Resolve once the in-memory cache has been hydrated from IDB. */
   isHydrated(): boolean {
     return isCacheHydrated();
+  },
+
+  /** True when hydration finished but could not read the store. A screen that
+   *  would otherwise render "nothing here yet" has to check this first. */
+  hydrationFailed(): boolean {
+    return isCacheHydrationFailed();
   },
 
   /**

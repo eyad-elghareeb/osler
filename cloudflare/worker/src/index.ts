@@ -166,7 +166,7 @@ import { rangeMetadata } from "./media-meta";
 import { buildAdminUsersListQuery } from "./admin-users";
 import { handleExamRoutes, handleExamAdminRoutes, handleExamAssetRequest, sweepExpiredExamAttempts, examAdminStats, examAttemptsForUser, clearExamAssetAccessCache, type ExamRouteCtx } from "./exams";
 import { ensureExamSchema, examDb } from "./exams";
-import { handleQuestionBankRoutes, type QuestionBankCtx } from "./question-banks";
+import { handleQuestionBankRoutes, handleQuestionBankStudentRoutes, type QuestionBankCtx } from "./question-banks";
 import { syncPublishedState, resyncFromManifest, refreshCategory, refreshDirtyCategories, publishedPackPaths, searchContent, searchStatus, SEARCH_CATEGORIES } from "./search-index";
 import { lookupRef, parseRefQuery } from "./ref-lookup";
 import { handleQbankAnalysisRoutes, type AnalysisCtx } from "./qbank-analysis";
@@ -3510,6 +3510,23 @@ export default {
         if (!(await allowWithAppeal(env, ip, "realtime"))) return json({ error: "Too many requests" }, 429, origin, log);
         const { ticket, expiresAt } = await mintRealtimeTicket(env, session.sessionId, session.user.id);
         return json({ ticket, expiresAt, ttlMs: REALTIME_TICKET_TTL_MS }, 200, origin, log);
+      }
+
+      // ── Question banks: student routes (/v1/question-banks*) ──
+      // Open banks, their published questions, and grading. The admin
+      // registry lives under /v1/admin/question-banks and is not reachable
+      // from here.
+      if (url.pathname.startsWith("/v1/question-banks")) {
+        const bankStudentCtx: QuestionBankCtx = {
+          request, env, url, origin, log,
+          isAdmin: isAdmin(session),
+          userId: session?.user?.id ?? null,
+          json, readJson, auditLog, now, r2Get,
+          newId: () => id(),
+          cohort: env.COHORT ?? DEFAULT_COHORT,
+          cohortDefault: env.COHORT_DEFAULT ?? DEFAULT_COHORT,
+        };
+        return (await handleQuestionBankStudentRoutes(bankStudentCtx)) ?? json({ error: "Not found" }, 404, origin, log);
       }
 
       // ── Exam mode: student routes (/v1/exams*) ──

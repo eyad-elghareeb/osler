@@ -3,7 +3,7 @@
 import * as React from "react";
 import { m as Motion } from "framer-motion";
 import { ClipboardCheck, SlidersHorizontal, Activity, Grid3x3, FileBadge, Zap, HelpCircle } from "lucide-react";
-import { loadCategoryTree, getCachedCategoryTree, loadContentByUid, flattenTree, ENGINE_META } from "@/lib/osler/content";
+import { loadCategoryTree, getCachedCategoryTree, loadContentByUid, flattenTree, isFolderNotPublished, ENGINE_META } from "@/lib/osler/content";
 import type { AnyContent, EngineType, ContentTreeNode } from "@/lib/osler/types";
 import { storage, sessions, type SavedSession } from "@/lib/osler/storage";
 import nextDynamic from "next/dynamic";
@@ -22,6 +22,7 @@ import { TestMode, HomeTab, PackEntry, type SessionData, type StartCustomSession
 import { QbankNextActionStrip } from "./next-action-strip";
 import { findResumableWrittenDraft, weakestTopicForFamily } from "@/lib/osler/qbank/next-action";
 import { ContentTab, findFolderChain } from "./content-tab";
+import { D1BanksSection } from "./d1-banks-section";
 import { CreateTestTab } from "./create-test-tab";
 import { TrackerTab } from "./tracker-tab";
 import { ReviewTab, useReviewGate } from "./review-tab";
@@ -182,6 +183,12 @@ export function HomeView({
         // Previously swallowed: `data` stayed null and the hub rendered its
         // empty state, so a failed manifest was indistinguishable from an
         // instance with no packs — the reported "empty page".
+        // A 404 is the other case: the category is simply not published on
+        // this instance, which is an answer, not an error. Show the hub empty.
+        if (isFolderNotPublished(err)) {
+          setData({ items: [], trees: { quiz: [], bank: [], written: [] } });
+          return;
+        }
         console.error("Failed to load QBank manifest:", err);
         setTreeError(true);
       });
@@ -496,6 +503,11 @@ export function HomeView({
           >
               {activeTab === "content" && (
                 <div data-walkthrough="qbank-packs" className="flex-1 min-h-0 flex flex-col">
+                  {/* Banks the admin opened on D1: their own surface, above the
+                      pack tree, because a bank is not a file on this device. */}
+                  <div className="px-4 pt-3 md:px-6 lg:px-8">
+                    <D1BanksSection />
+                  </div>
                   <ContentTab
                     data={data}
                     onLoadPack={loadPack}

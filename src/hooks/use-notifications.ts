@@ -3,7 +3,7 @@
 import * as React from "react";
 import {
   dismissNotification,
-  listNotifications,
+  readNotificationsState,
   markAllNotificationsRead,
   markNotificationRead,
   markThreadNotificationsRead,
@@ -20,22 +20,33 @@ import {
 export function useNotifications() {
   const [items, setItems] = React.useState<OslerNotification[]>([]);
   const [loading, setLoading] = React.useState(true);
+  // True when the store could not be read. An empty list is then "we do not
+  // know", not "you're all caught up".
+  const [readFailed, setReadFailed] = React.useState(false);
 
   React.useEffect(() => {
     let live = true;
     startNotificationsSync();
     const reload = () => {
-      listNotifications()
-        .then((v) => {
-          if (live) setItems(v);
+      readNotificationsState()
+        .then((state) => {
+          if (!live) return;
+          setItems(state.items);
+          setReadFailed(state.failed);
         })
-        .catch(() => {});
+        .catch(() => {
+          if (live) setReadFailed(true);
+        });
     };
-    listNotifications()
-      .then((v) => {
-        if (live) setItems(v);
+    readNotificationsState()
+      .then((state) => {
+        if (!live) return;
+        setItems(state.items);
+        setReadFailed(state.failed);
       })
-      .catch(() => {})
+      .catch(() => {
+        if (live) setReadFailed(true);
+      })
       .finally(() => {
         if (live) setLoading(false);
       });
@@ -99,10 +110,13 @@ export function useNotifications() {
   /** Lightweight re-read of the store (no network) — for panel-open and other
    *  moments that must reflect external store changes immediately. */
   const reload = React.useCallback(() => {
-    listNotifications()
-      .then((v) => setItems(v))
-      .catch(() => {});
+    readNotificationsState()
+      .then((state) => {
+        setItems(state.items);
+        setReadFailed(state.failed);
+      })
+      .catch(() => setReadFailed(true));
   }, []);
 
-  return { items, unread, loading, markRead, markAllRead, markThreadRead, dismiss, refresh, reload };
+  return { items, unread, loading, readFailed, markRead, markAllRead, markThreadRead, dismiss, refresh, reload };
 }

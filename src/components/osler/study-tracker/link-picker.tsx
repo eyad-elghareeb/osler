@@ -591,7 +591,7 @@ function fileTitle(file: string): string {
  *  written share the qbank folder manifest — root-level dedupe by uid folds
  *  the identical copies, library adds its article tree. */
 async function loadContentTree(): Promise<ContentTreeNode[]> {
-  const [trees, articleTree] = await Promise.all([
+  const [{ trees }, articleTree] = await Promise.all([
     loadCategoryTrees(),
     loadArticleTree(),
   ]);

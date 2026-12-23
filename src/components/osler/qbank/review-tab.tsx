@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { BookOpenCheck, ChevronDown, Loader2 } from "lucide-react";
+import { BookOpenCheck, ChevronDown, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { EmptyState } from "@/components/osler/ui-primitives";
@@ -58,6 +58,8 @@ interface ReviewLoad {
   rows: ReviewRow[];
   packs: number;
   failedPacks: number;
+  /** Category folders that could not be read (not merely unpublished). */
+  failedFolders: number;
   counts: Record<ReviewTier, number>;
   /** How many questions on the device have been answered at least once. Zero
    *  means the student is looking at the admin's order, not their own, and the
@@ -118,8 +120,9 @@ function answerParts(question: PoolQuestion): { labels: string; text: string } {
 
 export function ReviewTab({ footer }: { footer?: React.ReactNode } = {}) {
   const { t } = useI18n();
-  const [state, setState] = React.useState<"loading" | "ready" | "empty">("loading");
-  const [data, setData] = React.useState<ReviewLoad>({ rows: [], packs: 0, failedPacks: 0, counts: { wrong: 0, weightedFile: 0, unseen: 0, rest: 0 }, seen: 0 });
+  const [state, setState] = React.useState<"loading" | "ready" | "empty" | "failed">("loading");
+  const [attempt, setAttempt] = React.useState(0);
+  const [data, setData] = React.useState<ReviewLoad>({ rows: [], packs: 0, failedPacks: 0, failedFolders: 0, counts: { wrong: 0, weightedFile: 0, unseen: 0, rest: 0 }, seen: 0 });
   const [mode, setMode] = React.useState<"order" | "topic">("order");
   const [cursor, setCursor] = React.useState(0);
   const rowRefs = React.useRef<Map<string, HTMLElement>>(new Map());
@@ -132,7 +135,7 @@ export function ReviewTab({ footer }: { footer?: React.ReactNode } = {}) {
         const byQuestion = recordIndex(records);
         const resolution = quizSettings.getSync().progressResolution;
         const weakTopics = weakTopicSet(records);
-        const { items: loaded } = await loadContentForTypes(["quiz", "bank"]);
+        const { items: loaded, failedFolders } = await loadContentForTypes(["quiz", "bank"]);
         if (cancelled) return;
 
         const packs: ReviewPack[] = [];
@@ -178,18 +181,21 @@ export function ReviewTab({ footer }: { footer?: React.ReactNode } = {}) {
           rows,
           packs: packs.length,
           failedPacks,
+          failedFolders: failedFolders.length,
           counts: reviewTierCounts(ranked),
           seen: candidates.filter((candidate) => candidate.attempts > 0).length,
         });
-        setState(rows.length ? "ready" : "empty");
+        setState(rows.length ? "ready" : failedFolders.length ? "failed" : "empty");
       } catch {
-        if (!cancelled) setState("empty");
+        // A failed read is not an empty list: say so, with a retry, rather
+        // than telling the student they have nothing to review.
+        if (!cancelled) setState("failed");
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [attempt]);
 
   // Groups in reading order. "order" is the ranked list cut into its tiers;
   // "topic" keeps the old by-topic grouping and applies the order inside each
@@ -257,6 +263,22 @@ export function ReviewTab({ footer }: { footer?: React.ReactNode } = {}) {
     );
   }
 
+  if (state === "failed") {
+    return (
+      <EmptyState
+        icon={BookOpenCheck}
+        title={t("review.loadFailed")}
+        description={data.failedFolders > 0 ? t("content.sectionsFailed") : t("review.loadFailedHint")}
+        actions={
+          <Button size="sm" onClick={() => { setState("loading"); setAttempt((n) => n + 1); }}>
+            <RefreshCw className="size-3.5 me-1" />
+            {t("common.retry")}
+          </Button>
+        }
+      />
+    );
+  }
+
   if (state === "empty") {
     return <EmptyState icon={BookOpenCheck} title={t("review.empty")} description={t("review.emptyHint")} />;
   }
@@ -297,6 +319,7 @@ export function ReviewTab({ footer }: { footer?: React.ReactNode } = {}) {
               leaving them to infer it from a zero. */}
           {data.seen === 0 ? <p className="text-xs text-muted-foreground">{t("review.noHistory")}</p> : null}
           {data.failedPacks > 0 ? <p className="text-xs text-warning">{t("review.failedPacks", { n: data.failedPacks })}</p> : null}
+          {data.failedFolders > 0 ? <p className="text-xs text-warning">{t("content.sectionsFailed")}</p> : null}
         </div>
         <div className="flex gap-1 rounded-md border border-border p-0.5">
           {(["order", "topic"] as const).map((option) => (

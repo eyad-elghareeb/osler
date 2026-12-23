@@ -64,7 +64,7 @@ export function DownloadsSettingsSection() {
   const loadTrees = React.useCallback(() => {
     setLoadFailed(false);
     loadCategoryTrees()
-      .then((next) => {
+      .then(({ trees: next }) => {
         setTrees(next);
         setLoadFailed(false);
       })

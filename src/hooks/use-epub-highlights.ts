@@ -20,6 +20,9 @@ interface UseEpubHighlightsOptions {
 
 export interface UseEpubHighlightsReturn {
   highlights: EpubHighlight[];
+  /** True when this book's highlights could not be read. A page with no marks
+   *  is then "we could not look", not "this book has none". */
+  loadFailed: boolean;
   /** Shape consumed by `<HighlighterToolbar control={…} />`. */
   control: EpubHighlightControl;
   /** Read by the rendition's (non-React) iframe event handlers. */
@@ -46,6 +49,7 @@ export function useEpubHighlights({ fileKey }: UseEpubHighlightsOptions): UseEpu
   const [tool, setTool] = React.useState<string | null>(null);
   const [color, setColor] = React.useState<string>(HIGHLIGHT_COLOR_KEYS[0]);
   const [highlights, setHighlights] = React.useState<EpubHighlight[]>([]);
+  const [loadFailed, setLoadFailed] = React.useState(false);
 
   const itemsRef = React.useRef<EpubHighlight[]>([]);
   const toolRef = React.useRef<string | null>(null);
@@ -60,13 +64,15 @@ export function useEpubHighlights({ fileKey }: UseEpubHighlightsOptions): UseEpu
   React.useEffect(() => {
     itemsRef.current = [];
     setHighlights([]);
+    setLoadFailed(false);
     setTool(null);
     if (!fileKey) return;
     let cancelled = false;
-    void loadEpubHighlights(fileKey).then((items) => {
+    void loadEpubHighlights(fileKey).then(({ items, failed }) => {
       if (cancelled) return;
       itemsRef.current = items;
       setHighlights(items);
+      setLoadFailed(failed);
     });
     return () => {
       cancelled = true;
@@ -108,5 +114,5 @@ export function useEpubHighlights({ fileKey }: UseEpubHighlightsOptions): UseEpu
     [tool, color, highlights.length, clearAll],
   );
 
-  return { highlights, control, toolRef, add, remove, clearAll };
+  return { highlights, loadFailed, control, toolRef, add, remove, clearAll };
 }
