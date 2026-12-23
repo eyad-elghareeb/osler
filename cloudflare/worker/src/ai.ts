@@ -23,11 +23,13 @@ import {
   ASSISTANT_SYSTEM_PROMPT,
   ASSISTANT_CONVERSATION_RETENTION_MS,
   PROPOSAL_TTL_MS,
+  UNDOABLE_TOOLS,
   canonicalJson,
   consumeProposal,
   deleteConversation,
   ensureConversationTable,
   ensureProposalTable,
+  inverseForExecutedCall,
   loadConversation,
   findTool,
   runAssistant,
@@ -38,11 +40,14 @@ import {
   summarizeCall,
   toolAllowedForScope,
   toolKind,
+  undoProposalMismatch,
   verifyProposal,
   type AssistantResult,
   type AssistantStatusEvent,
   type ModelReply,
   type ModelToolCall,
+  type Proposal,
+  type UndoPriorState,
 } from "./ai-assistant";
 import { responseHeaders } from "./http";
 import { createMcpCtx, type McpHost } from "./mcp";
@@ -766,6 +771,187 @@ function proposalSecret(env: any): string {
   return secret ? `osler-ai-proposal:${secret}` : "osler-ai-proposal:unconfigured";
 }
 
+/**
+ * Mint one proposal: the single path every confirmable write token takes,
+ * whether the model proposed it in conversation or the server derived it
+ * as the inverse of a call that just ran. Sharing this function is the
+ * security property of undo - same HMAC, same argument hash, same
+ * single-use row, same TTL, same user and scope binding - so an undo token
+ * is indistinguishable in authority from an ordinary proposal token, and
+ * the confirm route needs (and has) no undo-specific execution path.
+ */
+async function mintAssistantProposal(
+  env: any,
+  input: {
+    userId: string;
+    scope: "admin" | "content_admin";
+    tool: string;
+    args: Record<string, unknown>;
+    undoOf?: string;
+    undoGuard?: { contentObjectId: string; status: string; updatedAt: number };
+  },
+): Promise<{ token: string; expiresAt: number }> {
+  const argsHash = await sha256Hex(canonicalJson(input.args));
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  const expiresAt = now + PROPOSAL_TTL_MS;
+  // Two proofs, and both are needed: the signature says nobody edited
+  // the call, the row says nobody has spent it yet.
+  await ensureProposalTable(env.DB);
+  await saveProposal(env.DB, {
+    id,
+    userId: input.userId,
+    tool: input.tool,
+    argsHash,
+    createdAt: now,
+    expiresAt,
+  });
+  const token = await signProposal(proposalSecret(env), {
+    id,
+    userId: input.userId,
+    scope: input.scope,
+    tool: input.tool,
+    args: input.args,
+    argsHash,
+    exp: expiresAt,
+    ...(input.undoOf ? { undoOf: input.undoOf } : {}),
+    ...(input.undoGuard ? { undoGuard: input.undoGuard } : {}),
+  });
+  return { token, expiresAt };
+}
+
+/**
+ * The prior state an undo decision needs, read immediately before a
+ * confirmed call runs. Best-effort by design: any failure returns what was
+ * captured (possibly nothing), and inverseForExecutedCall treats a missing
+ * field as "no undo offer". Capture never blocks the confirmed action -
+ * the admin already said yes to it - it only decides whether an inverse
+ * may be offered afterwards. Reads are the server's own, scoped by the
+ * same identity the tool is about to run under; nothing is taken from the
+ * client or the model.
+ */
+async function captureUndoPriorState(
+  env: any,
+  mcpCtx: ReturnType<typeof createMcpCtx>,
+  tool: string,
+  args: Record<string, unknown>,
+): Promise<UndoPriorState> {
+  if (!UNDOABLE_TOOLS.has(tool)) return {};
+  try {
+    if (tool === "publish_content" || tool === "approve_content" || tool === "unpublish_content") {
+      if (typeof args.id !== "string" || !args.id) return {};
+      const row = await env.DB
+        .prepare("SELECT status FROM content_objects WHERE id = ?")
+        .bind(args.id)
+        .first();
+      return { contentStatus: typeof row?.status === "string" ? row.status : null };
+    }
+    if (tool === "update_ticket") {
+      if (typeof args.id !== "string" || !args.id) return {};
+      const row = await env.DB
+        .prepare("SELECT status FROM support_tickets WHERE id = ? AND deleted_at IS NULL")
+        .bind(args.id)
+        .first();
+      return { ticketStatus: typeof row?.status === "string" ? row.status : null };
+    }
+    if (tool === "set_review_weight") {
+      if (typeof args.key !== "string" || !args.key) return {};
+      const read = findTool("read_content_file");
+      if (!read) return {};
+      try {
+        const slice = (await read.run(mcpCtx, { key: args.key, jsonPointer: "/reviewWeight" })) as {
+          value?: unknown;
+        };
+        return typeof slice?.value === "number" && Number.isFinite(slice.value)
+          ? { reviewWeight: slice.value }
+          : {};
+      } catch (error) {
+        // The pointer read refuses when the field is absent; that absence
+        // is itself the captured prior state (weight 0), distinct from a
+        // read that failed for any other reason, which captures nothing.
+        const message = error instanceof Error ? error.message : String(error);
+        if (/no "reviewWeight" in the file/.test(message)) return { reviewWeight: 0 };
+        return {};
+      }
+    }
+  } catch {
+    return {};
+  }
+  return {};
+}
+
+/**
+ * The undo offer for one executed call, or null. Minting is best-effort:
+ * the executed action already happened, so a failure here must not turn
+ * its success response into an error the admin might retry - it only
+ * costs the undo button.
+ */
+async function mintUndoProposal(
+  env: any,
+  input: {
+    userId: string;
+    scope: "admin" | "content_admin";
+    tool: string;
+    args: Record<string, unknown>;
+    result: unknown;
+    prior: UndoPriorState;
+  },
+): Promise<Proposal | null> {
+  try {
+    const inverse = inverseForExecutedCall(input);
+    if (!inverse) return null;
+    // Defense in depth: the inverse must be a write this scope may call,
+    // checked again here even though the allowlist and the executed call
+    // already imply it. An inverse that fails this is not offered.
+    if (toolKind(inverse.tool) !== "write") return null;
+    if (!toolAllowedForScope(inverse.tool, input.scope)) return null;
+    const inverseTool = findTool(inverse.tool);
+    if (!inverseTool) return null;
+
+    // The publish family carries a staleness guard: the object's status
+    // and updated_at as this call left them, re-checked at confirm time
+    // so a sequentially stale undo - one confirmed after a later change
+    // has completed - is refused instead of reversing that change. The
+    // re-check is not atomic with the tool call that follows it, so it
+    // is not a guarantee against a change landing in between; see the
+    // undoGuard note on ProposalPayload. If the row cannot be read back
+    // in the expected post-state, no undo is offered.
+    let undoGuard: { contentObjectId: string; status: string; updatedAt: number } | undefined;
+    if (inverse.tool === "publish_content" || inverse.tool === "unpublish_content") {
+      const id = typeof inverse.args.id === "string" ? inverse.args.id : "";
+      if (!id) return null;
+      const row = await env.DB
+        .prepare("SELECT status, updated_at FROM content_objects WHERE id = ?")
+        .bind(id)
+        .first();
+      const expectedStatus = inverse.tool === "unpublish_content" ? "published" : "draft";
+      if (!row || row.status !== expectedStatus || typeof row.updated_at !== "number") return null;
+      undoGuard = { contentObjectId: id, status: row.status, updatedAt: row.updated_at };
+    }
+
+    const minted = await mintAssistantProposal(env, {
+      userId: input.userId,
+      scope: input.scope,
+      tool: inverse.tool,
+      args: inverse.args,
+      undoOf: input.tool,
+      undoGuard,
+    });
+    return {
+      kind: "proposal",
+      token: minted.token,
+      tool: inverse.tool,
+      args: inverse.args,
+      summary: summarizeCall(inverseTool, inverse.args),
+      call: { name: inverse.tool, arguments: inverse.args },
+      undoOf: input.tool,
+      expiresAt: minted.expiresAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** One non-streamed model turn with tools. Counted like every other call:
  *  the same caps, the same allowance, the same ledger. */
 async function callAssistantModel(
@@ -998,7 +1184,10 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
   // ── The admin assistant ──
   // Two routes, and the split is the safety property: the conversation can
   // read, and it can ask for a write, but the write runs only from the second
-  // route, with the token the first one signed.
+  // route, with the token the first one signed. Undo adds no third route:
+  // the confirm route may answer with an inverse proposal for a reversible
+  // action, and that proposal runs only by coming back through this same
+  // confirm route with its own signed, single-use token.
   if (request.method === "POST" && url.pathname === "/v1/admin/ai/assistant") {
     if (!aiBinding(env)) return json({ error: "AI is not configured on this instance" }, 503, origin, log);
     const body = await ctx.readJson(request);
@@ -1052,31 +1241,10 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
           }, log);
           return tool.run(mcpCtx, args);
         },
-        signProposal: async (payload) => {
-          const argsHash = await sha256Hex(canonicalJson(payload.args));
-          const id = crypto.randomUUID();
-          const now = Date.now();
-          // Two proofs, and both are needed: the signature says nobody edited
-          // the call, the row says nobody has spent it yet.
-          await ensureProposalTable(env.DB);
-          await saveProposal(env.DB, {
-            id,
-            userId,
-            tool: payload.tool,
-            argsHash,
-            createdAt: now,
-            expiresAt: now + PROPOSAL_TTL_MS,
-          });
-          return signProposal(proposalSecret(env), {
-            id,
-            userId,
-            scope,
-            tool: payload.tool,
-            args: payload.args,
-            argsHash,
-            exp: now + PROPOSAL_TTL_MS,
-          });
-        },
+        // The same minting path an undo proposal takes after execution:
+        // one function, so the two token kinds cannot drift apart.
+        signProposal: async (payload) =>
+          (await mintAssistantProposal(env, { userId, scope, tool: payload.tool, args: payload.args })).token,
       });
 
     // The panel asks for the stream so it can name the tool that is running;
@@ -1200,6 +1368,54 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
     const tool = findTool(payload.tool);
     if (!tool) return json({ error: `Unknown tool: ${payload.tool}` }, 400, origin, log);
 
+    // An undo proposal is an ordinary proposal in every check above and
+    // below; these two are consistency checks on what the server minted,
+    // not a separate authority. The undo fields must be exactly the
+    // shape mintUndoProposal produces - allowlisted inverse, an
+    // undoGuard on the publish family naming the object in args.id, and
+    // expectedCurrentBody / expectedVersion on the weight / ticket
+    // inverses - or the token was never minted here, whatever its
+    // signature says. And a publish-family undo must still find the
+    // object exactly as the executed call left it, or it would reverse
+    // a later change instead. That staleness re-read is a sequential
+    // check for the normal paths, not an atomic guarantee: it is not
+    // one operation with the tool call below, so a change landing
+    // between the re-read and the call is not excluded by it. Both
+    // refusals happen before the token is spent: nothing ran, and the
+    // offer simply dies with its expiry.
+    if (undoProposalMismatch(payload)) {
+      return json({ error: "This action can no longer be confirmed", reason: "undo_mismatch" }, 400, origin, log);
+    }
+    if (payload.undoGuard) {
+      // A spent token is a replay, and is refused as one below: peek at
+      // the row without spending it, so the staleness check only speaks
+      // for a token that could still run.
+      await ensureProposalTable(env.DB);
+      const spent = await env.DB
+        .prepare("SELECT used_at FROM ai_assistant_proposals WHERE id = ?")
+        .bind(payload.id)
+        .first()
+        .catch(() => null);
+      const row = spent?.used_at != null
+        ? null
+        : await env.DB
+            .prepare("SELECT status, updated_at FROM content_objects WHERE id = ?")
+            .bind(payload.undoGuard.contentObjectId)
+            .first()
+            .catch(() => null);
+      if (
+        spent?.used_at == null &&
+        (!row || row.status !== payload.undoGuard.status || Number(row.updated_at) !== payload.undoGuard.updatedAt)
+      ) {
+        return json(
+          { error: "This changed since the action you are undoing, so the undo was not run", reason: "undo_stale" },
+          409,
+          origin,
+          log,
+        );
+      }
+    }
+
     // Spend the proposal. A second confirmation of the same token - a replay, a
     // double click, a stolen token - finds it used and is refused before any
     // tool runs.
@@ -1233,14 +1449,38 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
         tool: payload.tool,
         args: payload.args,
         confirmed: true,
+        // From inside the signature, so the trail can tell an undo from a
+        // fresh proposal without trusting the client.
+        ...(payload.undoOf ? { undoOf: payload.undoOf } : {}),
       }, log);
     } catch (error) {
       // No audit, no action.
       return json({ error: "The action could not be recorded, so it was not run" }, 503, origin, log);
     }
     try {
+      // Captured at the last moment before the call, so the prior state
+      // is the state this call actually replaced. Best-effort: a capture
+      // failure costs the undo offer, never the confirmed action.
+      const prior = await captureUndoPriorState(env, mcpCtx, payload.tool, payload.args);
       const result = await tool.run(mcpCtx, payload.args);
-      return json({ ok: true, tool: payload.tool, summary: summarizeCall(tool, payload.args), result }, 200, origin, log);
+      // The inverse, when the executed call is on the reversible
+      // allowlist and its conditions hold, as a new proposal the admin
+      // must still confirm. Null otherwise - explicitly, so the client
+      // never has to guess whether an undo exists.
+      const undo = await mintUndoProposal(env, {
+        userId,
+        scope,
+        tool: payload.tool,
+        args: payload.args,
+        result,
+        prior,
+      });
+      return json(
+        { ok: true, tool: payload.tool, summary: summarizeCall(tool, payload.args), result, undo },
+        200,
+        origin,
+        log,
+      );
     } catch (error) {
       return json(
         { error: error instanceof Error ? error.message : String(error), tool: payload.tool },

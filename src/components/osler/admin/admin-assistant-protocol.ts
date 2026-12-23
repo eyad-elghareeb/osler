@@ -148,6 +148,71 @@ export function assistantToolLabelKey(tool: string): string | null {
   return LABELLED_ASSISTANT_TOOLS.has(tool) ? `admin.assistant.tool.${tool}` : null;
 }
 
+/**
+ * The reversible actions and their inverses, mirrored from the worker's
+ * UNDO_INVERSE_TOOLS (cloudflare/worker/src/ai-assistant.ts). The worker is
+ * the authority - it alone mints undo tokens, and only for these - but the
+ * client re-checks the offer it was handed, so a response claiming an undo
+ * for a delete (or an inverse that is not the allowlisted one) is dropped
+ * instead of rendered as a button. A test re-derives both lists from
+ * source so they cannot drift apart quietly.
+ */
+export const UNDO_INVERSE_TOOLS: Readonly<Record<string, string>> = {
+  publish_content: "unpublish_content",
+  approve_content: "unpublish_content",
+  unpublish_content: "publish_content",
+  set_review_weight: "set_review_weight",
+  update_ticket: "update_ticket",
+};
+
+/** An undo offer: an ordinary proposal for the inverse call, plus which
+ *  executed tool it reverses and when its token expires. Confirming it is
+ *  the same signed confirmation as any proposal - the Undo button only
+ *  opens that card, it never runs the inverse itself. */
+export interface AssistantUndoProposal {
+  kind: "proposal";
+  token: string;
+  tool: string;
+  args: Record<string, unknown>;
+  summary: string;
+  call: { name: string; arguments: Record<string, unknown> };
+  undoOf: string;
+  expiresAt: number;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * A confirm response's undo field to an offer the window may show, or null.
+ * Anything malformed, expired, or outside the reversible allowlist is
+ * refused here rather than rendered: no button is better than a button
+ * whose token the server will only reject - or worse, one it would not.
+ */
+export function parseUndoProposal(value: unknown, now: number = Date.now()): AssistantUndoProposal | null {
+  if (!isPlainRecord(value)) return null;
+  const { token, tool, args, summary, call, undoOf, expiresAt } = value;
+  if (value.kind !== "proposal") return null;
+  if (typeof token !== "string" || !token) return null;
+  if (typeof tool !== "string" || !TOOL_NAME.test(tool)) return null;
+  if (typeof undoOf !== "string" || UNDO_INVERSE_TOOLS[undoOf] !== tool) return null;
+  if (!isPlainRecord(args)) return null;
+  if (typeof summary !== "string" || !summary) return null;
+  if (!isPlainRecord(call) || call.name !== tool || !isPlainRecord(call.arguments)) return null;
+  if (typeof expiresAt !== "number" || !Number.isFinite(expiresAt) || expiresAt <= now) return null;
+  return {
+    kind: "proposal",
+    token,
+    tool,
+    args,
+    summary,
+    call: { name: tool, arguments: call.arguments },
+    undoOf,
+    expiresAt,
+  };
+}
+
 /** `list_review_queue` -> `List review queue`: the fallback for a tool with
  *  no translated label, so the line still says what is running. */
 export function humanizeToolName(tool: string): string {

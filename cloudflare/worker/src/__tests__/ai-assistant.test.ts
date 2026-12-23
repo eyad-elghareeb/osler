@@ -4,13 +4,17 @@ import {
   ADMIN_ONLY_TOOLS,
   ASSISTANT_SYSTEM_PROMPT,
   READ_TOOLS,
+  UNDOABLE_TOOLS,
+  UNDO_INVERSE_TOOLS,
   assistantTools,
   canonicalJson,
+  inverseForExecutedCall,
   runAssistant,
   signProposal,
   summarizeCall,
   toolAllowedForScope,
   toolKind,
+  undoProposalMismatch,
   verifyProposal,
   type AssistantStatusEvent,
   type ModelReply,
@@ -485,6 +489,328 @@ describe("the catalogue", () => {
       expect(tool.inputSchema?.type).toBe("object");
       expect(typeof tool.description).toBe("string");
       expect(tool.description.length).toBeGreaterThan(10);
+    }
+  });
+});
+
+/* ── 7. Undo: a short allowlist, everything else refused ──────────────── */
+
+// Undo is only ever an inverse *proposal* (the route tests prove it runs
+// through the same confirmation). This section proves the decision itself:
+// which executed calls may earn that proposal, and that the answer for
+// every other write in the catalogue - deletes included - is no.
+
+describe("undo: the reversible allowlist", () => {
+  it("is exactly the five safely reversible actions", () => {
+    expect([...UNDOABLE_TOOLS].sort()).toEqual([
+      "approve_content",
+      "publish_content",
+      "set_review_weight",
+      "unpublish_content",
+      "update_ticket",
+    ]);
+    expect(UNDO_INVERSE_TOOLS).toEqual({
+      publish_content: "unpublish_content",
+      approve_content: "unpublish_content",
+      unpublish_content: "publish_content",
+      set_review_weight: "set_review_weight",
+      update_ticket: "update_ticket",
+    });
+    // Every inverse is itself a write the catalogue knows: an undo can
+    // never invent a call, and it always needs confirming.
+    for (const inverse of Object.values(UNDO_INVERSE_TOOLS)) {
+      expect(findTool(inverse)).not.toBeNull();
+      expect(toolKind(inverse)).toBe("write");
+    }
+  });
+
+  it("refuses an undo for every other write in the catalogue, however benign it looks", () => {
+    // Generous inputs: a plausible id, a success result, captured prior
+    // state for every field. If the allowlist check were removed, several
+    // of these would produce an inverse - that is the regression this
+    // guards.
+    const generous = {
+      args: { id: "pack-1", key: "content-files/qbank/x/questions.json", weight: 40, status: "resolved" },
+      result: { ok: true, moved: false, bodySha1: "abc", version: 3 },
+      prior: { contentStatus: "draft", reviewWeight: 10, ticketStatus: "open" },
+    };
+    for (const tool of TOOLS) {
+      if (toolKind(tool.name) !== "write" || UNDOABLE_TOOLS.has(tool.name)) continue;
+      expect(inverseForExecutedCall({ tool: tool.name, ...generous }), tool.name).toBeNull();
+    }
+    // And a tool nobody has heard of, the default-deny direction.
+    expect(inverseForExecutedCall({ tool: "some_tool_added_tomorrow", ...generous })).toBeNull();
+  });
+
+  it("inverts publish and approve to unpublish, and unpublish to publish", () => {
+    expect(
+      inverseForExecutedCall({
+        tool: "publish_content",
+        args: { id: "pack-1" },
+        result: { ok: true, status: "published", moved: false },
+        prior: { contentStatus: "draft" },
+      }),
+    ).toEqual({ tool: "unpublish_content", args: { id: "pack-1" } });
+    expect(
+      inverseForExecutedCall({
+        tool: "approve_content",
+        args: { id: "pack-1" },
+        result: { ok: true, status: "published", moved: false },
+        prior: { contentStatus: "pending" },
+      }),
+    ).toEqual({ tool: "unpublish_content", args: { id: "pack-1" } });
+    expect(
+      inverseForExecutedCall({
+        tool: "unpublish_content",
+        args: { id: "pack-1" },
+        result: { ok: true, status: "draft" },
+        prior: { contentStatus: "published" },
+      }),
+    ).toEqual({ tool: "publish_content", args: { id: "pack-1" } });
+  });
+
+  it("refuses a publish-family undo when the transition did not happen in this call", () => {
+    // Re-publishing a live pack: an undo would retract content that was
+    // live before the call.
+    expect(
+      inverseForExecutedCall({
+        tool: "publish_content",
+        args: { id: "pack-1" },
+        result: { ok: true, moved: false },
+        prior: { contentStatus: "published" },
+      }),
+    ).toBeNull();
+    // Unpublishing a draft: an undo would newly publish it.
+    expect(
+      inverseForExecutedCall({
+        tool: "unpublish_content",
+        args: { id: "pack-1" },
+        result: { ok: true },
+        prior: { contentStatus: "draft" },
+      }),
+    ).toBeNull();
+    // Prior state not captured: fail closed, never assume.
+    for (const prior of [{}, { contentStatus: null }]) {
+      expect(
+        inverseForExecutedCall({
+          tool: "publish_content",
+          args: { id: "pack-1" },
+          result: { ok: true, moved: false },
+          prior,
+        }),
+      ).toBeNull();
+    }
+  });
+
+  it("refuses to call a forced or moved publish undoable", () => {
+    for (const args of [{ id: "pack-1", force: true }, { id: "pack-1", allowMove: true }]) {
+      expect(
+        inverseForExecutedCall({
+          tool: "publish_content",
+          args,
+          result: { ok: true, moved: false },
+          prior: { contentStatus: "draft" },
+        }),
+      ).toBeNull();
+    }
+    expect(
+      inverseForExecutedCall({
+        tool: "approve_content",
+        args: { id: "pack-1" },
+        result: { ok: true, moved: true },
+        prior: { contentStatus: "pending" },
+      }),
+    ).toBeNull();
+  });
+
+  it("inverts set_review_weight to the captured prior weight, guarded by the new body sha", () => {
+    expect(
+      inverseForExecutedCall({
+        tool: "set_review_weight",
+        args: { key: "content-files/qbank/x/questions.json", weight: 40, expectedCurrentBody: "before" },
+        result: { ok: true, bodySha1: "after", reviewWeight: 40 },
+        prior: { reviewWeight: 10 },
+      }),
+    ).toEqual({
+      tool: "set_review_weight",
+      args: {
+        key: "content-files/qbank/x/questions.json",
+        weight: 10,
+        expectedCurrentBody: "after",
+        silent: true,
+      },
+    });
+    // Clearing a weight inverts to restoring it; setting one where none
+    // was inverts to clearing it.
+    expect(
+      inverseForExecutedCall({
+        tool: "set_review_weight",
+        args: { key: "content-files/qbank/x/questions.json", weight: 25 },
+        result: { ok: true, bodySha1: "after" },
+        prior: { reviewWeight: 0 },
+      })?.args.weight,
+    ).toBe(0);
+  });
+
+  it("refuses a review-weight undo without a captured prior, a change, or the guard sha", () => {
+    const base = {
+      tool: "set_review_weight",
+      args: { key: "content-files/qbank/x/questions.json", weight: 40 },
+      result: { ok: true, bodySha1: "after" },
+      prior: { reviewWeight: 10 },
+    };
+    expect(inverseForExecutedCall({ ...base, prior: {} })).toBeNull();
+    expect(inverseForExecutedCall({ ...base, prior: { reviewWeight: null } })).toBeNull();
+    expect(inverseForExecutedCall({ ...base, prior: { reviewWeight: 40 } })).toBeNull();
+    expect(inverseForExecutedCall({ ...base, result: { ok: true, bodySha1: "after", changed: false } })).toBeNull();
+    expect(inverseForExecutedCall({ ...base, result: { ok: true } })).toBeNull();
+  });
+
+  it("inverts a status-only ticket update to the captured prior status, version-guarded", () => {
+    expect(
+      inverseForExecutedCall({
+        tool: "update_ticket",
+        args: { id: "ticket-1", status: "resolved", expectedVersion: 2 },
+        result: { ok: true, status: "resolved", version: 3 },
+        prior: { ticketStatus: "in_progress" },
+      }),
+    ).toEqual({
+      tool: "update_ticket",
+      args: { id: "ticket-1", status: "in_progress", expectedVersion: 3 },
+    });
+  });
+
+  it("refuses a ticket undo when a reply was sent, nothing changed, or state is missing", () => {
+    const base = {
+      tool: "update_ticket",
+      args: { id: "ticket-1", status: "resolved", expectedVersion: 2 },
+      result: { ok: true, status: "resolved", version: 3 },
+      prior: { ticketStatus: "open" },
+    };
+    // A reply already mirrored to the reporter cannot be unsent - and a
+    // null reply cleared one, which is just as unrecoverable.
+    expect(inverseForExecutedCall({ ...base, args: { ...base.args, reply: "Fixed!" } })).toBeNull();
+    expect(inverseForExecutedCall({ ...base, args: { ...base.args, reply: null } })).toBeNull();
+    expect(inverseForExecutedCall({ ...base, prior: { ticketStatus: "resolved" } })).toBeNull();
+    expect(inverseForExecutedCall({ ...base, prior: {} })).toBeNull();
+    expect(inverseForExecutedCall({ ...base, result: { ok: true, status: "resolved" } })).toBeNull();
+  });
+
+  it("refuses an undo for a call that reported failure", () => {
+    for (const result of [{ ok: false }, null, "done", undefined]) {
+      expect(
+        inverseForExecutedCall({
+          tool: "publish_content",
+          args: { id: "pack-1" },
+          result,
+          prior: { contentStatus: "draft" },
+        }),
+      ).toBeNull();
+    }
+  });
+});
+
+describe("undo proposals: the same signed token, no side door", () => {
+  const undoPayload = {
+    id: "proposal-1",
+    userId: "admin-1",
+    scope: "admin" as const,
+    tool: "unpublish_content",
+    args: { id: "pack-1" },
+    argsHash: "abc123",
+    exp: 1_800_000_000_000,
+    undoOf: "publish_content",
+    undoGuard: { contentObjectId: "pack-1", status: "published", updatedAt: 1_700_000_000_000 },
+  };
+
+  it("round-trips with its undo fields inside the signature", async () => {
+    const token = await signProposal("secret", undoPayload);
+    const verified = await verifyProposal("secret", token, 1_700_000_000_000);
+    expect(verified.ok).toBe(true);
+    if (verified.ok) expect(verified.payload).toEqual(undoPayload);
+  });
+
+  it("expires like any proposal", async () => {
+    const token = await signProposal("secret", undoPayload);
+    expect(await verifyProposal("secret", token, 1_800_000_000_001)).toEqual({ ok: false, reason: "expired" });
+  });
+
+  it("refuses undo fields in a shape the server never mints", async () => {
+    const badGuard = await signProposal("secret", {
+      ...undoPayload,
+      undoGuard: { contentObjectId: "pack-1", status: "published", updatedAt: "yesterday" },
+    } as never);
+    expect(await verifyProposal("secret", badGuard, 1_700_000_000_000)).toEqual({ ok: false, reason: "malformed" });
+    const badUndoOf = await signProposal("secret", { ...undoPayload, undoOf: 42 } as never);
+    expect(await verifyProposal("secret", badUndoOf, 1_700_000_000_000)).toEqual({ ok: false, reason: "malformed" });
+  });
+
+  it("accepts exactly the undo shapes the server mints, and no others", () => {
+    const guard = { contentObjectId: "pack-1", status: "published", updatedAt: 1_700_000_000_000 };
+    // The minted shapes: an ordinary proposal, each publish-family
+    // inverse with its guard on the object it acts on, and the weight /
+    // ticket inverses carrying their tool-level guards.
+    expect(undoProposalMismatch({ tool: "publish_content", args: { id: "pack-1" } })).toBe(false);
+    for (const undoOf of ["publish_content", "approve_content"]) {
+      expect(
+        undoProposalMismatch({ tool: "unpublish_content", args: { id: "pack-1" }, undoOf, undoGuard: guard }),
+        undoOf,
+      ).toBe(false);
+    }
+    expect(
+      undoProposalMismatch({
+        tool: "publish_content",
+        args: { id: "pack-1" },
+        undoOf: "unpublish_content",
+        undoGuard: { ...guard, status: "draft" },
+      }),
+    ).toBe(false);
+    expect(
+      undoProposalMismatch({
+        tool: "set_review_weight",
+        args: { key: "k", weight: 10, expectedCurrentBody: "sha", silent: true },
+        undoOf: "set_review_weight",
+      }),
+    ).toBe(false);
+    expect(
+      undoProposalMismatch({
+        tool: "update_ticket",
+        args: { id: "ticket-1", status: "open", expectedVersion: 3 },
+        undoOf: "update_ticket",
+      }),
+    ).toBe(false);
+
+    // Everything else is a shape the server never mints: a guard on an
+    // ordinary proposal, a non-allowlisted inverse, a publish-family
+    // undo with no guard or with the guard watching another object, and
+    // weight / ticket inverses missing their tool-level guard.
+    expect(undoProposalMismatch({ tool: "publish_content", args: { id: "pack-1" }, undoGuard: guard })).toBe(true);
+    expect(
+      undoProposalMismatch({ tool: "delete_content_object", args: { id: "pack-1" }, undoOf: "publish_content" }),
+    ).toBe(true);
+    for (const undoOf of ["publish_content", "approve_content"]) {
+      expect(undoProposalMismatch({ tool: "unpublish_content", args: { id: "pack-1" }, undoOf }), undoOf).toBe(true);
+    }
+    expect(undoProposalMismatch({ tool: "publish_content", args: { id: "pack-1" }, undoOf: "unpublish_content" })).toBe(
+      true,
+    );
+    expect(
+      undoProposalMismatch({
+        tool: "unpublish_content",
+        args: { id: "pack-1" },
+        undoOf: "publish_content",
+        undoGuard: { ...guard, contentObjectId: "pack-2" },
+      }),
+    ).toBe(true);
+    for (const args of [{ key: "k", weight: 10 }, { key: "k", weight: 10, expectedCurrentBody: "" }]) {
+      expect(undoProposalMismatch({ tool: "set_review_weight", args, undoOf: "set_review_weight" })).toBe(true);
+    }
+    for (const args of [
+      { id: "ticket-1", status: "open" },
+      { id: "ticket-1", status: "open", expectedVersion: "3" },
+      { id: "ticket-1", status: "open", expectedVersion: 3.5 },
+    ]) {
+      expect(undoProposalMismatch({ tool: "update_ticket", args, undoOf: "update_ticket" })).toBe(true);
     }
   });
 });

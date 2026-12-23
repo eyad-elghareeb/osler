@@ -28,6 +28,7 @@ import {
   parseAssistantStreamLine,
   type AssistantActivity,
   type AssistantPreview,
+  type AssistantUndoProposal,
 } from "@/components/osler/admin/admin-assistant-protocol";
 import { splitLines } from "@/lib/osler/ai-instance-protocol";
 
@@ -1491,13 +1492,19 @@ export const aiApi = {
     authedFetch<{ ok: boolean; updatedAt: number }>("/v1/admin/ai/assistant/conversation", "PUT", { messages }),
   clearAssistantConversation: () =>
     authedFetch<{ ok: boolean }>("/v1/admin/ai/assistant/conversation", "DELETE"),
-  /** Run the exact call a proposal was signed for. The token is spent once. */
+  /** Run the exact call a proposal was signed for. The token is spent once.
+   *  When the executed action is safely reversible, the answer also carries
+   *  `undo`: a new signed proposal for the inverse call, which runs only if
+   *  the admin confirms it through this same endpoint. Null otherwise. */
   assistantConfirm: (token: string) =>
-    authedFetch<{ ok: boolean; tool: string; summary: string; result?: unknown; error?: string }>(
-      "/v1/admin/ai/assistant/confirm",
-      "POST",
-      { token },
-    ),
+    authedFetch<{
+      ok: boolean;
+      tool: string;
+      summary: string;
+      result?: unknown;
+      error?: string;
+      undo?: AssistantUndoProposal | null;
+    }>("/v1/admin/ai/assistant/confirm", "POST", { token }),
   getConfig: () => adminApi.getSiteConfig(),
   putConfig: (config: Record<string, unknown>) => adminApi.putSiteConfig(config),
 };
