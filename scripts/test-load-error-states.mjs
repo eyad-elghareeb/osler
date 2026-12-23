@@ -646,27 +646,28 @@ for (const file of [...listAdminTsx(), ...listAdminTsx("src/components/osler/set
 // --- student surfaces ----------------------------------------------------
 // The same class, swept through the screens a student reads. Each of these
 // folded a failed read into something that looked like an answer: "nothing to
-// cram", "no results for X", "you're all caught up", and - in the notes studio
+// review", "no results for X", "you're all caught up", and - in the notes studio
 // - a spinner that never ended.
 
-// Cram: a failed read of progress + packs rendered as "No questions to cram
-// yet", which says the student has nothing rather than that we could not look.
-const cram = read("src/components/osler/cram/cram-view.tsx");
-check(!/catch\s*\{[\s\S]{0,200}setState\("empty"\)/.test(cram), "cram must not fold a failed load into its empty state");
-check(/setState\("failed"\)/.test(cram), "cram must record the failure");
+// Review (Cram's successor surface on dev; the cram view itself is gone): a
+// failed read of progress + packs rendered as "No questions to review yet",
+// which says the student has nothing rather than that we could not look.
+const cram = read("src/components/osler/qbank/review-tab.tsx");
+check(!/catch\s*\{[\s\S]{0,200}setState\("empty"\)/.test(cram), "review must not fold a failed load into its empty state");
+check(/setState\("failed"\)/.test(cram), "review must record the failure");
 check(
   cram.indexOf('state === "failed"') !== -1 &&
     cram.indexOf('state === "failed"') < cram.indexOf('state === "empty"'),
-  "cram must check the failure before the empty state",
+  "review must check the failure before the empty state",
 );
-check(/setAttempt\(\(n\) => n \+ 1\)/.test(cram), "the cram retry must re-run the load");
+check(/setAttempt\(\(n\) => n \+ 1\)/.test(cram), "the review retry must re-run the load");
 
 // Global search: a failed index load rendered "No results for <query>", which
 // reads as "this app does not have that topic".
 const search = read("src/components/osler/global-search-panel.tsx");
 check(/setIndexFailed\(true\)/.test(search), "search must record a failed index load");
 check(
-  search.indexOf("indexFailed ?") !== -1 && search.indexOf("indexFailed ?") < search.indexOf('t("search.noResults"'),
+  search.indexOf("{indexFailed && (") !== -1 && search.indexOf("{indexFailed && (") < search.indexOf('t("search.noResults"'),
   "search must check the index failure before the no-results text",
 );
 
@@ -699,11 +700,9 @@ check(/setLoaded\(false\); void refresh\(\)/.test(notesStudio), "the notes retry
 for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
   const text = read(dict);
   for (const key of [
-    "cram.loadFailed",
-    "cram.loadFailedHint",
-    "cram.retry",
+    "review.loadFailed",
+    "review.loadFailedHint",
     "search.indexFailed",
-    "search.indexFailedHint",
     "notif.readFailed",
     "notif.readFailedDesc",
     "notif.retry",
@@ -717,7 +716,7 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
 
 // --- content folders: one section missing is not a shorter library --------
 // `loadContentForTypes` ignored every manifest that failed, so a whole category
-// disappeared from cram, learn and the hubs with nothing said. The loader now
+// disappeared from review, learn and the hubs with nothing said. The loader now
 // separates "not published here" (404, an answer) from "could not be read".
 const content = read("src/lib/osler/content.ts");
 check(/export function isFolderNotPublished/.test(content), "the loader must expose the not-published distinction");
@@ -726,9 +725,10 @@ check(/if \(!isFolderNotPublished\(error\)\) failed\.add\(folder\)/.test(content
 check(/failedFolders: \[\.\.\.failed\]\.sort\(\)/.test(content), "loadContentForTypes must report the failed folders");
 check(/return \{ trees, failedFolders: \[\.\.\.failed\]\.sort\(\) \}/.test(content), "loadCategoryTrees must report the failed folders");
 
-const cramLine = read("src/components/osler/cram/cram-view.tsx");
-check(/failedFolders\.length/.test(cramLine), "cram must show the partial-sections line");
-check(/content\.sectionsFailed/.test(cramLine), "cram must use the shared line, not its own copy");
+const cramLine = read("src/components/osler/qbank/review-tab.tsx");
+check(/failedFolders/.test(cramLine), "review must show the partial-sections line");
+check(/content\.sectionsFailed/.test(cramLine), "review must use the shared line, not its own copy");
+check(/failedFolders\.length \? "failed" : "empty"/.test(cramLine), "a failed folder with nothing to list is not an empty list");
 
 const learnPage = read("src/components/osler/learn.tsx");
 check(/Promise\.allSettled/.test(learnPage), "learn must settle each category on its own");
