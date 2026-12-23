@@ -21,7 +21,7 @@ import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/wa
 import { TestMode, HomeTab, PackEntry, type SessionData, type StartCustomSession } from "./shared";
 import { QbankNextActionStrip } from "./next-action-strip";
 import { findResumableWrittenDraft, weakestTopicForFamily } from "@/lib/osler/qbank/next-action";
-import { ContentTab } from "./content-tab";
+import { ContentTab, findFolderChain } from "./content-tab";
 import { CreateTestTab } from "./create-test-tab";
 import { TrackerTab } from "./tracker-tab";
 import { ReviewTab, useReviewGate } from "./review-tab";
@@ -106,6 +106,11 @@ export function HomeView({
   const { t } = useI18n();
   const { toast } = useToast();
   const [savedSessions, setSavedSessions] = React.useState<SavedSession[]>([]);
+  // Open-folder chain for the Content tab, owned here so switching tabs
+  // and coming back reopens the same folder instead of the root (the tab
+  // itself unmounts on every switch).
+  const [contentFolders, setContentFolders] = React.useState<ContentTreeNode[]>([]);
+  const appliedFolderUidRef = React.useRef<string | null>(null);
   const [exportDialogOpen, setExportDialogOpen] = React.useState(false);
   const [contextMenuNode, setContextMenuNode] = React.useState<ContentTreeNode | null>(null);
   const [walkthroughOpen, setWalkthroughOpen] = React.useState(false);
@@ -281,6 +286,21 @@ export function HomeView({
 
   React.useEffect(() => storage.subscribe(force), []);
 
+  // Deep link (?folder=<uid>): resolve into the ancestor chain once the
+  // tree is available — a leaf-pack uid opens its parent folder. Applied
+  // once per uid: after that the student's own folder navigation wins,
+  // so backing out and switching tabs never snaps them back in.
+  React.useEffect(() => {
+    if (!folderUid || appliedFolderUidRef.current === folderUid) return;
+    const tree = data?.trees.quiz ?? data?.trees.bank ?? data?.trees.written ?? [];
+    if (tree.length === 0) return;
+    appliedFolderUidRef.current = folderUid;
+    const chain = findFolderChain(tree, folderUid);
+    if (!chain) return;
+    const last = chain[chain.length - 1];
+    setContentFolders(last.items?.length ? chain : chain.slice(0, -1));
+  }, [folderUid, data]);
+
   // Failed manifest, nothing cached to fall back on: name the failure instead
   // of rendering the empty pack list a blank hub used to look like.
   if (treeError && !data) {
@@ -298,6 +318,27 @@ export function HomeView({
       </div>
     );
   }
+
+  // Next-action strip — resume first (critique F1), then the written-draft
+  // and weakest-topic suggestions, rendered LAST under each tab's content
+  // (it used to sit between the tab bar and the content, pushing the
+  // catalogue down). Hidden on Tracker (it owns the full in-progress
+  // card) and Exams (a different session kind); focus cards only on
+  // Content, where the student is choosing what to do next rather than
+  // already building. mt-4 matches the card-grid gap above it.
+  const nextActionStrip = activeTab !== "tracker" && activeTab !== "exams" ? (
+    <QbankNextActionStrip
+      className="mt-4"
+      activeSession={activeSession}
+      resumable={resumable}
+      onResumeActive={onResumeActive}
+      writtenDraft={nextAction.writtenDraft}
+      weakest={activeTab === "content" ? nextAction.weakest : { quiz: null, written: null }}
+      records={nextAction.records}
+      items={data?.items ?? []}
+      onStartCustomSession={onStartCustomSession}
+    />
+  ) : null;
 
   return (
     // WEBKIT-FLEX-HEIGHT FIX: `flex-1 min-h-0` instead of `h-full` — this root
@@ -356,15 +397,12 @@ export function HomeView({
             />
           </div>
         </Motion.div>
-        {/* Tab bar — in-flow sibling above the scroller (nothing renders
-            behind it), so it stays opaque; no backdrop blur to pay for on
-            every frame of the collapse. Shadow flips instantly rather than
-            transitioning — an animating box-shadow repaints the full-width
-            strip every frame and competes with the height tween. */}
-        <div className={cn(
-          "[container-type:inline-size] shrink-0 border-b border-border w-full max-w-5xl mx-auto px-4 md:px-6 lg:px-8 bg-background z-20",
-          headerCollapsed ? "shadow-e1" : "shadow-xs"
-        )}>
+        {/* Tab bar — flush with the main area: the rule runs the full
+            width of the pane and there is no shadow, so the strip reads
+            as part of the page instead of a floating card hovering over
+            it. Only the tabs themselves sit in the content column. */}
+        <div className="[container-type:inline-size] shrink-0 border-b border-border w-full bg-background z-20">
+          <div className="w-full max-w-5xl mx-auto px-4 md:px-6 lg:px-8">
           {/* 3-col grid: [spacer | centered tabs | filter]
               The 1fr cols balance each other so the auto center is always
               geometrically centred. items-end aligns the border-b-2 underline
@@ -435,25 +473,8 @@ export function HomeView({
               })}
             </nav>
           </div>
+          </div>
         </div>
-
-        {/* Next-action strip — resume first (critique F1), then the
-            written-draft and weakest-topic suggestions. Hidden on Tracker
-            (it owns the full in-progress card) and Exams (a different
-            session kind); focus cards only on Content, where the student
-            is choosing what to do next rather than already building. */}
-        {activeTab !== "tracker" && activeTab !== "exams" && (
-          <QbankNextActionStrip
-            activeSession={activeSession}
-            resumable={resumable}
-            onResumeActive={onResumeActive}
-            writtenDraft={nextAction.writtenDraft}
-            weakest={activeTab === "content" ? nextAction.weakest : { quiz: null, written: null }}
-            records={nextAction.records}
-            items={data?.items ?? []}
-            onStartCustomSession={onStartCustomSession}
-          />
-        )}
 
         {/* Content zone — fills remaining height; each tab owns its own
             padding and scroll so we don't double-apply horizontal padding.
@@ -480,7 +501,9 @@ export function HomeView({
                     onLoadPack={loadPack}
                     onOpenPack={onOpenPack}
                     onPickForCreateTest={onPickForCreateTest}
-                    folderUid={folderUid}
+                    selectedFolders={contentFolders}
+                    onSelectedFoldersChange={setContentFolders}
+                    footer={nextActionStrip}
                   />
                 </div>
               )}
@@ -498,6 +521,7 @@ export function HomeView({
                       onConsumeInitialSource={onClearPendingCreateTestSource}
                       onStartCustomSession={onStartCustomSession}
                     />
+                    {nextActionStrip}
                   </div>
                 </div>
               )}
@@ -517,7 +541,7 @@ export function HomeView({
               )}
               {activeTab === "review" && (
                 <div className="flex-1 min-h-0 flex flex-col" data-walkthrough="qbank-review">
-                  <ReviewTab />
+                  <ReviewTab footer={nextActionStrip} />
                 </div>
               )}
               {activeTab === "exams" && (
