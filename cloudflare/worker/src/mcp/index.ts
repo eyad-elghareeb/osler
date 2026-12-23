@@ -9,6 +9,7 @@
 
 import { generateApiToken, touchToken, verifyApiToken, type McpEnv, type TokenScope } from "./auth";
 import { isStaffRole, paidGuardBucket } from "../pack-access";
+import { DEFAULT_COHORT, studentCohortAllowed } from "../tenant";
 import { ledgerFrom, type OpLedger } from "../backfill-scope";
 import { SERVER_NAME, SERVER_VERSION } from "./instructions";
 import { ERR_PARSE, handleRpc, MAX_BODY_BYTES } from "./rpc";
@@ -240,6 +241,23 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
     return jsonError(401, "Valid API token required (Authorization: Bearer osler_mcp_...) — mint one from the web admin panel, or connect via OAuth", {
       "www-authenticate": `Bearer resource_metadata="${resourceMetadata}"`,
     });
+  }
+
+  // A student token belongs to its account's cohort, exactly as a student
+  // session does at the content gate. The bucket and the search index this
+  // request will read are scoped by the HOST, so without this check a
+  // student token pointed at another cohort's subdomain read that cohort's
+  // manifests, search snippets and question stems — the one door the web
+  // gate's refusal did not cover. Staff tokens are exempt for the same
+  // reason staff sessions are: they read across cohorts by design, and
+  // authoring tools already confine a content_admin token to its cohort.
+  // The default host admits every student, as it always has.
+  if (
+    auth.scope === "student" &&
+    !isStaffRole(auth.role) &&
+    !studentCohortAllowed(auth.cohortId, env.COHORT ?? DEFAULT_COHORT, env.COHORT_DEFAULT ?? DEFAULT_COHORT)
+  ) {
+    return jsonError(403, "This token belongs to a different cohort than this host. Use your own cohort's host.");
   }
 
   if (host.rateLimitToken && !host.rateLimitToken(auth.tokenId)) {

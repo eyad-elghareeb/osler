@@ -25,6 +25,7 @@
  *    its state row is ('default', category), and a query on it behaves exactly
  *    as it did before cohorts existed.
  */
+const CLAIM = "runs: the real search refresh, withdrawal, and query functions against migrated SQLite with three cohorts sharing one pack path";
 import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { runNpx } from "./lib/npx.mjs";
@@ -236,3 +237,4 @@ if (failures) {
   process.exit(1);
 }
 console.log("search cohorts: all checks passed");
+console.log(`  ${CLAIM}`);
