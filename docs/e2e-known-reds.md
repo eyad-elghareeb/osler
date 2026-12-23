@@ -1,6 +1,22 @@
 # Known reds in the UI suite
 
-State as of 21 December 2026, from run 50721673330 (92 flows: 77 ok, 13 fail,
+State as of 23 December 2026: the suite reached 120/120 locally
+(`E2E_SERVER=prod npm run test:ui -- --strict`, prod static export) and merged
+to dev in PR #454 (merge `d8be9e7a`), closing the 98 passed / 19 failed /
+1 unverified of 118 this file's older entries describe. The last reds were
+mostly real races, not flakes: a reopen tap during a sheet's fly-out being
+swallowed (tap-through through the close hold, deferred-dismiss suppression,
+focus outside a modal side sheet), gestures judged by handler time instead of
+event time, and harness stubs that answered the wrong route (student
+question-banks). One flow broke again the same evening for a harness reason
+worth remembering: written fast grading stubbed the Gemini proxy with the fast
+JSON, but decisions is the default grading mode and asks first through the
+same proxy URL - the decisions parser refused the payload, the failure was not
+"unavailable", and the student got the manual card. A stub on a shared URL
+must branch on the endpoint in the request body. The entries below are the
+21 December record, kept because their triage lessons still apply.
+
+Older state, 21 December 2026, from run 50721673330 (92 flows: 77 ok, 13 fail,
 2 unverified). The quiz admin-preview flow, red in earlier runs, passed here -
 its options were on the page but outside the dialog node the flow queried, so
 treat that red as a scoping flake rather than a defect unless it returns. Read this before re-triaging any of them; several have already
