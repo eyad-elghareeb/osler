@@ -702,6 +702,7 @@ export const ar = {
     "qbank.home.subtitleTracker": "محاولاتك وأخطاؤك وعلاماتك في مكان واحد.",
     "qbank.home.subtitleReview": "صلّح الأخطاء الأول، وبعدها المادة الأهم.",
     "qbank.home.browse": "تصفّح",
+    "qbank.home.replayGuide": "إعادة جولة بنك الأسئلة",
     "qbank.home.cardActions": "إجراءات {title}",
     "qbank.home.loadFailedTitle": "تعذّر تحميل هذه الحزمة",
     "qbank.home.loadFailedBody": "تحقّق من الاتصال وحاول مرة أخرى.",

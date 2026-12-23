@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { m as Motion } from "framer-motion";
-import { ClipboardCheck, SlidersHorizontal, Activity, Grid3x3, FileBadge, Zap, Play, PlayCircle } from "lucide-react";
+import { ClipboardCheck, SlidersHorizontal, Activity, Grid3x3, FileBadge, Zap, Play, PlayCircle, HelpCircle } from "lucide-react";
 import { loadCategoryTree, getCachedCategoryTree, loadContentByUid, flattenTree, ENGINE_META } from "@/lib/osler/content";
 import { type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
 import type { AnyContent, EngineType, ContentTreeNode } from "@/lib/osler/types";
@@ -336,12 +336,23 @@ export function HomeView({
               .osler-page, so the reserve .osler-page gets does not reach it -
               at 390 the title sat at y=12 under a bar ending at 53 and the
               subtitle's first line was cut by its edge. */}
-          <div className="px-4 md:px-6 lg:px-8 w-full max-w-7xl mx-auto pt-[calc(var(--osler-mobile-header-h,53px)+0.75rem)] md:pt-4 pb-2">
+          <div className="px-4 md:px-6 lg:px-8 w-full max-w-5xl mx-auto pt-[calc(var(--osler-mobile-header-h,53px)+0.75rem)] md:pt-4 pb-2">
             <PageHeader
               inline
               inlineIcon={activeTab === "exams" ? FileBadge : ClipboardCheck}
               inlineIconColor={activeTab === "exams" ? ENGINE_META.exam.color : undefined}
               title={activeTab === "exams" ? t("exam.hub.title") : t("qbank.home.title")}
+              actions={(
+                <button
+                  type="button"
+                  aria-label={t("qbank.home.replayGuide")}
+                  title={t("qbank.home.replayGuide")}
+                  onClick={() => { haptic("selection"); setWalkthroughOpen(true); }}
+                  className="flex size-9 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target"
+                >
+                  <HelpCircle className="size-5" />
+                </button>
+              )}
               subtitle={t(
                 activeTab === "exams" ? "exam.hub.subtitle"
                 : activeTab === "create" ? "qbank.home.subtitleCreate"
@@ -358,7 +369,7 @@ export function HomeView({
             transitioning — an animating box-shadow repaints the full-width
             strip every frame and competes with the height tween. */}
         <div className={cn(
-          "[container-type:inline-size] shrink-0 border-b border-border w-full max-w-7xl mx-auto px-4 md:px-6 lg:px-8 bg-background z-20",
+          "[container-type:inline-size] shrink-0 border-b border-border w-full max-w-5xl mx-auto px-4 md:px-6 lg:px-8 bg-background z-20",
           headerCollapsed ? "shadow-e1" : "shadow-xs"
         )}>
           {/* 3-col grid: [spacer | centered tabs | filter]
@@ -469,7 +480,7 @@ export function HomeView({
                       value={activePct}
                       color="warning"
                       label={t("qbank.tracker.attempted")}
-                      className="max-w-40 flex-1"
+                      className="flex-1"
                     />
                     <span className="whitespace-nowrap text-2xs tabular-nums text-muted-foreground">
                       {activeAnswered}/{activeTotal} {t("qbank.tracker.attempted").toLowerCase()} · {formatPercent(lang, activePct)}
