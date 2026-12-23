@@ -14,7 +14,7 @@ import { isAdminRole } from "@/lib/osler/roles";
 import * as React from "react";
 import { usePathname } from "next/navigation";
 import { AnimatePresence, m as Motion } from "framer-motion";
-import { AlertTriangle, ArrowRight, Bot, Bug, Check, ChevronDown, ChevronUp, Download, Loader2, Search, Send, Ticket, Trash2, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Bot, Bug, Check, ChevronDown, ChevronUp, Download, Loader2, Search, Send, Ticket, Trash2, Undo2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -279,7 +279,7 @@ export function AdminAssistantWindow() {
     if (node) node.scrollTop = node.scrollHeight;
     // Opening the window scrolls to the newest turn: a restored conversation
     // would otherwise open at the oldest message with the latest one cut off.
-  }, [assistant.messages.length, assistant.proposal, assistant.busy, assistant.open]);
+  }, [assistant.messages.length, assistant.proposal, assistant.undo, assistant.busy, assistant.open]);
 
   React.useEffect(() => {
     if (searchOpen) searchInputRef.current?.focus();
@@ -691,10 +691,41 @@ export function AdminAssistantWindow() {
           </div>
         ))}
 
+        {assistant.undo && !assistant.proposal ? (
+          <div className="flex items-center gap-2">
+            {/* Undo opens the inverse proposal's confirmation card; it
+                never runs the inverse itself. The note says so, because a
+                button labelled Undo that silently waited for a second
+                confirmation would read as broken. */}
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                haptic("light");
+                assistant.requestUndo();
+              }}
+              disabled={assistant.busy}
+            >
+              <Undo2 className="size-4" />
+              <span className="ms-1">{t("admin.assistant.undo")}</span>
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={assistant.dismissUndo}
+              disabled={assistant.busy}
+              aria-label={t("admin.assistant.undoDismiss")}
+            >
+              <X className="size-4" />
+            </Button>
+            <p className="text-[11px] text-muted-foreground">{t("admin.assistant.undoNote")}</p>
+          </div>
+        ) : null}
+
         {assistant.proposal ? (
           <div className="rounded-xl border border-warning/40 bg-warning-soft p-3">
             <div className="flex items-center gap-2">
-              <p className="text-xs font-semibold">{t("admin.assistant.proposalTitle")}</p>
+              <p className="text-xs font-semibold">{t(assistant.proposal.undoOf ? "admin.assistant.undoProposalTitle" : "admin.assistant.proposalTitle")}</p>
               {assistant.proposal.preview ? (
                 <span
                   className={cn(

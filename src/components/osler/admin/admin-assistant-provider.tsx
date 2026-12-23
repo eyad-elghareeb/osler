@@ -24,6 +24,8 @@ import {
   parseAssistantPreview,
   type AssistantActivity,
   type AssistantPreview,
+  parseUndoProposal,
+  type AssistantUndoProposal,
 } from "@/components/osler/admin/admin-assistant-protocol";
 
 export interface AssistantMessage {
@@ -42,11 +44,20 @@ export interface AssistantProposal {
   call: { name: string; arguments: Record<string, unknown> };
   /** Before/after preview for the card, or null from an older worker. */
   preview: AssistantPreview | null;
+  /** Set when this proposal is the inverse of an executed action: the card
+   *  says so, and confirming it is the same signed confirmation as always. */
+  undoOf?: string;
+  expiresAt?: number;
 }
 
 interface AssistantState {
   messages: AssistantMessage[];
   proposal: AssistantProposal | null;
+  /** The inverse of the last executed reversible action, offered but not
+   *  opened: the Undo button turns it into the proposal card, and only
+   *  confirming that card runs anything. Null when the last action had no
+   *  safe inverse, or the offer expired or was dismissed. */
+  undo: AssistantUndoProposal | null;
   busy: boolean;
   /** What the running turn is doing - thinking, or the tool it is executing -
    *  so the waiting line names it instead of spinning. Null when idle. */
@@ -60,6 +71,9 @@ interface AssistantState {
   send: (text: string) => Promise<void>;
   confirm: () => Promise<void>;
   cancel: () => void;
+  /** Open the undo offer as the proposal card. Runs nothing by itself. */
+  requestUndo: () => void;
+  dismissUndo: () => void;
   setOpen: (open: boolean) => void;
   setCollapsed: (collapsed: boolean) => void;
   clear: () => void;
@@ -84,6 +98,7 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
   const isAdmin = isAdminRole(identity.user.role);
   const [messages, setMessages] = React.useState<AssistantMessage[]>([]);
   const [proposal, setProposal] = React.useState<AssistantProposal | null>(null);
+  const [undo, setUndo] = React.useState<AssistantUndoProposal | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [activity, setActivity] = React.useState<AssistantActivity | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -152,6 +167,21 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
     };
   }, [isAdmin, messages]);
 
+  // An undo offer retires itself when its token expires: a button that can
+  // only be refused is worse than no button. An already-open undo card is
+  // left alone - the admin is reading it, and confirming an expired token
+  // is refused by the server with its reason.
+  React.useEffect(() => {
+    if (!undo) return;
+    const delay = undo.expiresAt - Date.now();
+    if (delay <= 0) {
+      setUndo(null);
+      return;
+    }
+    const timer = setTimeout(() => setUndo(null), delay);
+    return () => clearTimeout(timer);
+  }, [undo]);
+
   const send = React.useCallback(
     async (text: string) => {
       const trimmed = text.trim();
@@ -159,6 +189,8 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
       // would strand its token and bury the card under a fresh exchange.
       if (!trimmed || busy || !isAdmin || restoring || proposal) return;
       setError(null);
+      // Moving on to a new turn retires the undo offer for the last one.
+      setUndo(null);
       setBusy(true);
       // Thinking from the first moment, before the stream's first line: the
       // line never sits on a label from the turn before.
@@ -229,6 +261,11 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
         },
       ]);
       setProposal(null);
+      // The inverse of what just ran, when the server offered one and it
+      // passes the client's own allowlist check. Confirming an undo can
+      // itself earn an offer (undoing the undo); each still needs its own
+      // confirmation card.
+      setUndo(result.ok ? parseUndoProposal(result.undo) : null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -239,16 +276,41 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
 
   const cancel = React.useCallback(() => {
     if (!proposal) return;
-    setMessages((prev) => [
-      ...prev,
-      { id: newId(), role: "assistant", content: `Cancelled: ${proposal.tool} was not run.` },
-    ]);
+    // Cancelling an undo card just closes it: the executed action stands,
+    // and there is nothing to narrate.
+    if (!proposal.undoOf) {
+      setMessages((prev) => [
+        ...prev,
+        { id: newId(), role: "assistant", content: `Cancelled: ${proposal.tool} was not run.` },
+      ]);
+    }
     setProposal(null);
   }, [proposal]);
+
+  const requestUndo = React.useCallback(() => {
+    if (!undo || busy || proposal) return;
+    // The button opens the confirmation card; it does not run the
+    // inverse. The card shows the exact inverse call, and only its
+    // Confirm spends the undo token.
+    setProposal({
+      token: undo.token,
+      tool: undo.tool,
+      args: undo.args,
+      summary: undo.summary,
+      call: undo.call,
+      undoOf: undo.undoOf,
+      expiresAt: undo.expiresAt,
+      preview: null,
+    });
+    setUndo(null);
+  }, [busy, proposal, undo]);
+
+  const dismissUndo = React.useCallback(() => setUndo(null), []);
 
   const clear = React.useCallback(() => {
     setMessages([]);
     setProposal(null);
+    setUndo(null);
     setError(null);
     // Clearing deletes the stored row now. A failure here leaves the screen
     // clear and the row to the retention pass, so it is not surfaced as an
@@ -259,6 +321,7 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
   const value: AssistantState = {
     messages,
     proposal,
+    undo,
     busy,
     activity,
     error,
@@ -268,6 +331,8 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
     send,
     confirm,
     cancel,
+    requestUndo,
+    dismissUndo,
     setOpen,
     setCollapsed,
     clear,
