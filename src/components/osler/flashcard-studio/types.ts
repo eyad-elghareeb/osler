@@ -33,6 +33,10 @@ export interface ActiveFlashcardSession {
   id: string;
   /** Ordered study cards chosen by the session sheet, immutable for its lifetime. */
   cards: SessionCard[];
+  /** "library" for the hub next-action due queue, which spans every deck and
+   *  so has no launch node: the study/complete screens name the library
+   *  instead of a deck, and deck-scoped actions (reset) stay hidden. */
+  scope?: "deck" | "library";
 }
 
 /** Stable empty lists so memo/effect identities never change while idle. */
