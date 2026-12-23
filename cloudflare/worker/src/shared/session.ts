@@ -14,6 +14,12 @@ import { effectiveRole, isMissingScopeTable, parseScopes } from "../roles";
 
 export const SESSION_BEAT_INTERVAL_MS = 5 * 60 * 1000;
 
+/** A schema that predates `sessions.active_cohort_id`. Narrow on purpose: any
+ *  other "no such column" is a real failure and must not be swallowed. */
+function isMissingActiveCohort(error: unknown): boolean {
+  return /no such column: s\.active_cohort_id|no such column: active_cohort_id/i.test(String((error as { message?: string })?.message ?? error));
+}
+
 export function writeSessionHeartbeat(db: D1Database, sessionId: string, at: number): Promise<D1Result> {
   return db.prepare(
     `UPDATE sessions SET last_seen_at = ? WHERE id = ? AND revoked_at IS NULL AND expires_at > ?
@@ -34,25 +40,34 @@ export async function requireUser(request: Request, env: Env, ctx?: ExecutionCon
   // keeps reading `session.user.role` while a revoked scope takes effect on the
   // very next request - there is no session-lifetime copy of the grants.
   //
-  // The scope subquery is the one part that depends on migration 0042. A Worker
-  // deployed before the migration would otherwise 500 on every authenticated
-  // request, so a failed read retries without it and treats the user as having
-  // no scopes; the table is the only thing that is missing.
-  const sessionSql = (withScopes: boolean) =>
+  // Two optional columns ride this read, and each degrades on its own: a Worker
+  // deployed before `sessions.active_cohort_id` or before `user_scopes` exists
+  // must still answer, and losing one must not cost the other. They are tracked
+  // separately for that reason — dropping both because one is missing would
+  // demote a content admin (no `_scopes`) or send a reader to the wrong batch
+  // (no active cohort), and either would be debugged in the wrong file.
+  const sessionSql = (withScopes: boolean, withActiveCohort: boolean) =>
     "SELECT s.id as _sid, s.last_seen_at as _last_seen, " +
+    (withActiveCohort ? "s.active_cohort_id AS active_cohort_id, " : "") +
     (withScopes ? "(SELECT group_concat(scope) FROM user_scopes WHERE user_id = u.id) AS _scopes, " : "") +
     "u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?";
   const tokenHash = await sha256(token);
-  let row: Record<string, unknown> | null;
-  try {
-    row = await env.DB.prepare(sessionSql(true)).bind(claims.sid, tokenHash, now()).first<Record<string, unknown>>();
-  } catch (error) {
-    // Only the missing table is expected here (migration 0042 has not run, or
-    // this is a test schema built by hand). Anything else is a database failure
-    // and must not be read as "this account has no scopes": that would demote a
-    // content admin for one request and be debugged in the wrong file.
-    if (!isMissingScopeTable(error)) throw error;
-    row = await env.DB.prepare(sessionSql(false)).bind(claims.sid, tokenHash, now()).first<Record<string, unknown>>();
+  let row: Record<string, unknown> | null = null;
+  let withScopes = true;
+  let withActiveCohort = true;
+  for (;;) {
+    try {
+      row = await env.DB.prepare(sessionSql(withScopes, withActiveCohort)).bind(claims.sid, tokenHash, now()).first<Record<string, unknown>>();
+      break;
+    } catch (error) {
+      // Only a missing column or table is expected here (the migration has not
+      // run, or this is a test schema built by hand). Anything else is a
+      // database failure and must not be read as "this account has no scopes":
+      // that would demote a content admin for one request.
+      if (withScopes && isMissingScopeTable(error)) { withScopes = false; continue; }
+      if (withActiveCohort && isMissingActiveCohort(error)) { withActiveCohort = false; continue; }
+      throw error;
+    }
   }
   if (!row) return null;
   // Throttled "last seen" heartbeat backing the session/device manager.
@@ -79,7 +94,14 @@ export async function requireUser(request: Request, env: Env, ctx?: ExecutionCon
     if (ctx) ctx.waitUntil(beat.catch(() => undefined));
     else await beat;
   }
-  const { _sid, _last_seen, _scopes, ...userFields } = row as Record<string, unknown> & { _scopes?: unknown };
+  const { _sid, _last_seen, _scopes, active_cohort_id, ...userFields } = row as Record<string, unknown> & { _scopes?: unknown };
   const role = effectiveRole(userFields.role as string | undefined, parseScopes(_scopes));
-  return { sessionId: claims.sid, user: { ...userFields, role } as unknown as UserRow };
+  return {
+    sessionId: claims.sid,
+    // The batch this session is working in. `users.cohort_id` is the account's
+    // home batch and does not move when a reader switches; this does, which is
+    // why every per-batch decision reads this one.
+    activeCohortId: typeof active_cohort_id === "string" && active_cohort_id ? active_cohort_id : null,
+    user: { ...userFields, role } as unknown as UserRow,
+  };
 }

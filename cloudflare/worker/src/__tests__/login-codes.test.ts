@@ -10,6 +10,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { env } from "cloudflare:test";
 import worker from "../index";
+import { adoptCohortSchema, backfillCohortScope } from "./helpers/schema";
 import {
   LOGIN_CODE_MAX_ATTEMPTS,
   LOGIN_CODE_RESEND_MS,
@@ -82,13 +83,15 @@ beforeEach(async () => {
         revoked_at INTEGER, user_agent TEXT, last_used_at INTEGER NOT NULL DEFAULT 0)`,
     )
     .run();
+  await adoptCohortSchema(db());
 });
 
 async function addUser(id: string, email: string | null, hasPassword = 1): Promise<void> {
   await db()
-    .prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, created_at, updated_at, has_password) VALUES (?, ?, ?, ?, 'h', 's', 1, 1, ?)")
+    .prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, created_at, updated_at, has_password, cohort_id) VALUES (?, ?, ?, ?, 'h', 's', 1, 1, ?, 'default')")
     .bind(id, `user-${id}`, email, `User ${id}`, hasPassword)
     .run();
+  await backfillCohortScope(db());
 }
 
 function row(overrides: Partial<LoginCodeRow> = {}): LoginCodeRow {

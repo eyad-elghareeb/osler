@@ -141,7 +141,16 @@ export interface QuestionRefResolution {
 }
 
 function lookupRef(index: QuestionRefIndex, ref: string): [string, string] | null {
-  const hit = index.entries[ref] ?? index.entries[ref.toUpperCase()];
+  // A pasted `Q-1042` / `Q1042` names question 1042: the prefix is the
+  // optional narrowing the search box accepts, and an index keyed by the
+  // bare number must answer it. The verbatim key is tried first, so a
+  // legacy ID stored in that exact form still wins. `T-1042` is a ticket
+  // and never resolves to a question.
+  const bare = /^[qQ]\s*[-_ ]?\s*([1-9][0-9]{0,6})$/.exec(ref)?.[1];
+  const hit =
+    index.entries[ref] ??
+    index.entries[ref.toUpperCase()] ??
+    (bare ? index.entries[bare] : undefined);
   if (!Array.isArray(hit) || hit.length !== 2) return null;
   const [path, id] = hit;
   if (typeof path !== "string" || typeof id !== "string" || !id) return null;

@@ -28,15 +28,17 @@ const CONFIG = JSON.stringify({ site: { name: "Osler" }, worker: { access: { mod
 /** A content bucket that counts reads of one image key, so "served from the
  *  edge" is measured rather than inferred from a header. */
 function makeContent(imagePath: string) {
+  // The guest's batch is `default`, and the scope binds CONTENT under
+  // tenants/default/ for it like every other batch.
   const store = new Map<string, string>([
     ["_osler.config.json", CONFIG],
-    [`content-files/${imagePath}`, "PNG-BYTES"],
+    [`tenants/default/content-files/${imagePath}`, "PNG-BYTES"],
   ]);
   const enc = new TextEncoder();
   let imageReads = 0;
   const bucket = {
     get: async (key: string) => {
-      if (key === `content-files/${imagePath}`) imageReads += 1;
+      if (key === `tenants/default/content-files/${imagePath}`) imageReads += 1;
       if (!store.has(key)) return null;
       const value = store.get(key)!;
       return {
@@ -163,7 +165,10 @@ describe("the content route's edge cache", () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(content.imageReads()).toBe(1);
 
-    await purgeAssetEdges(env, [`content-files/${image}`]);
+    // The purge a publish runs carries the request's bound scope, whose
+    // default cohort is the empty string: every batch, default included,
+    // caches under its own /c/<batch>/ namespace.
+    await purgeAssetEdges({ ...env, COHORT: "default", COHORT_DEFAULT: "" }, [`content-files/${image}`]);
 
     const after = await call(env, path);
     expect(after.status).toBe(200);

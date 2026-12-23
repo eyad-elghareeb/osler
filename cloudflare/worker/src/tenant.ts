@@ -269,11 +269,56 @@ export function withCohort<T extends { CONTENT?: R2Bucket }>(env: T, cohort: str
  * cohort keeps the bare path (so nothing already cached is stranded); every
  * other cohort gets its own namespace.
  */
-export function cohortCacheKeyPath(pathAndQuery: string, cohort: string, defaultCohort: string = DEFAULT_COHORT): string {
+export function cohortCacheKeyPath(pathAndQuery: string, cohort: string, defaultCohort: string = DEFAULT_COHORT, semester?: string | null): string {
   const id = normalizeCohort(cohort) ?? defaultCohort;
-  if (id === defaultCohort) return pathAndQuery;
   const path = pathAndQuery.startsWith("/") ? pathAndQuery : `/${pathAndQuery}`;
+  // A semester always names its batch, even when that batch is the default one.
+  // The bare path is the legacy single-cohort namespace, and a semester does not
+  // exist in that world — so there is nothing to collide with, and no reason to
+  // keep a second "default" shape that only the new code would ever produce.
+  const sem = typeof semester === "string" && semester ? semester : "";
+  if (sem) return `/c/${id || DEFAULT_COHORT}/s/${sem}${path}`;
+  if (id === defaultCohort) return pathAndQuery;
   return `/c/${id}${path}`;
+}
+
+/**
+ * A bucket view for a semester inside a batch, with the batch-wide fallback.
+ *
+ * Semester-scoped content lives under `tenants/<batch>/s/<semester>/…` and
+ * batch-wide content under `tenants/<batch>/…`. Two prefixes rather than one
+ * because the read clause is "this semester OR the whole batch", and a content
+ * request must not pay a D1 read to find out which: the key answers it.
+ *
+ * The fallback is for a MISS only. A read tries the semester prefix first and
+ * asks the batch prefix only when the object is not there. A refusal never
+ * reaches this layer at all — the scope is resolved and enforced before any
+ * route runs — so "you may not have it" can never turn into "here is the
+ * batch-wide one".
+ *
+ * Writes, deletes and listings stay on the semester prefix: content published
+ * from a semester URL belongs to that semester, and deleting it must not reach
+ * across into batch-wide material that a batch-level publish owns.
+ */
+export function semesterScopedBucket(bucket: R2Bucket, batchPrefix: string, semesterPrefix: string): R2Bucket {
+  if (!semesterPrefix) return scopedBucket(bucket, batchPrefix);
+  const semester = scopedBucket(bucket, semesterPrefix);
+  const batch = scopedBucket(bucket, batchPrefix);
+  return new Proxy(semester, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver);
+      if (typeof value !== "function") return value;
+      if (prop === "get" || prop === "head") {
+        return async (key: string, ...rest: unknown[]) => {
+          const hit = await (value as (k: string, ...r: unknown[]) => Promise<unknown>)(key, ...rest);
+          if (hit) return hit;
+          const batchValue = Reflect.get(batch, prop) as (k: string, ...r: unknown[]) => Promise<unknown>;
+          return batchValue.call(batch, key, ...rest);
+        };
+      }
+      return value.bind(target);
+    },
+  });
 }
 
 /* ──────────────────────────── origins ──────────────────────────────────── */

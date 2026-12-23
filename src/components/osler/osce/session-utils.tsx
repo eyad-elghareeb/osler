@@ -8,7 +8,7 @@ import type { StringKey } from "@/lib/osler/i18n";
 import { useTypewriter } from "@/hooks/use-typewriter";
 import { AiMarkdown } from "@/components/osler/ai-markdown";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
-import { ExamResult, Achievement, isPediatric } from "./gemini";
+import { ExamResult, Achievement } from "./gemini";
 export function nodeFromPack(item: ContentTreeNode, content: AnyContent) {
   return {
     item: { uid: item.uid, type: item.type, title: item.title, path: item.path } as ContentTreeNode,
@@ -116,12 +116,6 @@ export function launchConfetti() {
 export function getSpeakerName(c: OsceStation): string {
   if (c.type === "data-interp") return c.examiner?.name || "Examiner";
   return c.patient?.name || "Patient";
-}
-
-export function getSpeakerGender(c: OsceStation): string {
-  if (c.type === "data-interp") return "male";
-  if (isPediatric(c.patient.age)) return "female";
-  return c.patient.gender;
 }
 
 /* ── Streaming reply bubble ────────────────────────────────────────── */

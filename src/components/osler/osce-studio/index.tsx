@@ -27,6 +27,7 @@ import { haptic } from "@/lib/osler/native";
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
 import { ctxLinkAttrs } from "@/lib/osler/deep-link";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
+import { NextActionStrip } from "@/components/osler/next-action-strip";
 import { MAX_TURNS, WARN_TURNS, EXAM_TIME, STORAGE, MAP_STEPS, formatTime, timerState, diffClass, userTurnCount, sanitizeModelText, isPediatric, normalizeStation, buildPatientSysPrompt, buildDataInterpSysPrompt, ExamResult, getApiKey, hasApiKey, getLiveModel, dataImageUrl, askPatient, askExaminer, scoreInterview, scoreDataInterpExam, TranscriptEntry, OscePhase } from "../osce/gemini";
 import { nodeFromPack, buildAchievements, launchConfetti, getSpeakerName, OsceStreamBubble } from "../osce/session-utils";
 import { OsceDebrief } from "./debrief";
@@ -1256,7 +1257,10 @@ function OsceStudioInner({
 
   /* ── Phase: Select (Scenario Picker) ──────────────────────── */
 
-  async function selectPack(pack: { node: ContentTreeNode; content: OsceContent | null }) {
+  async function selectPack(
+    pack: { node: ContentTreeNode; content: OsceContent | null },
+    resume?: { transcript: TranscriptEntry[]; timerRemaining: number },
+  ) {
     haptic("selection");
     let content = pack.content;
     // Guard: branch nodes (folders with sub-packs but no direct data files)
@@ -1300,10 +1304,27 @@ function OsceStudioInner({
     setActiveIdx(0);
     setSelectedPackUid(pack.node.uid);
     setBrowsedPackPath(pack.node.path);
-    setTranscript([]);
     setResult(null);
     setError(null);
     autoOpenRef.current = false;
+    if (resume && resume.transcript.length > 0) {
+      // Hub next action: land back inside the unfinished station, transcript
+      // and clock restored — the lobby detour is for a fresh start.
+      setTranscript(resume.transcript);
+      setRenderedCount(resume.transcript.length);
+      // Clamp the restored clock to this station's range: a saved value
+      // past the station duration (corrupt, or the station was shortened
+      // since) would otherwise run a longer exam than the station allows.
+      const stationTime = normalized[0]?.time || EXAM_TIME;
+      resetTimer(
+        resume.timerRemaining > 0
+          ? Math.min(resume.timerRemaining, stationTime)
+          : stationTime,
+      );
+      setPhase("conversation");
+      return;
+    }
+    setTranscript([]);
     resetTimer(normalized[0]?.time || EXAM_TIME);
     setPhase("lobby");
   }
@@ -1363,6 +1384,74 @@ function OsceStudioInner({
     },
     [collectLeafUids, packByUid],
   );
+
+  /**
+   * The hub next action. An unfinished station is one with a saved session
+   * (the transcript `saveSession` persists per pack through the local
+   * storage wrapper; submitting or resetting clears it, so a saved
+   * transcript is by construction incomplete). No timestamp is stored, so
+   * with several unfinished the one with the most replies wins — the
+   * station the student invested most in. With none, suggest the first
+   * station in the (language-filtered) catalogue.
+   * Recomputed on returning to the picker (`phase`), so a session saved or
+   * cleared during a visit is reflected without a reload.
+   */
+  const nextAction = React.useMemo(() => {
+    if (phase !== "select") return null;
+    let best: {
+      node: ContentTreeNode;
+      content: OsceContent | null;
+      transcript: TranscriptEntry[];
+      timerRemaining: number;
+      turns: number;
+    } | null = null;
+    for (const pack of allPacks) {
+      const raw = readLocal(STORAGE.session + pack.node.uid);
+      if (!raw) continue;
+      try {
+        const saved = JSON.parse(raw) as { transcript?: unknown; timerRemaining?: unknown };
+        if (!Array.isArray(saved.transcript) || saved.transcript.length === 0) continue;
+        const transcript = saved.transcript.filter(
+          (entry): entry is TranscriptEntry =>
+            !!entry && typeof entry === "object"
+            && typeof (entry as TranscriptEntry).text === "string"
+            && ((entry as TranscriptEntry).role === "user" || (entry as TranscriptEntry).role === "model"),
+        );
+        if (transcript.length === 0) continue;
+        const turns = userTurnCount(transcript);
+        if (!best || turns > best.turns) {
+          // Saved state is untrusted: a corrupt or hand-edited value must
+          // not resurrect as a negative or multi-hour clock. Clamp to the
+          // station range — the manifest's longest station time when known
+          // (selectPack clamps again to the actual first station on resume).
+          const rawRemaining = typeof saved.timerRemaining === "number"
+            && Number.isFinite(saved.timerRemaining)
+            ? saved.timerRemaining
+            : 0;
+          const capSeconds = pack.node.stationTimeMax
+            ? pack.node.stationTimeMax * 60
+            : Number.POSITIVE_INFINITY;
+          best = {
+            node: pack.node,
+            content: pack.content,
+            transcript,
+            timerRemaining: Math.min(Math.max(0, rawRemaining), capSeconds),
+            turns,
+          };
+        }
+      } catch {
+        // A corrupt saved session is not resumable; the pack card still is.
+      }
+    }
+    if (best) return { kind: "resume" as const, ...best };
+    const firstLeaf = flattenTree(filteredRootTree).find((node) => node.type === "osce");
+    if (!firstLeaf) return null;
+    return {
+      kind: "suggested" as const,
+      node: firstLeaf,
+      content: contentByUid.get(firstLeaf.uid) ?? null,
+    };
+  }, [phase, allPacks, filteredRootTree, contentByUid]);
 
   /** Render a single OSCE leaf pack as a clickable card. Shared by the root
    *  grid and the subfolder grid so the look is identical everywhere. */
@@ -1548,6 +1637,62 @@ function OsceStudioInner({
             </div>
           </div>
 
+          {/* Next action: resume the unfinished station, or the suggested
+              first station — above the catalogue, like the QBank strip. */}
+          {!packsLoading && nextAction && (
+            nextAction.kind === "resume" ? (
+              <NextActionStrip
+                className="mb-4"
+                icon={RotateCcw}
+                eyebrow={t("osce.home.inProgress")}
+                title={nextAction.node.title}
+                titleLang={nextAction.node.lang ?? undefined}
+                progress={{
+                  value: Math.min(100, Math.round((nextAction.turns / MAX_TURNS) * 100)),
+                  label: t("osce.home.progress"),
+                  detail: nextAction.turns === 1
+                    ? t("osce.home.resumeDetailOne", {
+                        time: formatTime(Math.max(0, nextAction.timerRemaining)),
+                      })
+                    : t("osce.home.resumeDetail", {
+                        turns: nextAction.turns,
+                        time: formatTime(Math.max(0, nextAction.timerRemaining)),
+                      }),
+                }}
+                actionLabel={t("common.resume")}
+                actionAriaLabel={t("osce.home.resumeAria", { title: nextAction.node.title })}
+                onAction={() => void selectPack(
+                  { node: nextAction.node, content: nextAction.content },
+                  { transcript: nextAction.transcript, timerRemaining: nextAction.timerRemaining },
+                )}
+              />
+            ) : (
+              <NextActionStrip
+                className="mb-4"
+                tone="primary"
+                icon={Stethoscope}
+                eyebrow={t("osce.home.suggested")}
+                title={nextAction.node.title}
+                titleLang={nextAction.node.lang ?? undefined}
+                description={(() => {
+                  const count = nextAction.content?.stations?.length
+                    || nextAction.node.stationSummary?.length
+                    || nextAction.node.itemCount
+                    || 0;
+                  // An unknown count (manifest without station metadata)
+                  // reads as no description, never "0 stations".
+                  if (count === 0) return undefined;
+                  return count === 1
+                    ? t("osce.home.oneStation")
+                    : t("osce.home.stationsCount", { n: count });
+                })()}
+                actionLabel={t("osce.home.start")}
+                actionAriaLabel={t("osce.home.suggestedAria", { title: nextAction.node.title })}
+                onAction={() => void selectPack({ node: nextAction.node, content: nextAction.content })}
+              />
+            )
+          )}
+
           {/* Inline error banner — shown if a lazy pack fetch fails */}
           {error && phase === "select" && (
             <div className="mb-3 flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
@@ -1717,7 +1862,12 @@ function OsceStudioInner({
       const saved = loadSession();
       if (saved && saved.transcript && saved.transcript.length) {
         setTranscript(saved.transcript);
-        resetTimer(saved.timerRemaining || stationDuration);
+        // Same clamp as the hub resume: never restore past the station.
+        resetTimer(
+          saved.timerRemaining > 0
+            ? Math.min(saved.timerRemaining, stationDuration)
+            : stationDuration,
+        );
       } else {
         setTranscript([]);
         resetTimer(stationDuration);

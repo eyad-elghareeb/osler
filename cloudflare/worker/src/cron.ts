@@ -355,8 +355,22 @@ export async function runScheduled(event: ScheduledEvent, env: Env, ctx: Executi
     // exactly as before.
     const cronCohorts = cohortSettings();
     ctx.waitUntil((async () => {
-      for (const cohort of cronCohorts.ids) {
-        const scoped = withCohort(env, cohort, cronCohorts);
+      // Batches live in the cohorts table now, not only in config hosts;
+      // union both so a batch created in the admin panel still gets its
+      // sweep. A database without the table (pre-0044) keeps the config set.
+      const cohortIds = new Set(cronCohorts.ids);
+      try {
+        const rows = await env.DB.prepare(
+          "SELECT id FROM cohorts WHERE status = 'active' AND kind IN ('batch', 'group')",
+        ).all<{ id: string }>();
+        for (const row of rows.results ?? []) cohortIds.add(row.id);
+      } catch { /* pre-0044: config cohorts only */ }
+      for (const cohort of cohortIds) {
+        // Every cohort is prefixed, default included — the same binding
+        // withScope hands a request. The legacy bare-key layout is the
+        // operational copy step in docs/cohort-tenancy.md, not a second
+        // namespace the cron keeps writing into.
+        const scoped = withCohort(env, cohort, { defaultCohort: "", hosts: {}, ids: [cohort] });
         try {
           const results = await refreshDirtyCategories(scoped);
           const failed = results.filter((r) => r.error);

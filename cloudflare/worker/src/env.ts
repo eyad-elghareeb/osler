@@ -130,6 +130,16 @@ export interface Env {
    *  cron handler before it scopes an iteration, tests that build an env by
    *  hand), which read as the default cohort. Never set from a client. */
   COHORT?: string;
+  /** The semester this request is scoped to, bound by `withScope` from the
+   *  reader's resolved scope. Null means the whole batch. Read by anything that
+   *  builds a cache key or a storage prefix, so a semester's entries can never
+   *  be answered with another semester's bytes. */
+  SEMESTER?: string | null;
+  /** The batch-wide view of `CONTENT`, bound only when the request is scoped to
+   *  a semester. `CONTENT` is the semester's prefix; this is the batch's. The
+   *  manifest builder needs both, because a reader in a semester sees the
+   *  batch-wide objects too, and one R2 listing cannot see two prefixes. */
+  CONTENT_SHARED?: R2Bucket;
   /** The instance's default cohort — the one the bare host serves and the one
    *  whose storage keys carry no prefix. */
   COHORT_DEFAULT?: string;
@@ -150,12 +160,22 @@ export interface UserRow {
   gemini_max_wait?: number | null;
   email_verified_at?: number | null;
   cohort_id?: string | null;
+  /** The semester this user is studying in, inside their batch. NULL means the
+   *  whole batch (no semester picked yet). `users.semester_id` — the trigger in
+   *  migration 0001 refuses a semester that is not in one of the user's live
+   *  batches, so this pointer can never leave the batch it names. */
+  semester_id?: string | null;
   /** Which sync shard owns this user's progress_documents (1-based).
    *  NULL until `npm run db:shard` assigns it — treated as shard 1. */
   sync_shard?: number | null;
 }
 export interface SessionRow {
   sessionId: string;
+  /** The batch this session is working in (`sessions.active_cohort_id`), which
+   *  is the one every per-batch decision must use. `user.cohort_id` is the
+   *  account's home batch and does not move when the reader switches; null only
+   *  on a schema that predates the column, where callers fall back to it. */
+  activeCohortId?: string | null;
   user: UserRow;
 }
 export type Session = SessionRow;

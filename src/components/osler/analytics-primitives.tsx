@@ -58,15 +58,6 @@ export function chartSeries(index: number): string {
   return `var(--chart-${i + 1})`;
 }
 
-/** Array form — handy for mapping a series of N items. */
-export const CHART_SERIES = [
-  "var(--chart-1)",
-  "var(--chart-2)",
-  "var(--chart-3)",
-  "var(--chart-4)",
-  "var(--chart-5)",
-] as const;
-
 /* ─── ChartContainer ─────────────────────────────────────────────────── */
 
 interface ChartContainerProps extends React.HTMLAttributes<HTMLDivElement> {

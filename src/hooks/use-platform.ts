@@ -110,7 +110,3 @@ export function usePlatform(): PlatformInfo {
   return info;
 }
 
-export function getPlatformSync(): PlatformInfo {
-  if (typeof window === "undefined") return SSR_DEFAULT;
-  return buildInfo();
-}

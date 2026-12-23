@@ -638,7 +638,12 @@ function scoredItemsOf(data) {
   const push = (item) => {
     if (!item || typeof item !== "object") return;
     if (typeof item.id !== "string" || !item.id.trim()) return;
-    const qid = typeof item.qid === "string" && item.qid.trim() ? item.qid.trim() : undefined;
+    const qid =
+      typeof item.qid === "string" && item.qid.trim()
+        ? item.qid.trim()
+        : typeof item.qid === "number"
+          ? item.qid
+          : undefined;
     out.push({ id: item.id, qid });
   };
   if (Array.isArray(data.questions)) data.questions.forEach(push);
@@ -676,13 +681,24 @@ function collectQuestionRefs(category, node) {
       continue;
     }
     for (const item of scoredItemsOf(data)) {
-      // Two keys per item, and both are load-bearing. The site-wide number is
-      // what a student reads and types; the path-qualified id is what a
-      // reference written before the corpus was numbered still names, and it
-      // stays self-describing on its own. The number used to replace the path
-      // key, which silently stopped every pre-numbering ref from resolving -
-      // two existing flows caught it. Additive, in both directions.
+      // Every key per item is load-bearing. The site-wide number is what a
+      // student reads and types; the stored form verbatim (`Q-1042`, any
+      // authored ID) is what a paste of the old form names; the
+      // path-qualified id is what a reference written before the corpus was
+      // numbered still names, and it stays self-describing on its own. The
+      // number used to replace the path key, which silently stopped every
+      // pre-numbering ref from resolving - two existing flows caught it.
+      // Additive, in both directions. Mirrors the Worker's collectQuestionRefs
+      // (cloudflare/worker/src/qid-index.ts), including a number stored as a
+      // JSON number or in the legacy `Q-1042` form answering to its bare key.
       if (typeof item.qid === "string" && item.qid.trim()) entries[item.qid.trim().toUpperCase()] = [packPath, item.id];
+      const bare =
+        typeof item.qid === "number" && Number.isSafeInteger(item.qid) && item.qid >= 1 && item.qid <= 9_999_999
+          ? String(item.qid)
+          : typeof item.qid === "string"
+            ? (/^(?:[qQ]\s*[-_ ]?\s*)?([1-9][0-9]{0,6})$/.exec(item.qid.trim())?.[1] ?? null)
+            : null;
+      if (bare) entries[bare] = [packPath, item.id];
       entries[`${packPath}#${item.id}`.toUpperCase()] = [packPath, item.id];
     }
   }

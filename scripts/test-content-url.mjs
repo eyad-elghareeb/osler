@@ -26,7 +26,7 @@ const OUT = "out/.content-url.cjs";
 // state content-url.ts reads.
 await esbuild.build({
   stdin: {
-    contents: 'export * from "./src/lib/osler/content-url";\nexport * from "./src/lib/osler/content-version";\n',
+    contents: 'export * from "./src/lib/osler/content-url";\nexport * from "./src/lib/osler/content-version";\nexport * from "./src/lib/osler/scope-path";\n',
     resolveDir: ".",
     loader: "ts",
   },
@@ -39,7 +39,7 @@ await esbuild.build({
 });
 
 const requireBundle = createRequire(import.meta.url);
-const { contentFileUrl, manifestUrl, mediaFileUrl, packBasePath, cacheBust, currentContentVersion, refreshContentVersion, invalidateContentVersion } =
+const { contentFileUrl, manifestUrl, mediaFileUrl, packBasePath, cacheBust, currentContentVersion, refreshContentVersion, invalidateContentVersion, scopePrefix, scopedPath } =
   requireBundle(`../${OUT}`);
 
 const failures = [];
@@ -83,6 +83,40 @@ process.env.NEXT_PUBLIC_CLOUD_API_URL = "https://worker.example.test";
 eq(contentFileUrl("qbank", "packs/q1/q.json"), `https://worker.example.test/v1/content/qbank/packs/q1/q.json?v=${VERSION}`, "a cloud instance gets the Worker route, busted");
 eq(manifestUrl("qbank"), `https://worker.example.test/v1/content-manifests/qbank/manifest.json?v=${VERSION}`, "a cloud instance gets the Worker manifest route, busted");
 eq(mediaFileUrl("videos", "v1/a.mp4"), "https://worker.example.test/v1/content/videos/v1/a.mp4", "a cloud media URL is not busted");
+process.env.NEXT_PUBLIC_CLOUD_API_URL = "";
+
+// --- the scope prefix ------------------------------------------------------
+// The app is served under `/c/<batch>` and `/c/<batch>/s/<semester>`, and every
+// remote content URL must carry it. Without it the edge cache, the browser
+// cache and the service worker key two batches' or two semesters' files to one
+// URL, and the wrong lecture opens with nothing in any log.
+process.env.NEXT_PUBLIC_CLOUD_API_URL = "https://worker.example.test";
+eq(scopePrefix(), "", "no scope when the page is not served under one");
+eq(scopedPath("/v1/content/x"), "/v1/content/x", "an unscoped page keeps plain API paths");
+
+globalThis.location = { pathname: "/c/batch-a/sem-7/learn" };
+eq(scopePrefix(), "/c/batch-a", "only /s/<semester> names a semester; a folder called sem-7 does not");
+
+globalThis.location = { pathname: "/c/batch-a/learn" };
+eq(scopePrefix(), "/c/batch-a", "a batch-only page names the batch");
+eq(manifestUrl("qbank"), `https://worker.example.test/c/batch-a/v1/content-manifests/qbank/manifest.json?v=${VERSION}`, "the manifest URL carries the batch");
+eq(contentFileUrl("qbank", "packs/q1/q.json"), `https://worker.example.test/c/batch-a/v1/content/qbank/packs/q1/q.json?v=${VERSION}`, "a content URL carries the batch");
+eq(scopedPath("/c/batch-b/v1/content/x"), "/c/batch-b/v1/content/x", "a path that already carries a scope is not prefixed twice");
+
+globalThis.location = { pathname: "/c/batch-a/s/sem-7/learn" };
+eq(scopePrefix(), "/c/batch-a/s/sem-7", "a semester page names both");
+eq(mediaFileUrl("videos", "v1/a.mp4"), "https://worker.example.test/c/batch-a/s/sem-7/v1/content/videos/v1/a.mp4", "a media URL carries both");
+eq(packBasePath("qbank", "packs/q1"), "https://worker.example.test/c/batch-a/s/sem-7/v1/content/qbank/packs/q1", "a pack base carries both");
+eq(scopedPath("/v1/search?q=x"), "/c/batch-a/s/sem-7/v1/search?q=x", "any API path can be scoped the same way");
+
+// Two semesters of one batch must never produce the same URL.
+globalThis.location = { pathname: "/c/batch-a/s/sem-8/learn" };
+const sem8 = contentFileUrl("qbank", "packs/q1/q.json");
+globalThis.location = { pathname: "/c/batch-a/s/sem-7/learn" };
+const sem7 = contentFileUrl("qbank", "packs/q1/q.json");
+eq(sem7 === sem8, false, "the same file in two semesters is two URLs");
+
+delete globalThis.location;
 process.env.NEXT_PUBLIC_CLOUD_API_URL = "";
 
 // --- invalidation re-checks without dropping the known version ------------
