@@ -188,6 +188,10 @@ export const MarkdownPreview = withChunkBoundary(dynamic(
  */
 export function warmLazySurfaces(): void {
   void Promise.allSettled([
+    // Search first: Ctrl+K is typed into immediately, and a cold chunk meant
+    // the first keystrokes landed on the page behind the popover (letters
+    // lost, `?` opening the shortcut sheet instead of searching).
+    import("@/components/osler/global-search-panel"),
     import("@/components/osler/calculator"),
     import("@/components/osler/lab-values"),
     import("@/components/osler/quiz-settings-panel"),

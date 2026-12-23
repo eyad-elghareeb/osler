@@ -65,6 +65,10 @@ interface GlobalSearchPanelProps {
   autoFocus?: boolean;
   /** Optional: render with extra padding (used inside mobile sheet). */
   variant?: "popover" | "sheet";
+  /** Keystrokes typed while the panel chunk was still loading (AppShell
+   *  buffers them); they seed — and keep seeding until the input takes
+   *  focus — so opening search and typing immediately loses nothing. */
+  seedQuery?: string;
 }
 
 const KIND_ICON: Record<SearchKind, LucideIcon> = {
@@ -85,12 +89,13 @@ export function GlobalSearchPanel({
   view,
   autoFocus = true,
   variant = "popover",
+  seedQuery = "",
 }: GlobalSearchPanelProps) {
   const { t, lang, rtl } = useI18n();
   // Owned here, not in AppShell: every keystroke used to re-render the
   // entire shell (nav, bars, and the mounted view behind the panel). The
   // popover/sheet unmounts on close, so the query resets naturally.
-  const [query, setQuery] = React.useState("");
+  const [query, setQuery] = React.useState(seedQuery);
   const [kindFilter, setKindFilter] = React.useState<SearchKind | null>(null);
   const [index, setIndex] = React.useState<SearchResult[] | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -189,8 +194,21 @@ export function GlobalSearchPanel({
     };
   }, [query, remoteNonce]);
 
-  // Autofocus on mount (popover mounts fresh every time it opens).
+  // Buffered keystrokes keep arriving until the input owns focus; mirror
+  // them in. Once focused the shell stops buffering, so this never fights
+  // the user's own typing.
+  const seedRef = React.useRef(seedQuery);
   React.useEffect(() => {
+    if (seedQuery === seedRef.current) return;
+    seedRef.current = seedQuery;
+    if (document.activeElement !== inputRef.current) setQuery(seedQuery);
+  }, [seedQuery]);
+
+  // Autofocus on mount (popover mounts fresh every time it opens). Layout
+  // effect, not passive: focus must land before the next keystroke can,
+  // and a passive effect runs after paint — long enough, on a busy main
+  // thread, for typed characters to hit the page behind the panel.
+  React.useLayoutEffect(() => {
     // preventScroll keeps WebKit from scrolling the LAYOUT viewport when the
     // keyboard opens — it scrolls the wrong viewport on iOS/PWA (skill:
     // ios-keyboard-viewport).
