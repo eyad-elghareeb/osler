@@ -582,9 +582,9 @@ export const STUDENT_TOOLS: ToolDef[] = [
       spend(ctx);
       try {
         const out = await write(prepared, { sinceByKind: sanitizeSince(args.sinceByKind) });
-        // The push answers with every merged record per kind — that is the
-        // whole document, which is exactly what must NOT land in the
-        // conversation. Report the per-kind tokens instead.
+        // The push answers with only the per-kind snapshot tokens (the
+        // merged records stay server-side; devices converge via their
+        // pull), so report those tokens as-is.
         const kinds: Record<string, { updatedAt: number | null }> = {};
         for (const [kind, value] of Object.entries(out.response ?? {})) {
           kinds[kind] = { updatedAt: Number((value as any)?.updatedAt) || null };

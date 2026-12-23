@@ -1705,7 +1705,7 @@ export function startCloudSync(session: CloudSession): () => void {
               trackerTake && serverUpdatedAt.tracker > 0 ? { trackerIds: Object.keys(trackerTake) } : undefined,
             );
             attemptedPushKinds = [...pushableKinds];
-            const pushedResult = await request<Record<string, { records: Record<string, unknown>; updatedAt: number }> & { quota?: { usedBytes: number; limitBytes: number }; errors?: Record<string, string> }>("/v1/sync", {
+            const pushedResult = await request<Record<string, { updatedAt: number }> & { quota?: { usedBytes: number; limitBytes: number }; errors?: Record<string, string> }>("/v1/sync", {
               method: "PUT",
               headers,
               timeoutMs: SYNC_PUSH_TIMEOUT_MS,

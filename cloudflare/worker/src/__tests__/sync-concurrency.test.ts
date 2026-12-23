@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
-import { applySyncPush, SyncPushError } from "../sync-store";
+import { applySyncPush, getDocument, SyncPushError } from "../sync-store";
 
 const userId = `sync-race-${crypto.randomUUID()}`;
 const user = { id: userId, sync_shard: 1 } as any;
@@ -27,16 +27,20 @@ describe("sync optimistic concurrency", () => {
     expect(accepted).toHaveLength(1);
     expect(conflicted).toHaveLength(11);
 
-    let server = accepted[0].value.response.tracker;
+    expect(accepted[0].value.response.tracker.updatedAt).toBeGreaterThan(0);
     for (const result of conflicted) {
       expect(result.reason).toMatchObject({ status: 409, payload: { conflict: true, kind: "tracker" } });
     }
+    // The push response carries only the snapshot token, so a conflicted
+    // device converges the way the real client does: pull the stored
+    // document, merge its record in, and re-push against the pulled token.
+    let server = await getDocument(env as any, user, "tracker");
     const acceptedKey = Object.keys(server.records)[0];
     for (const records of devices) {
       const key = Object.keys(records)[0];
       if (key === acceptedKey) continue;
-      const retried = await push({ ...server.records, ...records }, server.updatedAt);
-      server = retried.response.tracker;
+      await push({ ...server.records, ...records }, server.updatedAt);
+      server = await getDocument(env as any, user, "tracker");
     }
     expect(Object.keys(server.records).sort()).toEqual(devices.flatMap(Object.keys).sort());
   });
@@ -59,11 +63,16 @@ describe("sync optimistic concurrency", () => {
       payload: { error: "Conflict: data has been modified since last fetch", conflict: true, kind: "tracker" },
     });
 
-    const server = accepted[0].value.response.tracker;
+    const server = await getDocument(env as any, user, "tracker");
+    expect(server.updatedAt).toBe(accepted[0].value.response.tracker.updatedAt);
     const losingRecord = outcomes.find((result) => result.status === "rejected") === outcomes[0]
       ? { "device-a": { value: "A" } }
       : { "device-b": { value: "B" } };
     const retried = await push({ ...server.records, ...losingRecord }, server.updatedAt);
-    expect(Object.keys(retried.response.tracker.records).sort()).toEqual(["device-a", "device-b"]);
+    // >=, not >: two pushes landing in the same millisecond mint the same
+    // token, so the retry can be a no-op merge answering the current token.
+    expect(retried.response.tracker.updatedAt).toBeGreaterThanOrEqual(server.updatedAt);
+    const stored = await getDocument(env as any, user, "tracker");
+    expect(Object.keys(stored.records).sort()).toEqual(["device-a", "device-b"]);
   });
 });

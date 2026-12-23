@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { applySyncPush } from "../sync-store";
+import { applySyncPush, getDocument } from "../sync-store";
 import { lapsedPlanFor } from "../ai";
 import { ensureExamSchema, handleExamRoutes } from "../exams";
 import { DEFAULT_PROTECTION, type BillingSettings } from "../entitlements";
@@ -75,7 +75,11 @@ describe("a plan that lapses under a student", () => {
     // progress out of the server.
     const unchanged = await push(userId, { t1: blob(26_000_000) }, first.response.tracker.updatedAt);
     expect(unchanged.quota.limitBytes).toBe(25_600_000);
-    expect(unchanged.response.tracker.records.t1).toBeTruthy();
+    // The push response is only the snapshot token; the stored document
+    // itself is read back to prove the oversized dataset survived intact.
+    expect(unchanged.response.tracker.updatedAt).toBe(first.response.tracker.updatedAt);
+    const stored = await getDocument(env as any, { id: userId, sync_shard: 1 } as any, "tracker");
+    expect(stored.records.t1).toBeTruthy();
 
     // Growth beyond what is already stored is still refused, with the real
     // ceiling in the message rather than the smaller nominal one.

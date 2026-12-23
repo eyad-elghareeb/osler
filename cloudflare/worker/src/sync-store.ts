@@ -239,6 +239,16 @@ export function toSyncPushBody(body: Record<string, Record<string, any>>): Recor
   return out;
 }
 
+/**
+ * What a push answers per kind: only the new snapshot token. The merged
+ * records used to ride along, but no consumer read them — the app client
+ * takes `updatedAt` (plus the `errors`/`quota` envelope) and converges via
+ * its pull, and the student MCP tools stripped them straight back out — so
+ * echoing whole documents back on every push was pure payload. Per-kind
+ * structural refusals ride the same envelope under `errors`.
+ */
+export type SyncPushResponse = Record<string, { updatedAt: number }> & { errors?: Record<string, string> };
+
 export async function applySyncPush(
   env: Env,
   user: SyncUser,
@@ -248,11 +258,11 @@ export async function applySyncPush(
     realtimeConn?: string | null;
     waitUntil(promise: Promise<unknown>): void;
   },
-): Promise<{ response: Record<string, any>; quota: { usedBytes: number; limitBytes: number } }> {
+): Promise<{ response: SyncPushResponse; quota: { usedBytes: number; limitBytes: number } }> {
   const syncShard = userSyncShard(user);
   const limitBytes = await userStorageLimit(env, user);
   await ensureShardSchema(env, "sync", syncShard);
-  const statements: any[] = []; const snapshotStatements: D1PreparedStatement[] = []; const snapshotClaims: Array<{ resultIndex: number; kind: string; updatedAt: number; currentUpdatedAt: number }> = []; const changedKinds: string[] = []; const response: Record<string, any> = {};
+  const statements: any[] = []; const snapshotStatements: D1PreparedStatement[] = []; const snapshotClaims: Array<{ resultIndex: number; kind: string; updatedAt: number; currentUpdatedAt: number }> = []; const changedKinds: string[] = []; const response: Record<string, { updatedAt: number }> = {};
   const { pushKinds, kindErrors } = splitValidPushKinds(body);
   // Retired kinds (RETIRED_SYNC_KINDS): legacy per-kind docs are dead
   // weight now that session-bound data rides inside the sessions doc.
@@ -359,7 +369,7 @@ export async function applySyncPush(
       // and no write follows, so the projection below adds its real
       // bytes back. Omitting it here reported ~0 used bytes after a
       // "Sync Now" that changed nothing, emptying the client's bar.
-      response[kind] = { records: current.records, updatedAt: current.updatedAt };
+      response[kind] = { updatedAt: current.updatedAt };
       continue;
     }
     // Keep snapshots strictly increasing even when two writes land in the
@@ -370,7 +380,7 @@ export async function applySyncPush(
     const resultIndex = snapshotStatements.length;
     snapshotStatements.push(syncDb(env, syncShard).prepare("UPDATE sync_document_snapshots SET updated_at = ? WHERE user_id = ? AND kind = ? AND updated_at = ?").bind(updatedAt, user.id, kind, expectedUpdatedAt));
     snapshotClaims.push({ resultIndex, kind, updatedAt, currentUpdatedAt: current.updatedAt });
-    response[kind] = { records: merged.records, updatedAt };
+    response[kind] = { updatedAt };
     // One poke per LOGICAL kind — segmentation is invisible to the
     // realtime hub, so a multi-segment push never multiplies pokes.
     changedKinds.push(kind);
@@ -536,7 +546,9 @@ export async function applySyncPush(
   // fresh without an extra request. Per-kind structural refusals ride the
   // same envelope ("errors" is never a valid kind name, so no collision).
   return {
-    response: Object.keys(kindErrors).length ? { ...response, errors: kindErrors } : response,
+    // The cast bridges the intersection type: `errors` is the one key whose
+    // value is not a snapshot token, which an index signature cannot say.
+    response: (Object.keys(kindErrors).length ? { ...response, errors: kindErrors } : response) as SyncPushResponse,
     quota: { usedBytes: projectedBytes, limitBytes },
   };
 }

@@ -136,7 +136,7 @@ export interface McpCtx {
     body: Record<string, Record<string, any>>,
     opts: { sinceByKind?: Record<string, number> },
   ): Promise<{
-    response: Record<string, any>;
+    response: Record<string, { updatedAt: number }> & { errors?: Record<string, string> };
     quota: { usedBytes: number; limitBytes: number };
   }>;
 }

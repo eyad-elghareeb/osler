@@ -37,7 +37,7 @@ export interface McpHost {
     quota: { usedBytes: number; limitBytes: number };
   }>;
   studentSyncWrite?(env: any, user: { id: string; sync_shard: number | null }, body: Record<string, Record<string, any>>, opts: { sinceByKind?: Record<string, number> }): Promise<{
-    response: Record<string, any>;
+    response: Record<string, { updatedAt: number }> & { errors?: Record<string, string> };
     quota: { usedBytes: number; limitBytes: number };
   }>;
   validateContent(contentType: string, parsed: unknown): string[];
