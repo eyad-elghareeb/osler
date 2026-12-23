@@ -262,7 +262,7 @@ export async function applySyncPush(
   const syncShard = userSyncShard(user);
   const limitBytes = await userStorageLimit(env, user);
   await ensureShardSchema(env, "sync", syncShard);
-  const statements: any[] = []; const snapshotStatements: D1PreparedStatement[] = []; const snapshotClaims: Array<{ resultIndex: number; kind: string; updatedAt: number; currentUpdatedAt: number }> = []; const changedKinds: string[] = []; const response: Record<string, { updatedAt: number }> = {};
+  const statements: any[] = []; const snapshotStatements: D1PreparedStatement[] = []; const claimCleanupStatements: D1PreparedStatement[] = []; const snapshotClaims: Array<{ resultIndex: number; kind: string; updatedAt: number; currentUpdatedAt: number }> = []; const changedKinds: string[] = []; const response: Record<string, { updatedAt: number }> = {};
   const { pushKinds, kindErrors } = splitValidPushKinds(body);
   // Retired kinds (RETIRED_SYNC_KINDS): legacy per-kind docs are dead
   // weight now that session-bound data rides inside the sessions doc.
@@ -347,6 +347,7 @@ export async function applySyncPush(
   const encoder = new TextEncoder();
   const pendingEncodes: Array<{
     kind: string;
+    claimKind: string;
     updatedAt: number;
     plain?: { mergedBytes: number; recordCount: number };
     segmented?: { segments: ReturnType<typeof packKindSegments>["segments"]; segmentBytes: number[] };
@@ -361,9 +362,17 @@ export async function applySyncPush(
     const since = opts.sinceByKind?.[kind];
     if (since != null && Number.isFinite(since) && current.updatedAt !== since) throw new SyncPushError(409, { error: "Conflict: data has been modified since last fetch", conflict: true, serverUpdatedAt: current.updatedAt, kind });
     const merged = mergeKind(current.records, local, kind);
+    // A legacy row can hold records at updated_at 0. A no-op push
+    // against it must still mint a real token once, or clients read
+    // ack 0 / HEAD 0 forever and can never baseline the kind. Writing
+    // the identical document with a fresh token heals it in place.
+    const healLegacyToken =
+      !merged.changed &&
+      current.updatedAt === 0 &&
+      Object.keys(current.records).length > 0;
     // Skip the write entirely when nothing changed — avoids burning a D1
     // write (and bumping updated_at) on every no-op push.
-    if (!merged.changed) {
+    if (!merged.changed && !healLegacyToken) {
       // The stored row still exists and still occupies space — it was
       // removed from the baseline because its kind is in the push body,
       // and no write follows, so the projection below adds its real
@@ -376,9 +385,27 @@ export async function applySyncPush(
     // same millisecond; the winning transaction's claim then fences the loser.
     const updatedAt = Math.max(now(), current.updatedAt + 1);
     const expectedUpdatedAt = since != null && Number.isFinite(since) ? since : current.updatedAt;
+    // Two pushes racing from the same snapshot in the same millisecond
+    // mint the SAME token (max(now(), current+1) is deterministic), so a
+    // document write guarded only by "snapshot = my token" is satisfied
+    // by the WINNER's row in the loser's batch too: the loser overwrote
+    // the winner's document and only then reported its 409. The token
+    // itself cannot carry uniqueness without changing its format (it is
+    // a millisecond timestamp clients compare and the admin UI dates),
+    // so the claim leaves a per-attempt marker row instead: inserted
+    // only when THIS batch's claim update actually transitioned the
+    // snapshot (changes() = 1, read by the statement immediately after
+    // the claim), named uniquely for this attempt, and deleted at the
+    // end of the same batch transaction, so it is never visible outside
+    // it. Every document write/delete below is guarded by the marker,
+    // not by the token: the loser's marker never exists, its writes
+    // match nothing, and its 409 leaves the winner's document intact.
+    const claimKind = `__claim__:${kind}:${id()}`;
     snapshotStatements.push(syncDb(env, syncShard).prepare("INSERT INTO sync_document_snapshots (user_id, kind, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id, kind) DO NOTHING").bind(user.id, kind, expectedUpdatedAt));
     const resultIndex = snapshotStatements.length;
     snapshotStatements.push(syncDb(env, syncShard).prepare("UPDATE sync_document_snapshots SET updated_at = ? WHERE user_id = ? AND kind = ? AND updated_at = ?").bind(updatedAt, user.id, kind, expectedUpdatedAt));
+    snapshotStatements.push(syncDb(env, syncShard).prepare("INSERT INTO sync_document_snapshots (user_id, kind, updated_at) SELECT ?, ?, ? WHERE changes() = 1").bind(user.id, claimKind, updatedAt));
+    claimCleanupStatements.push(syncDb(env, syncShard).prepare("DELETE FROM sync_document_snapshots WHERE user_id = ? AND kind = ?").bind(user.id, claimKind));
     snapshotClaims.push({ resultIndex, kind, updatedAt, currentUpdatedAt: current.updatedAt });
     response[kind] = { updatedAt };
     // One poke per LOGICAL kind — segmentation is invisible to the
@@ -398,12 +425,12 @@ export async function applySyncPush(
       // Row READS come from the abundant 5M/day budget; every skipped
       // segment below saves a gzip plus a DELETE+INSERT pair from the
       // binding 100k/day WRITE budget.
-      const unchanged = unchangedSegmentKinds(segments, storedJson);
+      const unchanged = healLegacyToken ? new Set<string>() : unchangedSegmentKinds(segments, storedJson);
       for (const stale of deleteKinds) {
-        statements.push(syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind = ? AND EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?)").bind(user.id, stale, user.id, kind, updatedAt));
+        statements.push(syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind = ? AND EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?)").bind(user.id, stale, user.id, claimKind, updatedAt));
       }
       if (hasLegacyPlain) {
-        statements.push(syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind = ? AND EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?)").bind(user.id, kind, user.id, kind, updatedAt));
+        statements.push(syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind = ? AND EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?)").bind(user.id, kind, user.id, claimKind, updatedAt));
       }
       // Every segment's byte count feeds the quota projection whether it
       // is written or skipped. Changed segments encode immediately but
@@ -412,6 +439,7 @@ export async function applySyncPush(
       changedKindBytes.set(kind, (changedKindBytes.get(kind) ?? 0) + segmentBytes.reduce((sum, bytes) => sum + bytes, 0));
       pendingEncodes.push({
         kind,
+        claimKind,
         updatedAt,
         segmented: { segments, segmentBytes },
         encoded: Promise.all(segments.map(async (segment) => {
@@ -420,7 +448,10 @@ export async function applySyncPush(
         })),
       });
     } else {
-      const mergedBytes = encoder.encode(merged.json).length;
+      // mergeKind only serializes when changed; a legacy-token heal
+      // rewrites the identical records, so serialize them here.
+      const mergedJson = merged.json || JSON.stringify(merged.records);
+      const mergedBytes = encoder.encode(mergedJson).length;
       // `kind` is load-bearing: without it the client cannot tell WHICH
       // document is over the limit, so it re-sends the same body and fails
       // identically forever — and the other kinds in that body never land.
@@ -429,7 +460,7 @@ export async function applySyncPush(
         throw new SyncPushError(400, { error: "Progress document is too large after merge", kind, bytes: mergedBytes, limit: MAX_DOCUMENT_BYTES });
       }
       changedKindBytes.set(kind, (changedKindBytes.get(kind) ?? 0) + mergedBytes);
-      pendingEncodes.push({ kind, updatedAt, plain: { mergedBytes, recordCount: Object.keys(merged.records).length }, encoded: gzipString(merged.json) });
+      pendingEncodes.push({ kind, claimKind, updatedAt, plain: { mergedBytes, recordCount: Object.keys(merged.records).length }, encoded: gzipString(mergedJson) });
     }
   }
   // Phase 2: await every encode, then validate and assemble statements
@@ -457,7 +488,7 @@ export async function applySyncPush(
             limit: MAX_STORED_PAYLOAD_BYTES,
           });
         }
-        statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) SELECT ?, ?, ?, 1, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at WHERE EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?)").bind(user.id, segments[i].kind, compressedB64, segmentBytes[i], Object.keys(segments[i].records).length, pending.updatedAt, user.id, pending.kind, pending.updatedAt, user.id, pending.kind, pending.updatedAt));
+        statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) SELECT ?, ?, ?, 1, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at WHERE EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?)").bind(user.id, segments[i].kind, compressedB64, segmentBytes[i], Object.keys(segments[i].records).length, pending.updatedAt, user.id, pending.claimKind, pending.updatedAt, user.id, pending.claimKind, pending.updatedAt));
       }
     } else {
       const plainInfo = pending.plain!;
@@ -474,7 +505,7 @@ export async function applySyncPush(
           limit: MAX_STORED_PAYLOAD_BYTES,
         });
       }
-      statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) SELECT ?, ?, ?, 1, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at WHERE EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?)").bind(user.id, pending.kind, compressedB64, plainInfo.mergedBytes, plainInfo.recordCount, pending.updatedAt, user.id, pending.kind, pending.updatedAt, user.id, pending.kind, pending.updatedAt));
+      statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) SELECT ?, ?, ?, 1, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at WHERE EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?)").bind(user.id, pending.kind, compressedB64, plainInfo.mergedBytes, plainInfo.recordCount, pending.updatedAt, user.id, pending.claimKind, pending.updatedAt, user.id, pending.claimKind, pending.updatedAt));
     }
   }
   // One authoritative total, computed AFTER every kind is known — the
@@ -514,7 +545,7 @@ export async function applySyncPush(
     });
   }
   if (snapshotStatements.length || statements.length || retiredCleanup.length) {
-    const results = await syncDb(env, syncShard).batch([...snapshotStatements, ...statements, ...retiredCleanup]);
+    const results = await syncDb(env, syncShard).batch([...snapshotStatements, ...statements, ...claimCleanupStatements, ...retiredCleanup]);
     for (const claim of snapshotClaims) {
       if ((results[claim.resultIndex]?.meta?.changes ?? 0) === 1) continue;
       const latest = await syncDb(env, syncShard).prepare("SELECT updated_at FROM sync_document_snapshots WHERE user_id = ? AND kind = ?").bind(user.id, claim.kind).first<{ updated_at: number }>();

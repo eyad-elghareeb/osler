@@ -21,6 +21,8 @@ import {
   SESSION_EXPIRED_FLAG,
   sessionNeedsRefresh,
   startCloudSync,
+  syncCloudNow,
+  syncGeminiKeyFromCloud,
   logoutCloudAccount,
   clearCloudSession,
   subscribeSessionChanges,
@@ -31,6 +33,12 @@ import { flushPendingTickets } from "@/lib/osler/support";
 import { maybeReportGuestPresence } from "@/lib/osler/guest-presence";
 import { getConfig, isConfigCached, loadBootConfig, loadConfig } from "@/lib/osler/config";
 import { hasConflict, claimGuestScopedSettings, setActiveAccountScope, storage, type DataSummary } from "@/lib/osler/storage";
+import {
+  AccountMarkerWriteError,
+  CONFLICT_CHECK_RETRY_MS,
+  settleConflictCheck,
+  settleConflictResolution,
+} from "@/lib/osler/account-conflict";
 
 interface SessionContextType {
   username: string | null;
@@ -399,6 +407,24 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
     void pullSettingsFromCloud(cloudSession);
   }, [cloudSession]);
 
+  // The conflict gate (account-conflict.ts) blocks pushes and
+  // merge-pulls until the marker names the signed-in account. When the
+  // check clears or the user resolves, the work that was held back —
+  // claiming guest-scoped settings, flushing queued support tickets,
+  // the settings pull, the saved Gemini key, the sync loop — runs now
+  // instead of waiting for the next session or edit.
+  const onAccountConflictCleared = React.useCallback((session: CloudSession) => {
+    void (async () => {
+      await claimGuestScopedSettings(["support-ticket-receipts"]);
+      // A refused receipt write must not skip the rest of the chain:
+      // the tickets stay queued and retry on the next flush.
+      await flushPendingTickets().catch(() => {});
+      await pullSettingsFromCloud(session);
+      void syncGeminiKeyFromCloud();
+      syncCloudNow();
+    })();
+  }, []);
+
   // Conflict detection: when a fresh cloud session is established on a device
   // that already has local data, fetch the cloud's per-kind counts + max
   // timestamps. If BOTH sides have non-trivial data, surface the prompt so
@@ -412,7 +438,33 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
   // prompt.
   const [pendingConflict, setPendingConflict] = React.useState<PendingConflict | null>(null);
   const [conflictCheckPending, setConflictCheckPending] = React.useState(false);
+  // Bumped to re-run the check when the remote summary was unreachable:
+  // the sync gate stays blocked until the check clears, so an offline
+  // sign-in must not wedge sync until the next session.
+  const [conflictCheckNonce, setConflictCheckNonce] = React.useState(0);
   const [conflictResolving, setConflictResolving] = React.useState(false);
+  // One shared retry for every way the check can fail to settle —
+  // remote summary unreachable, local summary throwing, the stale-
+  // session refetch failing, or the marker write being refused. The
+  // gate stays closed until the marker lands, so each of those paths
+  // must schedule this instead of returning into a silent deadlock:
+  // dialog gone, marker unset, sync blocked with nothing to re-open
+  // it. Deduped: a second failure while a retry is pending needs no
+  // second timer, the pending one re-runs the whole check.
+  const conflictRecheckTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleConflictRecheck = React.useCallback(() => {
+    if (conflictRecheckTimer.current) return;
+    conflictRecheckTimer.current = setTimeout(() => {
+      conflictRecheckTimer.current = null;
+      setConflictCheckNonce((n) => n + 1);
+    }, CONFLICT_CHECK_RETRY_MS);
+  }, []);
+  React.useEffect(
+    () => () => {
+      if (conflictRecheckTimer.current) clearTimeout(conflictRecheckTimer.current);
+    },
+    [],
+  );
   React.useEffect(() => {
     if (!cloudSession?.token) {
       setPendingConflict(null);
@@ -443,19 +495,34 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
         if (cancelled) return;
         if (!remote) {
           // Remote unknown (offline / 5xx): don't prompt AND don't record the
-          // last-user marker — recording it would suppress the check forever,
-          // while leaving it unset re-runs the check on the next session so
-          // a real conflict surfaces once connectivity returns.
+          // last-user marker — recording it would suppress the check forever.
+          // The gate stays blocked meanwhile; re-run the check shortly so
+          // connectivity returning clears it without a reload.
+          scheduleConflictRecheck();
           return;
         }
-        if (hasConflict(local, remote)) {
+        // No conflict means either side is empty: remember this user as
+        // the last one on this device so a subsequent sign-out + sign-in
+        // of the SAME account doesn't re-trigger the check. A refused
+        // marker write retries the check instead of clearing into a
+        // gate that never opens.
+        const step = settleConflictCheck({
+          conflict: hasConflict(local, remote),
+          writeMarker: () => writeLocal(LOCAL_ACCOUNT_KEY, currentUserId),
+        });
+        if (step === "prompt") {
           setPendingConflict({ cloudSession, local, remote });
+        } else if (step === "cleared") {
+          onAccountConflictCleared(cloudSession);
         } else {
-          // No conflict: either side is empty. Remember this user as the last
-          // one on this device so a subsequent sign-out + sign-in of the SAME
-          // account doesn't re-trigger the check.
-          writeLocal(LOCAL_ACCOUNT_KEY, currentUserId);
+          scheduleConflictRecheck();
         }
+      } catch {
+        // The local summary itself failed (hydration / IndexedDB):
+        // same unsettled state as an unreachable remote — gate closed,
+        // marker unset — so it gets the same scheduled re-check
+        // instead of wedging sync until the next session.
+        if (!cancelled) scheduleConflictRecheck();
       } finally {
         if (!cancelled) setConflictCheckPending(false);
       }
@@ -463,7 +530,7 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
     return () => {
       cancelled = true;
     };
-  }, [cloudSession]);
+  }, [cloudSession, onAccountConflictCleared, conflictCheckNonce, scheduleConflictRecheck]);
 
   const resolveConflict = React.useCallback(
     async (resolution: ConflictResolution) => {
@@ -494,19 +561,30 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
             const local = await storage.getLocalDataSummary();
             const remote = await fetchRemoteDataSummary(live);
             if (!remote) {
-              // Remote unknown — leave the marker unset so the check re-runs
-              // on the next session instead of suppressing a real conflict.
+              // Remote unknown — leave the marker unset and re-run the
+              // check shortly; the dialog was already cleared above, so
+              // without the retry nothing would ever re-surface it.
+              scheduleConflictRecheck();
               return;
             }
-            if (hasConflict(local, remote)) {
+            const step = settleConflictCheck({
+              conflict: hasConflict(local, remote),
+              writeMarker: () => writeLocal(LOCAL_ACCOUNT_KEY, live.user.id),
+            });
+            if (step === "prompt") {
               setPendingConflict({ cloudSession: live, local, remote });
+            } else if (step === "cleared") {
+              onAccountConflictCleared(live);
             } else {
-              writeLocal(LOCAL_ACCOUNT_KEY, live.user.id);
+              scheduleConflictRecheck();
             }
           } catch {
-            // Stale-session refetch failed (e.g. 401 after revocation) —
-            // leave the conflict cleared; the sync status surfaces the
-            // auth failure and the user can sign in again.
+            // Stale-session refetch failed (e.g. 401 after revocation,
+            // or the local summary threw) — the dialog is already gone
+            // and the marker unset, so schedule the same re-check the
+            // main check uses; it re-prompts if the conflict is real
+            // and clears the gate if it is not.
+            scheduleConflictRecheck();
           } finally {
             setConflictCheckPending(false);
           }
@@ -529,9 +607,20 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
           // sync in Settings.
           await mergeNow(current.cloudSession);
         }
-        try {
-          writeLocal(LOCAL_ACCOUNT_KEY, current.cloudSession.user.id);
-        } catch {}
+        // The choice landed, but only a landed marker opens the gate.
+        // A refused write keeps the prompt up (the catch below
+        // re-surfaces it) so the user can retry the idempotent choice,
+        // instead of dismissing into a permanently closed gate whose
+        // held-back work silently no-ops.
+        if (
+          settleConflictResolution(() =>
+            writeLocal(LOCAL_ACCOUNT_KEY, current.cloudSession.user.id),
+          ) === "keep-prompt"
+        ) {
+          notifySyncStatus("error");
+          throw new AccountMarkerWriteError();
+        }
+        onAccountConflictCleared(current.cloudSession);
         // Only NOW is it safe to clear the conflict — the network call has
         // either succeeded or thrown, and the dialog has surfaced the error.
         setPendingConflict(null);
@@ -548,7 +637,7 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
         setConflictResolving(false);
       }
     },
-    [pendingConflict, conflictResolving]
+    [pendingConflict, conflictResolving, onAccountConflictCleared, scheduleConflictRecheck]
   );
 
   // Start cloud sync for every signed-in session unless the user explicitly

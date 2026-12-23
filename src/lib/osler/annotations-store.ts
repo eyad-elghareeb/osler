@@ -14,7 +14,6 @@
  */
 
 import {
-  idbDelete,
   idbGetAll,
   idbPut,
   dispatchChange,
@@ -31,6 +30,7 @@ import {
   liveAnnotations,
   mergeAnnotations,
 } from "./annotations";
+import { localCacheRegistry } from "./local-store";
 
 const STORE = "annotations";
 
@@ -52,16 +52,46 @@ let cache: Annotation[] | null = null;
  *  a page record ended up split twice and the duplicate pair tombstoned in the
  *  same breath. */
 let loading: Promise<Annotation[]> | null = null;
+// A local wipe deletes the database; without this reset the in-memory
+// copy survived it, so "keep cloud" merged the wiped device's ink back
+// in and the next push resurrected it on the server. The generation
+// guards a load already in flight when the wipe lands: its result is
+// pre-wipe data and must not refill the cache.
+let loadGeneration = 0;
+
+/** True while no wipe has landed since `generation` was captured.
+ *  Every IndexedDB write and cache set in this module checks it: a
+ *  load/migration/merge that started before a wipe holds pre-wipe ink,
+ *  and writing it into the fresh database (or refilling the cache)
+ *  resurrects annotations the wipe — or "keep cloud" — removed. */
+function generationCurrent(generation: number): boolean {
+  return generation === loadGeneration;
+}
+localCacheRegistry.register({
+  reset: () => {
+    cache = null;
+    loading = null;
+    loadGeneration += 1;
+  },
+});
 
 function load(): Promise<Annotation[]> {
   if (cache) return Promise.resolve(cache);
-  if (!loading) loading = readAll().finally(() => { loading = null; });
+  if (!loading) {
+    const pending = readAll();
+    loading = pending;
+    void pending.finally(() => {
+      if (loading === pending) loading = null;
+    });
+  }
   return loading;
 }
 
 async function readAll(): Promise<Annotation[]> {
   if (cache) return cache;
+  const generation = loadGeneration;
   const rows = await idbGetAll<{ key: string; value: Annotation }>(STORE);
+  if (!generationCurrent(generation)) return [];
   const stored = (rows ?? [])
     .map((row) => row?.value)
     .filter((value): value is Annotation => Boolean(value) && typeof value === "object");
@@ -73,14 +103,28 @@ async function readAll(): Promise<Annotation[]> {
     const next = migrateSourceIdentity(item);
     if (next) moved.set(item.id, next);
   }
+  const identityTombstones: Annotation[] = [];
   if (moved.size) {
     for (const [oldId, next] of moved) {
+      if (!generationCurrent(generation)) return [];
       await idbPut(STORE, next.id, next);
-      if (next.id !== oldId) await idbDelete(STORE, oldId);
+      if (next.id !== oldId) {
+        // Tombstone the old id, never hard-delete it: the server and every
+        // other device still hold the record under the old name, and a
+        // plain delete here would let the next pull resurrect it beside
+        // its migrated copy. The stamp must outrank the live old record.
+        const now = Math.max(Date.now(), (next.updatedAt ?? 0) + 1);
+        const tombstone: Annotation = { ...next, id: oldId, note: "", updatedAt: now, deletedAt: now };
+        identityTombstones.push(tombstone);
+        if (!generationCurrent(generation)) return [];
+        await idbPut(STORE, oldId, tombstone);
+      }
     }
     console.info(`annotations: moved ${moved.size} record(s) onto their file's path`);
   }
-  const withIdentity = stored.map((item) => moved.get(item.id) ?? item);
+  const withIdentity = stored
+    .map((item) => moved.get(item.id) ?? item)
+    .concat(identityTombstones);
   // Ink used to be one record per page. Split those into one record per stroke
   // once, so the sync merges strokes instead of whole pages from here on. The
   // page record stays behind as a tombstone: a second device that has not seen
@@ -96,14 +140,21 @@ async function readAll(): Promise<Annotation[]> {
     replaced.set(item.id, { ...item, note: "", updatedAt: now, deletedAt: now });
   }
   if (extra.length) {
-    for (const item of extra) await idbPut(STORE, item.id, item);
-    for (const [oldId, tombstone] of replaced) await idbPut(STORE, oldId, tombstone);
+    for (const item of extra) {
+      if (!generationCurrent(generation)) return [];
+      await idbPut(STORE, item.id, item);
+    }
+    for (const [oldId, tombstone] of replaced) {
+      if (!generationCurrent(generation)) return [];
+      await idbPut(STORE, oldId, tombstone);
+    }
     console.info(`annotations: split ${replaced.size} page record(s) into ${extra.length} stroke record(s)`);
   }
   const migrated = withIdentity.map((item) => replaced.get(item.id) ?? item).concat(extra);
-  const deduped = await collapseDuplicateStrokes(migrated);
+  const deduped = await collapseDuplicateStrokes(migrated, generation);
+  if (!generationCurrent(generation)) return [];
   cache = deduped;
-  return cache;
+  return deduped;
 }
 
 /** One stroke's identity for the purpose of spotting copies of it: the same
@@ -136,7 +187,7 @@ function strokeFingerprint(item: Annotation): string | null {
  * that up: this collapses each set of copies to the earliest one and leaves a
  * tombstone for the rest, so the deletion travels the same way the copies did.
  */
-async function collapseDuplicateStrokes(items: Annotation[]): Promise<Annotation[]> {
+async function collapseDuplicateStrokes(items: Annotation[], generation: number): Promise<Annotation[]> {
   const byFingerprint = new Map<string, Annotation[]>();
   for (const item of items) {
     const key = strokeFingerprint(item);
@@ -158,7 +209,10 @@ async function collapseDuplicateStrokes(items: Annotation[]): Promise<Annotation
     }
   }
   if (!dropped.size) return items;
-  for (const tombstone of dropped.values()) await idbPut(STORE, tombstone.id, tombstone);
+  for (const tombstone of dropped.values()) {
+    if (!generationCurrent(generation)) return items;
+    await idbPut(STORE, tombstone.id, tombstone);
+  }
   console.info(`annotations: collapsed ${dropped.size} duplicate stroke record(s)`);
   return items.map((item) => dropped.get(item.id) ?? item);
 }
@@ -174,6 +228,40 @@ export interface NewAnnotation {
   anchor: AnnotationAnchor;
   color?: string;
   note?: string;
+}
+
+async function saveAnnotation(input: NewAnnotation, generation: number): Promise<Annotation> {
+  const all = await load();
+  // Write the identity, never the URL a page was served from.
+  const path = canonicalSourcePath(input.source.path) || input.source.path;
+  const rawPath = input.source.path;
+  const id =
+    rawPath && input.id.startsWith(`${rawPath}#`) ? `${path}${input.id.slice(rawPath.length)}` : input.id;
+  const existing = all.find((item) => item.id === id);
+  const now = Date.now();
+  const next: Annotation = {
+    schema: ANNOTATION_SCHEMA,
+    id,
+    kind: input.kind,
+    source: { ...input.source, path },
+    anchor: input.anchor,
+    color: input.color,
+    note: input.note ?? existing?.note,
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+  };
+  if (!generationCurrent(generation)) return next;
+  await idbPut(STORE, next.id, next);
+  if (!generationCurrent(generation)) return next;
+  if (cache) {
+    const index = cache.findIndex((item) => item.id === next.id);
+    if (index >= 0) cache[index] = next;
+    else cache.push(next);
+  } else {
+    cache = [next];
+  }
+  notify();
+  return next;
 }
 
 export const annotationsStore = {
@@ -198,56 +286,35 @@ export const annotationsStore = {
 
   /** Create or replace. An existing record keeps its `createdAt` and its note
    *  when the caller does not pass one, so re-mirroring a highlight can never
-   *  wipe words the student wrote. */
+   *  wipe words the student wrote. A wipe landing mid-save wins: the
+   *  record is returned unpersisted rather than resurrecting ink. */
   async save(input: NewAnnotation): Promise<Annotation> {
-    const all = await load();
-    // Write the identity, never the URL a page was served from.
-    const path = canonicalSourcePath(input.source.path) || input.source.path;
-    const rawPath = input.source.path;
-    const id =
-      rawPath && input.id.startsWith(`${rawPath}#`) ? `${path}${input.id.slice(rawPath.length)}` : input.id;
-    const existing = all.find((item) => item.id === id);
-    const now = Date.now();
-    const next: Annotation = {
-      schema: ANNOTATION_SCHEMA,
-      id,
-      kind: input.kind,
-      source: { ...input.source, path },
-      anchor: input.anchor,
-      color: input.color,
-      note: input.note ?? existing?.note,
-      createdAt: existing?.createdAt ?? now,
-      updatedAt: now,
-    };
-    await idbPut(STORE, next.id, next);
-    if (cache) {
-      const index = cache.findIndex((item) => item.id === next.id);
-      if (index >= 0) cache[index] = next;
-      else cache.push(next);
-    } else {
-      cache = [next];
-    }
-    notify();
-    return next;
+    return saveAnnotation(input, loadGeneration);
   },
 
   async updateNote(id: string, note: string): Promise<Annotation | null> {
+    const generation = loadGeneration;
     const existing = await annotationsStore.get(id);
-    if (!existing) return null;
-    return annotationsStore.save({
-      id: existing.id,
-      kind: existing.kind,
-      source: existing.source,
-      anchor: existing.anchor,
-      color: existing.color,
-      note,
-    });
+    if (!existing || !generationCurrent(generation)) return null;
+    return saveAnnotation(
+      {
+        id: existing.id,
+        kind: existing.kind,
+        source: existing.source,
+        anchor: existing.anchor,
+        color: existing.color,
+        note,
+      },
+      generation,
+    );
   },
 
   /** Tombstone, not a delete: the same rule the notes store uses, so a future
    *  sync cannot bring a removed annotation back from another device. */
   async remove(id: string): Promise<void> {
+    const generation = loadGeneration;
     const all = await load();
+    if (!generationCurrent(generation)) return;
     const existing = all.find((item) => item.id === id);
     if (!existing || existing.deletedAt) return;
     const now = Date.now();
@@ -258,6 +325,7 @@ export const annotationsStore = {
       deletedAt: now,
     };
     await idbPut(STORE, tombstone.id, tombstone);
+    if (!generationCurrent(generation)) return;
     if (cache) {
       const index = cache.findIndex((item) => item.id === id);
       if (index >= 0) cache[index] = tombstone;
@@ -268,13 +336,17 @@ export const annotationsStore = {
 
   /** Union merge, for a restore or a future sync pull. */
   async importAll(items: Annotation[]): Promise<Annotation[]> {
+    const generation = loadGeneration;
     const current = await load();
+    if (!generationCurrent(generation)) return [];
     const merged = mergeAnnotations(current, items);
     for (const item of merged) {
       const before = current.find((existing) => existing.id === item.id);
       if (before && (before.updatedAt ?? 0) >= (item.updatedAt ?? 0)) continue;
+      if (!generationCurrent(generation)) return [];
       await idbPut(STORE, item.id, item);
     }
+    if (!generationCurrent(generation)) return [];
     cache = merged;
     notify();
     return liveAnnotations(merged);
@@ -302,19 +374,36 @@ export const annotationsStore = {
    * laptop that never saw it. Returns true when anything changed locally.
    */
   async mergeRecords(records: Record<string, Annotation>): Promise<boolean> {
+    const generation = loadGeneration;
     const current = await load();
+    if (!generationCurrent(generation)) return false;
     const byId = new Map(current.map((item) => [item.id, item]));
     const writes: Annotation[] = [];
     for (const [id, incoming] of Object.entries(records)) {
       if (!incoming || typeof incoming !== "object") continue;
       if (!incoming.id) continue;
       const local = byId.get(id);
-      if (local && (local.updatedAt ?? 0) >= (incoming.updatedAt ?? 0)) continue;
+      // Equal updatedAt with different content goes to the incoming
+      // record — the worker's tie-break. Rejecting it here while the
+      // baseline refreshed to it made the hash scan re-push the stale
+      // local ink over the remote edit, ping-ponging forever.
+      if (
+        local &&
+        ((local.updatedAt ?? 0) > (incoming.updatedAt ?? 0) ||
+          ((local.updatedAt ?? 0) === (incoming.updatedAt ?? 0) &&
+            JSON.stringify(local) === JSON.stringify(incoming)))
+      ) {
+        continue;
+      }
       byId.set(id, incoming);
       writes.push(incoming);
     }
     if (!writes.length) return false;
-    for (const item of writes) await idbPut(STORE, item.id, item);
+    for (const item of writes) {
+      if (!generationCurrent(generation)) return false;
+      await idbPut(STORE, item.id, item);
+    }
+    if (!generationCurrent(generation)) return false;
     cache = Array.from(byId.values());
     notify();
     return true;

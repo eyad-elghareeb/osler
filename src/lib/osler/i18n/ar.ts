@@ -2633,6 +2633,7 @@ export const ar = {
     "conflict.kindTracker": "سجلات المتابعة",
     "conflict.kindAchievements": "الإنجازات",
     "conflict.errorGeneric": "فشل المزامنة. تحقّق من اتصالك وأعد المحاولة.",
+    "conflict.errorMarkerWrite": "تعذّر حفظ اختيارك على هذا الجهاز. تحقّق من مساحة التخزين ثم اختر مرة أخرى.",
 
     /* Sync */
     "sync.title": "مزامنة التقدّم",

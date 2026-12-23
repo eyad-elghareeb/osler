@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Sync pushes only what changed for the heavy kinds
+
+Answering one question no longer re-uploads the whole question bank.
+For the five heavy kinds (annotations, qbank, sessions, notes,
+flashcards) the client now keeps a local hash baseline of what the
+server last held and pushes only the records that changed — deletions
+included — in the same `{ kind: { records } }` body the worker has
+always union-merged, with the same per-kind optimistic-concurrency
+headers. The first push for an account is always the full kind; a
+missing, corrupt, or mismatched baseline also falls back to a full push
+or a reconcile pull, never to assuming the server has data it may not.
+Stored data is untouched: no schema or format change on the server,
+older clients and older workers keep working in both directions, and
+session deletions now propagate instead of resurrecting on the next
+pull. Signing into an account on a device that holds guest or another
+account's data now syncs nothing in either direction until the
+keep-local / keep-cloud / merge choice is made — the account's saved
+Gemini key is not applied to the device, and queued support tickets
+are not delivered under the new account, until that same choice.
+
 ### Sync push answers with snapshot tokens, not the merged documents
 
 `PUT /v1/sync` no longer echoes every merged record back in its response.

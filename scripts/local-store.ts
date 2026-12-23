@@ -122,11 +122,14 @@ async function main(): Promise<void> {
   // 7. The wipe paths name nothing: both call resetAll, and all five stores
   //    register. The harness has no IndexedDB, so a wipe cannot be driven end
   //    to end here; what is checked is the shape that replaces the hand-written
-  //    lists, with the counts right.
+  //    lists, with the counts right. Three calls: deleteEntireDatabase
+  //    resets before the delete (generation-guarded stores abort in-flight
+  //    writes the moment the wipe starts) and after it, and the resetAll
+  //    wipe path resets once more for a blocked delete.
   {
     const storage = readFileSync("src/lib/osler/storage.ts", "utf8");
     const resets = (storage.match(/localCacheRegistry\.resetAll\(\)/g) ?? []).length;
-    check("both wipe paths call resetAll", resets === 2, `calls=${resets}`);
+    check("both wipe paths call resetAll", resets === 3, `calls=${resets}`);
     const registrations = (storage.match(/localCacheRegistry\.register\(/g) ?? []).length;
     check("all five stores register a reset", registrations === 5, `registrations=${registrations}`);
     check(

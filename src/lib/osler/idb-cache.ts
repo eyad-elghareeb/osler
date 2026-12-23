@@ -12,7 +12,14 @@
  */
 
 export const DB_NAME = "osler-db-v1";
-const DB_VERSION = 11;
+const DB_VERSION = 12;
+
+/** Delta-sync hash baselines (see sync-baseline.ts). Deliberately NOT a
+ *  synced kind and NOT part of the memory cache: hydration skips it, local
+ *  snapshots/backups skip it, and only the sync engine reads it, fresh
+ *  from IndexedDB. An older client opening this database at v11 keeps
+ *  working — the store is simply inert to it. */
+export const SYNC_BASELINE_STORE = "syncBaseline";
 
 let dbInstance: IDBDatabase | null = null;
 let dbReady: Promise<IDBDatabase> | null = null;
@@ -149,6 +156,12 @@ export function openDB(): Promise<IDBDatabase> {
       // erased on the iPad stays erased on the laptop.
       if (!db.objectStoreNames.contains("annotations")) {
         db.createObjectStore("annotations", { keyPath: "key" });
+      }
+      // v12: delta-sync hash baselines — one `{ key, value }` row per
+      // (account, instance, heavy kind). Local-only bookkeeping for the
+      // sync engine; never synced, backed up, or hydrated into memory.
+      if (!db.objectStoreNames.contains(SYNC_BASELINE_STORE)) {
+        db.createObjectStore(SYNC_BASELINE_STORE, { keyPath: "key" });
       }
       // v6: retire session-bound stores — written drafts and qbank highlights
       // live inside the session record (active + saved), never per-pack stores.
@@ -307,7 +320,12 @@ export async function hydrateCache(): Promise<void> {
   if (cacheHydrated) return;
   try {
     const db = await openDB();
-    const storeNames = Array.from(db.objectStoreNames);
+    // The baseline store is sync-engine bookkeeping read fresh from IDB;
+    // hydrating it would pin record hashes in memory for every reader and
+    // invite a stale copy to plan a delta. It never enters the cache.
+    const storeNames = Array.from(db.objectStoreNames).filter(
+      (name) => name !== SYNC_BASELINE_STORE,
+    );
     const tx = db.transaction(storeNames, "readonly");
     // Issue every store's getAll() in the SAME transaction, then await once.
     // The previous version awaited inside the loop, so a profile with a dozen

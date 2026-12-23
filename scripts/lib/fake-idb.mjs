@@ -30,7 +30,9 @@ function makeStoreHandle(store) {
     get(key) {
       const req = makeRequest();
       tick(() => {
-        req.result = store.rows.has(key) ? { key, value: store.rows.get(key) } : undefined;
+        // Real IndexedDB returns the stored row itself; wrapping it in
+        // another { key, value } made idbGet hand back the wrapper.
+        req.result = store.rows.has(key) ? store.rows.get(key) : undefined;
         req.onsuccess?.();
       });
       return req;

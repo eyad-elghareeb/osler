@@ -52,11 +52,17 @@ export interface MergeResult {
   json: string;
 }
 
-/** Timestamp-bearing kinds → `Record<key, item>` merged by a per-kind time field. */
-const TIMESTAMP_KIND: Record<string, { field: string; fallback?: string }> = {
+/** Timestamp-bearing kinds → `Record<key, item>` merged by a per-kind time field.
+ *  `editField` additionally ranks by a post-creation edit stamp when it is
+ *  newer: sessions keep `completedAt` frozen for analytics, so a verdict
+ *  toggle or a deletion after completion carries its time in `updatedAt`
+ *  (a tombstone stamps both). Ranking by `completedAt` alone let a flag
+ *  toggle with an old `completedAt` lose to — or beat — a tombstone for
+ *  the wrong reason: whichever edit actually happened last must win. */
+const TIMESTAMP_KIND: Record<string, { field: string; fallback?: string; editField?: string }> = {
   qbank: { field: "timestamp" },
   flashcards: { field: "lastReviewed" },
-  sessions: { field: "completedAt", fallback: "startedAt" },
+  sessions: { field: "completedAt", fallback: "startedAt", editField: "updatedAt" },
   notes: { field: "updatedAt" },
   videoProgress: { field: "updatedAt" },
   achievements: { field: "unlockedAt" },
@@ -91,11 +97,14 @@ function isSafeRecordKey(key: string): boolean {
  * real update replaces it and a genuinely concurrent tie still resolves on
  * content.
  */
-function itemTime(value: any, cfg: { field: string; fallback?: string }): number {
+function itemTime(value: any, cfg: { field: string; fallback?: string; editField?: string }): number {
   let t = value?.[cfg.field];
   if ((t === undefined || t === null || t === 0) && cfg.fallback) t = value?.[cfg.fallback];
   const n = Number(t || 0);
-  return Number.isFinite(n) ? n : 0;
+  const base = Number.isFinite(n) ? n : 0;
+  if (!cfg.editField) return base;
+  const edited = Number(value?.[cfg.editField] || 0);
+  return Math.max(base, Number.isFinite(edited) ? edited : 0);
 }
 
 /**
@@ -144,7 +153,7 @@ function mergeFlashcardReviews(remote: Record<string, any>, local: Record<string
   return { records: out, changed, json };
 }
 
-function mergeBy(remote: Record<string, any>, local: Record<string, any>, cfg: { field: string; fallback?: string }): MergeResult {
+function mergeBy(remote: Record<string, any>, local: Record<string, any>, cfg: { field: string; fallback?: string; editField?: string }): MergeResult {
   const out: Record<string, any> = { ...remote };
   let changed = false;
   for (const [key, value] of Object.entries(local || {})) {

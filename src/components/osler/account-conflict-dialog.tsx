@@ -5,6 +5,7 @@ import { m as Motion, AnimatePresence } from "framer-motion";
 import { AlertTriangle, Cloud, CloudDownload, CloudUpload, GitMerge, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useOslerSession, type ConflictResolution, type PendingConflict } from "@/lib/osler/session-context";
+import { AccountMarkerWriteError } from "@/lib/osler/account-conflict";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { FormNotice } from "@/components/osler/ui-primitives";
@@ -50,7 +51,14 @@ export function AccountConflictDialog() {
         await resolveConflict(resolution);
         haptic("success");
       } catch (err) {
-        setError((err as Error).message || t("conflict.errorGeneric"));
+        // A refused marker write is a storage problem on this device,
+        // not a sync failure — say so, and the prompt stays up so the
+        // choice can be retried once space frees.
+        setError(
+          err instanceof AccountMarkerWriteError
+            ? t("conflict.errorMarkerWrite")
+            : (err as Error).message || t("conflict.errorGeneric"),
+        );
         haptic("error");
       } finally {
         setBusy(null);

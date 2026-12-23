@@ -20,6 +20,8 @@ import {
   type SupportThreadSummary,
 } from "@/lib/osler/cloud";
 import { accountScopedKey, getAccountScopedSetting, settings } from "@/lib/osler/storage";
+import { readLocal } from "@/lib/osler/local";
+import { capturedIdentityMayProceed } from "@/lib/osler/account-conflict";
 import { randomId } from "@/lib/osler/random";
 import { TICKET_SOURCES } from "@/lib/osler/support-ticket-sources";
 import type { StringKey } from "@/lib/osler/i18n";
@@ -208,18 +210,68 @@ async function deliverTicket(ticket: SupportTicket): Promise<SupportTicket> {
   }
 }
 
-/** Retry queued reports on startup, reconnect, and manual refresh. */
+/**
+ * Deliver due tickets one at a time, re-checking `mayProceed` before
+ * each delivery and again before persisting. The check is not a
+ * formality: delivery re-reads the live session token and the receipt
+ * write lands in the active account scope, so an account switch (or
+ * a guest signing in) mid-flush would attach the remaining tickets
+ * to — and write their receipts under — whoever signed in next.
+ * Aborting leaves the undelivered rest queued; already-delivered
+ * tickets whose receipts could not be persisted stay queued on disk
+ * too and simply re-deliver (same id) on a later flush.
+ * Exported for the switch-mid-flush test.
+ */
+export async function flushDueTickets<T extends { id: string }>(input: {
+  due: readonly T[];
+  mayProceed: () => boolean;
+  deliver: (ticket: T) => Promise<T>;
+  persist: (delivered: ReadonlyMap<string, T>) => Promise<void>;
+}): Promise<{ delivered: Map<string, T>; persisted: boolean }> {
+  const delivered = new Map<string, T>();
+  for (const ticket of input.due) {
+    if (!input.mayProceed()) return { delivered, persisted: false };
+    delivered.set(ticket.id, await input.deliver(ticket));
+  }
+  if (!input.mayProceed()) return { delivered, persisted: false };
+  await input.persist(delivered);
+  return { delivered, persisted: true };
+}
+
+/** Retry queued reports on startup, reconnect, and manual refresh.
+ *  While the account-conflict choice is still owed, queued reports
+ *  stay queued: delivering one attaches local data to the new account
+ *  before the user chooses, and a keep-cloud wipe would then discard
+ *  the receipt of a ticket already sent. The session provider flushes
+ *  when the gate clears (after claiming guest receipts into the
+ *  account scope). Guests have no account to attach to and flush
+ *  anonymously as before.
+ *
+ *  Identity is captured before the receipts are even read and
+ *  re-checked before every delivery and before the receipt write
+ *  (flushDueTickets): a switch mid-flush aborts with the rest still
+ *  queued instead of delivering under the new account. */
 export async function flushPendingTickets(): Promise<SupportTicket[]> {
   if (typeof navigator !== "undefined" && !navigator.onLine) return [];
+  const capturedUserId = readCloudSession()?.user.id ?? null;
+  const mayProceed = () =>
+    capturedIdentityMayProceed({
+      capturedUserId,
+      currentUserId: readCloudSession()?.user.id ?? null,
+      marker: readLocal("osler-last-cloud-user-id"),
+    });
   const receipts = await readReceipts();
+  if (!mayProceed()) return receipts;
   const now = Date.now();
   const due = receipts.filter((t) => !t.synced && !t.dead && (t.nextAttemptAt ?? 0) <= now);
   if (!due.length) return receipts;
-  const delivered = new Map<string, SupportTicket>();
-  for (const ticket of due) delivered.set(ticket.id, await deliverTicket(ticket));
-  const merged = receipts.map((t) => delivered.get(t.id) ?? t);
-  await writeReceipts(merged);
-  return merged;
+  const { delivered } = await flushDueTickets({
+    due,
+    mayProceed,
+    deliver: deliverTicket,
+    persist: (done) => writeReceipts(receipts.map((t) => done.get(t.id) ?? t)),
+  });
+  return receipts.map((t) => delivered.get(t.id) ?? t);
 }
 
 async function refreshGuestReceiptStatuses(local: SupportTicket[]): Promise<boolean> {

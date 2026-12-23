@@ -121,6 +121,24 @@ describe("mergeKind — sessions", () => {
     const r = mergeKind(remote, local, "sessions");
     expect(r.records["s2"].currentIndex).toBe(4);
   });
+
+  it("ranks a post-completion edit by updatedAt, not the frozen completedAt", () => {
+    // A flag toggle stamps updatedAt and leaves completedAt alone; a
+    // tombstone stamps both at delete time. The later EDIT wins either
+    // way round — ranking by completedAt alone dropped the toggle when
+    // it was newer and dropped the deletion when it was newer.
+    const toggle = { id: "s3", startedAt: 100, completedAt: 200, updatedAt: 900, flagged: { q1: true } };
+    const tombstone = { id: "s3", startedAt: 100, completedAt: 500, updatedAt: 500, deletedAt: 500 };
+    const toggleWins = mergeKind({ s3: tombstone }, { s3: toggle }, "sessions");
+    expect(toggleWins.records["s3"].deletedAt).toBeUndefined();
+    expect(toggleWins.records["s3"].flagged).toEqual({ q1: true });
+    const deleteWins = mergeKind(
+      { s3: { ...toggle, updatedAt: 300 } },
+      { s3: tombstone },
+      "sessions",
+    );
+    expect(deleteWins.records["s3"].deletedAt).toBe(500);
+  });
 });
 
 describe("mergeKind — notes", () => {

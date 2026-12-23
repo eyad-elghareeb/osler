@@ -1,4 +1,5 @@
 import { swapLocalWithCloud } from "./cloud-swap";
+import { capturedIdentityMayProceed, syncBlockedByAccountConflict } from "./account-conflict";
 import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import { annotationsStore } from "./annotations-store";
 import { getConfig, loadConfig } from "@/lib/osler/config";
@@ -24,6 +25,18 @@ import {
   stopRealtime,
 } from "./cloud/realtime";
 import { adoptGuestCredential, ensureGuestCredential, guestCredentialHeaders } from "./guest-credential";
+import {
+  HEAVY_SYNC_KINDS,
+  advanceBaselineAfterPush,
+  baselineFromPull,
+  isHeavySyncKind,
+  loadBaseline,
+  planKindPush,
+  saveBaseline,
+  type BaselineIdentity,
+  type HeavySyncKind,
+  type SyncBaseline,
+} from "./sync-baseline";
 
 /** Set in sessionStorage when a stored cloud session could not be restored
  *  (revoked / expired beyond the refresh grace). The login screen reads and
@@ -581,12 +594,20 @@ export function clearGeminiLocalKey(): void {
  * Reconciliation: when the cloud reports the key was removed, the local copy
  * is deleted too — but only if it came from a previous cloud sync, so a
  * locally-entered key is never wiped.
+ *
+ * Account-conflict gate: applying (or clearing) the account's key is a
+ * merge into local state, so while the keep-local / keep-cloud / merge
+ * choice is still owed this waits — the session provider re-runs it
+ * when the gate clears. Identity and gate are re-checked after the
+ * fetch, so an account switch mid-flight cannot land the previous
+ * account's key (or its removal) on this device.
  */
 export async function syncGeminiKeyFromCloud(): Promise<void> {
   if (typeof window === "undefined") return;
   try {
     const session = readCloudSession();
     if (!session?.token) return;
+    if (syncBlockedByAccountConflict(readLocal("osler-last-cloud-user-id"), session.user.id)) return;
     const apiUrl = resolvedApiUrl();
     if (!apiUrl) return;
     const res = await fetch(`${apiUrl}/v1/account/gemini-key`, {
@@ -594,6 +615,9 @@ export async function syncGeminiKeyFromCloud(): Promise<void> {
     });
     if (!res.ok) return;
     const info = await res.json();
+    const current = readCloudSession();
+    if (!current || current.user.id !== session.user.id) return;
+    if (syncBlockedByAccountConflict(readLocal("osler-last-cloud-user-id"), current.user.id)) return;
     if (info?.hasKey && info.apiKey) {
       applyGeminiKeyInfo(info);
     } else if (info?.hasKey === false) {
@@ -619,6 +643,11 @@ export async function pullSettingsFromCloud(sessionOverride?: CloudSession): Pro
   try {
     const session = sessionOverride ?? readCloudSession();
     if (!session?.token) return;
+    // A merge-pull like any other: while the account-conflict check has
+    // not cleared for this account, the remote settings must not fold
+    // into local state the user has not chosen to merge yet. The
+    // session provider re-runs this when the gate clears.
+    if (syncBlockedByAccountConflict(readLocal("osler-last-cloud-user-id"), session.user.id)) return;
     const apiUrl = resolvedApiUrl();
     if (!apiUrl) return;
     await storage.ensureCacheHydrated();
@@ -627,8 +656,24 @@ export async function pullSettingsFromCloud(sessionOverride?: CloudSession): Pro
       {},
       session.token,
     );
+    // Re-check identity and gate after the fetch, before merging
+    // (the Gemini pattern): the caller may have awaited a claim and
+    // a ticket flush before invoking this, and an account switch in
+    // that window — or during the fetch — must not fold the previous
+    // account's settings into the new account's local state. The same
+    // check is handed to the merge as mayProceed: mergeCloudSnapshot
+    // awaits other sections before its settings loop writes the
+    // unscoped keys, and that await is itself a switch window, so
+    // the check runs again synchronously at the settings writes.
+    const mayProceed = () =>
+      capturedIdentityMayProceed({
+        capturedUserId: session.user.id,
+        currentUserId: readCloudSession()?.user.id ?? null,
+        marker: readLocal("osler-last-cloud-user-id"),
+      });
+    if (!mayProceed()) return;
     if (remote.settings) {
-      await storage.mergeCloudSnapshot(remote);
+      await storage.mergeCloudSnapshot(remote, { mayProceed });
       // Keep the in-memory pref in sync so the realtime hub and the
       // session provider see the new value without an extra IDB read. An
       // absent legacy preference inherits the enabled-by-default policy.
@@ -690,27 +735,43 @@ export async function fetchRemoteDataSummary(session: CloudSession): Promise<Dat
  */
 export async function pushAllToCloud(session: CloudSession): Promise<void> {
   await storage.ensureCacheHydrated();
+  // Annotations export from an in-memory copy: a cold cache would push an
+  // empty kind and (worse) baseline that emptiness as the server state.
+  await annotationsStore.ready();
   // Read the cloud's authoritative per-kind timestamps so each push is
   // optimistic-concurrency checked against what the server actually has.
   let serverTimestamps: Record<string, number> = {};
+  let serverCounts: Record<string, number> = {};
+  let headOk = false;
   try {
-    const head = await request<{ timestamps?: Record<string, number> }>("/v1/sync?head=true", {}, session.token);
+    const head = await request<{ timestamps?: Record<string, number>; counts?: Record<string, number> }>("/v1/sync?head=true", {}, session.token);
     serverTimestamps = head.timestamps ?? {};
+    serverCounts = head.counts ?? {};
+    headOk = true;
   } catch {
-    // Offline — push without OCC headers and let the next reconcile re-pull.
+    // Offline — push without OCC headers. The baselines then establish
+    // nothing (the pre-push server state is unproven) and the next
+    // reconcile pull baselines the exact remote records instead.
   }
   const activeKinds = SYNC_KINDS.filter(pullableKind);
   const headers: Record<string, string> = { "x-osler-realtime-conn": getRealtimeConnId() };
-  for (const kind of activeKinds) {
-    if (serverTimestamps[kind] > 0) headers[`x-sync-since-${kind}`] = String(serverTimestamps[kind]);
+  const occByKind = new Map<string, number>();
+  if (headOk) {
+    for (const kind of activeKinds) {
+      // A kind absent from HEAD (or at 0 with no records) is proven
+      // empty; OCC 0 fences the race where another device creates it
+      // before this push. A legacy row can hold records at token 0 —
+      // that is not empty, and must not establish as if it were.
+      const occ = serverTimestamps[kind] ?? 0;
+      if (occ === 0 && (serverCounts[kind] ?? 0) > 0) continue;
+      occByKind.set(kind, occ);
+      headers[`x-sync-since-${kind}`] = String(occ);
+    }
   }
   const payload = storage.exportSyncSnapshot(activeKinds);
-  await request("/v1/sync", {
-    method: "PUT",
-    headers,
-    body: JSON.stringify(payload),
-    timeoutMs: SYNC_PUSH_TIMEOUT_MS,
-  }, session.token);
+  // A full push establishes the delta baselines from its acknowledgement
+  // (per kind, ack rule included) so the loop can delta from here.
+  await pushSnapshotAndBaseline(session, payload, headers, occByKind);
 }
 
 /**
@@ -740,6 +801,13 @@ export async function pullAllFromCloud(session: CloudSession): Promise<void> {
     merge: (snap) => storage.mergeCloudSnapshot(snap as Parameters<typeof storage.mergeCloudSnapshot>[0]),
     restore: (backup) => storage.restoreLocal(backup),
   });
+  // The wipe destroyed every baseline with the database; local state is
+  // now exactly the remote snapshot, so establish baselines from it.
+  // Regress is allowed: whatever token a sibling tab left behind, this
+  // device's records are the ones just pulled.
+  await refreshBaselinesFromPull(session, remote, {
+    allowRegressKinds: new Set<string>(HEAVY_SYNC_KINDS),
+  });
 }
 
 /**
@@ -752,18 +820,25 @@ export async function mergeNow(session: CloudSession): Promise<void> {
   await storage.ensureCacheHydrated();
   // 1. Pull: HEAD first so we know which kinds are stale server-side.
   let serverTimestamps: Record<string, number> = {};
+  let serverCounts: Record<string, number> = {};
+  let headOk = false;
   try {
     const head = await request<{
       timestamps?: Record<string, number>;
+      counts?: Record<string, number>;
       quota?: { usedBytes: number; limitBytes: number };
     }>("/v1/sync?head=true", {}, session.token);
     serverTimestamps = head.timestamps ?? {};
+    serverCounts = head.counts ?? {};
+    headOk = true;
   } catch {
-    // Offline — push without OCC; the next reconcile will re-pull.
+    // Offline — push without OCC; baselines establish nothing and the
+    // next reconcile pull re-baselines from the exact remote records.
   }
   // 2. Pull every kind the server actually has. Filter through pullableKind
   // so config-disabled kinds stay disabled on this device.
   const pullable = SYNC_KINDS.filter(pullableKind);
+  const pulledKinds = new Set<string>();
   if (pullable.length > 0) {
     try {
       const remote = await request<Record<string, { records: Record<string, unknown>; updatedAt: number }>>(
@@ -772,8 +847,15 @@ export async function mergeNow(session: CloudSession): Promise<void> {
         session.token,
       );
       await storage.mergeCloudSnapshot(remote);
+      // Pull-refresh: baselines become exactly the remote records, so
+      // local-only/transformed records stay dirty for the push below and
+      // pure pulled records are never re-pushed.
+      await refreshBaselinesFromPull(session, remote);
       for (const kind of SYNC_KINDS) {
-        if (remote[kind]) serverTimestamps[kind] = remote[kind].updatedAt ?? 0;
+        if (remote[kind]) {
+          serverTimestamps[kind] = remote[kind].updatedAt ?? 0;
+          pulledKinds.add(kind);
+        }
       }
     } catch {
       // Offline — push without a prior pull. The OCC headers will be missing
@@ -781,21 +863,26 @@ export async function mergeNow(session: CloudSession): Promise<void> {
       // regular sync loop has when it pushes without a prior pull.
     }
   }
-  // 3. Push local with optimistic-concurrency headers.
+  // 3. Push local with optimistic-concurrency headers. OCC is sent for
+  // every kind HEAD or the pull actually proved (0 = proven empty);
+  // a kind neither reached pushes unchecked and baselines nothing.
   const headers: Record<string, string> = { "x-osler-realtime-conn": getRealtimeConnId() };
+  const occByKind = new Map<string, number>();
   for (const kind of SYNC_KINDS) {
-    if (serverTimestamps[kind] > 0) headers[`x-sync-since-${kind}`] = String(serverTimestamps[kind]);
+    if (!headOk && !pulledKinds.has(kind)) continue;
+    const occ = serverTimestamps[kind] ?? 0;
+    // Token 0 with records is a legacy row, not a proven-empty kind —
+    // unless the pull itself just showed those records (then the
+    // baseline refreshed from them and OCC 0 matches it exactly).
+    if (occ === 0 && (serverCounts[kind] ?? 0) > 0 && !pulledKinds.has(kind)) continue;
+    occByKind.set(kind, occ);
+    headers[`x-sync-since-${kind}`] = String(occ);
   }
   // Annotations are read from an in-memory copy; make sure it is warm before
   // exporting, or a device that never opened the dock would push an empty kind.
   await annotationsStore.ready();
   const payload = storage.exportSyncSnapshot(SYNC_KINDS.filter(pullableKind));
-  await request("/v1/sync", {
-    method: "PUT",
-    headers,
-    body: JSON.stringify(payload),
-    timeoutMs: SYNC_PUSH_TIMEOUT_MS,
-  }, session.token);
+  await pushSnapshotAndBaseline(session, payload, headers, occByKind);
 }
 
 /** Per-kind gate used by both the background sync loop AND the one-shot
@@ -837,6 +924,231 @@ export function resolvedApiUrl(): string | null {
  */
 export function resolvedCloudApiUrlSync(): string | null {
   return resolvedApiUrl();
+}
+
+/* ── Delta-push baselines (heavy kinds; see sync-baseline.ts) ──────────
+ *
+ * The wiring rules, in one place:
+ *  - a baseline is keyed by (account, instance, kind) and only ever
+ *    established/advanced from a pull or an acknowledged push;
+ *  - identity is re-verified at completion, so a push that lands after
+ *    an account switch never baselines the wrong account;
+ *  - records echoed in a push response (an older worker still sends
+ *    them) are never read here — only the per-kind `updatedAt` ack and
+ *    `errors` envelope count. */
+
+type SyncPushResponse = Record<string, { updatedAt?: unknown }> & {
+  quota?: { usedBytes: number; limitBytes: number };
+  errors?: Record<string, string>;
+};
+
+async function baselineIdentity(session: CloudSession): Promise<BaselineIdentity | null> {
+  if (!session?.user?.id) return null;
+  const config = await cloudConfig();
+  if (!config?.apiUrl) return null;
+  return { accountId: session.user.id, apiUrl: config.apiUrl.replace(/\/$/, "") };
+}
+
+/** True when the stored session is still the identity a baseline belongs
+ *  to, on the same instance. Checked at push/pull completion: an
+ *  in-flight account switch must not let the old identity's results
+ *  baseline the new account (or vice versa). */
+async function baselineIdentityStillCurrent(identity: BaselineIdentity): Promise<boolean> {
+  const current = readCloudSession();
+  if (!current || current.user.id !== identity.accountId) return false;
+  const now = await baselineIdentity(current);
+  return now?.apiUrl === identity.apiUrl;
+}
+
+async function loadBaselines(
+  identity: BaselineIdentity,
+  kinds: readonly HeavySyncKind[],
+): Promise<Map<HeavySyncKind, SyncBaseline | null>> {
+  const out = new Map<HeavySyncKind, SyncBaseline | null>();
+  await Promise.all(
+    kinds.map(async (kind) => {
+      out.set(kind, (await loadBaseline(identity, kind)).baseline);
+    }),
+  );
+  return out;
+}
+
+/** Refresh baselines from a pull response: entries become exactly the
+ *  remote records received for each heavy kind present. Kinds absent
+ *  from the response (an older worker omitting an empty kind) keep
+ *  whatever baseline they had — absence proves nothing. The save
+ *  result needs no handling here: a refused write keeps the proven
+ *  baseline in session memory (sync-baseline.ts), so the reconcile
+ *  scan still proves the pulled kind clean instead of looping. */
+async function refreshBaselinesFromPull(
+  session: CloudSession,
+  remote: Record<string, { records?: Record<string, unknown>; updatedAt?: number }>,
+  opts?: { allowRegressKinds?: Set<string> },
+): Promise<void> {
+  const identity = await baselineIdentity(session);
+  if (!identity) return;
+  for (const kind of HEAVY_SYNC_KINDS) {
+    if (!pullableKind(kind)) continue;
+    const entry = remote[kind];
+    if (!entry || !entry.records || typeof entry.records !== "object" || Array.isArray(entry.records)) {
+      continue;
+    }
+    // Per kind, not once before the loop: each save awaits, and a
+    // switch mid-loop must not leave the previous account's record
+    // hashes baselined on a device now signed in as someone else.
+    if (!(await baselineIdentityStillCurrent(identity))) return;
+    // Synchronous re-check immediately before the save:
+    // baselineIdentityStillCurrent reads the session, then awaits the
+    // cloud config, and a switch + baseline clear in that gap would
+    // let saveBaseline capture the post-clear epoch and resurrect
+    // this account's hashes. No await between here and saveBaseline
+    // capturing its epoch, so the clear cannot interleave.
+    if (readCloudSession()?.user.id !== identity.accountId) return;
+    await saveBaseline(
+      baselineFromPull(identity, kind, entry.records, entry.updatedAt ?? 0),
+      { allowRegress: opts?.allowRegressKinds?.has(kind) === true },
+    );
+  }
+}
+
+interface HeavyAckOutcome {
+  /** Every sent record is proven on the server, no reconcile pull is
+   *  owed, and the baseline now says so. False keeps the kind dirty
+   *  and forces a reconcile pull. */
+  clean: boolean;
+  /** The ack rule itself proved the sent records (before persistence):
+   *  the only unclean reason left may be a baseline save failure,
+   *  which the loop degrades after repeated storage errors. */
+  ackClean: boolean;
+  /** A reconcile pull is owed (ghost-partial, unknown server state,
+   *  or a possibly-dropped record). Never degradable. */
+  forcePull: boolean;
+  /** The baseline write was refused by storage (not by a newer
+   *  sibling baseline, and not by a mid-save clear). */
+  saveFailed: boolean;
+}
+
+/** Advance baselines from a push response, per heavy kind carried.
+ *  `modes`/`priors` describe what was actually sent and `serverKnown`
+ *  which kinds' pre-push server state the OCC header proved; the ack
+ *  rule in sync-baseline.ts decides what may be marked clean. */
+async function advanceBaselinesFromPush(
+  identity: BaselineIdentity | null,
+  payload: Record<string, { records: Record<string, unknown> }>,
+  modes: Map<HeavySyncKind, "full" | "delta">,
+  priors: Map<HeavySyncKind, SyncBaseline | null>,
+  response: SyncPushResponse,
+  serverKnown: ReadonlySet<HeavySyncKind>,
+): Promise<Map<HeavySyncKind, HeavyAckOutcome>> {
+  const outcomes = new Map<HeavySyncKind, HeavyAckOutcome>();
+  let identityOk = identity !== null;
+  for (const [kind, mode] of modes) {
+    // Per kind, not once before the loop: each save awaits, and a
+    // switch mid-loop must not baseline the previous account's
+    // hashes under the new sign-in (remaining kinds stay unclean
+    // and owe a reconcile pull, as with a pre-loop switch).
+    if (identityOk && identity && !(await baselineIdentityStillCurrent(identity))) {
+      identityOk = false;
+    }
+    const sentRecords = payload[kind]?.records ?? {};
+    if (!identity || !identityOk) {
+      outcomes.set(kind, { clean: false, ackClean: false, forcePull: true, saveFailed: false });
+      continue;
+    }
+    const result = advanceBaselineAfterPush({
+      identity,
+      kind,
+      prior: priors.get(kind) ?? null,
+      mode,
+      sentRecords,
+      ackUpdatedAt: response[kind]?.updatedAt,
+      hasError: Boolean(response.errors?.[kind]),
+      serverKnown: serverKnown.has(kind),
+    });
+    let clean = result.clean;
+    let ackClean = result.clean;
+    let forcePull = result.forcePull || !result.clean;
+    let saveFailed = false;
+    if (result.baseline) {
+      // Synchronous re-check immediately before the save, as in
+      // refreshBaselinesFromPull: baselineIdentityStillCurrent above
+      // awaits the cloud config after reading the session, and a
+      // switch + baseline clear in that gap would let saveBaseline
+      // capture the post-clear epoch and resurrect this account's
+      // hashes. No await between here and saveBaseline capturing
+      // its epoch. A switch here leaves the kind unclean, owing a
+      // reconcile pull, and stops baselining the remaining kinds.
+      if (readCloudSession()?.user.id !== identity.accountId) {
+        identityOk = false;
+        clean = false;
+        ackClean = false;
+        forcePull = true;
+      } else {
+        const saved = await saveBaseline(result.baseline);
+        if (saved === "refused-newer") {
+          // A sibling tab holds a newer baseline; the sent records
+          // landed, but this tab's view is behind — stay dirty and
+          // reconcile against the newer state instead of claiming clean.
+          clean = false;
+        } else if (saved === "error") {
+          clean = false;
+          saveFailed = true;
+        } else if (saved === "cleared") {
+          clean = false;
+        }
+      }
+    }
+    outcomes.set(kind, {
+      clean,
+      ackClean,
+      forcePull,
+      saveFailed,
+    });
+  }
+  return outcomes;
+}
+
+/** One-shot full push (conflict resolution): PUT the whole snapshot and
+ *  establish baselines from the acknowledgement where the OCC header
+ *  proved the pre-push server state (`occByKind`: the token sent per
+ *  kind, 0 for a HEAD/pull-proven empty kind). A kind pushed unchecked
+ *  (failed HEAD/pull) or past an unproven token establishes nothing —
+ *  the sync loop's next reconcile pulls the exact remote records and
+ *  baselines from them, so server records the push never carried can
+ *  never hide behind a sent-subset baseline. */
+async function pushSnapshotAndBaseline(
+  session: CloudSession,
+  payload: Record<string, { records: Record<string, unknown> }>,
+  headers: Record<string, string>,
+  occByKind: ReadonlyMap<string, number>,
+): Promise<void> {
+  const identity = await baselineIdentity(session);
+  const heavyInPayload = HEAVY_SYNC_KINDS.filter((kind) => payload[kind]);
+  const priors = identity
+    ? await loadBaselines(identity, heavyInPayload)
+    : new Map<HeavySyncKind, SyncBaseline | null>();
+  const serverKnown = new Set<HeavySyncKind>();
+  for (const kind of heavyInPayload) {
+    const occ = occByKind.get(kind);
+    const prior = priors.get(kind) ?? null;
+    if (occ !== undefined && (prior ? occ === prior.serverUpdatedAt : occ === 0)) {
+      serverKnown.add(kind);
+    }
+  }
+  const response = await request<SyncPushResponse>("/v1/sync", {
+    method: "PUT",
+    headers,
+    body: JSON.stringify(payload),
+    timeoutMs: SYNC_PUSH_TIMEOUT_MS,
+  }, session.token);
+  await advanceBaselinesFromPush(
+    identity,
+    payload,
+    new Map(heavyInPayload.map((kind) => [kind, "full" as const])),
+    priors,
+    response,
+    serverKnown,
+  );
 }
 
 export interface CloudAccount {
@@ -1430,7 +1742,10 @@ export async function setCloudSyncEnabled(value: boolean): Promise<void> {
   // not even be running on this device if the user just enabled sync).
   try {
     const session = readCloudSession();
-    if (session?.token) {
+    if (
+      session?.token &&
+      !syncBlockedByAccountConflict(readLocal("osler-last-cloud-user-id"), session.user.id)
+    ) {
       void (async () => {
         try {
           await storage.ensureCacheHydrated();
@@ -1540,6 +1855,26 @@ export function startCloudSync(session: CloudSession): () => void {
   // list first (startup, Sync Now, offline→online, 401/409 recovery): run the
   // HEAD → pull → push sequence instead of the cheaper targeted pull / direct push.
   let forceReconcile = dirtyKinds.size > 0;
+  // Heavy kinds that must pull before they may push again, whatever HEAD
+  // says: a sent record the server may have dropped (older than the
+  // baseline), a ghost-empty export, an unproven acknowledgement. The
+  // pull refreshes the baseline from the server copy, which is the only
+  // way the local record converges instead of re-sending forever.
+  const forcePullKinds = new Set<SyncKind>();
+  // Set by a cycle the account-conflict gate blocked, so `finally`
+  // keeps retrying (the marker moves when the user chooses) even when
+  // nothing is dirty and the cycle was pull-only.
+  let conflictGateBlocked = false;
+  // Heavy kinds HEAD or a pull proved empty on the server this session.
+  // A first full push for one may send OCC 0, which is what makes its
+  // establishment baseline provable; without the proof it would owe a
+  // reconcile pull instead of baselining the sent subset.
+  const serverProvenEmptyKinds = new Set<SyncKind>();
+  // Consecutive baseline-save storage failures per heavy kind. After
+  // repeated failures the loop degrades to full-push-and-clean for a
+  // kind whose ack was proven, instead of pull/repush-looping forever
+  // on a baseline IndexedDB will not persist.
+  const baselineSaveFailures = new Map<HeavySyncKind, number>();
 
   const ingestQuota = (quota?: { usedBytes?: number; limitBytes?: number }) => {
     if (typeof quota?.usedBytes === "number" && typeof quota.limitBytes === "number") {
@@ -1548,8 +1883,12 @@ export function startCloudSync(session: CloudSession): () => void {
     }
   };
 
-  /** GET the given kinds (deduped, config-gated) and merge them locally. */
-  const pullKinds = async (kinds: SyncKind[]): Promise<void> => {
+  /** GET the given kinds (deduped, config-gated), merge them locally, and
+   *  refresh the heavy kinds' baselines to exactly the remote records. */
+  const pullKinds = async (
+    kinds: SyncKind[],
+    opts?: { allowRegressKinds?: Set<string> },
+  ): Promise<void> => {
     const pullable = Array.from(new Set(kinds)).filter(pullableKind);
     if (pullable.length === 0) return;
     const remote = await request<Record<string, { records: Record<string, unknown>; updatedAt: number }>>(`/v1/sync?kinds=${pullable.join(",")}`, {}, currentSession.token);
@@ -1562,9 +1901,18 @@ export function startCloudSync(session: CloudSession): () => void {
       delete remote.bookmarks;
     }
     await storage.mergeCloudSnapshot(remote);
+    await refreshBaselinesFromPull(currentSession, remote, opts);
     for (const kind of SYNC_KINDS) {
-      if (remote[kind]) serverUpdatedAt[kind] = remote[kind]?.updatedAt ?? 0;
+      if (remote[kind]) {
+        serverUpdatedAt[kind] = remote[kind]?.updatedAt ?? 0;
+        if ((remote[kind]?.updatedAt ?? 0) === 0 && Object.keys(remote[kind]?.records ?? {}).length === 0) {
+          serverProvenEmptyKinds.add(kind);
+        } else {
+          serverProvenEmptyKinds.delete(kind);
+        }
+      }
     }
+    for (const kind of pullable) forcePullKinds.delete(kind);
   };
 
   const runSync = async (pullOnly = false, pokeKinds?: SyncKind[]) => {
@@ -1593,15 +1941,41 @@ export function startCloudSync(session: CloudSession): () => void {
     }
     syncing = true;
     dirtyKindsDuringSync.clear();
-    const kindsToPush = new Set(dirtyKinds);
     notifySyncStatus("syncing");
     try {
+      // Warm every cache the export reads BEFORE any hash or payload is
+      // taken from it. Annotations live in their own in-memory copy: a
+      // cold one exports empty, which used to push a ghost-empty kind
+      // and would now baseline that emptiness as the server state. The
+      // load also runs the annotation migrations, whose writes fire no
+      // dirty event — the reconcile hash scan below is what catches them.
       await storage.ensureCacheHydrated();
+      await annotationsStore.ready();
 
       if (sessionNeedsRefresh(currentSession)) {
         const refreshed = await restoreCloudSession(currentSession);
         if (refreshed) currentSession = refreshed;
       }
+
+      // Account-conflict gate (account-conflict.ts): the marker names
+      // the account local data was proven to belong to, and it only
+      // moves when the conflict check clears or the user resolves.
+      // While it names another account — or no account yet, for guest
+      // data whose check has not cleared — BOTH directions block:
+      // pushing would merge one student's records into another's
+      // account before they choose, and a merge-pull would fold the
+      // new account's records into local state they may keep or
+      // abandon. The dialog's summaries use the HEAD counts endpoint,
+      // which merges nothing. Dirty kinds stay dirty and the retry in
+      // `finally` re-checks the marker.
+      const syncBlockedByConflict = syncBlockedByAccountConflict(
+        readLocal("osler-last-cloud-user-id"),
+        currentSession.user.id,
+      );
+      conflictGateBlocked = syncBlockedByConflict;
+
+      const identity = await baselineIdentity(currentSession);
+      let reconciled = false;
 
       // 1. Pull.
       //   - Poke pulls know exactly which kinds changed — GET them directly,
@@ -1614,39 +1988,152 @@ export function startCloudSync(session: CloudSession): () => void {
       //     push is either merged losslessly or rejected via the
       //     x-sync-since-* 409 below, which re-enters a reconcile cycle.
       const poked = pokeKinds?.filter((kind) => (SYNC_KINDS as readonly string[]).includes(kind)) ?? [];
-      if (forceReconcile || (pullOnly && poked.length === 0)) {
+      if (!syncBlockedByConflict && (forceReconcile || (pullOnly && poked.length === 0))) {
         const head = await request<{
           timestamps?: Record<string, number>;
+          counts?: Record<string, number>;
           quota?: { usedBytes: number; limitBytes: number };
         }>("/v1/sync?head=true", {}, currentSession.token);
 
         ingestQuota(head.quota);
 
         const remoteTimestamps = head.timestamps || {};
-        const kindsToPull: SyncKind[] = [];
+        const remoteCounts = head.counts || {};
         for (const kind of SYNC_KINDS) {
-          const remoteTime = remoteTimestamps[kind] ?? 0;
+          // Token 0 alone does not prove empty: a legacy row can hold
+          // records at updated_at 0. Counts decide.
+          if ((remoteTimestamps[kind] ?? 0) === 0 && (remoteCounts[kind] ?? 0) === 0) {
+            serverProvenEmptyKinds.add(kind);
+          } else {
+            serverProvenEmptyKinds.delete(kind);
+          }
+        }
+        // Heavy kinds compare HEAD against their persisted baseline
+        // token, not just this tab's memory: after a reload the baseline
+        // is the only record of what the server held, and a delta may
+        // only go out when HEAD proves the server is still exactly there.
+        // Any mismatch — newer (unseen writes), older (rollback or a new
+        // instance), absent/zero against a live baseline — pulls first
+        // and re-baselines from the remote records.
+        const baselines = identity
+          ? await loadBaselines(identity, HEAVY_SYNC_KINDS.filter(pullableKind))
+          : new Map<HeavySyncKind, SyncBaseline | null>();
+        const kindsToPull: SyncKind[] = [];
+        const rollbackKinds = new Set<string>();
+        for (const kind of SYNC_KINDS) {
+          if (!pullableKind(kind)) continue;
+          const remoteTime = remoteTimestamps[kind];
+          if (isHeavySyncKind(kind) && baselines.get(kind)) {
+            const baseline = baselines.get(kind)!;
+            // An older worker may omit an empty kind from HEAD entirely;
+            // against a proven-empty baseline that absence is the zero
+            // token, not a reason to pull on every reconcile.
+            const provenEmpty =
+              baseline.serverUpdatedAt === 0 && Object.keys(baseline.entries).length === 0;
+            if (
+              (remoteTime === undefined && !provenEmpty) ||
+              (remoteTime !== undefined && remoteTime !== baseline.serverUpdatedAt)
+            ) {
+              kindsToPull.push(kind);
+              if (remoteTime !== undefined && remoteTime < baseline.serverUpdatedAt) {
+                rollbackKinds.add(kind);
+              }
+            } else if (forcePullKinds.has(kind)) {
+              kindsToPull.push(kind);
+            }
+            continue;
+          }
+          if (forcePullKinds.has(kind)) {
+            kindsToPull.push(kind);
+            continue;
+          }
           const localServerTime = serverUpdatedAt[kind] ?? 0;
-          if (remoteTime > localServerTime && pullableKind(kind)) {
+          if (
+            (remoteTime ?? 0) > localServerTime ||
+            // Legacy row: records at token 0 never outrank the local
+            // token, but they still have to be pulled once.
+            ((remoteTime ?? 0) === 0 && (remoteCounts[kind] ?? 0) > 0 && localServerTime === 0)
+          ) {
             kindsToPull.push(kind);
           }
         }
 
         if (kindsToPull.length > 0) {
-          await pullKinds(kindsToPull);
-        } else {
-          for (const kind of SYNC_KINDS) {
-            if (remoteTimestamps[kind] != null) serverUpdatedAt[kind] = remoteTimestamps[kind];
+          await pullKinds(kindsToPull, { allowRegressKinds: rollbackKinds });
+        }
+        // Kinds HEAD proved current (or that the pull just refreshed)
+        // take HEAD's token as their OCC baseline; a kind absent from
+        // the pull response (older worker) still gets HEAD's word.
+        for (const kind of SYNC_KINDS) {
+          if (remoteTimestamps[kind] != null && !kindsToPull.includes(kind)) {
+            serverUpdatedAt[kind] = remoteTimestamps[kind];
+          } else if (remoteTimestamps[kind] != null && serverUpdatedAt[kind] === undefined) {
+            serverUpdatedAt[kind] = remoteTimestamps[kind];
           }
         }
         forceReconcile = false;
-      } else if (poked.length > 0) {
+        reconciled = true;
+      } else if (!syncBlockedByConflict && poked.length > 0) {
         await pullKinds(poked);
+        reconciled = true;
+      } else if (!syncBlockedByConflict && forcePullKinds.size > 0) {
+        // A plain push cycle that owes a reconcile pull (an unclean ack
+        // last cycle) pulls those kinds before pushing anything.
+        await pullKinds(Array.from(forcePullKinds));
+        reconciled = true;
       }
+
+      // 2. Reconcile hash scan. Dirty events are not the only source of
+      // local change: annotation load migrations write without one, an
+      // import or a conflict copy may land between cycles, and a first
+      // sync has no baseline to delta against. Diffing every heavy kind
+      // against its baseline here is what makes those records dirty —
+      // and what proves a pulled kind clean without re-pushing it.
+      if (reconciled && identity && !syncBlockedByConflict) {
+        const heavyPullable = HEAVY_SYNC_KINDS.filter(pullableKind);
+        let snapshot = storage.exportSyncSnapshot(heavyPullable);
+        let baselines = await loadBaselines(identity, heavyPullable);
+        const ghostEmpty = heavyPullable.filter(
+          (kind) => planKindPush(snapshot[kind]?.records ?? {}, baselines.get(kind) ?? null).mode === "reconcile",
+        );
+        if (ghostEmpty.length > 0) {
+          // Empty export, non-empty server: pull the truth back before
+          // anything pushes or baselines the emptiness.
+          await pullKinds(ghostEmpty);
+          snapshot = storage.exportSyncSnapshot(heavyPullable);
+          baselines = await loadBaselines(identity, heavyPullable);
+        }
+        for (const kind of heavyPullable) {
+          const records = snapshot[kind]?.records ?? {};
+          const plan = planKindPush(records, baselines.get(kind) ?? null);
+          if (plan.mode === "delta" || plan.mode === "reconcile") {
+            dirtyKinds.add(kind);
+          } else if (plan.mode === "full") {
+            // No usable baseline: local records have never been proven
+            // on this server, so the kind owes a full push. An empty
+            // kind with nothing local and no baseline owes nothing.
+            if (Object.keys(records).length > 0) dirtyKinds.add(kind);
+          }
+          // "clean" needs no dirty flag; a stale one is cleared by the
+          // push planner's empty-delta path below.
+        }
+      }
+
+      const kindsToPush = new Set(dirtyKinds);
 
       // 3. Selective Push — direct PUT with per-kind optimistic concurrency
       // headers (the HEAD the old flow ran first was only metadata).
-      if (kindsToPush.size > 0) {
+      // Heavy kinds carry only their delta against the persisted baseline
+      // (full when no baseline can prove the server state); every other
+      // kind pushes exactly as before.
+      let cycleIncomplete = false;
+      if (syncBlockedByConflict) {
+        // See the conflict gate above: nothing pushes or pull-merges
+        // until the account choice is made. Dirty kinds stay dirty;
+        // the retry in `finally` re-checks the marker.
+        cycleIncomplete = true;
+        notifySyncStatus("offline");
+      } else if (kindsToPush.size > 0) {
         const activeKindsToPush: SyncKind[] = [];
         for (const kind of kindsToPush) {
           if (pullableKind(kind)) activeKindsToPush.push(kind);
@@ -1666,23 +2153,20 @@ export function startCloudSync(session: CloudSession): () => void {
             // Every active kind is quarantined — nothing to send, so the cycle
             // is done rather than a no-op request. Surface the reason once per
             // cooldown so the widget doesn't silently claim "synced".
+            cycleIncomplete = true;
             if (nowMs - lastQuarantineNotify > QUARANTINE_RETRY_DELAY_MS) {
               lastQuarantineNotify = nowMs;
               window.dispatchEvent(new CustomEvent("osler-cloud-sync-error", { detail: { error: "Sync push refused: some data was rejected by the server" } }));
             }
             notifySyncStatus("offline");
           } else {
-            const headers: Record<string, string> = {};
-            for (const kind of pushableKinds) {
-              if (serverUpdatedAt[kind] > 0) headers[`x-sync-since-${kind}`] = String(serverUpdatedAt[kind]);
-            }
-            // Lets the realtime hub skip this connection when poking (it just
-            // pushed; it doesn't need to pull its own change back).
-            headers["x-osler-realtime-conn"] = getRealtimeConnId();
             // Tracker records push per-record: once the server has a baseline,
             // carry only the locally-dirtied records instead of the whole kind
             // doc. Records re-edited between take and clear re-enter the dirty
             // set (see tracker.takeDirty/clearDirty), so nothing is lost.
+            // (Tracker stays on this mechanism rather than the hash baseline:
+            // the delta allowlist is the five heavy kinds, and tracker merge
+            // normalizes records, which would make hash diffs false-dirty.)
             let trackerTake: Record<string, number> | null = null;
             if (pushableKinds.includes("tracker")) {
               trackerTake = tracker.takeDirty();
@@ -1700,39 +2184,230 @@ export function startCloudSync(session: CloudSession): () => void {
                 trackerTake = null;
               }
             }
-            const payload = storage.exportSyncSnapshot(
-              pushableKinds,
-              trackerTake && serverUpdatedAt.tracker > 0 ? { trackerIds: Object.keys(trackerTake) } : undefined,
-            );
-            attemptedPushKinds = [...pushableKinds];
-            const pushedResult = await request<Record<string, { updatedAt: number }> & { quota?: { usedBytes: number; limitBytes: number }; errors?: Record<string, string> }>("/v1/sync", {
-              method: "PUT",
-              headers,
-              timeoutMs: SYNC_PUSH_TIMEOUT_MS,
-              body: JSON.stringify(payload),
-            }, currentSession.token);
+            const exportPushable = () =>
+              storage.exportSyncSnapshot(
+                pushableKinds,
+                trackerTake && serverUpdatedAt.tracker > 0 ? { trackerIds: Object.keys(trackerTake) } : undefined,
+              );
+            let fullSnapshot = exportPushable();
+            const heavyPushable = pushableKinds.filter(isHeavySyncKind);
+            let baselines = identity
+              ? await loadBaselines(identity, heavyPushable)
+              : new Map<HeavySyncKind, SyncBaseline | null>();
 
-            let quarantined = false;
+            // Ghost-empty guard at the push seam (the scan covers
+            // reconcile cycles; a plain push cycle can meet it too): an
+            // empty export against a non-empty baseline pulls first and
+            // re-plans, never pushes or baselines the emptiness.
+            if (identity) {
+              const ghostEmpty = heavyPushable.filter(
+                (kind) =>
+                  planKindPush(fullSnapshot[kind]?.records ?? {}, baselines.get(kind) ?? null).mode ===
+                  "reconcile",
+              );
+              if (ghostEmpty.length > 0) {
+                await pullKinds(ghostEmpty);
+                fullSnapshot = exportPushable();
+                baselines = await loadBaselines(identity, heavyPushable);
+              }
+            }
+
+            const payload: Record<string, { records: Record<string, unknown> }> = {};
+            const headers: Record<string, string> = {};
+            const modes = new Map<HeavySyncKind, "full" | "delta">();
+            const serverKnownKinds = new Set<HeavySyncKind>();
+            let reconcileOwed = false;
             for (const kind of pushableKinds) {
-              // Per-kind structural refusal rides the 200 envelope: keep the
-              // kind dirty and quarantine it instead of marking it synced.
-              if (pushedResult.errors?.[kind]) {
-                quarantineUntil[kind] = Date.now() + QUARANTINE_RETRY_DELAY_MS;
-                quarantined = true;
+              const records = fullSnapshot[kind]?.records ?? {};
+              if (isHeavySyncKind(kind) && identity) {
+                const baseline = baselines.get(kind) ?? null;
+                const plan = planKindPush(records, baseline);
+                if (plan.mode === "clean") {
+                  // Empty delta against a valid baseline is proven
+                  // synced: omit the kind and clear its dirty flag
+                  // without a request. Distinct from ghost state, which
+                  // plans full/reconcile above and never lands here.
+                  dirtyKinds.delete(kind);
+                  if (baseline) serverUpdatedAt[kind] = baseline.serverUpdatedAt;
+                  continue;
+                }
+                if (plan.mode === "reconcile") {
+                  // Still empty after the pull: keep dirty and owe a
+                  // reconcile rather than baselining emptiness.
+                  forcePullKinds.add(kind);
+                  reconcileOwed = true;
+                  continue;
+                }
+                payload[kind] = { records: plan.records };
+                modes.set(kind, plan.mode);
+                // OCC sourced from the baseline on a delta (a post-reload
+                // delta never goes out unchecked) and from the best known
+                // server token on a full push. The pre-push server state
+                // is KNOWN only when that OCC token is the baseline's own
+                // (the server held exactly the baseline entries), or 0
+                // against a HEAD/pull-proven empty kind; anything else
+                // establishes no baseline and owes a reconcile pull. A
+                // proven-empty baseline (token 0, no entries) counts as
+                // proven empty when HEAD/pull just proved it again —
+                // without that, its first real push established nothing
+                // and owed a pointless reconcile round trip. A token-0
+                // baseline WITH entries (a legacy row) does not: OCC 0
+                // cannot fence another token-0 write, so it still pulls.
+                const since =
+                  plan.mode === "delta"
+                    ? plan.since
+                    : Math.max(serverUpdatedAt[kind] ?? 0, baseline?.serverUpdatedAt ?? 0);
+                const provenEmpty =
+                  since === 0 &&
+                  serverProvenEmptyKinds.has(kind) &&
+                  (!baseline ||
+                    (baseline.serverUpdatedAt === 0 &&
+                      Object.keys(baseline.entries).length === 0));
+                if (since > 0 || provenEmpty) headers[`x-sync-since-${kind}`] = String(since);
+                if (
+                  plan.mode === "delta" ||
+                  provenEmpty ||
+                  (baseline !== null && since === baseline.serverUpdatedAt && since > 0)
+                ) {
+                  serverKnownKinds.add(kind);
+                }
                 continue;
               }
-              if (pushedResult[kind]?.updatedAt) {
-                serverUpdatedAt[kind] = pushedResult[kind].updatedAt;
+              payload[kind] = { records };
+              if (serverUpdatedAt[kind] > 0) {
+                headers[`x-sync-since-${kind}`] = String(serverUpdatedAt[kind]);
               }
-              dirtyKinds.delete(kind);
             }
-            if (trackerTake) tracker.clearDirty(trackerTake);
-            ingestQuota(pushedResult.quota);
-            lastSyncAt = Date.now();
-            // A refused kind means this cycle did not land everything: the
-            // card must not say "synced" while that kind sits only on this
-            // device, so it reports a failure and keeps the last good time.
-            notifySyncStatus(quarantined ? "error" : "synced", quarantined ? undefined : lastSyncAt);
+            // Lets the realtime hub skip this connection when poking (it just
+            // pushed; it doesn't need to pull its own change back).
+            headers["x-osler-realtime-conn"] = getRealtimeConnId();
+
+            if (Object.keys(payload).length === 0) {
+              // Every kind omitted: proven clean, or owing a reconcile
+              // pull. No PUT either way.
+              if (reconcileOwed) {
+                cycleIncomplete = true;
+                forceReconcile = true;
+                lastSyncAt = Date.now();
+                notifySyncStatus("error");
+              } else {
+                lastSyncAt = Date.now();
+                notifySyncStatus("synced", lastSyncAt);
+              }
+            } else {
+              attemptedPushKinds = Object.keys(payload) as SyncKind[];
+              const pushedResult = await request<SyncPushResponse>("/v1/sync", {
+                method: "PUT",
+                headers,
+                timeoutMs: SYNC_PUSH_TIMEOUT_MS,
+                body: JSON.stringify(payload),
+              }, currentSession.token);
+
+              // Advance baselines from the acknowledgement before any
+              // dirty flag moves: HTTP 200 is not acceptance (the merge
+              // drops older records silently), so a heavy kind leaves
+              // the dirty set only when the ack rule proves its sent
+              // records are on the server. Records echoed by an older
+              // worker in this response are ignored, never baselined.
+              const heavyOutcomes = await advanceBaselinesFromPush(
+                identity,
+                payload,
+                modes,
+                baselines,
+                pushedResult,
+                serverKnownKinds,
+              );
+
+              let quarantined = false;
+              let unproven = reconcileOwed;
+              let forcePullOwed = false;
+              for (const kind of Object.keys(payload) as SyncKind[]) {
+                // Per-kind structural refusal rides the 200 envelope: keep the
+                // kind dirty and quarantine it instead of marking it synced.
+                if (pushedResult.errors?.[kind]) {
+                  quarantineUntil[kind] = Date.now() + QUARANTINE_RETRY_DELAY_MS;
+                  quarantined = true;
+                  continue;
+                }
+                const ack = pushedResult[kind]?.updatedAt;
+                // Ack 0 with records sent proves nothing was stored (a
+                // real merge into an empty kind mints a token).
+                const acked =
+                  typeof ack === "number" &&
+                  Number.isFinite(ack) &&
+                  ack >= 0 &&
+                  (ack > 0 || Object.keys(payload[kind]?.records ?? {}).length === 0);
+                if (!acked) {
+                  // No numeric ack (an older worker, a dropped kind):
+                  // nothing is proven stored, so the kind stays dirty.
+                  unproven = true;
+                  if (isHeavySyncKind(kind)) {
+                    forcePullKinds.add(kind);
+                    forcePullOwed = true;
+                  }
+                  continue;
+                }
+                serverUpdatedAt[kind] = ack;
+                if (ack > 0) serverProvenEmptyKinds.delete(kind);
+                if (isHeavySyncKind(kind) && identity) {
+                  const outcome = heavyOutcomes.get(kind);
+                  let outcomeClean = outcome?.clean === true;
+                  if (outcome?.saveFailed && outcome.ackClean && !outcome.forcePull) {
+                    // The ack proved the records; only the baseline
+                    // write failed. Once storage has refused repeatedly,
+                    // degrade to full-push-and-clean: the kind leaves
+                    // the dirty set and future edits full-push (or delta
+                    // against the stale baseline), instead of an endless
+                    // pull/repush loop on an unpersistable baseline. A
+                    // forcePull outcome never degrades — server records
+                    // may still be hiding from this device.
+                    const failures = (baselineSaveFailures.get(kind) ?? 0) + 1;
+                    baselineSaveFailures.set(kind, failures);
+                    if (failures >= 2) outcomeClean = true;
+                  } else if (outcomeClean) {
+                    baselineSaveFailures.delete(kind);
+                  }
+                  if (outcomeClean) {
+                    dirtyKinds.delete(kind);
+                  } else {
+                    // Sent records the server may have dropped: stay
+                    // dirty and pull/reconcile before pushing again.
+                    unproven = true;
+                    forcePullKinds.add(kind);
+                    forcePullOwed = true;
+                  }
+                } else {
+                  dirtyKinds.delete(kind);
+                }
+              }
+              // The tracker queue clears only when tracker itself was
+              // carried, unrefused, and acknowledged — clearing it for a
+              // quarantined tracker used to forget records that never
+              // reached the server.
+              const trackerAck = pushedResult.tracker?.updatedAt;
+              if (
+                trackerTake &&
+                payload.tracker &&
+                !pushedResult.errors?.tracker &&
+                typeof trackerAck === "number" &&
+                Number.isFinite(trackerAck) &&
+                (trackerAck > 0 || Object.keys(payload.tracker.records).length === 0)
+              ) {
+                tracker.clearDirty(trackerTake);
+              }
+              ingestQuota(pushedResult.quota);
+              // A refused or unproven kind means this cycle did not land
+              // everything: the card must not say "synced" while that kind
+              // sits only on this device. An owed reconcile pull runs
+              // without the minimum-interval delay.
+              cycleIncomplete = quarantined || unproven;
+              lastSyncAt = forcePullOwed ? 0 : Date.now();
+              if (forcePullOwed) forceReconcile = true;
+              notifySyncStatus(
+                cycleIncomplete ? "error" : "synced",
+                cycleIncomplete ? undefined : lastSyncAt,
+              );
+            }
           }
         } else {
           // Every requested kind is gated off on this instance — nothing
@@ -1751,7 +2426,9 @@ export function startCloudSync(session: CloudSession): () => void {
       for (const kind of dirtyKindsDuringSync) {
         dirtyKinds.add(kind);
       }
-      retryCount = 0;
+      // An incomplete cycle (quarantined, unproven, conflict-blocked)
+      // keeps its backoff growing instead of resetting it every pass.
+      if (!cycleIncomplete) retryCount = 0;
     } catch (error) {
       if (error instanceof CloudApiError) {
         if (error.status === 401) {
@@ -1858,15 +2535,22 @@ export function startCloudSync(session: CloudSession): () => void {
       const pendingPokeKinds = Array.from(pokeKindsBuffer);
       pokeKindsBuffer.clear();
       pokePending = false;
-      if (!stopped && navigator.onLine && (pendingPokeKinds.length > 0 || dirtyKinds.size > 0)) {
+      if (
+        !stopped &&
+        navigator.onLine &&
+        (pendingPokeKinds.length > 0 || dirtyKinds.size > 0 || conflictGateBlocked)
+      ) {
         if (timer) clearTimeout(timer);
-        if (dirtyKinds.size > 0) {
+        if (dirtyKinds.size > 0 || conflictGateBlocked) {
           const backoff = retryDelayOverrideMs > 0
             ? retryDelayOverrideMs
             : Math.min(RETRY_BASE_MS * 2 ** retryCount, RETRY_MAX_MS);
           retryDelayOverrideMs = 0;
           retryCount += 1;
-          timer = setTimeout(() => void runSync(false, pendingPokeKinds), backoff);
+          timer = setTimeout(
+            () => void runSync(dirtyKinds.size === 0, pendingPokeKinds),
+            backoff,
+          );
         } else {
           // Poke/pull-only cycle: honor a 429 hint here too, then clear it.
           // The override used to be consumed only by the dirty-push branch, so
