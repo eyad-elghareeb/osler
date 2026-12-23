@@ -1035,7 +1035,12 @@ function parseAuditDetail(raw: unknown): unknown {
   if (path.startsWith("/v1/admin/content")) {
     if (!isAdminOrContent(session)) return json({ error: "Forbidden" }, 403, origin, log);
     if (request.method === "POST" && path === "/v1/admin/content/upload-file") {
-      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      // Same gate as the multipart sibling and as the block above: a content
+      // author stages files, and the MCP upload route has always allowed a
+      // content_admin token (mcp/upload-route.ts). Requiring admin here meant a
+      // content_admin was refused by the panel's own dropzone while the same
+      // account could stage through MCP - one capability, two answers.
+      if (!isAdminOrContent(session)) return json({ error: "Forbidden" }, 403, origin, log);
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       // readJsonLarge (not readJson): base64 data-URI bodies for binary files
@@ -1088,7 +1093,7 @@ function parseAuditDetail(raw: unknown): unknown {
     // (which also keeps atob() off the Worker's CPU budget), no single request
     // anywhere near a limit, and the ceiling becomes R2's 5 GB object size.
     if (path.startsWith("/v1/admin/content/upload-multipart")) {
-      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!isAdminOrContent(session)) return json({ error: "Forbidden" }, 403, origin, log);
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const action = path.slice("/v1/admin/content/upload-multipart".length);

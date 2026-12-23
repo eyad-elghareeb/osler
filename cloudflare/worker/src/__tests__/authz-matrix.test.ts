@@ -200,6 +200,40 @@ async function call(env: any, who: string | null, method: string, path: string, 
 const content = makeContent();
 const env = envFor(content);
 
+/**
+ * One capability, one answer.
+ *
+ * The panel's dropzone and the multipart sibling both gate on the block's own
+ * `isAdminOrContent`, and the MCP upload route has always accepted a
+ * content_admin token. Requiring `isAdmin` on the two panel endpoints meant the
+ * same account could stage a file through MCP and be refused by the panel - a
+ * content author told they are not a content author, depending on which door
+ * they used.
+ *
+ * These run before the seeded matrix on purpose: they assert the role gate only,
+ * so any later refusal (no bucket in this env, a bad body) is fine as long as it
+ * is not Forbidden.
+ */
+describe("content uploads: the panel and MCP agree on who may stage a file", () => {
+  it("lets a content_admin past the role gate on both panel upload endpoints", async () => {
+    for (const path of ["/v1/admin/content/upload-file", "/v1/admin/content/upload-multipart"]) {
+      const res = await call(env, "contentAdmin", "POST", path, { key: "content-staging/probe.bin", body: "" });
+      expect({ path, status: res.status }).not.toEqual({ path, status: 403 });
+      expect(res.text).not.toMatch(/Forbidden/);
+    }
+  });
+
+  it("still refuses a student on both", async () => {
+    for (const path of ["/v1/admin/content/upload-file", "/v1/admin/content/upload-multipart"]) {
+      const res = await call(env, "student", "POST", path, { key: "content-staging/probe.bin", body: "" });
+      // 401 or 403, the same two the matrix accepts for a scope refusal: the
+      // gate that answers first depends on which credential check runs before
+      // the admin router, and pinning the number would pin that ordering.
+      expect([401, 403]).toContain(res.status);
+    }
+  });
+});
+
 beforeAll(async () => {
   await seed();
   // The fixture writes its own users/sessions DDL; the scope needs the cohort
