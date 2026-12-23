@@ -131,7 +131,7 @@ export function WrittenItemGrader({
             aria-expanded={showKey}
             className="flex w-full items-center gap-1.5 text-2xs font-semibold uppercase tracking-wider text-success"
           >
-            <ChevronRight className={cn("size-3 transition-transform", showKey && "rotate-90")} />
+            <ChevronRight className={cn("size-3 transition-transform rtl-flip-x", showKey && "rotate-90")} />
             {t("admin.exams.gradingAnswerKey")}
           </button>
           {showKey && (

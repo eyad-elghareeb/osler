@@ -26,7 +26,7 @@ export function DataTablesRenderer({ tables }: { tables?: OsceDataTable[] }) {
         onClick={() => setOpen(!open)}
         className="w-full px-3 py-2 rounded-lg border border-border bg-card text-xs font-medium flex items-center justify-between hover:border-primary/40 transition-colors"
       >
-        {t("osce.dataPresented.labData")} <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} />
+        {t("osce.dataPresented.labData")} <ChevronRight className={cn("size-3.5 transition-transform rtl-flip-x", open && "rotate-90")} />
       </button>
       {open && (
         <div className="mt-2 space-y-2">
@@ -87,7 +87,7 @@ export function DataImagesRenderer({
         className="w-full px-3 py-2 rounded-lg border border-border bg-card text-xs font-medium flex items-center justify-between hover:border-primary/40 transition-colors"
       >
         {t("osce.dataPresented.images")} ({images.length})
-        <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} />
+        <ChevronRight className={cn("size-3.5 transition-transform rtl-flip-x", open && "rotate-90")} />
       </button>
       {open && (
         <div className="mt-2 space-y-2">

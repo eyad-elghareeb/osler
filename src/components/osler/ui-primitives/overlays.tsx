@@ -15,6 +15,7 @@ import { ChevronRight, type LucideIcon } from "lucide-react";
 import { m as Motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { MOTION_TRANSITION, disclosureVariants } from "@/lib/osler/motion";
+import { useI18n } from "@/components/osler/i18n-provider";
 
 /* ─── AnimatedDisclosure (Motion Primitives pattern) ──────────────────
  * Adapts the Motion Primitives "disclosure" pattern: an inline header
@@ -56,6 +57,7 @@ export function AnimatedDisclosure({
   children,
   className,
 }: AnimatedDisclosureProps) {
+  const { rtl } = useI18n();
   const [internalOpen, setInternalOpen] = React.useState(defaultOpen);
   const isControlled = controlledOpen !== undefined;
   const open = isControlled ? controlledOpen : internalOpen;
@@ -77,13 +79,17 @@ export function AnimatedDisclosure({
         >
           {Icon && <Icon className="size-4 text-muted-foreground shrink-0" />}
           <span className="text-sm font-semibold truncate">{label}</span>
+          {/* Closed points along the reading direction (right in English,
+              left in Arabic); open points down in both. The icon mirrors
+              with rtl-flip-x, so the wrapper rotation must reverse too —
+              flipping the icon alone under a +90 wrapper points it up. */}
           <Motion.span
-            animate={{ rotate: open ? 90 : 0 }}
+            animate={{ rotate: open ? (rtl ? -90 : 90) : 0 }}
             transition={MOTION_TRANSITION.quick}
             className="ms-auto text-muted-foreground shrink-0"
             aria-hidden
           >
-            <ChevronRight className="size-4" />
+            <ChevronRight className="size-4 rtl-flip-x" />
           </Motion.span>
         </button>
         {actions && <div className="flex items-center gap-1 shrink-0">{actions}</div>}
