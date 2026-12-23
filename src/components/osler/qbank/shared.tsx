@@ -158,6 +158,36 @@ export type QuizMode = "home" | "quiz" | "results" | "review";
 export type TestMode = SessionMode;
 export type HomeTab = "content" | "create" | "tracker" | "review" | "exams";
 
+/** Start a custom session from a built pool — the one signature the hub,
+ *  Create Test, Tracker and the next-action strip all hand to the studio. */
+export type StartCustomSession = (
+  pool: PoolQuestion[],
+  meta: {
+    title: string;
+    engine: EngineType;
+    mode?: TestMode;
+    timerMinutes?: number;
+    dismissAfterCorrect?: boolean;
+    tagsFilter?: string[];
+    onlyMode?: OnlyMode;
+    progressResolution?: import("@/lib/osler/types").ProgressResolution;
+    autoBlocks?: AutoBlockRun;
+    isReview?: boolean;
+    /** Landing question index (continuing a draft opens where it stopped). */
+    current?: number;
+    packLang?: string;
+    savedDrafts?: Record<string, WrittenDraft>;
+    savedRubricState?: Record<string, boolean[]>;
+    savedAnswers?: Record<number, number>;
+    savedMultiAnswers?: Record<number, number[]>;
+    savedRevealed?: Record<number, boolean>;
+    savedFlagged?: Record<number, boolean>;
+    savedRatings?: Record<string, "easy" | "hard" | "unknown">;
+    savedQuestionTimes?: Record<string, number>;
+    savedHighlights?: Record<number, HighlightItem[]>;
+  },
+) => void;
+
 export interface SessionData {
   itemId: string;
   itemTitle: string;
