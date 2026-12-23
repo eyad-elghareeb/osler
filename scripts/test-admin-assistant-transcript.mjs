@@ -10,6 +10,9 @@
  * below; the wiring is asserted at source level - client-side only, both
  * dictionaries carrying the new keys.
  */
+const CLAIM =
+  "runs: the bundled transcript search, highlight and export logic, and reads the window source for the wiring and both dictionaries for the keys";
+void CLAIM;
 import { readFileSync } from "node:fs";
 import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
