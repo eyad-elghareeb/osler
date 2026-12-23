@@ -883,7 +883,7 @@ export function AdminAssistantWindow() {
         <div className="flex items-end gap-2">
           {/* Held until the stored conversation has been read: typing into an
               empty window while the restore lands would lose the turn. */}
-          <Textarea
+          <Textarea aria-label={t("admin.assistant.placeholder")}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {

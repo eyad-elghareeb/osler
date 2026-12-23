@@ -1056,7 +1056,7 @@ function ListView({
         {creatingFolderIn !== undefined && (
           <div data-folder-input className="rounded-xl border border-primary/40 bg-primary/5 p-2 flex items-center gap-2">
             <FolderPlus className="size-4 text-primary shrink-0" />
-            <input
+            <input aria-label={t("qbank.notes.folders.newPlaceholder")}
               autoFocus
               value={creatingFolderName}
               onChange={(e) => onCreatingFolderNameChange(e.target.value)}
@@ -1202,7 +1202,7 @@ function FolderRow({
         </span>
         {renaming ? (
           <span data-folder-input className="flex-1 min-w-0 flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-            <input
+            <input aria-label={t("qbank.notes.folders.rename")}
               autoFocus
               value={renamingName}
               onChange={(e) => onRenamingNameChange(e.target.value)}

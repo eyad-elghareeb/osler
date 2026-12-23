@@ -68,7 +68,7 @@ export function ExportBundleDialog({
           <DialogDescription>{t("admin.studio.exportHint", { count: String(managed) })}</DialogDescription>
         </DialogHeader>
         <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-border px-3 py-2.5">
-          <Checkbox checked={includeImages} onCheckedChange={(v) => setIncludeImages(v === true)} />
+          <Checkbox aria-label={t("admin.studio.exportIncludeImages")} checked={includeImages} onCheckedChange={(v) => setIncludeImages(v === true)} />
           <span className="text-sm">
             {t("admin.studio.exportIncludeImages")}
             <span className="block text-xs text-muted-foreground">{t("admin.studio.exportIncludeImagesHint")}</span>

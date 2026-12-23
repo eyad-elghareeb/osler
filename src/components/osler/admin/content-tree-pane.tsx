@@ -138,7 +138,7 @@ export function ContentTreePane({
             {t("admin.content.tree.items", { n: leafCount })}
           </span>
         </div>
-        <Input
+        <Input aria-label={t("admin.content.tree.search")}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={t("admin.content.tree.search")}

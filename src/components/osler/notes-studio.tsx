@@ -833,7 +833,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   /** Inline folder-name input used for create (root + subfolder alike). */
   const FolderCreateRow = () => (
     <div className="flex items-center gap-2 my-3" data-folder-input>
-      <input
+      <input aria-label={t("qbank.notes.folders.newPlaceholder")}
         autoFocus
         value={newFolderName}
         onChange={(e) => setNewFolderName(e.target.value)}
@@ -1290,7 +1290,7 @@ function FolderCard({
   if (renaming) {
     return (
       <div className="rounded-xl border border-border bg-card p-4" data-folder-input>
-        <input
+        <input aria-label={t("qbank.notes.folders.newPlaceholder")}
           autoFocus
           value={renameValue}
           onChange={(e) => onRenameValueChange(e.target.value)}

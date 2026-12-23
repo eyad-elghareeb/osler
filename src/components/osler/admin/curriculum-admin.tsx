@@ -256,7 +256,7 @@ function LectureDialog({ open, onOpenChange, initial, subjectNames, onSave }: Le
                 </div>
               )}
               <div className="flex gap-2">
-                <Input
+                <Input aria-label={t("admin.curriculum.todoPlaceholder")}
                   value={newTodo}
                   onChange={(e) => setNewTodo(e.target.value)}
                   placeholder={t("admin.curriculum.todoPlaceholder")}

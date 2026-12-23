@@ -665,7 +665,7 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
             </Button>
           )}
 
-          <Textarea
+          <Textarea aria-label={t("admin.tickets.replyPlaceholder")}
             value={reply}
             onChange={(e) => setReply(e.target.value)}
             placeholder={t("admin.tickets.replyPlaceholder")}
@@ -676,7 +676,7 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
 
         <DialogFooter className="items-center gap-2 sm:justify-between">
           <div className="flex items-center gap-2">
-            <Select value={status} onValueChange={(v) => { haptic("selection"); setStatus(v as AdminSupportTicket["status"]); }}>
+            <Select aria-label={t("admin.tickets.statusLabel")} value={status} onValueChange={(v) => { haptic("selection"); setStatus(v as AdminSupportTicket["status"]); }}>
               <SelectTrigger size="sm" className={cn("w-36", STATUS_BADGE_CLASS[status])}>
                 <SelectValue />
               </SelectTrigger>
@@ -884,7 +884,7 @@ export function SupportTicketsTable() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <Select value={filter} onValueChange={(v) => { setFilter(v as TicketStatusFilter); setPage(1); }}>
+        <Select aria-label={t("admin.tickets.statusLabel")} value={filter} onValueChange={(v) => { setFilter(v as TicketStatusFilter); setPage(1); }}>
           <SelectTrigger className="w-full sm:w-56">
             <SelectValue />
           </SelectTrigger>

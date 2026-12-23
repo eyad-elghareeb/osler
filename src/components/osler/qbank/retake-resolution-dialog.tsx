@@ -90,7 +90,7 @@ export function RetakeResolutionDialog({
           })}
         </div>
         <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
-          <Checkbox
+          <Checkbox aria-label={t("qbank.retake.remember")}
             checked={rememberDefault}
             onCheckedChange={(v) => onRememberDefaultChange(v === true)}
           />

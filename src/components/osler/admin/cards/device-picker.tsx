@@ -115,7 +115,7 @@ export function DevicePicker({ entries, value, onChange, className }: DevicePick
         </div>
       )}
 
-      <input
+      <input aria-label={t("admin.cards.devices.upload")}
         ref={inputRef}
         type="file"
         accept="image/png,image/jpeg,image/webp"

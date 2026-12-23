@@ -827,7 +827,7 @@ export function MilkdownEditor({
               <ImagePlus className="size-3.5" />
             )}
           </button>
-          <input
+          <input aria-label={t("editor.uploadImage")}
             ref={fileInputRef}
             type="file"
             accept="image/*"

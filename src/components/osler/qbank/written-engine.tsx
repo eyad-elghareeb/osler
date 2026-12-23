@@ -667,7 +667,7 @@ export function CameraModal({
 
   return (
     <>
-      <input
+      <input aria-label={t("qbank.written.cameraUpload")}
         ref={fileInputRef}
         type="file"
         accept="image/*"

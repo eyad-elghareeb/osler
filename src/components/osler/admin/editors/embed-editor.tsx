@@ -102,8 +102,8 @@ export function useEmbedModal(onInsert: (markup: string) => void): EmbedModalHan
               </div>
               <p className="text-xs text-muted-foreground">{t("editor.embed.presetHint")}</p>
               <div className="grid grid-cols-2 gap-2">
-                <Input value={width} onChange={(e) => setWidth(e.target.value)} placeholder={t("editor.embed.width")} />
-                <Input value={height} onChange={(e) => setHeight(e.target.value)} placeholder={t("editor.embed.height")} />
+                <Input aria-label={t("editor.embed.width")} value={width} onChange={(e) => setWidth(e.target.value)} placeholder={t("editor.embed.width")} />
+                <Input aria-label={t("editor.embed.height")} value={height} onChange={(e) => setHeight(e.target.value)} placeholder={t("editor.embed.height")} />
               </div>
             </>
           ) : (

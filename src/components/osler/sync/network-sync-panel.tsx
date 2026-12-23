@@ -313,7 +313,7 @@ function NetworkSyncPanelInner() {
               {t("sync.network.pair.create")}
             </Button>
             <div className="flex gap-2">
-              <Input
+              <Input aria-label={t("sync.network.pair.placeholder")}
                 placeholder={t("sync.network.pair.placeholder")}
                 value={codeInput}
                 onChange={(e) => setCodeInput(e.target.value.toUpperCase())}

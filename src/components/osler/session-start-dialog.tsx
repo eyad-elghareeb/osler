@@ -594,7 +594,7 @@ export function SessionStartDialog({
                           )}
                         >
                           <div className="flex items-center gap-2 min-w-0">
-                            <Checkbox
+                            <Checkbox aria-label={ch.title}
                               checked={isSelected}
                               onCheckedChange={() => {
                                 setSelectedChapters((prev) =>
@@ -695,7 +695,7 @@ export function SessionStartDialog({
                         >
                           <Minus className="size-3" />
                         </Button>
-                        <input
+                        <input aria-label={t("qbank.launch.questionsPerSession")}
                           id="session-question-count"
                           type="number"
                           inputMode="numeric"

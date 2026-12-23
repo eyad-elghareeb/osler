@@ -101,7 +101,7 @@ export function JsonCodeEditor({
       </div>
 
       {/* Textarea */}
-      <textarea
+      <textarea aria-label={placeholder ?? t("admin.content.editor.jsonLabel")}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         readOnly={readOnly}

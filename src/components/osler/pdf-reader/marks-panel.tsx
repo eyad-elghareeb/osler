@@ -160,7 +160,7 @@ export function MarksPanel({ rows, ready, open, onToggle, onJump, onDelete, onNo
                     </button>
                     {editing === row.recordId ? (
                       <div className="mt-1 flex flex-col gap-1">
-                        <textarea
+                        <textarea aria-label={labels.notePlaceholder}
                           value={draft}
                           onChange={(event) => setDraft(event.target.value)}
                           placeholder={labels.notePlaceholder}

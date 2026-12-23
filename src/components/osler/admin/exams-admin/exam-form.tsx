@@ -161,7 +161,7 @@ export function ExamFormFields({
       {showContentPicker && (
         <div className="grid gap-1.5">
           <Label className="text-xs">{t("admin.exams.fieldPack")}</Label>
-          <Select value={form.contentId} onValueChange={(v) => setForm((d) => ({ ...d, contentId: v }))}>
+          <Select aria-label={loadingPacks ? t("admin.exams.packsLoading") : t("admin.exams.fieldPackPlaceholder")} value={form.contentId} onValueChange={(v) => setForm((d) => ({ ...d, contentId: v }))}>
             <SelectTrigger className="text-xs">
               <SelectValue placeholder={loadingPacks ? t("admin.exams.packsLoading") : t("admin.exams.fieldPackPlaceholder")} />
             </SelectTrigger>
@@ -195,7 +195,7 @@ export function ExamFormFields({
       <div className="grid grid-cols-2 gap-3">
         <div className="grid gap-1.5">
           <Label className="text-xs">{t("admin.exams.fieldDuration")}</Label>
-          <Input
+          <Input aria-label={t("admin.exams.fieldDuration")}
             type="number"
             min={1}
             max={600}
@@ -207,7 +207,7 @@ export function ExamFormFields({
         </div>
         <div className="grid gap-1.5">
           <Label className="text-xs">{t("admin.exams.fieldPassMark")}</Label>
-          <Input
+          <Input aria-label={t("admin.exams.fieldPassMark")}
             type="number"
             min={0}
             max={100}
@@ -222,7 +222,7 @@ export function ExamFormFields({
 
       <div className="grid gap-1.5">
         <Label className="text-xs">{t("admin.exams.fieldPolicy")}</Label>
-        <Select value={form.attemptsPolicy} onValueChange={(v) => setForm((d) => ({ ...d, attemptsPolicy: v as ExamFormState["attemptsPolicy"] }))}>
+        <Select aria-label={t("admin.exams.fieldPolicy")} value={form.attemptsPolicy} onValueChange={(v) => setForm((d) => ({ ...d, attemptsPolicy: v as ExamFormState["attemptsPolicy"] }))}>
           <SelectTrigger className="text-xs"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="single" className="text-xs">{t("admin.exams.policySingleOption")}</SelectItem>
@@ -232,7 +232,7 @@ export function ExamFormFields({
         {form.attemptsPolicy === "multiple" && (
           <div className="grid gap-1.5 pt-1">
             <Label className="text-xs">{t("admin.exams.fieldMaxAttempts")}</Label>
-            <Input
+            <Input aria-label={t("admin.exams.unlimited")}
               type="number"
               min={1}
               max={50}
@@ -249,7 +249,7 @@ export function ExamFormFields({
       <div className="grid grid-cols-2 gap-3">
         <div className="grid gap-1.5">
           <Label className="text-xs">{t("admin.exams.fieldFrom")}</Label>
-          <Input
+          <Input aria-label={t("admin.exams.fieldFrom")}
             type="datetime-local"
             value={form.availableFrom}
             onChange={(e) => setForm((d) => ({ ...d, availableFrom: e.target.value }))}
@@ -258,7 +258,7 @@ export function ExamFormFields({
         </div>
         <div className="grid gap-1.5">
           <Label className="text-xs">{t("admin.exams.fieldUntil")}</Label>
-          <Input
+          <Input aria-label={t("admin.exams.fieldUntil")}
             type="datetime-local"
             value={form.availableUntil}
             onChange={(e) => setForm((d) => ({ ...d, availableUntil: e.target.value }))}
@@ -270,7 +270,7 @@ export function ExamFormFields({
       <div className="grid grid-cols-2 gap-3">
         <div className="grid gap-1.5">
           <Label className="text-xs">{t("admin.exams.fieldRelease")}</Label>
-          <Select value={form.releasePolicy} onValueChange={(v) => setForm((d) => ({ ...d, releasePolicy: v as ExamFormState["releasePolicy"] }))}>
+          <Select aria-label={t("admin.exams.fieldRelease")} value={form.releasePolicy} onValueChange={(v) => setForm((d) => ({ ...d, releasePolicy: v as ExamFormState["releasePolicy"] }))}>
             <SelectTrigger className="text-xs"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="manual" className="text-xs">{t("admin.exams.releaseManualOption")}</SelectItem>
@@ -280,7 +280,7 @@ export function ExamFormFields({
         </div>
         <div className="grid gap-1.5">
           <Label className="text-xs">{t("admin.exams.fieldShowAnswers")}</Label>
-          <Select value={form.showAnswers} onValueChange={(v) => setForm((d) => ({ ...d, showAnswers: v as ExamFormState["showAnswers"] }))}>
+          <Select aria-label={t("admin.exams.fieldShowAnswers")} value={form.showAnswers} onValueChange={(v) => setForm((d) => ({ ...d, showAnswers: v as ExamFormState["showAnswers"] }))}>
             <SelectTrigger className="text-xs"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="full" className="text-xs">{t("admin.exams.showFullOption")}</SelectItem>
@@ -293,7 +293,7 @@ export function ExamFormFields({
       {form.releasePolicy === "manual" && (
         <div className="grid gap-1.5">
           <Label className="text-xs">{t("admin.exams.fieldReleaseAt")}</Label>
-          <Input
+          <Input aria-label={t("admin.exams.fieldReleaseAt")}
             type="datetime-local"
             value={form.releaseAt}
             onChange={(e) => setForm((d) => ({ ...d, releaseAt: e.target.value }))}
@@ -311,12 +311,12 @@ export function ExamFormFields({
             <div className="text-2xs text-muted-foreground">{t("admin.exams.fieldNotifyEmailHint")}</div>
           </div>
         </div>
-        <Switch checked={form.notifyEmail} onCheckedChange={(v) => setForm((d) => ({ ...d, notifyEmail: v }))} />
+        <Switch aria-label={t("admin.exams.fieldNotifyEmail")} checked={form.notifyEmail} onCheckedChange={(v) => setForm((d) => ({ ...d, notifyEmail: v }))} />
       </div>
 
       <div className="grid gap-1.5">
         <Label className="text-xs">{t("admin.exams.fieldFolder")}</Label>
-        <Select value={form.folderId ?? "none"} onValueChange={(v) => setForm((d) => ({ ...d, folderId: v === "none" ? null : v }))}>
+        <Select aria-label={t("admin.exams.fieldFolder")} value={form.folderId ?? "none"} onValueChange={(v) => setForm((d) => ({ ...d, folderId: v === "none" ? null : v }))}>
           <SelectTrigger className="text-xs">
             <SelectValue />
           </SelectTrigger>
@@ -336,7 +336,7 @@ export function ExamFormFields({
           <div className="text-xs font-medium">{t("admin.exams.fieldShuffle")}</div>
           <div className="text-2xs text-muted-foreground">{t("admin.exams.fieldShuffleHint")}</div>
         </div>
-        <Switch checked={form.shuffleQuestions} onCheckedChange={(v) => setForm((d) => ({ ...d, shuffleQuestions: v }))} />
+        <Switch aria-label={t("admin.exams.fieldShuffle")} checked={form.shuffleQuestions} onCheckedChange={(v) => setForm((d) => ({ ...d, shuffleQuestions: v }))} />
       </div>
 
       <div className="flex items-center justify-between rounded-lg border border-border bg-muted/20 px-3 py-2.5">
@@ -344,7 +344,7 @@ export function ExamFormFields({
           <div className="text-xs font-medium">{t("admin.exams.fieldShuffleChoices")}</div>
           <div className="text-2xs text-muted-foreground">{t("admin.exams.fieldShuffleChoicesHint")}</div>
         </div>
-        <Switch checked={form.shuffleChoices} onCheckedChange={(v) => setForm((d) => ({ ...d, shuffleChoices: v }))} />
+        <Switch aria-label={t("admin.exams.fieldShuffleChoices")} checked={form.shuffleChoices} onCheckedChange={(v) => setForm((d) => ({ ...d, shuffleChoices: v }))} />
       </div>
     </div>
   );

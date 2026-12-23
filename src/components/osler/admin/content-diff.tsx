@@ -203,7 +203,7 @@ export function ContentDiff({ id }: ContentDiffProps) {
             <AlertDialogTitle>{t("admin.review.confirmReject")}</AlertDialogTitle>
             <AlertDialogDescription>{t("admin.review.reason")}</AlertDialogDescription>
           </AlertDialogHeader>
-          <Textarea
+          <Textarea aria-label={t("admin.review.reasonPlaceholder")}
             id="reject-reason"
             placeholder={t("admin.review.reasonPlaceholder")}
             value={reason}

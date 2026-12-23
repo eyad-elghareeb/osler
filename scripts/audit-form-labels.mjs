@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Every form control in the admin settings surfaces has an accessible name.
+ * Every form control in the app has an accessible name.
  *
  * Twice tonight an unlabelled control was found by accident. The voice panel's
  * fields rendered a <label> with no htmlFor and no id on the control, so the
@@ -16,6 +16,19 @@
  *   - a native input/select/textarea wrapped in a <label> (native association).
  * A control carrying a spread cannot be read here, so it is reported, not
  * silently passed: add the name explicitly or allow it below.
+ *
+ * Scope grew from the admin settings surfaces to all of `src/` once the
+ * count outside them was measured (198 of 415 controls unnamed on
+ * 2026-12-23, against 46 of 46 named inside the old scope). Two shapes
+ * count as named beyond the list above:
+ *   - inside a labelling wrapper (<Field label=...>, <UwSettingRow
+ *     label=...>): the wrapper clones its label onto the control as
+ *     aria-label. The wrapper list below is verified against the
+ *     definitions, so a wrapper that stops cloning fails here instead of
+ *     silently covering its children;
+ *   - the ui/input and ui/textarea primitives themselves: they forward
+ *     every prop to the element, and every call site is checked as the
+ *     component control it renders.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve, dirname, relative } from "node:path";
@@ -23,7 +36,20 @@ import { fileURLToPath } from "node:url";
 import { stripComments } from "./lib/code-text.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const ROOTS = ["src/components/osler/settings", "src/app/admin/settings"];
+const ROOTS = ["src"];
+
+// Passthrough primitives: the element inside forwards its props, and the
+// name is checked where the component is used.
+const PRIMITIVES = new Set(["src/components/ui/input.tsx", "src/components/ui/textarea.tsx"]);
+
+// Wrappers that clone their `label` prop onto the control as aria-label.
+// Each definition is checked below for the clone, so this list cannot go
+// stale in the silent direction.
+const LABELLING_WRAPPERS = [
+  { name: "Field", definedIn: "src/components/osler/admin/editors/structured/shared.tsx", clone: '"aria-label": label' },
+  { name: "UwSettingRow", definedIn: "src/components/osler/qbank/uworld/uworld-view.tsx", clone: '"aria-label": label' },
+  { name: "SettingsField", definedIn: "src/components/osler/settings-controls.tsx", clone: '"aria-labelledby": labelId' },
+];
 
 // Component controls that render a real field, and the raw elements.
 const COMPONENT_CONTROLS = new Set(["Input", "Select", "Textarea", "Switch", "Checkbox", "Combobox"]);
@@ -123,6 +149,15 @@ function walk(dir, out = []) {
 const failures = [];
 let checked = 0;
 
+for (const wrapper of LABELLING_WRAPPERS) {
+  const def = readFileSync(join(ROOT, wrapper.definedIn), "utf8");
+  if (!def.includes(wrapper.clone)) {
+    failures.push(
+      `${wrapper.definedIn}: <${wrapper.name}> is listed as a labelling wrapper but no longer clones ${wrapper.clone} onto its control`,
+    );
+  }
+}
+
 for (const root of ROOTS) {
   const abs = join(ROOT, root);
   let files = [];
@@ -134,9 +169,13 @@ for (const root of ROOTS) {
 
   for (const file of files) {
     const rel = relative(ROOT, file);
+    if (PRIMITIVES.has(rel)) continue;
     const src = stripComments(readFileSync(file, "utf8"));
     const lineOf = (index) => src.slice(0, index).split("\n").length;
     const fields = findBlocks(src, ["FormField"]);
+    const wrappers = findBlocks(src, LABELLING_WRAPPERS.map((w) => w.name)).filter((w) =>
+      /\blabel=/.test(src.slice(w.start, w.end)),
+    );
     const labels = findBlocks(src, ["label", "Label"]);
     // <Label htmlFor="x"> names whatever carries id="x" in this file, the way
     // the DOM associates them.
@@ -154,8 +193,10 @@ for (const root of ROOTS) {
       const named = NAMED.test(tag) || NAMED.test(inner);
       if (named) { checked += 1; continue; }
 
+      const inWrapper = wrappers.some((w) => w.start < block.start && block.start < w.close);
+      if (inWrapper) { checked += 1; continue; }
       const inLabel = labels.some((l) => l.start < block.start && block.start < l.close);
-      if (inLabel && !isComponent) { checked += 1; continue; }
+      if (inLabel && (!isComponent || block.name === "Input" || block.name === "Textarea")) { checked += 1; continue; }
       const id = attrValue(inner, "id");
       if (id && labelled.has(normalise(id.raw))) { checked += 1; continue; }
 

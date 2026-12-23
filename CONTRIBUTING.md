@@ -124,13 +124,20 @@ can be recorded.
 
 1. Open an issue first for anything larger than a bug fix, so the approach is
    agreed before you write it.
-2. Branch from `main`, keep the diff focused, one topic per pull request.
-3. Make sure these pass locally:
+2. Branch from `dev` — never from or into `main`. `dev` is the integration
+   trunk; `main` is the released line and only moves by maintainer release.
+   Keep the diff focused, one topic per pull request, and target your pull
+   request at `dev`.
+3. Commit style: one logical change per commit, a short imperative subject
+   (72 characters or fewer), a blank line, then a body explaining what changed
+   and why. No "Generated with" or co-author trailers.
+4. Make sure these pass locally:
 
    ```bash
    npm run lint
    npx tsc --noEmit
-   npm run build
+   npm run prebuild
+   npm run build:checks
    ```
 
    and, if you touched the Worker:
@@ -139,11 +146,14 @@ can be recorded.
    cd cloudflare/worker && npm test
    ```
 
-4. Fill in the pull request template. Screenshots or a short screen recording
+   Maintainers merge to `dev` only through `npm run merge:dev`, which runs
+   the same gates on the merge result.
+
+5. Fill in the pull request template. Screenshots or a short screen recording
    for anything visual, in both LTR and RTL if the change touches layout.
-5. CI runs lint, typecheck, the Next build and the Worker test suite. Typecheck
-   is advisory while `ignoreBuildErrors` is still on; do not treat a green run
-   as proof that your types are clean.
+6. CI runs the Frontend, Worker, UI and Sweep jobs on every pull request.
+   Typecheck is advisory while `ignoreBuildErrors` is still on; do not treat
+   a green run as proof that your types are clean.
 
 Reviewers look for: the Arabic string, the token instead of a hex colour, the
 primitive instead of new markup, an `aria-label` on the icon button, and a
