@@ -4070,6 +4070,7 @@ export default {
       if (request.method === "POST" && url.pathname === "/v1/admin/announcements") {
         const session = await requireUser(request, env, ctx);
         if (!session) return json({ error: "Authentication required" }, 401, origin, log);
+        if (!rateLimitUser(session.user.id, "announcements_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const resolution = scope.ok && scope.kind === "scoped" ? scope.resolution : null;
         if (!resolution) return json({ error: "Authentication required" }, 401, origin, log);
         const parsed = parseAnnouncementInput(await readJson(request).catch(() => null));
@@ -4102,6 +4103,9 @@ export default {
       if (request.method === "POST" && url.pathname === "/v1/exports") {
         const session = await requireUser(request, env, ctx);
         if (!session) return json({ error: "Authentication required" }, 401, origin, log);
+        // Each queued export is a build job and an R2 object; meter it per
+        // user before any row is written.
+        if (!rateLimitUser(session.user.id, "exports_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const resolution = scope.ok && scope.kind === "scoped" ? scope.resolution : null;
         if (!resolution) return json({ error: "Authentication required" }, 401, origin, log);
         const parsed = parseExportRequest(await readJson(request).catch(() => null));
@@ -4153,6 +4157,12 @@ export default {
       if (request.method === "POST" && url.pathname === "/v1/attempts") {
         const session = await requireUser(request, env, ctx);
         if (!session) return json({ error: "Authentication required" }, 401, origin, log);
+        // Ingest writes a row per item plus derived counters. Meter the burst
+        // per user and the day against the plan's ingest budget, before the
+        // body is read: this route previously carried no meter at all, so one
+        // account could spend the instance's whole D1 write day here.
+        if (!rateLimitUser(session.user.id, "attempts_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        if (!(await dailyWriteCountOk(env, "ingest", planLimits().ingestDailyWriteCap))) return json({ error: "Daily ingest limit reached", code: "ingest_daily_cap" }, 429, origin, log);
         // Answering happens IN a semester: the attempt, the score and the
         // histogram are all keyed by it, and `semester_id` is NOT NULL on every
         // one of those tables. A batch-level scope has nowhere to put the row,
@@ -4187,6 +4197,7 @@ export default {
           items,
           nowMs: now(),
         });
+        if (applied.inserted > 0) await bumpDailyCounter(env, "ingest", applied.inserted);
         return json({ ok: true, ...applied, refused: [...refused, ...applied.refused] }, 200, origin, log);
       }
 
@@ -4234,6 +4245,10 @@ export default {
       if (request.method === "POST" && url.pathname === "/v1/reviews") {
         const session = await requireUser(request, env, ctx);
         if (!session) return json({ error: "Authentication required" }, 401, origin, log);
+        // Same ingest meter as /v1/attempts: one row per accepted review plus
+        // the card update, previously unmetered.
+        if (!rateLimitUser(session.user.id, "reviews_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        if (!(await dailyWriteCountOk(env, "ingest", planLimits().ingestDailyWriteCap))) return json({ error: "Daily ingest limit reached", code: "ingest_daily_cap" }, 429, origin, log);
         const body = await readJson(request).catch(() => null);
         if (!Array.isArray(body?.reviews)) return json({ error: "reviews must be an array", code: "invalid_body" }, 400, origin, log);
         if (body.reviews.length > REVIEW_BATCH_MAX) {
@@ -4258,6 +4273,7 @@ export default {
           reviews: parsed,
           nowMs: now(),
         });
+        if (applied.accepted > 0) await bumpDailyCounter(env, "ingest", applied.accepted);
         return json({
           ok: true,
           accepted: applied.accepted,

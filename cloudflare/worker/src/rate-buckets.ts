@@ -226,6 +226,19 @@ export const RATE_LIMIT_MAX = {
   "mcp:register": 60,
   "mcp:authorize": 60,
   "mcp:token": 60,
+  // Authenticated ingest (POST /v1/attempts, POST /v1/reviews). One POST per
+  // finished session / outbox flush, so 30/min per user is far above a real
+  // device reconnecting with a backlog, while one account can no longer loop
+  // 200-item batches at whatever rate it likes. The daily row budget behind
+  // these is `ingestDailyWriteCap` in plan-limits.ts; this bucket only stops
+  // the burst.
+  "attempts_user": 30,
+  "reviews_user": 30,
+  // Queueing an .apkg export (POST /v1/exports) starts a build job. A student
+  // exports occasionally; 6/min stops a queue-flooding loop.
+  "exports_user": 6,
+  // Posting an announcement is a staff action with a D1 write behind it.
+  "announcements_user": 12,
 } as const;
 
 /** Every bucket a route may spend. Derived from the table so the two cannot
