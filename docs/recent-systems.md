@@ -1,0 +1,105 @@
+# Recent systems (dev)
+
+What landed on `dev` in the December 2026 polish rounds, where it lives in
+the code, and what is still unproven. Each section names its canonical
+deeper document where one exists; this page is the map, not a replacement.
+
+## Next-action strips
+
+Every study hub now opens with one clear next step, computed from data the
+client already has — no new backend. The shared shell is
+`NextActionStrip` (`src/components/osler/next-action-strip.tsx`), placed
+below the hub content:
+
+| Hub | Signal |
+| --- | --- |
+| Q-Bank | Resume the in-progress session; weakest topic (below 80% over at least 3 attempts) as a direct drill |
+| Quiz / Written | Resume a saved draft; weakest-topic drill |
+| Flashcards | SRS due counts (overdue / today / new) with a direct due session |
+| OSCE | Resume an unfinished station (returns to the pack's first station — pre-existing behaviour) |
+| Library | Continue reading at the saved position (books; articles keep no position) |
+| Video | Resume at the saved watch position |
+
+Tones: `warning` for work in progress or due, `primary` for a suggestion
+with nothing started, `neutral` for the quieter weakest-topic card. All
+copy ships in English and Arabic together, with 44px touch targets,
+accessible names, and reduced-motion support.
+
+## Cohorts
+
+Cohort (batch) tenancy is implemented and tested locally end to end:
+migration `0044_cohort_native_scope.sql` brings existing instances onto
+the seam (tables plus membership backfill), the authz matrix passes
+99/99, and `/c/<batch>` was verified in a local browser in Arabic and
+English. Canonical detail: [`cohort-tenancy.md`](./cohort-tenancy.md).
+Operational launch (wildcard DNS/TLS, Google/Turnstile on cohort hosts,
+`_redirects` edge behaviour, email delivery) still needs a real deploy
+and is documented there as deferred, not done.
+
+## Sync: delta push
+
+Push responses no longer echo merged records back (the response is
+`{updatedAt}` per kind), and heavy kinds delta-push against a persisted
+hash baseline (`src/lib/osler/sync-baseline.ts`): only changed records
+upload, dirty tracking survives reload, and the 409 optimistic-concurrency
+check is unchanged. No stored-data format changed, delta never deletes,
+and old instances keep working with either client. Covered by
+`test:sync-delta` and `test:sync-protocol` in `prebuild`.
+
+## Feature flags, config, themes
+
+Every flag and config switch is catalogued in
+[`feature-flags.md`](./feature-flags.md). Themes were isolated out of
+config into `src/lib/osler/themes.ts`; `public/osler.config.json` shrank
+from 518 to 101 lines with full backward compatibility (`themes.custom`
+replaces the set, absence means built-ins). The nbme/UWorld skin is a
+theme and is untouched by the split.
+
+## Agent operations CLI
+
+One entry point, `scripts/osler.mjs`, covers setup, local deploy,
+migrations, content publishing, backup/restore, and health checks, with
+`--help`, examples, dry-run by default, `--confirm` for remote actions,
+`--json` output, and unified exit codes. Index:
+[`agent-operations.md`](./agent-operations.md).
+
+## Native app and guided wizard
+
+The native Instance Manager gained readiness checks (health, secrets,
+redeploy) and a four-step guided setup wizard in plain language, Arabic
+and English, with immediate validation and a real device check. The
+wizard is honest that the publishing step is not wired yet; the upgrade
+run is wired but unproven against a live bucket until a trial deploy.
+See [`desktop-app.md`](./desktop-app.md) and
+`native-instance-manager/STATE.md`.
+
+## Admin assistant
+
+The in-panel assistant runs the same MCP tools as external clients, with
+reads immediate and every write a signed proposal the admin confirms with
+exact arguments. On top of that: per-page contextual quick actions, a
+before/after diff preview before confirmation (secrets redacted),
+proactive alerts on first open (stale tickets, error spikes; counts and
+ages only, no polling), conversation search and Markdown/text export
+(pending proposals are never exported, protecting the confirmation
+token), readable thinking/tool status in Arabic and English, and undo for
+the five reversible actions — itself a new signed proposal through the
+normal confirmation path, never a direct execution.
+
+## Accessibility
+
+Measured, then fixed, then locked in with prebuild audits: every form
+control has an accessible name (413/413; `audit:form-labels`), touch
+targets reach 44px on coarse pointers without changing the visual size
+(`audit:touch-focus`), a 2px `:focus-visible` outline covers elements
+without their own ring, and one roving-focus helper drives all tab and
+radio groups (arrows, Home/End, RTL-aware, automatic activation;
+`audit:tab-semantics`, `test:roving-focus`). RTL disclosure chevrons
+mirror correctly, guarded by `audit:rtl-icons`.
+
+## Documentation discipline
+
+`audit:claim-text` runs first in `prebuild`: every check script must
+carry a CLAIM line stating what it proves, so a missing claim fails in
+seconds before merge instead of reddening CI after it. Pull requests
+carry proper descriptions — what changed, why, and how it was verified.

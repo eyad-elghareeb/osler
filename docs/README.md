@@ -28,6 +28,7 @@ This folder contains the complete documentation for the Osler medical study plat
 
 | Document | Audience | Description |
 | --- | --- | --- |
+| [`recent-systems.md`](./recent-systems.md) | Everyone / Developers | Map of the December 2026 dev systems: next-action strips, cohorts, sync delta push, flags/themes, agent CLI, native wizard, admin assistant, accessibility — and what is still unproven. |
 | [`architecture.md`](./architecture.md) | Everyone / Developers | System architecture with Mermaid diagrams: components, data, content/qid, auth/sync and exam flows, security boundaries. |
 | [`overview.md`](./overview.md) | Everyone | Engine catalog, platform capabilities, technology stack and repository layout moved out of the root README. |
 | [`agent-setup.md`](./agent-setup.md) | AI agents & operators | Prompt-ready checklist for "set up an Osler instance for me", with guardrails and links to the canonical steps. |
