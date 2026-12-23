@@ -67,6 +67,17 @@ describe("the Gemini proxy endpoint is an allowlist", () => {
     }
   });
 
+  it("routes decisions to its own POST path, not the models list", () => {
+    // The allowlist alone does not reach the upstream: the route's POST guard
+    // decides which endpoints are forwarded and everything else falls into the
+    // GET /models branch. `decisions` sat on the allowlist while that guard
+    // still excluded it, so a decisions call came back as a model list.
+    expect(indexSource).toContain(
+      "/^(generateContent|streamGenerateContent|countTokens|decisions)$/.test(endpoint)",
+    );
+    expect(indexSource).toContain("`${gatewayBase}/decisions`");
+  });
+
   it("is the check the route actually uses", () => {
     // A route that reads body.endpoint without the guard is the regression
     // this pins; the fallback keeps a harmless unknown value from 400ing.

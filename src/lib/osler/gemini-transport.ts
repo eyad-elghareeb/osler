@@ -77,6 +77,8 @@ export async function geminiRequest(call: GeminiCall): Promise<Response> {
   const model = encodeURIComponent(call.model || "");
   const direct = call.endpoint === "models"
     ? `${geminiApiBase()}/models`
+    : call.endpoint === "decisions"
+      ? `${geminiApiBase()}/decisions`
     : `${geminiApiBase()}/models/${model}:${call.endpoint}${
         call.endpoint === "streamGenerateContent" ? "?alt=sse" : ""
       }`;

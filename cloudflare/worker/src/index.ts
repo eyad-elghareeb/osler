@@ -3921,7 +3921,7 @@ export default {
           "content-type": "application/json",
           "x-goog-api-key": decryptedKey,
         };
-        if (!/^(generateContent|streamGenerateContent|countTokens)$/.test(endpoint)) {
+        if (!/^(generateContent|streamGenerateContent|countTokens|decisions)$/.test(endpoint)) {
           const r = await upstream(`${gatewayBase}/models`, { method: "GET", headers: upstreamHeaders });
           if (!r) return json({ error: "Gemini request timed out" }, 504, origin, log);
           return new Response(r.body, { status: r.status, headers: { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });

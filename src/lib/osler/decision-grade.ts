@@ -205,6 +205,8 @@ export async function gradeWithDecisions(options: {
   rubric: string[];
   userAnswer: string;
   signal?: AbortSignal;
+  /** Key typed on this device, for the direct path when there is no proxy session. */
+  localKey?: string;
 }): Promise<{ evaluation?: WrittenEvaluation; failure?: { kind: DecisionFailureKind; message: string } }> {
   const request = buildDecisionRequest(options);
   const response = await geminiRequest({
@@ -212,6 +214,7 @@ export async function gradeWithDecisions(options: {
     model: DECISION_MODEL,
     body: request,
     signal: options.signal,
+    localKey: options.localKey,
   });
   const text = await response.text();
   let payload: unknown = null;

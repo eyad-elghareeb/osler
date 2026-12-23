@@ -19,7 +19,7 @@
  * The module is bundled with esbuild the way the app and the other script tests
  * load it, so this runs the real source rather than a copy.
  */
-const CLAIM = "runs: the Decisions API request builder, its answer mapping and its failure classifier, over stubbed responses";
+const CLAIM = "runs: the Decisions API request builder, its answer mapping, its failure classifier and its direct-key transport routing, over stubbed responses";
 import esbuild from "esbuild";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -156,6 +156,42 @@ check("anything else is other, and carries the upstream message", () => {
   eq(failure.kind, "other", "kind");
   ok(failure.message.includes("internal"), "the upstream message has to survive");
 });
+
+// The direct-key path, with fetch stubbed: a student with a key typed on this
+// device and no proxy session must reach POST {base}/decisions with that key.
+// This is the half the mapping checks cannot see - the endpoint kind existed
+// in the type while the transport still built models/{model}:decisions and
+// the grader never handed the key over, so every local-key call failed as a
+// key problem that was not one.
+{
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    return new Response(
+      JSON.stringify({ answers: { c0: { type: "noul", noul: 0.9 }, score: { type: "score", score: 3 } } }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+  try {
+    const result = await mod.gradeWithDecisions({
+      question: "Q",
+      rubric: ["Names the mechanism"],
+      userAnswer: "U",
+      localKey: "test-key",
+    });
+    check("a local key reaches POST /decisions, not models/{model}:decisions", () => {
+      eq(calls.length, 1, "one upstream call");
+      ok(calls[0].url.endsWith("/v1beta/decisions"), `url was ${calls[0].url}`);
+      eq(calls[0].init.method, "POST", "method");
+      eq(calls[0].init.headers["x-goog-api-key"], "test-key", "the device key is sent");
+      eq(JSON.parse(calls[0].init.body).model, "gemini-decision-2", "model in body");
+      eq(result.evaluation?.score, 75, "the verdict maps back");
+    });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
 
 console.log(failures === 0 ? "\ntest:decision-grade - ok" : `\ntest:decision-grade - ${failures} failure(s)`);
 process.exit(failures === 0 ? 0 : 1);

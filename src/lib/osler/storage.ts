@@ -3229,8 +3229,13 @@ async function hydrateQuizSettings(): Promise<void> {
     // A save that predates the grading mode (or carries junk) has made no
     // choice, so it reads as the instance default
     // (`defaults.ai.writtenGradeMode`, itself defaulting to fast). An
-    // explicit student choice is stored as "fast"/"full" and is kept.
-    if (raw?.writtenGradeMode !== "full" && raw?.writtenGradeMode !== "fast") {
+    // explicit student choice is stored as "fast"/"full"/"decisions" and is
+    // kept - discarding "decisions" here would silently un-choose it on reload.
+    if (
+      raw?.writtenGradeMode !== "full" &&
+      raw?.writtenGradeMode !== "fast" &&
+      raw?.writtenGradeMode !== "decisions"
+    ) {
       cachedQuizSettings.writtenGradeMode = defaultWrittenGradeMode();
     }
     // Only now is the store hydrated. Setting this before the read meant a

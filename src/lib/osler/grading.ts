@@ -304,6 +304,7 @@ export async function gradeWithAI(options: GradeOptions): Promise<WrittenEvaluat
       rubric: rubricText(options.rubric) ?? [],
       userAnswer: options.userAnswer,
       signal: options.signal,
+      localKey: apiKey,
     });
     if (decision.evaluation) return decision.evaluation;
     if (decision.failure?.kind !== "unavailable") {
@@ -313,7 +314,14 @@ export async function gradeWithAI(options: GradeOptions): Promise<WrittenEvaluat
     // and the student asked for the cheap path.
   }
   const model = getSelectedModel();
-  const mode: WrittenGradeMode = options.mode ?? DEFAULT_WRITTEN_GRADE_MODE;
+  // Reaching here with mode "decisions" means the Decisions model was
+  // unavailable and the call fell through above: the text model runs in fast
+  // mode, as the comment there promises, not in the full-prose shape the
+  // "decisions" value would otherwise select below.
+  const mode: WrittenGradeMode =
+    (options.mode ?? DEFAULT_WRITTEN_GRADE_MODE) === "decisions"
+      ? "fast"
+      : (options.mode ?? DEFAULT_WRITTEN_GRADE_MODE);
 
   const userPrompt = buildUserPrompt(
     options.question,
