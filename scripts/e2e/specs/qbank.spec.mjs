@@ -665,9 +665,16 @@ export const qbankSpec = {
         await send("mouseReleased", startX + 40, 0.08, { button: "left", clickCount: 1 });
         await cdp.detach().catch(() => {});
         const velocity = await observedVelocity(page);
-        await page.waitForTimeout(900);
-
-        const stillThere = await sheet.count();
+        // Poll for the sheet to leave: the fly-out spring plus Radix's
+        // unmount hold outlast a fixed 900ms on a loaded runner, and a
+        // sheet still leaving is not a sheet that snapped back. A sheet
+        // that is still there at the deadline snapped back, by name.
+        let stillThere = await sheet.count();
+        const dismissDeadline = Date.now() + 15_000;
+        while (stillThere && Date.now() < dismissDeadline) {
+          await page.waitForTimeout(250);
+          stillThere = await sheet.count();
+        }
         if (stillThere) {
           throw new Error(`a 40px flick at an observed ${velocity}px/s did not dismiss the sheet: the velocity half of the rule is not firing`);
         }
@@ -726,9 +733,18 @@ export const qbankSpec = {
         // already gone in the frame before the click, the exit had finished.
         for (let attempt = 1; attempt <= 3; attempt++) {
           const { sheet, details } = await openTrackerPreview(page);
-          const openX = Math.round((await sheet.boundingBox()).x);
-          const box = await sheet.boundingBox();
-          const detailsBox = await details.boundingBox();
+          // Rects read straight from the DOM: locator.boundingBox() waits
+          // for the element to be stable, and under load the sheet's own
+          // settle animation outlasted its 30s timeout - the flow failed
+          // measuring a box it only needed coordinates from.
+          const rectOf = (locator) => locator.evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            return { x: r.x, y: r.y, width: r.width, height: r.height };
+          }).catch(() => null);
+          const box = await rectOf(sheet);
+          if (!box) throw new Error("the preview sheet has no box to drag");
+          const openX = Math.round(box.x);
+          const detailsBox = await rectOf(details);
           if (!detailsBox) throw new Error("the details control has no box to reopen from");
 
           // Sample the surface every frame across the swipe and the reopen.

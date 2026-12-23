@@ -219,7 +219,10 @@ export const accountSpec = {
         const dialog = page.locator('[role="dialog"], [role="alertdialog"]').first();
         await dialog.waitFor({ timeout: 60_000 });
         const start = dialog.getByRole("button", { name: /study\s+\d+\s+cards?/i }).first();
-        if (!(await start.count())) {
+        // The sheet paints before the deck count it labels the start
+        // control with; counting once read that gap as no control.
+        const startShown = await start.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
+        if (!startShown) {
           throw new Error("the deck session sheet offers no start control, so grading cannot be reached");
         }
         const before = await storeRowCount(page, "flashcardReviews");
@@ -231,9 +234,14 @@ export const accountSpec = {
         await page.keyboard.press(" ");
         await page.waitForTimeout(700);
         await page.keyboard.press("1");
-        await page.waitForTimeout(1_200);
-
-        const after = await storeRowCount(page, "flashcardReviews");
+        // Poll the store: the review write is async and a fixed sleep
+        // under load sampled before it landed.
+        let after = await storeRowCount(page, "flashcardReviews");
+        const gradeDeadline = Date.now() + 20_000;
+        while (after <= before && Date.now() < gradeDeadline) {
+          await page.waitForTimeout(400);
+          after = await storeRowCount(page, "flashcardReviews");
+        }
         if (after < 0) throw new Error("the app has no flashcardReviews store, so no review could be written");
         if (after <= before) {
           throw new Error(`rating a card wrote no review record (${before} before, ${after} after): the card moved and the schedule did not`);
