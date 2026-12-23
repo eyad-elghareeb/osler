@@ -239,6 +239,12 @@ export const qidSurfacesSpec = {
       name: "the UWorld session bar says which question this is, with its word",
       covers: ["/qbank"],
       role: "student",
+      // The bar retreats its secondary line (the labelled number) below a
+      // 1180px container (uworld.css), and at the default 1280 viewport the
+      // bar itself is narrower than that - so the number was display:none
+      // and innerText read "Item 1 of 6" on a bar that carries it. Measure
+      // at a width where the line is on screen.
+      viewport: { width: 1600, height: 900 },
       async run({ page }) {
         await seedUworldSkin(page);
         await startPack(page);
@@ -262,6 +268,7 @@ export const qidSurfacesSpec = {
       name: "a pack with no numbers falls back to the local id, and says it is local",
       covers: ["/qbank"],
       role: "student",
+      viewport: { width: 1600, height: 900 },
       async run({ page }) {
         await servePack(page, PACK_PATH, withoutNumbers);
         await seedUworldSkin(page);

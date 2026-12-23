@@ -99,7 +99,7 @@ export const studioSpec = {
           throw new Error(`the OSCE hub does not list the shipped station "${STATION}": ${shown}`);
         }
         await station.click();
-        const start = page.getByRole("button", { name: /^\s*start station\s*$/i }).first();
+        const start = page.getByRole("button", { name: /^\s*(start station|enter consultation room)\s*$/i }).first();
         if (await start.count()) {
           await start.click();
         }

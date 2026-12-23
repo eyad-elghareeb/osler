@@ -71,44 +71,27 @@ async function descend(page, { attempts = 3 } = {}) {
 /** Open the fixture draft and wait for the editor to hold its body. */
 async function openDraft(page, { timeout = 60_000, world } = {}) {
   await loadStudio(page, { timeout });
-  // Search is the honest way in: the category browser nests folders one level
-  // deeper (Q-Bank -> "Q-Bank · drafts"), and the studio's own search box
-  // reaches the object in one step, which is what an author does.
-  // The search field is a command-palette: the button opens it, the textbox
-  // arrives with it.
-  const openSearch = page.getByRole("button", { name: /search content/i }).first();
-  if (!(await openSearch.count())) throw new Error("the studio has no search control");
-  await openSearch.click();
-  const search = page.getByRole("textbox").first();
-  await search.waitFor({ timeout: 10_000 });
-  await search.fill("Acute coronary");
-  await page.waitForTimeout(1_200);
-  // The palette indexes shipped FILES, not DB titles: the qbank row reads
-  // "Acute Coronary [qbank] Cardiology / questions.json", while the library
-  // and PDF rows read "acute-coronary-syndrome.md". getByText(DRAFT_TITLE)
-  // ("Acute coronary syndrome") matches NO row, so this waited out its
-  // timeout with the palette open - deterministically for the content
-  // admin, and by race for the super admin. Pick the qbank option row.
-  const row = page.locator('[role="option"]').filter({ hasText: /\[qbank\]/i }).first();
+  // The managed draft, by the id the studio itself puts in the URL
+  // (content-studio.tsx: /admin/content?id=<object id>). The search palette
+  // indexes shipped FILES, so its qbank row opens the raw questions.json -
+  // where a content admin cannot edit at all (content-editor.tsx canEdit:
+  // raw mode is super-admin only) and there is no Save draft to wait for.
+  // These flows are about the managed draft's autosave and capability
+  // gates, so they open the managed object.
+  await page.goto(`${BASE}/admin/content?id=obj-draft`, { waitUntil: "domcontentloaded", timeout });
+  const save = page.getByRole("button", { name: /save draft|حفظ المسودة/i }).first();
   try {
-    await row.waitFor({ timeout });
+    await save.waitFor({ timeout });
   } catch {
-    // A draft that never appears is either absent from the list or filtered
-    // out for this role. Say which by printing what the palette showed and
-    // what the app actually asked for.
     const panel = (await page.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 400);
     const calls = (world?.calls || [])
       .filter((c) => c.path.includes("/admin/content"))
       .slice(-4)
       .map((c) => `${c.method} ${c.path}${c.search || ""}`);
     throw new Error(
-      `"${DRAFT_TITLE}" never appeared in the studio after ${timeout}ms. Screen: ${panel} | content requests: ${calls.join(" ; ") || "(none)"}`,
+      `the managed draft "${DRAFT_TITLE}" never offered Save draft after ${timeout}ms. Screen: ${panel} | content requests: ${calls.join(" ; ") || "(none)"}`,
     );
   }
-  // A palette row opens on a single click (search-modal onClick).
-  await row.click();
-  const save = page.getByRole("button", { name: /save draft|حفظ المسودة/i }).first();
-  await save.waitFor({ timeout });
   return { save };
 }
 

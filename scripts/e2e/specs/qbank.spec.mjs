@@ -168,7 +168,10 @@ async function progressRecord(page, key) {
 async function openTrackerPreview(page) {
   await seedAttemptOnFixture(page);
   await page.goto(`${BASE}/qbank/?tab=tracker`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-  const packRow = page.getByRole("button", { name: new RegExp(CONTENT_FIXTURE.packTitle, "i") }).first();
+  // The tracker row is a treeitem (tracker-tree.tsx), not a button: asking
+  // for a button named for the pack matched nothing on a correctly rendered
+  // tracker, and three sheet flows waited out their timeouts on it.
+  const packRow = page.getByRole("treeitem", { name: new RegExp(CONTENT_FIXTURE.packTitle, "i") }).first();
   // A bare locator timeout here hid the cause for three flows: the seeded
   // attempt leaves an active session, and auto-restore used to pull the
   // ?tab=tracker arrival back into the quiz, so the hub never painted. If
@@ -536,14 +539,16 @@ export const qbankSpec = {
         // /tracker/i control" was true and meant nothing: the flow was looking
         // for a control on a screen that does not have it.
         await page.goto(`${BASE}/qbank/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-        const trackerTab = page.getByRole("button", { name: /^tracker$/i }).first();
+        // The hub tabs are role="tab" (home-view.tsx), and the tracker tab's
+        // name carries its in-progress badge when one exists.
+        const trackerTab = page.getByRole("tab", { name: /^tracker\b/i }).first();
         await trackerTab.waitFor({ timeout: 60_000 });
         await trackerTab.click();
         await page.waitForTimeout(900);
         const trackerPane = page.locator('[data-walkthrough="qbank-tracker"]');
         if (!(await trackerPane.count())) throw new Error("the tracker tab did not open the tracker pane");
 
-        const examsTab = page.getByRole("button", { name: /^exams$/i }).first();
+        const examsTab = page.getByRole("tab", { name: /^exams\b/i }).first();
         if (!(await examsTab.count())) {
           // Exams is gated behind a flag; without it the row is Content, Create
           // and Tracker, and asserting a fourth tab would be asserting a build
@@ -642,7 +647,13 @@ export const qbankSpec = {
         await startPointerTrace(page);
         await page.mouse.move(startX, y);
         await page.mouse.down();
-        await page.mouse.move(startX + 40, y, { steps: 2 });
+        // Stepped with a frame between moves: one instant 40px jump gives
+        // the hook a single sample pair at one timestamp - velocity zero,
+        // however fast the hand was. 40px over ~50ms is the flick.
+        for (let step = 1; step <= 4; step++) {
+          await page.mouse.move(startX + step * 10, y);
+          await page.waitForTimeout(16);
+        }
         await page.mouse.up();
         const velocity = await observedVelocity(page);
         await page.waitForTimeout(900);
@@ -727,12 +738,16 @@ export const qbankSpec = {
           };
           requestAnimationFrame(tick);
         });
+        const detailsBox = await details.boundingBox();
+        if (!detailsBox) throw new Error("the details control has no box to reopen from");
+        // clickAt is stamped at the click, not before it: stamped earlier,
+        // the exit's own frames at the edge counted as the reopen
+        // restarting there. And the click lands during the exit - waiting
+        // for data-state=closed first lets the exit finish, after which a
+        // reopen from the edge is the correct behaviour, not the defect.
         await page.evaluate(() => {
           window.__e2eClickAt = window.__e2eFrames.length;
         });
-        await page.waitForFunction(() => document.querySelector('[data-slot="sheet-content"]')?.getAttribute("data-state") === "closed", null, { timeout: 5_000 }).catch(() => {});
-        const detailsBox = await details.boundingBox();
-        if (!detailsBox) throw new Error("the details control has no box to reopen from");
         await page.mouse.click(detailsBox.x + detailsBox.width / 2, detailsBox.y + detailsBox.height / 2);
         await page.waitForTimeout(900);
         const frames = await page.evaluate(() => ({ xs: window.__e2eFrames, clickAt: window.__e2eClickAt, width: window.innerWidth }));

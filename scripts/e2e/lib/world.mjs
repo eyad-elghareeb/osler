@@ -502,7 +502,10 @@ export function answer(route, url, world, role, overrides = {}) {
   if (itemMatch && method === "GET") {
     const id = decodeURIComponent(itemMatch[1]);
     const item = world.content.find((c) => c.id === id) || world.content[0];
-    return jsonBody(route, 200, JSON.stringify({ ...item, id, body: world.draftBody }));
+    // Same shaping as the list above: a content admin edits their own work,
+    // and the editor's canEdit reads created_by off this object.
+    const shaped = role === "content_admin" ? { ...item, created_by: USERS.content_admin.id } : item;
+    return jsonBody(route, 200, JSON.stringify({ ...shaped, id, body: world.draftBody }));
   }
 
   // ── Pipeline (the publishing flow already covered by run.mjs keeps its shape) ──
@@ -947,6 +950,16 @@ export function answer(route, url, world, role, overrides = {}) {
   // section branches on.
   if (path.endsWith("/v1/account/gemini-key")) {
     return jsonBody(route, 200, JSON.stringify({ apiKey: null, model: null, maxWait: null, hasKey: false }));
+  }
+
+  // POST /v1/account/gemini/proxy -> the raw Gemini response
+  // (admin-api.ts geminiApi.proxy/test, gemini-transport.ts). The AI settings
+  // screen lists models through it on open; unstubbed, that read 404'd and
+  // the run-level assertion failed a suite whose flows had all passed. No
+  // key is saved for this account, so the honest upstream answer is the
+  // models list shape with nothing in it.
+  if (path.endsWith("/v1/account/gemini/proxy")) {
+    return jsonBody(route, 200, JSON.stringify({ models: [] }));
   }
 
   // GET /v1/admin/ai/assistant/conversation -> `{messages, updatedAt}`

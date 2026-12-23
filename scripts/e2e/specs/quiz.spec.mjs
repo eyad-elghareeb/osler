@@ -1485,9 +1485,16 @@ export const quizSpec = {
           page.evaluate((ids) => {
             const out = {};
             for (const id of ids) {
+              // Two action bars are mounted (desktop footer, touch footer);
+              // the hidden one's boxes are all zero, and measuring it at
+              // phone width reported a bar that never moved because it was
+              // never on screen. Measure the visible twin.
               const el = id === "qbank-option-first"
                 ? [...document.querySelectorAll('[role="radiogroup"] [role="radio"]')].find((r) => !r.closest('[aria-hidden="true"]'))
-                : document.querySelector(`[data-walkthrough="${id}"]`);
+                : [...document.querySelectorAll(`[data-walkthrough="${id}"]`)].find((c) => {
+                    const r = c.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0;
+                  }) || null;
               if (!el) {
                 out[id] = null;
                 continue;
@@ -1559,13 +1566,15 @@ export const quizSpec = {
             const closeSettings = page.getByRole("button", { name: /^\s*close quiz settings|إغلاق إعدادات/i }).first();
             if (await closeSettings.count()) await closeSettings.click({ timeout: 10_000 });
             else settingsNotes.push(`${tag}: no close control on the settings panel`);
-            await page.waitForTimeout(500);
-            if (await dock().count()) {
-              await settingsTrigger(page).click({ timeout: 10_000 }).catch(() => {});
-              await page.waitForTimeout(500);
-              if (await dock().count()) settingsNotes.push(`${tag}: the settings panel stayed open`);
-              else settingsNotes.push(`${tag}: the panel closed on the trigger, not on its close control`);
-            }
+            // The dock exits on a spring, so it is still in the DOM 500ms
+            // after the close click; re-clicking the trigger then REOPENS it,
+            // and it covers the submit button the flow clicks next. Wait for
+            // the exit to finish instead of sampling it.
+            const closed = await dock()
+              .waitFor({ state: "detached", timeout: 10_000 })
+              .then(() => true)
+              .catch(() => false);
+            if (!closed) settingsNotes.push(`${tag}: the settings panel stayed open`);
           } catch (e) {
             // A missing accessible name is the defect this flow now exists to
             // catch, so it leaves the flow red instead of becoming a note.
@@ -1591,8 +1600,33 @@ export const quizSpec = {
             return true;
           });
           if (!picked) throw new Error(`${tag}: no visible choice group to answer`);
-          const submit = page.locator('[data-walkthrough="qbank-submit"]');
-          if ((await submit.count()) && !(await submit.isDisabled())) await submit.click();
+          // Desktop submit, or the touch primary wearing its Submit label:
+          // at phone width qbank-submit is the hidden desktop footer's, and
+          // clicking it waits out the timeout on a display:none box.
+          const submit = page
+            .locator('[data-walkthrough="qbank-submit"]:visible, [data-walkthrough="qbank-next"]:visible')
+            .filter({ hasText: /submit/i })
+            .first();
+          if ((await submit.count()) && !(await submit.isDisabled())) {
+            try {
+              await submit.click({ timeout: 10_000 });
+            } catch {
+              const state = await submit
+                .evaluate((el) => {
+                  const r = el.getBoundingClientRect();
+                  const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+                  return {
+                    disabled: el.disabled === true,
+                    box: [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)],
+                    covering: top && top !== el && !el.contains(top)
+                      ? `${top.tagName.toLowerCase()}.${String(top.className).slice(0, 60)}`
+                      : null,
+                  };
+                })
+                .catch(() => null);
+              throw new Error(`${tag}: the submit control could not be clicked after answering: ${JSON.stringify(state)}`);
+            }
+          }
           await page.waitForTimeout(900);
 
           const after = await measure(page);
@@ -1628,8 +1662,11 @@ export const quizSpec = {
               `; status row y ${yOf(before, "qbank-choices-status")} -> ${yOf(after, "qbank-choices-status")}`,
           );
 
-          // The primary keeps one label in tutor mode, whatever the state.
-          if (before["qbank-next"] && after["qbank-next"] && before["qbank-next"].label !== after["qbank-next"].label) {
+          // The desktop primary keeps one label in tutor mode, whatever the
+          // state. The touch primary IS the submit slot - "Submit Answer"
+          // becomes "Next Question" in the same flex-1 box, with nothing to
+          // its right to move; its box stability is measured above.
+          if (tag === "desktop" && before["qbank-next"] && after["qbank-next"] && before["qbank-next"].label !== after["qbank-next"].label) {
             problems.push(`${tag}: the primary's label changed from "${before["qbank-next"].label}" to "${after["qbank-next"].label}"`);
           }
 

@@ -237,7 +237,10 @@ const voiceSaveFlow = {
     // whole thing, which is how a screen ends up with two answers to one value.
     const saves = await page.evaluate(() => {
       const nameOf = (b) => ((b.getAttribute("aria-label") || b.textContent || "").replace(/\s+/g, " ").trim().toLowerCase());
-      const all = [...document.querySelectorAll("button")].filter((b) => nameOf(b).startsWith("save"));
+      // The config Save only ("Save" / "Save changes"). "Save key" writes the
+      // instance API key through its own endpoint, not this config object, so
+      // counting it made a correct screen read as two Saves for one object.
+      const all = [...document.querySelectorAll("button")].filter((b) => /^(save|save changes|حفظ|حفظ التغييرات)$/.test(nameOf(b)));
       return { count: all.length, labels: all.map(nameOf), disabled: all.map((b) => b.disabled) };
     });
     if (!saves.count) throw new Error("the voice panel has no Save control");
@@ -247,7 +250,7 @@ const voiceSaveFlow = {
           `each one looks authoritative for its own card while saving all of them`,
       );
     }
-    const save = page.getByRole("button", { name: /^\s*save/i }).first();
+    const save = page.getByRole("button", { name: /^\s*(save|save changes|حفظ|حفظ التغييرات)\s*$/i }).first();
     // The button must never be disabled for being clean (a wrong dirty
     // comparison would then be an admin who cannot save at all). What the
     // screen owes is to SAY that something is pending.
@@ -339,7 +342,7 @@ const voiceSaveFlow = {
     // no-op that the flow read as the app refusing to reset the rate.
     await page.getByLabel(/Metered rate/i).first().fill("200000");
     await page.waitForTimeout(400);
-    await page.getByRole("button", { name: /^\s*save/i }).first().click();
+    await page.getByRole("button", { name: /^\s*(save|save changes|حفظ|حفظ التغييرات)\s*$/i }).first().click();
     await page.waitForTimeout(1_200);
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.waitForTimeout(1_500);
@@ -472,7 +475,10 @@ const aiSavePlacementFlow = {
       // the corrected layout read as a failure - a check that could not pass.
       const measure = await page.evaluate(() => {
         const nameOf = (b) => (b.getAttribute("aria-label") || b.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
-        const save = [...document.querySelectorAll("button")].find((b) => nameOf(b).startsWith("save"));
+        // The config Save ("Save" / "Save changes"), not "Save key": the key
+        // button sits in the provider row, so finding it first measured that
+        // row and reported the Save covering the provider select beside it.
+        const save = [...document.querySelectorAll("button")].find((b) => /^(save|save changes|حفظ|حفظ التغييرات)$/.test(nameOf(b)));
         if (!save) return { found: false };
         let pinned = null;
         for (let el = save.parentElement; el && el !== document.body; el = el.parentElement) {
@@ -602,7 +608,10 @@ export const settingsSpec = {
         await page.waitForTimeout(1_000);
         if ((await dir(page)) !== "rtl") throw new Error(`the page is still ${(await dir(page)) || "ltr"} after choosing Arabic`);
         await page.reload({ waitUntil: "domcontentloaded" });
-        await page.waitForTimeout(1_500);
+        // Poll, do not sample at a fixed 1.5s: under concurrency hydration
+        // lands after the sample and a persisted RTL reads as lost.
+        const deadline = Date.now() + 30_000;
+        while (Date.now() < deadline && (await dir(page)) !== "rtl") await page.waitForTimeout(250);
         if ((await dir(page)) !== "rtl") throw new Error("Arabic did not survive a reload");
         return "RTL applied and persisted";
       },
