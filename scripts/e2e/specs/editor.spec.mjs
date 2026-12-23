@@ -83,7 +83,13 @@ async function openDraft(page, { timeout = 60_000, world } = {}) {
   await search.waitFor({ timeout: 10_000 });
   await search.fill("Acute coronary");
   await page.waitForTimeout(1_200);
-  const row = page.getByText(DRAFT_TITLE).first();
+  // The palette indexes shipped FILES, not DB titles: the qbank row reads
+  // "Acute Coronary [qbank] Cardiology / questions.json", while the library
+  // and PDF rows read "acute-coronary-syndrome.md". getByText(DRAFT_TITLE)
+  // ("Acute coronary syndrome") matches NO row, so this waited out its
+  // timeout with the palette open - deterministically for the content
+  // admin, and by race for the super admin. Pick the qbank option row.
+  const row = page.locator('[role="option"]').filter({ hasText: /\[qbank\]/i }).first();
   try {
     await row.waitFor({ timeout });
   } catch {
@@ -99,7 +105,8 @@ async function openDraft(page, { timeout = 60_000, world } = {}) {
       `"${DRAFT_TITLE}" never appeared in the studio after ${timeout}ms. Screen: ${panel} | content requests: ${calls.join(" ; ") || "(none)"}`,
     );
   }
-  await row.dblclick();
+  // A palette row opens on a single click (search-modal onClick).
+  await row.click();
   const save = page.getByRole("button", { name: /save draft|حفظ المسودة/i }).first();
   await save.waitFor({ timeout });
   return { save };
@@ -163,7 +170,19 @@ export const editorSpec = {
       route: "/admin/content",
       async run({ page, world }) {
         await openDraft(page, { world });
-        const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+        // Collapsed question rows truncate the stem ("A 52-year-old male
+        // presents with crushing substernal chest p…"), so the ST-elevation
+        // half is not in innerText until expanded - asserting it collapsed
+        // failed a correctly loaded body every time.
+        const expand = page.getByRole("button", { name: /^expand$/i }).first();
+        if (await expand.count()) await expand.click().catch(() => {});
+        let text = "";
+        const bodyDeadline = Date.now() + 30_000;
+        while (Date.now() < bodyDeadline) {
+          text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+          if (text.includes("52-year-old") && /ST-segment elevation/i.test(text)) break;
+          await page.waitForTimeout(500);
+        }
         // The draft is the shipped acute-coronary pack, whose first stem is the
         // 52-year-old with inferior ST elevation. This asserted "58-year-old",
         // which is in the PREVIEW fixture and not in the draft - so a correctly

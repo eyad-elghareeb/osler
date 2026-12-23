@@ -487,7 +487,13 @@ export function filterByView(
   if (!view) return results;
   const kinds = VIEW_KINDS[view];
   if (!kinds) return results;
-  return results.filter((r) => kinds.includes(r.kind));
+  // A ticket hit is never text relevance: the Worker returns one only for a
+  // typed reference ("1042", "Ticket 1042"), which is an explicit request for
+  // that ticket from whichever view the student happens to be on. Narrowing
+  // it by view dropped it on every known view - the bare-number search showed
+  // the question and silently swallowed the ticket it was designed to label
+  // beside it.
+  return results.filter((r) => r.kind === "ticket" || kinds.includes(r.kind));
 }
 
 /** Translate the static catalog titles (settings sections + nav labels). */

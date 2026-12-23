@@ -55,8 +55,21 @@ async function controlByText(page, pattern, what) {
     page.getByRole("option", { name: pattern }).first(),
     page.getByText(pattern).first(),
   ];
-  for (const candidate of candidates) {
-    if (await candidate.count()) return candidate;
+  // Wait for the section, do not sample it once. Sections are code-split
+  // chunks (settings/index.tsx mkSection) and openSection only settles for a
+  // fixed 600ms, so on a loaded machine the chunk lands after the sample:
+  // the dark-theme flow failed with "not in the section" while its own error
+  // listing - taken a beat later - showed Select: Osler (Dark)/(Light)
+  // already on screen. Polling until the control exists (or the deadline
+  // says it never will) is the difference between measuring the screen and
+  // measuring the machine.
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    for (const candidate of candidates) {
+      if (await candidate.count()) return candidate;
+    }
+    if (Date.now() >= deadline) break;
+    await page.waitForTimeout(250);
   }
   const shown = await page.evaluate(() =>
     [...document.querySelectorAll('button,[role="radio"],[role="switch"],[role="option"],label,select')]
@@ -94,9 +107,9 @@ const voicePanelFlow = {
   route: "/settings",
   async run({ page }) {
     await page.goto(`${BASE}/admin/settings`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-    // The admin settings page keeps its section in component state, not in the
-    // URL, so the panel is reached by choosing its rail entry: "AI providers"
-    // (admin.settings.section.aiProviders). A ?section= query is ignored here.
+    // The panel is reached by choosing its rail entry: "AI providers"
+    // (admin.settings.section.aiProviders), which puts ?section=aiProviders
+    // in the URL - the reload below depends on that.
     const rail = page.getByRole("button", { name: /AI providers|مزوّدو الذكاء/i }).first();
     const picked = await rail.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
     if (!picked) {
@@ -190,9 +203,9 @@ const voiceSaveFlow = {
   route: "/settings",
   async run({ page, world }) {
     await page.goto(`${BASE}/admin/settings`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-    // The admin settings page keeps its section in component state, not in the
-    // URL, so the panel is reached by choosing its rail entry: "AI providers"
-    // (admin.settings.section.aiProviders). A ?section= query is ignored here.
+    // The panel is reached by choosing its rail entry: "AI providers"
+    // (admin.settings.section.aiProviders), which puts ?section=aiProviders
+    // in the URL - the reload below depends on that.
     const rail = page.getByRole("button", { name: /AI providers|مزوّدو الذكاء/i }).first();
     const picked = await rail.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
     if (!picked) {
@@ -363,34 +376,47 @@ const adminSectionUrlFlow = {
       throw new Error(`?section=aiProviders did not open the AI providers panel; the page reads ${page.url()}`);
     }
 
-    // 2. A reload keeps it.
+    // 2. A reload keeps it. The panel is data-gated (AiProviderSettingsSection
+    //    renders a spinner until its Promise.all settles), so this waits the
+    //    way step 1 does instead of sampling after a fixed 1.2s: on a loaded
+    //    machine that sample read the spinner and reported "a reload lost
+    //    the panel" with the panel's own URL still in the address bar. The
+    //    URL and the panel are asserted separately so a real loss says which
+    //    of the two went.
     await page.reload({ waitUntil: "domcontentloaded" });
-    await page.waitForTimeout(1_200);
-    if (!(await voice.count())) {
-      throw new Error(`a reload lost the panel: the URL is ${page.url()}`);
+    if (sectionIn() !== "aiProviders") {
+      throw new Error(`a reload lost the panel URL: the URL is ${page.url()}`);
+    }
+    if (!(await voice.waitFor({ timeout: 60_000 }).then(() => true).catch(() => false))) {
+      throw new Error(`a reload kept ${page.url()} but the AI providers panel never rendered`);
     }
 
-    // 3. Choosing another panel, then going back, steps through them.
+    // 3. Choosing another panel, then going back, steps through them. Each
+    //    step waits on the URL it claims to check, not on a fixed settle.
+    const sectionIs = (id) =>
+      page
+        .waitForFunction((want) => new URL(location.href).searchParams.get("section") === want, id, { timeout: 30_000 })
+        .then(() => true)
+        .catch(() => false);
     await page.goto(`${BASE}/admin/settings?section=appearance`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-    await page.waitForTimeout(600);
-    await page.getByRole("button", { name: /AI providers|مزوّدو الذكاء/i }).first().click();
-    await page.waitForTimeout(800);
-    if (sectionIn() !== "aiProviders") {
+    const rail = page.getByRole("button", { name: /AI providers|مزوّدو الذكاء/i }).first();
+    await rail.waitFor({ timeout: 30_000 });
+    await rail.click();
+    if (!(await sectionIs("aiProviders"))) {
       throw new Error(`choosing a panel did not put it in the URL: ${page.url()}`);
     }
     await page.goBack({ waitUntil: "domcontentloaded" });
-    await page.waitForTimeout(900);
-    if (sectionIn() !== "appearance") {
+    if (!(await sectionIs("appearance"))) {
       throw new Error(`the back button did not step back to the previous panel: ${page.url()}`);
     }
 
     // 4. A section that does not exist drops the parameter instead of rendering
     //    nothing, which is what a stale bookmark looks like.
     await page.goto(`${BASE}/admin/settings?section=nonsense`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-    await page.waitForTimeout(1_200);
-    if (sectionIn() !== null) {
+    if (!(await sectionIs(null))) {
       throw new Error(`an unknown section stayed in the URL: ${page.url()}`);
     }
+    await page.waitForTimeout(600);
     const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
     if (text.trim().length < 40) throw new Error("an unknown section rendered an empty screen instead of the default panel");
 
@@ -541,15 +567,20 @@ export const settingsSpec = {
       route: "/settings",
       async run({ page }) {
         await openSection(page, "appearance");
-        const target = await controlByText(page, /^dark\b/i, "a dark theme control");
+        // The variant buttons are named for the family and variant together -
+        // aria-label "Select: Osler (Dark)" (theme-section.tsx) - so an
+        // anchored /^dark/ matches no accessible name on the screen, and the
+        // flow reported a missing control that was sitting in its own error
+        // listing. Match the variant the label states, in either language.
+        const target = await controlByText(page, /\(dark\)|داكن/i, "a dark theme control");
         await target.click();
         await page.waitForTimeout(600);
         if (!(await hasDark(page))) throw new Error("dark was chosen and the page is still light");
         await page.reload({ waitUntil: "domcontentloaded" });
         await page.waitForTimeout(1_200);
         if (!(await hasDark(page))) throw new Error("dark did not survive a reload");
-        const light = page.getByRole("radio", { name: /^light$/i }).first();
-        const lightButton = page.getByRole("button", { name: /^light$/i }).first();
+        const light = page.getByRole("radio", { name: /\(light\)|فاتح/i }).first();
+        const lightButton = page.getByRole("button", { name: /\(light\)|فاتح/i }).first();
         const back = (await light.count()) ? light : lightButton;
         if (await back.count()) await back.click();
         return "dark applied and persisted";

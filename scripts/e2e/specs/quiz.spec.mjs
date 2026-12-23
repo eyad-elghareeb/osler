@@ -1114,6 +1114,15 @@ export const quizSpec = {
             "base64",
           ),
         });
+        // Upload lands in the CROP phase (written-engine handleFileUpload):
+        // no thumbnail exists until "Crop & Use" confirms it. Waiting for a
+        // thumbnail without that click reported this flow UNVERIFIED every
+        // run, deterministically.
+        const cropUse = page.getByRole("button", { name: /crop & use|قص واستخدام/i }).first();
+        const croppable = await cropUse.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
+        if (!croppable) throw unverified("the uploaded photo never reached the crop step, so it could not be attached");
+        await page.waitForTimeout(600); // crop box init on image load
+        await cropUse.click();
         const viewPhoto = page.getByRole("button", { name: /view photo/i }).first();
         const hasThumb = await viewPhoto.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
         if (!hasThumb) throw unverified("the uploaded photo produced no thumbnail to open");
@@ -1514,7 +1523,14 @@ export const quizSpec = {
           // case. A flow that cannot find a control by name now FAILS, naming the
           // control, because a check that skips what it came to check cannot fail
           // for the reason it was written.
-          const flip = async (labelRe, what) => {
+          // Set, never blindly flip: this loop runs twice (desktop, then
+          // phone) in one context, so settings persist between widths and a
+          // flip turns retry back OFF on the second pass. And the switch
+          // this flow needs off is AUTO-SUBMIT: flipping auto-ADVANCE on
+          // (the old code) made answering jump to the last question, so the
+          // primary read "End Test" and retry was disabled on the fresh
+          // question - the exact failure this flow reported.
+          const flip = async (labelRe, what, desired) => {
             const sw = page.getByRole("switch", { name: labelRe }).first();
             if (!(await sw.count())) {
               const hard = new Error(
@@ -1524,11 +1540,12 @@ export const quizSpec = {
               throw hard;
             }
             const before = await sw.getAttribute("aria-checked");
+            if (before === String(desired)) return;
             await sw.click({ timeout: 10_000 });
             await page.waitForTimeout(300);
             const after = await sw.getAttribute("aria-checked");
-            if (before === after) {
-              const hard = new Error(`${tag}: the "${what}" switch did not change state when clicked (still ${after})`);
+            if (after !== String(desired)) {
+              const hard = new Error(`${tag}: the "${what}" switch did not reach ${desired} when clicked (still ${after})`);
               hard.hard = true;
               throw hard;
             }
@@ -1536,8 +1553,9 @@ export const quizSpec = {
           try {
             await settingsTrigger(page).click({ timeout: 10_000 });
             await dock().waitFor({ timeout: 20_000 });
-            await flip(/allow retrying a question|السماح بإعادة/i, "Allow retrying a question");
-            await flip(/auto-advance to next question|الانتقال التلقائي/i, "Auto-advance to next question");
+            await flip(/allow retrying a question|السماح بإعادة/i, "Allow retrying a question", true);
+            await flip(/auto-submit on choice select|الإرسال التلقائي/i, "Auto-submit on choice select", false);
+            await flip(/auto-advance to next question|الانتقال التلقائي/i, "Auto-advance to next question", false);
             const closeSettings = page.getByRole("button", { name: /^\s*close quiz settings|إغلاق إعدادات/i }).first();
             if (await closeSettings.count()) await closeSettings.click({ timeout: 10_000 });
             else settingsNotes.push(`${tag}: no close control on the settings panel`);
