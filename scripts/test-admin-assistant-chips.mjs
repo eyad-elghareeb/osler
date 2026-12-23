@@ -9,6 +9,8 @@
  * label or prompt key missing from one dictionary renders as the raw key.
  * This pins all three without a DOM, the way test-admin-nav pins the gate.
  */
+const CLAIM =
+  "runs: the assistant chip mapping for every admin nav section, and reads both admin dictionaries for every chip label and prompt key";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";

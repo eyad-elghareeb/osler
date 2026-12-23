@@ -10,6 +10,8 @@
  * below; the wiring is asserted at source level - client-side only, both
  * dictionaries carrying the new keys.
  */
+const CLAIM =
+  "runs: the assistant transcript find, step, highlight and export logic, and reads the window wiring and both dictionaries for the search and export keys";
 import { readFileSync } from "node:fs";
 import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
