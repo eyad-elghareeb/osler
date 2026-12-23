@@ -2091,6 +2091,7 @@ export const ar = {
     "settings.about.tagline": "الوصف",
     "settings.about.shortName": "الاسم المختصر",
     "settings.about.organisation": "المؤسسة",
+    "settings.about.supportEmail": "بريد الدعم",
     "settings.about.themes": "السمات المتاحة",
     "settings.about.themesCount": "{n} سمات متاحة: خصّصها من قسم المظهر.",
     "settings.about.activeTheme": "السمة الحالية: {name}",

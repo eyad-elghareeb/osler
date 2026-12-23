@@ -343,7 +343,9 @@ writes it when someone signs in, and a script can write it directly. See
 
 The runtime config at `public/osler.config.json` is the central knob for white-labelling Osler. It is the instance's admin document: the build projects it onto the public schema and bakes that into the bundle, and the client merges it over the hard-coded `DEFAULT_CONFIG` in `src/lib/osler/config.ts`. When the instance has a Worker, the live copy from `GET /v1/config` overlays the baked one.
 
-> **Source of truth:** `src/lib/osler/config.ts`. The TypeScript interfaces there (`OslerConfig`, `SiteConfig`, `CloudConfig`, etc.) are the schema. This document is a human-readable mirror.
+> **Flag inventory:** [feature-flags.md](feature-flags.md) lists every switch (public and admin-only `worker.*`) with values, defaults and who controls it.
+>
+> **Source of truth:** `src/lib/osler/config.ts` (palettes: `src/lib/osler/themes.ts`). The TypeScript interfaces there (`OslerConfig`, `SiteConfig`, `CloudConfig`, etc.) are the schema. This document is a human-readable mirror.
 
 ### 4.0 It is not served, and it is projected
 
@@ -445,60 +447,26 @@ Engine plugin block. Each of the 7 engine types (`quiz`, `bank`, `written`, `fla
 
 ### 4.4 `themes`
 
-Theme block. Defines the default theme id (must be `"dark"`, `"light"`, or a custom theme id) and a list of custom palettes.
+Theme **selection** only. The palettes themselves are product code in
+`src/lib/osler/themes.ts` (`BUILTIN_CUSTOM_THEMES`: 14 curated palettes plus
+the built-in `dark` / `light`), not config — they used to be duplicated in
+this file and buried every real setting. Full inventory:
+[feature-flags.md](feature-flags.md) §1.2.
 
 ```jsonc
-"themes": {
-  "default": "dark",
-  "custom": [ /* ... CustomThemeConfig[] ... */ ]
-}
+"themes": { "default": "dark" }
 ```
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `default` | `string` | No | `"dark"` | Default theme id on first load. Must be `"dark"`, `"light"`, or a `custom[].id`. The user's choice persists in `localStorage` (`osler-theme`) after first load. |
-| `custom` | `CustomThemeConfig[]` | No | _(8 pre-shipped themes)_ | Custom theme palettes. **Replaces** the default list when present — include all desired themes in your custom list. |
+| `default` | `string` | No | `"dark"` | Theme id a student with no stored choice starts on: `"dark"`, `"light"`, or a palette id. The student's choice persists in `localStorage` (`osler-theme`) and wins afterwards. |
+| `custom` | `CustomThemeConfig[]` | No | _(absent)_ | Palette **override**: a non-empty array replaces the built-in set wholesale. Absent or empty (`[]`) means the built-in set. An existing instance still carrying the old verbatim copy keeps rendering it unchanged; deleting the key switches to the identical built-in set. |
 
-Each `CustomThemeConfig` entry:
-
-| Field | Type | Required | Description |
-| --- | --- | --- | --- |
-| `id` | `string` | Yes | Stable id used in the `data-theme` attribute and theme switcher. Must be unique. |
-| `name` | `string` | Yes | Display name in the theme switcher. |
-| `variant` | `"dark" \| "light"` | Yes | Base variant — controls default `--background` / `--foreground` if not overridden. |
-| `primary` | `string` | No | Primary accent color (oklch). |
-| `primaryForeground` | `string` | No | Foreground on primary surfaces (oklch). |
-| `accent` | `string` | No | Secondary accent color (oklch). |
-| `background` | `string` | No | Page background (oklch). |
-| `foreground` | `string` | No | Default text color (oklch). |
-| `card` | `string` | No | Card background (oklch). |
-| `cardForeground` | `string` | No | Card text (oklch). |
-| `popover` | `string` | No | Popover background (oklch). |
-| `popoverForeground` | `string` | No | Popover text (oklch). |
-| `secondary` | `string` | No | Secondary background (oklch). |
-| `secondaryForeground` | `string` | No | Secondary text (oklch). |
-| `muted` | `string` | No | Muted background (oklch). |
-| `mutedForeground` | `string` | No | Muted text (oklch). |
-| `destructive` | `string` | No | Destructive action color (oklch). |
-| `border` | `string` | No | Border color (oklch). |
-| `input` | `string` | No | Input border color (oklch). |
-| `ring` | `string` | No | Focus ring color (oklch). |
-| `sidebar` | `string` | No | Sidebar background (oklch). |
-| `sidebarForeground` | `string` | No | Sidebar text (oklch). |
-| `sidebarPrimary` | `string` | No | Sidebar primary accent (oklch). |
-| `sidebarPrimaryForeground` | `string` | No | Sidebar primary text (oklch). |
-| `sidebarAccent` | `string` | No | Sidebar accent (oklch). |
-| `sidebarAccentForeground` | `string` | No | Sidebar accent text (oklch). |
-| `sidebarBorder` | `string` | No | Sidebar border (oklch). |
-| `sidebarRing` | `string` | No | Sidebar focus ring (oklch). |
-
-> The theme provider injects one CSS rule per custom theme, scoped to `.theme-<id>`. All values must be valid CSS `oklch()` strings, e.g. `oklch(0.58 0.14 245)` or `oklch(1 0 0 / 8%)` (with alpha).
-
-The 8 pre-shipped themes (in the default config) are:
-- `navy-clinic` / `navy-clinic-light` — blue clinical
-- `forest-rounds` / `forest-rounds-light` — green
-- `cream-journal` / `cream-journal-dark` — warm neutral
-- `crimson-ed` / `crimson-ed-light` — red emergency
+Palette entries are typed by `CustomThemeConfig` in `src/lib/osler/themes.ts`
+(`id`, `name`, `variant`, optional oklch tokens). The theme provider injects
+one CSS rule per palette, scoped to `.theme-<id>`, and derives the tokens a
+palette does not name. After editing a palette run `npm run audit:colors`,
+`npm run audit:themes` and `npm run audit:config-themes`.
 
 ### 4.5 `cloud`
 
@@ -526,54 +494,28 @@ Optional Cloudflare Worker account + progress-sync service.
 
 ### 4.6 `defaults`
 
-Default options applied on first use of each feature. The user's runtime choices (theme, language, etc.) persist in `localStorage` and override these defaults after first launch.
+Instance defaults for a student who has not chosen yet. Only fields the
+client reads live here; the student's stored choice always wins afterwards.
 
 ```jsonc
 "defaults": {
-  "view": "dashboard",
   "language": { "ui": "en", "content": "all" },
-  "quiz": { "questionCount": 10, "secondsPerQuestion": 60, "tutorMode": false, "shuffle": true },
-  "ai": { "model": "gemini-3.5-flash-lite", "enabled": true, "temperature": 0.4 },
-  "sync": { "method": "network", "defaultRoom": "osler-default" }
+  "ai": { "model": "gemini-3.5-flash-lite", "gatewayUrl": "", "writtenGradeMode": "fast" }
 }
 ```
 
-#### 4.6.1 `defaults.view`
-
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `view` | `string` | `"dashboard"` | Default landing view after login. One of: `dashboard`, `learn`, `library`, `qbank`, `flashcards`, `osce`, `videos`, `profile`, `settings`. |
+| `language.ui` | `"en" \| "ar"` | `"en"` | Starting UI language (also baked into the pre-paint script). |
+| `language.content` | `"all" \| "en" \| "ar"` | `"all"` | Starting content-language filter. |
+| `ai.model` | `string` | `"gemini-3.5-flash-lite"` | Gemini model for a student who has not picked one. |
+| `ai.gatewayUrl` | `string` | `""` | AI Gateway base URL (with `/v1beta`) for browser-direct BYOK calls; empty calls Google directly. |
+| `ai.writtenGradeMode` | `"fast" \| "full"` | `"fast"` | How AI first marks a written answer for a new student. |
 
-#### 4.6.2 `defaults.language`
-
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `ui` | `"en" \| "ar"` | `"en"` | Default UI language. Must exist in the `LANGUAGES` map in `src/lib/osler/i18n/languages.ts`. |
-| `content` | `"all" \| "en" \| "ar"` | `"all"` | Default content-language filter. Decoupled from UI language so a user can read English content with an Arabic UI. |
-
-#### 4.6.3 `defaults.quiz`
-
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `questionCount` | `number` | `10` | Default number of questions per quiz. |
-| `secondsPerQuestion` | `number` | `60` | Default time per question in seconds. `0` = untimed. |
-| `tutorMode` | `boolean` | `false` | Default tutor mode (show explanation after each question). |
-| `shuffle` | `boolean` | `true` | Default shuffle-questions toggle. |
-
-#### 4.6.4 `defaults.ai`
-
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `model` | `string` | `"gemini-3.5-flash-lite"` | Default Gemini model id. The user enters their own API key in Settings → AI Assistant. |
-| `enabled` | `boolean` | `true` | Whether the AI assistant panel is visible by default. |
-| `temperature` | `number` | `0.4` | Default temperature (0..1). Lower = more deterministic. |
-
-#### 4.6.5 `defaults.sync`
-
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `method` | `"network" \| "file"` | `"network"` | Default P2P sync transport (not cloud sync — cloud sync is controlled by `cloud.*`). |
-| `defaultRoom` | `string` | `"osler-default"` | Default room name for PeerJS network sync. Change to avoid colliding with other Osler instances on the public broker. |
+Removed (no reader — flipping them did nothing): `defaults.view`,
+`defaults.quiz.*`, `defaults.ai.enabled`, `defaults.ai.temperature`,
+`defaults.sync.*`. A legacy document still carrying them is ignored safely.
+See [feature-flags.md](feature-flags.md) §1.3.
 
 ### 4.7 `wizard`
 
@@ -595,17 +537,14 @@ First-time wizard state. Written by either the desktop app's setup wizard or the
 
 ### 4.8 Loading & caching behavior
 
-The config is loaded by `loadConfig()` in `src/lib/osler/config.ts`:
-
-1. On boot, `fetch("/osler.config.json", { cache: "no-store" })`.
-2. The result is deep-merged over `DEFAULT_CONFIG` (per-engine and per-section).
-3. The merged config is cached in-memory for the page lifetime and persisted to `localStorage` (`osler-config-cache`).
-4. On next boot, the synchronous `getConfig()` reads from `localStorage` first to avoid a flash of default config before the fetch resolves.
-5. On any error (network failure, JSON parse), the loader falls back to the `localStorage` cache if present, otherwise `DEFAULT_CONFIG`. The app **always boots**.
-
-To force a fresh fetch (e.g. after editing the file in dev): `localStorage.removeItem("osler-config-cache")` and reload.
-
----
+The client never fetches a config document. The build bakes the public
+projection into the bundle (`NEXT_PUBLIC_OSLER_CONFIG`), so the first paint
+already has the real site name, engine toggles and API URL. When cloud is on,
+`loadConfig()` overlays the live projection from `GET /v1/config`; on any
+failure it falls back to the last overlay the browser saw (so a failed fetch
+can never re-enable an engine an admin turned off), and only a browser that
+has never seen an overlay uses the baked copy alone. The merged config is
+never fatal: a malformed document merges to `DEFAULT_CONFIG`.
 
 ## 5. `wrangler.toml` configuration reference
 
@@ -998,7 +937,7 @@ On first-ever boot (no `localStorage`), `themes.default` is used and immediately
 
 Per-engine: missing engines default to enabled. The merge is per-engine, not all-or-nothing — you can disable `osce` while leaving `quiz` enabled.
 
-### 8.4 Default language, view, quiz options, AI model, sync method
+### 8.4 Default language and AI defaults
 
 1. **User's runtime choice in `localStorage`** (set after first launch) ← **wins**
 2. **`osler.config.json` → `defaults.*`** (merged field-by-field over defaults)
@@ -1006,10 +945,11 @@ Per-engine: missing engines default to enabled. The merge is per-engine, not all
 
 ### 8.5 Custom themes
 
-1. **`osler.config.json` → `themes.custom`** ← **replaces** the default list when present
-2. **`DEFAULT_CONFIG.themes.custom`** (8 pre-shipped themes)
+1. **`osler.config.json` → `themes.custom`** ← a **non-empty** array **replaces** the built-in set
+2. **`BUILTIN_CUSTOM_THEMES`** in `src/lib/osler/themes.ts` (14 curated palettes)
 
-If you set `themes.custom` to `[]`, you'll have **no** custom themes (just `dark` and `light`). The default list is only used when `themes.custom` is absent.
+Absent or empty (`[]`) means the built-in set. There is no spelling for "no
+custom themes"; name a subset instead.
 
 ### 8.6 Cloud sync toggles (`syncQbank`, `syncFlashcards`)
 
@@ -1032,9 +972,8 @@ A mismatch produces CORS errors (see [`troubleshooting.md` §2.4](./troubleshoot
 | Cloud API URL | `osler.config.json` → `cloud.apiUrl` | → | `NEXT_PUBLIC_CLOUD_API_URL` env → default `""` |
 | Theme (after first load) | `localStorage["osler-theme"]` | → | `osler.config.json` → `themes.default` → default `"dark"` |
 | Engine enabled | `osler.config.json` → `engines.<id>.enabled` | → | default `true` |
-| Custom themes | `osler.config.json` → `themes.custom` (replaces) | → | 8 pre-shipped themes |
+| Custom themes | `osler.config.json` → `themes.custom` (non-empty replaces) | → | 14 built-in palettes (`themes.ts`) |
 | UI language | User's `localStorage` choice | → | `osler.config.json` → `defaults.language.ui` → default `"en"` |
-| Quiz defaults | User's `localStorage` choice | → | `osler.config.json` → `defaults.quiz.*` → hardcoded defaults |
 | Cloud sync toggles | `osler.config.json` → `cloud.syncQbank` / `syncFlashcards` | → | default `true` |
 
 ---
@@ -1210,15 +1149,15 @@ Any check failing returns `400 invalid_token` and consumes the single-use state 
 | `schemaVersion` | `number` | Config schema version (currently `1`) |
 | `site` | `name`, `shortName`, `tagline`, `githubRepo`, `organisation`, `supportEmail` | Brand identity |
 | `engines` | per-engine `{ enabled, label?, singular?, color?, icon? }` | Engine plugin toggles |
-| `themes.default` | `string` | Default theme id |
-| `themes.custom` | array of theme palettes | Custom theme definitions |
-| `defaults.view` | `string` | Default landing view |
+| `themes.default` | `string` | Default theme id (palettes are code: `src/lib/osler/themes.ts`) |
+| `themes.custom` | array of theme palettes | Optional palette override; absent/empty = built-in set |
 | `defaults.language` | `{ ui, content }` | Default UI + content languages |
-| `defaults.quiz` | `{ questionCount, secondsPerQuestion, tutorMode, shuffle }` | Default quiz options |
-| `defaults.ai` | `{ model, enabled, temperature }` | Default AI options |
-| `defaults.sync` | `{ method, defaultRoom }` | Default P2P sync options |
-| `cloud` | `{ enabled, apiUrl, turnstileSiteKey?, syncQbank, syncFlashcards }` | Cloud backend config |
-| `wizard` | `{ completed, completedAt?, version }` | First-run wizard state |
+| `defaults.ai` | `{ model, gatewayUrl?, writtenGradeMode? }` | Default AI options |
+| `cloud` | `{ enabled, apiUrl, turnstileSiteKey?, syncQbank, syncFlashcards, syncContent }` | Cloud backend config |
+| `email` | `{ enabled }` | Transactional email switch |
+| `curriculum` / `contentOrder` | teaching plan / path→rank map | Tracker import plan, folder order |
+| `wizard` | `{ completed, completedAt?, version }` | First-run wizard state (admin-only) |
+| `worker` | plan/access/cohorts/billing/cache/analytics/… | Admin-only Worker switches — see [feature-flags.md](feature-flags.md) §2 |
 
 ### 10.4 All `wrangler.toml` sections at a glance
 

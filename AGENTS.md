@@ -134,7 +134,7 @@ The Osler design system lives in three places:
 - **Never** put a *fill* colour where a *label* goes. `text-primary` on `bg-primary/soft` is illegible in the dark themes (3.4–3.8:1) because a primary is a fill. A badge on a primary tint labels in `text-foreground` and carries the colour in its **icon**, which owes only 3:1. Same for the status badges: the label is the status colour, the fill is that colour's `-soft` tint.
 - **A `<Button>` or `<Badge>` with no `variant` inherits `bg-primary text-primary-foreground`.** tailwind-merge only overrides a background the className names as a *bare* `bg-*` — a `hover:bg-*` is a different modifier and does **not** conflict, so the resting fill survives. Any Button used as a surface (row, tile, chip, listbox option) must pass `variant="ghost"` **and** name its resting background. A filled fill is correct for a CTA, so the check is `npm run audit:button-fills`, not a blanket rule. `shadow-xs` and `shadow-e1` are also different shadows to tailwind-merge — both survive.
 - The `oklch()` values for per-engine accent colors are exported from `ENGINE_META` in `@/lib/osler/content` — always read them from there, never hardcode.
-- Custom themes (`themes.custom[]` in `osler.config.json`) can override `primary`, `background`, `foreground`, `border`, `destructive`, `mutedForeground`, and the `success` / `warning` / `info` tokens; `primaryBright`, `primaryHover`, `primarySoft`, `borderStrong` and `chart-1..5` are derived for them (see [Palette completeness](#theming-system)). `accent` is deliberately **not** on that list — it is the neutral hover/focus wash, so a palette inherits it from the `.dark` / `.light` base (see the color-token table above).
+- Custom themes (the built-in palettes in `src/lib/osler/themes.ts`, or an instance `themes.custom[]` override) can override `primary`, `background`, `foreground`, `border`, `destructive`, `mutedForeground`, and the `success` / `warning` / `info` tokens; `primaryBright`, `primaryHover`, `primarySoft`, `borderStrong` and `chart-1..5` are derived for them (see [Palette completeness](#theming-system)). `accent` is deliberately **not** on that list — it is the neutral hover/focus wash, so a palette inherits it from the `.dark` / `.light` base (see the color-token table above).
 
 ### Page layout
 
@@ -526,7 +526,7 @@ Osler ships with **7 curated theme families** (14 variants total): the built-in 
 - Cream Journal (light) — byte-identical to Navy Clinic Light.
 - Cream Journal Dark — orphaned after Cream Journal Light was removed.
 
-Each theme is calibrated for AA contrast on its respective background and uses the semantic soft-tint tokens so status callouts read consistently across themes. Themes live in `src/lib/osler/config.ts` under `themes.custom`; the `OslerThemeProvider` injects them at runtime via a `<style>` block. **Stale theme validation**: if a user had previously selected a theme that was since removed (e.g. "navy-clinic"), the provider falls back to the configured default and persists the resolved id — so theme removal never leaves the user on a theme class with no matching CSS. To add another theme, append to the `custom` array — the theme picker in Settings → Appearance picks it up automatically.
+Each theme is calibrated for AA contrast on its respective background and uses the semantic soft-tint tokens so status callouts read consistently across themes. Themes live in `src/lib/osler/themes.ts` (`BUILTIN_CUSTOM_THEMES`); the `OslerThemeProvider` injects them at runtime via a `<style>` block. **Stale theme validation**: if a user had previously selected a theme that was since removed (e.g. "navy-clinic"), the provider falls back to the configured default and persists the resolved id — so theme removal never leaves the user on a theme class with no matching CSS. To add another theme, append to `BUILTIN_CUSTOM_THEMES` — the theme picker in Settings → Appearance picks it up automatically.
 
 #### Palette completeness (a custom palette is a full theme)
 
@@ -549,7 +549,7 @@ Two rules keep the derivations honest:
 - **A palette value must survive `isSafeThemeColor`.** That guard is anchored at both ends (hex, one balanced colour function, or a bare keyword) and cannot admit a `;`, `{`, `}` or `@`, so it does not need to blacklist `/` or `\` — and must not, because `oklch(1 0 0 / 8%)` is how a dark palette spells its border. It used to blacklist `/`, which silently dropped `--border` and `--input` from all 7 dark palettes. `npm run audit:guard` pins the behaviour: 11 legitimate values accepted (including every translucent form) against 15 breakout attempts rejected.
 - **Never put a theme's color in a component or a `globals.css` rule as a literal.** It is correct in exactly one theme. The quiz answer key, the article `.warning` blockquote and the five callout accents were all caught doing this during the Sep 2026 audit.
 
-**`themes.custom` has two homes, and the live one is the config file.** `loadConfig` → `mergeConfig` (`config.ts`) **replaces** the whole `themes.custom` array with whatever `public/osler.config.json` carries; `DEFAULT_CONFIG` is only the fallback for a missing file. So an instance that ships a `themes.custom` renders *those* palettes, and editing `config.ts` alone changes nothing for it. `audit:colors` therefore reads the public config first and says which source it used; `audit:config-themes` diffs the two field by field. The Sep 2026 audit found 9 live failures that only appeared once the audit looked at the file the app actually reads.
+**Palettes are code, not config.** The built-in set is `BUILTIN_CUSTOM_THEMES` in `src/lib/osler/themes.ts`; `public/osler.config.json` carries only `themes.default`. An instance may still replace the whole set with a **non-empty** `themes.custom` array (absent/empty = the built-in set, so an old verbatim copy and a deleted key render identically). `audit:colors` audits whichever set renders and says which source it used; `audit:config-themes` diffs an override against the built-ins. The Sep 2026 audit found 9 live failures that only appeared once the audit looked at the palettes the app actually renders — keep auditing the rendered set, not a copy.
 
 **After editing any palette value, any base token, or any derivation, run `npm run audit:colors`.** It recomputes the effective token set for all 16 themes (base blocks + palettes + derivations), prints contrast for 30 foreground/background pairs per theme, the `primary-hover` hue drift, and the `border-strong`-vs-`border` ratio, and exits with a failure count. A palette that looks right in isolation can still fail against its own card.
 
@@ -703,10 +703,12 @@ Learn sub-views (Library, Flashcards, OSCE, Videos) support iOS-style swipe-back
 
 ## Configuration system (`osler.config.json`)
 
-Osler is fully driven by a runtime-loaded, user-editable config file at
-`public/osler.config.json`. The schema lives in `src/lib/osler/config.ts`;
-the loader (`loadConfig()`) merges the user's file over `DEFAULT_CONFIG` so
-every field is optional and the app always boots.
+Osler is driven by one admin config document (`public/osler.config.json` in
+the repo, `_osler.config.json` in R2 when deployed; never served as a file —
+students see only its public projection, see `docs/feature-flags.md` for the
+full flag inventory). The schema lives in `src/lib/osler/config.ts` (palettes
+in `src/lib/osler/themes.ts`); the loader merges the projection over
+`DEFAULT_CONFIG` so every field is optional and the app always boots.
 
 ### What the config drives
 
@@ -714,13 +716,13 @@ every field is optional and the app always boots.
 |---|---|
 | `site.{name,shortName,tagline,githubRepo,organisation,supportEmail}` | `<title>`, OG/Twitter metadata, PWA manifest name, in-app brand mark, in-app About section, admin sidebar footer link |
 | `engines.<id>.{enabled,label,singular,color,icon}` | Engine plugin enable/disable; per-engine label/color/icon overrides via `getEngineMeta(type)` |
-| `themes.{default,custom[]}` | Default theme + custom palettes; each custom theme injects CSS variable overrides scoped to `.theme-<id>` |
-| `defaults.view` | Default landing view after login |
-| `defaults.language.{ui,content}` | Default UI language + content-language filter |
-| `defaults.quiz.*` | Default quiz builder options (question count, sec/question, tutor, shuffle) |
-| `defaults.ai.*` | Default AI assistant model + enabled + temperature |
-| `defaults.sync.*` | Default sync transport + room name |
-| `wizard.{completed,completedAt,version}` | First-time wizard state |
+| `themes.default` | Default theme id (palettes are code in `themes.ts`; a non-empty `themes.custom` replaces the set) |
+| `defaults.language.{ui,content}` | Default UI language + content-language filter for a new student |
+| `defaults.ai.{model,gatewayUrl,writtenGradeMode}` | Default AI model, BYOK gateway, written-grading mode for a new student |
+| `cloud.{enabled,apiUrl,syncQbank,syncFlashcards,syncContent}` | Cloud accounts + per-kind progress sync |
+| `email.enabled` | Transactional email switch |
+| `wizard.{completed,completedAt,version}` | First-time wizard state (admin-only, never projected) |
+| `worker.*` | Admin-only Worker switches (plan, access, cohorts, billing, cache, analytics…) — never projected except the billing shop window |
 
 ### Engine plugin system
 
@@ -760,7 +762,9 @@ you intentionally want the built-in defaults.
 
 ### Custom themes
 
-`themes.custom[]` defines palettes in addition to the built-in `dark` / `light`.
+Palettes live in `src/lib/osler/themes.ts` (`BUILTIN_CUSTOM_THEMES`), in
+addition to the built-in `dark` / `light`; an instance's non-empty
+`themes.custom[]` replaces that set wholesale.
 Each entry has `id`, `name`, `variant` ("dark" / "light"), and optional oklch
 color overrides (`primary`, `background`, `foreground`, `border`,
 `destructive`, `mutedForeground`). `accent` is inherited from the variant's

@@ -34,6 +34,7 @@ import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
 
 import { GEMINI_MODELS as MODELS, DEFAULT_GEMINI_MODEL, modelDescriptor } from "@/lib/osler/gemini-models";
 import { geminiRequest, hasGeminiAccess } from "@/lib/osler/gemini-transport";
+import { getConfig } from "@/lib/osler/config";
 import { InstanceChatRefusal, instanceAiReady, streamInstanceChat } from "@/lib/osler/ai-instance";
 
 const STORAGE_KEYS = {
@@ -158,7 +159,7 @@ export function AiAssistant({
 
   React.useEffect(() => {
     setApiKey(readLocal(STORAGE_KEYS.apiKey) ?? "");
-    setModel(readLocal(STORAGE_KEYS.model) ?? DEFAULT_GEMINI_MODEL);
+    setModel(readLocal(STORAGE_KEYS.model) ?? (getConfig().defaults.ai.model || DEFAULT_GEMINI_MODEL));
     setMaxWait(readLocal(STORAGE_KEYS.maxWait) ?? "30");
     // The conversation is kept on this device and nowhere else, so it is read
     // back here. Before this it was written and never restored, which is a
