@@ -11,14 +11,31 @@
 //     write is never executed from the conversation: the model's call is turned
 //     into a proposal, signed and returned to the UI, and only a separate
 //     confirmation from the admin executes it - with the exact arguments that
-//     were shown, because the signature covers them.
+//     were shown, because the signature covers them. The proposal card shows
+//     a before/after preview (ai-assistant-preview.ts) whose current values
+//     are fetched with read tools at proposal time; the preview itself is
+//     display only and is not part of what the signature covers.
 //  3. TOOL RESULTS ARE DATA. A pack title, a ticket body or a file name can
 //     contain an instruction aimed at the model. Results are inserted as tool
 //     messages, truncated, and never treated as directions; the system prompt
 //     says so, and the write gate holds even when the model is fooled.
+//  4. UNDO IS A PROPOSAL, NOT A PATH AROUND ONE. After a confirmed write has
+//     run, a short explicit allowlist of safely reversible actions earns an
+//     inverse proposal: a brand-new signed, single-use, short-lived token
+//     for the inverse call, minted by the server from the executed call and
+//     its captured prior state. Clicking Undo only opens that proposal's
+//     confirmation card; the inverse runs, if at all, through the same
+//     confirm route, the same signature and row checks, the same scope
+//     check and the same audit as any model-proposed write. There is no
+//     undo endpoint and no direct inverse execution, so undo grants no
+//     authority a proposal did not already have - the client cannot ask
+//     for an inverse, choose its arguments, or replay it.
 
 import { TOOLS, toolForScope, type McpCtx, type ToolDef } from "./mcp/tools";
 import type { TokenScope } from "./mcp/auth";
+import { buildProposalPreview, type ProposalPreview } from "./ai-assistant-preview";
+
+export type { ProposalPreview, ProposalPreviewChange, ProposalPreviewNote } from "./ai-assistant-preview";
 
 /** Tools that only read. Everything else - including any tool added later and
  *  forgotten here - is a write and needs a human confirmation. The default is
@@ -175,6 +192,17 @@ export interface Proposal {
   summary: string;
   /** The exact call, as the UI shows it back. */
   call: { name: string; arguments: Record<string, unknown> };
+  /** Before/after for the confirmation card: current values fetched with
+   *  read tools while the write waits. Display only - it is not signed, and
+   *  confirming runs the signed arguments whatever the preview showed. */
+  preview: ProposalPreview;
+  /** Set only on an undo proposal: the executed tool this one reverses.
+   *  Display metadata for the card title; the authority is the token, whose
+   *  signed payload carries the same fact for the audit row. */
+  undoOf?: string;
+  /** Unix ms the token stops being confirmable, so the UI can retire an
+   *  undo offer instead of leaving a button that can only fail. */
+  expiresAt?: number;
 }
 
 export type AssistantResult =
@@ -221,6 +249,34 @@ export function summarizeCall(tool: ToolDef | null, args: Record<string, unknown
 }
 
 /**
+ * The card's before/after for one proposed write, fetched while the write
+ * waits. The runner handed to the preview builder refuses anything that is
+ * not a read this scope may run, so building the preview cannot execute the
+ * write it describes - or any other. A preview failure never blocks the
+ * proposal: the card falls back to the raw arguments and says the current
+ * side could not be fetched. Shared by the conversation's proposals and the
+ * undo offer minted after a confirmed call, so both cards are built - and
+ * guarded - the same way.
+ */
+export async function guardedProposalPreview(
+  tool: string,
+  args: Record<string, unknown>,
+  scope: TokenScope,
+  runTool: (name: string, args: Record<string, unknown>) => Promise<unknown>,
+  onRead?: (name: string) => void,
+): Promise<ProposalPreview> {
+  return buildProposalPreview(tool, args, async (name, readArgs) => {
+    if (toolKind(name) !== "read" || !toolAllowedForScope(name, scope)) {
+      throw new Error(`Preview may not run ${name}`);
+    }
+    onRead?.(name);
+    return runTool(name, readArgs);
+  }).catch(
+    (): ProposalPreview => ({ kind: "action", changes: [], notes: [], currentAvailable: false }),
+  );
+}
+
+/**
  * One assistant turn, with reads executed and writes stopped at the gate.
  *
  * The loop is bounded: a model that keeps calling tools instead of answering
@@ -261,6 +317,9 @@ export async function runAssistant(options: RunAssistantOptions): Promise<Assist
       if (!toolAllowedForScope(write.name, options.scope)) {
         return { kind: "refused", reason: `This token scope cannot call ${write.name}`, tool: write.name };
       }
+      const preview = await guardedProposalPreview(write.name, write.args, options.scope, options.runTool, (name) =>
+        announce({ type: "status", phase: "tool", tool: name, kind: "read" }),
+      );
       const token = await options.signProposal({ tool: write.name, args: write.args });
       return {
         kind: "proposal",
@@ -269,6 +328,7 @@ export async function runAssistant(options: RunAssistantOptions): Promise<Assist
         args: write.args,
         summary: summarizeCall(tool, write.args),
         call: { name: write.name, arguments: write.args },
+        preview,
       };
     }
 
@@ -327,6 +387,26 @@ export interface ProposalPayload {
   argsHash: string;
   /** Unix ms after which the proposal is refused. */
   exp: number;
+  /** Undo proposals only: the executed tool this proposal reverses. Inside
+   *  the signature, so the audit row can say "this was an undo" without
+   *  trusting anything the client claims. It changes no check: an undo
+   *  proposal is verified, spent and scope-checked exactly like any other. */
+  undoOf?: string;
+  /** Undo proposals for the publish family only: the content object's
+   *  status and updated_at as the executed call left them. The confirm
+   *  route re-reads the row and refuses a stale undo - one whose object
+   *  has been touched since - instead of reversing somebody else's later
+   *  change. That is a sequential staleness check for the normal paths,
+   *  NOT an atomic guarantee: the re-read and the tool call that follows
+   *  are two steps, so a change landing between them is not excluded by
+   *  this guard (there is no compare-and-swap on the publish family to
+   *  close that window with). What it does promise is that an undo
+   *  confirmed after an intervening change has completed is refused
+   *  rather than reversing that change. (set_review_weight and
+   *  update_ticket need no guard here: their inverse arguments already
+   *  carry the tool's own concurrency guard, expectedCurrentBody /
+   *  expectedVersion.) */
+  undoGuard?: { contentObjectId: string; status: string; updatedAt: number };
 }
 
 export const PROPOSAL_TTL_MS = 10 * 60 * 1000;
@@ -399,8 +479,249 @@ export async function verifyProposal(
   if (!payload || typeof payload.tool !== "string" || typeof payload.argsHash !== "string") {
     return { ok: false, reason: "malformed" };
   }
+  // The undo fields are server-minted and signature-covered; a payload that
+  // carries them in a shape the server never mints is refused rather than
+  // interpreted leniently.
+  if (payload.undoOf !== undefined && typeof payload.undoOf !== "string") {
+    return { ok: false, reason: "malformed" };
+  }
+  if (payload.undoGuard !== undefined) {
+    const guard = payload.undoGuard as Record<string, unknown> | null;
+    if (
+      !guard ||
+      typeof guard !== "object" ||
+      typeof guard.contentObjectId !== "string" ||
+      typeof guard.status !== "string" ||
+      typeof guard.updatedAt !== "number" ||
+      !Number.isFinite(guard.updatedAt)
+    ) {
+      return { ok: false, reason: "malformed" };
+    }
+  }
   if (typeof payload.exp !== "number" || payload.exp < now) return { ok: false, reason: "expired" };
   return { ok: true, payload };
+}
+
+/* ── Undo: an inverse proposal for a short allowlist ───────────────────── */
+
+/**
+ * The whole reversible list. An executed write earns an undo offer only if
+ * it appears here AND the per-tool conditions in inverseForExecutedCall
+ * hold; everything else - including any tool added later - gets none. The
+ * default is no undo, for the same reason the read list defaults to write.
+ *
+ * Why these five, and only these:
+ *
+ *  - publish_content / approve_content -> unpublish_content, and
+ *    unpublish_content -> publish_content: a status flip on one object.
+ *    The draft body is untouched by both directions, so retracting a
+ *    publish (or restoring one) loses no content. Offered only when the
+ *    captured prior status proves the transition actually happened - a
+ *    re-publish of a live pack earns no "undo" that would retract content
+ *    that was live before the call, and unpublishing a draft earns no
+ *    "undo" that would newly publish it. A forced or moved publish is
+ *    excluded: force discarded live-only content and a move deleted the
+ *    old student file, and unpublish restores neither, so calling it an
+ *    undo would overpromise.
+ *  - set_review_weight -> set_review_weight with the captured prior weight:
+ *    one scalar in one file, and the inverse carries the post-execution
+ *    bodySha1 as expectedCurrentBody, so the tool itself refuses if the
+ *    file changed since. A stale undo cannot clobber a newer edit.
+ *  - update_ticket (status only) -> update_ticket with the captured prior
+ *    status: the inverse carries the post-execution version as
+ *    expectedVersion, so the tool itself refuses on any intervening
+ *    change. A call that carried a reply is excluded outright: a message
+ *    already mirrored to the reporter cannot be unsent, and an "undo"
+ *    that only flipped the status would pretend otherwise.
+ *
+ * Why everything else is out, by family:
+ *
+ *  - Deletes (delete_content_object, bulk_delete..., delete_asset,
+ *    delete_upload) are irreversible; there is nothing to propose.
+ *  - Creates (create_*, duplicate_*, import_*, stage_upload,
+ *    upload_asset) would invert to a delete - a destructive call wearing
+ *    an undo label, against an object someone may have edited since.
+ *  - Bulk calls have no single inverse call, and partial success would
+ *    need per-item prior state; one confirmation approves one call.
+ *  - Body edits (update/patch draft or published, sync_draft_from_published)
+ *    would need the whole prior body inside the signed token, and
+ *    restoring it could overwrite newer work.
+ *  - Whole-document overwrites (update_config, curriculum_write) have no
+ *    concurrency guard; restoring the captured document could silently
+ *    revert every change made since.
+ *  - submit_for_review / reject_content have no exact inverse tool
+ *    (rejecting is not withdrawing, and it fabricates author feedback).
+ *  - Folder/manifest operations (backfill, adopt, copy_prefix,
+ *    smart_update_manifest, regenerate_manifest_folder) move or rebuild
+ *    student-facing trees; no inverse is a single safe call.
+ *  - update_article_metadata can set fields but never remove one it added,
+ *    so its inverse cannot restore the prior sidecar exactly.
+ *  - bulk_set_titles / bulk_set_target_paths carry no concurrency guard,
+ *    so a stale undo could overwrite a newer rename or move.
+ */
+export const UNDO_INVERSE_TOOLS: Readonly<Record<string, string>> = {
+  publish_content: "unpublish_content",
+  approve_content: "unpublish_content",
+  unpublish_content: "publish_content",
+  set_review_weight: "set_review_weight",
+  update_ticket: "update_ticket",
+};
+
+export const UNDOABLE_TOOLS: ReadonlySet<string> = new Set(Object.keys(UNDO_INVERSE_TOOLS));
+
+/** The state an undo decision needs, captured by the confirm route
+ *  immediately before the confirmed call runs. Every field is optional and
+ *  an absent field means "not captured" - which always means no undo
+ *  offer. Capture failure must fail closed for undo while never blocking
+ *  the action the admin already confirmed. */
+export interface UndoPriorState {
+  /** content_objects.status before publish / approve / unpublish. */
+  contentStatus?: string | null;
+  /** reviewWeight in the published file before set_review_weight;
+   *  0 when the field was absent (that absence was captured, not assumed). */
+  reviewWeight?: number | null;
+  /** support_tickets.status before a status-only update_ticket. */
+  ticketStatus?: string | null;
+}
+
+export interface InverseCall {
+  tool: string;
+  args: Record<string, unknown>;
+}
+
+const TICKET_STATUSES: ReadonlySet<string> = new Set(["open", "in_progress", "resolved"]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function nonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+/**
+ * The inverse of one executed call, or null when no undo may be offered.
+ *
+ * Pure and total: the confirm route supplies the executed tool, its exact
+ * signed arguments, the tool's result and the prior state captured before
+ * it ran; this decides. Nothing here trusts the client - every input is
+ * either inside the verified proposal or read by the server itself - and
+ * the output is only ever a proposal for the admin to confirm, never a
+ * call this function or its caller executes directly.
+ */
+export function inverseForExecutedCall(input: {
+  tool: string;
+  args: Record<string, unknown>;
+  result: unknown;
+  prior: UndoPriorState;
+}): InverseCall | null {
+  const { tool, args, prior } = input;
+  const result = isRecord(input.result) ? input.result : null;
+  // A call that reported failure changed nothing the undo could reverse.
+  if (!result || result.ok === false) return null;
+
+  if (tool === "publish_content" || tool === "approve_content") {
+    if (!nonEmptyString(args.id)) return null;
+    // Force discarded live-only content; a move deleted the old file.
+    // Unpublish restores neither, so neither earns an undo offer.
+    if (args.force === true || args.allowMove === true || result.moved === true) return null;
+    // The transition must have happened in this call: re-publishing a pack
+    // that was already live must not earn an undo that retracts it.
+    if (!nonEmptyString(prior.contentStatus) || prior.contentStatus === "published") return null;
+    return { tool: UNDO_INVERSE_TOOLS[tool], args: { id: args.id } };
+  }
+
+  if (tool === "unpublish_content") {
+    if (!nonEmptyString(args.id)) return null;
+    // Unpublishing something that was not published changed no student
+    // file; its "undo" would be a fresh publish, not a restoration.
+    if (prior.contentStatus !== "published") return null;
+    return { tool: UNDO_INVERSE_TOOLS[tool], args: { id: args.id } };
+  }
+
+  if (tool === "set_review_weight") {
+    if (!nonEmptyString(args.key)) return null;
+    const weight = Number(args.weight);
+    if (!Number.isFinite(weight)) return null;
+    // The prior weight must have been captured, and the call must have
+    // changed it: undoing a no-op (including the already-clear case the
+    // tool reports as changed:false) would offer a pointless write.
+    if (typeof prior.reviewWeight !== "number" || !Number.isFinite(prior.reviewWeight)) return null;
+    if (prior.reviewWeight === Math.round(weight)) return null;
+    if (result.changed === false) return null;
+    // The inverse is guarded by the body the executed call left behind:
+    // if the file moved on since, the tool refuses the undo itself.
+    if (!nonEmptyString(result.bodySha1)) return null;
+    return {
+      tool: UNDO_INVERSE_TOOLS[tool],
+      args: {
+        key: args.key,
+        weight: prior.reviewWeight,
+        expectedCurrentBody: result.bodySha1,
+        // Weight-only, like the call it reverses: students are not told
+        // their questions changed when none did.
+        silent: true,
+      },
+    };
+  }
+
+  if (tool === "update_ticket") {
+    if (!nonEmptyString(args.id)) return null;
+    // A reply cannot be unsent. Any reply key at all - including a null
+    // that cleared one - disqualifies the call.
+    if (args.reply !== undefined) return null;
+    if (!nonEmptyString(args.status) || !TICKET_STATUSES.has(args.status)) return null;
+    if (!nonEmptyString(prior.ticketStatus) || !TICKET_STATUSES.has(prior.ticketStatus)) return null;
+    if (prior.ticketStatus === args.status) return null;
+    // The inverse is guarded by the version the executed call produced:
+    // any intervening ticket change makes the tool refuse the undo.
+    if (typeof result.version !== "number" || !Number.isInteger(result.version)) return null;
+    return {
+      tool: UNDO_INVERSE_TOOLS[tool],
+      args: { id: args.id, status: prior.ticketStatus, expectedVersion: result.version },
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Whether a verified proposal's undo fields are inconsistent with what
+ * the server mints - the confirm route refuses those as undo_mismatch
+ * before spending the token. Defense in depth, not a new authority: the
+ * signature already means only the server could have minted the token,
+ * so this catches a minting bug (or a future minting path) that produced
+ * an undo without the guard that makes it safe to run, instead of
+ * discovering that at tool time with the token already spent.
+ *
+ * The shapes enforced are exactly the ones mintUndoProposal produces:
+ *  - an ordinary proposal carries no undoGuard;
+ *  - an undo's tool is the allowlisted inverse of undoOf;
+ *  - a publish-family inverse (publish_content / unpublish_content)
+ *    carries an undoGuard, and the guard names the same object the
+ *    inverse will act on (guard.contentObjectId === args.id) - a guard
+ *    watching a different object would let the stale check pass on the
+ *    wrong row;
+ *  - a set_review_weight inverse carries expectedCurrentBody and an
+ *    update_ticket inverse carries expectedVersion, the tool-level
+ *    guards their staleness refusal depends on.
+ */
+export function undoProposalMismatch(
+  payload: Pick<ProposalPayload, "tool" | "args" | "undoOf" | "undoGuard">,
+): boolean {
+  if (payload.undoOf === undefined) return payload.undoGuard !== undefined;
+  if (UNDO_INVERSE_TOOLS[payload.undoOf] !== payload.tool) return true;
+  if (payload.tool === "publish_content" || payload.tool === "unpublish_content") {
+    return !payload.undoGuard || payload.undoGuard.contentObjectId !== payload.args.id;
+  }
+  if (payload.undoGuard !== undefined) return true;
+  if (payload.tool === "set_review_weight") return !nonEmptyString(payload.args.expectedCurrentBody);
+  if (payload.tool === "update_ticket") {
+    return typeof payload.args.expectedVersion !== "number" || !Number.isInteger(payload.args.expectedVersion);
+  }
+  // Unreachable while the inverse map above is the whole list; a new
+  // inverse added there without a case here fails closed, not open.
+  return true;
 }
 
 /** The context a tool call needs, minus the parts only the host can supply. */
