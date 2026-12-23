@@ -17,6 +17,12 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { checkBranch } from "./lib/merge-checks.mjs";
 
+if (process.argv.includes("--help") || process.argv.includes("-h")) {
+  console.log(`merge:dev — merge a branch into dev with the gates in the same process.
+Usage: npm run merge:dev -- <branch> [--allow-delete <path>]…
+Refuses before touching the branch; restores dev if a gate fails. Exit 0/1/2.`);
+  process.exit(0);
+}
 const args = process.argv.slice(2);
 const allowDelete = args.flatMap((a, i) => (a === "--allow-delete" ? [args[i + 1]] : [])).filter(Boolean);
 const branch = args.find((a) => !a.startsWith("--") && args[args.indexOf(a) - 1] !== "--allow-delete");

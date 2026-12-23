@@ -15,6 +15,13 @@
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
+if (process.argv.includes("--help") || process.argv.includes("-h")) {
+  console.log(`check-deploy — pre-deploy artifact check (read-only).
+Usage: node scripts/check-deploy.mjs [--out <dir>] [--expect-api-url <url>]
+       osler deploy check [--expect-api-url <url>] [--json]
+Exit 0 = artifact is safe to deploy, 1 = a check failed (printed).`);
+  process.exit(0);
+}
 const out = (() => { const i = process.argv.indexOf("--out"); return i >= 0 ? process.argv[i + 1] : "out"; })();
 const failures = [];
 const passes = [];

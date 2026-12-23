@@ -8,6 +8,14 @@ English · العربية *(translation in progress)*
 
 > Fork `https://github.com/eyad-elghareeb/osler`, configure it for our organisation, deploy the frontend and Worker on Cloudflare's free tier, create the first admin, and report what you did and how to verify it.
 
+## Every operation has a CLI
+
+Setup is one of the operational jobs; all of them — local run, deploy,
+migrations, content publishing, backup/restore, health — are indexed with
+exact commands, safety defaults (dry-run until `--live`), and verification
+steps in [agent-operations.md](agent-operations.md). Start with
+`npm run osler -- ops --json`.
+
 ## Checklist
 
 1. **Prerequisites** — Node.js 22 (`.nvmrc`), npm, Git, a Cloudflare account, and `npx wrangler login`. Fork the repo; see [SELF-HOSTING.md](../SELF-HOSTING.md) §1–2 and [forking.md](forking.md).

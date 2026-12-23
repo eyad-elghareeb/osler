@@ -8,6 +8,13 @@ cannot behave differently.
 Everything here acts on an instance folder that the app already knows. Run
 `osler --help` for the short version.
 
+> Working in a checkout instead — setup, running locally, migrations,
+> content publishing, backup/restore, health? That surface is
+> `npm run osler -- <command>` (`scripts/osler.mjs`), indexed in
+> [agent-operations.md](agent-operations.md). Same name, different job:
+> this page starts GitHub workflows from the desktop app; that one runs
+> the operation where you stand, dry-run by default.
+
 The command ships inside the desktop app, in the same folder as the window
 (`%LOCALAPPDATA%\Programs\Osler Instance Manager` on Windows), and it is not
 put on PATH: run it from there, or add the folder yourself if you want it

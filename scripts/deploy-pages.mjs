@@ -3,6 +3,13 @@ import { spawnSync } from "node:child_process";
 import { NPX, NPX_SHELL } from "./lib/npx.mjs";
 import { checkBuiltConfig } from "./check-built-config.mjs";
 
+if (process.argv.includes("--help") || process.argv.includes("-h")) {
+  console.log(`deploy-pages — publish out/ to Cloudflare Pages.
+Usage: CF_PAGES_PROJECT=<project> node scripts/deploy-pages.mjs
+       osler deploy pages [--live] [--json]   (dry-run plan without --live)
+Runs the artifact check first and refuses a bad build. Exit 0/1.`);
+  process.exit(0);
+}
 // The artifact check, on the deploy path itself rather than in a doc: a build
 // with no baked config deploys an instance with sign-in and sync silently off,
 // and a build that still carries osler.config.json publishes the admin config

@@ -45,6 +45,7 @@ Add the Worker backend with `npm run dev:full` (http://localhost:8787). Nothing 
 The complete A→Z walkthrough is **[`SELF-HOSTING.md`](SELF-HOSTING.md)** ([Arabic](SELF-HOSTING.ar.md)). For a shorter intro see [`docs/hosting.md`](docs/hosting.md); for cost and capacity see **[`docs/hosting-costs.md`](docs/hosting-costs.md)**.
 
 Telling an agent to set up an instance? Give it **[`docs/agent-setup.md`](docs/agent-setup.md)**.
+Every operational job — setup, local run, deploy, migrations, content, backup/restore, health — has instructions and a CLI in **[`docs/agent-operations.md`](docs/agent-operations.md)** (`npm run osler -- ops`).
 
 ## Documentation
 
