@@ -1020,15 +1020,16 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
           />
         ) : (
           <>
-            {resumeStrip && (
-              <div className="shrink-0 px-4 pt-4 md:px-6">
-                <div className="mx-auto w-full max-w-3xl">{resumeStrip}</div>
-              </div>
-            )}
             <EmptyState
               onOpen={openArticleByFile}
               allArticles={visibleArticles}
             />
+            {/* Next action last, under the suggestions. */}
+            {resumeStrip && (
+              <div className="shrink-0 px-4 pb-4 md:px-6">
+                <div className="mx-auto w-full max-w-3xl">{resumeStrip}</div>
+              </div>
+            )}
           </>
         )}
       </main>
@@ -1080,7 +1081,7 @@ function MobileHub({
   onOpenArticle: (file: string) => void;
   onToggleBookmark: (file: string) => void;
   /** Next-action strip for the last-read book, built by the host (it owns
-   *  the positions join); rendered above the catalogue on the All filter. */
+   *  the positions join); rendered last, under the catalogue, on All. */
   resumeStrip?: React.ReactNode;
 }) {
   const { t } = useI18n();
@@ -1118,7 +1119,7 @@ function MobileHub({
             onClick={() => selectFilter("all")}
             aria-pressed={filter === "all"}
             className={cn(
-              "px-3 py-1 rounded-full text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+              "px-3.5 py-1 min-h-9 rounded-full text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target",
               filter === "all"
                 ? "bg-primary text-primary-foreground"
                 : "bg-muted/60 text-muted-foreground hover:text-foreground active:bg-muted"
@@ -1130,7 +1131,7 @@ function MobileHub({
             onClick={() => selectFilter("bookmarked")}
             aria-pressed={filter === "bookmarked"}
             className={cn(
-              "px-3 py-1 rounded-full text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+              "px-3.5 py-1 min-h-9 rounded-full text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target",
               filter === "bookmarked"
                 ? "bg-primary text-primary-foreground"
                 : "bg-muted/60 text-muted-foreground hover:text-foreground active:bg-muted"
@@ -1143,8 +1144,7 @@ function MobileHub({
         </div>
       </div>
 
-      <div className="px-4 pb-4" data-walkthrough="library-tree">
-        {filter === "all" && resumeStrip && <div className="mt-3">{resumeStrip}</div>}
+      <div className="px-4 pt-3 pb-4" data-walkthrough="library-tree">
         {filter === "bookmarked" ? (
           bookmarkedArticles.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 text-center">
@@ -1152,7 +1152,7 @@ function MobileHub({
               <p className="text-sm text-muted-foreground">{t("library.noBookmarks")}</p>
             </div>
           ) : (
-            <div className="space-y-1 mt-2.5">
+            <div className="space-y-2">
               {bookmarkedArticles.map((a) => (
                 <MobileArticleRow
                   key={a.file}
@@ -1182,7 +1182,7 @@ function MobileHub({
             <ComingSoonState icon={BookOpen} className="py-16" />
           )
         ) : tree.length === 0 ? (
-          <div className="space-y-1 mt-2.5">
+          <div className="space-y-2">
             {allArticles.map((a) => (
               <MobileArticleRow
                 key={a.file}
@@ -1195,21 +1195,25 @@ function MobileHub({
             ))}
           </div>
         ) : (
-          tree.map((node) => (
-            <MobileTreeNode
-              key={node.uid}
-              node={node}
-              depth={0}
-              metaByFile={metaByFile}
-              activeFile={activeFile}
-              bookmarks={bookmarks}
-              expanded={expanded}
-              onToggleFolder={toggleFolder}
-              onOpenArticle={onOpenArticle}
-              onToggleBookmark={onToggleBookmark}
-            />
-          ))
+          <div className="space-y-2">
+            {tree.map((node) => (
+              <MobileTreeNode
+                key={node.uid}
+                node={node}
+                depth={0}
+                metaByFile={metaByFile}
+                activeFile={activeFile}
+                bookmarks={bookmarks}
+                expanded={expanded}
+                onToggleFolder={toggleFolder}
+                onOpenArticle={onOpenArticle}
+                onToggleBookmark={onToggleBookmark}
+              />
+            ))}
+          </div>
         )}
+        {/* Next action last, under the catalogue. */}
+        {filter === "all" && resumeStrip && <div className="mt-4">{resumeStrip}</div>}
       </div>
     </div>
   );
@@ -1343,23 +1347,34 @@ function MobileTreeNode({
 
   const isCollapsed = !expanded.has(node.uid);
   const count = countFolderArticles(node);
+  const countLabel = count === 1 ? t("library.oneArticle") : t("library.articlesCount", { n: count });
   return (
-    <div className={cn(depth === 0 ? "mt-4 first:mt-2" : "mt-2.5")}>
+    <div>
+      {/* Folder card — the same surface as an article row (border, card
+          background, icon tile, chevron) so it reads as tappable, not as
+          a section heading floating on the page background. */}
       <button
+        type="button"
         onClick={() => onToggleFolder(node.uid)}
         aria-expanded={!isCollapsed}
-        className="flex items-center gap-2 px-0.5 mb-1.5 min-h-[44px] w-full text-start rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        aria-label={`${node.title} — ${countLabel}`}
+        className={cn(
+          "flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 min-h-14 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+          "bg-card border-border hover:border-primary/30 hover:bg-primary/[0.02] active:bg-muted/60 active:border-primary/40",
+          !isCollapsed && "border-primary/40 bg-primary/5",
+        )}
       >
-        <FolderGlyph name={node.icon} className="size-3.5 text-muted-foreground shrink-0" />
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground truncate">
-          {node.title}
-        </h3>
-        <span className="text-2xs text-muted-foreground/40 ms-auto tabular-nums shrink-0">
-          {count === 1 ? t("library.oneArticle") : t("library.articlesCount", { n: count })}
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary-bright">
+          <FolderGlyph name={node.icon} className="size-4" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium text-foreground">{node.title}</span>
+          <span className="mt-0.5 block text-2xs tabular-nums text-muted-foreground">{countLabel}</span>
         </span>
         <ChevronRight
+          aria-hidden
           className={cn(
-            "size-4 text-muted-foreground/40 shrink-0 transition-transform",
+            "size-4 shrink-0 text-muted-foreground/40 transition-transform",
             rtl && "rtl-flip-x",
             !isCollapsed && "rotate-90",
           )}
@@ -1374,7 +1389,7 @@ function MobileTreeNode({
             transition={MOTION_TRANSITION.fast}
             className="overflow-hidden"
           >
-            <div className={cn("space-y-1", depth > 0 && "ms-2 border-s border-border ps-3")}>
+            <div className={cn("mt-2 space-y-2", depth > 0 && "ms-2 border-s border-border ps-3")}>
               {node.items.map((child) => (
                 <MobileTreeNode
                   key={child.uid}
