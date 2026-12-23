@@ -78,6 +78,26 @@ describe("realtime and account quota wiring", () => {
   });
 });
 
+describe("authenticated ingest metering", () => {
+  // Attempts, reviews, exports and announcement posts each write D1 rows
+  // (exports also queue a build) and previously carried no meter at all:
+  // rateLimit() is what charges ip:global, so an unmetered route was not
+  // even counted there. Pin the call sites so a refactor cannot drop them.
+  it("meters attempts and reviews per user and against the daily ingest cap", () => {
+    for (const bucket of ["attempts_user", "reviews_user"]) {
+      expect(indexSource).toContain(`rateLimitUser(session.user.id, "${bucket}")`);
+    }
+    expect(indexSource.match(/dailyWriteCountOk\(env, "ingest", planLimits\(\)\.ingestDailyWriteCap\)/g)).toHaveLength(2);
+    expect(indexSource).toContain('bumpDailyCounter(env, "ingest", applied.inserted)');
+    expect(indexSource).toContain('bumpDailyCounter(env, "ingest", applied.accepted)');
+  });
+
+  it("meters export queueing and announcement posting per user", () => {
+    expect(indexSource).toContain('rateLimitUser(session.user.id, "exports_user")');
+    expect(indexSource).toContain('rateLimitUser(session.user.id, "announcements_user")');
+  });
+});
+
 it("streams PDF uploads through the byte cap before parsing", () => {
   const start = indexSource.indexOf('url.pathname === "/v1/pdf/text"');
   const route = indexSource.slice(start, indexSource.indexOf("// ── From here on:", start));

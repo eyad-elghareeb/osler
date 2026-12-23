@@ -46,6 +46,12 @@ export interface PlanLimits {
   analyticsJsErrorDailyWriteCap: number;
   /** Per-item question-quality counter rows/day (see question-quality.ts). */
   questionStatsDailyWriteCap: number;
+  /** Attempt items + accepted reviews ingested per day (POST /v1/attempts,
+   *  POST /v1/reviews). Each item writes its own row plus derived counters,
+   *  so this is the authenticated ingest surface's share of the write budget:
+   *  without it one account could spend the whole day's D1 writes through two
+   *  routes that carried no meter at all. */
+  ingestDailyWriteCap: number;
   /** Per-invocation subrequest ledger for bulk tools and pack copies. */
   opBudget: number;
   /** Multiplier applied to every per-IP and per-user rate-limit bucket. */
@@ -74,6 +80,10 @@ export const FREE_LIMITS: PlanLimits = {
   // does, while the account-wide D1 write ceiling stays intact for sync,
   // login and content.
   questionStatsDailyWriteCap: 20_000,
+  // ~150 finished 200-item sessions (or the same volume of reviews) a day —
+  // past what a free instance's cohort produces, inside the write budget the
+  // telemetry caps above leave for core flows.
+  ingestDailyWriteCap: 30_000,
   opBudget: 40,
   rateMultiplier: 1,
   staleUploadAbortLimit: 100,
@@ -81,7 +91,10 @@ export const FREE_LIMITS: PlanLimits = {
 };
 
 /** The same knobs where the plan actually carries the budget. Sum of the daily
- *  caps is 630K logical rows, which is under 1.3M billed even at the 2x
+ *  caps is 1,130K logical rows counting every cap at face value (several
+ *  overlap: the unauth backstop contains qstats and guest presence, and
+ *  js_error rows are inside the analytics cap), which stays under the
+ *  billed budget even at the 2x
  *  index-maintenance factor the busiest tables carry, against a paid budget of
  *  roughly 1.6M written rows a day. */
 export const PAID_LIMITS: PlanLimits = {
@@ -93,6 +106,7 @@ export const PAID_LIMITS: PlanLimits = {
   analyticsPresenceDailyWriteCap: 100_000,
   analyticsJsErrorDailyWriteCap: 20_000,
   questionStatsDailyWriteCap: 200_000,
+  ingestDailyWriteCap: 300_000,
   opBudget: 900,
   rateMultiplier: 2,
   staleUploadAbortLimit: 400,
@@ -124,6 +138,7 @@ export const PLAN_LIMIT_NAMES: Array<{ key: keyof PlanLimits; label: string }> =
   { key: "analyticsPresenceDailyWriteCap", label: "Analytics presence rows/day" },
   { key: "analyticsJsErrorDailyWriteCap", label: "Analytics error rows/day" },
   { key: "questionStatsDailyWriteCap", label: "Question-quality counter rows/day" },
+  { key: "ingestDailyWriteCap", label: "Attempt/review ingest rows/day" },
   { key: "opBudget", label: "Subrequests per bulk run" },
   { key: "rateMultiplier", label: "Rate-limit multiplier" },
   { key: "staleUploadAbortLimit", label: "Abandoned uploads aborted per cron run" },

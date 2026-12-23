@@ -66,6 +66,28 @@ export const PLAN_FIXED_BUCKETS = new Set<RateLimitBucket>([
   "ai:chat",
   "ai:chat:ip",
   "ai:key",
+  // A PDF parse is CPU, not capacity: doubling it on paid doubles the most
+  // expensive invocation a student can ask for.
+  "pdf:text",
+  // Gemini proxy/live spend the caller's upstream quota and hold the
+  // invocation open; the plan flag is about this account's D1/R2 budget, not
+  // about how hard one user may lean on a provider key.
+  "gemini:proxy",
+  "gemini:proxy:ip",
+  "gemini:live",
+  "gemini:live:ip",
+  // OAuth client registration, authorize and token exchange mint
+  // credentials; MCP token minting does the same. Credential surfaces never
+  // widen with the plan.
+  "mcp:register",
+  "mcp:authorize",
+  "mcp:token",
+  "mcp_token_mint",
+  // Support filing is a flood surface (a queue a human works through), and
+  // the seam bucket charges pre-auth classification work.
+  "ticket",
+  "ticket_user",
+  "seam:ticket",
 ]);
 /** The ceiling for one bucket on this instance's plan. */
 export function bucketCap(bucket: RateLimitBucket): number {

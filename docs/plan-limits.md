@@ -37,6 +37,8 @@ the single table; nothing else in the worker hardcodes a plan-dependent limit.
 | `analyticsDailyWriteCap` | Analytics event rows | 12,000/day | 120,000/day |
 | `analyticsPresenceDailyWriteCap` | Analytics presence (`ping`) rows | 10,000/day | 100,000/day |
 | `analyticsJsErrorDailyWriteCap` | Analytics `js_error` rows | 2,000/day | 20,000/day |
+| `questionStatsDailyWriteCap` | Per-item question-quality counter rows | 20,000/day | 200,000/day |
+| `ingestDailyWriteCap` | Attempt items + accepted reviews ingested (`POST /v1/attempts`, `POST /v1/reviews`) | 30,000/day | 300,000/day |
 | `opBudget` | Subrequests per bulk run and per publish asset copy | 40 | 900 |
 | `rateMultiplier` | Multiplier on the capacity rate-limit buckets (see below) | 1× | 2× |
 | `staleUploadAbortLimit` | Abandoned multipart uploads aborted per cron run | 100 | 400 |
@@ -50,11 +52,15 @@ notice (login, sync, content):
 
 - Free tier: 100,000 rows **written** per day (billed, so index maintenance
   counts — a row with two secondary indexes bills about four), 5M rows read per
-  day, 100,000 Worker invocations per day. The free daily caps sum to 63,000
-  logical rows, which is under 130,000 billed even at the 2× factor the busiest
-  tables carry.
+  day, 100,000 Worker invocations per day. Counted at face value the free
+  daily caps sum to 113,000 logical rows, but several overlap — the
+  unauthenticated backstop contains choice stats and guest presence, and
+  `js_error` rows sit inside the analytics cap — so the real worst case is
+  below that sum, with the core flows (login, sync, content) still outside
+  every cap. The caps shed telemetry and ingest first; they never shed a
+  login.
 - Paid tier: roughly 1.6M rows written per day (50M/month). The paid daily caps
-  sum to 630,000 logical rows, which is under 1,300,000 billed, inside that
+  sum to 1,130,000 logical rows at face value (same overlaps), inside that
   budget with room for the rest of the app.
 - `opBudget` is the per-invocation subrequest ledger. 40 is free-safe; 900 is the
   paid ceiling the worker already clamps to, because above about 1,000
@@ -64,13 +70,16 @@ notice (login, sync, content):
   account's invocation and row budgets. A paid instance carries more of both. The
   per-bucket values themselves are in `cloudflare/worker/src/rate-buckets.ts`.
 
-  It deliberately does NOT touch the security-shaped buckets: `auth:login`,
-  `auth:register`, `auth:reset`, `auth:google:start`, `auth:google:consume`,
-  `auth:refresh`, `guest`, `guest:token`, `media:token` and `exam_user`. Brute-force
-  resistance, bot-check and credential mints, and the exam hall's per-user budget
-  are not capacity questions — a bigger plan does not make guessing cheaper. That
-  list is `PLAN_FIXED_BUCKETS` in the worker, and a test fails if a bucket that
-  starts with `auth:` is ever left out of it.
+  It deliberately does NOT touch the security-shaped buckets: every `auth:*`
+  bucket, `guest`, `guest:token`, `media:token`, `exam_user`, `pdf:text` (a
+  parse is CPU, not capacity), the `gemini:*` proxy/live buckets (they spend
+  the caller's upstream quota), the MCP OAuth and token-mint buckets
+  (`mcp:register`, `mcp:authorize`, `mcp:token`, `mcp_token_mint` — credential
+  surfaces), and the support-filing buckets (`ticket`, `ticket_user`,
+  `seam:ticket`). Brute-force resistance, bot-check and credential mints, and
+  the exam hall's per-user budget are not capacity questions — a bigger plan
+  does not make guessing cheaper. That list is `PLAN_FIXED_BUCKETS` in the
+  worker, and a test fails if a bucket in those families is ever left out.
 
 ## What deliberately does not move
 
