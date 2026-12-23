@@ -14,7 +14,7 @@ import { questionJumpIndex } from "@/lib/osler/qbank/jump";
 import type { AnyContent, EngineType, ContentTreeNode, ProgressResolution } from "@/lib/osler/types";
 import { RetakeResolutionDialog } from "@/components/osler/qbank/retake-resolution-dialog";
 import { storage, sessions, quizSettings as quizSettingsStore, type SavedSession, type WrittenDraft, type HighlightItem } from "@/lib/osler/storage";
-import { decideResume } from "@/lib/osler/qbank/resume";
+import { decideResume, hasExplicitQbankDestination } from "@/lib/osler/qbank/resume";
 import { useToast } from "@/hooks/use-toast";
 import { buildArticleDisplayTree, listAllArticles, loadArticleTree } from "@/lib/osler/articles";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -732,6 +732,23 @@ export function QBankStudio({
     // (e.g. the user navigated to /library mid-quiz and came back) DOES
     // auto-restore, preserving the original refresh-recovery behavior.
     if (!forceResume) {
+      // An arrival that named its destination (?tab=tracker, a folder, an
+      // exam result, a review) is an explicit choice: auto-restoring the
+      // active session over it landed every such link back in the quiz -
+      // the tracker deep link included, which is how the sheet flows timed
+      // out waiting for a hub that was never going to paint. The resume
+      // strip and the tracker's in-progress panel still offer the session.
+      if (hasExplicitQbankDestination({
+        tab,
+        folder,
+        examId: examFocus?.examId,
+        reviewSessionId,
+        retakeSessionId,
+        examLaunch,
+      })) {
+        restoreBlockedRef.current = true;
+        return;
+      }
       const activeRaw = sessions.getActive() as SessionData | null;
       if (activeRaw?.sessionId && isSessionDismissed(activeRaw.sessionId)) {
         restoreBlockedRef.current = true;

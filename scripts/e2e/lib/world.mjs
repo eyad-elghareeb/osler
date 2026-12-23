@@ -17,7 +17,7 @@
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { PDF_SAMPLE_BASE64, PDF_SAMPLE_UID } from "../fixtures/pdf-sample.mjs";
+import { PDF_SAMPLE_BASE64, PDF_SAMPLE_MANIFEST_ITEM, PDF_SAMPLE_UID } from "../fixtures/pdf-sample.mjs";
 
 const CONTENT_ROOT = join(import.meta.dirname, "../../../public/osler-content");
 
@@ -224,6 +224,12 @@ export function makeWorld() {
     })(),
     users: [USERS.admin, USERS.content_admin, USERS.student],
     batches: [],
+    /** Providers with an instance key, as PUT/DELETE /v1/admin/ai/instance-key
+     *  change them. Names only, exactly as the Worker answers: the key itself
+     *  goes in and never comes back, so the stub must not keep it either. */
+    instanceProviders: [],
+    /** Exam autosaves the app sent: {examId, attemptId, answers, at}. */
+    examProgress: [],
     stats: {
       userCount: 3,
       guestCount: 1,
@@ -397,6 +403,9 @@ export function answer(route, url, world, role, overrides = {}) {
 
   if (path.startsWith("/v1/content-manifests/")) {
     const rest = path.replace("/v1/content-manifests/", "");
+    if (rest === "pdf/manifest.json") {
+      return jsonBody(route, 200, JSON.stringify({ type: "pdf", items: [PDF_SAMPLE_MANIFEST_ITEM] }));
+    }
     const file = contentFile(rest);
     if (!file) return jsonBody(route, 404, JSON.stringify({ error: "no such manifest" }));
     // The layout flows need a pack whose shape they control, so the qbank
@@ -493,7 +502,10 @@ export function answer(route, url, world, role, overrides = {}) {
   if (itemMatch && method === "GET") {
     const id = decodeURIComponent(itemMatch[1]);
     const item = world.content.find((c) => c.id === id) || world.content[0];
-    return jsonBody(route, 200, JSON.stringify({ ...item, id, body: world.draftBody }));
+    // Same shaping as the list above: a content admin edits their own work,
+    // and the editor's canEdit reads created_by off this object.
+    const shaped = role === "content_admin" ? { ...item, created_by: USERS.content_admin.id } : item;
+    return jsonBody(route, 200, JSON.stringify({ ...shaped, id, body: world.draftBody }));
   }
 
   // ── Pipeline (the publishing flow already covered by run.mjs keeps its shape) ──
@@ -758,6 +770,8 @@ export function answer(route, url, world, role, overrides = {}) {
   if (path.endsWith("/admin/instance/version")) return jsonBody(route, 200, JSON.stringify({ version: "0.3.0", codeVersion: "dev", schemaVersion: "0025" }));
   if (path.endsWith("/admin/entitlements")) return jsonBody(route, 200, JSON.stringify({ entitlements: [], total: 0 }));
   if (path.endsWith("/admin/question-banks")) return jsonBody(route, 200, JSON.stringify({ banks: [], total: 0 }));
+  // Student bank list (cloud.ts fetchQuestionBanks): { banks: D1Bank[] }.
+  if (path.endsWith("/v1/question-banks")) return jsonBody(route, 200, JSON.stringify({ banks: [] }));
 
   // ── Sync, exams, notifications ──
   if (path === "/v1/sync" || path.endsWith("/v1/sync")) {
@@ -799,6 +813,93 @@ export function answer(route, url, world, role, overrides = {}) {
   // 600-second ceiling is 10 minutes, so one station costs $2.00.
   if (path.endsWith("/v1/admin/ai/voice")) {
     return jsonBody(route, 200, JSON.stringify({ models: world.voiceModels, settings: world.voiceSettings }));
+  }
+
+  // The AI providers panel's other three reads (ai-provider-section.tsx loads
+  // them in one Promise.all with the voice catalog above). They were missing
+  // here, so every visit to ?section=aiProviders 404'd three times and the
+  // run-level apiMisses gate failed on routes the Worker does serve
+  // (cloudflare/worker/src/ai.ts) - a stub older than the panel, not an app
+  // defect. Shapes are the ones admin-api.ts declares.
+  //
+  // /v1/admin/ai/instance-key -> GET `{providers}`; PUT {provider, apiKey} and
+  // DELETE ?provider= answer `{ok, provider, providers}`. Stateful like the
+  // voice settings: a save the next read cannot see is a save flow that can
+  // never pass. The key is never echoed, not even stored.
+  if (path.endsWith("/v1/admin/ai/instance-key")) {
+    if (method === "PUT") {
+      let body = null;
+      try {
+        body = JSON.parse(route.request().postData() || "{}");
+      } catch { /* a malformed body is the app's bug, answered as the Worker does */ }
+      const provider = String(body?.provider ?? "").trim();
+      if (!provider || !String(body?.apiKey ?? "").trim()) {
+        return jsonBody(route, 400, JSON.stringify({ error: "provider and apiKey are required" }));
+      }
+      if (!world.instanceProviders.includes(provider)) world.instanceProviders.push(provider);
+      return jsonBody(route, 200, JSON.stringify({ ok: true, provider, providers: [...world.instanceProviders] }));
+    }
+    if (method === "DELETE") {
+      const provider = String(url.searchParams.get("provider") ?? "").trim();
+      if (!provider) return jsonBody(route, 400, JSON.stringify({ error: "provider is required" }));
+      world.instanceProviders = world.instanceProviders.filter((entry) => entry !== provider);
+      return jsonBody(route, 200, JSON.stringify({ ok: true, provider, providers: [...world.instanceProviders] }));
+    }
+    return jsonBody(route, 200, JSON.stringify({ providers: [...world.instanceProviders] }));
+  }
+
+  // GET /v1/admin/ai/caps -> AiCapsState (admin-api.ts:1318): the ceilings
+  // plus what has been spent against them. No caps and no spend is the fresh
+  // instance, and it agrees with the /v1/ai/usage fixture above - two
+  // endpoints stating different caps would render a panel arguing with itself.
+  if (path.endsWith("/v1/admin/ai/caps")) {
+    return jsonBody(route, 200, JSON.stringify({
+      caps: { instanceUsdPerDay: null, instanceUsdPerMonth: null, studentUsdPerDay: null },
+      allowance: null,
+      spend: { instanceUsdToday: 0, instanceUsdThisMonth: 0 },
+      day: new Date(NOW).toISOString().slice(0, 10),
+      monthStart: new Date(NOW).toISOString().slice(0, 8) + "01",
+      resetsAt: new Date(NOW + 86_400_000).toISOString(),
+      monthResetsAt: new Date(NOW + 30 * 86_400_000).toISOString(),
+    }));
+  }
+
+  // GET /v1/admin/ai/usage/daily?days=N -> `{days: [{day, usd, tokens}],
+  // capUsdPerDay}` (admin-api.ts:1477). The Worker clamps N to 7..30
+  // (ai.ts usage/daily), so the stub does too: a chart handed fewer days
+  // than it asked for is a fixture disagreeing with the route it stands in
+  // for. Zero spend, ending on the fixture clock's day.
+  if (path.endsWith("/v1/admin/ai/usage/daily")) {
+    const requested = Number(url.searchParams.get("days") ?? 14);
+    const count = Number.isFinite(requested) ? Math.min(30, Math.max(7, Math.floor(requested))) : 14;
+    const days = Array.from({ length: count }, (_, index) => ({
+      day: new Date(NOW - (count - 1 - index) * 86_400_000).toISOString().slice(0, 10),
+      usd: 0,
+      tokens: 0,
+    }));
+    return jsonBody(route, 200, JSON.stringify({ days, capUsdPerDay: null }));
+  }
+
+  // PUT /v1/exams/:examId/attempts/:attemptId/progress -> `{ok, savedAt}`
+  // (cloud.ts saveExamProgress; worker exams.ts autosave). Answering a
+  // question in a live attempt autosaves, so any flow that seeds an attempt
+  // and clicks an option - the floating-surfaces flow does - sends this.
+  // Unstubbed, the save 404'd and the apiMisses gate failed the run for a
+  // route the Worker serves. Recorded, so a flow can assert the save
+  // actually carried the answers it chose.
+  const progressMatch = path.match(/^\/v1\/exams\/([^/]+)\/attempts\/([^/]+)\/progress$/);
+  if (progressMatch && method === "PUT") {
+    let answers = null;
+    try {
+      answers = JSON.parse(route.request().postData() || "{}")?.answers ?? null;
+    } catch { /* recorded as null below; the shape is the app's to get right */ }
+    world.examProgress.push({
+      examId: decodeURIComponent(progressMatch[1]),
+      attemptId: decodeURIComponent(progressMatch[2]),
+      answers,
+      at: Date.now(),
+    });
+    return jsonBody(route, 200, JSON.stringify({ ok: true, savedAt: Date.now() }));
   }
 
   // GET /v1/admin/cohorts -> `{current, default, cohorts}` (admin-api.ts:568).
@@ -851,6 +952,16 @@ export function answer(route, url, world, role, overrides = {}) {
   // section branches on.
   if (path.endsWith("/v1/account/gemini-key")) {
     return jsonBody(route, 200, JSON.stringify({ apiKey: null, model: null, maxWait: null, hasKey: false }));
+  }
+
+  // POST /v1/account/gemini/proxy -> the raw Gemini response
+  // (admin-api.ts geminiApi.proxy/test, gemini-transport.ts). The AI settings
+  // screen lists models through it on open; unstubbed, that read 404'd and
+  // the run-level assertion failed a suite whose flows had all passed. No
+  // key is saved for this account, so the honest upstream answer is the
+  // models list shape with nothing in it.
+  if (path.endsWith("/v1/account/gemini/proxy")) {
+    return jsonBody(route, 200, JSON.stringify({ models: [] }));
   }
 
   // GET /v1/admin/ai/assistant/conversation -> `{messages, updatedAt}`

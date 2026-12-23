@@ -47,6 +47,18 @@ async function connect(name: string, query: string): Promise<Conn> {
 /** Let queued socket events run. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 25));
 
+/**
+ * Wait until the close event actually lands. A fixed 25ms settle is a bet on
+ * machine load: on a busy runner the close is queued but not delivered yet,
+ * and the assertion reads `closed` as still null. Poll for the event itself
+ * instead of guessing how long delivery takes; the deadline only bounds a
+ * close that never comes, which then fails as it should.
+ */
+async function waitForClosed(conn: Conn) {
+  const deadline = Date.now() + 2_000;
+  while (!conn.closed && Date.now() < deadline) await settle();
+}
+
 async function onHub<T>(name: string, fn: (instance: any) => Promise<T> | T): Promise<T> {
   return runInDurableObject(env.USER_SYNC_HUB.getByName(name), (instance: any) => fn(instance)) as Promise<T>;
 }
@@ -157,9 +169,7 @@ describe("UserSyncHub client messages", () => {
     const name = hubName();
     const a = await connect(name, "conn=dev-a&sid=s-1");
     a.send("notify me");
-    // The close is an event, not a deadline: wait for it rather than betting
-    // a fixed sleep against a loaded machine.
-    for (let i = 0; i < 80 && !a.closed; i++) await settle();
+    await waitForClosed(a);
     expect(a.closed?.code).toBe(1008);
   });
 });
@@ -170,7 +180,7 @@ describe("UserSyncHub closes sockets when a session ends", () => {
     const a = await connect(name, "conn=dev-a&sid=s-a");
     const b = await connect(name, "conn=dev-b&sid=s-b");
     await onHub(name, (instance) => instance.closeSession("s-a"));
-    await settle();
+    await waitForClosed(a);
     expect(a.closed?.code).toBe(1008);
     expect(b.closed).toBeNull();
   });
@@ -190,7 +200,7 @@ describe("UserSyncHub closes sockets when a session ends", () => {
     const a = await connect(name, "conn=dev-a&sid=s-a");
     const b = await connect(name, "conn=dev-b&sid=s-b");
     await onHub(name, (instance) => instance.closeOthers("s-b"));
-    await settle();
+    await waitForClosed(a);
     expect(a.closed?.code).toBe(1008);
     expect(b.closed).toBeNull();
   });
@@ -200,7 +210,8 @@ describe("UserSyncHub closes sockets when a session ends", () => {
     const a = await connect(name, "conn=dev-a&sid=s-a");
     const b = await connect(name, "conn=dev-b&sid=s-b");
     await onHub(name, (instance) => instance.closeAll());
-    await settle();
+    await waitForClosed(a);
+    await waitForClosed(b);
     expect(a.closed?.code).toBe(1008);
     expect(b.closed?.code).toBe(1008);
   });

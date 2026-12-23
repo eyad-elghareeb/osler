@@ -80,11 +80,17 @@ eq(S.groupResults([]), [], "no results means no groups");
 const allKinds = S.SEARCH_GROUP_ORDER.map((kind) => row(kind, `${kind}-1`, kind));
 eq(S.filterByView(allKinds, undefined).length, S.SEARCH_GROUP_ORDER.length, "no view shows everything");
 eq(S.filterByView(allKinds, "not-a-view").length, S.SEARCH_GROUP_ORDER.length, "an unknown view shows everything");
-eq(S.filterByView(allKinds, "qbank").map((r) => r.kind), ["question", "nav", "qbank"], "the qbank view keeps question hits, navigation and qbank (input order preserved)");
-eq(S.filterByView(allKinds, "library").map((r) => r.kind), ["nav", "article"], "the library view keeps navigation and articles");
-eq(S.filterByView(allKinds, "notes").map((r) => r.kind), ["nav", "note"], "the notes view keeps navigation and notes");
-eq(S.filterByView(allKinds, "profile").map((r) => r.kind), ["nav", "setting"], "the profile view keeps navigation and settings");
-eq(S.filterByView(allKinds, "settings").map((r) => r.kind), ["nav", "setting"], "the settings view keeps navigation and settings");
+eq(S.filterByView(allKinds, "qbank").map((r) => r.kind), ["question", "ticket", "nav", "qbank"], "the qbank view keeps question hits, navigation and qbank (input order preserved)");
+eq(S.filterByView(allKinds, "library").map((r) => r.kind), ["ticket", "nav", "article"], "the library view keeps navigation and articles");
+eq(S.filterByView(allKinds, "notes").map((r) => r.kind), ["ticket", "nav", "note"], "the notes view keeps navigation and notes");
+eq(S.filterByView(allKinds, "profile").map((r) => r.kind), ["ticket", "nav", "setting"], "the profile view keeps navigation and settings");
+eq(S.filterByView(allKinds, "settings").map((r) => r.kind), ["ticket", "nav", "setting"], "the settings view keeps navigation and settings");
+// A ticket hit only exists because the student typed its number, so no view
+// may narrow it away: "1042" from the dashboard must show Ticket 1042 beside
+// Question 1042, not the question alone.
+for (const view of ["dashboard", "learn", "library", "qbank", "notes", "flashcards", "osce", "videos", "profile", "settings"]) {
+  ok(S.filterByView(allKinds, view).some((r) => r.kind === "ticket"), `the ${view} view keeps an exact ticket hit`);
+}
 for (const item of S.NAV_CATALOG) {
   const kept = S.filterByView(allKinds, item.view);
   ok(kept.some((r) => r.kind === "nav"), `the ${item.view} view can always jump to another view`);

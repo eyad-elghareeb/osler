@@ -1072,6 +1072,10 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     flushFormBody();
     const savedBody = bodyRef.current;
     const savedRev = editRevRef.current;
+    // Claim the in-flight slot the manual save checks: without it, a Save
+    // click landing while this autosave was in flight started a second
+    // persist of the same body - one edit, two saves.
+    savingRef.current = true;
     try {
       const saved = await persistDraft(savedBody);
       if (!saved.ok) return; // conflict or error — stay silent; a manual save surfaces it
@@ -1080,7 +1084,9 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       // A newer edit may have landed while the request was in flight — only
       // clear the unsaved flag if the editor still shows what we persisted.
       if (bodyRef.current === savedBody && editRevRef.current === savedRev) markDirty(false);
-    } catch {}
+    } catch {} finally {
+      savingRef.current = false;
+    }
   }
 
   /** Metadata-only autosave for binary artifacts (tiny sidecar JSON — safe). */
@@ -1139,7 +1145,15 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   }
 
   async function saveDraft() {
-    if (!canEdit || savingRef.current || mutatingRef.current) return;
+    if (!canEdit || mutatingRef.current) return;
+    // An autosave in flight is already persisting; wait for it, then save
+    // only if something is still dirty. Returning outright would drop the
+    // explicit Save when a newer edit landed during the autosave, and
+    // proceeding in parallel persisted the same body twice.
+    for (let waited = 0; savingRef.current && waited < 10_000; waited += 100) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (savingRef.current || !dirtyRef.current) return;
     haptic("light");
     if (debounceRef.current) { clearTimeout(debounceRef.current); debounceRef.current = null; }
     // Binary artifacts persist the sidecar only — there is no body in editor

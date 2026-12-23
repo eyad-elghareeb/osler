@@ -88,9 +88,12 @@ export const accountSpec = {
         }
 
         await page.reload({ waitUntil: "domcontentloaded" });
-        await page.waitForTimeout(1_500);
+        // Wait for the article to reopen, not a fixed sleep: under local
+        // prod load the manifest+article fetch outlasted 1.5s and the hub
+        // (1 bookmarked, no article yet) read as a lost bookmark.
         const remove = page.getByRole("button", { name: /remove bookmark/i }).first();
-        if (!(await remove.count())) throw new Error("the bookmark did not survive a reload: the button still offers to bookmark");
+        const survived = await remove.waitFor({ timeout: 60_000 }).then(() => true).catch(() => false);
+        if (!survived) throw new Error("the bookmark did not survive a reload: the button still offers to bookmark");
         await remove.click();
         await page.waitForTimeout(500);
         const afterRemove = await stored();
@@ -121,9 +124,13 @@ export const accountSpec = {
         await titleField.fill(marker);
         const bodyField = page.getByPlaceholder(/write your note in markdown/i).first();
         if (await bodyField.count()) await bodyField.fill(`Body for ${marker}`);
-        await page.waitForTimeout(1_800); // the editor's debounce, plus slack
+        // Poll the store below instead of sleeping past the debounce: a
+        // fixed 1.8s is a load bet, not a condition.
 
-        const stored = await page.evaluate(async (needle) => {
+        let stored = { found: false };
+        for (let attempt = 0; attempt < 40 && !stored.found; attempt++) {
+          if (attempt) await page.waitForTimeout(500);
+          stored = await page.evaluate(async (needle) => {
           const open = () =>
             new Promise((resolve, reject) => {
               const req = indexedDB.open("osler-db-v1");
@@ -155,7 +162,8 @@ export const accountSpec = {
             folderId: hit ? (hit.folderId ?? null) : null,
             bodyHasMarker: hit ? String(hit.body ?? "").includes(needle) : false,
           };
-        }, marker);
+          }, marker);
+        }
         if (!stored.found) {
           throw new Error(`the editor shows the note but the notes store does not hold it (${stored.count ?? 0} row(s)): it will be gone after a refresh`);
         }
@@ -168,9 +176,17 @@ export const accountSpec = {
         // from a list that never reads the store, and the message has to tell
         // them apart.
         let shown = false;
-        const deadline = Date.now() + 10_000;
+        const deadline = Date.now() + 60_000;
+        let openedBucket = false;
         while (Date.now() < deadline) {
           if ((await text(page)).includes(marker)) { shown = true; break; }
+          // The notes root lists FOLDERS only; a loose note lives inside
+          // the Unfiled bucket card, so its title is not on the root at
+          // any wait length. Open the bucket the way a student does.
+          if (!openedBucket) {
+            const bucket = page.getByRole("button", { name: /unfiled/i }).first();
+            if (await bucket.count()) { await bucket.click().catch(() => {}); openedBucket = true; }
+          }
           await page.waitForTimeout(500);
         }
         if (!shown) {
@@ -203,7 +219,10 @@ export const accountSpec = {
         const dialog = page.locator('[role="dialog"], [role="alertdialog"]').first();
         await dialog.waitFor({ timeout: 60_000 });
         const start = dialog.getByRole("button", { name: /study\s+\d+\s+cards?/i }).first();
-        if (!(await start.count())) {
+        // The sheet paints before the deck count it labels the start
+        // control with; counting once read that gap as no control.
+        const startShown = await start.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
+        if (!startShown) {
           throw new Error("the deck session sheet offers no start control, so grading cannot be reached");
         }
         const before = await storeRowCount(page, "flashcardReviews");
@@ -215,9 +234,14 @@ export const accountSpec = {
         await page.keyboard.press(" ");
         await page.waitForTimeout(700);
         await page.keyboard.press("1");
-        await page.waitForTimeout(1_200);
-
-        const after = await storeRowCount(page, "flashcardReviews");
+        // Poll the store: the review write is async and a fixed sleep
+        // under load sampled before it landed.
+        let after = await storeRowCount(page, "flashcardReviews");
+        const gradeDeadline = Date.now() + 20_000;
+        while (after <= before && Date.now() < gradeDeadline) {
+          await page.waitForTimeout(400);
+          after = await storeRowCount(page, "flashcardReviews");
+        }
         if (after < 0) throw new Error("the app has no flashcardReviews store, so no review could be written");
         if (after <= before) {
           throw new Error(`rating a card wrote no review record (${before} before, ${after} after): the card moved and the schedule did not`);
@@ -260,9 +284,16 @@ export const accountSpec = {
         }
         await titleInput.fill(marker);
         await page.getByRole("button", { name: /^\s*create\s*$/i }).first().click();
-        await page.waitForTimeout(1_000);
 
-        const shown = await text(page);
+        // Poll for the card: a fixed 1s sample under load read the board
+        // before the create settled and called a stored card missing.
+        let shown = "";
+        const shownDeadline = Date.now() + 30_000;
+        while (Date.now() < shownDeadline) {
+          shown = await text(page);
+          if (shown.includes(marker)) break;
+          await page.waitForTimeout(500);
+        }
         if (!shown.includes(marker)) {
           throw new Error(`the new card never appeared on the board: ${shown.slice(0, 240)}`);
         }
@@ -296,8 +327,16 @@ export const accountSpec = {
         }
 
         await page.reload({ waitUntil: "domcontentloaded" });
-        await page.waitForTimeout(1_500);
-        if (!(await text(page)).includes(marker)) {
+        // The board re-reads its store async after a reload; sampling at a
+        // fixed 1.5s measured the machine, not the card. Poll with a
+        // deadline - a card that never comes back still fails, by name.
+        let survived = false;
+        const reloadDeadline = Date.now() + 30_000;
+        while (Date.now() < reloadDeadline) {
+          if ((await text(page)).includes(marker)) { survived = true; break; }
+          await page.waitForTimeout(500);
+        }
+        if (!survived) {
           throw new Error("the card did not survive a reload");
         }
         return `created "${marker}", present in trackerRecords, survived a reload`;
@@ -329,8 +368,16 @@ export const accountSpec = {
           throw new Error(`the videos hub does not list the shipped Cardiology folder: ${body.slice(0, 240)}`);
         }
         await page.goto(`${BASE}/videos/?video=ecg-basic-interpretation`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-        await page.waitForTimeout(2_000);
-        const opened = await text(page);
+        // listAllVideos() resolves async; a fixed 2s read the hub (or a
+        // half-loaded player) under local load and called it the wrong
+        // video. Poll for the opened video's own title + chapters.
+        let opened = "";
+        const openDeadline = Date.now() + 60_000;
+        while (Date.now() < openDeadline) {
+          opened = await text(page);
+          if (/ECG Interpretation/i.test(opened) && /\bAxis\b/.test(opened)) break;
+          await page.waitForTimeout(500);
+        }
         if (!/ECG Interpretation/i.test(opened)) {
           throw new Error(`opening the ECG video showed a different video: ${opened.slice(0, 240)}`);
         }

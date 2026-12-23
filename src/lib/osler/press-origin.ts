@@ -19,7 +19,12 @@
  * the moment a confirm opens from a press the dialog module never saw.
  */
 
-const PRESS_TTL_MS = 1000;
+// Five seconds, not one: the surface a press opens may wait on a lazy
+// chunk, and on a slow device that wait alone outlasted a 1s TTL - the
+// dialog then centred as if no press had happened, which is the exact
+// failure the anchor exists to prevent. A press this old that opened
+// nothing is still replaced by the next press before it can mislead.
+const PRESS_TTL_MS = 5000;
 
 export type PressRect = { x: number; y: number; w: number; h: number };
 

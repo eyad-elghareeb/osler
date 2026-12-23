@@ -1114,6 +1114,15 @@ export const quizSpec = {
             "base64",
           ),
         });
+        // Upload lands in the CROP phase (written-engine handleFileUpload):
+        // no thumbnail exists until "Crop & Use" confirms it. Waiting for a
+        // thumbnail without that click reported this flow UNVERIFIED every
+        // run, deterministically.
+        const cropUse = page.getByRole("button", { name: /crop & use|قص واستخدام/i }).first();
+        const croppable = await cropUse.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
+        if (!croppable) throw unverified("the uploaded photo never reached the crop step, so it could not be attached");
+        await page.waitForTimeout(600); // crop box init on image load
+        await cropUse.click();
         const viewPhoto = page.getByRole("button", { name: /view photo/i }).first();
         const hasThumb = await viewPhoto.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
         if (!hasThumb) throw unverified("the uploaded photo produced no thumbnail to open");
@@ -1476,9 +1485,16 @@ export const quizSpec = {
           page.evaluate((ids) => {
             const out = {};
             for (const id of ids) {
+              // Two action bars are mounted (desktop footer, touch footer);
+              // the hidden one's boxes are all zero, and measuring it at
+              // phone width reported a bar that never moved because it was
+              // never on screen. Measure the visible twin.
               const el = id === "qbank-option-first"
                 ? [...document.querySelectorAll('[role="radiogroup"] [role="radio"]')].find((r) => !r.closest('[aria-hidden="true"]'))
-                : document.querySelector(`[data-walkthrough="${id}"]`);
+                : [...document.querySelectorAll(`[data-walkthrough="${id}"]`)].find((c) => {
+                    const r = c.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0;
+                  }) || null;
               if (!el) {
                 out[id] = null;
                 continue;
@@ -1514,7 +1530,14 @@ export const quizSpec = {
           // case. A flow that cannot find a control by name now FAILS, naming the
           // control, because a check that skips what it came to check cannot fail
           // for the reason it was written.
-          const flip = async (labelRe, what) => {
+          // Set, never blindly flip: this loop runs twice (desktop, then
+          // phone) in one context, so settings persist between widths and a
+          // flip turns retry back OFF on the second pass. And the switch
+          // this flow needs off is AUTO-SUBMIT: flipping auto-ADVANCE on
+          // (the old code) made answering jump to the last question, so the
+          // primary read "End Test" and retry was disabled on the fresh
+          // question - the exact failure this flow reported.
+          const flip = async (labelRe, what, desired) => {
             const sw = page.getByRole("switch", { name: labelRe }).first();
             if (!(await sw.count())) {
               const hard = new Error(
@@ -1524,11 +1547,12 @@ export const quizSpec = {
               throw hard;
             }
             const before = await sw.getAttribute("aria-checked");
+            if (before === String(desired)) return;
             await sw.click({ timeout: 10_000 });
             await page.waitForTimeout(300);
             const after = await sw.getAttribute("aria-checked");
-            if (before === after) {
-              const hard = new Error(`${tag}: the "${what}" switch did not change state when clicked (still ${after})`);
+            if (after !== String(desired)) {
+              const hard = new Error(`${tag}: the "${what}" switch did not reach ${desired} when clicked (still ${after})`);
               hard.hard = true;
               throw hard;
             }
@@ -1536,18 +1560,21 @@ export const quizSpec = {
           try {
             await settingsTrigger(page).click({ timeout: 10_000 });
             await dock().waitFor({ timeout: 20_000 });
-            await flip(/allow retrying a question|السماح بإعادة/i, "Allow retrying a question");
-            await flip(/auto-advance to next question|الانتقال التلقائي/i, "Auto-advance to next question");
+            await flip(/allow retrying a question|السماح بإعادة/i, "Allow retrying a question", true);
+            await flip(/auto-submit on choice select|الإرسال التلقائي/i, "Auto-submit on choice select", false);
+            await flip(/auto-advance to next question|الانتقال التلقائي/i, "Auto-advance to next question", false);
             const closeSettings = page.getByRole("button", { name: /^\s*close quiz settings|إغلاق إعدادات/i }).first();
             if (await closeSettings.count()) await closeSettings.click({ timeout: 10_000 });
             else settingsNotes.push(`${tag}: no close control on the settings panel`);
-            await page.waitForTimeout(500);
-            if (await dock().count()) {
-              await settingsTrigger(page).click({ timeout: 10_000 }).catch(() => {});
-              await page.waitForTimeout(500);
-              if (await dock().count()) settingsNotes.push(`${tag}: the settings panel stayed open`);
-              else settingsNotes.push(`${tag}: the panel closed on the trigger, not on its close control`);
-            }
+            // The dock exits on a spring, so it is still in the DOM 500ms
+            // after the close click; re-clicking the trigger then REOPENS it,
+            // and it covers the submit button the flow clicks next. Wait for
+            // the exit to finish instead of sampling it.
+            const closed = await dock()
+              .waitFor({ state: "detached", timeout: 10_000 })
+              .then(() => true)
+              .catch(() => false);
+            if (!closed) settingsNotes.push(`${tag}: the settings panel stayed open`);
           } catch (e) {
             // A missing accessible name is the defect this flow now exists to
             // catch, so it leaves the flow red instead of becoming a note.
@@ -1573,8 +1600,33 @@ export const quizSpec = {
             return true;
           });
           if (!picked) throw new Error(`${tag}: no visible choice group to answer`);
-          const submit = page.locator('[data-walkthrough="qbank-submit"]');
-          if ((await submit.count()) && !(await submit.isDisabled())) await submit.click();
+          // Desktop submit, or the touch primary wearing its Submit label:
+          // at phone width qbank-submit is the hidden desktop footer's, and
+          // clicking it waits out the timeout on a display:none box.
+          const submit = page
+            .locator('[data-walkthrough="qbank-submit"]:visible, [data-walkthrough="qbank-next"]:visible')
+            .filter({ hasText: /submit/i })
+            .first();
+          if ((await submit.count()) && !(await submit.isDisabled())) {
+            try {
+              await submit.click({ timeout: 10_000 });
+            } catch {
+              const state = await submit
+                .evaluate((el) => {
+                  const r = el.getBoundingClientRect();
+                  const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+                  return {
+                    disabled: el.disabled === true,
+                    box: [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)],
+                    covering: top && top !== el && !el.contains(top)
+                      ? `${top.tagName.toLowerCase()}.${String(top.className).slice(0, 60)}`
+                      : null,
+                  };
+                })
+                .catch(() => null);
+              throw new Error(`${tag}: the submit control could not be clicked after answering: ${JSON.stringify(state)}`);
+            }
+          }
           await page.waitForTimeout(900);
 
           const after = await measure(page);
@@ -1610,8 +1662,11 @@ export const quizSpec = {
               `; status row y ${yOf(before, "qbank-choices-status")} -> ${yOf(after, "qbank-choices-status")}`,
           );
 
-          // The primary keeps one label in tutor mode, whatever the state.
-          if (before["qbank-next"] && after["qbank-next"] && before["qbank-next"].label !== after["qbank-next"].label) {
+          // The desktop primary keeps one label in tutor mode, whatever the
+          // state. The touch primary IS the submit slot - "Submit Answer"
+          // becomes "Next Question" in the same flex-1 box, with nothing to
+          // its right to move; its box stability is measured above.
+          if (tag === "desktop" && before["qbank-next"] && after["qbank-next"] && before["qbank-next"].label !== after["qbank-next"].label) {
             problems.push(`${tag}: the primary's label changed from "${before["qbank-next"].label}" to "${after["qbank-next"].label}"`);
           }
 

@@ -249,6 +249,34 @@ export function summarizeCall(tool: ToolDef | null, args: Record<string, unknown
 }
 
 /**
+ * The card's before/after for one proposed write, fetched while the write
+ * waits. The runner handed to the preview builder refuses anything that is
+ * not a read this scope may run, so building the preview cannot execute the
+ * write it describes - or any other. A preview failure never blocks the
+ * proposal: the card falls back to the raw arguments and says the current
+ * side could not be fetched. Shared by the conversation's proposals and the
+ * undo offer minted after a confirmed call, so both cards are built - and
+ * guarded - the same way.
+ */
+export async function guardedProposalPreview(
+  tool: string,
+  args: Record<string, unknown>,
+  scope: TokenScope,
+  runTool: (name: string, args: Record<string, unknown>) => Promise<unknown>,
+  onRead?: (name: string) => void,
+): Promise<ProposalPreview> {
+  return buildProposalPreview(tool, args, async (name, readArgs) => {
+    if (toolKind(name) !== "read" || !toolAllowedForScope(name, scope)) {
+      throw new Error(`Preview may not run ${name}`);
+    }
+    onRead?.(name);
+    return runTool(name, readArgs);
+  }).catch(
+    (): ProposalPreview => ({ kind: "action", changes: [], notes: [], currentAvailable: false }),
+  );
+}
+
+/**
  * One assistant turn, with reads executed and writes stopped at the gate.
  *
  * The loop is bounded: a model that keeps calling tools instead of answering
@@ -289,20 +317,8 @@ export async function runAssistant(options: RunAssistantOptions): Promise<Assist
       if (!toolAllowedForScope(write.name, options.scope)) {
         return { kind: "refused", reason: `This token scope cannot call ${write.name}`, tool: write.name };
       }
-      // The card's before/after, fetched while the write waits. The runner
-      // handed to the preview builder refuses anything that is not a read
-      // this scope may run, so building the preview cannot execute the
-      // write it describes - or any other. A preview failure never blocks
-      // the proposal: the card falls back to the raw arguments and says
-      // the current side could not be fetched.
-      const preview = await buildProposalPreview(write.name, write.args, async (name, readArgs) => {
-        if (toolKind(name) !== "read" || !toolAllowedForScope(name, options.scope)) {
-          throw new Error(`Preview may not run ${name}`);
-        }
-        announce({ type: "status", phase: "tool", tool: name, kind: "read" });
-        return options.runTool(name, readArgs);
-      }).catch(
-        (): ProposalPreview => ({ kind: "action", changes: [], notes: [], currentAvailable: false }),
+      const preview = await guardedProposalPreview(write.name, write.args, options.scope, options.runTool, (name) =>
+        announce({ type: "status", phase: "tool", tool: name, kind: "read" }),
       );
       const token = await options.signProposal({ tool: write.name, args: write.args });
       return {

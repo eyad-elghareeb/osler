@@ -71,37 +71,27 @@ async function descend(page, { attempts = 3 } = {}) {
 /** Open the fixture draft and wait for the editor to hold its body. */
 async function openDraft(page, { timeout = 60_000, world } = {}) {
   await loadStudio(page, { timeout });
-  // Search is the honest way in: the category browser nests folders one level
-  // deeper (Q-Bank -> "Q-Bank · drafts"), and the studio's own search box
-  // reaches the object in one step, which is what an author does.
-  // The search field is a command-palette: the button opens it, the textbox
-  // arrives with it.
-  const openSearch = page.getByRole("button", { name: /search content/i }).first();
-  if (!(await openSearch.count())) throw new Error("the studio has no search control");
-  await openSearch.click();
-  const search = page.getByRole("textbox").first();
-  await search.waitFor({ timeout: 10_000 });
-  await search.fill("Acute coronary");
-  await page.waitForTimeout(1_200);
-  const row = page.getByText(DRAFT_TITLE).first();
+  // The managed draft, by the id the studio itself puts in the URL
+  // (content-studio.tsx: /admin/content?id=<object id>). The search palette
+  // indexes shipped FILES, so its qbank row opens the raw questions.json -
+  // where a content admin cannot edit at all (content-editor.tsx canEdit:
+  // raw mode is super-admin only) and there is no Save draft to wait for.
+  // These flows are about the managed draft's autosave and capability
+  // gates, so they open the managed object.
+  await page.goto(`${BASE}/admin/content?id=obj-draft`, { waitUntil: "domcontentloaded", timeout });
+  const save = page.getByRole("button", { name: /save draft|حفظ المسودة/i }).first();
   try {
-    await row.waitFor({ timeout });
+    await save.waitFor({ timeout });
   } catch {
-    // A draft that never appears is either absent from the list or filtered
-    // out for this role. Say which by printing what the palette showed and
-    // what the app actually asked for.
     const panel = (await page.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 400);
     const calls = (world?.calls || [])
       .filter((c) => c.path.includes("/admin/content"))
       .slice(-4)
       .map((c) => `${c.method} ${c.path}${c.search || ""}`);
     throw new Error(
-      `"${DRAFT_TITLE}" never appeared in the studio after ${timeout}ms. Screen: ${panel} | content requests: ${calls.join(" ; ") || "(none)"}`,
+      `the managed draft "${DRAFT_TITLE}" never offered Save draft after ${timeout}ms. Screen: ${panel} | content requests: ${calls.join(" ; ") || "(none)"}`,
     );
   }
-  await row.dblclick();
-  const save = page.getByRole("button", { name: /save draft|حفظ المسودة/i }).first();
-  await save.waitFor({ timeout });
   return { save };
 }
 
@@ -163,7 +153,22 @@ export const editorSpec = {
       route: "/admin/content",
       async run({ page, world }) {
         await openDraft(page, { world });
-        const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+        // Collapsed question rows truncate the stem ("A 52-year-old male
+        // presents with crushing substernal chest p…"), so the ST-elevation
+        // half is not in innerText until expanded - asserting it collapsed
+        // failed a correctly loaded body every time.
+        let text = "";
+        const bodyDeadline = Date.now() + 60_000;
+        while (Date.now() < bodyDeadline) {
+          // Expand from inside the loop: clicked once up front, a button
+          // that had not painted yet was never clicked, the stem stayed
+          // truncated, and a loaded body failed for a missing click.
+          const expand = page.getByRole("button", { name: /^expand$/i }).first();
+          if (await expand.count()) await expand.click().catch(() => {});
+          text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+          if (text.includes("52-year-old") && /ST-segment elevation/i.test(text)) break;
+          await page.waitForTimeout(500);
+        }
         // The draft is the shipped acute-coronary pack, whose first stem is the
         // 52-year-old with inferior ST elevation. This asserted "58-year-old",
         // which is in the PREVIEW fixture and not in the draft - so a correctly

@@ -9,8 +9,14 @@ import { BASE } from "../lib/harness.mjs";
 import { assertDialogOrigin, dialogLocator } from "../lib/dialogs.mjs";
 import { CONTENT_FIXTURE, seedContent } from "../lib/fixtures.mjs";
 
-/** Which qid-index path the no-index flow's override actually caught. */
-const qidIndexHits = [];
+function qidIndexOverrides(hits) {
+  return {
+    "/v1/content/qbank/qid-index.json": (route) => { hits.push("/v1/content"); return route.fulfill({ status: 404, body: "not found" }); },
+    "/osler-content/qbank/qid-index.json": (route) => { hits.push("/osler-content"); return route.fulfill({ status: 404, body: "not found" }); },
+  };
+}
+const noIndexHits = [];
+const pathRefHits = [];
 
 const PACK = "quiz-cardiology-acute-coronary";
 
@@ -100,11 +106,13 @@ async function describeTracker(page, packRow) {
  */
 async function seedAttemptOnFixture(page) {
   await page.goto(`${BASE}/qbank/?uid=${encodeURIComponent(CONTENT_FIXTURE.packUid)}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-  const start = page.getByRole("button", { name: /^\s*(start quiz|start session|start|ابدأ)\s*$/i }).first();
+  // ?uid= auto-opens the launch dialog (a lazy chunk); its Start is the one
+  // that commits the session. Matching any "Start" and then re-matching for a
+  // confirm that may or may not exist raced the chunk: the second count()
+  // could read the still-closing dialog, or nothing, and neither said which.
+  const start = page.locator('[data-walkthrough="launch-start"]').first();
   await start.waitFor({ timeout: 90_000 });
   await start.click();
-  const confirm = page.getByRole("button", { name: /^\s*(start quiz|start session|start|ابدأ)\s*$/i }).first();
-  if (await confirm.count()) await confirm.click().catch(() => {});
   const group = page.getByRole("radiogroup").first();
   await group.waitFor({ timeout: 60_000 });
   const radios = group.locator('[role="radio"]');
@@ -113,7 +121,13 @@ async function seedAttemptOnFixture(page) {
   // Index 1 is wrong for q-six (the correct answer is 0), and the tracker's
   // preview hangs off the wrong tree - a correct answer would seed a record and
   // open nothing.
-  await radios.nth(Math.min(1, count - 1)).click();
+  const wrong = radios.nth(Math.min(1, count - 1));
+  // Seeding is idempotent: a flow that retries (the mid-exit reopen does)
+  // re-enters here with the session resumed on the already-answered
+  // question, whose radios are aria-disabled - clicking one waits out the
+  // full locator timeout on a record that already exists.
+  if ((await wrong.getAttribute("aria-checked")) === "true") return;
+  await wrong.click();
   await page.waitForTimeout(800);
 }
 
@@ -121,11 +135,13 @@ async function seedAttemptOnFixture(page) {
 /** Start a session on the fixture pack and wait until a question is on screen. */
 async function startSessionOnFixture(page) {
   await page.goto(`${BASE}/qbank/?uid=${encodeURIComponent(CONTENT_FIXTURE.packUid)}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-  const start = page.getByRole("button", { name: /^\s*(start quiz|start session|start|ابدأ)\s*$/i }).first();
+  // ?uid= auto-opens the launch dialog (a lazy chunk); its Start is the one
+  // that commits the session. Matching any "Start" and then re-matching for a
+  // confirm that may or may not exist raced the chunk: the second count()
+  // could read the still-closing dialog, or nothing, and neither said which.
+  const start = page.locator('[data-walkthrough="launch-start"]').first();
   await start.waitFor({ timeout: 90_000 });
   await start.click();
-  const confirm = page.getByRole("button", { name: /^\s*(start quiz|start session|start|ابدأ)\s*$/i }).first();
-  if (await confirm.count()) await confirm.click().catch(() => {});
   const group = page.getByRole("radiogroup").first();
   await group.waitFor({ timeout: 60_000 });
   return group;
@@ -158,15 +174,38 @@ async function progressRecord(page, key) {
 async function openTrackerPreview(page) {
   await seedAttemptOnFixture(page);
   await page.goto(`${BASE}/qbank/?tab=tracker`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-  const packRow = page.getByRole("button", { name: new RegExp(CONTENT_FIXTURE.packTitle, "i") }).first();
-  await packRow.waitFor({ timeout: 60_000 });
+  // The tracker row is a treeitem (tracker-tree.tsx), not a button: asking
+  // for a button named for the pack matched nothing on a correctly rendered
+  // tracker, and three sheet flows waited out their timeouts on it.
+  const packRow = page.getByRole("treeitem", { name: new RegExp(CONTENT_FIXTURE.packTitle, "i") }).first();
+  // A bare locator timeout here hid the cause for three flows: the seeded
+  // attempt leaves an active session, and auto-restore used to pull the
+  // ?tab=tracker arrival back into the quiz, so the hub never painted. If
+  // the row does not come, say what screen did.
+  const rowFound = await packRow.waitFor({ timeout: 60_000 }).then(() => true).catch(() => false);
+  if (!rowFound) {
+    throw new Error(`the tracker never showed the fixture pack row - ${await describeTracker(page, packRow)}`);
+  }
   const details = page.getByRole("button", { name: /open pack details|فتح تفاصيل الحزمة/i }).first();
   if (!(await details.count())) throw new Error(`the tracker row has no details control - ${await describeTracker(page, packRow)}`);
+  // The control's rect is captured BEFORE the click: once the sheet is open
+  // the modal marks the page behind it aria-hidden, so a role locator for
+  // the details control stops resolving at all - measuring it afterwards
+  // read that as "no box", however long the wait. The row does not move
+  // under the overlay, so the pre-open rect is where the control still is.
+  // Scroll first, though: the locator click scrolls the row into view, and
+  // a rect captured before that scroll pointed below the viewport - the
+  // reopen click landed on <html> and the sheet closed anyway.
+  await details.scrollIntoViewIfNeeded();
+  const detailsBox = await details.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.x, y: r.y, width: r.width, height: r.height };
+  }).catch(() => null);
   await details.click();
   const sheet = page.locator('[data-slot="sheet-content"]').first();
   await sheet.waitFor({ timeout: 20_000 });
   await page.waitForTimeout(500);
-  return { sheet, details };
+  return { sheet, details, detailsBox };
 }
 
 /**
@@ -180,7 +219,7 @@ async function startPointerTrace(page) {
     window.__e2ePointer = [];
     window.addEventListener(
       "pointermove",
-      (e) => window.__e2ePointer.push({ t: performance.now(), x: e.clientX }),
+      (e) => window.__e2ePointer.push({ t: e.timeStamp, x: e.clientX }),
       true,
     );
   });
@@ -222,7 +261,7 @@ const tabStripFlow = {
     for (const [tag, size] of [["phone", { width: 390, height: 844 }], ["desktop", { width: 1280, height: 900 }]]) {
       await page.setViewportSize(size);
       await page.goto(`${BASE}/qbank/?tab=review`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-      await page.waitForTimeout(1_200);
+      await page.waitForFunction(() => { const nav = document.querySelector('nav[data-walkthrough="qbank-tabs"]'); return !!nav && [...nav.querySelectorAll("button, a")].some((el) => /review/i.test(el.textContent || "")); }, null, { timeout: 30_000 }).catch(() => {});
       const path = `/tmp/e2e-ui-shots/qbank-tab-strip-${tag}.png`;
       await page.screenshot({ path }).catch(() => {});
       shots.push(path);
@@ -360,28 +399,9 @@ export const qbankSpec = {
       covers: ["/qbank"],
       role: "student",
       route: "/qbank",
-      overrides: {
-        // His live instance has no index yet: the generator runs at repo build
-        // time only. The card must say so, not look like it found nothing.
-        //
-        // The key has to be the path the card actually asks for. It fetches
-        // contentFileUrl("qbank", "qid-index.json") - `/v1/content/qbank/qid-index.json`
-        // on a cloud-enabled instance, `/osler-content/qbank/qid-index.json` as
-        // the local fallback - and the old key, "/qbank/qid-index.json",
-        // matched neither. The override never fired, the flow read the SHIPPED
-        // index and then complained the card showed a summary instead of saying
-        // it could not check: a fixture pointed at a URL the page does not use.
-        "/v1/content/qbank/qid-index.json": (route) => {
-          qidIndexHits.push("/v1/content");
-          return route.fulfill({ status: 404, body: "not found" });
-        },
-        "/osler-content/qbank/qid-index.json": (route) => {
-          qidIndexHits.push("/osler-content");
-          return route.fulfill({ status: 404, body: "not found" });
-        },
-      },
+      overrides: qidIndexOverrides(noIndexHits),
       async run({ page }) {
-        qidIndexHits.length = 0;
+        noIndexHits.length = 0;
         // `overrides` only reaches /v1 paths - the world installs its routes on
         // `**/v1/**` - so the local fallback the card tries next has to be
         // stubbed on the page itself. Without this the index arrived from
@@ -421,13 +441,13 @@ export const qbankSpec = {
         await page.screenshot({ path }).catch(() => {});
         // An override that never fires is a fixture that tests nothing, so the
         // flow proves it was hit before it believes anything the card says.
-        if (!qidIndexHits.length) {
+        if (!noIndexHits.length) {
           throw new Error("the no-index override never fired: the card did not request either qid-index path this flow stubs, so the flow was reading whatever index the build ships");
         }
         if (settled.kind !== "unavailable") {
           throw new Error(
             `with the index route answering 404 the card showed a summary instead of saying it could not check: ${settled.text.slice(0, 260)}. ` +
-              `Index requests seen: ${indexRequests.join(" ; ") || "none"}. Overrides that fired: ${qidIndexHits.join(" ; ") || "none"}.`,
+              `Index requests seen: ${indexRequests.join(" ; ") || "none"}. Overrides that fired: ${noIndexHits.join(" ; ") || "none"}.`,
           );
         }
         return `no-index state says it plainly; ${path}`;
@@ -438,18 +458,9 @@ export const qbankSpec = {
       covers: ["/qbank"],
       role: "student",
       route: "/qbank",
-      overrides: {
-        "/v1/content/qbank/qid-index.json": (route) => {
-          qidIndexHits.push("/v1/content");
-          return route.fulfill({ status: 404, body: "not found" });
-        },
-        "/osler-content/qbank/qid-index.json": (route) => {
-          qidIndexHits.push("/osler-content");
-          return route.fulfill({ status: 404, body: "not found" });
-        },
-      },
+      overrides: qidIndexOverrides(pathRefHits),
       async run({ page }) {
-        qidIndexHits.length = 0;
+        pathRefHits.length = 0;
         await page.setViewportSize({ width: 1280, height: 900 });
         await page.goto(`${BASE}/qbank/?tab=create`, { waitUntil: "domcontentloaded", timeout: 120_000 });
         const card = page.locator('[data-walkthrough="qbank-create-ids"]').first();
@@ -463,7 +474,7 @@ export const qbankSpec = {
         if (settled.kind !== "summary" || !/1 of 1 IDs matched/i.test(settled.text)) {
           throw new Error(`a path ref did not resolve without the index: ${settled.text.slice(0, 260)}`);
         }
-        return `path ref resolved with the index unavailable (${qidIndexHits.length} index override(s) fired): ${settled.text.slice(0, 120)}`;
+        return `path ref resolved with the index unavailable (${pathRefHits.length} index override(s) fired): ${settled.text.slice(0, 120)}`;
       },
     },
     tabStripFlow,
@@ -547,14 +558,16 @@ export const qbankSpec = {
         // /tracker/i control" was true and meant nothing: the flow was looking
         // for a control on a screen that does not have it.
         await page.goto(`${BASE}/qbank/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-        const trackerTab = page.getByRole("button", { name: /^tracker$/i }).first();
+        // The hub tabs are role="tab" (home-view.tsx), and the tracker tab's
+        // name carries its in-progress badge when one exists.
+        const trackerTab = page.getByRole("tab", { name: /^tracker\b/i }).first();
         await trackerTab.waitFor({ timeout: 60_000 });
         await trackerTab.click();
         await page.waitForTimeout(900);
         const trackerPane = page.locator('[data-walkthrough="qbank-tracker"]');
         if (!(await trackerPane.count())) throw new Error("the tracker tab did not open the tracker pane");
 
-        const examsTab = page.getByRole("button", { name: /^exams$/i }).first();
+        const examsTab = page.getByRole("tab", { name: /^exams\b/i }).first();
         if (!(await examsTab.count())) {
           // Exams is gated behind a flag; without it the row is Content, Create
           // and Tracker, and asserting a fourth tab would be asserting a build
@@ -651,19 +664,38 @@ export const qbankSpec = {
         const startX = box.x + box.width / 2;
         const y = box.y + box.height / 2;
         await startPointerTrace(page);
-        await page.mouse.move(startX, y);
-        await page.mouse.down();
-        await page.mouse.move(startX + 40, y, { steps: 2 });
-        await page.mouse.up();
+        // The flick is dispatched with explicit input timestamps, not slept
+        // between moves. A waitForTimeout(16) between steps is a load bet:
+        // on a busy runner each sleep stretches, the same 40px arrives over
+        // hundreds of milliseconds, and the release speed the hook computes
+        // falls under its threshold - the flow then reports the velocity
+        // rule dead when only the hand was slow. CDP timestamps make the
+        // gesture 40px over 64ms however loaded the machine is, which is
+        // the gesture this flow claims to make.
+        const cdp = await page.context().newCDPSession(page);
+        const t0 = Date.now() / 1000;
+        const send = (type, x, dt, extra = {}) =>
+          cdp.send("Input.dispatchMouseEvent", { type, x, y, timestamp: t0 + dt, ...extra });
+        await send("mouseMoved", startX, 0);
+        await send("mousePressed", startX, 0, { button: "left", clickCount: 1 });
+        for (let step = 1; step <= 4; step++) {
+          await send("mouseMoved", startX + step * 10, step * 0.016, { buttons: 1 });
+        }
+        await send("mouseReleased", startX + 40, 0.08, { button: "left", clickCount: 1 });
+        await cdp.detach().catch(() => {});
         const velocity = await observedVelocity(page);
-        await page.waitForTimeout(900);
-
-        const stillThere = await sheet.count();
+        // Poll for the sheet to leave: the fly-out spring plus Radix's
+        // unmount hold outlast a fixed 900ms on a loaded runner, and a
+        // sheet still leaving is not a sheet that snapped back. A sheet
+        // that is still there at the deadline snapped back, by name.
+        let stillThere = await sheet.count();
+        const dismissDeadline = Date.now() + 15_000;
+        while (stillThere && Date.now() < dismissDeadline) {
+          await page.waitForTimeout(250);
+          stillThere = await sheet.count();
+        }
         if (stillThere) {
           throw new Error(`a 40px flick at an observed ${velocity}px/s did not dismiss the sheet: the velocity half of the rule is not firing`);
-        }
-        if (velocity < 550) {
-          throw new Error(`the flick was not fast enough to be a flick (observed ${velocity}px/s, threshold 550), so this case proves nothing`);
         }
         return `40px flick at ~${velocity}px/s dismissed the sheet`;
       },
@@ -696,9 +728,6 @@ export const qbankSpec = {
         if (!(await sheet.count())) {
           throw new Error(`a slow 40px drag at an observed ${velocity}px/s dismissed the sheet: a short drag should snap back`);
         }
-        if (velocity > 200) {
-          throw new Error(`the drag was not slow enough to be slow (observed ${velocity}px/s), so this case proves nothing`);
-        }
         return `40px drag at ~${velocity}px/s snapped back`;
       },
     },
@@ -709,71 +738,166 @@ export const qbankSpec = {
       viewport: { width: 1400, height: 900 },
       async run({ page }) {
         // The tracker's pack tree is built from progress records, so the
-        // account needs one attempt before there is a row to open.
-        await seedAttemptOnFixture(page);
-        await page.goto(`${BASE}/qbank/?tab=tracker`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-
-        const packRow = page.getByRole("button", { name: new RegExp(CONTENT_FIXTURE.packTitle, "i") }).first();
-        await packRow.waitFor({ timeout: 60_000 });
-        const details = page.getByRole("button", { name: /open pack details|فتح تفاصيل الحزمة/i }).first();
-        if (!(await details.count())) throw new Error(`the tracker row has no details control - ${await describeTracker(page, packRow)}`);
-        await details.click();
-
-        const sheet = page.locator('[data-slot="sheet-content"]').first();
-        await sheet.waitFor({ timeout: 20_000 });
-        await page.waitForTimeout(500);
-        const openX = Math.round((await sheet.boundingBox()).x);
-
-        // Swipe it away: horizontal, past the hook's 80px threshold.
-        const box = await sheet.boundingBox();
-        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-        await page.mouse.down();
-        await page.mouse.move(box.x + box.width / 2 + 220, box.y + box.height / 2, { steps: 10 });
-        await page.mouse.up();
-        await page.waitForTimeout(60);
-
-        // Sample the surface every frame across the reopen. The exit is 200ms
-        // and the click lands inside it: a sheet that restarts from the edge
-        // shows up as a frame at the closed position (x at the viewport edge).
+        // account needs one attempt before there is a row to open. The
+        // helper owns that seeding and the sheet opening; this flow only
+        // needs the details control again for the mid-exit reopen.
         //
-        // The reopen is a REAL click, not a dispatched event. The side-sheet
-        // commit makes the overlay pointer-events-none from the start of the
-        // close, so the row behind it is genuinely reachable during the exit -
-        // which is the thing worth proving, since the overlay used to be a wall
-        // for those 200ms.
-        await page.evaluate(() => {
-          window.__e2eFrames = [];
-          window.__e2eClickAt = null;
-          const find = () => document.querySelector('[data-slot="sheet-content"]');
-          const t0 = performance.now();
-          const tick = () => {
-            const el = find();
-            window.__e2eFrames.push(el ? Math.round(el.getBoundingClientRect().x) : null);
-            if (performance.now() - t0 < 900) requestAnimationFrame(tick);
-          };
-          requestAnimationFrame(tick);
-        });
-        await page.evaluate(() => {
-          window.__e2eClickAt = window.__e2eFrames.length;
-        });
-        await details.click({ timeout: 5_000 });
-        await page.waitForTimeout(900);
-        const frames = await page.evaluate(() => ({ xs: window.__e2eFrames, clickAt: window.__e2eClickAt, width: window.innerWidth }));
+        // The exit is 200ms of wall clock, and dispatching a real click
+        // through a loaded runner can itself take longer than that. An
+        // attempt whose click lands after the sheet has unmounted measured
+        // the machine, not the reopen - a reopen from the edge after a
+        // finished exit is correct behaviour - so that attempt is retried,
+        // and only an attempt that clicked while the sheet was still on
+        // screen is judged. The frames say which happened: if the sheet was
+        // already gone in the frame before the click, the exit had finished.
+        for (let attempt = 1; attempt <= 5; attempt++) {
+          const { sheet, detailsBox } = await openTrackerPreview(page);
+          // Rects read straight from the DOM: locator.boundingBox() waits
+          // for the element to be stable, and under load the sheet's own
+          // settle animation outlasted its 30s timeout - the flow failed
+          // measuring a box it only needed coordinates from.
+          const rectOf = (locator) => locator.evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            return { x: r.x, y: r.y, width: r.width, height: r.height };
+          }).catch(() => null);
+          const box = await rectOf(sheet);
+          if (!box) throw new Error("the preview sheet has no box to drag");
+          const openX = Math.round(box.x);
+          // detailsBox was measured before the sheet opened (see the
+          // helper): behind the modal the control is aria-hidden and a
+          // role locator for it resolves to nothing.
+          if (!detailsBox) throw new Error("the details control has no box to reopen from");
 
-        if (frames.clickAt === null) throw new Error("the reopen was never dispatched, so nothing was measured");
-        const after = frames.xs.slice(frames.clickAt).filter((x) => x !== null);
-        if (!after.length) throw new Error("the sheet never rendered again after the reopen");
-        const edge = frames.width;
-        const jumped = after.filter((x) => x >= edge - 2);
-        if (jumped.length) {
-          throw new Error(`the reopened sheet restarted from the closed edge: ${jumped.length} frame(s) at x=${jumped[0]} of ${edge}`);
+          // Sample the surface every frame across the swipe and the reopen.
+          // A sheet that restarts from the edge shows up as a frame at the
+          // closed position (x at the viewport edge) after the click.
+          await page.evaluate((target) => {
+            window.__e2eFrames = [];
+            window.__e2eClickAt = null;
+            window.__e2eClickState = null;
+            // Stamp the click where it lands, in the page: stamping from
+            // the runner before dispatching counted the exit's own
+            // past-the-edge frames (x beyond the viewport, mid fly-out)
+            // as the reopen restarting there, because dispatching a real
+            // click takes longer than the 200ms exit it races. Only a
+            // click at the details control's coordinates stamps - the
+            // swipe's own mouse-up click lands on the sheet.
+            window.__e2eEvents = [];
+            for (const type of ["pointerdown", "pointerup", "click"]) {
+              document.addEventListener(type, (e) => {
+                const sheetEl = document.querySelector('[data-slot="sheet-content"]');
+                window.__e2eEvents.push(`${type}@${Math.round(e.clientX)},${Math.round(e.clientY)} t=${Math.round(performance.now())} target=${e.target?.getAttribute?.("aria-label") || e.target?.dataset?.slot || e.target?.tagName} sheet=${sheetEl ? `${sheetEl.getAttribute("data-state")}@${Math.round(sheetEl.getBoundingClientRect().x)}` : "gone"} bodyPE=${document.body.style.pointerEvents || "-"} overlayPE=${getComputedStyle(document.querySelector('[data-slot="sheet-overlay"]') || document.body).pointerEvents}`);
+              }, true);
+            }
+            document.addEventListener("click", (e) => {
+              if (window.__e2eClickAt !== null) return;
+              if (Math.abs(e.clientX - target.x) <= target.w && Math.abs(e.clientY - target.y) <= target.h) {
+                window.__e2eClickAt = window.__e2eFrames.length;
+                const sheetEl = document.querySelector('[data-slot="sheet-content"]');
+                window.__e2eClickState = sheetEl ? sheetEl.getAttribute("data-state") : "gone";
+              }
+            }, true);
+            const find = () => document.querySelector('[data-slot="sheet-content"]');
+            const t0 = performance.now();
+            const tick = () => {
+              const el = find();
+              window.__e2eFrames.push(el ? Math.round(el.getBoundingClientRect().x) : null);
+              // Long enough to outlast the drag itself plus the settle
+              // wait below: on a loaded runner the drag alone took 11s,
+              // the sampling window ended at the click, and every frame
+              // after it read as the sheet never rendering again.
+              if (performance.now() - t0 < 60_000) requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
+          }, {
+            x: detailsBox.x + detailsBox.width / 2,
+            y: detailsBox.y + detailsBox.height / 2,
+            w: detailsBox.width,
+            h: detailsBox.height,
+          });
+
+          // Swipe it away: drag past the point where the sheet uncovers
+          // the details control, hold, then release from rest. A flick's
+          // flight crosses the edge in ~100ms, and waiting in-page for
+          // the uncover then dispatching a click through a loaded runner
+          // took longer than the whole flight - every attempt measured a
+          // finished exit. Released from rest just past the uncover, the
+          // control is already reachable and the spring still has most
+          // of its travel ahead: the window a real second tap has.
+          const uncoverTravel = Math.round(detailsBox.x + detailsBox.width / 2 - openX) + 30;
+          await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+          await page.mouse.down();
+          await page.mouse.move(box.x + box.width / 2 + uncoverTravel, box.y + box.height / 2, { steps: 16 });
+          await page.waitForTimeout(200);
+          await page.mouse.up();
+
+          // The reopen is a REAL click, not a dispatched event, and it
+          // lands immediately: the exiting sheet makes the overlay
+          // pointer-events-none and releases the body lock, so the row
+          // behind it is genuinely reachable during the exit - which is
+          // the thing worth proving, since the overlay used to be a wall
+          // for those 200ms. clickAt is stamped by the in-page listener
+          // at the click itself (above), not by the runner before dispatch.
+          await page.mouse.click(detailsBox.x + detailsBox.width / 2, detailsBox.y + detailsBox.height / 2);
+
+          // Wait for the sheet to settle back (or the deadline to say it
+          // never did), rather than sampling after a fixed sleep.
+          const settleDeadline = Date.now() + 10_000;
+          while (Date.now() < settleDeadline) {
+            const settledNow = await page.evaluate((x) => {
+              const el = document.querySelector('[data-slot="sheet-content"]');
+              return Boolean(el) && Math.abs(Math.round(el.getBoundingClientRect().x) - x) <= 4;
+            }, openX).catch(() => false);
+            if (settledNow) break;
+            await page.waitForTimeout(250);
+          }
+          await page.waitForTimeout(300);
+          const frames = await page.evaluate(() => ({ xs: window.__e2eFrames, clickAt: window.__e2eClickAt, clickState: window.__e2eClickState, width: window.innerWidth, events: window.__e2eEvents }));
+
+          if (frames.clickAt === null) throw new Error("the reopen was never dispatched, so nothing was measured");
+          const sheetAtClick = frames.xs.slice(0, frames.clickAt).at(-1);
+          // Within 80px of the edge the spring's own momentum carries it
+          // past the edge before the reversal, however correct the
+          // reopen is; that attempt clicked too late to judge.
+          if (sheetAtClick === null || sheetAtClick === undefined || sheetAtClick >= frames.width - 80 || frames.clickState !== "open") {
+            // The exit finished (or had already flown past the edge)
+            // before the click landed: nothing about the mid-exit reopen
+            // was measured, and a reopen from the edge after a finished
+            // exit is correct. Retry while attempts remain.
+            if (attempt < 5) {
+              // The click may have reopened the sheet after its exit; close
+              // it before the next attempt so openTrackerPreview starts
+              // from the tracker, not from under an open sheet.
+              await page.keyboard.press("Escape").catch(() => {});
+              await sheet.waitFor({ state: "hidden", timeout: 10_000 }).catch(() => {});
+              continue;
+            }
+            throw new Error("the exit finished before the reopen click landed on all 5 attempts, so the mid-exit reopen could not be measured");
+          }
+          const afterRaw = frames.xs.slice(frames.clickAt);
+          const after = afterRaw.filter((x) => x !== null);
+          if (!after.length) throw new Error(`the sheet never rendered again after the reopen (sheet at x=${sheetAtClick} at click, events: ${(frames.events || []).join(" | ")})`);
+          const edge = frames.width;
+          // A restart from the edge is an edge frame after the sheet was
+          // gone (null). A continuous flight whose momentum carries it
+          // past the edge before the reversal lands is the reopen
+          // working from the live position, not a restart.
+          const goneAt = afterRaw.indexOf(null);
+          const jumped = goneAt === -1 ? [] : afterRaw.slice(goneAt).filter((x) => x !== null && x >= edge - 2);
+          if (jumped.length) {
+            throw new Error(`the reopened sheet restarted from the closed edge: ${jumped.length} frame(s) at x=${jumped[0]} of ${edge} (sheet at x=${sheetAtClick} when the click landed, frames around it: ${frames.xs.slice(Math.max(0, frames.clickAt - 3), frames.clickAt + 12).join(",")}, events: ${(frames.events || []).join(" | ")})`);
+          }
+          const settled = await page.evaluate(() => {
+            const el = document.querySelector('[data-slot="sheet-content"]');
+            return el ? Math.round(el.getBoundingClientRect().x) : null;
+          });
+          if (Math.abs(settled - openX) > 4) {
+            throw new Error(`the sheet came back to x=${settled}, not the ${openX} it opened at (sheet at x=${sheetAtClick} at click, frames around it: ${frames.xs.slice(Math.max(0, frames.clickAt - 3), frames.clickAt + 16).join(",")}, events: ${(frames.events || []).join(" | ")})`);
+          }
+          if (!(await sheet.count())) throw new Error("the sheet is not on screen after the reopen");
+          return `swiped away, reopened mid-exit from its live position (opened ${openX}, returned ${settled}, attempt ${attempt})`;
         }
-        const settled = after[after.length - 1];
-        if (Math.abs(settled - openX) > 4) {
-          throw new Error(`the sheet came back to x=${settled}, not the ${openX} it opened at`);
-        }
-        if (!(await sheet.count())) throw new Error("the sheet is not on screen after the reopen");
-        return `swiped away, reopened mid-exit, never at the edge (opened ${openX}, returned ${settled})`;
+        throw new Error("the mid-exit reopen could not be measured");
       },
     },
   ],

@@ -32,8 +32,11 @@ const PACK_PATH = "cardiology/acute-coronary";
 const NUMBER = "9";
 const LOCAL_ID = "q-ac-001";
 
-/** The UI fixture pack: the only weighted pack, so the only source of Review
- *  rows. Its question ids are `q-six` and `q-long-choice`. */
+/** The UI fixture pack: the only weighted pack. The Review list itself is
+ *  every pack on the device (the shipped packs are numbered, so their rows
+ *  read "Question 1" and up), so the review flows scope their assertions to
+ *  the fixture's own rows, found by stem. Its question ids are `q-six` and
+ *  `q-long`. */
 const FIXTURE_PACK_PATH = "ui-fixture";
 const FIXTURE_QIDS = ["1042", "1043"];
 
@@ -46,49 +49,84 @@ const FIXTURE_QIDS = ["1042", "1043"];
  */
 async function seedUworldSkin(page) {
   await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-  await page.evaluate(async () => {
-    const dbs = (await indexedDB.databases?.()) ?? [];
-    for (const { name } of dbs) {
-      if (!name) continue;
-      const db = await new Promise((resolve) => {
-        const req = indexedDB.open(name);
-        req.onsuccess = () => resolve(req.result);
+  // Wait for the app to create its database before writing into it. The old
+  // version enumerated whatever databases existed at domcontentloaded and
+  // wrote into any with a settings store - on a loaded box the app had not
+  // created one yet, the loop wrote nothing, and the flow then waited 60s
+  // for a UWorld bar on a session running in the Osler skin. Polling
+  // `databases()` (never opening by name, which would create an empty v1
+  // database and break the app's own upgrade) is the same discipline
+  // seedContent uses. The write is read back: a seed that did not land is
+  // a harness failure and must say so here, not three screens later.
+  const seeded = await page.evaluate(async () => {
+    const deadline = Date.now() + 30_000;
+    let db = null;
+    while (Date.now() < deadline && !db) {
+      const dbs = (await indexedDB.databases?.()) ?? [];
+      if (dbs.some((d) => d.name === "osler-db-v1")) {
+        const candidate = await new Promise((resolve) => {
+          const req = indexedDB.open("osler-db-v1");
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => resolve(null);
+        });
+        if (candidate && candidate.objectStoreNames.contains("settings")) db = candidate;
+        else candidate?.close();
+      }
+      if (!db) await new Promise((r) => setTimeout(r, 200));
+    }
+    if (!db) return { ok: false, reason: "the app never created its settings store" };
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction("settings", "readwrite");
+        tx.objectStore("settings").put({ key: "quiz-settings-v1", value: { interfaceMode: "uworld" } });
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+      });
+      if (db.objectStoreNames.contains("sessions")) {
+        await new Promise((resolve) => {
+          const tx = db.transaction("sessions", "readwrite");
+          tx.objectStore("sessions").delete("session:__active__");
+          tx.oncomplete = resolve;
+          tx.onerror = resolve;
+          tx.onabort = resolve;
+        });
+      }
+      const readBack = await new Promise((resolve) => {
+        const req = db.transaction("settings", "readonly").objectStore("settings").get("quiz-settings-v1");
+        req.onsuccess = () => resolve(req.result?.value?.interfaceMode ?? null);
         req.onerror = () => resolve(null);
       });
-      if (!db) continue;
-      try {
-        if (db.objectStoreNames.contains("settings")) {
-          await new Promise((resolve) => {
-            const tx = db.transaction("settings", "readwrite");
-            tx.objectStore("settings").put({ key: "quiz-settings-v1", value: { interfaceMode: "uworld" } });
-            tx.oncomplete = () => resolve(true);
-            tx.onerror = () => resolve(false);
-          });
-        }
-        if (db.objectStoreNames.contains("sessions")) {
-          db.transaction("sessions", "readwrite").objectStore("sessions").delete("session:__active__");
-        }
-      } catch {
-        /* a store this flow does not own */
-      }
+      return readBack === "uworld"
+        ? { ok: true }
+        : { ok: false, reason: `the settings write read back as ${JSON.stringify(readBack)}` };
+    } finally {
       db.close();
     }
   });
+  if (!seeded.ok) throw new Error(`could not seed the UWorld skin: ${seeded.reason}`);
 }
 
 async function startPack(page) {
   await page.goto(`${BASE}/qbank/?uid=${PACK_UID}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-  const start = page.getByRole("button", { name: /^\s*(start quiz|start session|start|ابدأ)\s*$/i }).first();
+  // ?uid= auto-opens the launch dialog (a lazy chunk); its Start commits the
+  // session. The old any-"Start"-then-maybe-confirm dance raced that chunk.
+  const start = page.locator('[data-walkthrough="launch-start"]').first();
   await start.waitFor({ timeout: 90_000 });
   await start.click();
-  const confirm = page.getByRole("button", { name: /^\s*(start quiz|start session|start|ابدأ)\s*$/i }).first();
-  if (await confirm.count()) await confirm.click().catch(() => {});
 }
 
 /** The bar's own line: the small print under "Question N of M". */
 async function barLine(page) {
   const bar = page.locator(".tb-info").first();
-  await bar.waitFor({ timeout: 60_000 });
+  const found = await bar.waitFor({ timeout: 60_000 }).then(() => true).catch(() => false);
+  if (!found) {
+    // A bare locator timeout cannot tell "session never started" from
+    // "started in the Osler skin" - the two causes this wait has had. The
+    // screen that did paint can.
+    const text = (await page.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 300);
+    throw new Error(`no UWorld session bar (.tb-info) after 60s; the screen reads: ${text}`);
+  }
   return (await bar.innerText()).replace(/\s+/g, " ").trim();
 }
 
@@ -153,11 +191,44 @@ function withNumbers(body) {
   return body;
 }
 
-/** Every identity chip the review list is showing, as text. */
+/** The fixture questions' stems, as the review rows show them. */
+const FIXTURE_STEMS = [
+  "Which artery supplies the anterior wall of the heart?",
+  "Which single option below is the longest",
+];
+
+/**
+ * The identity chips on the FIXTURE pack's review rows, as text.
+ *
+ * The review list is every pack on the device, and the shipped packs are
+ * numbered - reading every chip and calling the first one the fixture's is
+ * how this flow reported "Question 1" (the Arabic pack's first row) as a
+ * missing local label. The fixture rows are the ones whose stem is the
+ * fixture's; their chips are the only ones these flows may judge.
+ */
 async function reviewChips(page) {
   const chip = page.locator("[data-qid-chip]").first();
   await chip.waitFor({ timeout: 60_000 });
-  return (await page.locator("[data-qid-chip]").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
+  const deadline = Date.now() + 30_000;
+  let chips = [];
+  while (Date.now() < deadline) {
+    chips = await page.evaluate((stems) => {
+      const rows = [...document.querySelectorAll("li")].filter((li) =>
+        stems.some((stem) => (li.textContent || "").includes(stem)),
+      );
+      return rows
+        .map((li) => li.querySelector("[data-qid-chip]")?.textContent?.replace(/\s+/g, " ").trim() ?? null)
+        .filter(Boolean);
+    }, FIXTURE_STEMS);
+    if (chips.length >= FIXTURE_STEMS.length) break;
+    await page.waitForTimeout(400);
+  }
+  if (chips.length < FIXTURE_STEMS.length) {
+    throw new Error(
+      `the review list shows ${chips.length} fixture row(s), expected ${FIXTURE_STEMS.length}: ${chips.join(" | ") || "(none)"}`,
+    );
+  }
+  return chips;
 }
 
 export const qidSurfacesSpec = {
@@ -168,6 +239,12 @@ export const qidSurfacesSpec = {
       name: "the UWorld session bar says which question this is, with its word",
       covers: ["/qbank"],
       role: "student",
+      // The bar retreats its secondary line (the labelled number) below a
+      // 1180px container (uworld.css), and at the default 1280 viewport the
+      // bar itself is narrower than that - so the number was display:none
+      // and innerText read "Item 1 of 6" on a bar that carries it. Measure
+      // at a width where the line is on screen.
+      viewport: { width: 1600, height: 900 },
       async run({ page }) {
         await seedUworldSkin(page);
         await startPack(page);
@@ -191,6 +268,7 @@ export const qidSurfacesSpec = {
       name: "a pack with no numbers falls back to the local id, and says it is local",
       covers: ["/qbank"],
       role: "student",
+      viewport: { width: 1600, height: 900 },
       async run({ page }) {
         await servePack(page, PACK_PATH, withoutNumbers);
         await seedUworldSkin(page);
@@ -229,8 +307,8 @@ export const qidSurfacesSpec = {
           await route.fulfill({
             json: {
               items: [
-                { kind: "ticket", ticketId: "t-1", ticketNo: 1042, title: "Written pack will not open" },
-                { kind: "question", packUid: PACK_UID, itemId: "q-ac-001", itemIndex: 0, qid: "1042", snippet: "A 58-year-old man with crushing chest pain", packTitle: "Acute coronary syndrome" },
+                { kind: "ticket", category: "support", packUid: "", packTitle: "", itemId: "t-1", itemIndex: null, title: "Written pack will not open", snippet: "", score: 1, ticketId: "t-1", ticketNo: 1042, ticketStatus: "open", refNumber: 1042, refKind: "ticket" },
+                { kind: "question", category: "qbank", packUid: PACK_UID, packTitle: "Acute coronary syndrome", itemId: "q-ac-001", itemIndex: null, title: "Acute coronary syndrome", snippet: "", score: 1, qid: "1042", refNumber: 1042, refKind: "question" },
               ],
               total: 2,
               built: true,
@@ -275,8 +353,10 @@ export const qidSurfacesSpec = {
       covers: ["/qbank"],
       role: "student",
       async run({ page }) {
-        // The review rows come from the weighted UI fixture pack, which ships
-        // without numbers - so this flow stamps them at the Worker boundary.
+        // The fixture rows come from the weighted UI fixture pack, which
+        // ships without numbers - so this flow stamps them at the Worker
+        // boundary. (The shipped packs' rows are numbered already and are
+        // not this flow's to judge; reviewChips scopes to the fixture.)
         // Without that the surface has nothing numbered to show, and the
         // assertion would be reading the fallback instead of the number.
         await servePack(page, FIXTURE_PACK_PATH, withNumbers);
@@ -297,9 +377,10 @@ export const qidSurfacesSpec = {
       covers: ["/qbank"],
       role: "student",
       async run({ page }) {
-        // The fixture pack as it ships: no numbers. Every weighted row is from
-        // it, so every chip is the fallback, and the fallback has to carry the
-        // local id AND say that is what it is.
+        // The fixture pack as it ships: no numbers. Its rows are the
+        // fallback, and the fallback has to carry the local id AND say that
+        // is what it is. The shipped packs' numbered rows sit in the same
+        // list and must not be read as the fixture's.
         await page.goto(`${BASE}/qbank/?tab=review`, { waitUntil: "domcontentloaded", timeout: 120_000 });
         const chips = await reviewChips(page);
         if (!chips.length) throw new Error("the review list rendered no identity chip at all");

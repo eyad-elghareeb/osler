@@ -197,6 +197,10 @@ export function TrackerTab({
   const [includeDismissed, setIncludeDismissed] = React.useState(false);
   // Pack currently open in the tracker preview sheet.
   const [previewUid, setPreviewUid] = React.useState<string | null>(null);
+  // Bumped on every pack-row tap: a tap while the sheet is flying out
+  // dismisses and reopens in one gesture, so previewUid alone never
+  // net-changes and the sheet needs the signal to cancel its exit.
+  const [previewReopenSignal, setPreviewReopenSignal] = React.useState(0);
   // Cross-pack sheet for the questions selected in the Wrong & Flagged toolbar.
   const [selectedPreviewOpen, setSelectedPreviewOpen] = React.useState(false);
   const [userResolution, setUserResolution] = React.useState<ProgressResolution>(
@@ -1573,6 +1577,7 @@ export function TrackerTab({
                 onExpandPack={loadPackContent}
                 onOpenPack={(node) => {
                   setPreviewUid(node.uid);
+                  setPreviewReopenSignal((n) => n + 1);
                   haptic("selection");
                 }}
               />
@@ -1633,6 +1638,7 @@ export function TrackerTab({
 
             <TrackerPreviewSheet
               open={previewPack !== null}
+              reopenSignal={previewReopenSignal}
               onOpenChange={(open) => {
                 if (!open) setPreviewUid(null);
               }}
