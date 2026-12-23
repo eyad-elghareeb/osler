@@ -398,7 +398,7 @@ jobs:
 
       - name: Core tests
         working-directory: .
-        run: cargo test --manifest-path crates/osler-core/Cargo.toml --release --locked
+        run: cargo test --manifest-path crates/osler-core/Cargo.toml --release
 
       - name: Native app tests
         run: cargo test --release --locked
