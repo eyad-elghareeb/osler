@@ -120,6 +120,13 @@ pub struct InstanceGen {
     install_rx: Option<std::sync::mpsc::Receiver<(String, bool)>>,
     install_lines: Vec<(String, bool)>,
     open_select: Option<String>,
+    /// Step 5's answers, one slot per button so each sits under its own.
+    ready_health_msg: String,
+    ready_google_msg: String,
+    ready_turnstile_msg: String,
+    ready_redeploy_msg: String,
+    /// The ready step's thread: (which button, what it answered).
+    ready_rx: Option<std::sync::mpsc::Receiver<(&'static str, Result<String, String>)>>,
 }
 
 impl Default for InstanceGen {
@@ -172,6 +179,11 @@ impl Default for InstanceGen {
             install_rx: None,
             install_lines: Vec::new(),
             open_select: None,
+            ready_health_msg: String::new(),
+            ready_google_msg: String::new(),
+            ready_turnstile_msg: String::new(),
+            ready_redeploy_msg: String::new(),
+            ready_rx: None,
         }
     }
 }
@@ -207,11 +219,12 @@ fn slugify(name: &str) -> String {
 
 impl InstanceGen {
     /// Step 5, the ready screen: what was built, where it is, and the finishing
-    /// actions. The controls that only make sense on a deployed instance are
-    /// drawn unavailable, with the reason under them: their commands live in
-    /// the Tauri app's backend today, so this window cannot run them yet. The
-    /// two that need nothing but the desktop, opening the site and opening the
-    /// folder, work.
+    /// actions. The health check, the Google and Turnstile secrets and the
+    /// two republishes run through osler-core against the folder this wizard
+    /// described. Creating the first administrator is the one control still
+    /// drawn unavailable: nothing in osler-core can mint that account yet,
+    /// and the pipeline that would have deployed the instance is the other
+    /// half of that gap (see start_run).
     fn ready_step(
         &mut self,
         ui: &mut egui::Ui,
@@ -219,6 +232,12 @@ impl InstanceGen {
         theme: Theme,
         ctx: &Arc<osler_core::Ctx>,
     ) {
+        self.poll_ready(lang, ui);
+        let mut check_health = false;
+        let mut save_google = false;
+        let mut save_turnstile = false;
+        let mut redeploy_pages = false;
+        let mut redeploy_worker = false;
         card(ui, lang, theme, |ui| {
             ui.with_layout(column(lang), |ui| {
                 ui.add(
@@ -284,16 +303,20 @@ impl InstanceGen {
                             // 1. Backend health.
                             row_ui(ui, lang, 32.0, |ui| {
                                 ui.spacing_mut().item_spacing.x = 10.0;
-                                unavailable_button(
+                                if secondary_button_for(
                                     ui,
                                     theme,
                                     i18n::t(lang, "instance.setup.checkHealth"),
-                                );
-                                ui.add(
-                                    Label::new(i18n::t(lang, "instance.pipeline.blocked"))
-                                        .text_size(11.5)
-                                        .color(theme.dim()),
-                                );
+                                ) {
+                                    check_health = true;
+                                }
+                                if !self.ready_health_msg.is_empty() {
+                                    ui.add(
+                                        Label::new(self.ready_health_msg.clone())
+                                            .text_size(11.5)
+                                            .color(theme.text()),
+                                    );
+                                }
                             });
 
                             // 2. Google secrets.
@@ -355,16 +378,20 @@ impl InstanceGen {
                             ui.add_space(6.0);
                             row_ui(ui, lang, 32.0, |ui| {
                                 ui.spacing_mut().item_spacing.x = 10.0;
-                                unavailable_button(
+                                if secondary_button_for(
                                     ui,
                                     theme,
                                     i18n::t(lang, "instance.google.save"),
-                                );
-                                ui.add(
-                                    Label::new(i18n::t(lang, "instance.pipeline.blocked"))
-                                        .text_size(11.5)
-                                        .color(theme.dim()),
-                                );
+                                ) {
+                                    save_google = true;
+                                }
+                                if !self.ready_google_msg.is_empty() {
+                                    ui.add(
+                                        Label::new(self.ready_google_msg.clone())
+                                            .text_size(11.5)
+                                            .color(theme.text()),
+                                    );
+                                }
                             });
 
                             // 3. Turnstile secret.
@@ -396,16 +423,20 @@ impl InstanceGen {
                             ui.add_space(6.0);
                             row_ui(ui, lang, 32.0, |ui| {
                                 ui.spacing_mut().item_spacing.x = 10.0;
-                                unavailable_button(
+                                if secondary_button_for(
                                     ui,
                                     theme,
                                     i18n::t(lang, "instance.turnstile.save"),
-                                );
-                                ui.add(
-                                    Label::new(i18n::t(lang, "instance.pipeline.blocked"))
-                                        .text_size(11.5)
-                                        .color(theme.dim()),
-                                );
+                                ) {
+                                    save_turnstile = true;
+                                }
+                                if !self.ready_turnstile_msg.is_empty() {
+                                    ui.add(
+                                        Label::new(self.ready_turnstile_msg.clone())
+                                            .text_size(11.5)
+                                            .color(theme.text()),
+                                    );
+                                }
                             });
 
                             // 4. The first administrator.
@@ -489,8 +520,12 @@ impl InstanceGen {
                     ) {
                         open_site = true;
                     }
-                    unavailable_button(ui, theme, i18n::t(lang, "instance.redeploy.pages"));
-                    unavailable_button(ui, theme, i18n::t(lang, "instance.redeploy.worker"));
+                    if secondary_button_for(ui, theme, i18n::t(lang, "instance.redeploy.pages")) {
+                        redeploy_pages = true;
+                    }
+                    if secondary_button_for(ui, theme, i18n::t(lang, "instance.redeploy.worker")) {
+                        redeploy_worker = true;
+                    }
                     if secondary_button_for(
                         ui,
                         theme,
@@ -509,12 +544,14 @@ impl InstanceGen {
                 if switch_project {
                     self.switch_project = true;
                 }
-                ui.add_space(6.0);
-                ui.add(
-                    Label::new(i18n::t(lang, "instance.pipeline.blocked"))
-                        .text_size(11.5)
-                        .color(theme.dim()),
-                );
+                if !self.ready_redeploy_msg.is_empty() {
+                    ui.add_space(6.0);
+                    ui.add(
+                        Label::new(self.ready_redeploy_msg.clone())
+                            .text_size(11.5)
+                            .color(theme.text()),
+                    );
+                }
                 if open_site {
                     let url = if self.allowed_origin.is_empty() {
                         format!("https://{}.pages.dev", self.project_name)
@@ -528,6 +565,130 @@ impl InstanceGen {
                 }
             });
         });
+        if check_health {
+            self.ready_health(lang, ui);
+        }
+        if save_google {
+            self.ready_save_google(lang, ui);
+        }
+        if save_turnstile {
+            self.ready_save_turnstile(lang, ui);
+        }
+        if redeploy_pages {
+            self.ready_redeploy(lang, "cloudflare_pages_cli", "instance.redeploy.pagesStarted");
+        }
+        if redeploy_worker {
+            self.ready_redeploy(lang, "cloudflare_worker_cli", "instance.redeploy.workerStarted");
+        }
+    }
+
+    /// Collect the ready step's thread answer into its button's slot.
+    fn poll_ready(&mut self, lang: Lang, ui: &mut egui::Ui) {
+        let Some(rx) = &self.ready_rx else { return };
+        match rx.try_recv() {
+            Ok((which, answer)) => {
+                self.ready_rx = None;
+                let text = match (which, answer) {
+                    ("health", Ok(_)) => i18n::t(lang, "instance.setup.healthy").to_string(),
+                    ("google", Ok(_)) => i18n::t(lang, "instance.setup.googleDone").to_string(),
+                    ("turnstile", Ok(_)) => i18n::t(lang, "instance.turnstile.done").to_string(),
+                    (_, Err(why)) => why,
+                    (_, Ok(detail)) => detail,
+                };
+                match which {
+                    "health" => self.ready_health_msg = text,
+                    "google" => self.ready_google_msg = text,
+                    _ => self.ready_turnstile_msg = text,
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.ready_rx = None,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(250));
+            }
+        }
+    }
+
+    fn ready_health(&mut self, lang: Lang, ui: &mut egui::Ui) {
+        if self.ready_rx.is_some() {
+            return;
+        }
+        let worker = format!("https://{}.workers.dev", self.worker_name);
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.ready_rx = Some(rx);
+        self.ready_health_msg = i18n::t(lang, "health.checking").to_string();
+        std::thread::spawn(move || {
+            let answer = match osler_core::health::check_worker_health(&worker) {
+                Ok(report) if report.ok => Ok(String::new()),
+                Ok(report) => Err(format!("{} ({})", worker, report.status)),
+                Err(err) => Err(err.english()),
+            };
+            let _ = tx.send(("health", answer));
+        });
+        ui.ctx().request_repaint();
+    }
+
+    fn ready_save_google(&mut self, lang: Lang, ui: &mut egui::Ui) {
+        if self.ready_rx.is_some() {
+            return;
+        }
+        let id = self.google_client_id.trim().to_string();
+        let secret = std::mem::take(&mut self.google_client_secret)
+            .trim()
+            .to_string();
+        if id.is_empty() || secret.is_empty() {
+            self.ready_google_msg = i18n::t(lang, "instance.google.missing").to_string();
+            return;
+        }
+        let root = std::path::PathBuf::from(self.target_dir.trim());
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.ready_rx = Some(rx);
+        self.ready_google_msg = i18n::t(lang, "services.secrets.working").to_string();
+        std::thread::spawn(move || {
+            let pairs = vec![
+                ("GOOGLE_CLIENT_ID".to_string(), id),
+                ("GOOGLE_CLIENT_SECRET".to_string(), secret),
+            ];
+            let answer = osler_core::secrets::put_batch(&root, &pairs)
+                .map(|_| String::new())
+                .map_err(|err| err.english());
+            let _ = tx.send(("google", answer));
+        });
+        ui.ctx().request_repaint();
+    }
+
+    fn ready_save_turnstile(&mut self, lang: Lang, ui: &mut egui::Ui) {
+        if self.ready_rx.is_some() {
+            return;
+        }
+        let secret = std::mem::take(&mut self.turnstile_secret)
+            .trim()
+            .to_string();
+        if secret.is_empty() {
+            self.ready_turnstile_msg = i18n::t(lang, "instance.turnstile.missing").to_string();
+            return;
+        }
+        let root = std::path::PathBuf::from(self.target_dir.trim());
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.ready_rx = Some(rx);
+        self.ready_turnstile_msg = i18n::t(lang, "services.secrets.working").to_string();
+        std::thread::spawn(move || {
+            let pairs = vec![("TURNSTILE_SECRET_KEY".to_string(), secret)];
+            let answer = osler_core::secrets::put_batch(&root, &pairs)
+                .map(|_| String::new())
+                .map_err(|err| err.english());
+            let _ = tx.send(("turnstile", answer));
+        });
+        ui.ctx().request_repaint();
+    }
+
+    fn ready_redeploy(&mut self, lang: Lang, provider: &'static str, started_key: &'static str) {
+        let root = std::path::PathBuf::from(self.target_dir.trim());
+        self.ready_redeploy_msg =
+            match osler_core::deploy::start_script_deploy(provider, &root) {
+                Ok(_) => i18n::t(lang, started_key).to_string(),
+                Err(why) => i18n::t(lang, "deploy.script.failed").replace("{why}", &why),
+            };
     }
 
     /// The folder the wizard is set to build into, which is what the

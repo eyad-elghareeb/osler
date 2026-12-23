@@ -10,13 +10,13 @@
 // the leaf folders that are the packs. The branch and the remote are git's own
 // answer for the same root.
 //
-// The two checks are not here yet: `health_check` and `credential_health` are
-// Tauri-side commands with no equivalent in `osler-core`, so the buttons say so
-// instead of pretending to answer.
+// The two checks run in `osler_core::checks`, assembled from the same
+// pieces the other screens use, on their own threads: asking the site,
+// the Worker, the database and two services is not frame work.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 
 use egui::{Sense, Vec2};
 use fastframe_ui::{Label, TextRole};
@@ -55,8 +55,10 @@ pub struct Dashboard {
     /// `false` when the root has no `public/osler.config.json`: the banner the
     /// reference shows to send someone to the wizard.
     config_exists: bool,
-    health_note: Option<String>,
-    cred_note: Option<String>,
+    health: Option<Vec<osler_core::checks::Check>>,
+    health_rx: Option<mpsc::Receiver<Vec<osler_core::checks::Check>>>,
+    cred: Option<Vec<osler_core::checks::Check>>,
+    cred_rx: Option<mpsc::Receiver<Vec<osler_core::checks::Check>>>,
     /// What the page asked for, carried out once it has been drawn.
     pub action: Option<Action>,
 }
@@ -86,8 +88,40 @@ impl Dashboard {
                     self.config_exists = false;
                 }
             }
-            self.health_note = None;
-            self.cred_note = None;
+            self.health = None;
+            self.health_rx = None;
+            self.cred = None;
+            self.cred_rx = None;
+        }
+
+        // Answers land here, before the cards draw, so a finished check
+        // shows without another click. A vanished thread is an unknown,
+        // never an all-clear.
+        if let Some(rx) = &self.health_rx {
+            match rx.try_recv() {
+                Ok(checks) => {
+                    self.health = Some(checks);
+                    self.health_rx = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.health_rx = None,
+                Err(mpsc::TryRecvError::Empty) => {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(250));
+                }
+            }
+        }
+        if let Some(rx) = &self.cred_rx {
+            match rx.try_recv() {
+                Ok(checks) => {
+                    self.cred = Some(checks);
+                    self.cred_rx = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.cred_rx = None,
+                Err(mpsc::TryRecvError::Empty) => {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(250));
+                }
+            }
         }
 
         ui.with_layout(column(lang), |ui| {
@@ -248,7 +282,8 @@ impl Dashboard {
     }
 
     fn health_card(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
-        let note = self.health_note.clone();
+        let checks = self.health.clone();
+        let running = self.health_rx.is_some();
         let mut clicked = false;
         card(ui, lang, theme, |ui| {
             ui.add(
@@ -263,23 +298,83 @@ impl Dashboard {
                     .color(theme.muted()),
             );
             ui.add_space(10.0);
-            clicked = primary_button(ui, theme, i18n::t(lang, "health.check"));
-            if let Some(note) = &note {
+            let label = if running {
+                i18n::t(lang, "health.checking")
+            } else {
+                i18n::t(lang, "health.check")
+            };
+            clicked = !running && primary_button(ui, theme, label);
+            if let Some(checks) = &checks {
                 ui.add_space(10.0);
+                for check in checks {
+                    let name = i18n::t(
+                        lang,
+                        match check.id {
+                            "site" => "health.check.site",
+                            "worker" => "health.check.worker",
+                            "database" => "health.check.database",
+                            "repository" => "health.check.repository",
+                            _ => "health.check.signin",
+                        },
+                    );
+                    let mark = match check.state {
+                        osler_core::checks::CheckState::Ok => "✓",
+                        osler_core::checks::CheckState::Problem => "✗",
+                        osler_core::checks::CheckState::Unknown => "?",
+                    };
+                    let ink = match check.state {
+                        osler_core::checks::CheckState::Ok => theme.success(),
+                        osler_core::checks::CheckState::Problem => theme.warning(),
+                        osler_core::checks::CheckState::Unknown => theme.muted(),
+                    };
+                    ui.add(
+                        Label::new(format!("{mark} {name}: {}", check.detail))
+                            .font(TextRole::Subheadline)
+                            .color(ink),
+                    );
+                }
+                ui.add_space(6.0);
+                let summary = match checks
+                    .iter()
+                    .find(|c| c.state != osler_core::checks::CheckState::Ok)
+                {
+                    None => i18n::t(lang, "health.allGood").to_string(),
+                    Some(first) => i18n::t(lang, "health.firstProblem").replace(
+                        "{problem}",
+                        i18n::t(
+                            lang,
+                            match first.id {
+                                "site" => "health.check.site",
+                                "worker" => "health.check.worker",
+                                "database" => "health.check.database",
+                                "repository" => "health.check.repository",
+                                _ => "health.check.signin",
+                            },
+                        ),
+                    ),
+                };
                 ui.add(
-                    Label::new(note.clone())
+                    Label::new(summary)
                         .font(TextRole::Subheadline)
-                        .color(theme.warning()),
+                        .color(theme.text()),
                 );
             }
         });
         if clicked {
-            self.health_note = Some(not_built(lang));
+            if let Some(root) = self.root.clone() {
+                let (tx, rx) = mpsc::channel();
+                self.health_rx = Some(rx);
+                std::thread::spawn(move || {
+                    let _ = tx.send(osler_core::checks::dashboard_health(&root));
+                });
+                ui.ctx().request_repaint();
+            }
         }
     }
 
     fn cred_card(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
-        let note = self.cred_note.clone();
+        let checks = self.cred.clone();
+        let running = self.cred_rx.is_some();
         let mut clicked = false;
         card(ui, lang, theme, |ui| {
             ui.add(
@@ -294,18 +389,46 @@ impl Dashboard {
                     .color(theme.muted()),
             );
             ui.add_space(10.0);
-            clicked = secondary_button(ui, theme, i18n::t(lang, "cred.check"));
-            if let Some(note) = &note {
+            let label = if running {
+                i18n::t(lang, "cred.checking")
+            } else {
+                i18n::t(lang, "cred.check")
+            };
+            clicked = !running && secondary_button(ui, theme, label);
+            if let Some(checks) = &checks {
                 ui.add_space(10.0);
-                ui.add(
-                    Label::new(note.clone())
-                        .font(TextRole::Subheadline)
-                        .color(theme.warning()),
-                );
+                for check in checks {
+                    let name = i18n::t(
+                        lang,
+                        if check.id == "github" {
+                            "cred.github.label"
+                        } else {
+                            "cred.cloudflare.label"
+                        },
+                    );
+                    let answer = cred_answer(lang, check);
+                    let ink = match check.state {
+                        osler_core::checks::CheckState::Ok => theme.success(),
+                        osler_core::checks::CheckState::Problem => theme.warning(),
+                        osler_core::checks::CheckState::Unknown => theme.muted(),
+                    };
+                    ui.add(
+                        Label::new(format!("{name}: {answer}"))
+                            .font(TextRole::Subheadline)
+                            .color(ink),
+                    );
+                }
             }
         });
         if clicked {
-            self.cred_note = Some(not_built(lang));
+            if let Some(root) = self.root.clone() {
+                let (tx, rx) = mpsc::channel();
+                self.cred_rx = Some(rx);
+                std::thread::spawn(move || {
+                    let _ = tx.send(osler_core::checks::credential_health(&root));
+                });
+                ui.ctx().request_repaint();
+            }
         }
     }
 
@@ -362,13 +485,22 @@ impl Dashboard {
 /// The repository the reference hard-codes in its dashboard card.
 const REPO_URL: &str = "github.com/eyad-elghareeb/osler";
 
-/// What both check buttons say while the checks themselves live in the Tauri
-/// backend. Said as the truth, not as an apology: the button was pressed, and
-/// this is the answer.
-fn not_built(lang: Lang) -> String {
-    match lang {
-        Lang::En => "This check is not wired here yet: it lives in the Tauri backend and has no equivalent in osler-core. Nothing was asked, and nothing changed.".to_string(),
-        Lang::Ar => "هذا الفحص غير موصول هنا بعد: يعيش في خلفية Tauri ولا مقابل له في osler-core. لم يُسأل شيء، ولم يتغيّر شيء.".to_string(),
+/// One credential line in the window's language. The core hands back the
+/// contract words ("missing", "rejected", "unknown", a login, an expiry
+/// date); the sentences are the dictionary's, as they always were.
+fn cred_answer(lang: Lang, check: &osler_core::checks::Check) -> String {
+    use osler_core::checks::CheckState;
+    match (check.state, check.detail.as_str()) {
+        (CheckState::Problem, "missing") => i18n::t(lang, "cred.missing").to_string(),
+        (CheckState::Problem, _) => i18n::t(lang, "cred.rejected").to_string(),
+        (CheckState::Unknown, _) => i18n::t(lang, "cred.unknown").to_string(),
+        (CheckState::Ok, _) if check.id == "github" => {
+            i18n::t(lang, "cred.github.ok").replace("{login}", &check.detail)
+        }
+        (CheckState::Ok, "") => i18n::t(lang, "cred.cloudflare.ok").to_string(),
+        (CheckState::Ok, date) => {
+            i18n::t(lang, "cred.cloudflare.okExpires").replace("{date}", date)
+        }
     }
 }
 

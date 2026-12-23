@@ -5,8 +5,11 @@
 // apply button stays unavailable until a usable backup exists, because a
 // migration that goes wrong cannot be fixed by deploying again.
 //
-// Local targets and Wrangler status are shared with Tauri through osler-core.
-// Backup, apply and restore are still not wired here; see NOT-WIRED.md.
+// Backup, the guarded apply and bookmark capture run through osler-core.
+// Restoring (a bookmark, a saved SQL file), the restore rehearsal and the
+// cloud-copy upload/prune are still drawn disabled: osler-core can read
+// their local records but cannot perform them yet, and a restore is not
+// a button to wire without its own guarded flow.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

@@ -332,6 +332,52 @@ pub fn test_pages_connection(
     Ok(parse_pages_project(&value))
 }
 
+/// Ask Cloudflare whether this token is still accepted, and when it
+/// expires if it does. The credential check's question; a read that
+/// creates nothing and needs no account or project to be named first.
+pub fn verify_token(token: &str) -> Result<Option<String>, DeployError> {
+    if token.trim().is_empty() {
+        return Err(DeployError::MissingField("API token"));
+    }
+    let url = format!("{}/user/tokens/verify", api_base());
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(15))
+        .user_agent("osler-instance-manager")
+        .redirects(0)
+        .build();
+    let resp = agent
+        .get(&url)
+        .set("Authorization", &format!("Bearer {}", token.trim()))
+        .set("Content-Type", "application/json")
+        .call()
+        .map_err(|error| match error {
+            ureq::Error::Status(401, _) => DeployError::Unauthorized,
+            ureq::Error::Status(403, _) => DeployError::Forbidden,
+            ureq::Error::Status(404, _) => DeployError::NotFound,
+            ureq::Error::Status(code, _) => DeployError::Status(code),
+            _ => DeployError::Unreachable,
+        })?;
+    let value: Value = resp.into_json().map_err(|_| DeployError::NotJson)?;
+    parse_token_verify(&value)
+}
+
+/// Read a token-verify answer: only an `active` token works, and its
+/// expiry date (when Cloudflare gives one) is what the window shows.
+pub fn parse_token_verify(value: &Value) -> Result<Option<String>, DeployError> {
+    let result = value.get("result").ok_or(DeployError::NotJson)?;
+    match result.get("status").and_then(|v| v.as_str()) {
+        Some("active") => Ok(result
+            .get("expires_on")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|date| !date.is_empty())
+            .map(|date| date.chars().take(10).collect())),
+        Some(_) => Err(DeployError::Unauthorized),
+        None => Err(DeployError::NotJson),
+    }
+}
+
 /// The address a Pages deployment is created at.
 pub fn deployments_url(account_id: &str, project: &str) -> String {
     format!(

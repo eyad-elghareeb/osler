@@ -45,6 +45,10 @@ pub struct UpgradeInput {
     /// admin API, so without the credential there is no copy this app can
     /// stand behind — only an operator's word, which is not a backup.
     pub credential_saved: bool,
+    /// This platform has no OS credential vault the app will use, so
+    /// "save it on this screen" would be an instruction nobody here can
+    /// follow. The refusal says that instead, once.
+    pub credential_vault_unsupported: bool,
     /// The instance's Worker address, when known. The address itself, not
     /// just its existence: it comes out of a config file in the instance
     /// folder, and it is where the vault credential will be sent, so the
@@ -146,7 +150,12 @@ fn build(input: &UpgradeInput, work_known: bool) -> UpgradePlan {
         );
     }
 
-    if !input.credential_saved {
+    if input.credential_vault_unsupported {
+        refusals.push(
+            "This computer has no operating-system credential vault this app can use (Windows Credential Manager or the macOS Keychain), so the instance credential cannot be saved here and the content copy cannot be made or verified from this machine. Nothing was written to a file instead. Run the upgrade from a Windows or macOS machine."
+                .to_string(),
+        );
+    } else if !input.credential_saved {
         refusals.push(
             "No instance credential is saved in this computer's credential vault, so this app cannot make and verify the content copy itself. Mint an admin-scope API token in the instance's admin panel (Admin \u{2192} API tokens) and save it on this screen; it is kept in the operating-system vault, never in a file."
                 .to_string(),
@@ -337,6 +346,7 @@ mod upgrade_tests {
             files_changed: 12,
             content_backup_bound: true,
             credential_saved: true,
+            credential_vault_unsupported: false,
             worker_address: Some("https://school.example.workers.dev".to_string()),
             read_failures: Vec::new(),
             flagged_migrations: Vec::new(),
@@ -432,6 +442,7 @@ mod upgrade_tests {
             files_changed: 0,
             content_backup_bound: false,
             credential_saved: false,
+            credential_vault_unsupported: false,
             worker_address: None,
             read_failures: Vec::new(),
             flagged_migrations: Vec::new(),
@@ -454,6 +465,23 @@ mod upgrade_tests {
             "{:?}",
             plan.refusals
         );
+    }
+
+    #[test]
+    fn a_platform_without_a_vault_is_told_once_and_not_told_to_save() {
+        let mut input = base();
+        input.credential_saved = false;
+        input.credential_vault_unsupported = true;
+        let plan = plan_upgrade(&input);
+        assert!(!plan.can_run);
+        let vault_refusals: Vec<&String> = plan
+            .refusals
+            .iter()
+            .filter(|r| r.contains("credential"))
+            .collect();
+        assert_eq!(vault_refusals.len(), 1, "{:?}", plan.refusals);
+        assert!(vault_refusals[0].contains("Windows or macOS"));
+        assert!(!vault_refusals[0].contains("save it on this screen"));
     }
 
     #[test]

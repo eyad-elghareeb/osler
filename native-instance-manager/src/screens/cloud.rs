@@ -5,11 +5,11 @@
 // who (Google sign-in, Turnstile, administrators), email.
 //
 // Every value on this page that the config holds is read from the project's own
-// `public/osler.config.json`, so the page says what the instance says. Every
-// button that would reach Cloudflare or the Worker answers with the command it
-// needs, because all eighteen of those commands live in the Tauri backend and
-// none of them is in `osler-core` yet. That list is NOT-WIRED.md; this screen is
-// where most of it is on screen.
+// `public/osler.config.json`, so the page says what the instance says. The
+// buttons run through osler-core: health, logs, the Worker address and
+// origin, the Google and Turnstile secrets, role changes and the guarded
+// D1 apply. The email card is the one local-only surface left: it checks
+// the relay setup on disk and does not deploy it.
 
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
@@ -57,11 +57,10 @@ enum D1Flow {
 pub struct Cloud {
     root: Option<PathBuf>,
     config: Option<Value>,
-    /// The line under a card after its button was pressed: the command the
-    /// action needs, named as the Tauri command that owns it.
+    /// The line under a card after its button was pressed.
     note: Option<(String, String)>,
     /// What the health check answered, in this window's language. Its own slot
-    /// so it sits under the card that asked, not in the "not wired" line.
+    /// so it sits under the card that asked.
     health_msg: String,
     /// The log capture: it listens for ten seconds, so it runs on its own thread
     /// and the window keeps drawing while it waits.
@@ -525,9 +524,9 @@ impl Cloud {
                 // answer would sit in the slot until the next mouse move.
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_millis(200));
-            } else {
-                self.note = Some((not_wired(lang, command), (*name).to_string()));
             }
+            // Every command a card can press is handled above; there is no
+            // drawn-but-blocked button left on this screen.
         }
     }
 
@@ -991,19 +990,6 @@ impl Cloud {
 
 fn config_path(root: &Path) -> PathBuf {
     root.join("public/osler.config.json")
-}
-
-/// What a card's button says when the command behind it is Tauri-side. The
-/// command is named so the list in NOT-WIRED.md and the screen cannot drift.
-fn not_wired(lang: Lang, command: &str) -> String {
-    match lang {
-        Lang::En => format!(
-            "Not wired here yet: this needs the `{command}` command, which lives in the Tauri backend and has no osler-core equivalent. Nothing was sent, and nothing changed."
-        ),
-        Lang::Ar => format!(
-            "غير موصول هنا بعد: هذا يحتاج الأمر `{command}` الموجود في خلفية Tauri ولا مقابل له في osler-core. لم يُرسل شيء، ولم يتغيّر شيء."
-        ),
-    }
 }
 
 /// How many lines arrived, in a sentence the window's language agrees with.
