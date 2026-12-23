@@ -1470,7 +1470,15 @@ export function QuizView({
         style={{ backgroundColor: "var(--primary)", color: "var(--primary-foreground)" }}
       >
         <button onClick={onExitRequest} className="flex items-center gap-2 hover:opacity-80 transition-opacity shrink-0" title={session.isReview && session.completedAt ? t("qbank.results.backToResults") : t("qbank.session.backToHub")}>
-          <div className="size-9 rounded-lg bg-primary-foreground/15 flex items-center justify-center shrink-0">
+          {/* Brand mark, sized against the label it sits beside rather than
+              against the bar. It was 36px square with the theme's 12px radius
+              - three quarters of the 48px bar, 3.6x the cap height of the
+              14px label, and a radius a third of its own box - so the row's
+              tallest, roundest thing was the one element that is decoration.
+              28px keeps the 16px icon optically centred on the label's cap
+              height and leaves the 36px squares to the icon-only buttons,
+              where 36 is the touch target rather than a visual weight. */}
+          <div className="size-7 rounded-md bg-primary-foreground/15 flex items-center justify-center shrink-0">
             <GraduationCap className="size-4" />
           </div>
           <span className="hidden sm:inline text-sm font-semibold tracking-tight">{t("nav.qbank")}</span>
