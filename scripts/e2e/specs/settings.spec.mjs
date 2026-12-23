@@ -495,11 +495,22 @@ const aiSavePlacementFlow = {
  * be white: a dark theme or a tinted panel would otherwise make every region look
  * like content, which is a check passing for the wrong reason.
  */
-async function inkInShot(path, region) {
+async function inkInShot(path, region, expectedHeight = null) {
   try {
     const { PNG } = await import("pngjs");
     const { readFileSync } = await import("node:fs");
     const png = PNG.sync.read(readFileSync(path));
+    // A shot shorter than the box it is supposed to show is a clipped capture,
+    // and the clamp below would sample its last row over and over and call that
+    // painted. That is how a blank lower half passed three versions of this
+    // check: fail on the mismatch instead.
+    if (expectedHeight != null && png.height < expectedHeight - 4) {
+      return {
+        error:
+          `the capture is clipped: ${png.height}px tall for a ${Math.round(expectedHeight)}px block, ` +
+          `so the pixels below the fold were never photographed`,
+      };
+    }
     const at = (x, y) => {
       const i = (png.width * Math.min(png.height - 1, Math.max(0, y)) + Math.min(png.width - 1, Math.max(0, x))) * 4;
       return [png.data[i], png.data[i + 1], png.data[i + 2]];
@@ -653,75 +664,108 @@ export const settingsSpec = {
             .first();
           const hasPanel = await panel.count();
           const section = hasPanel ? panel : page.locator('section:has-text("Cloudflare")').first();
+          // Evidence, not verdict: the whole section in one picture, for the
+          // report. It is deliberately NOT what the check reads - a section
+          // this tall cannot be photographed honestly in one shot (see below).
           const path = `/tmp/e2e-ui-shots/admin-cloudflare-live-${tag}.png`;
-          // An element screenshot does not scroll the page, so anything that
-          // reveals itself on intersection stays unpainted while its box still
-          // reserves the height - which is why the first shots had a blank
-          // lower half with the D1 tables, Turnstile, Deployments and the
-          // throttles in the DOM but not in the pixels. Walk the panel in
-          // viewport-sized steps so every block is scrolled into view once,
-          // then shoot. The paint check below is what makes this provable
-          // rather than a hope.
-          const panelBox = await section.boundingBox();
-          const step = Math.max(240, Math.floor((size.height ?? 900) * 0.75));
-          for (let y = 0; y < Math.ceil((panelBox?.height ?? 0) / step); y++) {
-            await page.evaluate((offset) => window.scrollBy(0, offset), step).catch(() => {});
-            await page.waitForTimeout(150);
-          }
           await section.scrollIntoViewIfNeeded().catch(() => {});
-          await page.waitForTimeout(500);
+          await page.waitForTimeout(300);
           await section.screenshot({ path }).catch(() => {});
           shots.push(path);
 
-          // PAINTED, not merely present. The first version of this check used
-          // document.elementFromPoint, which proves a box is hit-testable and
-          // says nothing about what is inside it - an opacity-0 block is
-          // hit-testable, so it reported "painted" for a region the screenshot
-          // shows as blank. The screenshot is the ground truth, so the check
-          // reads the pixels: for each block, sample its interior (inside the
-          // border, below the header) and compare against the background colour
-          // sampled from the same image, so a dark theme or a tinted panel cannot
-          // make a blank region read as content.
-          const regions = await section.evaluate((root) => {
-            const rootRect = root.getBoundingClientRect();
-            const out = [];
-            for (const text of ["analytics_events", "Analytics Daily Write Cap"]) {
-              const node = [...root.querySelectorAll("*")].find(
-                (el) => el.children.length === 0 && (el.textContent || "").includes(text),
-              );
-              if (!node) {
-                out.push({ text, missing: "not in the section" });
-                continue;
-              }
-              const row = node.closest("tr") || node.closest("div") || node;
-              row.scrollIntoView({ block: "center" });
-              const r = row.getBoundingClientRect();
-              out.push({
-                text,
-                x: Math.max(0, Math.round(r.left - rootRect.left)),
-                y: Math.max(0, Math.round(r.top - rootRect.top)),
-                w: Math.round(r.width),
-                h: Math.round(r.height),
-              });
-            }
-            return out;
-          }).catch((error) => [{ text: "the sample could not be taken", missing: String(error?.message || error) }]);
+          // PAINTED, one block at a time.
+          //
+          // Three versions of this check have now sampled the wrong box. The
+          // first used document.elementFromPoint on the section, which proves a
+          // box is hit-testable and says nothing about its contents. The second
+          // read the section screenshot's pixels, which was the same defect one
+          // level down: the section is ~1600px tall in a 900px viewport, the
+          // admin shell scrolls an inner <main> (admin-shell.tsx: h-screen
+          // overflow-hidden, main overflow-y-auto), so window.scrollBy does
+          // nothing and an element screenshot of the section comes back clipped
+          // at the fold. The lower blocks are then simply absent from the image
+          // while the sampled coordinates run off its bottom edge and get
+          // clamped to the last row - a blank lower half that measures as
+          // painted.
+          //
+          // The unit is the block, not the section: each block is photographed
+          // on its own, small enough to fit the viewport so the capture cannot
+          // be clipped, and its own pixels decide. A block that is missing
+          // fails by name; a capture that comes back shorter than the block it
+          // claims to show fails too, instead of passing on clamped samples.
+          const BLOCKS = [
+            { name: "the D1 table breakdown", marker: "analytics_events", slug: "d1" },
+            { name: "the live rows (errors, Turnstile, deployments)", marker: "Live from Cloudflare", slug: "live" },
+            { name: "the safety throttles", marker: "Analytics Daily Write Cap", slug: "throttles" },
+          ];
 
-          for (const region of regions) {
-            if (region.missing) {
-              problems.push(`${tag}: ${region.text} (${region.missing})`);
+          for (const block of BLOCKS) {
+            // Tag the card the marker sits in, so the screenshot is of the block
+            // and not of the one row inside it: a block whose header painted but
+            // whose body did not is exactly the defect this exists to catch.
+            const tagged = await section
+              .evaluate((root, marker) => {
+                const node = [...root.querySelectorAll("*")].find(
+                  (el) => el.children.length === 0 && (el.textContent || "").includes(marker),
+                );
+                if (!node) return false;
+                const card = node.closest("section, div[class*='rounded-xl']") || node.parentElement || node;
+                root.querySelectorAll("[data-e2e-block]").forEach((el) => el.removeAttribute("data-e2e-block"));
+                card.setAttribute("data-e2e-block", marker);
+                return true;
+              }, block.marker)
+              .catch(() => false);
+            if (!tagged) {
+              problems.push(`${tag}: ${block.name} is not in the panel at all (no "${block.marker}")`);
               continue;
             }
-            const ink = await inkInShot(path, region);
-            if (ink.error) {
-              problems.push(`${tag}: ${region.text} could not be measured in the shot (${ink.error})`);
-            } else if (ink.fraction < 0.015) {
-              // Calibrated on real shots rather than guessed: in the panel that
-              // rendered blank, a 540px-tall region of the lower half measured
-              // 0.8% differing pixels, while a region carrying the quota cards
-              // measured 11.4%. 1.5% separates them with room on both sides.
+            const blockEl = section.locator("[data-e2e-block]").first();
+            // scrollIntoViewIfNeeded walks the nested scroll container, which is
+            // what the earlier window.scrollBy loop could not do.
+            await blockEl.scrollIntoViewIfNeeded().catch(() => {});
+            await page.waitForTimeout(250);
+            const box = await blockEl.boundingBox();
+            // In view, not merely scrolled. A block photographed below the fold
+            // comes back as a blank strip - the exact failure this check exists
+            // to catch - so its position inside the scroll container is
+            // asserted here rather than assumed from the scroll call above.
+            const seen = await blockEl
+              .evaluate((el) => {
+                const r = el.getBoundingClientRect();
+                const scroller = el.parentElement?.closest("main, [class*='overflow-y-auto']");
+                const s = scroller ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+                return {
+                  height: Math.round(r.height),
+                  visible: Math.round(Math.max(0, Math.min(r.bottom, s.bottom) - Math.max(r.top, s.top))),
+                };
+              })
+              .catch(() => null);
+            if (!seen || seen.visible < Math.min(seen.height, 40)) {
               problems.push(
-                `${tag}: ${region.text} is in the DOM but nothing is painted where it sits ` +
+                `${tag}: ${block.name} was not in view when it was photographed ` +
+                  `(${seen ? `${seen.visible}px of ${seen.height}px inside the scroll container` : "its position could not be read"})`,
+              );
+              continue;
+            }
+            const blockShot = `/tmp/e2e-ui-shots/admin-cloudflare-block-${block.slug}-${tag}.png`;
+            const taken = await blockEl
+              .screenshot({ path: blockShot })
+              .then(() => true)
+              .catch(() => false);
+            if (!taken) {
+              problems.push(`${tag}: ${block.name} could not be photographed`);
+              continue;
+            }
+            shots.push(blockShot);
+            const ink = await inkInShot(blockShot, { x: 0, y: 0, w: box?.width ?? 0, h: box?.height ?? 0 }, box?.height ?? null);
+            if (ink.error) {
+              problems.push(`${tag}: ${block.name} could not be measured (${ink.error})`);
+            } else if (ink.fraction < 0.015) {
+              // Calibrated on real shots rather than guessed: a region carrying
+              // the quota cards measured 11.4% differing pixels, a blank one
+              // 0.8%. 1.5% separates them with room on both sides.
+              problems.push(
+                `${tag}: ${block.name} is in the DOM but nothing is painted inside it ` +
                   `(${(ink.fraction * 100).toFixed(2)}% of the sampled pixels differ from the background)`,
               );
             }
