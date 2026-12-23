@@ -814,6 +814,8 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
       <Button
         size="sm"
         variant="outline"
+        disabled={notesHere.length === 0 && !selectMode}
+        aria-pressed={selectMode}
         onClick={() => {
           haptic("selection");
           setSelectMode((v) => !v);
@@ -826,7 +828,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
         <CheckSquare className="size-3.5" />
         {t("qbank.notes.select")}
       </Button>
-      <Select value={sortMode} onValueChange={(v) => setSortMode(v as SortMode)}>
+      <Select value={sortMode} onValueChange={(v) => setSortMode(v as SortMode)} disabled={notesHere.length === 0}>
         <SelectTrigger className="h-8 w-36 shrink-0 text-xs" aria-label={t("qbank.notes.sort.label")}>
           <SelectValue />
         </SelectTrigger>

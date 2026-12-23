@@ -2230,8 +2230,12 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    /* A delayed transition still waits out its delay at 0.01ms duration —
+       staggered entrances would hold content invisible for the full delay. */
+    transition-delay: 0ms !important;
     scroll-behavior: auto !important;
   }
 }
