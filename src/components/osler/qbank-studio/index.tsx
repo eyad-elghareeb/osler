@@ -770,7 +770,7 @@ export function QBankStudio({
   );
 
   const startCustomSession = React.useCallback(
-    async (pool: PoolQuestion[], meta: { title: string; engine: EngineType; mode?: TestMode; timerMinutes?: number; dismissAfterCorrect?: boolean; tagsFilter?: string[]; onlyMode?: OnlyMode; progressResolution?: ProgressResolution; autoBlocks?: AutoBlockRun; isReview?: boolean; savedDrafts?: Record<string, WrittenDraft>; savedRubricState?: Record<string, boolean[]>; savedAnswers?: Record<number, number>; savedMultiAnswers?: Record<number, number[]>; savedRevealed?: Record<number, boolean>; savedFlagged?: Record<number, boolean>; savedRatings?: Record<string, "easy" | "hard" | "unknown">; savedQuestionTimes?: Record<string, number>; savedHighlights?: Record<number, HighlightItem[]>; packLang?: string }) => {
+    async (pool: PoolQuestion[], meta: { title: string; engine: EngineType; mode?: TestMode; timerMinutes?: number; dismissAfterCorrect?: boolean; tagsFilter?: string[]; onlyMode?: OnlyMode; progressResolution?: ProgressResolution; autoBlocks?: AutoBlockRun; isReview?: boolean; savedDrafts?: Record<string, WrittenDraft>; savedRubricState?: Record<string, boolean[]>; savedAnswers?: Record<number, number>; savedMultiAnswers?: Record<number, number[]>; savedRevealed?: Record<number, boolean>; savedFlagged?: Record<number, boolean>; savedRatings?: Record<string, "easy" | "hard" | "unknown">; savedQuestionTimes?: Record<string, number>; savedHighlights?: Record<number, HighlightItem[]>; packLang?: string; current?: number }) => {
       if (pool.length === 0) return;
       const sessionId = `custom-${Date.now()}`;
       const totalTime = (meta.timerMinutes ?? pool.length) * 60;
@@ -786,7 +786,7 @@ export function QBankStudio({
         multiAnswers: meta.savedMultiAnswers ?? {},
         revealed: meta.savedRevealed ?? {},
         flagged: meta.savedFlagged ?? {},
-        current: 0,
+        current: Math.min(Math.max(meta.current ?? 0, 0), pool.length - 1),
         startedAt: Date.now(),
         examTimeRemaining: totalTime,
         timeEndsAt: (meta.mode ?? testMode) === "timed" ? Date.now() + totalTime * 1000 : undefined,

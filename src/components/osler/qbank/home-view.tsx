@@ -2,26 +2,25 @@
 
 import * as React from "react";
 import { m as Motion } from "framer-motion";
-import { ClipboardCheck, SlidersHorizontal, Activity, Grid3x3, FileBadge, Zap, Play, PlayCircle, HelpCircle } from "lucide-react";
+import { ClipboardCheck, SlidersHorizontal, Activity, Grid3x3, FileBadge, Zap, HelpCircle } from "lucide-react";
 import { loadCategoryTree, getCachedCategoryTree, loadContentByUid, flattenTree, ENGINE_META } from "@/lib/osler/content";
-import { type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
 import type { AnyContent, EngineType, ContentTreeNode } from "@/lib/osler/types";
-import { storage, sessions, type SavedSession, type WrittenDraft } from "@/lib/osler/storage";
+import { storage, sessions, type SavedSession } from "@/lib/osler/storage";
 import nextDynamic from "next/dynamic";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
-import { PageHeader, ContentUnavailableState, HubSkeleton, MetricBar } from "@/components/osler/ui-primitives";
-import { Button } from "@/components/ui/button";
+import { PageHeader, ContentUnavailableState, HubSkeleton } from "@/components/osler/ui-primitives";
 import { ToastAction } from "@/components/ui/toast";
 import { haptic } from "@/lib/osler/native";
 import { rovingKeyDown } from "@/lib/osler/roving-focus";
-import { formatPercent } from "@/lib/number-format";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
-import { TestMode, HomeTab, PackEntry, type SessionData } from "./shared";
+import { TestMode, HomeTab, PackEntry, type SessionData, type StartCustomSession } from "./shared";
+import { NextActionStrip } from "./next-action-strip";
+import { findResumableWrittenDraft, weakestTopicForFamily } from "@/lib/osler/qbank/next-action";
 import { ContentTab } from "./content-tab";
 import { CreateTestTab } from "./create-test-tab";
 import { TrackerTab } from "./tracker-tab";
@@ -75,26 +74,7 @@ export function HomeView({
   /** Clear the pending pre-selection after Create Test has consumed it. */
   onClearPendingCreateTestSource?: () => void;
   /** Start a custom session from a built question pool (P2-4 / P3-2 / P5-5). */
-  onStartCustomSession?: (
-    pool: PoolQuestion[],
-    meta: {
-      title: string;
-      engine: EngineType;
-      mode?: TestMode;
-      timerMinutes?: number;
-      dismissAfterCorrect?: boolean;
-      tagsFilter?: string[];
-      onlyMode?: OnlyMode;
-      isReview?: boolean;
-      savedDrafts?: Record<string, WrittenDraft>;
-      savedRubricState?: Record<string, boolean[]>;
-      savedAnswers?: Record<number, number>;
-      savedRevealed?: Record<number, boolean>;
-      savedFlagged?: Record<number, boolean>;
-      savedRatings?: Record<string, "easy" | "hard" | "unknown">;
-      savedQuestionTimes?: Record<string, number>;
-    }
-  ) => void;
+  onStartCustomSession?: StartCustomSession;
   /** Resume the active in-progress session in place (Tracker / in-session). */
   onResumeActive?: () => boolean;
   /** Launch a restored exam attempt through the studio's quiz engine. */
@@ -121,9 +101,9 @@ export function HomeView({
       trees: { quiz: cachedTree, bank: cachedTree, written: cachedTree },
     };
   });
-  const [, force] = React.useReducer((x) => x + 1, 0);
+  const [progressRev, force] = React.useReducer((x) => x + 1, 0);
   const [treeError, setTreeError] = React.useState(false);
-  const { t, lang } = useI18n();
+  const { t } = useI18n();
   const { toast } = useToast();
   const [savedSessions, setSavedSessions] = React.useState<SavedSession[]>([]);
   const [exportDialogOpen, setExportDialogOpen] = React.useState(false);
@@ -283,9 +263,21 @@ export function HomeView({
   // week-old record is not resumable, so the strip must not promise it.
   const resumable = decideResume(activeSession).resume;
   const activeTotal = activeSession?.questions?.length ?? 0;
-  const activeAnswered = activeSession ? Object.keys(activeSession.answers ?? {}).length : 0;
-  const activePct = activeTotal > 0 ? Math.min(100, Math.round((activeAnswered / activeTotal) * 100)) : 0;
-  const showResume = resumable && !!activeSession && activeTotal > 0 && activeTab !== "tracker" && activeTab !== "exams";
+  // Next actions beyond resume: an archived written draft waiting to be
+  // finished, and the weakest topic per family. Derived from records the
+  // device already holds; refreshed whenever progress/sessions change.
+  const nextAction = React.useMemo(() => {
+    void progressRev;
+    const records = storage.allRecords();
+    return {
+      records,
+      writtenDraft: findResumableWrittenDraft(savedSessions, activeSession?.sessionId),
+      weakest: {
+        quiz: weakestTopicForFamily(records, "quiz"),
+        written: weakestTopicForFamily(records, "written"),
+      },
+    };
+  }, [progressRev, savedSessions, activeSession?.sessionId]);
 
   React.useEffect(() => storage.subscribe(force), []);
 
@@ -445,50 +437,22 @@ export function HomeView({
           </div>
         </div>
 
-        {/* Resume strip (critique F1) — the next action, above the
-            catalogue. Hidden on Tracker (it owns the full in-progress
-            card) and Exams (a different session kind). */}
-        {showResume && activeSession && (
-          <div className="shrink-0 border-b border-border bg-background">
-            <div className="mx-auto w-full max-w-5xl px-4 md:px-6 lg:px-8 py-3">
-              <div className="flex items-center gap-3 rounded-xl border border-warning/30 bg-warning/5 px-3.5 py-3">
-                <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-warning/15 text-warning">
-                  <PlayCircle className="size-5" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-2xs font-semibold uppercase tracking-wider text-warning">
-                    {t("qbank.tracker.inProgress")}
-                  </p>
-                  <p className="truncate text-sm font-semibold text-foreground" title={activeSession.itemTitle}>
-                    {activeSession.itemTitle}
-                  </p>
-                  <div className="mt-1.5 flex items-center gap-2.5">
-                    <MetricBar
-                      value={activePct}
-                      color="warning"
-                      label={t("qbank.tracker.attempted")}
-                      className="flex-1"
-                    />
-                    <span className="whitespace-nowrap text-2xs tabular-nums text-muted-foreground">
-                      {activeAnswered}/{activeTotal} {t("qbank.tracker.attempted").toLowerCase()} · {formatPercent(lang, activePct)}
-                    </span>
-                  </div>
-                </div>
-                <Button
-                  size="sm"
-                  className="shrink-0 rounded-xl active:scale-[0.97]"
-                  onClick={() => {
-                    haptic("selection");
-                    if (!onResumeActive?.()) {
-                      toast({ title: t("qbank.tracker.noActive") });
-                    }
-                  }}
-                >
-                  <Play className="me-1.5 size-4" /> {t("qbank.tracker.continue")}
-                </Button>
-              </div>
-            </div>
-          </div>
+        {/* Next-action strip — resume first (critique F1), then the
+            written-draft and weakest-topic suggestions. Hidden on Tracker
+            (it owns the full in-progress card) and Exams (a different
+            session kind); focus cards only on Content, where the student
+            is choosing what to do next rather than already building. */}
+        {activeTab !== "tracker" && activeTab !== "exams" && (
+          <NextActionStrip
+            activeSession={activeSession}
+            resumable={resumable}
+            onResumeActive={onResumeActive}
+            writtenDraft={nextAction.writtenDraft}
+            weakest={activeTab === "content" ? nextAction.weakest : { quiz: null, written: null }}
+            records={nextAction.records}
+            items={data?.items ?? []}
+            onStartCustomSession={onStartCustomSession}
+          />
         )}
 
         {/* Content zone — fills remaining height; each tab owns its own
