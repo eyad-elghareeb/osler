@@ -49,6 +49,7 @@ import {
   type Proposal,
   type UndoPriorState,
 } from "./ai-assistant";
+import { buildProposalPreview, type ProposalPreview } from "./ai-assistant-preview";
 import { responseHeaders } from "./http";
 import { createMcpCtx, type McpHost } from "./mcp";
 import { billingSettings } from "./worker-plan";
@@ -888,6 +889,7 @@ async function captureUndoPriorState(
  */
 async function mintUndoProposal(
   env: any,
+  mcpCtx: ReturnType<typeof createMcpCtx>,
   input: {
     userId: string;
     scope: "admin" | "content_admin";
@@ -895,6 +897,9 @@ async function mintUndoProposal(
     args: Record<string, unknown>;
     result: unknown;
     prior: UndoPriorState;
+    /** Records a preview read the way the conversation route records its
+     *  reads, so the trail does not go quiet for the undo card. */
+    auditRead: (name: string, args: Record<string, unknown>) => Promise<void>;
   },
 ): Promise<Proposal | null> {
   try {
@@ -929,6 +934,22 @@ async function mintUndoProposal(
       undoGuard = { contentObjectId: id, status: row.status, updatedAt: row.updated_at };
     }
 
+    // The same before/after the ordinary proposal card carries, built the
+    // same way: current values fetched with read tools this scope may run,
+    // display only, and a preview failure never costs the undo offer - the
+    // card falls back to the raw arguments and says so.
+    const preview = await buildProposalPreview(inverse.tool, inverse.args, async (name, readArgs) => {
+      if (toolKind(name) !== "read" || !toolAllowedForScope(name, input.scope)) {
+        throw new Error(`Preview may not run ${name}`);
+      }
+      const readTool = findTool(name);
+      if (!readTool) throw new Error(`Unknown tool: ${name}`);
+      await input.auditRead(name, readArgs);
+      return readTool.run(mcpCtx, readArgs);
+    }).catch(
+      (): ProposalPreview => ({ kind: "action", changes: [], notes: [], currentAvailable: false }),
+    );
+
     const minted = await mintAssistantProposal(env, {
       userId: input.userId,
       scope: input.scope,
@@ -944,6 +965,7 @@ async function mintUndoProposal(
       args: inverse.args,
       summary: summarizeCall(inverseTool, inverse.args),
       call: { name: inverse.tool, arguments: inverse.args },
+      preview,
       undoOf: input.tool,
       expiresAt: minted.expiresAt,
     };
@@ -1467,13 +1489,21 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
       // allowlist and its conditions hold, as a new proposal the admin
       // must still confirm. Null otherwise - explicitly, so the client
       // never has to guess whether an undo exists.
-      const undo = await mintUndoProposal(env, {
+      const undo = await mintUndoProposal(env, mcpCtx, {
         userId,
         scope,
         tool: payload.tool,
         args: payload.args,
         result,
         prior,
+        auditRead: async (name, readArgs) => {
+          await ctx.auditLog(env, userId, "ai_assistant_tool", null, {
+            assistant: true,
+            kind: "read",
+            tool: name,
+            args: readArgs,
+          }, log);
+        },
       });
       return json(
         { ok: true, tool: payload.tool, summary: summarizeCall(tool, payload.args), result, undo },

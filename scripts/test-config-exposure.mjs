@@ -83,7 +83,7 @@ const ADMIN_CONFIG = {
     view: "dashboard",
     language: { ui: "en", content: "all" },
     quiz: { questionCount: 10, secondsPerQuestion: 60, tutorMode: false, shuffle: true },
-    ai: { model: "gemini-3.5-flash-lite", enabled: true, temperature: 0.4, gatewayUrl: "", apiKey: "never-public" },
+    ai: { model: "gemini-3.5-flash-lite", enabled: true, temperature: 0.4, gatewayUrl: "", writtenGradeMode: "full", apiKey: "never-public" },
     sync: { method: "network", defaultRoom: "osler-default" },
   },
   cloud: {
@@ -148,9 +148,16 @@ test("the public projection keeps everything the client renders", () => {
   assert.equal(out.engines.quiz.label, "Quiz");
   assert.equal(out.engines.osce.enabled, false);
   assert.equal(out.themes.default, "dark");
-  assert.equal(out.defaults.view, "dashboard");
+  assert.equal(out.defaults.language.ui, "en");
   assert.equal(out.defaults.ai.model, "gemini-3.5-flash-lite");
-  assert.equal(out.defaults.sync.defaultRoom, "osler-default");
+  assert.equal(out.defaults.ai.writtenGradeMode, "full");
+  // Removed keys had no client reader; a legacy document still carrying
+  // them must not publish them.
+  assert.equal(out.defaults.view, undefined);
+  assert.equal(out.defaults.quiz, undefined);
+  assert.equal(out.defaults.sync, undefined);
+  assert.equal(out.defaults.ai.enabled, undefined);
+  assert.equal(out.defaults.ai.temperature, undefined);
   assert.equal(out.cloud.apiUrl, "https://worker.example.test");
   assert.equal(out.cloud.turnstileSiteKey, "0x4AAAAAAA");
   assert.equal(out.email.enabled, true);

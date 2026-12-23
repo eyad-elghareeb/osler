@@ -9,6 +9,9 @@
  * label or prompt key missing from one dictionary renders as the raw key.
  * This pins all three without a DOM, the way test-admin-nav pins the gate.
  */
+const CLAIM =
+  "runs: the bundled chip mapping and nav modules, asserting every context has a chip set and every label and prompt key exists in both dictionaries";
+void CLAIM;
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";

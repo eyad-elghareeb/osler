@@ -22,6 +22,7 @@
  * 5. **Both mint routes ask.** The rule is not a function nobody calls, and the
  *    guest route can see the session it has to ask about.
  */
+const CLAIM = "runs: the real tenant mint rule, bundled with esbuild, over staff, student, guest, and legacy credential cases";
 import { readFileSync } from "node:fs";
 import { runNpx } from "./lib/npx.mjs";
 
@@ -114,3 +115,4 @@ if (failures) {
   process.exit(1);
 }
 console.log("cohort credential mint: all checks passed");
+console.log(`  ${CLAIM}`);

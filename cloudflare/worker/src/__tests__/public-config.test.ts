@@ -25,7 +25,7 @@ const ADMIN_CONFIG = {
     view: "dashboard",
     language: { ui: "en", content: "all" },
     quiz: { questionCount: 10, secondsPerQuestion: 60, tutorMode: false, shuffle: true },
-    ai: { model: "gemini-3.5-flash-lite", enabled: true, temperature: 0.4, gatewayUrl: "", apiKey: "leaked-if-here" },
+    ai: { model: "gemini-3.5-flash-lite", enabled: true, temperature: 0.4, gatewayUrl: "", writtenGradeMode: "full", apiKey: "leaked-if-here" },
     sync: { method: "network", defaultRoom: "osler-default" },
   },
   cloud: {
@@ -86,7 +86,10 @@ describe("publicConfig", () => {
     expect(out.engines.quiz.enabled).toBe(true);
     expect(out.engines.osce.enabled).toBe(false);
     expect(out.themes.default).toBe("dark");
-    expect(out.defaults.view).toBe("dashboard");
+    expect(out.defaults.language.ui).toBe("en");
+    expect(out.defaults.view).toBeUndefined();
+    expect(out.defaults.quiz).toBeUndefined();
+    expect(out.defaults.sync).toBeUndefined();
     expect(out.cloud.apiUrl).toBe("https://worker.example.test");
     expect(out.cloud.turnstileSiteKey).toBe("0x4AAAAAAA");
     expect(out.email.enabled).toBe(true);
@@ -98,6 +101,9 @@ describe("publicConfig", () => {
     expect(out.site.internalOwnerEmail).toBeUndefined();
     expect(out.defaults.ai.apiKey).toBeUndefined();
     expect(out.defaults.ai.model).toBe("gemini-3.5-flash-lite");
+    expect(out.defaults.ai.writtenGradeMode).toBe("full");
+    expect(out.defaults.ai.enabled).toBeUndefined();
+    expect(out.defaults.ai.temperature).toBeUndefined();
     expect(out.cloud.turnstileSecret).toBeUndefined();
     expect(out.email.relayToken).toBeUndefined();
     expect(out.engines.quiz.notes).toBeUndefined();

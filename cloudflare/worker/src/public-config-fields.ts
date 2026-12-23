@@ -51,12 +51,14 @@ export const PUBLIC_CONFIG_FIELDS: PublicConfigSpec = {
       fields: ["default", "custom"],
     },
     defaults: {
-      fields: ["view"],
+      // Only fields the client reads. The removed view/quiz/sync and
+      // ai.enabled/ai.temperature keys had no reader; a legacy document
+      // still carrying them projects without them. writtenGradeMode was
+      // missing here, so an admin's choice never reached a student.
+      fields: [],
       nested: {
         language: ["ui", "content"],
-        quiz: ["questionCount", "secondsPerQuestion", "tutorMode", "shuffle"],
-        ai: ["model", "enabled", "temperature", "gatewayUrl"],
-        sync: ["method", "defaultRoom"],
+        ai: ["model", "gatewayUrl", "writtenGradeMode"],
       },
     },
     cloud: {

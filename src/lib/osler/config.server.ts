@@ -22,6 +22,7 @@
  * `getConfig()` — for anything that bakes site identity into static HTML.
  */
 import fs from "node:fs";
+import { LANGUAGES, DEFAULT_UI_LANG } from "./i18n/languages";
 import path from "node:path";
 
 export interface BuildTimeSiteConfig {
@@ -31,6 +32,10 @@ export interface BuildTimeSiteConfig {
   organisation: string;
   /** Canonical site origin, when configured (see SiteConfig.url). */
   url?: string;
+  /** Instance default UI language (`defaults.language.ui`), validated
+   *  against the shipped languages. Baked into the pre-paint lang script
+   *  so a new student on an Arabic-default instance never flashes LTR. */
+  defaultUiLang: string;
 }
 
 const DEFAULTS: BuildTimeSiteConfig = {
@@ -38,6 +43,7 @@ const DEFAULTS: BuildTimeSiteConfig = {
   shortName: "Osler",
   tagline: "Medical Study Platform",
   organisation: "Osler Team",
+  defaultUiLang: DEFAULT_UI_LANG,
 };
 
 let cached: BuildTimeSiteConfig | null = null;
@@ -55,6 +61,7 @@ export function getBuildTimeSiteConfig(): BuildTimeSiteConfig {
     const raw = fs.readFileSync(configPath, "utf-8");
     const parsed = JSON.parse(raw);
     const site = parsed && typeof parsed === "object" ? parsed.site : null;
+    const ui = parsed?.defaults?.language?.ui;
     cached = {
       name: typeof site?.name === "string" && site.name.trim() ? site.name.trim() : DEFAULTS.name,
       shortName: typeof site?.shortName === "string" && site.shortName.trim() ? site.shortName.trim() : DEFAULTS.shortName,
@@ -63,6 +70,7 @@ export function getBuildTimeSiteConfig(): BuildTimeSiteConfig {
       // Only accept a well-formed origin — this value feeds `metadataBase`,
       // which requires an absolute http(s) URL or metadata throws at build.
       url: typeof site?.url === "string" && /^https?:\/\/\S+$/i.test(site.url.trim()) ? site.url.trim() : undefined,
+      defaultUiLang: typeof ui === "string" && ui in LANGUAGES ? ui : DEFAULT_UI_LANG,
     };
   } catch {
     // Missing file, bad JSON, or running somewhere fs isn't available —

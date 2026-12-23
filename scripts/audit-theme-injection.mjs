@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url)).replace(/[\\/]$/, "");
 const provider = readFileSync(join(root, "src/components/osler/theme-provider.tsx"), "utf8");
-const cfgSrc = readFileSync(join(root, "src/lib/osler/config.ts"), "utf8");
+const cfgSrc = readFileSync(join(root, "src/lib/osler/themes.ts"), "utf8");
 
 /** slice a top-level `function name(...) { ... }` out of the provider */
 function grab(name, from = 0) {
@@ -35,10 +35,10 @@ function grab(name, from = 0) {
  * shipped provider — so this audits the real code, not a transcription. */
 const source = [grab("isSafeThemeColor"), grab("safeColor"), grab("injectCustomThemeStyles")].join("\n\n");
 
-/* the palettes, parsed out of DEFAULT_CONFIG.themes.custom */
+/* the palettes, parsed out of BUILTIN_CUSTOM_THEMES (themes.ts) */
 const palettes = [];
 {
-  const block = cfgSrc.slice(cfgSrc.indexOf("custom: ["));
+  const block = cfgSrc.slice(cfgSrc.indexOf("BUILTIN_CUSTOM_THEMES"));
   const re = /\{\s*\n\s*id:\s*"([^"]+)",\s*\n\s*name:\s*"([^"]+)",\s*\n\s*variant:\s*"(dark|light)",([\s\S]*?)\n\s*\},/g;
   let m;
   while ((m = re.exec(block))) {

@@ -23,6 +23,7 @@
  *    internal origin, so the request host is not in them: without this, one
  *    cohort's cached manifest answers the other's request.
  */
+const CLAIM = "runs: the real tenant and credential modules, bundled with esbuild, over host resolution, bucket keys, cache keys, and credential cohort claims";
 import { readFileSync } from "node:fs";
 import { runNpx } from "./lib/npx.mjs";
 
@@ -198,3 +199,4 @@ if (failures) {
   process.exit(1);
 }
 console.log("cohort tenancy: all checks passed");
+console.log(`  ${CLAIM}`);

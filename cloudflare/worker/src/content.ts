@@ -1056,6 +1056,20 @@ export async function regenerateManifestForCategory(env: Env, category: string, 
   });
   // New manifest is durable — now it is safe to evict old entries and poke.
   await propagateContentVersion(env, manifest.version);
+  // Hand the new tree to the search index, exactly as persistManifestTree
+  // does for the incremental paths. This full-regeneration path wrote the
+  // manifest directly and skipped that hand-off, so the FIRST publish in a
+  // category (no manifest yet, so the incremental updater escalates here)
+  // never marked the category dirty: the hourly cron had nothing to
+  // refresh, and the pack stayed unsearchable — its question numbers
+  // unresolvable — until some later publish happened to take the
+  // incremental path. Withdrawals through a full regen likewise left
+  // their documents indexed.
+  const publishedUids: string[] = [];
+  for (const node of nodes.values()) {
+    if (Array.isArray(node?.files) && node.files.length && node?.uid) publishedUids.push(String(node.uid));
+  }
+  await syncPublishedState(env, category, publishedUids, String(manifest.version ?? ""), now()).catch(() => {});
   log.used += 3;
   return manifest;
 }

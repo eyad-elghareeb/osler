@@ -34,6 +34,7 @@
  */
 
 import { readLocal, writeLocal } from "@/lib/osler/local";
+import { getConfig } from "@/lib/osler/config";
 import { en } from "./en";
 // Non-default dictionaries are NOT statically imported. `ensureUiLang` loads
 // them on demand, so a session never executes a dictionary it isn't reading.
@@ -319,10 +320,24 @@ export function translateList(lang: UiLang, key: StringKey): string[] {
 
 /* ─────────────────────────── Storage helpers ────────────────────────── */
 
+/**
+ * The instance's configured default UI language (`defaults.language.ui`),
+ * validated against the languages this build ships. A stored student choice
+ * always wins over it; this only decides where a new student starts.
+ */
+function configuredUiLang(): UiLang {
+  try {
+    const ui = getConfig().defaults.language.ui;
+    return (ui && ui in LANGUAGES ? ui : DEFAULT_UI_LANG) as UiLang;
+  } catch {
+    return DEFAULT_UI_LANG;
+  }
+}
+
 export function loadUiLang(): UiLang {
   if (typeof window === "undefined") return DEFAULT_UI_LANG;
   const v = readLocal(UI_LANG_STORAGE_KEY);
-  return (v && v in LANGUAGES ? v : DEFAULT_UI_LANG) as UiLang;
+  return (v && v in LANGUAGES ? v : configuredUiLang()) as UiLang;
 }
 
 export function saveUiLang(lang: UiLang): void {
@@ -333,7 +348,13 @@ export function saveUiLang(lang: UiLang): void {
 export function loadContentLangFilter(): ContentLangFilter {
   if (typeof window === "undefined") return DEFAULT_CONTENT_LANG_FILTER;
   const v = readLocal(CONTENT_LANG_STORAGE_KEY);
-  return v && v in LANGUAGES ? (v as ContentLangFilter) : DEFAULT_CONTENT_LANG_FILTER;
+  if (v && (v === "all" || v in LANGUAGES)) return v as ContentLangFilter;
+  // No stored choice: the instance default (`defaults.language.content`).
+  try {
+    const content = getConfig().defaults.language.content;
+    if (content === "all" || (content && content in LANGUAGES)) return content;
+  } catch { /* fall through to the built-in default */ }
+  return DEFAULT_CONTENT_LANG_FILTER;
 }
 
 export function saveContentLangFilter(v: ContentLangFilter): void {
@@ -397,10 +418,12 @@ const RTL_LANGS = Object.values(LANGUAGES)
   .map((m) => m.code)
   .join("|");
 
-export const LANG_INIT_SCRIPT = `
+export function langInitScript(defaultLang: string = DEFAULT_UI_LANG): string {
+  const fallback = defaultLang in LANGUAGES ? defaultLang : DEFAULT_UI_LANG;
+  return `
 (function(){try{
   var v=localStorage.getItem('${UI_LANG_STORAGE_KEY}');
-  var lang=(v && (${ALLOWED_LANGS ? `/${ALLOWED_LANGS}/.test(v)` : "false"}))?v:'${DEFAULT_UI_LANG}';
+  var lang=(v && (${ALLOWED_LANGS ? `/${ALLOWED_LANGS}/.test(v)` : "false"}))?v:'${fallback}';
   var dir=/${RTL_LANGS}/.test(lang)?'rtl':'ltr';
   var html=document.documentElement;
   html.setAttribute('lang',lang);
@@ -408,3 +431,6 @@ export const LANG_INIT_SCRIPT = `
   if(dir==='rtl'){html.classList.add('osler-ar');}else{html.classList.remove('osler-ar');}
 }catch(e){}})();
 `.trim();
+}
+
+export const LANG_INIT_SCRIPT = langInitScript();
