@@ -582,6 +582,14 @@ interface SwipeableSideSheetContentProps extends SheetContentProps {
   /** Called when the user drags or flicks far enough to close the sheet. */
   onClose: () => void;
   rtl?: boolean;
+  /**
+   * Increment to say "open this again" while it may already be open. A tap
+   * on the row behind a flying-out sheet dismisses and reopens in the same
+   * gesture, so the open state never net-changes and nothing else tells
+   * the surface to cancel its exit - without the signal the tap was
+   * swallowed and the sheet closed anyway.
+   */
+  reopenSignal?: number;
 }
 
 type SideSheetGesture = {
@@ -601,6 +609,7 @@ export function SwipeableSideSheetContent({
   side = "right",
   onClose,
   rtl = false,
+  reopenSignal,
   className,
   children,
   ...props
@@ -631,6 +640,31 @@ export function SwipeableSideSheetContent({
   // Pending gesture fly-out. Cancelling it (the user caught the sheet)
   // must also cancel its onClose, or the sheet would close under the finger.
   const exitRef = React.useRef<{ cancel: () => void } | null>(null);
+  // A gesture fly-out is still "open" in Radix until it crosses the edge,
+  // so without this the scrim stays a wall for the whole flight: a tap on
+  // the row behind it - the reopen the user just asked for - landed on the
+  // overlay and was swallowed, and the sheet closed anyway. While flying
+  // out the scrim lets taps through like a closed sheet's does; the tap
+  // dismisses (already dismissing) and then acts on what it hit, so a row
+  // tap reopens from the live position instead of after a finished exit.
+  const [exiting, setExiting] = React.useState(false);
+  const cancelExit = (keepScrimThrough = false) => {
+    exitRef.current?.cancel();
+    exitRef.current = null;
+    if (!keepScrimThrough) setExiting(false);
+  };
+  // Radix's modal layer also locks the body (pointer-events: none) while
+  // open, which would keep the row behind an exiting sheet unreachable
+  // even with the scrim letting taps through. Release the lock for the
+  // flight; Radix restores its own value when the close lands, and a
+  // cancelled exit (caught, or reopened) re-locks while still open.
+  React.useEffect(() => {
+    if (!exiting) return;
+    document.body.style.pointerEvents = "auto";
+    return () => {
+      if (isOpenRef.current) document.body.style.pointerEvents = "none";
+    };
+  }, [exiting]);
   // The scrim tracks the gesture only — enter and programmatic exit keep
   // the overlay's own CSS fade, and an inline opacity left over from a
   // drag would fight it.
@@ -717,8 +751,7 @@ export function SwipeableSideSheetContent({
       // hitting a brick wall. A fresh enter has no velocity and keeps the
       // slow tween it always had.
       if (!wasOpen) {
-        exitRef.current?.cancel();
-        exitRef.current = null;
+        cancelExit();
         // A reused overlay may still carry the drag's inline opacity;
         // the fade-in must land on the stylesheet's resting scrim.
         clearScrim();
@@ -778,6 +811,26 @@ export function SwipeableSideSheetContent({
     animate(x, 0, { ...MOTION_SPRING.push, velocity, onComplete: clearScrim });
   };
 
+  // A reopen asked for mid-fly-out returns from the live position,
+  // carrying the exit velocity through the reversal like a caught sheet.
+  const seenReopenSignal = React.useRef(reopenSignal);
+  // Layout phase: the flight crosses the edge ~100ms after release, and a
+  // passive effect could run after finish() had already closed the sheet
+  // under a reopen tap that landed in time.
+  React.useLayoutEffect(() => {
+    if (seenReopenSignal.current === reopenSignal) return;
+    seenReopenSignal.current = reopenSignal;
+    // Clear the tap-through scrim even when the flight was already
+    // stopped at pointerdown: exiting stuck true left the reopened
+    // sheet's scrim and body lock released for good.
+    setExiting(false);
+    if (!exitRef.current) return;
+    cancelExit();
+    settleHome(x.getVelocity());
+    // cancelExit/settleHome read refs and stable setters only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reopenSignal]);
+
   // Fly out along the drag direction with the release velocity handed to
   // the spring, and only then tell the parent to close — the seam between
   // finger and animation disappears, and until onClose fires the sheet is
@@ -790,11 +843,13 @@ export function SwipeableSideSheetContent({
       return;
     }
     let done = false;
+    setExiting(true);
     const finish = () => {
       if (done) return;
       done = true;
       window.clearTimeout(timer);
       exitRef.current = null;
+      setExiting(false);
       onCloseRef.current();
     };
     // Aim past the edge, not at it: a spring targeted exactly at the edge
@@ -860,12 +915,35 @@ export function SwipeableSideSheetContent({
 
   return (
     <SheetPortal>
-      <SheetOverlay />
+      {/* Inline, not the pointer-events-none utility: that utility's CSS
+          lives in whichever route chunk first used it, and on this route
+          it was not loaded - the class was on the element and the scrim
+          still caught the tap. */}
+      <SheetOverlay style={exiting ? { pointerEvents: "none" } : undefined} />
       <MotionSideSheetContent
         {...props}
         ref={sheetRef}
         data-slot="sheet-content"
         data-side={side}
+        // While flying out, an outside tap acts on what it hit (the scrim
+        // and body lock are released above); the handlers below keep that
+        // tap from losing the race against the flight itself.
+        onPointerDownOutside={(e) => {
+          if (exiting) {
+            // Stop the flight synchronously, before the tap's click: the
+            // spring crosses the edge ~100ms after release, and a reopen
+            // signal processed after finish() lost to its onClose. The
+            // dismiss itself proceeds (the sheet is leaving anyway), the
+            // click then reopens from the live position - and the scrim
+            // stays tap-through until then, or it would swallow that click.
+            cancelExit(true);
+          }
+          props.onPointerDownOutside?.(e);
+        }}
+        onFocusOutside={(e) => {
+          if (exiting) e.preventDefault();
+          else props.onFocusOutside?.(e);
+        }}
         // No permanent will-change: a permanently promoted layer around an
         // editor makes iPadOS float the keyboard instead of docking it.
         // Motion promotes the layer while the drag/spring actually runs.
@@ -882,8 +960,7 @@ export function SwipeableSideSheetContent({
           // Catch the surface wherever it is — mid-enter, mid-settle, or
           // mid-fly-out — and cancel any pending close. The drag seeds
           // from the live x, so there is no jump under the finger.
-          exitRef.current?.cancel();
-          exitRef.current = null;
+          cancelExit();
           x.stop();
           const startOffset = x.get();
           gesture.current = {

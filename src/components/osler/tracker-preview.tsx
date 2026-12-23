@@ -39,6 +39,8 @@ export interface TrackerPreviewPack {
 
 interface TrackerPreviewSheetProps {
   open: boolean;
+  /** Incremented on every row tap, so a tap during the exit fly-out reopens. */
+  reopenSignal?: number;
   onOpenChange: (open: boolean) => void;
   pack: TrackerPreviewPack | null;
   items: TrackerPreviewItem[];
@@ -198,6 +200,7 @@ function PreviewCard({ item, pack, selected, onToggle, t, lang }: {
 
 export function TrackerPreviewSheet({
   open,
+  reopenSignal,
   onOpenChange,
   pack,
   items,
@@ -221,6 +224,7 @@ export function TrackerPreviewSheet({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SwipeableSideSheetContent
         side="right"
+        reopenSignal={reopenSignal}
         onClose={() => onOpenChange(false)}
         rtl={rtl}
         dir={rtl ? "rtl" : "ltr"}

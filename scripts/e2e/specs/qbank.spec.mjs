@@ -182,11 +182,24 @@ async function openTrackerPreview(page) {
   }
   const details = page.getByRole("button", { name: /open pack details|فتح تفاصيل الحزمة/i }).first();
   if (!(await details.count())) throw new Error(`the tracker row has no details control - ${await describeTracker(page, packRow)}`);
+  // The control's rect is captured BEFORE the click: once the sheet is open
+  // the modal marks the page behind it aria-hidden, so a role locator for
+  // the details control stops resolving at all - measuring it afterwards
+  // read that as "no box", however long the wait. The row does not move
+  // under the overlay, so the pre-open rect is where the control still is.
+  // Scroll first, though: the locator click scrolls the row into view, and
+  // a rect captured before that scroll pointed below the viewport - the
+  // reopen click landed on <html> and the sheet closed anyway.
+  await details.scrollIntoViewIfNeeded();
+  const detailsBox = await details.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.x, y: r.y, width: r.width, height: r.height };
+  }).catch(() => null);
   await details.click();
   const sheet = page.locator('[data-slot="sheet-content"]').first();
   await sheet.waitFor({ timeout: 20_000 });
   await page.waitForTimeout(500);
-  return { sheet, details };
+  return { sheet, details, detailsBox };
 }
 
 /**
@@ -732,7 +745,7 @@ export const qbankSpec = {
         // screen is judged. The frames say which happened: if the sheet was
         // already gone in the frame before the click, the exit had finished.
         for (let attempt = 1; attempt <= 3; attempt++) {
-          const { sheet, details } = await openTrackerPreview(page);
+          const { sheet, detailsBox } = await openTrackerPreview(page);
           // Rects read straight from the DOM: locator.boundingBox() waits
           // for the element to be stable, and under load the sheet's own
           // settle animation outlasted its 30s timeout - the flow failed
@@ -744,23 +757,53 @@ export const qbankSpec = {
           const box = await rectOf(sheet);
           if (!box) throw new Error("the preview sheet has no box to drag");
           const openX = Math.round(box.x);
-          const detailsBox = await rectOf(details);
+          // detailsBox was measured before the sheet opened (see the
+          // helper): behind the modal the control is aria-hidden and a
+          // role locator for it resolves to nothing.
           if (!detailsBox) throw new Error("the details control has no box to reopen from");
 
           // Sample the surface every frame across the swipe and the reopen.
           // A sheet that restarts from the edge shows up as a frame at the
           // closed position (x at the viewport edge) after the click.
-          await page.evaluate(() => {
+          await page.evaluate((target) => {
             window.__e2eFrames = [];
             window.__e2eClickAt = null;
+            // Stamp the click where it lands, in the page: stamping from
+            // the runner before dispatching counted the exit's own
+            // past-the-edge frames (x beyond the viewport, mid fly-out)
+            // as the reopen restarting there, because dispatching a real
+            // click takes longer than the 200ms exit it races. Only a
+            // click at the details control's coordinates stamps - the
+            // swipe's own mouse-up click lands on the sheet.
+            window.__e2eEvents = [];
+            for (const type of ["pointerdown", "pointerup", "click"]) {
+              document.addEventListener(type, (e) => {
+                const sheetEl = document.querySelector('[data-slot="sheet-content"]');
+                window.__e2eEvents.push(`${type}@${Math.round(e.clientX)},${Math.round(e.clientY)} target=${e.target?.getAttribute?.("aria-label") || e.target?.dataset?.slot || e.target?.tagName} sheet=${sheetEl ? `${sheetEl.getAttribute("data-state")}@${Math.round(sheetEl.getBoundingClientRect().x)}` : "gone"} bodyPE=${document.body.style.pointerEvents || "-"} overlayPE=${(() => { const o = document.querySelector('[data-slot="sheet-overlay"]'); return o ? `${getComputedStyle(o).pointerEvents}[${o.className}]` : "none-el"; })()}`);
+              }, true);
+            }
+            document.addEventListener("click", (e) => {
+              if (window.__e2eClickAt !== null) return;
+              if (Math.abs(e.clientX - target.x) <= target.w && Math.abs(e.clientY - target.y) <= target.h) {
+                window.__e2eClickAt = window.__e2eFrames.length;
+              }
+            }, true);
             const find = () => document.querySelector('[data-slot="sheet-content"]');
             const t0 = performance.now();
             const tick = () => {
               const el = find();
               window.__e2eFrames.push(el ? Math.round(el.getBoundingClientRect().x) : null);
-              if (performance.now() - t0 < 4_000) requestAnimationFrame(tick);
+              // Long enough to outlast the settle wait below: a 4s window
+              // ended mid-spring on a loaded runner, and the last sampled
+              // frame then read as where the sheet came back to.
+              if (performance.now() - t0 < 12_000) requestAnimationFrame(tick);
             };
             requestAnimationFrame(tick);
+          }, {
+            x: detailsBox.x + detailsBox.width / 2,
+            y: detailsBox.y + detailsBox.height / 2,
+            w: detailsBox.width,
+            h: detailsBox.height,
           });
 
           // Swipe it away: horizontal, past the hook's 80px threshold.
@@ -774,12 +817,18 @@ export const qbankSpec = {
           // pointer-events-none from the start of the close, so the row
           // behind it is genuinely reachable during the exit - which is the
           // thing worth proving, since the overlay used to be a wall for
-          // those 200ms. clickAt is stamped at the click, not before it:
-          // stamped earlier, the exit's own frames at the edge counted as
-          // the reopen restarting there.
-          await page.evaluate(() => {
-            window.__e2eClickAt = window.__e2eFrames.length;
-          });
+          // those 200ms. clickAt is stamped by the in-page listener at
+          // the click itself (above), not by the runner before dispatch.
+          // The details control sits under the sheet's resting position,
+          // so it is only reachable once the flight has uncovered it:
+          // clicking before then lands on the sheet itself, and clicking
+          // after it crosses the edge is a fresh open. Wait in-page for
+          // the uncover, then click immediately - that window is the
+          // mid-exit reopen this flow exists to measure.
+          await page.waitForFunction((dx) => {
+            const el = document.querySelector('[data-slot="sheet-content"]');
+            return !el || el.getBoundingClientRect().x > dx;
+          }, detailsBox.x, { timeout: 3_000 }).catch(() => {});
           await page.mouse.click(detailsBox.x + detailsBox.width / 2, detailsBox.y + detailsBox.height / 2);
 
           // Wait for the sheet to settle back (or the deadline to say it
@@ -794,13 +843,15 @@ export const qbankSpec = {
             await page.waitForTimeout(250);
           }
           await page.waitForTimeout(300);
-          const frames = await page.evaluate(() => ({ xs: window.__e2eFrames, clickAt: window.__e2eClickAt, width: window.innerWidth }));
+          const frames = await page.evaluate(() => ({ xs: window.__e2eFrames, clickAt: window.__e2eClickAt, width: window.innerWidth, events: window.__e2eEvents }));
 
           if (frames.clickAt === null) throw new Error("the reopen was never dispatched, so nothing was measured");
           const sheetAtClick = frames.xs.slice(0, frames.clickAt).at(-1);
-          if (sheetAtClick === null || sheetAtClick === undefined) {
-            // The exit finished before the click landed: nothing about the
-            // mid-exit reopen was measured. Retry while attempts remain.
+          if (sheetAtClick === null || sheetAtClick === undefined || sheetAtClick >= frames.width - 2) {
+            // The exit finished (or had already flown past the edge)
+            // before the click landed: nothing about the mid-exit reopen
+            // was measured, and a reopen from the edge after a finished
+            // exit is correct. Retry while attempts remain.
             if (attempt < 3) {
               // The click may have reopened the sheet after its exit; close
               // it before the next attempt so openTrackerPreview starts
@@ -812,15 +863,18 @@ export const qbankSpec = {
             throw new Error("the exit finished before the reopen click landed on all 3 attempts, so the mid-exit reopen could not be measured");
           }
           const after = frames.xs.slice(frames.clickAt).filter((x) => x !== null);
-          if (!after.length) throw new Error("the sheet never rendered again after the reopen");
+          if (!after.length) throw new Error(`the sheet never rendered again after the reopen (sheet at x=${sheetAtClick} at click, events: ${(frames.events || []).join(" | ")})`);
           const edge = frames.width;
           const jumped = after.filter((x) => x >= edge - 2);
           if (jumped.length) {
-            throw new Error(`the reopened sheet restarted from the closed edge: ${jumped.length} frame(s) at x=${jumped[0]} of ${edge}`);
+            throw new Error(`the reopened sheet restarted from the closed edge: ${jumped.length} frame(s) at x=${jumped[0]} of ${edge} (sheet at x=${sheetAtClick} when the click landed, frames around it: ${frames.xs.slice(Math.max(0, frames.clickAt - 3), frames.clickAt + 12).join(",")}, events: ${(frames.events || []).join(" | ")})`);
           }
-          const settled = after[after.length - 1];
+          const settled = await page.evaluate(() => {
+            const el = document.querySelector('[data-slot="sheet-content"]');
+            return el ? Math.round(el.getBoundingClientRect().x) : null;
+          });
           if (Math.abs(settled - openX) > 4) {
-            throw new Error(`the sheet came back to x=${settled}, not the ${openX} it opened at`);
+            throw new Error(`the sheet came back to x=${settled}, not the ${openX} it opened at (sheet at x=${sheetAtClick} at click, frames around it: ${frames.xs.slice(Math.max(0, frames.clickAt - 3), frames.clickAt + 16).join(",")}, events: ${(frames.events || []).join(" | ")})`);
           }
           if (!(await sheet.count())) throw new Error("the sheet is not on screen after the reopen");
           return `swiped away, reopened mid-exit, never at the edge (opened ${openX}, returned ${settled}, attempt ${attempt})`;
