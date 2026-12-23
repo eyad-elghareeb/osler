@@ -12,22 +12,24 @@
 
 import { isAdminRole } from "@/lib/osler/roles";
 import * as React from "react";
+import { usePathname } from "next/navigation";
+import { AnimatePresence, m as Motion } from "framer-motion";
 import { Bot, Check, ChevronDown, Loader2, Send, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
 import { useAdminAssistant } from "@/components/osler/admin/admin-assistant-provider";
+import { assistantChipsForPathname } from "@/components/osler/admin/admin-assistant-chips";
 import {
   assistantToolLabelKey,
   humanizeToolName,
   type AssistantActivity,
 } from "@/components/osler/admin/admin-assistant-protocol";
+import { haptic } from "@/lib/osler/native";
 import type { StringKey } from "@/lib/osler/i18n";
+import { MOTION_DURATION, MOTION_EASE, MOTION_SPRING } from "@/lib/osler/motion";
 import { cn } from "@/lib/utils";
-
-/** Starting points, not a menu: each one sends a turn when clicked. */
-const CHIPS = ["admin.assistant.chip.pending", "admin.assistant.chip.stats", "admin.assistant.chip.tickets"] as const;
 
 /** The waiting line's words: thinking, or the tool that is running by its
  *  readable label - never its arguments, which the status stream does not
@@ -47,6 +49,11 @@ export function AdminAssistantWindow() {
   const { t } = useI18n();
   const identity = useAdminIdentity();
   const assistant = useAdminAssistant();
+  // The quick actions follow the page under the window. The provider above
+  // the routes keeps the conversation alive across navigation; the pathname
+  // is what tells the chips which page that navigation landed on.
+  const pathname = usePathname();
+  const chipSet = assistantChipsForPathname(pathname);
   const [draft, setDraft] = React.useState("");
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
 
@@ -114,9 +121,11 @@ export function AdminAssistantWindow() {
     );
   }
 
+  const chipsDisabled = assistant.busy || Boolean(assistant.proposal) || assistant.restoring;
+
   const submit = () => {
     const text = draft.trim();
-    if (!text) return;
+    if (!text || chipsDisabled) return;
     setDraft("");
     void assistant.send(text);
   };
@@ -187,21 +196,7 @@ export function AdminAssistantWindow() {
               {t("admin.assistant.restoring")}
             </div>
           ) : (
-            <div className="space-y-3">
-              <p className="text-xs text-muted-foreground">{t("admin.assistant.intro")}</p>
-              <div className="flex flex-wrap gap-2">
-                {CHIPS.map((key) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => void assistant.send(t(key))}
-                    className="rounded-full border border-border px-3 py-1 text-xs hover:bg-muted active:bg-muted/80"
-                  >
-                    {t(key)}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <p className="text-xs text-muted-foreground">{t("admin.assistant.intro")}</p>
           )
         ) : null}
 
@@ -275,7 +270,49 @@ export function AdminAssistantWindow() {
         {assistant.error ? <p className="text-xs text-destructive">{assistant.error}</p> : null}
       </div>
 
-      <div className="border-t border-border p-2">
+      {/* Contextual quick actions for the page under the window. A chip only
+          sends its ready-made prompt as a normal turn - reads run, writes
+          still wait on the confirmation card. The row stays above the
+          composer (not just in the empty state) so navigating to another
+          admin page swaps in that page's actions mid-conversation. While a
+          turn runs, a proposal waits, or the history restores, the row stays
+          mounted but disabled and dimmed: unmounting it would jump the
+          composer up and drop focus from the chip just pressed. */}
+      <div className={cn("border-t border-border px-2 pt-2 transition-opacity", chipsDisabled && "opacity-50")}>
+        <AnimatePresence mode="wait" initial={false}>
+          <Motion.div
+            key={chipSet.context}
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            // The exiting row must not take clicks: its prompts belong to the
+            // page just left, and mode="wait" keeps it on screen fading.
+            exit={{ opacity: 0, y: -4, pointerEvents: "none", transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.standard } }}
+            transition={MOTION_SPRING.snappy}
+            className="flex flex-wrap gap-1.5"
+          >
+            {chipSet.chips.map((chip) => (
+              <Motion.button
+                key={chip.id}
+                type="button"
+                disabled={chipsDisabled}
+                whileTap={chipsDisabled ? undefined : { scale: 0.97 }}
+                onClick={() => {
+                  haptic("light");
+                  void assistant.send(t(chip.promptKey));
+                }}
+                className={cn(
+                  "rounded-full border border-border px-3 py-1.5 text-xs whitespace-nowrap transition-colors",
+                  chipsDisabled ? "cursor-not-allowed" : "hover:bg-muted active:bg-muted/80",
+                )}
+              >
+                {t(chip.labelKey)}
+              </Motion.button>
+            ))}
+          </Motion.div>
+        </AnimatePresence>
+      </div>
+
+      <div className="p-2">
         <div className="flex items-end gap-2">
           {/* Held until the stored conversation has been read: typing into an
               empty window while the restore lands would lose the turn. */}
@@ -296,7 +333,7 @@ export function AdminAssistantWindow() {
           <Button
             size="icon"
             onClick={submit}
-            disabled={assistant.busy || assistant.restoring || !draft.trim()}
+            disabled={chipsDisabled || !draft.trim()}
             aria-label={t("admin.assistant.send")}
           >
             <Send className="size-4" />

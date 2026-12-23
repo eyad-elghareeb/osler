@@ -149,7 +149,9 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
   const send = React.useCallback(
     async (text: string) => {
       const trimmed = text.trim();
-      if (!trimmed || busy || !isAdmin || restoring) return;
+      // A waiting proposal must be confirmed or cancelled first: a new turn
+      // would strand its token and bury the card under a fresh exchange.
+      if (!trimmed || busy || !isAdmin || restoring || proposal) return;
       setError(null);
       setBusy(true);
       // Thinking from the first moment, before the stream's first line: the
@@ -198,7 +200,7 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
         setActivity(null);
       }
     },
-    [busy, isAdmin, messages, restoring],
+    [busy, isAdmin, messages, proposal, restoring],
   );
 
   const confirm = React.useCallback(async () => {
