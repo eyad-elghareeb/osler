@@ -189,5 +189,5 @@
     "scripts/strip-public-config.mjs"
   ],
   "note": "Checks in the build/prebuild chain that do not declare a CLAIM yet. This list can only shrink: a script with a claim is reported so its entry is deleted. See scripts/lib/claim.mjs for the rule.",
-  "expectedCount": 188
+  "expectedCount": 187
 }
