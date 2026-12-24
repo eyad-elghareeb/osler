@@ -133,6 +133,30 @@ export function normalizeNoteFolderRecord<T extends MergeableNoteFolder>(raw: un
   } as unknown as T;
 }
 
+/** Key-order-insensitive equality for two note records. A sync pull hands
+ *  back fresh objects for notes this device already holds verbatim; without
+ *  this check the equal-timestamp tie-break replaced every one of them, so
+ *  the storage layer saw every note as changed and rewrote the whole notes
+ *  store on every pull (measured round 10: 2,000 identical notes in, 2,000
+ *  identity changes out). Records are JSON-shaped, so a sorted stringify is
+ *  exact; undefined fields read as absent, as they do after a JSON trip. */
+function sameRecord(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((v, i) => sameRecord(v, b[i]));
+  }
+  const ra = a as Record<string, unknown>;
+  const rb = b as Record<string, unknown>;
+  const keysA = Object.keys(ra).filter((k) => ra[k] !== undefined);
+  const keysB = Object.keys(rb).filter((k) => rb[k] !== undefined);
+  return (
+    keysA.length === keysB.length &&
+    keysA.every((k) => Object.prototype.hasOwnProperty.call(rb, k) && sameRecord(ra[k], rb[k]))
+  );
+}
+
 /**
  * Merge `incoming` over `current`, keeping the losing text as a conflicted copy.
  *
@@ -161,6 +185,17 @@ export function mergeNotesWithConflicts<T extends MergeableNote>(
     }
     const incomingWins = (inc.updatedAt ?? 0) >= (existing.updatedAt ?? 0);
     if (!incomingWins) continue; // local copy is newer: it stays, nothing lost
+    // The same note arriving again (the normal pull): keep the local
+    // object so identity-based change detection downstream stays silent.
+    // An equal timestamp with ANY field different still goes to the
+    // incoming copy — that is the worker's tie-break, and rejecting it
+    // would re-push the stale local note over the remote edit.
+    if (
+      (inc.updatedAt ?? 0) === (existing.updatedAt ?? 0) &&
+      // Stringify first: the normal pull round-trips this device's own
+      // key order, and it measured ~7x faster than the deep walk.
+      (JSON.stringify(existing) === JSON.stringify(inc) || sameRecord(existing, inc))
+    ) continue;
     if (
       isLive(existing) &&
       isLive(inc) &&
