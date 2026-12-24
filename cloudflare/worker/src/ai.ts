@@ -1283,7 +1283,19 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
       env,
       log,
       host: ctx.mcpHost,
-      identity: { userId, username: String(ctx.session.user.username ?? ""), tokenId: "assistant", scope },
+      identity: {
+        userId,
+        username: String(ctx.session.user.username ?? ""),
+        tokenId: "assistant",
+        scope,
+        // The batch the scope seam bound this session to, and the role the
+        // scope came from: without them the tool context read as a
+        // default-cohort caller, so a content admin's assistant was refused
+        // its own batch's packs by authoringCohort — and, once rows are
+        // cohort-checked, would be refused everywhere but 'default'.
+        role: scope,
+        cohortId: typeof env.COHORT === "string" ? env.COHORT : null,
+      },
     });
 
     const turn = (onStatus?: (event: AssistantStatusEvent) => void) =>
@@ -1503,7 +1515,19 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
       env,
       log,
       host: ctx.mcpHost,
-      identity: { userId, username: String(ctx.session.user.username ?? ""), tokenId: "assistant", scope },
+      identity: {
+        userId,
+        username: String(ctx.session.user.username ?? ""),
+        tokenId: "assistant",
+        scope,
+        // The batch the scope seam bound this session to, and the role the
+        // scope came from: without them the tool context read as a
+        // default-cohort caller, so a content admin's assistant was refused
+        // its own batch's packs by authoringCohort — and, once rows are
+        // cohort-checked, would be refused everywhere but 'default'.
+        role: scope,
+        cohortId: typeof env.COHORT === "string" ? env.COHORT : null,
+      },
     });
     try {
       await ctx.auditLog(env, userId, "ai_assistant_tool", null, {

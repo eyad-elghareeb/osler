@@ -111,6 +111,13 @@ for (const { rel, cols: list, tail } of inserts) {
   for (const n of names) {
     if (!cols.has(n)) fail(`${rel}: INSERT names unknown column \`${n}\` — SQLite throws at runtime and the caller files it under errors[]`);
   }
+  // Every insert names its cohort: the column default is 'default', so an
+  // insert that omits it registers the pack in the wrong batch while its
+  // bytes land under the request cohort's prefix — exactly what
+  // duplicate_content_object did until security round 9.
+  if (!names.includes("cohort_id")) {
+    fail(`${rel}: INSERT does not name cohort_id — the row would register in the 'default' cohort whatever batch its bytes belong to`);
+  }
   if (names.includes("published_r2_key") && !/WHERE NOT EXISTS \(SELECT 1 FROM content_objects WHERE published_r2_key = \?(?: AND cohort_id = \?)?\)/.test(tail)) {
     fail(`${rel}: registry-writing INSERT is not guarded by NOT EXISTS on published_r2_key — two concurrent runs can adopt one pack twice`);
   }

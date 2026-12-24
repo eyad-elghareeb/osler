@@ -219,8 +219,31 @@ async function loadOwnedObject(ctx: McpCtx, id: unknown, allowPublished = false,
   // new one cannot write, so every state change stays confined to the request
   // cohort.
   if (mode === "read" && isOwner) return obj;
-  authoringCohort(ctx, "This content object");
+  const requestCohort = authoringCohort(ctx, "This content object");
+  // authoringCohort proves the TOKEN belongs to the request cohort; it says
+  // nothing about the ROW. Without this comparison a content_admin acting
+  // for their own batch could read another batch's published pack by id —
+  // and write their own draft after it landed in (or they moved out of)
+  // another batch, which is exactly the confinement the comment above
+  // promises. A row predating the cohort column reads as the default
+  // cohort, the column's own default.
+  const rowCohort = typeof obj.cohort_id === "string" && obj.cohort_id.trim() ? obj.cohort_id.trim() : DEFAULT_COHORT;
+  if (ctx.scope !== "admin" && rowCohort !== requestCohort) {
+    throw new ToolError(
+      `This content object belongs to cohort "${rowCohort}"; this request resolved to cohort "${requestCohort}". Name that cohort in the path (/c/<cohort>/v1/mcp) if you hold a grant for it, or use an admin token for cross-cohort work.`,
+    );
+  }
   return obj;
+}
+
+/** Whether this caller may see a pack's unpublished slots (draft/pending).
+ *  Published status makes the PUBLISHED body readable by any authoring
+ *  token (remix); it does not publish the author's next edit. Every read
+ *  that reaches past the published slot — diff, export, validation — asks
+ *  this first, so the slot a non-owner gets is the one students already
+ *  see. */
+function canSeeUnpublishedSlots(ctx: McpCtx, obj: any): boolean {
+  return ctx.scope === "admin" || obj.created_by === ctx.userId;
 }
 
 async function loadAccessibleObject(ctx: McpCtx, id: unknown) {
@@ -780,7 +803,13 @@ async function importOnePack(ctx: McpCtx, spec: Record<string, unknown>, validat
     obj = await loadOwnedObject(ctx, id);
   } else if (publishedKey) {
     if (!publishedKey.startsWith("content-files/")) throw new ToolError("publishedKey must start with 'content-files/'");
-    const row = await ctx.env.DB.prepare("SELECT * FROM content_objects WHERE published_r2_key = ?").bind(publishedKey).first<any>();
+    // The key is unique per cohort, not per instance (migration 0033): an
+    // unscoped lookup picks an arbitrary batch's row when two cohorts
+    // publish the same path, and the owner check below then decides on the
+    // wrong pack. Resolve inside the request cohort — the same cohort the
+    // draft write lands in — for every scope, admin included.
+    const requestCohort = authoringCohort(ctx, "Importing content");
+    const row = await ctx.env.DB.prepare("SELECT * FROM content_objects WHERE published_r2_key = ? AND cohort_id = ?").bind(publishedKey, requestCohort).first<any>();
     if (!row) throw new ToolError(`No pack publishes to "${publishedKey}" — pass its object id, or omit the key to create a new pack`);
     const isOwner = row.created_by === ctx.userId;
     if (!isOwner && ctx.scope !== "admin") throw new ToolError("Not authorized to access this content object");
@@ -1349,7 +1378,10 @@ async function validateStoredPack(ctx: McpCtx, id: unknown) {
   if (obj.content_type === "library") {
     return { ok: true as const, id: obj.id, title: obj.title, contentType: obj.content_type, valid: true, errors: [] as string[], counts: null };
   }
-  const body = (await ctx.r2Get(ctx.draftKey(obj.r2_key_base))) ?? "";
+  // A non-owner validating a published pack validates what students see,
+  // not the author's unpublished draft (canSeeUnpublishedSlots).
+  const slotKey = canSeeUnpublishedSlots(ctx, obj) ? ctx.draftKey(obj.r2_key_base) : ctx.publishedKey(obj.r2_key_base);
+  const body = (await ctx.r2Get(slotKey)) ?? "";
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
@@ -1781,7 +1813,7 @@ export const TOOLS: ToolDef[] = [
   // export above. Bounded and skip-counted like everything else here.
   {
     name: "download_folder",
-    description: "Download a whole content-files/ (or staging/) folder as file entries with base64 data: { key, contentType, size, dataUri }. Bounded (200 files / 15 MB per call); excess and unreadable files are reported as skipped, never silently dropped. Pair with upload_asset or import_content_packs to put edited trees back.",
+    description: "Download a whole content-files/ folder (content-staging/ too, admin scope only — it is the pre-publish tree) as file entries with base64 data: { key, contentType, size, dataUri }. Bounded (200 files / 15 MB per call); excess and unreadable files are reported as skipped, never silently dropped. Pair with upload_asset or import_content_packs to put edited trees back.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1795,6 +1827,13 @@ export const TOOLS: ToolDef[] = [
         throw new ToolError("prefix must start with content-files/, content-staging/, or content-manifests/");
       }
       if (raw.includes("..") || raw.length > 500) throw new ToolError("Invalid folder prefix");
+      // content-staging/ is the pre-publish tree: the HTTP routes that read
+      // it (r2-keys, r2-content, the pipeline dry run) are admin-only, and
+      // this tool was the one door a content_admin could walk through to
+      // download another author's not-yet-published files wholesale.
+      if (raw === "content-staging" || raw.startsWith("content-staging/")) {
+        requireAdmin(ctx, "download_folder (content-staging)");
+      }
       const files: { key: string; contentType: string; size: number; dataUri: string }[] = [];
       const skipped: { key: string; error: string }[] = [];
       let bytes = 0;
@@ -1856,7 +1895,11 @@ export const TOOLS: ToolDef[] = [
         try {
           if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) throw new ToolError("Valid object id required");
           const obj = await loadAccessibleObject(ctx, id);
-          const body = (await ctx.r2Get(ctx.draftKey(obj.r2_key_base))) ?? null;
+          // Export is the offline-edit bundle of the DRAFT for its owner;
+          // another author exporting a published pack gets the published
+          // body — the draft behind it is not theirs to take home.
+          const ownSlots = canSeeUnpublishedSlots(ctx, obj);
+          const body = (await ctx.r2Get(ownSlots ? ctx.draftKey(obj.r2_key_base) : ctx.publishedKey(obj.r2_key_base))) ?? null;
           if (!body) throw new ToolError("Draft is empty — nothing to export");
           bytes += body.length;
           if (bytes > 8_000_000) throw new ToolError("Bundle budget exceeded (8 MB) — export the remaining ids in another call");
@@ -1865,7 +1908,7 @@ export const TOOLS: ToolDef[] = [
             targetPath: obj.target_path ?? null, publishedKey: obj.published_r2_key ?? null,
             status: obj.status, updatedAt: obj.updated_at, body,
           };
-          if (wantImages) {
+          if (wantImages && ownSlots) {
             const { assets, skipped } = await exportPackAssets(ctx, obj);
             assetsSkipped += skipped;
             if (assets.length) entry.assets = assets;
@@ -1998,7 +2041,7 @@ export const TOOLS: ToolDef[] = [
       if (args?.id) {
         const obj = await loadAccessibleObject(ctx, args.id);
         contentType = obj.content_type;
-        body = (await ctx.r2Get(ctx.draftKey(obj.r2_key_base))) ?? "";
+        body = (await ctx.r2Get(canSeeUnpublishedSlots(ctx, obj) ? ctx.draftKey(obj.r2_key_base) : ctx.publishedKey(obj.r2_key_base))) ?? "";
       } else {
         contentType = checkType(args?.contentType);
         const hasBody = typeof args?.body === "string" && args.body.length > 0;
@@ -2372,9 +2415,14 @@ export const TOOLS: ToolDef[] = [
       const title = (typeof args?.title === "string" && args.title.trim() ? args.title.trim() : `Copy of ${src.title ?? "untitled"}`).slice(0, 200);
       const objectId = ctx.uuid();
       const r2Base = `content/${src.content_type}/${objectId}`;
+      // The clone's row names the cohort its bytes land in, like every other
+      // create path: this insert left cohort_id to the column default, so a
+      // pack duplicated inside one batch registered as 'default' — visible
+      // to the wrong cohort's lists and invisible to its own.
+      const cohort = authoringCohort(ctx, "Duplicating content");
       await ctx.r2Put(ctx.draftKey(r2Base), src.body);
-      const insert = "INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?)";
-      await ctx.env.DB.prepare(insert).bind(objectId, r2Base, src.content_type, title, src.language === "ar" ? "ar" : "en", ctx.userId, now(), now()).run();
+      const insert = "INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)";
+      await ctx.env.DB.prepare(insert).bind(objectId, r2Base, src.content_type, title, src.language === "ar" ? "ar" : "en", ctx.userId, now(), now(), cohort).run();
 
       // Copy pack assets (images/…), skipping the workflow slot files. Ledger-
       // aware: a pack can ship hundreds of images, and get+put per asset is
@@ -2384,8 +2432,12 @@ export const TOOLS: ToolDef[] = [
       let assetsCopied = 0;
       let assetsTruncated = false;
       const failedAssets: { path: string; error: string }[] = [];
+      // The assets under the source base are its DRAFT assets: a non-owner
+      // remixing a published pack gets the published body, not images the
+      // author has staged for the next edit and not yet published.
+      const ownSlots = canSeeUnpublishedSlots(ctx, src);
       let cursor: string | undefined = undefined;
-      for (let page = 0; page < listingPageCap(ctx.ledger, reserve); page++) {
+      for (let page = 0; ownSlots && page < listingPageCap(ctx.ledger, reserve); page++) {
         if (ctx.ledger.used >= ctx.ledger.cap - reserve) { assetsTruncated = true; break; }
         const listed: any = await bucket.list({ prefix: `${src.r2_key_base}/`, limit: 100, cursor });
         ctx.ledger.used += 1;
@@ -2421,6 +2473,7 @@ export const TOOLS: ToolDef[] = [
         failedAssets,
         assetsTruncated,
         status: "draft",
+        ...(!ownSlots ? { note: "Draft assets were not copied: this pack belongs to another author, so the clone carries the published body alone. Re-add any images it references." } : {}),
         ...(assetsTruncated ? { note: `Stopped after ${assetsCopied} assets — the invocation budget ran out. Re-run on a paid plan or copy the remaining pack files to ${r2Base}/ before using this draft.` } : {}),
       };
     },
@@ -2541,7 +2594,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "get_object_diff",
-    description: "Show the draft, pending, and published bodies of one object side by side, so reviewers can see what changed since the live copy before approving. Slots without a stored copy return null. Bodies are capped at maxChars each (default 20000, 0 = full) with lengths/truncated flags — pass 0 only when you need the complete text. (Owner or admin).",
+    description: "Show the draft, pending, and published bodies of one object side by side, so reviewers can see what changed since the live copy before approving. Slots without a stored copy return null. Bodies are capped at maxChars each (default 20000, 0 = full) with lengths/truncated flags — pass 0 only when you need the complete text. Draft and pending slots are owner-or-admin; another authoring token diffing a published pack sees the published slot alone.",
     inputSchema: {
       type: "object",
       properties: {
@@ -2551,16 +2604,21 @@ export const TOOLS: ToolDef[] = [
       required: ["id"],
     },
     async run(ctx, args) {
-      const obj = await loadOwnedObject(ctx, args?.id, true);
+      const obj = await loadAccessibleObject(ctx, args?.id);
       const maxChars = args?.maxChars === 0 ? 0 : clampInt(args?.maxChars, 20_000, 200_000);
       const clip = (body: string | null) => {
         if (body == null) return { text: null as string | null, length: 0, truncated: false };
         if (!maxChars || body.length <= maxChars) return { text: body, length: body.length, truncated: false };
         return { text: body.slice(0, maxChars), length: body.length, truncated: true };
       };
+      // Published status opens the published slot to any authoring token;
+      // the draft and pending slots stay with the owner (and admins). A
+      // non-owner diff therefore shows the live body alone, with the
+      // unpublished slots null exactly as if they were empty.
+      const ownSlots = canSeeUnpublishedSlots(ctx, obj);
       const [draftRaw, pendingRaw, publishedRaw] = await Promise.all([
-        ctx.r2Get(ctx.draftKey(obj.r2_key_base)),
-        ctx.r2Get(ctx.pendingKey(obj.r2_key_base)),
+        ownSlots ? ctx.r2Get(ctx.draftKey(obj.r2_key_base)) : Promise.resolve(null),
+        ownSlots ? ctx.r2Get(ctx.pendingKey(obj.r2_key_base)) : Promise.resolve(null),
         ctx.r2Get(ctx.publishedKey(obj.r2_key_base)),
       ]);
       const draft = clip(draftRaw);

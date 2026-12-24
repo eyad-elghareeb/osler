@@ -32,6 +32,18 @@ export const UPLOAD_PREFIX = "mcp-uploads/";
  *  R2 multipart path; pack bodies are capped at 2 MB by the body tools. */
 export const MAX_UPLOAD_BYTES = 10_000_000;
 
+/** Ceilings for one owner's whole staging folder. A staged file has no
+ *  expiry and nothing sweeps the folder, so without a bound a content_admin
+ *  token could park 10 MB per call at the per-token rate (240/min) forever
+ *  — storage exhaustion by accumulation, and past the 200-key listing page
+ *  the oldest uploads also become invisible to list_uploads, hence
+ *  undeletable through the tools. The count stays under that page; the
+ *  byte bound is the count bound's worth of ordinary pack bodies, not of
+ *  maximum-size files. Advisory under a concurrent burst, like the other
+ *  per-owner caps: the check and the put are two operations. */
+export const MAX_STAGED_UPLOADS_PER_OWNER = 100;
+export const MAX_STAGED_BYTES_PER_OWNER = 200_000_000;
+
 /** One staged upload, as reported back to the client. */
 export interface StagedUpload {
   uploadId: string;
@@ -126,6 +138,14 @@ export async function stageUpload(
   // the absurd: a legal image is stored exactly as it arrived (nothing here
   // resizes or re-encodes), and a non-image format returns null and passes.
   assertImageCeiling(input.bytes);
+  const existing = await store.list(ownerPrefix(userId));
+  const held = existing.objects.filter((o) => o.key && !o.key.endsWith("/"));
+  const heldBytes = held.reduce((sum, o) => sum + (Number(o.size) || 0), 0);
+  if (held.length >= MAX_STAGED_UPLOADS_PER_OWNER || heldBytes + input.bytes.length > MAX_STAGED_BYTES_PER_OWNER) {
+    throw new Error(
+      `Staged-upload limit reached for this account (${held.length} files, ${heldBytes} bytes held; caps are ${MAX_STAGED_UPLOADS_PER_OWNER} files / ${MAX_STAGED_BYTES_PER_OWNER} bytes) — delete staged uploads you no longer need (list_uploads / delete_upload), then retry`,
+    );
+  }
   const uploadId = crypto.randomUUID();
   const key = `${uploadPrefix(userId, uploadId)}${filename}`;
   const contentType = guessUploadContentType(filename, input.contentType);

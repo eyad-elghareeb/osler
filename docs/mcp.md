@@ -261,9 +261,9 @@ Authoring surface (default `content_admin` scope):
 | `upload_asset` / `delete_asset` | Manage one pack asset each (data URI, text, or a staged upload) |
 | `validate_content` | Server-side schema validation (all 8 engine types), inline, staged, or stored |
 | `bulk_validate` | Validate up to 20 stored drafts with per-pack content counts |
-| `duplicate_content_object` | Remix any readable pack into your own new draft (body + assets) |
+| `duplicate_content_object` | Remix any readable pack into your own new draft. Your own packs clone body + draft assets; another author's published pack clones the published body alone — its unpublished draft and draft assets stay with the author |
 | `submit_for_review` / `bulk_submit_for_review` | Draft(s) → pending approval queue (up to 20 in bulk). Editing a pack that is already pending is allowed for its author: the edit writes the draft AND the review candidate in the same call (`duringReview: true`), so a reviewer never approves a candidate that differs from what the author submitted |
-| `get_object_diff` | Draft vs pending vs published side by side (capped per slot, `maxChars: 0` for full text) |
+| `get_object_diff` | Draft vs pending vs published side by side (capped per slot, `maxChars: 0` for full text). Draft/pending slots are owner-or-admin; another authoring token diffing a published pack sees the published slot alone |
 | `list_review_queue` | Pending (or rejected) items awaiting triage |
 | `parse_pdf` | Extract page-by-page text from an inline PDF (base64, ≤20 MB) |
 | `parse_qbank_pdf` | Parse an exam PDF into a draft `{ questions }` + warnings |
@@ -301,9 +301,9 @@ Admin-only tools (`admin` scope): `publish_content`, `approve_content` / `bulk_a
 
 | Tool | Purpose |
 |---|---|
-| `export_content_packs` | Export up to 10 packs as an offline-editable bundle (id, type, title, language, target path, published key, `updatedAt` token, draft body). `includeImages` bundles each pack's `images/` (and `media/` for video) as data URIs |
+| `export_content_packs` | Export up to 10 packs as an offline-editable bundle (id, type, title, language, target path, published key, `updatedAt` token, body). Your own packs export the draft body (and, with `includeImages`, their `images/`/`media/` as data URIs); another author's published pack exports the published body alone |
 | `import_content_packs` | Re-upload that bundle (max 10): updates packs matched by id (preferred) or published key, creates the rest. Validates before writing, a stale `expectedUpdatedAt` refuses per item, `dryRun` previews. Drafts only |
-| `download_folder` | A whole `content-files/` (or staging) folder as `{ key, contentType, size, dataUri }` entries, bounded at 200 files / 15 MB per call; excess and unreadable files are reported as skipped |
+| `download_folder` | A whole `content-files/` folder as `{ key, contentType, size, dataUri }` entries, bounded at 200 files / 15 MB per call; excess and unreadable files are reported as skipped. `content-staging/` (the pre-publish tree) is admin scope only, as on the HTTP routes |
 | `sync_draft_from_published` | Copy a live student file's bytes into the draft slot, for a draft that fell behind its own publish. Live → draft only |
 | `verify_prefix` | **Admin.** Read-only preflight for the rclone-first path: what actually landed under one folder (data files, images, adopted count, sample keys) |
 | `backfill_folder` | **Admin.** Adopt raw `content-files/` packs from an rclone-uploaded folder into managed objects, copying sibling images; auto-loops up to `maxRuns` inside one call |
@@ -512,8 +512,10 @@ Rules:
   `content-files/`, `content-staging/` and `content-manifests/` — a staged
   draft body is never served to students and never walked by the manifest
   generators.
-- **Bounded.** 10 MB per staged file; the body tools keep their own 2 MB cap,
-  and staging never widens a limit.
+- **Bounded.** 10 MB per staged file, and at most 100 staged files / 200 MB
+  held per account — staged files have no expiry, so the folder itself is
+  capped; delete what you no longer need. The body tools keep their own
+  2 MB cap, and staging never widens a limit.
 - **Authoring-only.** A student token cannot stage files (403).
 - **Same auth.** The bearer token that talks to `/v1/mcp` is the one that
   talks to `/v1/mcp/upload`.
