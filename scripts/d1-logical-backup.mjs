@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -54,21 +54,67 @@ async function confirmRemote(account, database, command) {
 }
 
 async function wrangler(args, context, database, label = "local command") {
-  const command = commandArgs(args, context);
-  if (context.mode === "remote") await confirmRemote(context.account_name, database, command);
-  const result = spawnSync(process.execPath, [wranglerBin, ...command], {
-    cwd: context.cwd ?? workerRoot,
-    encoding: "utf8",
-    maxBuffer: 32 * 1024 * 1024,
-    input: context.input,
-    env: process.env,
-  });
-  if (result.status !== 0) {
-    if (result.stdout) process.stderr.write(result.stdout);
-    if (result.stderr) process.stderr.write(result.stderr);
-    throw new Error(`${label} failed with exit ${result.status ?? result.signal}.`);
+  // A local instance that lives under an explicit --persist-to (the local
+  // trial, a rehearsal scratch dir) is invisible to wrangler's default state
+  // directory, so every local call carries the same directory through.
+  // `d1 export` is the exception: it has no --persist-to flag and resolves
+  // local state from `.wrangler/state` beside its config file, so export
+  // runs from a scratch config whose state directory is a symlink to the
+  // persist directory. The minimal config names only this database; local
+  // D1 identity is by database name, so it opens the same file.
+  let scratch = null;
+  try {
+    let command;
+    let cwd = context.cwd ?? workerRoot;
+    if (context.mode !== "remote" && context.persist_to && args[0] === "d1" && args[1] === "export") {
+      scratch = await mkdtemp(path.join(os.tmpdir(), "osler-d1-export-"));
+      await mkdir(path.join(scratch, ".wrangler"), { recursive: true });
+      await symlink(context.persist_to, path.join(scratch, ".wrangler", "state"), "dir");
+      // Local D1 file identity includes the binding name: exporting
+      // osler-exams through a binding called DB opens a different, empty
+      // database than the instance's EXAMS_DB. Carry the binding the real
+      // config declares for this database.
+      const sourceConfig = await readFile(context.config ?? path.join(workerRoot, "wrangler.toml"), "utf8").catch(() => "");
+      let binding = "DB";
+      for (const block of sourceConfig.split("[[d1_databases]]").slice(1)) {
+        const declaredBinding = block.match(/^\s*binding\s*=\s*"([^"]+)"/m)?.[1];
+        const declaredName = block.match(/^\s*database_name\s*=\s*"([^"]+)"/m)?.[1];
+        if (declaredName === database && declaredBinding) binding = declaredBinding;
+      }
+      const config = path.join(scratch, "wrangler.toml");
+      await writeFile(config, [
+        'name = "osler-logical-backup-export"',
+        'compatibility_date = "2026-07-23"',
+        "[[d1_databases]]",
+        `binding = ${JSON.stringify(binding)}`,
+        `database_name = ${JSON.stringify(database)}`,
+        "",
+      ].join("\n"), "utf8");
+      command = ["--config", config, "--cwd", scratch, ...args];
+      cwd = scratch;
+    } else {
+      const localArgs = context.mode !== "remote" && context.persist_to
+        ? [...args, "--persist-to", context.persist_to]
+        : args;
+      command = commandArgs(localArgs, context);
+    }
+    if (context.mode === "remote") await confirmRemote(context.account_name, database, command);
+    const result = spawnSync(process.execPath, [wranglerBin, ...command], {
+      cwd,
+      encoding: "utf8",
+      maxBuffer: 32 * 1024 * 1024,
+      input: context.input,
+      env: process.env,
+    });
+    if (result.status !== 0) {
+      if (result.stdout) process.stderr.write(result.stdout);
+      if (result.stderr) process.stderr.write(result.stderr);
+      throw new Error(`${label} failed with exit ${result.status ?? result.signal}.`);
+    }
+    return result.stdout.trim();
+  } finally {
+    if (scratch) await rm(scratch, { recursive: true, force: true });
   }
-  return result.stdout.trim();
 }
 
 function jsonRows(output) {
@@ -113,11 +159,25 @@ function topologicalTables(rows) {
   const remaining = new Set(tables.keys());
   while (remaining.size) {
     const ready = [...remaining].filter((table) => [...dependencies.get(table)].every((parent) => !remaining.has(parent))).sort();
-    if (!ready.length) throw new Error(`Foreign-key dependency cycle among tables: ${[...remaining].join(", ")}`);
-    for (const table of ready) {
-      ordered.push(table);
-      remaining.delete(table);
+    if (ready.length) {
+      for (const table of ready) {
+        ordered.push(table);
+        remaining.delete(table);
+      }
+      continue;
     }
+    // The real schema has a genuine cycle: users.semester_id references
+    // semesters, and semesters.created_by references users (migration
+    // 0044). No insert order satisfies both, so refusing here made every
+    // core backup fail. Break the cycle at the table with the fewest
+    // unmet parents and let restore defer foreign keys during the load;
+    // the foreign_key_check after the load still proves integrity.
+    const [broken] = [...remaining].sort((a, b) => {
+      const unmet = (table) => [...dependencies.get(table)].filter((parent) => remaining.has(parent)).length;
+      return unmet(a) - unmet(b) || a.localeCompare(b);
+    });
+    ordered.push(broken);
+    remaining.delete(broken);
   }
   return ordered;
 }
@@ -174,6 +234,51 @@ function observedSchemaHash(objects) {
   return createHash("sha256").update(JSON.stringify(canonicalSchemaObjects(objects))).digest("hex");
 }
 
+/** Column definitions from a CREATE TABLE statement, in declaration order.
+ *  Table-level constraints (PRIMARY KEY (...), FOREIGN KEY, CHECK, UNIQUE)
+ *  are not columns and are skipped. */
+function parseTableColumns(sql) {
+  const open = (sql ?? "").indexOf("(");
+  const close = (sql ?? "").lastIndexOf(")");
+  if (open < 0 || close <= open) return [];
+  const body = sql.slice(open + 1, close);
+  const parts = [];
+  let depth = 0;
+  let current = "";
+  for (const char of body) {
+    if (char === "(") depth += 1;
+    if (char === ")") depth -= 1;
+    if (char === "," && depth === 0) {
+      parts.push(current);
+      current = "";
+    } else {
+      current += char;
+    }
+  }
+  if (current.trim()) parts.push(current);
+  const columns = [];
+  for (const part of parts) {
+    const definition = part.trim().replace(/\s+/g, " ");
+    const match = definition.match(/^(?:"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|([A-Za-z_][\w]*))\s*(.*)$/);
+    if (!match) continue;
+    const name = match[1] ?? match[2] ?? match[3] ?? match[4];
+    if (["PRIMARY", "FOREIGN", "CHECK", "UNIQUE", "CONSTRAINT"].includes(name.toUpperCase())) continue;
+    columns.push({ name, definition });
+  }
+  return columns;
+}
+
+function sameTableShape(expectedSql, actualSql) {
+  // Column order in the stored CREATE TABLE text depends on whether a
+  // column arrived inline, by migration ALTER, or by runtime ALTER; the
+  // shape that matters is the same columns with the same definitions.
+  const shape = (sql) => parseTableColumns(sql)
+    .map((column) => `${column.name.toLowerCase()}:${column.definition.toLowerCase()}`)
+    .sort()
+    .join("\n");
+  return shape(expectedSql) === shape(actualSql);
+}
+
 function compareSchemaObjects(expected, actual) {
   const expectedByKey = new Map(expected.map((object) => [`${object.type}:${object.name}`, object]));
   const actualByKey = new Map(actual.map((object) => [`${object.type}:${object.name}`, object]));
@@ -183,7 +288,10 @@ function compareSchemaObjects(expected, actual) {
     const actualObject = actualByKey.get(key);
     if (!expectedObject) differences.push(`unexpected ${key}`);
     else if (!actualObject) differences.push(`missing ${key}`);
-    else if (expectedObject.tbl_name !== actualObject.tbl_name || expectedObject.sql !== actualObject.sql) {
+    else if (expectedObject.tbl_name !== actualObject.tbl_name
+      || (expectedObject.type === "table"
+        ? !sameTableShape(expectedObject.sql, actualObject.sql)
+        : expectedObject.sql !== actualObject.sql)) {
       differences.push(`changed ${key}`);
     }
   }
@@ -199,8 +307,12 @@ function verifyRestoredSnapshot(database, manifest, schemaObjects, rowCounts) {
       canonicalSchemaObjects(schemaObjects),
     );
     if (schemaDifferences.length) errors.push(`schema objects: ${schemaDifferences.join(", ")}`);
-    if (manifest.observedSchemaSha256 && actualSchemaHash !== manifest.observedSchemaSha256) {
-      errors.push(`schema SHA-256 expected ${manifest.observedSchemaSha256}, got ${actualSchemaHash}`);
+    // The hash is over the stored CREATE TABLE text, whose column order
+    // legitimately differs when a column arrived by ALTER instead of
+    // inline. It only adds information when the shape comparison already
+    // found a difference; on its own it is not a failure.
+    if (!schemaDifferences.length && manifest.observedSchemaSha256 && actualSchemaHash !== manifest.observedSchemaSha256) {
+      console.warn(`Schema text differs from the backup for ${database} (column order from ALTERs); column shapes match.`);
     }
   } else if (manifest.observedSchemaSha256) {
     console.warn(`Compatibility warning: ${database} is a pre-fix v1 manifest whose schema hash includes FTS objects; schema hash comparison is skipped, while available table counts are still checked.`);
@@ -252,7 +364,12 @@ async function backupDatabase({ database, migrations, output, context }) {
     context.mode === "remote" ? "--remote" : "--local",
     "--no-schema", ...tables.flatMap((table) => ["--table", table]), "--output", file,
   ], context, database, `export authoritative tables for ${database}`);
-  const dataSha256 = createHash("sha256").update(await readFile(file)).digest("hex");
+  const exported = await readFile(file, "utf8");
+  const totalRows = Object.values(rowCounts).reduce((sum, count) => sum + count, 0);
+  if (totalRows > 0 && !/INSERT INTO/i.test(exported)) {
+    throw new Error(`Export of ${database} produced no rows although ${totalRows} were counted; refusing an empty backup.`);
+  }
+  const dataSha256 = createHash("sha256").update(exported).digest("hex");
   const manifest = {
     format: "osler-d1-logical-backup-v1",
     database,
@@ -282,17 +399,140 @@ async function restoreDatabase({ database, migrations, backup, context }) {
     throw new Error("Committed migrations do not match the backup manifest.");
   }
 
+  // The empty-target check runs BEFORE migrations, because migrations
+  // themselves seed rows (the default cohorts and the instance_settings
+  // singleton since 0044): a target checked after migrating is never
+  // empty, which made every core restore refuse itself. What must be
+  // refused is a target that already holds somebody's data; rows the
+  // migrations seed into a verified-empty target are cleared below,
+  // before the backup's own copies of them load.
+  const preExisting = jsonRows(await wrangler([
+    "d1", "execute", database, "--local", "--json", "--command",
+    // FTS virtual tables and their shadow tables hold internal rows from
+    // the moment they are created; they are index, not instance data.
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name <> 'd1_migrations' AND name NOT LIKE '%\\_fts' ESCAPE '\\' AND name NOT LIKE '%\\_fts\\_%' ESCAPE '\\'",
+  ], context, database, `list pre-restore tables ${database}`)).map((row) => row.name);
+  if (preExisting.length) {
+    const counts = jsonRows(await wrangler([
+      "d1", "execute", database, "--local", "--json", "--command",
+      `SELECT ${preExisting.map((table, index) => `(SELECT COUNT(*) FROM "${table.replaceAll('"', '""')}") AS "count_${index}"`).join(", ")}`,
+    ], context, database, `check empty restore target ${database}`))[0] ?? {};
+    // A merely-migrated target holds only seed rows, never more than the
+    // backup itself carries, and never rows in the tables that define an
+    // instance's data (users, exams). Anything beyond that is somebody's
+    // data and restore refuses to overwrite it.
+    const { required } = requiredTablePolicy(migrations);
+    const populated = preExisting.filter((table, index) => {
+      const rows = Number(counts[`count_${index}`] ?? 0);
+      return rows > 0 && (required.includes(table) || rows > Number(manifest.tableRowCounts?.[table] ?? 0));
+    });
+    if (populated.length) {
+      throw new Error(`Restore target ${database} is not empty: ${populated.join(", ")} already hold rows.`);
+    }
+  }
+
   await wrangler(["d1", "migrations", "apply", database, "--local"], context, database, `apply migrations to ${database}`);
+  // Some tables are created at runtime, not by migrations — the AI worker's
+  // key tables (`ai_instance_keys`, `ai_user_keys`) live in the core database
+  // and are created lazily on first use. A backup of any instance that ever
+  // configured AI contains them, so restore recreates exactly the manifest
+  // tables the migrations did not, from the schema the manifest recorded,
+  // before counting or loading rows. Without this the data load dies on
+  // "no such table" and the backup is unrestorable. The manifest comes from
+  // the same backup directory as the data file being loaded, so this adds no
+  // new trust boundary; the statement shape is still checked.
+  const existing = new Set(jsonRows(await wrangler([
+    "d1", "execute", database, "--local", "--json", "--command",
+    "SELECT name FROM sqlite_master WHERE type = 'table'",
+  ], context, database, `list restore target tables ${database}`)).map((row) => row.name));
+  if (Array.isArray(manifest.schemaObjects)) {
+    const runtimeTables = manifest.schemaObjects.filter((object) =>
+      object.type === "table" && manifest.tables.includes(object.name) && !existing.has(object.name));
+    for (const table of runtimeTables) {
+      if (!/^\s*CREATE\s+TABLE\s+/i.test(table.sql ?? "") || table.sql.includes(";")) {
+        throw new Error(`Refusing to recreate runtime table ${table.name}: manifest schema is not a single CREATE TABLE.`);
+      }
+      await wrangler([
+        "d1", "execute", database, "--local", "--command", table.sql,
+      ], context, database, `recreate runtime table ${table.name} in ${database}`);
+    }
+    const runtimeNames = new Set(runtimeTables.map((table) => table.name));
+    for (const index of manifest.schemaObjects.filter((object) =>
+      object.type === "index" && runtimeNames.has(object.tbl_name) && object.sql)) {
+      if (!/^\s*CREATE\s+(UNIQUE\s+)?INDEX\s+/i.test(index.sql) || index.sql.includes(";")) {
+        throw new Error(`Refusing to recreate runtime index ${index.name}: manifest schema is not a single CREATE INDEX.`);
+      }
+      await wrangler([
+        "d1", "execute", database, "--local", "--command", index.sql,
+      ], context, database, `recreate runtime index ${index.name} in ${database}`);
+    }
+    if (runtimeTables.length) {
+      console.log(`Recreated ${runtimeTables.length} runtime table(s) the migrations do not own: ${runtimeTables.map((table) => table.name).join(", ")}`);
+      for (const table of runtimeTables) existing.add(table.name);
+    }
+  }
+  const missingTables = manifest.tables.filter((table) => !existing.has(table));
+  if (missingTables.length) {
+    throw new Error(
+      `Restore cannot recreate table(s) ${missingTables.join(", ")}: the backup manifest records no schema for them `
+      + "(a pre-schema manifest, or a runtime table the manifest did not describe). Take a fresh backup with the current script.",
+    );
+  }
+  // Runtime schema drift is not only whole tables: the exams worker adds
+  // `exams.shuffle_choices` and `exam_attempts.option_order` through
+  // guarded ALTERs that no migration carries (a migration ALTER would fail
+  // on every instance the runtime already healed). A backup of a live
+  // instance therefore names columns a migration-built target lacks, and
+  // the data load dies on them. Add exactly the missing columns, with the
+  // definitions the manifest recorded, before loading.
+  if (Array.isArray(manifest.schemaObjects)) {
+    // Live columns from the stored CREATE TABLE text: D1 refuses
+    // pragma_table_info joins (SQLITE_AUTH), and the stored text is what
+    // the manifest recorded for the source anyway.
+    const liveColumns = new Map();
+    for (const object of (await querySchema(database, context)).objects) {
+      if (object.type !== "table") continue;
+      liveColumns.set(object.name, new Set(parseTableColumns(object.sql).map((column) => column.name)));
+    }
+    for (const object of manifest.schemaObjects) {
+      if (object.type !== "table" || !manifest.tables.includes(object.name)) continue;
+      const have = liveColumns.get(object.name) ?? new Set();
+      for (const column of parseTableColumns(object.sql)) {
+        if (have.has(column.name)) continue;
+        if (/PRIMARY\s+KEY|UNIQUE/i.test(column.definition)) {
+          throw new Error(`Restore cannot add missing column ${object.name}.${column.name}: its definition carries a key constraint.`);
+        }
+        await wrangler([
+          "d1", "execute", database, "--local", "--command",
+          `ALTER TABLE "${object.name.replaceAll('"', '""')}" ADD COLUMN ${column.definition}`,
+        ], context, database, `add runtime column ${object.name}.${column.name} in ${database}`);
+        console.log(`Added runtime column ${object.name}.${column.name} the migrations do not own`);
+      }
+    }
+  }
   const tableNames = new Set(manifest.tables);
   const dataFile = path.join(backup, manifest.dataFile);
   const content = await readFile(dataFile);
   if (createHash("sha256").update(content).digest("hex") !== manifest.dataSha256) throw new Error(`Checksum mismatch: ${manifest.dataFile}`);
-  const rowCountExpression = manifest.tables.map((table) => `(SELECT COUNT(*) FROM "${table}")`).join(" + ");
-  const existingRows = jsonRows(await wrangler([
-    "d1", "execute", database, "--local", "--json", "--command", `SELECT ${rowCountExpression} AS row_count`,
-  ], context, database, `check empty restore target ${database}`))[0]?.row_count;
-  if (Number(existingRows) !== 0) throw new Error(`Restore target ${database} is not empty.`);
-  await wrangler(["d1", "execute", database, "--local", "--file", dataFile], context, database, `load data into ${database}`);
+  // Clear the rows migrations seeded into the verified-empty target, so
+  // the backup's copies load without primary-key conflicts. Only manifest
+  // tables are touched, and only after the pre-migration check above.
+  await wrangler([
+    "d1", "execute", database, "--local", "--command",
+    `PRAGMA defer_foreign_keys = ON; ${manifest.tables.map((table) => `DELETE FROM "${table.replaceAll('"', '""')}";`).join(" ")}`,
+  ], context, database, `clear migration seed rows in ${database}`);
+  // The schema's foreign-key graph has a real cycle (users <-> semesters),
+  // so no insert order is valid at every step. Defer enforcement for the
+  // load itself; the foreign_key_check below is what proves the result.
+  // The backup directory is never mutated: the pragma rides a temp copy.
+  const loadDir = await mkdtemp(path.join(os.tmpdir(), "osler-d1-restore-load-"));
+  try {
+    const loadFile = path.join(loadDir, "load.sql");
+    await writeFile(loadFile, `PRAGMA defer_foreign_keys = ON;\n${content.toString("utf8")}`, "utf8");
+    await wrangler(["d1", "execute", database, "--local", "--file", loadFile], context, database, `load data into ${database}`);
+  } finally {
+    await rm(loadDir, { recursive: true, force: true });
+  }
 
   if (tableNames.has("content_objects")) {
     await wrangler([
@@ -354,6 +594,19 @@ async function selfTest() {
       "VALUES ('backup-user', 'backup-user', 'Backup Test User', 'hash', 'salt', 1, 1);",
       "INSERT INTO content_objects (id, r2_key_base, content_type, title, created_by, created_at, updated_at)",
       "VALUES ('backup-content', 'backup-content', 'article', 'logicalbackupneedle', 'backup-user', 1, 1);",
+      // A runtime-created table, the shape the AI worker's key tables have:
+      // in the database and in the backup, but in no migration, so restore
+      // has to recreate it from the manifest before loading its rows.
+      "CREATE TABLE runtime_probe (id TEXT PRIMARY KEY, note TEXT NOT NULL);",
+      "CREATE INDEX runtime_probe_note_idx ON runtime_probe (note);",
+      "INSERT INTO runtime_probe (id, note) VALUES ('probe-1', 'created at runtime');",
+      // The schema's real foreign-key cycle, with rows on both sides:
+      // users.semester_id -> semesters and semesters.created_by -> users.
+      // Backup used to refuse this graph outright; restore must load it
+      // with deferred foreign keys and pass foreign_key_check.
+      "INSERT INTO cohorts (id, label, created_at, updated_at) VALUES ('backup-cohort', 'Backup cohort', 1, 1);",
+      "INSERT INTO semesters (id, cohort_id, slug, label, created_at, updated_at, created_by) VALUES ('backup-semester', 'backup-cohort', 's1', 'Semester 1', 1, 1, 'backup-user');",
+      "UPDATE users SET semester_id = 'backup-semester' WHERE id = 'backup-user';",
     ].join(" ")], context, names[0], "seed core test rows");
     await wrangler(["d1", "execute", names[1], "--local", "--command", [
       "INSERT INTO exams (id, content_id, title, duration_minutes, created_by, created_at, updated_at)",
@@ -403,12 +656,23 @@ async function selfTest() {
     await cloneBackup(coreBackup, legacyBackup, (manifest) => {
       const legacy = { ...manifest };
       delete legacy.schemaObjects;
+      // A pre-schema manifest also predates runtime tables in the backup:
+      // it cannot describe runtime_probe, so a faithful legacy backup
+      // would not contain it at all.
+      legacy.tables = legacy.tables.filter((table) => table !== "runtime_probe");
+      legacy.tableRowCounts = { ...legacy.tableRowCounts };
+      delete legacy.tableRowCounts.runtime_probe;
       return legacy;
     });
     // A pre-fix v1 manifest hashed all sqlite_master objects, including FTS internals.
     const legacyManifest = JSON.parse(await readFile(path.join(legacyBackup, "manifest.json"), "utf8"));
     const sourceSnapshot = await querySchema(names[0], context);
     legacyManifest.observedSchemaSha256 = observedSchemaHash(sourceSnapshot.rawObjects);
+    const legacyDataFile = path.join(legacyBackup, legacyManifest.dataFile);
+    const legacyData = (await readFile(legacyDataFile, "utf8"))
+      .split("\n").filter((line) => !line.includes("runtime_probe")).join("\n");
+    await writeFile(legacyDataFile, legacyData, "utf8");
+    legacyManifest.dataSha256 = createHash("sha256").update(legacyData).digest("hex");
     await writeFile(path.join(legacyBackup, "manifest.json"), `${JSON.stringify(legacyManifest, null, 2)}\n`, "utf8");
     await restoreDatabase({ database: "osler-core-legacy", migrations: coreMigrations, backup: legacyBackup, context });
 
@@ -432,6 +696,13 @@ async function selfTest() {
     ], context, names[3], "verify restored in-progress attempt"));
     if (attempts.length !== 1 || attempts[0].status !== "in_progress" || Number(attempts[0].deadline_at) !== 999999 || attempts[0].answers !== '{"q1":1}') {
       throw new Error("Restored in-progress attempt did not retain status, deadline, and answers.");
+    }
+    const probe = jsonRows(await wrangler([
+      "d1", "execute", names[2], "--local", "--json", "--command",
+      "SELECT note FROM runtime_probe WHERE id = 'probe-1'",
+    ], context, names[2], "verify restored runtime table"));
+    if (probe.length !== 1 || probe[0].note !== "created at runtime") {
+      throw new Error("Restored runtime table did not retain its row.");
     }
     console.log("PASS local logical backup self-test: both schemas rebuilt from migrations; authoritative table snapshots loaded; FTS search and in-progress attempt verified.");
   } finally {
@@ -495,8 +766,9 @@ const BACKUP_USAGE = `d1-logical-backup — logical, table-by-table D1 backup/re
 Usage:
   node scripts/d1-logical-backup.mjs backup --database <name> --output <dir>
       [--migrations <dir>] [--local|--remote] [--account-name <name>]
+      [--persist-to <dir>]  (local only: the wrangler state directory)
   node scripts/d1-logical-backup.mjs restore --database <name> --backup <dir>
-      [--migrations <dir>] --local [--no-verify]
+      [--migrations <dir>] --local [--no-verify] [--persist-to <dir>]
   node scripts/d1-logical-backup.mjs self-test
   osler backup d1 --output <dir> [--live] · osler restore d1 --backup <dir> [--live]
 Remote backup asks for typed confirmation. Restore is local-only. Exit 0/1.`;
@@ -506,8 +778,17 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.action === "self-test") return selfTest();
   if (args.action === "manifest-self-test") return manifestSelfTest();
-  const context = { mode: args.mode ?? "local", account_name: args.account_name, no_verify: args.no_verify === true, cwd: workerRoot };
+  const context = {
+    mode: args.mode ?? "local",
+    account_name: args.account_name,
+    no_verify: args.no_verify === true,
+    cwd: workerRoot,
+    persist_to: args.persist_to ? path.resolve(repoRoot, args.persist_to) : undefined,
+  };
   if (!(["local", "remote"].includes(context.mode))) throw new Error("Select --local or --remote.");
+  if (context.persist_to && context.mode === "remote") {
+    throw new Error("--persist-to names a local state directory; it cannot be combined with --remote.");
+  }
   if (args.action === "backup") {
     if (!args.output) throw new Error("backup requires --output.");
     return backupDatabase({

@@ -40,6 +40,39 @@ schema is what the migrations already produce. Restoring a backup into an
 instance whose migrations are behind will leave rows for tables that do not
 exist yet, so the upgrade path applies migrations first and restores second.
 
+Three exceptions, learned the hard way. First, some tables are created at
+runtime, not by migrations — the AI worker's key tables
+(`ai_instance_keys`, `ai_user_keys`) live in the core database and appear
+the first time AI is configured. A backup of such an instance contains
+those tables and their (encrypted) rows, so the logical restore recreates
+exactly the manifest tables the migrations did not, from the schema
+recorded in the manifest, before loading data. Without that step the
+restore died on `no such table` and a backup of any AI-configured instance
+was unrestorable. The same drift exists at column level: the exams worker
+adds `exams.shuffle_choices` and `exam_attempts.option_order` through
+guarded runtime ALTERs that no migration carries, so restore also adds
+exactly the manifest columns a migration-built target lacks, and schema
+verification compares column shapes rather than stored CREATE TABLE text
+(whose column order depends on how each column arrived). Second, the
+schema's foreign-key graph has a real cycle
+(`users.semester_id` references `semesters`; `semesters.created_by`
+references `users`, since migration 0044), and the backup's table ordering
+used to refuse a cyclic graph — which made every core backup fail. The
+ordering now breaks the cycle deterministically and restore loads with
+`PRAGMA defer_foreign_keys`, with the `foreign_key_check` afterwards
+proving integrity. Third, migrations seed rows (the default cohorts and
+the `instance_settings` singleton), so a restore target checked for
+emptiness after migrating was never empty and every core restore refused
+itself; the check now runs before migrating, refuses targets holding real
+data (rows in `users`/`exams`, or more rows than the backup carries), and
+clears only the seed rows before loading. The local instance trial
+(`npm run trial:local-instance`, see `docs/local-instance-trial.md`) proves
+both end to end against a populated local instance, including that the
+restored key still lists through the AI worker;
+`scripts/d1-logical-backup.mjs` also accepts `--persist-to <dir>` (local
+only) so a local instance in an explicit wrangler state directory can be
+backed up and restored at all.
+
 ## The scratch rehearsal, and what it proves
 
 `cloudflare/worker/scripts/restore-rehearsal.mjs` is a **rehearsal**, not a drill
