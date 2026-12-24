@@ -229,10 +229,25 @@ operator enumerates the cohorts from the admin panel and runs each one,
 naming it in the path (`/c/<cohort>/v1/admin/instance/content-backup`)
 rather than trusting the session's own cohort — and the shared
 instance-wide tree, if the instance keeps content there, is a run of its
-own. A cohort nobody runs is not backed up, and nothing warns about it; a
-mistyped cohort name produces a config-only run that still lists as
-complete, so read the cohort and object count in the run listing before
-trusting it. And the instance config document, `_osler.config.json`, lives
+own (`/c/shared/…`). A cohort nobody runs is not backed up, and the run
+listing now says so: `GET` returns `warnings` beside `runs`, naming
+every known cohort with no complete run and every run whose cohort the
+instance does not know, and starting a run for an unknown cohort returns
+the same warning at start. A mistyped cohort name still produces a
+config-only run that lists as complete — it is warned about, not
+refused, because the registry may lag a real tree and a copy beats no
+copy — and it stays listed until deleted by hand, so read the warnings,
+the cohort and the object count before trusting a run. The warnings
+have limits of their own: "known" is the cohort registry unioned with
+the config host map and the cohorts the content registry names; the
+shared tree warns only when the content registry says it holds
+content, because the handler holds only a cohort-scoped bucket and
+cannot list that tree, so content that reached it without a registry
+row raises no warning; and a warning says nothing about freshness — a
+complete run from before the last publish clears it. The panel shows
+the same warnings and names each run's cohort; its backup button still
+runs only the cohort the panel session resolves to, which is exactly
+what the warnings then qualify. And the instance config document, `_osler.config.json`, lives
 at the bucket root, outside every cohort prefix — the one document that
 says which cohorts exist cannot live under one. The backup copies it
 explicitly beside the listing, and a restore lands it back at the root;
@@ -271,10 +286,13 @@ cohort-scoped cases drive the same module through the real scoped bucket
 bucket at the same relative keys and an earlier run surviving a later one.
 The local instance trial (`npm run trial:local-instance`, see
 `docs/local-instance-trial.md`) proves the whole-instance shape locally with
-two cohorts: D1 restore alone leaves config, both pack bodies and both qid
-searches absent, then each cohort's content restore — dry run first,
-chunked, on its own cohort path — brings its own tree back, and restoring
-one cohort leaves the other absent until its run is restored too.
+two cohorts and the shared tree: the listing warns for each cohort with no
+complete run, a mistyped cohort completes config-only while named as
+unknown, D1 restore alone leaves config, all three pack bodies and both
+batch qid searches absent, then each tree's content restore — dry run
+first, chunked, on its own cohort path — brings its own tree back, and
+restoring the batches leaves the shared tree absent until its run is
+restored too.
 
 ## What an instance owner has to do
 

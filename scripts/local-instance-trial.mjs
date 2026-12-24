@@ -21,6 +21,7 @@
  *    question-bank listing, a second cohort (2027) with its own student
  *    and its own pack at the same target path as the default cohort's —
  *    same relative keys, different bytes, qid search scoped per cohort —
+ *    a third pack in the shared instance-wide tree at that same path,
  *    and a cohort reassignment.
  * 3. **Restart persistence.** The dev server stops and starts again on the
  *    same `--persist-to` directory; the account and the published pack are
@@ -49,12 +50,16 @@
  *    code (`osler-core`) is pointed at the same local instance when cargo
  *    is available.
  * 6. **Backup and restore.** The populated fresh instance first takes a
- *    content backup run per cohort through the shipped admin route (the
- *    documented `CONTENT_BACKUP` binding added to the shipped config,
- *    chunked at a page size of two; both runs are taken before either is
- *    verified, so a run overwriting the other's objects in the one
- *    backup bucket would fail verification, and verifying or restoring
- *    one cohort's run on the other cohort is refused), and is backed up
+ *    content backup run per cohort — default, 2027 and the shared tree —
+ *    through the shipped admin route (the documented `CONTENT_BACKUP`
+ *    binding added to the shipped config, chunked at a page size of two;
+ *    all runs are taken before any is verified, so a run overwriting
+ *    another's objects in the one backup bucket would fail verification,
+ *    and verifying or restoring one cohort's run on another cohort is
+ *    refused). Before any run exists the listing warns for every cohort
+ *    with no complete run, shared included, and a mistyped cohort name
+ *    (2029) completes config-only while being named as unknown at start
+ *    and in the listing. Then the instance is backed up
  *    with the shipped
  *    logical-backup script (`--local --persist-to`), restored into a new
  *    local state directory, and served: account, sync record and exam
@@ -66,9 +71,10 @@
  *    local stand-in for the backup bucket surviving the loss; no
  *    `CONTENT` object is carried), a restore dry run writes nothing, the
  *    real restore runs chunked per cohort — restoring the default cohort
- *    leaves the 2027 tree absent until its own run is restored — and the
- *    config, both pack bodies, manifest and both qid searches answer
- *    again on the restored instance, each cohort's bytes its own.
+ *    leaves the 2027 and shared trees absent until their own runs are
+ *    restored — and the config, all three pack bodies, manifest and both
+ *    batch qid searches answer again on the restored instance, each
+ *    cohort's bytes its own.
  *
  * Everything lives in one temp directory, deleted on success (`--keep`
  * keeps it and prints the path). The only files touched in the tree are
@@ -86,7 +92,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pbkdf2Sync, randomBytes } from "node:crypto";
 
-const CLAIM = "runs: a fresh local instance, a pre-cohort upgrade, an upgrade from the schema main ships, the email/AI side workers wired to it, and a multi-cohort D1 plus R2 content backup/restore (a run per cohort), through the real wrangler CLI and dev servers over HTTP";
+const CLAIM = "runs: a fresh local instance, a pre-cohort upgrade, an upgrade from the schema main ships, the email/AI side workers wired to it, and a multi-cohort D1 plus R2 content backup/restore (a run per cohort, the shared tree included, with warnings for a cohort nobody ran and for a mistyped cohort name), through the real wrangler CLI and dev servers over HTTP";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WORKER = join(ROOT, "cloudflare", "worker");
@@ -500,6 +506,39 @@ try {
     searchCrossDefault.status === 200 && !(searchCrossDefault.json?.items ?? []).some((i) => i.qid === "2042"),
     `status ${searchCrossDefault.status} ${searchCrossDefault.text.slice(0, 160)}`);
 
+  // The shared instance-wide tree: a third pack at the same target path,
+  // published on the shared cohort. It is a tree of its own
+  // (tenants/shared/…), so a backup of the instance needs a run for it
+  // too — the part no earlier trial took. Read back on the shared path
+  // as admin; what a student in a batch can read of it is the cohort
+  // launch's question, not the backup's, and is not claimed here.
+  const packShared = JSON.stringify({
+    title: "Shared trial",
+    questions: [{ id: "q-shared-1", qid: "3042", question: "Trial stem shared?", options: ["A", "B"], correct: 0 }],
+  });
+  const createdShared = await call(base, "POST", "/c/shared/v1/admin/content", {
+    token: admin,
+    body: { contentType: "quiz", title: "Shared trial", targetPath: "cardiology", content: packShared },
+  });
+  check("create content pack in the shared tree at the same path as default",
+    createdShared.status === 201 && Boolean(createdShared.json?.id),
+    `status ${createdShared.status} ${createdShared.text.slice(0, 120)}`);
+  const publishedShared = await call(base, "POST", `/c/shared/v1/admin/content/${createdShared.json?.id}/publish`, {
+    token: admin,
+  });
+  check("publish shared-tree pack", publishedShared.status === 200 && publishedShared.json?.status === "published",
+    `status ${publishedShared.status} ${publishedShared.text.slice(0, 120)}`);
+  const readShared = await call(base, "GET", "/c/shared/v1/content/qbank/cardiology/questions.json", { token: admin });
+  check("admin reads the shared pack on the shared path, not a batch's bytes",
+    readShared.status === 200 && readShared.text.includes("q-shared-1")
+      && !readShared.text.includes("q-cardio-1") && !readShared.text.includes("q-neuro-1"),
+    `status ${readShared.status}`);
+  const defaultAfterShared = await call(base, "GET", "/v1/content/qbank/cardiology/questions.json", { token: student });
+  check("default pack unchanged by the shared publish at the same path",
+    defaultAfterShared.status === 200 && defaultAfterShared.text.includes("q-cardio-1")
+      && !defaultAfterShared.text.includes("q-shared-1"),
+    `status ${defaultAfterShared.status}`);
+
   // Cohort reassignment through the admin route, then back.
   const moved = await call(base, "PATCH", `/v1/admin/users/${studentId}`, { token: admin, body: { cohortId: "2027" } });
   check("admin moves student to cohort 2027", moved.status === 200, `status ${moved.status} ${moved.text.slice(0, 120)}`);
@@ -849,13 +888,52 @@ try {
   });
   check("student is refused the content-backup route", backupForbidden.status === 403,
     `status ${backupForbidden.status}`);
+  // Before any run exists, the listing must say so per cohort: default,
+  // 2027 and the shared tree (which holds a published pack) each have no
+  // complete run. Silence here is what let an un-run cohort look covered.
+  const noRunWarnings = backupState.json?.warnings ?? [];
+  check("backup listing warns for every cohort with no complete run, shared included",
+    ["default", "2027", "shared"].every((cohort) =>
+      noRunWarnings.some((w) => w.code === "cohort_without_complete_run" && w.cohort === cohort)),
+    `warnings ${JSON.stringify(noRunWarnings).slice(0, 240)}`);
+  // A mistyped cohort name: the run starts, copies only the instance
+  // config, and lists as complete. It is not refused, but it is named —
+  // at start, and in the listing afterwards.
+  const typoStarted = await call(dev.base, "POST", "/c/2029/v1/admin/instance/content-backup", {
+    token: backupAdmin, body: { action: "start" },
+  });
+  check("starting a backup for an unknown cohort warns it may be a typo",
+    typoStarted.status === 200 && typoStarted.json?.warning?.code === "unknown_cohort_run"
+      && typoStarted.json?.warning?.cohort === "2029",
+    `status ${typoStarted.status} ${typoStarted.text.slice(0, 200)}`);
+  let typoDone = false;
+  let typoObjects = 0;
+  let typoCursor = null;
+  for (let i = 0; i < 10 && !typoDone; i++) {
+    const chunk = await call(dev.base, "POST", "/c/2029/v1/admin/instance/content-backup", {
+      token: backupAdmin,
+      body: { action: "chunk", runId: typoStarted.json?.runId, cursor: typoCursor, limit: 2 },
+    });
+    if (chunk.status !== 200) break;
+    typoObjects = chunk.json?.objects ?? typoObjects;
+    typoDone = chunk.json?.done === true;
+    typoCursor = chunk.json?.cursor ?? null;
+  }
+  check("the mistyped run completes config-only, exactly the trap the warning names",
+    typoDone && typoObjects === 1, `done ${typoDone} objects ${typoObjects}`);
+  const typoState = await call(dev.base, "GET", "/v1/admin/instance/content-backup", { token: backupAdmin });
+  check("backup listing names the unknown-cohort run and still warns 2027 has no run",
+    (typoState.json?.warnings ?? []).some((w) => w.code === "unknown_cohort_run" && w.cohort === "2029")
+      && (typoState.json?.warnings ?? []).some((w) => w.code === "cohort_without_complete_run" && w.cohort === "2027"),
+    `warnings ${JSON.stringify(typoState.json?.warnings ?? []).slice(0, 240)}`);
+
   // One run per cohort, named explicitly in the path: a run is one
   // cohort's tree plus the instance config, so backing up the instance
   // means a run for every cohort it holds. Both runs are taken BEFORE
   // either is verified — verifying the first only after the second has
   // copied is what proves the runs did not overwrite each other in the
   // one backup bucket (they share the manifest and qid-index keys).
-  async function contentBackupRun(cohort) {
+  async function contentBackupRun(cohort, minObjects = 4) {
     const route = `/c/${cohort}/v1/admin/instance/content-backup`;
     const started = await call(dev.base, "POST", route, { token: backupAdmin, body: { action: "start" } });
     const runId = started.json?.runId;
@@ -873,8 +951,8 @@ try {
       done = chunk.json?.done === true;
       cursor = chunk.json?.cursor ?? null;
     }
-    check(`content backup chunks to completion for cohort ${cohort} (config, pack, manifest, qid index at least)`,
-      done && objects >= 4, `objects ${objects}`);
+    check(`content backup chunks to completion for cohort ${cohort} (config, pack and manifest at least)`,
+      done && objects >= minObjects, `objects ${objects}`);
     return { runId, objects };
   }
   async function verifyContentRun(cohort, run) {
@@ -894,21 +972,41 @@ try {
   const run2027 = await contentBackupRun("2027");
   const contentRunId2027 = run2027.runId;
   const contentObjects2027 = run2027.objects;
+  // The shared tree's run, taken before any verification like the
+  // others: three trees, one backup bucket, the same relative keys.
+  // Its floor is lower — the cron sweep indexes batches, not the
+  // shared tree, so no qid index is claimed for it.
+  const sharedRun = await contentBackupRun("shared", 3);
+  const contentRunIdShared = sharedRun.runId;
+  const contentObjectsShared = sharedRun.objects;
   await verifyContentRun("default", defaultRun);
   await verifyContentRun("2027", run2027);
+  await verifyContentRun("shared", sharedRun);
   const crossVerify = await call(dev.base, "POST", "/c/default/v1/admin/instance/content-backup", {
     token: backupAdmin, body: { action: "verify", runId: contentRunId2027 },
   });
   check("verifying the 2027 run on the default cohort is refused",
     crossVerify.status === 409 && crossVerify.json?.reason === "cohort_mismatch",
     `status ${crossVerify.status} ${crossVerify.text.slice(0, 160)}`);
+  const crossVerifyShared = await call(dev.base, "POST", "/c/default/v1/admin/instance/content-backup", {
+    token: backupAdmin, body: { action: "verify", runId: contentRunIdShared },
+  });
+  check("verifying the shared run on the default cohort is refused",
+    crossVerifyShared.status === 409 && crossVerifyShared.json?.reason === "cohort_mismatch",
+    `status ${crossVerifyShared.status} ${crossVerifyShared.text.slice(0, 160)}`);
   const backupRuns = await call(dev.base, "GET", "/v1/admin/instance/content-backup", { token: backupAdmin });
-  check("both content backup runs list as complete, each naming its cohort",
+  check("all three content backup runs list as complete, each naming its cohort",
     (backupRuns.json?.runs ?? []).some((run) => run.runId === contentRunId && run.complete === true
       && run.objects === contentObjects && run.cohort === "default")
       && (backupRuns.json?.runs ?? []).some((run) => run.runId === contentRunId2027 && run.complete === true
-        && run.objects === contentObjects2027 && run.cohort === "2027"),
-    `runs ${JSON.stringify(backupRuns.json?.runs ?? []).slice(0, 200)}`);
+        && run.objects === contentObjects2027 && run.cohort === "2027")
+      && (backupRuns.json?.runs ?? []).some((run) => run.runId === contentRunIdShared && run.complete === true
+        && run.objects === contentObjectsShared && run.cohort === "shared"),
+    `runs ${JSON.stringify(backupRuns.json?.runs ?? []).slice(0, 240)}`);
+  check("no cohort-without-a-run warning remains, and the typo run is still named",
+    !(backupRuns.json?.warnings ?? []).some((w) => w.code === "cohort_without_complete_run")
+      && (backupRuns.json?.warnings ?? []).some((w) => w.code === "unknown_cohort_run" && w.cohort === "2029"),
+    `warnings ${JSON.stringify(backupRuns.json?.warnings ?? []).slice(0, 240)}`);
   await stopDev(dev);
   dev = null;
 
@@ -1002,6 +1100,15 @@ try {
   check("qid 2042 search empty after D1-only restore",
     restoredSearch2027.status === 200 && !(restoredSearch2027.json?.items ?? []).some((i) => i.qid === "2042"),
     `status ${restoredSearch2027.status} ${restoredSearch2027.text.slice(0, 160)}`);
+  const restoredAdminLogin = await call(dev.base, "POST", "/v1/auth/login", {
+    body: { identifier: ADMIN.username, password: ADMIN.password },
+  });
+  const restoredSharedPack = await call(dev.base, "GET", "/c/shared/v1/content/qbank/cardiology/questions.json", {
+    token: restoredAdminLogin.json?.token,
+  });
+  check("shared pack body absent after D1-only restore",
+    restoredSharedPack.status !== 200 || !restoredSharedPack.text.includes("q-shared-1"),
+    `status ${restoredSharedPack.status}`);
   await stopDev(dev);
   dev = null;
 
@@ -1023,11 +1130,11 @@ try {
       "--local", "--persist-to", fresh, "--config", backupConfig, "--file", manifestFile]);
     const manifest = JSON.parse(readFileSync(manifestFile, "utf8"));
     const keys = (manifest.entries ?? []).map((entry) => entry.key);
-    check(`content backup manifest for cohort ${cohort} names the config, the pack and the qid index`,
+    check(`content backup manifest for cohort ${cohort} names the config and the pack${cohort === "shared" ? "" : " and the qid index"}`,
       manifest.cohort === cohort
         && keys.includes("_osler.config.json")
         && keys.some((key) => key.includes("cardiology"))
-        && keys.includes("content-files/qbank/qid-index.json"),
+        && (cohort === "shared" || keys.includes("content-files/qbank/qid-index.json")),
       `entries ${keys.length}: ${keys.join(", ").slice(0, 200)}`);
     // The run's objects sit under its own prefix in the backup bucket,
     // not at their content keys: that separation is what let the second
@@ -1053,6 +1160,7 @@ try {
   }
   const contentKeys = carryContentRun("default", contentRunId);
   const contentKeys2027 = carryContentRun("2027", contentRunId2027);
+  const contentKeysShared = carryContentRun("shared", contentRunIdShared);
 
   dev = await startDev(restored, freePort(), { configs: [backupConfig] });
   const contentAdminLogin = await call(dev.base, "POST", "/v1/auth/login", {
@@ -1075,6 +1183,10 @@ try {
   check("2027 pack still absent with only the backup bucket present",
     stillAbsent2027.status !== 200 || !stillAbsent2027.text.includes("q-neuro-1"),
     `status ${stillAbsent2027.status}`);
+  const stillAbsentShared = await call(dev.base, "GET", "/c/shared/v1/content/qbank/cardiology/questions.json", { token: contentAdmin });
+  check("shared pack still absent with only the backup bucket present",
+    stillAbsentShared.status !== 200 || !stillAbsentShared.text.includes("q-shared-1"),
+    `status ${stillAbsentShared.status}`);
 
   async function contentRestore(action, cohort, runId) {
     let cursor = null;
@@ -1175,6 +1287,45 @@ try {
   const crossAfterRestore = await call(dev.base, "GET", "/c/default/v1/content/qbank/cardiology/questions.json", { token: contentStudent2027 });
   check("2027 student naming the default cohort is still refused after restore",
     crossAfterRestore.status === 403, `status ${crossAfterRestore.status}`);
+
+  // Restoring both batches is still not restoring the instance: the
+  // shared tree stays absent until its own run is restored.
+  const notYetShared = await call(dev.base, "GET", "/c/shared/v1/content/qbank/cardiology/questions.json", { token: contentAdmin });
+  check("shared pack still absent after only the batch cohorts were restored",
+    notYetShared.status !== 200 || !notYetShared.text.includes("q-shared-1"),
+    `status ${notYetShared.status}`);
+  const crossDryRunShared = await call(dev.base, "POST", "/c/default/v1/admin/instance/content-backup", {
+    token: contentAdmin, body: { action: "restore-dry-run", runId: contentRunIdShared },
+  });
+  check("restoring the shared run on the default cohort is refused",
+    crossDryRunShared.status === 409 && crossDryRunShared.json?.reason === "cohort_mismatch",
+    `status ${crossDryRunShared.status} ${crossDryRunShared.text.slice(0, 160)}`);
+  const dryRunShared = await contentRestore("restore-dry-run", "shared", contentRunIdShared);
+  check("shared content restore dry run names every object and corrupts none",
+    dryRunShared.ok && dryRunShared.total === contentKeysShared.length && dryRunShared.moved === contentKeysShared.length
+      && dryRunShared.corrupted === 0 && dryRunShared.skipped === 0,
+    `total ${dryRunShared.total} wouldRestore ${dryRunShared.moved} ${dryRunShared.text.slice(0, 120)}`);
+  const contentRestoreRunShared = await contentRestore("restore", "shared", contentRunIdShared);
+  check("shared content restore writes every object, none corrupted or skipped",
+    contentRestoreRunShared.ok && contentRestoreRunShared.moved === contentKeysShared.length
+      && contentRestoreRunShared.corrupted === 0 && contentRestoreRunShared.skipped === 0,
+    `restored ${contentRestoreRunShared.moved}/${contentKeysShared.length} ${contentRestoreRunShared.text.slice(0, 120)}`);
+  const returnedSharedPack = await call(dev.base, "GET", "/c/shared/v1/content/qbank/cardiology/questions.json", { token: contentAdmin });
+  check("shared pack body returns with its own content restore, batches' bytes untouched",
+    returnedSharedPack.status === 200 && returnedSharedPack.text.includes("q-shared-1")
+      && !returnedSharedPack.text.includes("q-cardio-1") && !returnedSharedPack.text.includes("q-neuro-1"),
+    `status ${returnedSharedPack.status}`);
+  const defaultAfterSharedRestore = await call(dev.base, "GET", "/v1/content/qbank/cardiology/questions.json", { token: contentStudent });
+  check("default pack unchanged by the shared restore at the same path",
+    defaultAfterSharedRestore.status === 200 && defaultAfterSharedRestore.text.includes("q-cardio-1")
+      && !defaultAfterSharedRestore.text.includes("q-shared-1"),
+    `status ${defaultAfterSharedRestore.status}`);
+  const restoredWarnings = await call(dev.base, "GET", "/v1/admin/instance/content-backup", { token: contentAdmin });
+  check("restored instance lists all three runs with no cohort-without-a-run warning",
+    ["default", "2027", "shared"].every((cohort) =>
+      (restoredWarnings.json?.runs ?? []).some((run) => run.cohort === cohort && run.complete === true))
+      && !(restoredWarnings.json?.warnings ?? []).some((w) => w.code === "cohort_without_complete_run"),
+    `warnings ${JSON.stringify(restoredWarnings.json?.warnings ?? []).slice(0, 200)}`);
 
   const returnedExams = await call(dev.base, "GET", "/v1/exams", { token: contentStudent });
   check("exam still listed after the content restore (exams engine back on in config)",
