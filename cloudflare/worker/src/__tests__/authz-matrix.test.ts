@@ -742,6 +742,22 @@ describe("a guest reaches free content and not a paid pack", () => {
   });
 });
 
+describe("a guest reaches the D1 question banks", () => {
+  it("lists open banks with a guest credential instead of 401", async () => {
+    const guestEnv = { ...testEnv, JWT_SECRET, ALLOWED_ORIGIN: ALLOWED } as any;
+    const minted = await worker.fetch(new Request("https://worker.example/v1/guest/token", { method: "POST", headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.10", "content-type": "application/json" }, body: "{}" }), guestEnv, ctx);
+    const tokenBody: any = await minted.json();
+    const guest = tokenBody?.token ?? tokenBody?.guestToken ?? tokenBody?.guest?.token;
+    expect(guest).toBeTruthy();
+    const res = await worker.fetch(new Request("https://worker.example/v1/question-banks", {
+      headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.10", "x-osler-guest": guest },
+    }), guestEnv, ctx);
+    expect(res.status).toBe(200);
+    const body: any = await res.json();
+    expect(Array.isArray(body.banks)).toBe(true);
+  });
+});
+
 describe("a content_admin cannot act on another author's object", () => {
   const actions: Array<{ method: string; path: string; body?: unknown }> = [
     { method: "GET", path: `/v1/admin/content/${OBJ_ADMIN}/asset?path=images/a.png` },

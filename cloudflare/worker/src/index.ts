@@ -3590,6 +3590,38 @@ export default {
         // so a signed-in admin in the browser keeps working unchanged.
       }
 
+      // ── Question banks: student routes (/v1/question-banks*) ──
+      // Open banks, their published questions, and grading. The admin
+      // registry lives under /v1/admin/question-banks and is not reachable
+      // from here. This block sits BEFORE the session gate on purpose: a
+      // guest credential is a valid bank identity, and behind the gate the
+      // guest branch below could never run — every guest bank read 401'd.
+      if (url.pathname.startsWith("/v1/question-banks")) {
+        const session = await requireUser(request, env, ctx);
+        // A guest's tally and rate limits key on its credential id, never on
+        // the empty string every guest would otherwise share — "your record
+        // in this bank" must not aggregate strangers.
+        const bankGuest = session ? null : await verifyGuestToken(env, guestTokenFromRequest(request, url));
+        if (!session && !bankGuest) return json({ error: "Authentication required" }, 401, origin, log);
+        const bankStudentCtx: QuestionBankCtx = {
+          request, env, url, origin, log,
+          isAdmin: isAdmin(session),
+          userId: session?.user?.id ?? (bankGuest ? `guest:${bankGuest.aid}` : null),
+          json, readJson, auditLog, now, r2Get,
+          newId: () => id(),
+          cohort: env.COHORT ?? DEFAULT_COHORT,
+          cohortDefault: env.COHORT_DEFAULT ?? DEFAULT_COHORT,
+          // The paid-bank gate resolves the same entitlements as the
+          // content route: a guest holds none, staff read across.
+          billing: billingSettings(),
+          entitlementUserId: session?.user?.id ?? null,
+          entitlementCohort: session?.activeCohortId ?? session?.user?.cohort_id ?? null,
+          isStaff: isStaffRole(session?.user?.role),
+        };
+        return (await handleQuestionBankStudentRoutes(bankStudentCtx)) ?? json({ error: "Not found" }, 404, origin, log);
+      }
+
+
       // ── From here on: authenticated routes ──
       const session = await requireUser(request, env, ctx);
       if (!session) {
@@ -3612,33 +3644,6 @@ export default {
         if (!(await allowWithAppeal(env, ip, "realtime"))) return json({ error: "Too many requests" }, 429, origin, log);
         const { ticket, expiresAt } = await mintRealtimeTicket(env, session.sessionId, session.user.id);
         return json({ ticket, expiresAt, ttlMs: REALTIME_TICKET_TTL_MS }, 200, origin, log);
-      }
-
-      // ── Question banks: student routes (/v1/question-banks*) ──
-      // Open banks, their published questions, and grading. The admin
-      // registry lives under /v1/admin/question-banks and is not reachable
-      // from here.
-      if (url.pathname.startsWith("/v1/question-banks")) {
-        // A guest's tally and rate limits key on its credential id, never on
-        // the empty string every guest would otherwise share — "your record
-        // in this bank" must not aggregate strangers.
-        const bankGuest = session ? null : await verifyGuestToken(env, guestTokenFromRequest(request, url));
-        const bankStudentCtx: QuestionBankCtx = {
-          request, env, url, origin, log,
-          isAdmin: isAdmin(session),
-          userId: session?.user?.id ?? (bankGuest ? `guest:${bankGuest.aid}` : null),
-          json, readJson, auditLog, now, r2Get,
-          newId: () => id(),
-          cohort: env.COHORT ?? DEFAULT_COHORT,
-          cohortDefault: env.COHORT_DEFAULT ?? DEFAULT_COHORT,
-          // The paid-bank gate resolves the same entitlements as the
-          // content route: a guest holds none, staff read across.
-          billing: billingSettings(),
-          entitlementUserId: session?.user?.id ?? null,
-          entitlementCohort: session?.activeCohortId ?? session?.user?.cohort_id ?? null,
-          isStaff: isStaffRole(session?.user?.role),
-        };
-        return (await handleQuestionBankStudentRoutes(bankStudentCtx)) ?? json({ error: "Not found" }, 404, origin, log);
       }
 
       // ── Exam mode: student routes (/v1/exams*) ──
