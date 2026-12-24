@@ -479,6 +479,79 @@ describe("the qbank stats door onto the same pack", () => {
     const res = await call(env, `/v1/qbank/stats?uid=pk-withdrawn&g=${encodeURIComponent(guest!.token)}`);
     expect(res.status).toBe(404);
   });
+
+  // The write door is the same door: a report names its pack only by uid, so
+  // without the verdict a guest or unentitled student who knows a paid uid
+  // could stuff that pack's peer percentages (and mint counters for a uid no
+  // manifest publishes) even though they cannot read them back.
+  const reportStats = (env: any, uid: string, init: RequestInit = {}) =>
+    call(env, "/v1/qbank/stats", {
+      ...init,
+      method: "POST",
+      headers: { "content-type": "application/json", ...(init.headers as any) },
+      body: JSON.stringify({ uid, answers: [["q1", 1, 2]] }),
+    });
+  const choiceCount = async (db: D1Database, uid: string, choice: number) =>
+    (await db.prepare("SELECT count FROM question_choice_stats WHERE uid = ? AND qid = 'q1' AND choice = ?").bind(uid, choice).first<{ count: number }>())?.count ?? null;
+
+  it("refuses a stats report for the paid pack from a guest and an unentitled student, writing nothing", async () => {
+    const { db, env } = await instance();
+    await seedChoiceStats(db);
+
+    const guest = await mintGuestToken(env, undefined, "guest-aid", "default");
+    const asGuest = await reportStats(env, PAID_UID, { headers: { "x-osler-guest": guest!.token } });
+    expect(asGuest.status).toBe(403);
+    expect(await asGuest.json()).toMatchObject({ code: "pack_needs_account" });
+
+    const free = await sessionToken(db, "u-free");
+    const asFree = await reportStats(env, PAID_UID, { headers: { authorization: `Bearer ${free}` } });
+    expect(asFree.status).toBe(403);
+    expect(await asFree.json()).toMatchObject({ code: "pack_requires_purchase" });
+
+    // Neither refusal moved the paid pack's counters.
+    expect(await choiceCount(db, PAID_UID, 1)).toBe(1);
+    expect(await choiceCount(db, PAID_UID, 0)).toBe(9);
+  });
+
+  it("accepts a stats report for the paid pack from an entitled student and from staff", async () => {
+    const { db, env } = await instance();
+    await seedChoiceStats(db);
+    await db
+      .prepare("INSERT INTO entitlements (id, subject_type, subject_id, kind, item_key, source, granted_at) VALUES (?,?,?,?,?,?,?)")
+      .bind("e-stats-post", "user", "u-rich", "pack", PAID_PACK, "manual", Date.now())
+      .run();
+
+    const rich = await sessionToken(db, "u-rich");
+    const asRich = await reportStats(env, PAID_UID, { headers: { authorization: `Bearer ${rich}` } });
+    expect(asRich.status).toBe(200);
+    expect(await asRich.json()).toMatchObject({ ok: true, accepted: 1 });
+
+    const staff = await sessionToken(db, "u-staff", "admin");
+    const asStaff = await reportStats(env, PAID_UID, { headers: { authorization: `Bearer ${staff}` } });
+    expect(asStaff.status).toBe(200);
+    expect(await asStaff.json()).toMatchObject({ ok: true, accepted: 1 });
+
+    expect(await choiceCount(db, PAID_UID, 1)).toBe(3);
+  });
+
+  it("still accepts a guest stats report for a free pack", async () => {
+    const { db, env } = await instance();
+    await seedChoiceStats(db);
+    const guest = await mintGuestToken(env, undefined, "guest-aid", "default");
+    const res = await reportStats(env, FREE_UID, { headers: { "x-osler-guest": guest!.token } });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, accepted: 1 });
+    expect(await choiceCount(db, FREE_UID, 1)).toBe(6);
+  });
+
+  it("does not accept a stats report for a uid no manifest publishes, on a selling instance", async () => {
+    const { db, env } = await instance();
+    await seedChoiceStats(db);
+    const guest = await mintGuestToken(env, undefined, "guest-aid", "default");
+    const res = await reportStats(env, "pk-withdrawn", { headers: { "x-osler-guest": guest!.token } });
+    expect(res.status).toBe(404);
+    expect(await choiceCount(db, "pk-withdrawn", 1)).toBeNull();
+  });
 });
 
 /* ─────────────────────────── the public config view ─────────────────────── */

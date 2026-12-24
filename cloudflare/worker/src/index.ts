@@ -3060,6 +3060,48 @@ export default {
       // Guests are included (local sessions have no account); no identity is
       // stored either way, so there is nothing to distinguish or leak. Abuse
       // is bounded by per-IP/per-user limits + the daily write cap.
+      //
+      // Both doors ask the pack's own rule, not only the credential gate: the
+      // numbers are content-derived (per-question choice distributions, option
+      // counts, how many students answered), so a paid pack's percentages are
+      // its contents in miniature — a guest or an unentitled student who knows
+      // the uid may neither read them nor move them, and gets the same refusal
+      // the content route gives, with the same codes. The uid is resolved
+      // through the manifests (uid → path → pack id), the way the edit-event
+      // feed resolves it. Nothing here runs on an instance that sells nothing,
+      // and a reader blocked from nothing (staff, entitled) pays no manifest
+      // read. One helper for both methods, so the doors cannot drift apart.
+      const questionStatsUidRefusal = async (statsUid: string | null): Promise<Response | null> => {
+        const statsBilling = billingSettings();
+        if (!statsBilling.paidPacks.length || !statsUid) return null;
+        const statsReader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
+        const statsBlocked = await blockedPacksFor({ db: env.DB, reader: statsReader, billing: statsBilling });
+        if (!statsBlocked.size) return null;
+        const pathsByCategory = new Map<string, Map<string, string> | null>(
+          await Promise.all(
+            BACKFILL_CATEGORIES.map(async (category) => [category, await publishedPackPaths(env, category)] as const),
+          ),
+        );
+        const verdict = packAccessForUid(statsUid, statsBlocked, pathsByCategory);
+        if (verdict.verdict === "blocked") {
+          const refusal = statsReader.userId ? PACK_REQUIRES_PURCHASE : PACK_NEEDS_ACCOUNT;
+          return json({ error: refusal.error, code: refusal.code }, refusal.status, origin, log);
+        }
+        // A manifest that could not be read means the paid mapping is
+        // unknown: fail closed with a retryable 503 rather than serving or
+        // accepting percentages that might belong to a pack behind the
+        // paywall.
+        if (verdict.verdict === "unavailable") {
+          return json({ error: "Choice stats are unavailable right now", code: "qstats_unavailable" }, 503, origin, log);
+        }
+        // No manifest publishes this uid: withdrawn or never a pack. Its
+        // counters, if any survive, are not a published pack's to serve on an
+        // instance that sells packs, and a report must not mint new ones.
+        if (verdict.verdict === "unknown") {
+          return json({ error: "Not found" }, 404, origin, log);
+        }
+        return null;
+      };
       if (request.method === "POST" && url.pathname === "/v1/qbank/stats") {
         if (!rateLimit(ip, "qstats")) return json({ error: "Too many requests" }, 429, origin, log);
         const statsSession = await requireUser(request, env, ctx);
@@ -3072,57 +3114,20 @@ export default {
         // stuff any question's distribution.
         const statsGuest = statsSession ? null : await verifyGuestToken(env, guestTokenFromRequest(request, url));
         if (!statsSession && !statsGuest) return json({ error: "Guest credential required" }, 401, origin, log);
-        return handleQuestionStatsReport(request, env, statsSession, statsGuest, origin, log);
+        // The uid lives in the body, so the verdict is asked from inside the
+        // report handler, once the uid is parsed and before anything writes.
+        return handleQuestionStatsReport(request, env, statsSession, statsGuest, origin, log, questionStatsUidRefusal);
       }
       if (request.method === "GET" && url.pathname === "/v1/qbank/stats") {
         if (!rateLimit(ip, "qstats_read")) return json({ error: "Too many requests" }, 429, origin, log);
-        // The numbers are content-derived: per-question choice distributions,
-        // option counts and how many students answered each one. That is the
-        // pack's own material in miniature, so it follows the pack's rule — a
-        // student session or a guest credential, never an anonymous caller who
-        // happens to hold a pack uid. Same gate, same order (before any read),
-        // as /v1/content and the search index.
+        // Same credential gate, same order (before any read), as /v1/content
+        // and the search index: a student session or a guest credential, never
+        // an anonymous caller who happens to hold a pack uid.
         if (!(await questionStatsReadAllowed(request, env, ctx, url))) {
           return json({ error: "Content requires a student session or guest credential" }, 401, origin, log);
         }
-        // The credential gate says who may ask; the pack's own rule says
-        // whether THIS pack's numbers may travel. A paid pack's percentages
-        // are its contents in miniature, so a guest or an unentitled student
-        // who knows the uid gets the same refusal the content route gives,
-        // with the same codes — the uid is resolved through the manifests
-        // (uid → path → pack id), the way the edit-event feed resolves it.
-        // Nothing here runs on an instance that sells nothing, and a reader
-        // blocked from nothing (staff, entitled) pays no manifest read.
-        const statsBilling = billingSettings();
-        const statsUid = sanitizeStatsId(url.searchParams.get("uid"));
-        if (statsBilling.paidPacks.length && statsUid) {
-          const statsReader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
-          const statsBlocked = await blockedPacksFor({ db: env.DB, reader: statsReader, billing: statsBilling });
-          if (statsBlocked.size) {
-            const pathsByCategory = new Map<string, Map<string, string> | null>(
-              await Promise.all(
-                BACKFILL_CATEGORIES.map(async (category) => [category, await publishedPackPaths(env, category)] as const),
-              ),
-            );
-            const verdict = packAccessForUid(statsUid, statsBlocked, pathsByCategory);
-            if (verdict.verdict === "blocked") {
-              const refusal = statsReader.userId ? PACK_REQUIRES_PURCHASE : PACK_NEEDS_ACCOUNT;
-              return json({ error: refusal.error, code: refusal.code }, refusal.status, origin, log);
-            }
-            // A manifest that could not be read means the paid mapping is
-            // unknown: fail closed with a retryable 503 rather than serving
-            // percentages that might belong to a pack behind the paywall.
-            if (verdict.verdict === "unavailable") {
-              return json({ error: "Choice stats are unavailable right now", code: "qstats_unavailable" }, 503, origin, log);
-            }
-            // No manifest publishes this uid: withdrawn or never a pack.
-            // Its counters, if any survive, are not a published pack's to
-            // serve on an instance that sells packs.
-            if (verdict.verdict === "unknown") {
-              return json({ error: "Not found" }, 404, origin, log);
-            }
-          }
-        }
+        const refusal = await questionStatsUidRefusal(sanitizeStatsId(url.searchParams.get("uid")));
+        if (refusal) return refusal;
         return handleQuestionStatsGet(url, env, origin, log, request.headers.get("if-none-match"));
       }
 
