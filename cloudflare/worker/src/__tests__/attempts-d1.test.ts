@@ -94,3 +94,31 @@ describe("applyAttemptBatch against the real schema", () => {
     expect(Number(stats?.ms_count)).toBe(1);
   });
 });
+
+describe("a partial replay", () => {
+  it("folds only the items that landed into the per-question counters", async () => {
+    const item = (itemId: string): AttemptItemInput => ({ ...ITEM, sessionId: "session-partial", itemId });
+    const runPartial = (items: AttemptItemInput[]) => applyAttemptBatch({
+      db: db(),
+      userId: "u1",
+      cohortId: "b1",
+      semesterId: "sem-7",
+      source: "session",
+      sessionId: "session-partial",
+      packUid: "pack-partial",
+      percent: 50,
+      items,
+      nowMs: 3_000,
+    });
+    // First pass lands q1 only; the retry carries q1 (duplicate) and q2 (new).
+    await runPartial([item("q1")]);
+    const second = await runPartial([item("q1"), item("q2")]);
+    expect(second).toMatchObject({ inserted: 1, duplicates: 1 });
+
+    const stats = await db().prepare(
+      "SELECT item_id, attempts FROM question_item_stats WHERE pack_uid = 'pack-partial' ORDER BY item_id",
+    ).all<{ item_id: string; attempts: number }>();
+    // q1 was counted once, on the first pass — not again by the retry.
+    expect((stats.results ?? []).map((r) => [r.item_id, Number(r.attempts)])).toEqual([["q1", 1], ["q2", 1]]);
+  });
+});
