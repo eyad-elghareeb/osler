@@ -383,5 +383,35 @@ routing is rebuilt around the prefix.
 
 - Per-cohort config, engines and branding: the config document is instance-wide
   by design for now.
-- The admin screens for creating a cohort and minting invites into one. The
-  invite already carries a cohort; the queue still approves into `default`.
+- Per-cohort config/branding (above) is the remaining piece; creating a
+  cohort/semester and minting invites into one are built (below).
+
+## Creating cohorts and semesters
+
+Admin → Batches & semesters (`/admin/cohorts`), backed by the registry:
+
+| call | what it does |
+| --- | --- |
+| `GET /v1/admin/cohorts` | config ids unioned with the registry; `registry` nests each cohort's semesters and live member count |
+| `POST /v1/admin/cohorts` | `{ id, label?, kind?, listed?, guestOpen?, sortOrder? }` — `shared` is refused |
+| `PATCH /v1/admin/cohorts/<id>` | label / status (`active`/`archived`) / listed / guestOpen / dates / sortOrder |
+| `POST /v1/admin/cohorts/<id>/semesters` | `{ slug, label?, … }`; the global semester id defaults to `<cohort>-<slug>` |
+| `PATCH /v1/admin/semesters/<id>` | same editable fields as a cohort |
+| `GET /v1/cohorts` | public guest-picker list: only active, listed, guest-open cohorts/semesters |
+
+An invite carries both halves of enrolment: `POST /v1/admin/invites`
+accepts `{ cohortId, semesterId? }`, validated against the registry (the
+semester must belong to that cohort and both must be active), and the
+account it creates lands in that batch and semester
+(`users.semester_id` + `user_semesters`). Approving an access request
+accepts the same target in the decide body, falling back to the cohort
+the request asked for, then the default.
+
+A supplied invite code is enforced on **open** registration too, not only
+in invite-only mode: the code is the enrolment instruction, so a bad code
+refuses instead of silently creating a default-batch account. The same
+holds on the Google path — a parked invite is honoured in open mode, and
+an existing account never spends one. Migration
+`0051_invite_semester_and_cohort_repair.sql` adds `invites.semester_id`
+and repairs `content_objects` rows whose `cohort_id` was written as the
+published key by the adopt path's off-by-one bind.

@@ -59,7 +59,7 @@ All admin-only, under the existing `/v1/admin` namespace.
 
 | call | what it does |
 | --- | --- |
-| `POST /v1/admin/invites` | `{ cohortId?, note?, maxUses?, expiresInDays? }` → the code, **once** |
+| `POST /v1/admin/invites` | `{ cohortId?, semesterId?, note?, maxUses?, expiresInDays? }` → the code, **once** |
 | `GET /v1/admin/invites` | the list, with the last four characters of each code and its use count |
 | `POST /v1/admin/invites/revoke` | `{ id }` |
 
@@ -69,9 +69,12 @@ Codes are 16 characters from Crockford's base32 (no `I`, `L`, `O` or `U`),
 grouped `XXXX-XXXX-XXXX-XXXX`, and retyping one in lower case, without the
 dashes, or with `i`/`l`/`o` for `1`/`1`/`0` still works.
 
-An invite carries a cohort, and the new account is created in it — which is what
-`users.cohort_id` scopes exams by, so an invited student lands in the right exam
-group without an admin setting it afterwards.
+An invite carries a cohort and optionally a semester inside it, and the new
+account is created in both — which is what `users.cohort_id` scopes exams by,
+so an invited student lands in the right exam group and semester without an
+admin setting either afterwards. A supplied code is enforced in open mode
+too: it is validated, spent, and enrols into its batch/semester, and an
+unusable code refuses rather than creating a default-batch account.
 
 ## The gates
 

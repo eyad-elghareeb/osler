@@ -15,6 +15,7 @@ import {
   errText,
   type AdminAccessPreview,
   type AdminAccessRequest,
+  type AdminCohort,
   type AdminInvite,
 } from "@/components/osler/admin/admin-api";
 
@@ -122,6 +123,8 @@ export function AccessPanel() {
 
   // Mint form
   const [cohortId, setCohortId] = React.useState("default");
+  const [semesterId, setSemesterId] = React.useState("");
+  const [registry, setRegistry] = React.useState<AdminCohort[]>([]);
   const [maxUses, setMaxUses] = React.useState("1");
   const [expiresInDays, setExpiresInDays] = React.useState("");
   const [note, setNote] = React.useState("");
@@ -129,10 +132,18 @@ export function AccessPanel() {
   const load = React.useCallback(async () => {
     setError(null);
     try {
-      const [p, i, r] = await Promise.all([adminApi.accessPreview(), adminApi.listInvites(), adminApi.listAccessRequests()]);
+      const [p, i, r, c] = await Promise.all([
+        adminApi.accessPreview(),
+        adminApi.listInvites(),
+        adminApi.listAccessRequests(),
+        // The registry drives the batch/semester pickers; an older worker
+        // without it leaves the free-text cohort field as the fallback.
+        adminApi.cohorts().catch(() => null),
+      ]);
       setPreview(p);
       setInvites(i.invites ?? []);
       setRequests(r.requests ?? []);
+      setRegistry((c?.registry ?? []).filter((row) => row.kind !== "instance" && row.status === "active"));
     } catch (e) {
       // Swallowing this left the panel claiming "No invites yet" and "No one
       // is waiting" whenever the load failed - the opposite of what an admin
@@ -155,6 +166,7 @@ export function AccessPanel() {
       const days = Number.parseInt(expiresInDays, 10);
       const created = await adminApi.createInvite({
         cohortId: cohortId.trim() || "default",
+        semesterId: semesterId || null,
         note: note.trim() || null,
         maxUses: Number.isFinite(uses) && uses > 0 ? uses : 1,
         ...(Number.isFinite(days) && days > 0 ? { expiresInDays: days } : {}),
@@ -169,7 +181,7 @@ export function AccessPanel() {
     } finally {
       setBusy(null);
     }
-  }, [cohortId, maxUses, expiresInDays, note, load, toast]);
+  }, [cohortId, semesterId, maxUses, expiresInDays, note, load, toast]);
 
   const revoke = React.useCallback(async (id: string) => {
     // The row's own button disables while its revoke runs; this covers a second
@@ -274,10 +286,39 @@ export function AccessPanel() {
       {/* Mint */}
       <section className="space-y-3">
         <h3 className="text-sm font-semibold">{t("admin.access.mint.title")}</h3>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <div className="space-y-1.5">
             <Label htmlFor="invite-cohort">{t("admin.access.mint.cohort")}</Label>
-            <Input id="invite-cohort" value={cohortId} onChange={(e) => setCohortId(e.target.value)} placeholder="default" dir="ltr" style={{ unicodeBidi: "isolate" }} />
+            {registry.length > 0 ? (
+              <select
+                id="invite-cohort"
+                value={cohortId}
+                onChange={(e) => { setCohortId(e.target.value); setSemesterId(""); }}
+                className="flex h-11 w-full rounded-md border border-input bg-background px-3 text-sm sm:h-10"
+              >
+                {registry.map((row) => (
+                  <option key={row.id} value={row.id}>{row.label} ({row.id})</option>
+                ))}
+              </select>
+            ) : (
+              <Input id="invite-cohort" value={cohortId} onChange={(e) => setCohortId(e.target.value)} placeholder="default" dir="ltr" style={{ unicodeBidi: "isolate" }} />
+            )}
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="invite-semester">{t("admin.access.mint.semester")}</Label>
+            <select
+              id="invite-semester"
+              value={semesterId}
+              onChange={(e) => setSemesterId(e.target.value)}
+              className="flex h-11 w-full rounded-md border border-input bg-background px-3 text-sm sm:h-10"
+            >
+              <option value="">{t("admin.access.mint.semesterNone")}</option>
+              {(registry.find((row) => row.id === cohortId)?.semesters ?? [])
+                .filter((semester) => semester.status === "active")
+                .map((semester) => (
+                  <option key={semester.id} value={semester.id}>{semester.label} ({semester.slug})</option>
+                ))}
+            </select>
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="invite-uses">{t("admin.access.mint.uses")}</Label>
@@ -310,6 +351,7 @@ export function AccessPanel() {
                 <tr>
                   <th className="p-2 font-medium">{t("admin.access.col.code")}</th>
                   <th className="p-2 font-medium">{t("admin.access.col.cohort")}</th>
+                  <th className="p-2 font-medium">{t("admin.access.col.semester")}</th>
                   <th className="p-2 font-medium">{t("admin.access.col.uses")}</th>
                   <th className="p-2 font-medium">{t("admin.access.col.expires")}</th>
                   <th className="p-2 font-medium">{t("admin.access.col.status")}</th>
@@ -325,6 +367,7 @@ export function AccessPanel() {
                         ••••-{invite.code_hint}
                       </td>
                       <td className="p-2" dir="ltr" style={{ unicodeBidi: "isolate" }}>{invite.cohort_id}</td>
+                      <td className="p-2" dir="ltr" style={{ unicodeBidi: "isolate" }}>{invite.semester_id ?? "—"}</td>
                       <td className="p-2 tabular-nums">{invite.uses}/{invite.max_uses}</td>
                       <td className="p-2 text-muted-foreground">{invite.expires_at ? formatDate(invite.expires_at, lang) : t("admin.access.never")}</td>
                       <td className="p-2">

@@ -53,6 +53,7 @@ export const ADMIN_NAV: AdminNavEntry[] = [
   { href: "/admin/tickets", icon: LifeBuoy, labelKey: "admin.nav.tickets", gate: "instance", group: "work" },
   { href: "/admin/pipeline", icon: GitBranch, labelKey: "admin.nav.pipeline", gate: "instance", group: "work" },
   { href: "/admin/access", icon: KeyRound, labelKey: "admin.nav.access", gate: "instance", group: "work" },
+  { href: "/admin/cohorts", icon: GraduationCap, labelKey: "admin.nav.cohorts", gate: "instance", group: "work" },
   // A grant is a money path; the Worker refuses it to a content_admin.
   { href: "/admin/billing", icon: CreditCard, labelKey: "admin.nav.billing", gate: "instance", group: "work" },
   { href: "/admin/notifications", icon: Megaphone, labelKey: "admin.nav.notifications", gate: "instance", group: "work" },
