@@ -268,9 +268,12 @@ export async function applyAttemptBatch(input: {
     item.flagged ? 1 : 0, item.revealed ? 1 : 0, input.nowMs,
   ));
   const applied = await db.batch(inserts);
+  const landed: AttemptItemInput[] = [];
   for (let i = 0; i < applied.length; i += 1) {
-    if ((applied[i]?.meta?.changes ?? 0) > 0) result.inserted += 1;
-    else result.duplicates += 1;
+    if ((applied[i]?.meta?.changes ?? 0) > 0) {
+      result.inserted += 1;
+      landed.push(input.items[i]);
+    } else result.duplicates += 1;
   }
   // Nothing new: this is a replay, and counting it again in the histogram would
   // make one student look like two in their own peer set.
@@ -305,8 +308,12 @@ export async function applyAttemptBatch(input: {
   // decile the option matrix is indexed by is the answering student's own, so
   // the matrix stays an option-by-ability table.
   const decile = percent === null ? 0 : bucketOf(percent);
+  // Only the items that actually landed: a partial replay (some rows
+  // already stored, the rest new) used to fold the duplicates into the
+  // per-question counters a second time, inflating attempts/correct for
+  // every question the first pass had already counted.
   const byItem = new Map<string, AttemptItemInput[]>();
-  for (const item of input.items) {
+  for (const item of landed) {
     const list = byItem.get(item.itemId) ?? [];
     list.push(item);
     byItem.set(item.itemId, list);
