@@ -136,6 +136,7 @@ export function SourcePicker({
         </p>
       ) : (
         <ContentFolderBrowser
+          className="md:max-h-[26rem]"
           tree={filtered}
           selected={selectedSet}
           onToggle={toggle}

@@ -91,6 +91,7 @@ function ScrollSegment<T extends string>({
         value={value}
         onChange={onChange}
         options={options}
+        fullWidth
         className="min-w-max"
       />
     </div>
@@ -341,8 +342,10 @@ export function AdvancedExport() {
         </div>
       )}
 
-      <div role="tabpanel" id="export-panel" aria-labelledby={`export-tab-${format}`} className="grid gap-4 lg:grid-cols-2">
-        <div className="min-w-0 space-y-4">
+      <div role="tabpanel" id="export-panel" aria-labelledby={`export-tab-${format}`} className="grid items-start gap-4 lg:grid-cols-2">
+        {/* Sources stay in view while the longer options column scrolls,
+            so the selection is never a scroll away from the settings. */}
+        <div className="min-w-0 space-y-4 lg:sticky lg:top-4">
           <SourcePicker
             sources={sources}
             tree={tree}
@@ -680,8 +683,11 @@ export function AdvancedExport() {
         </div>
       </div>
 
-      {/* ── Action bar ── */}
-      <div className="osler-card--default safe-pb sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 py-3 shadow-e1">
+      {/* ── Action bar ──
+          Floating clear of the page edge (bottom-3, not bottom-0) with a
+          translucent backdrop, so it reads as a dock over the options
+          instead of a card swallowing the label it happens to cover. */}
+      <div className="osler-card--default safe-pb sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-3 bg-card/90 py-3 shadow-e2 backdrop-blur">
         <div className="text-sm">
           {parts.length === 0 ? (
             <span className="text-muted-foreground">{t("admin.export.nothingSelected")}</span>
@@ -694,7 +700,7 @@ export function AdvancedExport() {
             </span>
           )}
         </div>
-        <Button size="lg" onClick={handleExport} loading={busy} disabled={!canExport}>
+        <Button size="lg" onClick={handleExport} loading={busy} disabled={!canExport} className="w-full sm:w-auto">
           {!busy && (format === "pdf" ? (
             <FileText className="size-4 me-1.5" />
           ) : (
