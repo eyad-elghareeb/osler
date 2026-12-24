@@ -914,6 +914,7 @@ export const en = {
     "qbank.session.openArticle": "Open Article",
     "qbank.session.articles": "Articles",
     "qbank.session.noArticles": "No articles available",
+    "qbank.session.loadingArticles": "Loading articles…",
     "qbank.session.articlePickerSubtitle": "Reading linked to this question, then the whole library.",
     "qbank.session.relatedToQuestion": "Related to this question",
     "qbank.session.linkedArticle": "Linked",

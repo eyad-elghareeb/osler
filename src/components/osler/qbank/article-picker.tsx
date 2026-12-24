@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { LoadingState } from "@/components/osler/ui-primitives";
 
 /**
  * The in-session library picker.
@@ -90,12 +91,17 @@ export function ArticlePickerDialog({
   open,
   onOpenChange,
   tree,
+  loading = false,
   related,
   onOpenArticle,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   tree: ContentTreeNode[];
+  /** The library tree is still loading: show a loading state, not the
+   *  empty message — the tree starts empty and fills in async, so an
+   *  empty tree alone cannot tell "still loading" from "no articles". */
+  loading?: boolean;
   related: RelatedArticle[];
   onOpenArticle: (uid: string) => void;
 }) {
@@ -142,7 +148,9 @@ export function ArticlePickerDialog({
         </DialogHeader>
 
         <div className="min-h-0 flex-1 overflow-y-auto osler-scroll px-4 py-3">
-          {tree.length === 0 ? (
+          {loading && tree.length === 0 ? (
+            <LoadingState label={t("qbank.session.loadingArticles")} />
+          ) : tree.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">{t("qbank.session.noArticles")}</p>
           ) : (
             <>
