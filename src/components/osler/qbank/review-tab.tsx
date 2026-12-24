@@ -10,7 +10,7 @@ import { contentToQuestions, type PoolQuestion } from "@/lib/osler/qbank-pool";
 import { quizSettings, storage } from "@/lib/osler/storage";
 import { summarizeMetrics } from "@/lib/osler/metrics";
 import { cn } from "@/lib/utils";
-import { cramStem, oneLineWhy, optionLetter, stepCramIndex } from "@/lib/osler/cram";
+import { cramPlainText, cramStem, oneLineWhy, optionLetter, stepCramIndex } from "@/lib/osler/cram";
 import {
   REVIEW_TIER_ORDER,
   rankReview,
@@ -114,7 +114,7 @@ function answerParts(question: PoolQuestion): { labels: string; text: string } {
     : [question.correct];
   const valid = [...new Set(indices.filter((i) => Number.isInteger(i) && i >= 0 && i < question.choices.length))].sort((a, b) => a - b);
   const labels = valid.map(optionLetter).join(", ");
-  const text = valid.map((i) => (question.choices[i] ?? "").replace(/\s+/g, " ").trim()).filter(Boolean).join(" · ");
+  const text = valid.map((i) => cramPlainText(question.choices[i] ?? "")).filter(Boolean).join(" · ");
   return { labels, text };
 }
 

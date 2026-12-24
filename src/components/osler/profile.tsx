@@ -849,8 +849,8 @@ function CollapsibleSection({
       }}
       className="mb-6"
     >
-      <div className="mb-2 flex items-center gap-1.5">
-        <CollapsibleTrigger className="group flex flex-1 items-center gap-1.5 text-start">
+      <div className="mb-2 flex flex-wrap items-center gap-x-1.5 gap-y-1">
+        <CollapsibleTrigger className="group flex min-h-9 flex-1 items-center gap-1.5 text-start">
           <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground transition-colors group-hover:text-foreground">
             {Icon && <Icon className="size-3.5 text-primary" />}
             <span>{title}</span>
@@ -916,7 +916,7 @@ const ProfileStreakSection = React.memo(function ProfileStreakSection() {
         type="button"
         onClick={() => { haptic("selection"); setView("chart"); }}
         className={cn(
-          "px-2.5 py-0.5 text-xs font-semibold rounded-md transition-colors cursor-pointer",
+          "px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer",
           view === "chart" ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
         )}
       >
@@ -926,7 +926,7 @@ const ProfileStreakSection = React.memo(function ProfileStreakSection() {
         type="button"
         onClick={() => { haptic("selection"); setView("heatmap"); }}
         className={cn(
-          "px-2.5 py-0.5 text-xs font-semibold rounded-md transition-colors cursor-pointer",
+          "px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer",
           view === "heatmap" ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
         )}
       >

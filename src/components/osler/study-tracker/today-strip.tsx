@@ -60,7 +60,7 @@ export function TodayStrip({
   ];
 
   return (
-    <section aria-label={t("studyTracker.stats.progress")} className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+    <section aria-label={t("studyTracker.stats.progress")} className="grid grid-cols-2 gap-3 md:grid-cols-5">
       <StatTile
         label={t("studyTracker.stats.tasksDone")}
         value={`${doneItems}/${items.length}`}
@@ -78,14 +78,14 @@ export function TodayStrip({
         value={overdue}
         icon={AlertTriangle}
         color={overdue > 0 ? "destructive" : "info"}
-        className="col-span-2 lg:col-span-1"
+        className="col-span-2 md:col-span-1"
       />
 
       {/* Daily-goal-style ring card: the three progress arcs the tracker
           tracks, with the planning facts riding beside them. */}
       <div
         className={cn(
-          "col-span-2 lg:col-span-2 flex items-center justify-between gap-4",
+          "col-span-2 flex items-center justify-between gap-4",
           "rounded-xl border border-border bg-card p-4",
         )}
       >
