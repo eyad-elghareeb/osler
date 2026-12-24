@@ -100,6 +100,34 @@ export function correctIndices(question: CramSourceQuestion): number[] {
 }
 
 /**
+ * Pack text as a plain-text list row must show it.
+ *
+ * Stems, choices and explanations are authored as markdown for the session
+ * renderer, but a cram/review row is plain text — so `**58 mmHg**` reached
+ * the student verbatim, asterisks and all, in every row that carried
+ * emphasis. Strip the inline syntax (keeping the words), the same trade
+ * `cardNoteTitle` makes for note titles. Paired markers only: a lone `*`
+ * (multiplication, a footnote) and an intra-word `_` (HCO_3) are content,
+ * not markup, and stay.
+ */
+export function cramPlainText(text: string): string {
+  return (text ?? "")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/~~([^~]+)~~/g, "$1")
+    .replace(/\*([^*\n]+)\*/g, "$1")
+    .replace(/(?<![\w])_([^_\n]+)_(?![\w])/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+    .replace(/^\s*>\s?/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
  * The first sentence of an explanation, capped at CRAM_WHY_MAX_CHARS.
  *
  * One line is the whole point: the explanation is written for a results screen
@@ -108,7 +136,7 @@ export function correctIndices(question: CramSourceQuestion): number[] {
  * ellipsis, so a truncated line never looks like a complete sentence.
  */
 export function oneLineWhy(explanation: string | undefined): string {
-  const text = (explanation ?? "").replace(/\s+/g, " ").trim();
+  const text = cramPlainText(explanation ?? "");
   if (!text) return "";
   // A sentence ends at . ! or ? followed by a space or the end. Abbreviations
   // ("e.g.", "Dr.") end mid-sentence, so a boundary needs a following capital
@@ -123,7 +151,7 @@ export function oneLineWhy(explanation: string | undefined): string {
 
 /** The stem as a list row shows it: single-spaced, capped, never empty. */
 export function cramStem(stem: string): string {
-  const text = (stem ?? "").replace(/\s+/g, " ").trim();
+  const text = cramPlainText(stem ?? "");
   if (!text) return "";
   if (text.length <= CRAM_STEM_MAX_CHARS) return text;
   const cut = text.slice(0, CRAM_STEM_MAX_CHARS);
@@ -147,7 +175,7 @@ export function normalizeTopic(topic: string | null | undefined): string {
 export function toCramItem(question: CramSourceQuestion, opts: { topic?: string | null; missed?: boolean } = {}): CramItem {
   const indices = correctIndices(question);
   const labels = indices.map(optionLetter);
-  const texts = indices.map((i) => (question.choices[i] ?? "").replace(/\s+/g, " ").trim()).filter(Boolean);
+  const texts = indices.map((i) => cramPlainText(question.choices[i] ?? "")).filter(Boolean);
   return {
     id: question.id,
     stem: cramStem(question.stem),

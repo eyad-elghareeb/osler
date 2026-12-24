@@ -63,6 +63,17 @@ check("a long why is capped and says so", cutWhy.length <= CRAM_WHY_MAX_CHARS + 
 check("the cap does not cut mid-word", !/wor…$/.test(cutWhy), cutWhy.slice(-12));
 
 check("a stem is single-spaced", cramStem("a\n\n  b ") === "a b");
+check(
+  "markdown emphasis never reaches the row verbatim",
+  cramStem("MAP remains **58 mmHg** and she is *newly* confused") === "MAP remains 58 mmHg and she is newly confused" &&
+    oneLineWhy("This is **septic shock**: infection with vasopressor dependence. More.") === "This is septic shock: infection with vasopressor dependence." &&
+    toCramItem(q({ choices: ["**Start** fluids", "Wait"] })).correctText === "Start fluids",
+);
+check(
+  "content asterisks and intra-word underscores stay",
+  cramStem("Dose 2 * 5 mg, HCO_3 low") === "Dose 2 * 5 mg, HCO_3 low",
+  cramStem("Dose 2 * 5 mg, HCO_3 low"),
+);
 check("a long stem is capped", cramStem("x".repeat(1000)).length <= 401);
 check("an empty topic becomes Other", normalizeTopic("  ") === "Other" && normalizeTopic("Cardiology") === "Cardiology");
 
