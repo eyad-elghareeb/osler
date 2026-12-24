@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { EmptyState } from "@/components/osler/ui-primitives";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
+import { haptic } from "@/lib/osler/native";
 
 interface Column<T> {
   key: string;
@@ -66,8 +67,8 @@ export function AdminTable<T>({
   return (
     <div className={className}>
       {searchable && (
-        <div className="mb-4 flex items-center gap-3">
-          <div className="relative flex-1 max-w-xs">
+        <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2">
+          <div className="relative min-w-[12rem] flex-1 sm:max-w-xs">
             <Search className="absolute start-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
             <Input
               placeholder={placeholder ?? t("admin.table.search")}
@@ -77,7 +78,7 @@ export function AdminTable<T>({
               className="ps-9"
             />
           </div>
-          <span className="text-sm text-muted-foreground whitespace-nowrap">
+          <span className="ms-auto text-sm text-muted-foreground whitespace-nowrap tabular-nums">
             {t("admin.table.total", { n: String(total) })}
           </span>
         </div>
@@ -95,7 +96,7 @@ export function AdminTable<T>({
                   <th
                     key={col.key}
                     className={cn(
-                      "px-4 py-2.5 text-start text-xs font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap",
+                      "px-3 py-2.5 text-start sm:px-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap",
                       col.hideOnMobile && "hidden sm:table-cell",
                       col.className,
                     )}
@@ -112,7 +113,7 @@ export function AdminTable<T>({
                     <td
                       key={ci}
                       className={cn(
-                        "px-4 py-3",
+                        "px-3 py-3 sm:px-4",
                         col.hideOnMobile && "hidden sm:table-cell",
                       )}
                     >
@@ -132,7 +133,7 @@ export function AdminTable<T>({
           actions={emptyActions}
         />
       ) : (
-        <div className="rounded-xl border border-border overflow-hidden overflow-x-auto">
+        <div className="rounded-xl border border-border overflow-hidden overflow-x-auto osler-scroll-x">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border bg-muted/40">
@@ -140,7 +141,7 @@ export function AdminTable<T>({
                   <th
                     key={col.key}
                     className={cn(
-                      "px-4 py-2.5 text-start text-xs font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap",
+                      "px-3 py-2.5 text-start sm:px-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap",
                       col.hideOnMobile && "hidden sm:table-cell",
                       col.className,
                     )}
@@ -163,7 +164,7 @@ export function AdminTable<T>({
                     <td
                       key={`${rowKey(item)}-${col.key}`}
                       className={cn(
-                        "px-4 py-3",
+                        "px-3 py-3 sm:px-4",
                         col.hideOnMobile && "hidden sm:table-cell",
                         col.className,
                       )}
@@ -183,7 +184,8 @@ export function AdminTable<T>({
           <Button
             variant="outline"
             size="iconSm"
-            onClick={() => onPageChange?.(Math.max(1, page - 1))}
+            className="size-11 sm:size-9"
+            onClick={() => { haptic("selection"); onPageChange?.(Math.max(1, page - 1)); }}
             disabled={page === 1}
             aria-label={t("common.previous")}
           >
@@ -195,7 +197,8 @@ export function AdminTable<T>({
           <Button
             variant="outline"
             size="iconSm"
-            onClick={() => onPageChange?.(Math.min(totalPages, page + 1))}
+            className="size-11 sm:size-9"
+            onClick={() => { haptic("selection"); onPageChange?.(Math.min(totalPages, page + 1)); }}
             disabled={page === totalPages}
             aria-label={t("common.next")}
           >

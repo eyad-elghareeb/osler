@@ -154,7 +154,7 @@ export function ImageLightbox({ open, onOpenChange, src, alt, fileName, sizeByte
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl p-0 overflow-hidden gap-0" onKeyDown={handleKeyDown}>
+      <DialogContent className="sm:max-w-3xl p-0 overflow-hidden gap-0" onKeyDown={handleKeyDown}>
         {/* The only DialogContent in the app without a title: Radix needs one
             for the accessible name, and the header text below IS that title. */}
         <DialogTitle className="sr-only">{fileName ?? alt ?? t("admin.preview.image")}</DialogTitle>

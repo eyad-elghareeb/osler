@@ -112,7 +112,7 @@ export function PathInputDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-sm">
+      <DialogContent className="sm:max-w-sm p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>{t(titleKey as any)}</DialogTitle>
         </DialogHeader>
@@ -206,7 +206,7 @@ export function DeleteConfirmDialog({
         if (!o && !busy) onClose();
       }}
     >
-      <AlertDialogContent>
+      <AlertDialogContent className="p-4 sm:p-6">
         <AlertDialogHeader>
           <AlertDialogTitle>
             {first?.kind === "folder"
@@ -332,7 +332,7 @@ export function CreateContentDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-sm">
+      <DialogContent className="sm:max-w-sm p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>{t("admin.content.newTitle")}</DialogTitle>
         </DialogHeader>
@@ -470,7 +470,7 @@ export function UploadDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="sm:max-w-lg p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>{t("admin.content.dropzone.title")}</DialogTitle>
         </DialogHeader>

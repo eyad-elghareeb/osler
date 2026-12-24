@@ -367,6 +367,9 @@ export function ExamsAdmin() {
               {
                 key: "title",
                 label: t("admin.exams.colTitle"),
+                // Cap the title cell on phones so status + row actions stay
+                // on screen instead of sliding off into a horizontal scroll.
+                className: "max-w-[10.5rem] sm:max-w-none",
                 render: (e) => (
                   <div className="min-w-0">
                     <div className="truncate font-medium" title={e.title}>{e.title}</div>
@@ -471,6 +474,7 @@ export function ExamsAdmin() {
                     <Button
                       variant="ghost"
                       size="iconSm"
+                      className="size-10 sm:size-7"
                       title={t("admin.exams.actionScores")}
                       aria-label={t("admin.exams.actionScores")}
                       onClick={() => { haptic("selection"); setScoresId(e.id); }}
@@ -480,6 +484,7 @@ export function ExamsAdmin() {
                     <Button
                       variant="ghost"
                       size="iconSm"
+                      className="size-10 sm:size-7"
                       title={t("admin.exams.actionEdit")}
                       aria-label={t("admin.exams.actionEdit")}
                       onClick={() => { haptic("selection"); setEditing(e); }}

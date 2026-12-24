@@ -94,7 +94,7 @@ export function VerifyFolderDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="sm:max-w-lg"
+        className="sm:max-w-lg p-4 sm:p-6"
         onKeyDown={(e) => {
           // An empty folder means the whole category, which is a legitimate
           // thing to want counted, so Enter runs rather than being blocked.

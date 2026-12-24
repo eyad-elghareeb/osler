@@ -23,7 +23,10 @@ interface AdminPageFrameProps {
   /** Right-aligned header actions (buttons, badges). */
   actions?: React.ReactNode;
   /** On phones the action row drops to its own line beneath the title, so
-   *  a wide button set (Scores panel ships 7) never squeezes the heading. */
+   *  a wide button set (Scores panel ships 7) never squeezes the heading.
+   *  Defaults to true: an inline action row beside a 390px title squeezed
+   *  or clipped the heading on every page that forgot to opt in. Pass
+   *  false only for a single small badge that belongs beside the title. */
   stackActions?: boolean;
   children: React.ReactNode;
 }
@@ -34,7 +37,7 @@ export function AdminPageFrame({
   inlineIcon,
   breadcrumbs,
   actions,
-  stackActions,
+  stackActions = true,
   children,
 }: AdminPageFrameProps) {
   const { t } = useI18n();
@@ -47,13 +50,13 @@ export function AdminPageFrame({
               {breadcrumbs.map((crumb, i) => {
                 const last = i === breadcrumbs.length - 1;
                 return (
-                  <li key={i} className="flex items-center gap-1 min-w-0">
+                  <li key={i} className="flex min-h-9 items-center gap-1 min-w-0">
                     {i > 0 && <ChevronRight className="size-3 shrink-0 rtl-flip-x" />}
                     {crumb.href && !last ? (
                       <Link
                         href={crumb.href}
                         onClick={() => haptic("selection")}
-                        className="hover:text-foreground transition-colors truncate"
+                        className="inline-flex min-h-9 items-center px-1 -mx-1 hover:text-foreground transition-colors truncate"
                       >
                         {crumb.label}
                       </Link>

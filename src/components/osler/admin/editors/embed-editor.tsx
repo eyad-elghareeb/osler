@@ -75,7 +75,7 @@ export function useEmbedModal(onInsert: (markup: string) => void): EmbedModalHan
 
   const modal = (
     <Dialog open={mode !== null} onOpenChange={(open) => { if (!open) close(); }}>
-      <DialogContent aria-describedby={undefined} className="max-w-lg">
+      <DialogContent aria-describedby={undefined} className="sm:max-w-lg p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             {mode === "iframe" ? <Globe2 className="size-4 text-primary" /> : <LayoutTemplate className="size-4 text-primary" />}

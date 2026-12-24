@@ -62,7 +62,7 @@ export function ExportBundleDialog({
 
   return (
     <Dialog open={open} onOpenChange={(v) => { if (!v) onClose(); }}>
-      <DialogContent className="max-w-sm">
+      <DialogContent className="sm:max-w-sm p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>{t("admin.studio.exportBundle")}</DialogTitle>
           <DialogDescription>{t("admin.studio.exportHint", { count: String(managed) })}</DialogDescription>

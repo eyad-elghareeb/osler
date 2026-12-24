@@ -73,7 +73,7 @@ export function FolderIconDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg gap-0 overflow-hidden p-0">
+      <DialogContent className="sm:max-w-lg gap-0 overflow-hidden p-0">
         <div className="border-b border-border px-4 py-3">
           <DialogTitle className="flex items-center gap-2 text-sm font-semibold">
             <Folder className="size-4 text-muted-foreground" />

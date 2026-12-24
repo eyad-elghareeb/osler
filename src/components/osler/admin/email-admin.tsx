@@ -186,10 +186,10 @@ export function EmailAdmin() {
               onChange={(e) => setTestTo(e.target.value)}
               placeholder={t("admin.email.testToPlaceholder")}
               aria-label={t("admin.email.testTo")}
-              className="h-9 max-w-64 font-mono text-xs"
+              className="h-11 min-w-[12rem] flex-1 basis-56 font-mono text-xs sm:h-9 sm:max-w-64"
               disabled={!data.provider.ready || testing}
             />
-            <Button onClick={sendTest} loading={testing} disabled={!data.provider.ready}>
+            <Button onClick={sendTest} loading={testing} disabled={!data.provider.ready} className="h-11 flex-1 sm:h-9 sm:flex-none">
               <Send className="size-3.5" />
               {testing ? t("admin.email.sending") : t("admin.email.sendTest")}
             </Button>
@@ -226,8 +226,8 @@ export function EmailAdmin() {
             {/* The log is the one unbounded list in admin — a year of sends
                 rendered every row at once. Page it client-side; the newest
                 entries are the ones an admin opens this page for. */}
-            <div className="overflow-x-auto rounded-lg border border-border">
-              <table className="osler-table w-full text-xs">
+            <div className="overflow-x-auto osler-scroll-x rounded-lg border border-border">
+              <table className="osler-table w-full min-w-[36rem] text-xs">
                 <thead>
                   <tr>
                     <th className="font-medium">{t("admin.email.col.when")}</th>
@@ -269,6 +269,7 @@ export function EmailAdmin() {
                   <Button
                     variant="outline"
                     size="iconSm"
+                    className="size-11 sm:size-9"
                     disabled={logPageIdx === 0}
                     aria-label={t("common.previous")}
                     onClick={() => { haptic("selection"); setLogPageIdx((p) => Math.max(0, p - 1)); }}
@@ -278,6 +279,7 @@ export function EmailAdmin() {
                   <Button
                     variant="outline"
                     size="iconSm"
+                    className="size-11 sm:size-9"
                     disabled={logPageIdx >= logTotalPages - 1}
                     aria-label={t("common.next")}
                     onClick={() => { haptic("selection"); setLogPageIdx((p) => Math.min(logTotalPages - 1, p + 1)); }}

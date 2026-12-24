@@ -559,7 +559,7 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
 
   return (
     <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
-      <DialogContent className="sm:max-w-xl max-h-[85dvh] overflow-y-auto">
+      <DialogContent className="sm:max-w-xl max-h-[85dvh] overflow-y-auto p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 pe-6">
             <span className="size-7 rounded-md bg-primary-soft border border-primary/20 flex items-center justify-center shrink-0">
@@ -677,7 +677,7 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
         <DialogFooter className="items-center gap-2 sm:justify-between">
           <div className="flex items-center gap-2">
             <Select aria-label={t("admin.tickets.statusLabel")} value={status} onValueChange={(v) => { haptic("selection"); setStatus(v as AdminSupportTicket["status"]); }}>
-              <SelectTrigger size="sm" className={cn("w-36", STATUS_BADGE_CLASS[status])}>
+              <SelectTrigger size="sm" className={cn("h-11 w-full min-w-0 flex-1 sm:h-8 sm:w-36 sm:flex-none", STATUS_BADGE_CLASS[status])}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -698,14 +698,14 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
               </Button>
             )}
           </div>
-          <Button size="sm" onClick={save} disabled={!dirty || saving} loading={saving}>
+          <Button size="sm" className="h-11 w-full sm:h-8 sm:w-auto" onClick={save} disabled={!dirty || saving} loading={saving}>
             {!saving && <Save className="size-3.5" />}
             {t("admin.tickets.save")}
           </Button>
         </DialogFooter>
 
         <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-          <AlertDialogContent>
+          <AlertDialogContent className="p-4 sm:p-6">
             <AlertDialogHeader>
               <AlertDialogTitle>{t("admin.tickets.deleteTitle")}</AlertDialogTitle>
               <AlertDialogDescription>{t("admin.tickets.deleteDesc")}</AlertDialogDescription>

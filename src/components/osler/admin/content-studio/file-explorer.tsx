@@ -522,17 +522,19 @@ function GridTile({
 function ListView({ items, selectedIds, onSelectSingle, onToggle, onSelectRange, onOpenFolder, onOpen, onDropOnFolder }: ItemViewProps) {
   const { t } = useI18n();
   return (
-    // Horizontal scroll on narrow screens: the 5-column grid needs ~560px and
-    // used to crush with no affordance below that.
-    <div className="flex-1 overflow-auto osler-scroll-y">
-      <div className="min-w-[440px]">
+    // On a phone the list keeps name + status and drops size/type/updated
+    // (the detail sheet carries them); forcing a 440px-wide grid made every
+    // row a horizontal-scroll hunt. From sm up the full 5 columns return,
+    // with horizontal scroll as the narrow-window fallback.
+    <div className="flex-1 overflow-auto osler-scroll-y osler-scroll-x">
+      <div className="sm:min-w-[440px]">
       {/* Header row */}
-      <div className="sticky top-0 z-10 grid grid-cols-[minmax(0,1fr)_100px_70px_100px_100px] items-center gap-2 border-b border-border bg-background/95 px-3 py-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground backdrop-blur">
+      <div className="sticky top-0 z-10 grid grid-cols-[minmax(0,1fr)_88px] items-center gap-2 border-b border-border bg-background/95 px-3 py-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground backdrop-blur sm:grid-cols-[minmax(0,1fr)_100px_70px_100px_100px]">
         <span>{t("admin.studio.columnName")}</span>
         <span>{t("admin.studio.columnStatus")}</span>
-        <span className="text-end">{t("admin.studio.columnSize")}</span>
-        <span>{t("admin.studio.columnType")}</span>
-        <span>{t("admin.studio.columnUpdated")}</span>
+        <span className="hidden text-end sm:block">{t("admin.studio.columnSize")}</span>
+        <span className="hidden sm:block">{t("admin.studio.columnType")}</span>
+        <span className="hidden sm:block">{t("admin.studio.columnUpdated")}</span>
       </div>
 
       {/* Rows */}
@@ -602,7 +604,7 @@ function ListRow({
       onClick={(e) => { haptic("selection"); onClick(e); }}
       onDoubleClick={() => { haptic("light"); onDoubleClick(); }}
       className={cn(
-        "grid h-auto w-full grid-cols-[minmax(0,1fr)_100px_70px_100px_100px] items-center gap-2 rounded-none border-b border-border px-3 py-2 text-start text-xs transition-colors",
+        "grid h-auto min-h-11 w-full grid-cols-[minmax(0,1fr)_88px] items-center gap-2 rounded-none border-b border-border px-3 py-2 text-start text-xs transition-colors sm:grid-cols-[minmax(0,1fr)_100px_70px_100px_100px]",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40",
         // A row is a SURFACE, not a call to action. Without `variant="ghost"`
         // the default variant's `bg-primary text-primary-foreground` stays in
@@ -655,17 +657,17 @@ function ListRow({
       </div>
 
       {/* Size */}
-      <div className="text-end text-xs tabular-nums text-muted-foreground">
+      <div className="hidden text-end text-xs tabular-nums text-muted-foreground sm:block">
         {node.size != null && node.size > 0 ? formatSize(node.size) : "—"}
       </div>
 
       {/* Type */}
-      <div className="text-xs text-muted-foreground font-mono">
+      <div className="hidden text-xs text-muted-foreground font-mono sm:block">
         {isFolder ? t("admin.studio.folder") : node.cloudObject?.content_type ?? node.ext ?? "—"}
       </div>
 
       {/* Updated */}
-      <div className="text-xs text-muted-foreground">
+      <div className="hidden text-xs text-muted-foreground sm:block">
         {node.cloudObject?.updated_at ? formatRelativeTime(node.cloudObject.updated_at, t, lang) : "—"}
       </div>
     </Button>

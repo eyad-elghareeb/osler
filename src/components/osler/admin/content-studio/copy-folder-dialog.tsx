@@ -116,7 +116,7 @@ export function CopyFolderDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o && !busy) onOpenChange(false); }}>
-      <DialogContent className="sm:max-w-lg" dir="ltr">
+      <DialogContent className="sm:max-w-lg p-4 sm:p-6" dir="ltr">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Copy className="size-4" />

@@ -304,8 +304,8 @@ export function AccessPanel() {
         {invites.length === 0 ? (
           <EmptyState icon={KeyRound} title={t("admin.access.invites.empty")} description={t("admin.access.invites.emptyHint")} />
         ) : (
-          <div className="overflow-x-auto rounded-lg border border-border">
-            <table className="w-full text-sm">
+          <div className="overflow-x-auto osler-scroll-x rounded-lg border border-border">
+            <table className="w-full min-w-[34rem] text-sm">
               <thead className="bg-muted/40 text-start">
                 <tr>
                   <th className="p-2 font-medium">{t("admin.access.col.code")}</th>
@@ -368,12 +368,12 @@ export function AccessPanel() {
                     <p className="mt-1 text-xs text-muted-foreground">{formatDate(req.created_at, lang)}</p>
                   </div>
                   {req.status === "pending" ? (
-                    <div className="flex gap-2">
-                      <Button size="sm" onClick={() => void decide(req.id, "approve")} disabled={busy === req.id} className="gap-1.5">
+                    <div className="flex w-full gap-2 sm:w-auto">
+                      <Button size="sm" className="h-11 flex-1 gap-1.5 sm:h-8 sm:flex-none" onClick={() => void decide(req.id, "approve")} disabled={busy === req.id}>
                         {busy === req.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Check className="h-3.5 w-3.5" aria-hidden />}
                         {t("admin.access.approve")}
                       </Button>
-                      <Button size="sm" variant="outline" onClick={() => void decide(req.id, "deny")} disabled={busy === req.id}>
+                      <Button size="sm" variant="outline" className="h-11 flex-1 sm:h-8 sm:flex-none" onClick={() => void decide(req.id, "deny")} disabled={busy === req.id}>
                         {t("admin.access.deny")}
                       </Button>
                     </div>

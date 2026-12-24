@@ -155,7 +155,7 @@ function LectureDialog({ open, onOpenChange, initial, subjectNames, onSave }: Le
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-w-xl max-h-[86dvh] overflow-y-auto">
+        <DialogContent className="sm:max-w-xl max-h-[86dvh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle>
               {initial ? t("admin.curriculum.editLecture") : t("admin.curriculum.addLecture")}
@@ -554,7 +554,7 @@ export function CurriculumAdmin() {
             : t("admin.curriculum.lectureCount", { n: lectureCount })}
         </span>
         <p className="hidden text-xs text-muted-foreground lg:block">{t("admin.curriculum.pipelineDesc")}</p>
-        <div className="relative min-w-[180px] flex-1">
+        <div className="relative order-3 min-w-[180px] flex-1 basis-full sm:order-none sm:basis-auto">
           <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
           <Input
             value={query}
@@ -565,27 +565,27 @@ export function CurriculumAdmin() {
           />
         </div>
         {query && (
-          <Button variant="ghost" size="iconSm" onClick={() => setQuery("")} aria-label={t("admin.curriculum.clearFilter")}>
+          <Button variant="ghost" size="iconSm" className="size-10 sm:size-7" onClick={() => setQuery("")} aria-label={t("admin.curriculum.clearFilter")}>
             <X className="size-3.5" />
           </Button>
         )}
-        <div className="flex shrink-0 flex-wrap items-center gap-1">
-          <Button variant="ghost" size="iconSm" onClick={() => void load()} aria-label={t("common.refresh")}>
+        <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto sm:shrink-0 sm:gap-1">
+          <Button variant="ghost" size="iconSm" className="size-10 sm:size-7" onClick={() => void load()} aria-label={t("common.refresh")}>
             <RefreshCw className="size-3.5" />
           </Button>
-          <Button variant="ghost" size="iconSm" onClick={expandAll} aria-label={t("admin.curriculum.expandAll")}>
+          <Button variant="ghost" size="iconSm" className="size-10 sm:size-7" onClick={expandAll} aria-label={t("admin.curriculum.expandAll")}>
             <ChevronsDownUp className="size-3.5" />
           </Button>
-          <Button variant="ghost" size="iconSm" onClick={collapseAll} aria-label={t("admin.curriculum.collapseAll")}>
+          <Button variant="ghost" size="iconSm" className="size-10 sm:size-7" onClick={collapseAll} aria-label={t("admin.curriculum.collapseAll")}>
             <ChevronsUpDown className="size-3.5" />
           </Button>
-          <Button variant="outline" size="sm" onClick={addRootLecture}>
+          <Button variant="outline" size="sm" className="h-10 flex-1 sm:h-8 sm:flex-none" onClick={addRootLecture}>
             <Plus className="size-3.5" />{t("admin.curriculum.addLecture")}
           </Button>
-          <Button variant="outline" size="sm" onClick={addRootFolder}>
+          <Button variant="outline" size="sm" className="h-10 flex-1 sm:h-8 sm:flex-none" onClick={addRootFolder}>
             <FolderPlus className="size-3.5" />{t("admin.curriculum.addFolder")}
           </Button>
-          <Button size="sm" disabled={saving || !dirty} onClick={() => void save()}>
+          <Button size="sm" className="h-10 flex-1 sm:h-8 sm:flex-none" disabled={saving || !dirty} onClick={() => void save()}>
             {saving ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Save className="size-3.5" />}
             {dirty ? t("admin.curriculum.saveChanges") : t("admin.curriculum.saved")}
           </Button>
@@ -631,7 +631,7 @@ export function CurriculumAdmin() {
       />
 
       <AlertDialog open={!!deleteNode} onOpenChange={(v) => { if (!v) setDeleteNode(null); }}>
-        <AlertDialogContent>
+        <AlertDialogContent className="p-4 sm:p-6">
           <AlertDialogHeader>
             <AlertDialogTitle>{t("admin.curriculum.deleteNodeTitle", { name: deleteNode?.type === "folder" ? deleteNode.name : deleteNode?.name ?? "" })}</AlertDialogTitle>
             <AlertDialogDescription>

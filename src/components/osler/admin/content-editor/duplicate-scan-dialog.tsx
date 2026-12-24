@@ -46,8 +46,8 @@ export function DuplicateScanDialog({
   const { t, lang } = useI18n();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
-        <DialogContent className="max-w-2xl">
+      <DialogContent className="sm:max-w-2xl p-4 sm:p-6">
+        <DialogContent className="sm:max-w-2xl p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle>{t("admin.content.editor.dupScanTitle")}</DialogTitle>
           </DialogHeader>

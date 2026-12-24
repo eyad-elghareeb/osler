@@ -28,10 +28,10 @@ export function AnalyticsFilters({
 }: AnalyticsFiltersProps) {
   const { t } = useI18n();
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex w-full items-center gap-2 sm:w-auto">
       {showRange && (
         <Select aria-label={t("admin.analytics.rangeLabel")} value={range} onValueChange={(v) => onRangeChange(v as AnalyticsRange)}>
-          <SelectTrigger id="analytics-range" className="w-40">
+          <SelectTrigger id="analytics-range" className="h-11 min-w-0 flex-1 sm:h-9 sm:w-40 sm:flex-none">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -46,7 +46,7 @@ export function AnalyticsFilters({
         size="sm"
         onClick={() => { haptic("light"); onRefresh(); }}
         disabled={refreshing}
-        className="gap-2"
+        className="h-11 shrink-0 gap-2 sm:h-8"
       >
         <RefreshCw className={cn("size-4", refreshing && "animate-spin")} />
         {t("admin.analytics.refresh")}
