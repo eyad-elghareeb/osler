@@ -743,7 +743,6 @@ export const en = {
     "qbank.home.showAllLanguages": "Show all languages",
     "qbank.home.tabContent": "Content",
     "qbank.banks.title": "Question banks",
-    "qbank.banks.loading": "Loading banks",
     "qbank.banks.loadFailed": "Could not load the question banks",
     "qbank.banks.loadFailedBody": "The banks on this instance could not be reached. Your downloaded packs below still work.",
     "qbank.banks.retry": "Try again",
