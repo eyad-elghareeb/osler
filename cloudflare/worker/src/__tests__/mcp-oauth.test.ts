@@ -44,7 +44,7 @@ function stubDb(opts: StubDbOpts = {}) {
             if (claimRow !== undefined) return claimRow;
             return { client_id: "osler_mc_test", user_id: "user-1", scope: claimedScope, redirect_uri: CALLBACK, code_challenge: await b64urlChallenge("verifier-123") };
           }
-          if (sql.startsWith("SELECT id, role FROM users")) return { id: "user-1", role: userRole };
+          if (sql.startsWith("SELECT id, role") && sql.includes("FROM users")) return { id: "user-1", role: userRole, _scopes: userRole === "content_admin" ? "content_admin" : null };
           if (sql.startsWith("SELECT client_name FROM mcp_oauth_clients")) return { client_name: "TestApp" };
           return null;
         },

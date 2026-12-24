@@ -76,7 +76,14 @@ describe("assistant tools: derived from the MCP catalogue", () => {
       const end = index + 1 < blocks.length ? (blocks[index + 1].index ?? source.length) : source.length;
       if (source.slice(start, end).includes("requireAdmin(")) derived.add(match[1]);
     });
+    // download_folder enforces admin CONDITIONALLY — only for the
+    // content-staging/ tree; published files stay readable by a content
+    // admin, and the handler itself refuses staging, so the tool stays in
+    // the content admin's assistant with the gate inside it. Any other
+    // conditional use must be named here deliberately, not slip through.
+    expect(derived.delete("download_folder")).toBe(true);
     expect([...derived].sort()).toEqual([...ADMIN_ONLY_TOOLS].sort());
+    expect(toolAllowedForScope("download_folder", "content_admin")).toBe(true);
   });
 });
 
