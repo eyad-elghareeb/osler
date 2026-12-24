@@ -226,8 +226,9 @@ export function EpubChaptersSheet({
         </SheetHeader>
         <ChaptersHeader data={data} fallbackTitle={fallbackTitle} reserveClose />
         {/* Bottom clearance so the last chapter clears the home indicator,
-            on top of the list's own padding (a bare pb-[env(...)] would
-            replace it and leave the last row flush with the sheet edge). */}
+            on top of the list's own padding (a bare safe-area padding
+            would replace it and leave the last row flush with the sheet
+            edge). */}
         <EpubChapterList data={data} onSelect={(href) => { onOpenChange(false); onSelect(href); }} className="flex-1 min-h-0 pb-[calc(0.375rem+min(env(safe-area-inset-bottom,0px),2.5rem))]" />
       </SheetContent>
     </Sheet>
