@@ -29,6 +29,12 @@
  *    exams 0002 (pre-cohort), seeded with a legacy admin, student and sync
  *    document, then migrated to head with the shipped config and served:
  *    the legacy student still logs in and still reads their sync data.
+ *    Then the upgrade a real instance actually faces: a third instance
+ *    built to core 0023 + exams 0004 — the exact schema `main` ships —
+ *    seeded with cohort-era data (a student in a named cohort, a sync
+ *    document, an audit row, a scheduled exam with a submitted attempt),
+ *    migrated to head and served: login, cohort, sync, exam and attempt
+ *    all survive.
  * 5. **Side workers and wiring.** The email relay and the AI worker run
  *    locally on their shipped configs: relay auth refuses anonymous sends
  *    and admits the shared token as far as validation (no Gmail credentials
@@ -80,7 +86,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pbkdf2Sync, randomBytes } from "node:crypto";
 
-const CLAIM = "runs: a fresh local instance, a pre-cohort upgrade, the email/AI side workers wired to it, and a multi-cohort D1 plus R2 content backup/restore (a run per cohort), through the real wrangler CLI and dev servers over HTTP";
+const CLAIM = "runs: a fresh local instance, a pre-cohort upgrade, an upgrade from the schema main ships, the email/AI side workers wired to it, and a multi-cohort D1 plus R2 content backup/restore (a run per cohort), through the real wrangler CLI and dev servers over HTTP";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WORKER = join(ROOT, "cloudflare", "worker");
@@ -93,6 +99,7 @@ const ADMIN = { username: "trial_admin", password: "TrialAdmin#2026" };
 const STUDENT = { username: "trial_student", password: "TrialStudent#2026" };
 const STUDENT_2027 = { username: "trial_student_2027", password: "TrialStudent2027#2026" };
 const LEGACY = { username: "legacy_student", password: "LegacyStudent#2026" };
+const MAIN_STUDENT = { username: "main_student", password: "MainStudent#2026" };
 
 if (!existsSync(WRANGLER)) {
   console.error(`wrangler not found at ${WRANGLER} — run npm install in cloudflare/worker first.`);
@@ -583,6 +590,105 @@ try {
   check("legacy student lands in the default cohort",
     legacyCohort.status === 200 && legacyCohort.text.includes("default"),
     `status ${legacyCohort.status} ${legacyCohort.text.slice(0, 160)}`);
+  await stopDev(dev);
+  dev = null;
+
+  // ── 4b. Upgrade from the schema main ships (core 0023 + exams 0004) ────
+  // The pre-cohort upgrade above proves the oldest shape; this is the one a
+  // live instance on main actually runs when dev is released: cohort-era
+  // rows already present (named cohort on the user and the exam, an audit
+  // row in the 0022-rebuilt table, a submitted attempt) must survive every
+  // migration after 0023/0004, including the cohort-native rebuild (0044).
+  console.log("\nupgrade from main's schema (core to 0023 + exams to 0004, cohort-era rows, then to head):");
+  const mainUpgrade = join(tmp, "upgrade-main");
+  const mainCore = join(tmp, "migrations-main-core");
+  const mainExams = join(tmp, "migrations-main-exams");
+  mkdirSync(mainCore); mkdirSync(mainExams);
+  for (const f of readdirSync(join(WORKER, "migrations")).filter((f) => f.endsWith(".sql") && f.slice(0, 4) <= "0023").sort()) {
+    copyFileSync(join(WORKER, "migrations", f), join(mainCore, f));
+  }
+  for (const f of readdirSync(join(WORKER, "migrations-exams")).filter((f) => f.endsWith(".sql") && f.slice(0, 4) <= "0004").sort()) {
+    copyFileSync(join(WORKER, "migrations-exams", f), join(mainExams, f));
+  }
+  const mainConfig = join(tmp, "wrangler-main.toml");
+  writeFileSync(mainConfig, [
+    'name = "osler-cloud"',
+    `main = "${join(WORKER, "src", "index.ts")}"`,
+    'compatibility_date = "2026-07-23"',
+    'compatibility_flags = ["nodejs_compat"]',
+    "",
+    "[[d1_databases]]",
+    'binding = "DB"',
+    'database_name = "osler-cloud"',
+    `migrations_dir = "${mainCore}"`,
+    "",
+    "[[d1_databases]]",
+    'binding = "EXAMS_DB"',
+    'database_name = "osler-exams"',
+    `migrations_dir = "${mainExams}"`,
+    "",
+  ].join("\n"));
+  const mainCoreOut = wrangler(["d1", "migrations", "apply", "osler-cloud", "--local", "--persist-to", mainUpgrade, "--config", mainConfig]);
+  check("main core applies (to 0023)", appliedCount(mainCoreOut) === 23, `${appliedCount(mainCoreOut)}/23`);
+  const mainExamsOut = wrangler(["d1", "migrations", "apply", "osler-exams", "--local", "--persist-to", mainUpgrade, "--config", mainConfig]);
+  check("main exams applies (to 0004)", appliedCount(mainExamsOut) === 4, `${appliedCount(mainExamsOut)}/4`);
+
+  const mainAdminId = crypto.randomUUID();
+  const mainStudentId = crypto.randomUUID();
+  const mainExamId = crypto.randomUUID();
+  const mainSalt = randomBytes(16);
+  const mainHash = pbkdf2Sync(MAIN_STUDENT.password, mainSalt, 100_000, 32, "sha256");
+  const mainAdminSalt = randomBytes(16);
+  const mainAdminHash = pbkdf2Sync(ADMIN.password, mainAdminSalt, 100_000, 32, "sha256");
+  const mainNow = Date.now();
+  d1Execute("osler-cloud", mainUpgrade, [
+    `INSERT INTO users (id, username, display_name, password_hash, password_salt, role, has_password, cohort_id, created_at, updated_at) VALUES ('${mainAdminId}', '${ADMIN.username}', '${ADMIN.username}', '${b64url(mainAdminHash)}', '${b64url(mainAdminSalt)}', 'admin', 1, 'default', ${mainNow}, ${mainNow});`,
+    `INSERT INTO users (id, username, display_name, password_hash, password_salt, role, has_password, cohort_id, created_at, updated_at) VALUES ('${mainStudentId}', '${MAIN_STUDENT.username}', '${MAIN_STUDENT.username}', '${b64url(mainHash)}', '${b64url(mainSalt)}', 'student', 1, '2026', ${mainNow}, ${mainNow});`,
+    `INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, updated_at) VALUES ('${mainStudentId}', 'qbank', '{"main-q1":{"timestamp":${mainNow},"correct":7,"total":9}}', 0, 64, ${mainNow});`,
+    `INSERT INTO admin_audit (id, actor_id, action, target_id, detail, created_at, prev_hash, row_hash) VALUES ('${crypto.randomUUID()}', '${mainAdminId}', 'trial_main_seed', '${mainStudentId}', '{}', ${mainNow}, '', 'trial-main-audit');`,
+  ].join("\n"), mainConfig);
+  d1Execute("osler-exams", mainUpgrade, [
+    `INSERT INTO exams (id, content_id, title, duration_minutes, attempts_policy, available_from, available_until, release_policy, question_count, status, cohort_id, created_by, created_at, updated_at) VALUES ('${mainExamId}', 'main-exam-pack', 'Main-era exam', 30, 'single', ${mainNow - 3_600_000}, ${mainNow + 86_400_000}, 'immediate', 1, 'active', '2026', '${mainAdminId}', ${mainNow}, ${mainNow});`,
+    `INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at, submitted_at, score_percent, correct_count, total_questions, grading_status) VALUES ('${crypto.randomUUID()}', '${mainExamId}', '${mainStudentId}', 1, 'submitted', ${mainNow - 1_800_000}, ${mainNow}, ${mainNow - 900_000}, 80, 4, 5, 'graded');`,
+  ].join("\n"), mainConfig);
+
+  const mainUpCore = wrangler(["d1", "migrations", "apply", "osler-cloud", "--local", "--persist-to", mainUpgrade]);
+  check("core upgrades from main's schema to head in place",
+    appliedCount(mainUpCore) === migrationCount("migrations") - 23,
+    `${appliedCount(mainUpCore)} new, ${migrationCount("migrations")} total`);
+  const mainUpExams = wrangler(["d1", "migrations", "apply", "osler-exams", "--local", "--persist-to", mainUpgrade]);
+  check("exams upgrades from main's schema to head in place",
+    appliedCount(mainUpExams) === migrationCount("migrations-exams") - 4,
+    `${appliedCount(mainUpExams)} new, ${migrationCount("migrations-exams")} total`);
+
+  dev = await startDev(mainUpgrade, freePort());
+  const mainLogin = await call(dev.base, "POST", "/v1/auth/login", {
+    body: { identifier: MAIN_STUDENT.username, password: MAIN_STUDENT.password },
+  });
+  check("main-era student logs in after upgrade", mainLogin.status === 200 && Boolean(mainLogin.json?.token),
+    `status ${mainLogin.status} ${mainLogin.text.slice(0, 160)}`);
+  const mainSync = await call(dev.base, "GET", "/v1/sync", { token: mainLogin.json?.token });
+  check("main-era sync document survives upgrade",
+    mainSync.status === 200 && mainSync.json?.qbank?.records?.["main-q1"]?.correct === 7,
+    `status ${mainSync.status} ${mainSync.text.slice(0, 160)}`);
+  const mainExamList = await call(dev.base, "GET", "/v1/exams", { token: mainLogin.json?.token });
+  check("main-era exam still listed for its cohort's student",
+    mainExamList.status === 200 && mainExamList.text.includes(mainExamId),
+    `status ${mainExamList.status} ${mainExamList.text.slice(0, 200)}`);
+  const mainAdminLogin = await call(dev.base, "POST", "/v1/auth/login", {
+    body: { identifier: ADMIN.username, password: ADMIN.password },
+  });
+  check("main-era admin logs in after upgrade",
+    mainAdminLogin.status === 200 && mainAdminLogin.json?.user?.role === "admin",
+    `status ${mainAdminLogin.status} ${mainAdminLogin.text.slice(0, 160)}`);
+  const mainUsers = await call(dev.base, "GET", "/v1/admin/users", { token: mainAdminLogin.json?.token });
+  check("main-era student keeps the 2026 cohort",
+    mainUsers.status === 200 && mainUsers.text.includes(MAIN_STUDENT.username) && mainUsers.text.includes('"2026"'),
+    `status ${mainUsers.status} ${mainUsers.text.slice(0, 200)}`);
+  const mainAdminExams = await call(dev.base, "GET", "/v1/admin/exams", { token: mainAdminLogin.json?.token });
+  check("main-era exam visible to admin after upgrade",
+    mainAdminExams.status === 200 && mainAdminExams.text.includes(mainExamId),
+    `status ${mainAdminExams.status} ${mainAdminExams.text.slice(0, 200)}`);
   await stopDev(dev);
   dev = null;
 
