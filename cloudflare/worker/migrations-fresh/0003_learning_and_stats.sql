@@ -81,7 +81,6 @@ CREATE TABLE cards (
 CREATE INDEX cards_due ON cards(user_id, due_at) WHERE suspended = 0;
 CREATE INDEX cards_semester_due ON cards(user_id, cohort_id, semester_id, due_at) WHERE suspended = 0;
 CREATE INDEX cards_cohort_source ON cards(cohort_id, pack_uid, item_id);
-CREATE INDEX cards_cohort_due ON cards(cohort_id, due_at);
 
 -- The review log. Append-only: a card's current state is in `cards`, and this
 -- is the history that makes it explainable ("why is this due in 40 days?"),
@@ -113,7 +112,6 @@ CREATE TABLE card_reviews (
 CREATE UNIQUE INDEX card_reviews_client_id
   ON card_reviews(user_id, client_review_id) WHERE client_review_id IS NOT NULL;
 CREATE INDEX card_reviews_card ON card_reviews(card_id, reviewed_at DESC);
-CREATE INDEX card_reviews_cohort_time ON card_reviews(cohort_id, reviewed_at DESC);
 
 -- FSRS weights. A row with user_id NULL and cohort_id NULL is the instance
 -- default; a cohort row overrides it for everyone in that cohort; a user row
@@ -173,9 +171,7 @@ CREATE TABLE attempt_items (
   UNIQUE (user_id, source, session_id, item_id),
   FOREIGN KEY (cohort_id, semester_id) REFERENCES semesters(cohort_id, id) ON DELETE RESTRICT
 );
-CREATE INDEX attempt_items_user_time ON attempt_items(user_id, created_at DESC);
 CREATE INDEX attempt_items_scope_item ON attempt_items(cohort_id, semester_id, pack_uid, item_id);
-CREATE INDEX attempt_items_scope_time ON attempt_items(cohort_id, semester_id, created_at DESC);
 
 -- ── Percentiles that are percentiles ─────────────────────────────────────
 --

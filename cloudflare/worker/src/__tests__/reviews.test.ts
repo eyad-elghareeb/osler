@@ -174,6 +174,35 @@ describe("applyReviewBatch", () => {
     expect(result.refused).toEqual([]);
   });
 
+  it("treats a repeated client id inside one batch as a duplicate, not a batch abort", async () => {
+    const { db, statements } = fakeDb([row]);
+    const result = await applyReviewBatch({
+      db, userId: "u1", readableCohorts: ["b1"], nowMs: 5_000,
+      reviews: [
+        { cardId: "card-1", rating: 3, reviewedAt: 2_000, clientReviewId: "dev-1", state },
+        { cardId: "card-1", rating: 3, reviewedAt: 2_000, clientReviewId: "dev-1", state },
+      ],
+    });
+    expect(result).toMatchObject({ accepted: 1, duplicates: 1 });
+    // One review insert + one coalesced card update.
+    expect(statements).toHaveLength(2);
+  });
+
+  it("coalesces card updates to the last applied review per card", async () => {
+    const { db, statements } = fakeDb([row]);
+    const result = await applyReviewBatch({
+      db, userId: "u1", readableCohorts: ["b1"], nowMs: 5_000,
+      reviews: [
+        { cardId: "card-1", rating: 3, reviewedAt: 2_000, clientReviewId: "dev-1", state },
+        { cardId: "card-1", rating: 4, reviewedAt: 3_000, clientReviewId: "dev-2", state },
+        { cardId: "card-1", rating: 4, reviewedAt: 4_000, clientReviewId: "dev-3", state },
+      ],
+    });
+    expect(result.accepted).toBe(3);
+    // Three history inserts, one card update instead of three.
+    expect(statements).toHaveLength(4);
+  });
+
   it("refuses an unknown card without failing the batch", async () => {
     const { db } = fakeDb([row]);
     const result = await applyReviewBatch({

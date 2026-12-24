@@ -47,6 +47,14 @@ export const ANALYTICS_MAX_BATCH = 50;
 export const ANALYTICS_MAX_PATH_LEN = 255;
 export const ANALYTICS_MAX_DETAIL_BYTES = 512;
 export const ANALYTICS_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+/** Minimum gap between analytics_presence writes for one tab. The client
+ *  flushes every 60s while active, so touching presence on every batch
+ *  billed 3 rows a minute per tab (presence row + its last_seen index +
+ *  the daily-counter bump) to answer a 5-minute "visitors now" window.
+ *  Two minutes keeps an active tab's last_seen at most ~3 minutes old
+ *  (this gap plus one flush interval), still inside that window, and
+ *  the idle ping (every 4 minutes) always lands past the gap. */
+export const PRESENCE_TOUCH_MIN_INTERVAL_MS = 2 * 60 * 1000;
 
 
 const ANALYTICS_VALID_EVENT_TYPES = new Set([
@@ -310,9 +318,11 @@ export async function handleAnalyticsIngest(request: Request, env: Env, origin: 
 
   // Any accepted batch also refreshes this session's presence row, so an
   // ACTIVE tab stays in "visitors now" without spending a heartbeat ping -
-  // the client only pings when it has nothing else to send. One extra billed
-  // write per batch (batches are far rarer than events), skipped when the
-  // presence budget is spent.
+  // the client only pings when it has nothing else to send. The upsert is
+  // conditional on the row being older than PRESENCE_TOUCH_MIN_INTERVAL_MS:
+  // an active tab flushing every 60s otherwise paid a presence row, its
+  // index entry and a counter bump every minute for a 5-minute window.
+  // Skipped entirely when the presence budget is spent.
   const touchPresence = !presenceAtCap;
   const eventStatements = kept.filter((row): row is D1PreparedStatement => row !== null);
   const presenceWrites = touchPresence ? 1 : 0;
@@ -326,11 +336,13 @@ export async function handleAnalyticsIngest(request: Request, env: Env, origin: 
   }
 
   const stmts = [...eventStatements];
+  const presenceStmtIndex = touchPresence ? stmts.length : -1;
   if (touchPresence) {
     stmts.push(telemetryDb(env).prepare(
       `INSERT INTO analytics_presence (session_id, last_seen) VALUES (?, ?)
-       ON CONFLICT(session_id) DO UPDATE SET last_seen = MAX(last_seen, excluded.last_seen)`
-    ).bind(clientSessionId, t));
+       ON CONFLICT(session_id) DO UPDATE SET last_seen = excluded.last_seen
+       WHERE analytics_presence.last_seen < excluded.last_seen - ?`
+    ).bind(clientSessionId, t, PRESENCE_TOUCH_MIN_INTERVAL_MS));
   }
   // Bump today's write counters in the same batch - no extra round-trip, and
   // the daily cap guards stay 1-row point reads. Event rows and presence rows
@@ -340,16 +352,30 @@ export async function handleAnalyticsIngest(request: Request, env: Env, origin: 
   const jsErrorWritten = jsErrorCount - droppedJsErrors;
   if (eventWritten > 0) stmts.push(dailyCounterBumpStmt(env, "analytics", eventWritten));
   if (jsErrorWritten > 0) stmts.push(dailyCounterBumpStmt(env, "analytics_js_error", jsErrorWritten));
-  if (presenceWrites > 0) stmts.push(dailyCounterBumpStmt(env, "analytics_presence", presenceWrites));
+  if (presenceWrites > 0) {
+    // Charge the presence counter only when the conditional upsert above
+    // actually wrote: last_seen equals this batch's timestamp exactly
+    // then (a skipped touch leaves it at least the interval older). The
+    // counter row is itself a billed write, so bumping it for a no-op
+    // touch would keep half the cost this throttle exists to remove.
+    stmts.push(telemetryDb(env).prepare(
+      `INSERT INTO daily_counters (name, day, n)
+       SELECT 'analytics_presence', ?, 1
+       WHERE EXISTS (SELECT 1 FROM analytics_presence WHERE session_id = ? AND last_seen = ?)
+       ON CONFLICT(name, day) DO UPDATE SET n = n + excluded.n`
+    ).bind(utcDateString(t), clientSessionId, t));
+  }
   // Every row this route writes draws on its own named counters (above). It is
   // off the shared unauthenticated-write budget on purpose: analytics is the
   // cheapest surface to flood and the one nobody reads mid-exam, so it must not
   // be able to spend the budget presence and qstats check.
   try {
-    await telemetryDb(env).batch(stmts);
+    const results = await telemetryDb(env).batch(stmts);
     if (eventWritten > 0) bumpCachedDailyCounter("analytics", eventWritten);
     if (jsErrorWritten > 0) bumpCachedDailyCounter("analytics_js_error", jsErrorWritten);
-    if (presenceWrites > 0) bumpCachedDailyCounter("analytics_presence", presenceWrites);
+    if (presenceStmtIndex >= 0 && (results[presenceStmtIndex]?.meta?.changes ?? 0) > 0) {
+      bumpCachedDailyCounter("analytics_presence", 1);
+    }
   } catch (error: any) {
     log.error("analytics ingest failed", { error: error.message, count: stmts.length });
     return json({ error: "Failed to store analytics events" }, 500, origin, log);

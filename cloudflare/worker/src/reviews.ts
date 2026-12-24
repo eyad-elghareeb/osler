@@ -288,6 +288,12 @@ export async function applyReviewBatch(input: {
   }
 
   const statements: D1PreparedStatement[] = [];
+  // Card updates coalesce to the last applied review per card: applied
+  // reviews are non-decreasing in reviewedAt (each must be >= the
+  // card's current last_review_at), so earlier updates in the batch
+  // are overwritten by the last one before anything reads them - each
+  // was a billed row plus its due-index entries for nothing.
+  const cardUpdates = new Map<string, D1PreparedStatement>();
   for (const review of reviews) {
     const plan = planReview({
       review,
@@ -304,6 +310,10 @@ export async function applyReviewBatch(input: {
       continue;
     }
     result.accepted += 1;
+    // A repeated client id inside the SAME batch is a duplicate too:
+    // without this the second insert hit the unique index and aborted
+    // the whole batch transaction, so the outbox retried it forever.
+    if (review.clientReviewId) seen.add(review.clientReviewId);
     if (!plan.appliesToCard) result.stale += 1;
     const card = cards.get(review.cardId)!;
     statements.push(db.prepare(
@@ -318,7 +328,7 @@ export async function applyReviewBatch(input: {
       review.state.elapsedDays, review.state.scheduledDays, review.durationMs, review.reviewedAt, review.clientReviewId ?? null,
     ));
     if (!plan.appliesToCard) continue;
-    statements.push(db.prepare(
+    cardUpdates.set(card.id, db.prepare(
       `UPDATE cards SET state = ?, due_at = ?, stability = ?, difficulty = ?, elapsed_days = ?, scheduled_days = ?,
          learning_step = ?, reps = ?, lapses = ?, last_review_at = ?, updated_at = ?
        WHERE id = ? AND user_id = ? AND (last_review_at IS NULL OR last_review_at <= ?)`,
@@ -333,6 +343,7 @@ export async function applyReviewBatch(input: {
     // state the batch started with.
     card.lastReviewedAt = review.reviewedAt;
   }
+  statements.push(...cardUpdates.values());
   if (statements.length) await db.batch(statements);
   return result;
 }

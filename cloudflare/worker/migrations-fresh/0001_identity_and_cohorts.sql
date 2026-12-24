@@ -310,7 +310,6 @@ CREATE TABLE sessions (
   last_seen_at     INTEGER
 );
 CREATE INDEX sessions_user_active ON sessions(user_id, revoked_at, expires_at, created_at);
-CREATE INDEX sessions_cohort ON sessions(active_cohort_id);
 
 CREATE TRIGGER sessions_cohort_membership_insert
 BEFORE INSERT ON sessions
@@ -394,7 +393,6 @@ CREATE TABLE refresh_tokens (
   revoked_at  INTEGER,
   user_agent  TEXT
 );
-CREATE INDEX refresh_tokens_lookup ON refresh_tokens(token_hash, expires_at);
 CREATE INDEX refresh_tokens_user ON refresh_tokens(user_id, revoked_at);
 
 CREATE TABLE password_reset_tokens (
@@ -478,7 +476,6 @@ CREATE TABLE auth_handoffs (
   used_at     INTEGER,
   created_at  INTEGER NOT NULL
 );
-CREATE INDEX auth_handoffs_active ON auth_handoffs(ticket_hash, expires_at);
 
 CREATE TABLE login_failures (
   identifier   TEXT NOT NULL,
