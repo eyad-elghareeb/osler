@@ -205,85 +205,113 @@ export const floatingSpec = {
       route: "/qbank",
       viewport: { width: 820, height: 1000 },
       async run({ page }) {
-        const measured = [];
+        const measured = new Map();
         // 820 first because that is where it was reported, then 1280 because
         // the same offset was wrong there too - the button is just narrower.
+        // One seeded session for both widths, resized between measurements:
+        // this used to re-seed and re-boot the app per width (two visits to
+        // / plus two session launches), which made it the suite's slowest
+        // flow (29.7s on the dev CI run at 8d357a51). What differs per width
+        // is where the surfaces rest, and a resize re-runs that layout
+        // honestly; the boot was never the assertion.
+        await page.setViewportSize({ width: 820, height: 1000 });
+        const scopes = await seedExam(page);   // navigates to the app origin first
+        await visit(page, "/qbank/?examLaunch=1");
+        const radio = page.locator('[role="radio"]').first();
+        // A wait that names nothing is why this took three dispatches to
+        // diagnose. If the session does not mount, say where the app actually
+        // is and what it is showing, not "timeout exceeded".
+        try {
+          await radio.waitFor({ timeout: 30_000 });
+        } catch {
+          const seen = await page.evaluate(() => ({
+            where: location.pathname + location.search,
+            showing: (document.body.innerText || "").replace(/\s+/g, " ").trim().slice(0, 200),
+          }));
+          throw new Error(
+            `no answer options on the session screen: the app is on ${seen.where} showing ` +
+              `"${seen.showing}", and the exam was seeded for scope(s) ${JSON.stringify(scopes)}`,
+          );
+        }
+        await radio.click();
+        await page.waitForTimeout(600);
+
+        // The toast: the report dialog's own validation, on a live session.
+        // Clicked through the DOM because the control sits in a footer the
+        // session chrome animates, and Playwright's actionability wait spends
+        // its whole timeout on a control that is there and clickable.
+        const opened = await page.evaluate(() => {
+          const buttons = [...document.querySelectorAll('[data-walkthrough="qbank-reporting"]')];
+          const target = buttons.find((el) => {
+            const rect = el.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+          });
+          if (!target) return "absent";
+          target.click();
+          return "clicked";
+        });
+        if (opened !== "clicked") throw new Error(`no report control on the session screen: ${opened}`);
+        const dialog = page.getByRole("dialog").last();
+        await dialog.waitFor({ timeout: 15_000 });
+        const toast = page.locator('[data-slot="toast"]').first();
+
         for (const width of [820, 1280]) {
           await page.setViewportSize({ width, height: 1000 });
-          const scopes = await seedExam(page);   // navigates to the app origin first
-          await visit(page, "/qbank/?examLaunch=1");
-          const radio = page.locator('[role="radio"]').first();
-          // A wait that names nothing is why this took three dispatches to
-          // diagnose. If the session does not mount, say where the app actually
-          // is and what it is showing, not "timeout exceeded".
-          try {
-            await radio.waitFor({ timeout: 30_000 });
-          } catch {
-            const seen = await page.evaluate(() => ({
-              where: location.pathname + location.search,
-              showing: (document.body.innerText || "").replace(/\s+/g, " ").trim().slice(0, 200),
-            }));
-            throw new Error(
-              `no answer options on the session screen at ${width}: the app is on ${seen.where} showing ` +
-                `"${seen.showing}", and the exam was seeded for scope(s) ${JSON.stringify(scopes)}`,
-            );
-          }
-          await radio.click();
-          await page.waitForTimeout(600);
-
           const bar = await pinnedBar(page);
           if (!bar) throw new Error(`no pinned action bar on the bottom edge at ${width}`);
-
-          // The toast: the report dialog's own validation, on a live session.
-          // Clicked through the DOM because the control sits in a footer the
-          // session chrome animates, and Playwright's actionability wait spends
-          // its whole timeout on a control that is there and clickable.
-          const opened = await page.evaluate(() => {
-            const buttons = [...document.querySelectorAll('[data-walkthrough="qbank-reporting"]')];
-            const target = buttons.find((el) => {
-              const rect = el.getBoundingClientRect();
-              return rect.width > 0 && rect.height > 0;
-            });
-            if (!target) return "absent";
-            target.click();
-            return "clicked";
-          });
-          if (opened !== "clicked") throw new Error(`no report control on the session screen at ${width}: ${opened}`);
-          const dialog = page.getByRole("dialog").last();
-          await dialog.waitFor({ timeout: 15_000 });
-          await dialog.getByRole("button", { name: /submit|send report|إرسال/i }).first().click();
-          const toast = page.locator('[data-slot="toast"]').first();
-          await toast.waitFor({ timeout: 15_000 });
-          // The toast slides in from below (`sm:slide-in-from-bottom-full`),
-          // so the box `waitFor` first sees is still travelling - on a slow
-          // machine it reads lower than where the toast rests, which is a
-          // false overlap. Let the entrance finish before measuring, the
-          // same settle this flow already gives the session chrome above.
-          await page.waitForTimeout(600);
+          // A toast lives ~5s, so the 820 measurement can outlive it before
+          // 1280 is reached on a slow machine: re-submit the still-open
+          // dialog rather than measuring a surface that already left.
+          if (!(await toast.count())) {
+            await dialog.getByRole("button", { name: /submit|send report|إرسال/i }).first().click();
+            await toast.waitFor({ timeout: 15_000 });
+            // The toast slides in from below (`sm:slide-in-from-bottom-full`),
+            // so the box `waitFor` first sees is still travelling - on a slow
+            // machine it reads lower than where the toast rests, which is a
+            // false overlap. Let the entrance finish before measuring, the
+            // same settle this flow already gives the session chrome above.
+            await page.waitForTimeout(600);
+          }
           const toastBox = await boxOf(toast, true);
-          // Cancel, not Escape: Escape dismisses the toast too, and the toast is
-          // the thing being measured.
-          await dialog.getByRole("button", { name: /cancel|إلغاء/i }).first().click();
-          await page.waitForTimeout(400);
+          if (toastBox.bottom > bar.top) {
+            throw new Error(
+              `toast covers the pinned action bar at ${width}: toast ${toastBox.top}-${toastBox.bottom}, ` +
+                `bar top ${bar.top}, overlap ${toastBox.bottom - bar.top}px`,
+            );
+          }
+          measured.set(width, { toastBox, bar });
+        }
+        // Cancel, not Escape: Escape dismisses the toast too, and the toast
+        // was the thing being measured until now.
+        await dialog.getByRole("button", { name: /cancel|إلغاء/i }).first().click();
+        await dialog.waitFor({ state: "detached", timeout: 10_000 }).catch(() => {});
 
+        for (const width of [820, 1280]) {
+          await page.setViewportSize({ width, height: 1000 });
+          const bar = await pinnedBar(page);
+          if (!bar) throw new Error(`no pinned action bar on the bottom edge at ${width}`);
           // The hint: the first key of a chord shows the half-typed prefix.
           await page.keyboard.press("g");
           const hint = page.locator('[role="status"] kbd').first();
           await hint.waitFor({ timeout: 10_000 });
           const hintBox = await boxOf(hint);
           await page.keyboard.press("Escape");
-
-          for (const [label, box] of [["toast", toastBox], ["hint", hintBox]]) {
-            if (box.bottom > bar.top) {
-              throw new Error(
-                `${label} covers the pinned action bar at ${width}: ${label} ${box.top}-${box.bottom}, ` +
-                  `bar top ${bar.top}, overlap ${box.bottom - bar.top}px`,
-              );
-            }
+          if (hintBox.bottom > bar.top) {
+            throw new Error(
+              `hint covers the pinned action bar at ${width}: hint ${hintBox.top}-${hintBox.bottom}, ` +
+                `bar top ${bar.top}, overlap ${hintBox.bottom - bar.top}px`,
+            );
           }
-          measured.push(`${width}: toast ${toastBox.top}-${toastBox.bottom}, hint ${hintBox.top}-${hintBox.bottom}, bar top ${bar.top}`);
+          const entry = measured.get(width);
+          entry.hintBox = hintBox;
+          entry.bar = bar;
         }
-        return measured.join("; ");
+        return [820, 1280]
+          .map((width) => {
+            const { toastBox, hintBox, bar } = measured.get(width);
+            return `${width}: toast ${toastBox.top}-${toastBox.bottom}, hint ${hintBox.top}-${hintBox.bottom}, bar top ${bar.top}`;
+          })
+          .join("; ");
       },
     },
   ],

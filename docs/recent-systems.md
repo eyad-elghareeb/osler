@@ -4,6 +4,38 @@ What landed on `dev` in the December 2026 polish rounds, where it lives in
 the code, and what is still unproven. Each section names its canonical
 deeper document where one exists; this page is the map, not a replacement.
 
+## Reviewer round 9: the tour-Escape flake and the four slowest UI flows
+
+PR #486's UI job went 119/120 on "Escape with a tour mounted closes the
+settings panel the tour opened", failing in 4.5s with "the fixture pack
+quiz-ui-fixture was not the pack served" and hub text - while its own failure
+screenshot ~2s later showed the fixture session, stem and tour already up.
+`startSession` (`scripts/e2e/specs/quiz.spec.mjs`) waited for the first
+`[role="radiogroup"]`, but the hub carries one too (its mode/source pickers),
+so the wait resolved on the hub and the single text sample that followed
+raced the session mount. It now polls for the fixture stem itself (30s); a
+fallback pack never shows it, so the assertion keeps its teeth.
+
+The same CI logs named the suite's four slowest flows (dev run at
+`8d357a51`, 120/120, 907 flow-seconds): floating toast/hint 29.7s, videos
+27.3s, every settings section 19.7s, Cloudflare panel 19.5s. Each was paying
+for repeated app boots its assertions never asked about, and each now boots
+once: floating seeds one session and resizes between widths (re-submitting
+the report dialog if the ~5s toast expired between measurements); videos
+deep-links `?video=` first and returns through the player's own back control
+(the hub renders under the player, so the check also requires the player
+gone); the settings walk clicks the rail in one load instead of 17
+`?section=` boots with a fixed 600ms settle each (10.2s of fixed waiting),
+waiting on `aria-current` plus text moving on from the previous section,
+since shell text alone clears the old length check before any section
+renders; the Cloudflare panel resizes to tablet instead of re-booting, and
+drops the clipped whole-section screenshot and fixed settles. Locally
+(static export, one flow at a time, shared box under parallel-round load, so
+absolute seconds are inflated and only the direction is comparable):
+floating 79.5s to 30.2s, videos 34.9s to 13.2s, settings 63.5s to 27.1s,
+Cloudflare 60.0s to 29.4s, tour-Escape green. CI on the PR is the clean
+measurement.
+
 ## Reviewer round: notification-meta merge and bundle answer markers
 
 Two merge/import defects proven with failing tests first. (1) The
