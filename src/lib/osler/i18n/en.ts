@@ -735,6 +735,8 @@ export const en = {
     "qbank.home.cardActions": "Actions for {title}",
     "qbank.home.loadFailedTitle": "Could not load this pack",
     "qbank.home.loadFailedBody": "Check your connection and try again.",
+    "qbank.home.staleTitle": "Couldn't refresh from the server",
+    "qbank.home.staleBody": "Showing the pack list stored on this device — it may be out of date. Downloaded packs still work.",
     "qbank.home.emptyBody": "Nothing to show here yet.",
     "qbank.home.emptyFilteredTitle": "No packs in this language",
     "qbank.home.emptyFilteredBody": "The language filter is hiding every pack here. Show all languages to see them.",

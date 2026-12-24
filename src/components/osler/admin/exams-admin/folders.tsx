@@ -292,7 +292,7 @@ export function ExamFolderDialog({
       : null;
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-sm">
+      <DialogContent className="sm:max-w-sm p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>
             {state.mode === "create" ? t("admin.exams.folderCreateTitle") : t("admin.exams.folderRenameTitle")}

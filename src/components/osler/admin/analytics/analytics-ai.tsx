@@ -59,7 +59,7 @@ export function AnalyticsAiPanel({ data, loading }: AnalyticsAiPanelProps) {
           </div>
 
           {/* Usage mini-stats */}
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-3 gap-2 sm:gap-3">
             {(
               [
                 { value: data.usage.proxyCalls, label: t("admin.analytics.ai.proxyCalls") },
@@ -70,11 +70,11 @@ export function AnalyticsAiPanel({ data, loading }: AnalyticsAiPanelProps) {
                 },
               ] as const
             ).map((s) => (
-              <div key={s.label} className="rounded-xl border border-border p-3">
-                <div className="text-xl font-bold tracking-tight tabular-nums">
+              <div key={s.label} className="min-w-0 rounded-xl border border-border p-2.5 sm:p-3">
+                <div className="truncate text-lg font-bold tracking-tight tabular-nums sm:text-xl">
                   {typeof s.value === "number" ? formatNumber(s.value) : s.value}
                 </div>
-                <div className="text-2xs font-medium uppercase tracking-wider text-muted-foreground mt-0.5">
+                <div className="text-2xs font-medium uppercase tracking-wide text-muted-foreground mt-0.5 break-words sm:tracking-wider">
                   {s.label}
                 </div>
               </div>
@@ -97,7 +97,7 @@ export function AnalyticsAiPanel({ data, loading }: AnalyticsAiPanelProps) {
                       value={m.users}
                       max={Math.max(1, maxModelUsers)}
                       color="info"
-                      className="w-24 shrink-0"
+                      className="w-16 shrink-0 sm:w-24"
                     />
                     <span className="text-xs text-muted-foreground tabular-nums shrink-0 w-16 text-end">
                       {t("admin.analytics.ai.users", { n: formatNumber(m.users) })}

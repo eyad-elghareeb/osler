@@ -722,12 +722,9 @@ export function VideosStudio({
               whileTap={{ scale: 0.99 }}
               onClick={() => { haptic("light"); openVideo(video); }}
               {...ctxLinkAttrs(routeFor("videos", { video: video.id }), video.title)}
-              dir={lang === "ar" ? "rtl" : undefined}
-              lang={lang}
-              className={cn(
-                "text-start group bg-card border border-border rounded-xl overflow-hidden hover:border-primary/40 hover:shadow-e2 osler-motion-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
-                lang === "ar" && "osler-content-ar"
-              )}
+              // Chrome follows the UI direction (see qbank PackCard);
+              // title/instructor/tags carry the video language below.
+              className="text-start group bg-card border border-border rounded-xl overflow-hidden hover:border-primary/40 hover:shadow-e2 osler-motion-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               {/* Thumbnail */}
               <div className="relative aspect-video bg-muted overflow-hidden">
@@ -765,11 +762,11 @@ export function VideosStudio({
 
               {/* Meta */}
               <div className="p-3">
-                <h3 className="text-sm font-semibold line-clamp-2 mb-1 group-hover:text-primary transition-colors">
+                <h3 dir="auto" lang={lang} className={cn("text-sm font-semibold line-clamp-2 mb-1 group-hover:text-primary transition-colors text-start", lang === "ar" && "osler-ar-text")}>
                   {video.title}
                 </h3>
                 {video.instructor && (
-                  <p className="text-xs text-muted-foreground line-clamp-1 mb-1.5">
+                  <p dir="auto" lang={lang} className={cn("text-xs text-muted-foreground line-clamp-1 mb-1.5 text-start", lang === "ar" && "osler-ar-text")}>
                     {video.instructor}
                   </p>
                 )}
@@ -778,6 +775,7 @@ export function VideosStudio({
                     {video.tags.slice(0, 3).map((tag) => (
                       <span
                         key={tag}
+                        dir="auto"
                         className="inline-flex items-center gap-0.5 text-2xs font-medium px-1.5 py-0.5 rounded-full bg-muted/60 text-muted-foreground border border-border"
                       >
                         <Tag className="size-2" />

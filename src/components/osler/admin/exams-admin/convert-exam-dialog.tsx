@@ -139,7 +139,7 @@ export function ConvertExamDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="sm:max-w-md p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>{t("admin.exams.convertTitle", { title: exam.title })}</DialogTitle>
           <DialogDescription>{t("admin.exams.convertBody")}</DialogDescription>

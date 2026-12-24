@@ -443,7 +443,7 @@ export function NotificationsAdmin() {
       )}
 
       <AlertDialog open={deleteTarget !== null} onOpenChange={(o) => { if (!o && !deletingId) setDeleteTarget(null); }}>
-        <AlertDialogContent>
+        <AlertDialogContent className="p-4 sm:p-6">
           <AlertDialogHeader>
             <AlertDialogTitle>{t("admin.notif.confirmDeleteTitle")}</AlertDialogTitle>
             <AlertDialogDescription>

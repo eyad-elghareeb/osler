@@ -136,7 +136,7 @@ export function MoveContentDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-md max-h-[85dvh] flex flex-col gap-0 p-0 overflow-hidden">
+      <DialogContent className="sm:max-w-md max-h-[85dvh] flex flex-col gap-0 p-0 overflow-hidden">
         <DialogHeader className="shrink-0 p-4 pb-3">
           <DialogTitle className="flex items-center gap-2 text-base">
             <FolderInput className="size-4 text-primary" />

@@ -460,7 +460,7 @@ export function CreateExamDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-lg max-h-[85dvh] overflow-y-auto">
+      <DialogContent className="sm:max-w-lg max-h-[85dvh] overflow-y-auto p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>{t("admin.exams.newTitle")}</DialogTitle>
           <DialogDescription>{t("admin.exams.newBody")}</DialogDescription>
@@ -520,7 +520,7 @@ export function EditExamDialog({
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-lg max-h-[85dvh] overflow-y-auto">
+      <DialogContent className="sm:max-w-lg max-h-[85dvh] overflow-y-auto p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>{t("admin.exams.editTitle", { title: exam.title })}</DialogTitle>
           <DialogDescription>{t("admin.exams.editBody")}</DialogDescription>

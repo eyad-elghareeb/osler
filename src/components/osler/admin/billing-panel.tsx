@@ -177,11 +177,11 @@ export function BillingPanel() {
             <h3 className="text-base font-semibold">{t("admin.billing.plans.title")}</h3>
             <p className="text-sm text-muted-foreground">{t("admin.billing.plans.desc")}</p>
           </div>
-          <div className="flex gap-2">
-            <Button variant="outline" size="sm" onClick={addPlan}>
+          <div className="flex w-full gap-2 sm:w-auto">
+            <Button variant="outline" size="sm" className="h-11 flex-1 sm:h-8 sm:flex-none" onClick={addPlan}>
               <Plus className="me-1 h-4 w-4" /> {t("admin.billing.plan.add")}
             </Button>
-            <Button size="sm" onClick={save} disabled={saving}>
+            <Button size="sm" className="h-11 flex-1 sm:h-8 sm:flex-none" onClick={save} disabled={saving}>
               {saving ? <Loader2 className="me-1 h-4 w-4 animate-spin" /> : <Save className="me-1 h-4 w-4" />}
               {t("admin.billing.save")}
             </Button>

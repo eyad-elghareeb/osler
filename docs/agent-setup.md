@@ -41,4 +41,4 @@ The teaching plan is no longer only a `curriculum` section inside `osler.config.
 
 ## See also
 
-[SELF-HOSTING.md](../SELF-HOSTING.md) · [hosting.md](hosting.md) · [hosting-costs.md](hosting-costs.md) · [deployment.md](deployment.md) · [mcp.md](mcp.md) · [docs index](README.md)
+[cloudflare-full-setup-agent.md](cloudflare-full-setup-agent.md) (full computer-use runbook) · [SELF-HOSTING.md](../SELF-HOSTING.md) · [hosting.md](hosting.md) · [hosting-costs.md](hosting-costs.md) · [deployment.md](deployment.md) · [mcp.md](mcp.md) · [docs index](README.md)

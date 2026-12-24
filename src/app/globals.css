@@ -1950,20 +1950,22 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
  * scroller's own bottom edge, which sits at the viewport bottom behind the bar.
  * A longer fade dims content that is not actually under the chrome. */
 @media (max-width: 767.98px) {
-  /* Top scroll edge. The phone header floats over the page now, so content
-   * passing beneath it fades out at the top instead of meeting a hard edge —
-   * this is what makes floating worth doing. 56px = the header's 53px plus a
-   * short lead-in. */
+  /* Top scroll edge. The phone header is a floating capsule (see
+   * .osler-mobile-topbar below), so content passing beneath it fades out at
+   * the top instead of meeting a hard edge — this is what makes floating
+   * worth doing. 70px = the capsule's bottom edge (8px gap + 54px bar)
+   * plus a short lead-in, measured from the scroller's top edge, which sits
+   * below the safe-area inset the capsule's own offset already absorbed. */
   .osler-page--fade-top {
-    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 56px);
-    mask-image: linear-gradient(to bottom, transparent 0, #000 56px);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 70px);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 70px);
   }
   /* Both edges at once: ONE mask, so the two never fight over mask-image. */
   .osler-page--fade-top.osler-page--fade-bottom {
     -webkit-mask-image: linear-gradient(
       to bottom,
       transparent 0,
-      #000 56px,
+      #000 70px,
       #000 calc(100% - 82px),
       transparent 100%
     );
@@ -1976,9 +1978,12 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
     );
   }
   /* The header floats, so the scroller runs the full height of the screen and
-   * its content starts below the bar instead of beside it. */
+   * its content starts below the capsule instead of beside it: the capsule's
+   * bottom edge (--osler-mobile-header-h, gap included) plus the same 8px
+   * of air the capsule keeps from the top edge, so the first row rests
+   * under it rather than touching it. */
   .osler-vt-content .osler-page {
-    padding-top: var(--osler-mobile-header-h, 53px);
+    padding-top: calc(var(--osler-mobile-header-h, 62px) + 0.5rem);
   }
   /* The floating header has to let the page show through it, or floating it
    * buys nothing: with blur off (the default) the chrome material is opaque, so
@@ -2028,9 +2033,12 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
  * surface needs a different value it is a different material, not a tweak of
  * this one. */
 :root {
-  /* Phone header height: h-13 (52px) + its hairline. One value, used by the
-   * floating header and by the scroller padding beneath it. */
-  --osler-mobile-header-h: 53px;
+  /* Phone header extent: the capsule's 8px top gap + h-13 (52px) + its two
+   * hairlines = 62px from the scroller's top edge to the capsule's bottom
+   * edge. One value, used by the scroller padding beneath it and by views
+   * that pad their own header (QBank home) — both add their own air on top,
+   * so neither has to know the gap/height split. */
+  --osler-mobile-header-h: 62px;
   --osler-chrome-bg: color-mix(in oklch, var(--card) 78%, transparent);
   --osler-chrome-blur: blur(20px) saturate(1.8);
   --osler-chrome-edge: 1px solid color-mix(in oklch, var(--border) 65%, transparent);
@@ -2073,6 +2081,33 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
 }
 .osler-chrome-surface[data-scrolled="true"] {
   border-bottom-color: color-mix(in oklch, var(--border) 65%, transparent);
+}
+
+/* Floating phone top bar — the bottom capsule's counterpart at the top edge:
+ * detached from every edge, stadium radius, same chrome material, hairline
+ * and depth, so the two bars read as one family. Geometry lives here rather
+ * than in the component's utilities, like .osler-tabbar: `inset-x-0` in
+ * app-shell.tsx is the no-JS floor and this unlayered rule wins over it.
+ *
+ * The top offset folds --osler-top-inset (never the raw env — AGENTS.md
+ * rule 14): on a notched phone the capsule rests 8px below the status-bar
+ * band, under the Window Controls Overlay the var collapses to 0 and the
+ * bar carries .osler-wco-bar + .osler-titlebar-safe-x so the caption
+ * controls keep their corner, and in a plain browser tab it is simply 8px
+ * of air. The side inset matches the bottom capsule's (12px), and the
+ * shadow is the tab bar's own token — a lighter one here would make the
+ * top bar read as a different, cheaper material than the bottom one.
+ * The full hairline replaces the chrome surface's scroll-edge divider:
+ * a detached capsule has an edge on every side at rest, exactly like the
+ * bottom bar, so the border no longer waits for content to slide under it
+ * (data-scrolled still thickens the material — see the blur-off rules
+ * above). */
+.osler-mobile-topbar {
+  top: calc(var(--osler-top-inset, 0px) + 0.5rem);
+  margin-inline: 0.75rem;
+  border: var(--osler-chrome-edge);
+  border-radius: 999px;
+  box-shadow: var(--osler-tabbar-shadow), var(--osler-chrome-lit);
 }
 
 /* Depth for the capsule. The app's --shadow-e3 is tuned for light surfaces and
@@ -2502,7 +2537,8 @@ html:has([data-slot="alert-dialog-overlay"][data-state="open"]) #main * {
      reduced transparency gets a solid capsule regardless of the in-app blur
      preference — the bar stays legible either way, and the preference the
      person actually set at the OS level is not silently ignored. */
-  .osler-tabbar {
+  .osler-tabbar,
+  .osler-mobile-topbar {
     background: var(--card) !important;
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
@@ -3319,6 +3355,14 @@ html.osler-ar kbd {
   direction: rtl;
   /* stylelint-disable-next-line liberty/use-logical-spec, logical-css/require-logical-keywords -- direction-scoped rule: physical right is the intended side */
   text-align: right;
+}
+
+/* Arabic content text inside a card whose chrome follows the UI direction:
+   Cairo only — direction/alignment come from dir="auto" on the text itself,
+   so an Arabic pack in an English grid keeps its reading direction without
+   flipping the card (icon, actions, chevron) against its neighbours. */
+.osler-ar-text {
+  font-family: var(--font-cairo), var(--font-geist-sans), system-ui, sans-serif;
 }
 
 /* Content bodies marked lang="ar" (via dirForContent + the lang attribute on

@@ -72,12 +72,12 @@ function FilterSelect({
   options: Array<{ value: string; label: string }>;
 }) {
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex min-w-[calc(50%-0.375rem)] flex-1 flex-col gap-1 sm:min-w-0 sm:flex-none">
       <Label htmlFor={id} className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">
         {label}
       </Label>
       <Select value={value} onValueChange={onChange}>
-        <SelectTrigger id={id} size="sm" className="w-auto min-w-28">
+        <SelectTrigger id={id} size="sm" className="h-11 w-full min-w-28 sm:h-8 sm:w-auto">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -471,6 +471,7 @@ export function UsersTable() {
                       <Button
                         variant="ghost"
                         size="iconSm"
+                        className="size-11 sm:size-7"
                         aria-label={t("admin.users.moreActions")}
                         title={t("admin.users.moreActions")}
                       >
@@ -521,7 +522,7 @@ export function UsersTable() {
       {/* Pagination */}
       {totalPages > 1 && (
         <div className="mt-4 flex items-center justify-center gap-2">
-          <Button variant="outline" size="iconSm" onClick={() => { haptic("selection"); setPage((p) => Math.max(1, p - 1)); }} disabled={page === 1} aria-label={t("common.previous")}>
+          <Button variant="outline" size="iconSm" className="size-11 sm:size-9" onClick={() => { haptic("selection"); setPage((p) => Math.max(1, p - 1)); }} disabled={page === 1} aria-label={t("common.previous")}>
             <ChevronLeft className={cn("size-4", rtl && "rtl-flip-x")} />
           </Button>
           <span className="text-sm text-muted-foreground tabular-nums">
@@ -530,7 +531,7 @@ export function UsersTable() {
             </span>
             <span className="sm:hidden">{page} / {totalPages}</span>
           </span>
-          <Button variant="outline" size="iconSm" onClick={() => { haptic("selection"); setPage((p) => Math.min(totalPages, p + 1)); }} disabled={page === totalPages} aria-label={t("common.next")}>
+          <Button variant="outline" size="iconSm" className="size-11 sm:size-9" onClick={() => { haptic("selection"); setPage((p) => Math.min(totalPages, p + 1)); }} disabled={page === totalPages} aria-label={t("common.next")}>
             <ChevronRight className={cn("size-4", rtl && "rtl-flip-x")} />
           </Button>
         </div>
@@ -576,7 +577,7 @@ export function UsersTable() {
 
       {/* Reset password dialog */}
       <AlertDialog open={!!resetTarget} onOpenChange={(o) => { if (!o) { setResetTarget(null); setNewPassword(""); }}}>
-        <AlertDialogContent>
+        <AlertDialogContent className="p-4 sm:p-6">
           <AlertDialogHeader>
             <AlertDialogTitle>{t("admin.users.resetPassword")}</AlertDialogTitle>
             <AlertDialogDescription>
@@ -609,7 +610,7 @@ export function UsersTable() {
 
       {/* Delete confirmation dialog */}
       <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <AlertDialogContent>
+        <AlertDialogContent className="p-4 sm:p-6">
           <AlertDialogHeader>
             <AlertDialogTitle>{t("admin.users.deleteUser")}</AlertDialogTitle>
             <AlertDialogDescription>
@@ -632,7 +633,7 @@ export function UsersTable() {
       {/* Role change confirmation — privilege grants are one click away in
           the row menu, so they confirm like every other consequential act. */}
       <AlertDialog open={!!roleTarget} onOpenChange={(o) => !o && setRoleTarget(null)}>
-        <AlertDialogContent>
+        <AlertDialogContent className="p-4 sm:p-6">
           <AlertDialogHeader>
             <AlertDialogTitle>{t("admin.users.confirmRoleTitle")}</AlertDialogTitle>
             <AlertDialogDescription>

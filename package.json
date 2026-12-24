@@ -86,6 +86,7 @@
     "test:ui": "node scripts/e2e/suite.mjs",
     "test:ui:coverage": "node scripts/e2e/coverage.mjs",
     "test:ui:sweep": "node scripts/e2e/suite.mjs --only sweep --strict",
+    "test:ui:overflow": "node scripts/e2e/mobile-overflow.mjs",
     "test:ui:helpers": "node --test scripts/e2e/lib/helpers.test.mjs",
     "test:ui:audit-assertions": "node scripts/e2e/audit-conditional-assertions.mjs",
     "test:metrics": "node scripts/test-metrics.mjs",
@@ -310,7 +311,8 @@
     "test:roving-focus": "node scripts/test-roving-focus.mjs",
     "build:bundle-mapper": "esbuild src/lib/osler/banks/bundle.ts --bundle --platform=node --format=esm --outfile=out/bundle-mapper.mjs --log-level=error",
     "test:bundle-import": "node scripts/test-bundle-import.mjs",
-    "test:d1-banks-ui": "node scripts/test-d1-banks-ui.mjs"
+    "test:d1-banks-ui": "node scripts/test-d1-banks-ui.mjs",
+    "trial:local-instance": "node scripts/local-instance-trial.mjs"
   },
   "dependencies": {
     "@milkdown/crepe": "^7.22.1",

@@ -200,8 +200,8 @@ export function PipelinePanel() {
             {report.items.length === 0 ? (
               <EmptyState icon={CheckCircle2} title={t("admin.pipeline.empty")} description={t("admin.pipeline.emptyHint")} />
             ) : (
-              <div className="overflow-x-auto rounded-lg border border-border">
-                <table className="w-full text-sm">
+              <div className="overflow-x-auto osler-scroll-x rounded-lg border border-border">
+                <table className="w-full min-w-[30rem] text-sm">
                   <thead className="bg-muted/40 text-start">
                     <tr>
                       <th className="p-2 font-medium">{t("admin.pipeline.col.file")}</th>

@@ -380,7 +380,9 @@ export function AnalyticsDashboard() {
         value={tab}
         options={TABS.map((id) => ({ value: id, label: t(`admin.analytics.tab.${id}` as const), icon: id === "usage" ? BarChart3 : id === "performance" ? Gauge : Users }))}
         onChange={(next) => { haptic("selection"); setTab(next); }}
-        className="w-full sm:w-auto"
+        // Three Arabic tab labels overflow a 390px row at natural width;
+        // let the segments share the row and wrap instead of clipping.
+        className="w-full sm:w-auto [&>*]:min-w-0 [&>*]:flex-1 sm:[&>*]:flex-none"
       />
 
       <AnimatePresence mode="wait" initial={false}>

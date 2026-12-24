@@ -198,7 +198,7 @@ export function ContentDiff({ id }: ContentDiffProps) {
 
       {/* Reject dialog */}
       <AlertDialog open={rejectOpen} onOpenChange={(o) => { if (!o) setRejectOpen(false); }}>
-        <AlertDialogContent>
+        <AlertDialogContent className="p-4 sm:p-6">
           <AlertDialogHeader>
             <AlertDialogTitle>{t("admin.review.confirmReject")}</AlertDialogTitle>
             <AlertDialogDescription>{t("admin.review.reason")}</AlertDialogDescription>
