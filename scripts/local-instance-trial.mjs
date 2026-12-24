@@ -26,10 +26,31 @@
  *    exams 0002 (pre-cohort), seeded with a legacy admin, student and sync
  *    document, then migrated to head with the shipped config and served:
  *    the legacy student still logs in and still reads their sync data.
+ * 5. **Side workers and wiring.** The email relay and the AI worker run
+ *    locally on their shipped configs: relay auth refuses anonymous sends
+ *    and admits the shared token as far as validation (no Gmail credentials
+ *    exist here, so no SMTP is ever attempted); the AI worker refuses a
+ *    missing token and a contract mismatch, serves its catalogues, stores
+ *    an instance provider key encrypted in the instance database without
+ *    ever returning it, and refuses a student-funded chat rather than
+ *    borrowing the instance key. Then all three workers run in one local
+ *    multi-worker dev session with the service bindings an instance would
+ *    uncomment, and the main worker reports both side workers reachable
+ *    through its admin routes. The native Instance Manager's own health
+ *    code (`osler-core`) is pointed at the same local instance when cargo
+ *    is available.
+ * 6. **Backup and restore.** The populated fresh instance is backed up
+ *    with the shipped logical-backup script (`--local --persist-to`),
+ *    restored into a new local state directory, and served: account, sync
+ *    record and exam come back, the AI instance key survives (its table
+ *    is runtime-created, not migrated), and the instance config, pack
+ *    body and qid search are absent — D1 backup carries no R2 objects,
+ *    which is the explicit limit this section pins down.
  *
  * Everything lives in one temp directory, deleted on success (`--keep`
- * keeps it and prints the path). The only file touched in the tree is
- * `cloudflare/worker/.dev.vars` (gitignored), restored byte-for-byte after.
+ * keeps it and prints the path). The only files touched in the tree are
+ * the three workers' `.dev.vars` (gitignored), restored byte-for-byte
+ * after.
  *
  * What this cannot prove is listed in docs/local-instance-trial.md — real
  * D1/R2 quotas and latency, DNS/TLS, Google/Turnstile/email on a real
@@ -42,10 +63,12 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pbkdf2Sync, randomBytes } from "node:crypto";
 
-const CLAIM = "runs: a fresh local instance and a pre-cohort upgrade through the real wrangler CLI and dev server over HTTP";
+const CLAIM = "runs: a fresh local instance, a pre-cohort upgrade, the email/AI side workers wired to it, and a D1 backup/restore, through the real wrangler CLI and dev servers over HTTP";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WORKER = join(ROOT, "cloudflare", "worker");
+const EMAIL_WORKER = join(ROOT, "cloudflare", "email-worker");
+const AI_WORKER = join(ROOT, "cloudflare", "ai-worker");
 const WRANGLER = join(WORKER, "node_modules", ".bin", "wrangler");
 const KEEP = process.argv.includes("--keep");
 const ORIGIN = "http://localhost:3000";
@@ -111,11 +134,14 @@ function d1Execute(db, persist, sql, config) {
   return wrangler(args);
 }
 
-async function startDev(persist, port) {
+async function startDev(persist, port, { cwd = WORKER, configs = [], healthPath = "/v1/health", healthHeaders = {} } = {}) {
   const child = spawn(
     WRANGLER,
-    ["dev", "--local", "--persist-to", persist, "--port", String(port), "--ip", "127.0.0.1"],
-    { cwd: WORKER, env, stdio: ["ignore", "pipe", "pipe"] },
+    [
+      "dev", "--local", "--persist-to", persist, "--port", String(port), "--ip", "127.0.0.1",
+      ...configs.flatMap((config) => ["--config", config]),
+    ],
+    { cwd, env, stdio: ["ignore", "pipe", "pipe"] },
   );
   let log = "";
   child.stdout.on("data", (d) => { log += d; });
@@ -123,15 +149,22 @@ async function startDev(persist, port) {
   const base = `http://127.0.0.1:${port}`;
   const deadline = Date.now() + 600_000;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new Error(`wrangler dev exited ${child.exitCode}:\n${log.slice(-3000)}`);
+    if (child.exitCode !== null) throw new Error(`wrangler dev exited ${child.exitCode}:\n${logTail(log)}`);
     try {
-      const res = await fetch(`${base}/v1/health`, { signal: AbortSignal.timeout(3000) });
+      const res = await fetch(`${base}${healthPath}`, { headers: healthHeaders, signal: AbortSignal.timeout(3000) });
       if (res.ok) return { child, base, log: () => log };
     } catch { /* not up yet */ }
     await new Promise((r) => setTimeout(r, 1000));
   }
   child.kill("SIGKILL");
-  throw new Error(`wrangler dev did not answer /v1/health in 600s:\n${log.slice(-3000)}`);
+  throw new Error(`wrangler dev did not answer ${healthPath} in 600s:\n${logTail(log)}`);
+}
+
+// The tail of a dev log is health-poll spam; the reason a worker failed to
+// start is in the error lines above it.
+function logTail(log) {
+  const errors = log.split("\n").filter((line) => /error|✘|not connected/i.test(line)).slice(-10);
+  return [...errors, "…", ...log.split("\n").slice(-15)].join("\n").slice(-3000);
 }
 
 async function stopDev(dev) {
@@ -144,13 +177,14 @@ async function stopDev(dev) {
   if (dev.child.exitCode === null) dev.child.kill("SIGKILL");
 }
 
-async function call(base, method, path, { body, token } = {}) {
+async function call(base, method, path, { body, token, headers = {} } = {}) {
   const res = await fetch(`${base}${path}`, {
     method,
     headers: {
       origin: ORIGIN,
       ...(body !== undefined ? { "content-type": "application/json" } : {}),
       ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...headers,
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(180_000),
@@ -166,12 +200,37 @@ function freePort() {
 }
 
 const tmp = mkdtempSync(join(tmpdir(), "osler-local-trial-"));
-const devVarsPath = join(WORKER, ".dev.vars");
-const devVarsBefore = existsSync(devVarsPath) ? readFileSync(devVarsPath) : null;
+// Every worker's .dev.vars is written for the trial and restored
+// byte-for-byte afterwards, whatever was there before.
+const devVarsFiles = [WORKER, EMAIL_WORKER, AI_WORKER].map((dir) => {
+  const path = join(dir, ".dev.vars");
+  return { path, before: existsSync(path) ? readFileSync(path) : null };
+});
 let dev = null;
+const sideDevs = [];
+const tempFiles = [];
+
+// Shared secrets for the side workers, generated here and dead with the
+// scratch directory. The email relay deliberately gets no Gmail
+// credentials: nothing in this trial may attempt a real SMTP connection.
+const EMAIL_TOKEN = b64url(randomBytes(32));
+const AI_TOKEN = b64url(randomBytes(32));
+const emailPort = freePort();
 
 try {
-  writeFileSync(devVarsPath, `JWT_SECRET=${b64url(randomBytes(48))}\n`);
+  writeFileSync(join(WORKER, ".dev.vars"), [
+    `JWT_SECRET=${b64url(randomBytes(48))}`,
+    `EMAIL_WORKER_URL=http://127.0.0.1:${emailPort}`,
+    `EMAIL_WORKER_TOKEN=${EMAIL_TOKEN}`,
+    `AI_WORKER_TOKEN=${AI_TOKEN}`,
+    "",
+  ].join("\n"));
+  writeFileSync(join(EMAIL_WORKER, ".dev.vars"), `EMAIL_TOKEN=${EMAIL_TOKEN}\n`);
+  writeFileSync(join(AI_WORKER, ".dev.vars"), [
+    `AI_WORKER_TOKEN=${AI_TOKEN}`,
+    `AI_KEY_ENCRYPTION_KEY=${b64url(randomBytes(32))}`,
+    "",
+  ].join("\n"));
   console.log(`local instance trial — scratch ${tmp}\n`);
 
   // ── 1. Fresh instance: every migration chain from zero ──────────────────
@@ -442,10 +501,236 @@ try {
     `status ${legacyCohort.status} ${legacyCohort.text.slice(0, 160)}`);
   await stopDev(dev);
   dev = null;
+
+  // ── 5. Side workers: email relay and AI worker, then wired together ────
+  console.log("\nside workers (email relay + AI worker, shipped configs, local only):");
+  const aiHeaders = { "x-osler-ai-token": AI_TOKEN, "x-osler-ai-contract": "1" };
+
+  const emailDev = await startDev(join(tmp, "email"), emailPort, { cwd: EMAIL_WORKER, healthPath: "/health" });
+  sideDevs.push(emailDev);
+  const emailHealth = await call(emailDev.base, "GET", "/health");
+  check("email relay health, no Gmail identity configured",
+    emailHealth.status === 200 && emailHealth.json?.ok === true && emailHealth.json?.from === null,
+    `status ${emailHealth.status} ${emailHealth.text.slice(0, 120)}`);
+  const anonSend = await call(emailDev.base, "POST", "/send", {
+    body: { to: "trial@example.invalid", subject: "x", text: "y" },
+  });
+  check("email relay refuses an anonymous send", anonSend.status === 401, `status ${anonSend.status}`);
+  const anonBatch = await call(emailDev.base, "POST", "/batch", {
+    body: { messages: [{ to: "trial@example.invalid", subject: "x", text: "y" }] },
+  });
+  check("email relay refuses an anonymous batch", anonBatch.status === 401, `status ${anonBatch.status}`);
+  // The shared token admitted, validation refuses the empty fields — the
+  // furthest this can go locally: with no Gmail credentials configured, no
+  // SMTP connection is attempted and no mail can leave this machine.
+  const tokenSend = await call(emailDev.base, "POST", "/send", {
+    token: EMAIL_TOKEN, body: { to: "not-an-address", subject: "", text: "" },
+  });
+  check("email relay admits the shared token to validation (no SMTP attempted)",
+    tokenSend.status === 400, `status ${tokenSend.status} ${tokenSend.text.slice(0, 120)}`);
+
+  const aiDev = await startDev(fresh, freePort(), {
+    cwd: AI_WORKER, healthPath: "/health", healthHeaders: aiHeaders,
+  });
+  sideDevs.push(aiDev);
+  const aiAnon = await call(aiDev.base, "GET", "/health");
+  check("AI worker refuses a missing token", aiAnon.status === 401, `status ${aiAnon.status}`);
+  const aiContract = await call(aiDev.base, "GET", "/health", {
+    headers: { "x-osler-ai-token": AI_TOKEN },
+  });
+  check("AI worker refuses a contract mismatch", aiContract.status === 426, `status ${aiContract.status}`);
+  const aiHealth = await call(aiDev.base, "GET", "/health", { headers: aiHeaders });
+  check("AI worker health with key store configured",
+    aiHealth.status === 200 && aiHealth.json?.ok === true && aiHealth.json?.keyStore === true,
+    `status ${aiHealth.status} ${aiHealth.text.slice(0, 120)}`);
+  const aiModels = await call(aiDev.base, "GET", "/models", { headers: aiHeaders });
+  check("AI worker serves its model catalogue",
+    aiModels.status === 200 && (aiModels.json?.models ?? []).length > 0,
+    `status ${aiModels.status} models ${(aiModels.json?.models ?? []).length}`);
+  const fakeKey = "trial-fake-provider-key-never-real";
+  const keyPut = await call(aiDev.base, "PUT", "/keys/instance", {
+    headers: aiHeaders, body: { provider: "google", apiKey: fakeKey },
+  });
+  check("AI worker stores an instance provider key", keyPut.status === 200, `status ${keyPut.status}`);
+  const keyList = await call(aiDev.base, "GET", "/keys/instance", { headers: aiHeaders });
+  check("AI worker lists the provider without returning the key",
+    keyList.status === 200 && (keyList.json?.providers ?? []).includes("google") && !keyList.text.includes(fakeKey),
+    `status ${keyList.status} ${keyList.text.slice(0, 120)}`);
+  const studentChat = await call(aiDev.base, "POST", "/chat", {
+    headers: aiHeaders,
+    body: {
+      contract: 1, userId: studentId ?? "trial-student", funding: "student", feature: "trial",
+      provider: "google", model: "google/gemini-3.5-flash-lite",
+      body: { messages: [{ role: "user", content: "ping" }] }, stream: false, gateway: null,
+      cache: { enabled: false }, logPayloads: false,
+    },
+  });
+  check("student-funded chat refuses rather than borrowing the instance key",
+    studentChat.status === 409 && studentChat.json?.error === "no_key",
+    `status ${studentChat.status} ${studentChat.text.slice(0, 160)}`);
+  await stopDev(aiDev);
+
+  // All three workers in one local multi-worker session, with the service
+  // bindings an instance uncomments in the shipped config. The generated
+  // main config is the shipped file with the two bindings appended,
+  // byte-identical otherwise. It lives in the worker directory (deleted
+  // afterwards) because wrangler resolves `.dev.vars` and the relative
+  // `main`/`migrations_dir` paths from the config's own directory — a
+  // config in the scratch dir silently loses the main worker's secrets.
+  // The standalone email relay stops first: two local dev processes
+  // registering the same worker name leave the binding [not connected].
+  console.log("\nwired together (multi-worker dev, service bindings):");
+  await stopDev(emailDev);
+  const shippedToml = readFileSync(join(WORKER, "wrangler.toml"), "utf8");
+  const wiredConfig = join(WORKER, "wrangler.trial.toml");
+  tempFiles.push(wiredConfig);
+  writeFileSync(wiredConfig, `${shippedToml}\n[[services]]\nbinding = "AI_SERVICE"\nservice = "osler-ai"\n\n[[services]]\nbinding = "EMAIL"\nservice = "osler-email"\n`);
+  dev = await startDev(fresh, freePort(), {
+    configs: [wiredConfig, join(AI_WORKER, "wrangler.toml"), join(EMAIL_WORKER, "wrangler.toml")],
+  });
+  const wiredAdminLogin = await call(dev.base, "POST", "/v1/auth/login", {
+    body: { identifier: ADMIN.username, password: ADMIN.password },
+  });
+  check("admin logs in on the wired instance", wiredAdminLogin.status === 200, `status ${wiredAdminLogin.status}`);
+  const wiredAdmin = wiredAdminLogin.json?.token;
+  const aiStatus = await call(dev.base, "GET", "/v1/admin/ai/status", { token: wiredAdmin });
+  check("main worker reaches the AI worker over the service binding",
+    aiStatus.status === 200 && aiStatus.json?.binding === true && aiStatus.json?.reachable === true
+      && (aiStatus.json?.instanceProviders ?? []).includes("google"),
+    `status ${aiStatus.status} ${aiStatus.text.slice(0, 200)}`);
+  const adminModels = await call(dev.base, "GET", "/v1/admin/ai/models", { token: wiredAdmin });
+  check("admin model catalogue comes from the AI worker",
+    adminModels.status === 200 && (adminModels.json?.models ?? []).length > 0,
+    `status ${adminModels.status} models ${(adminModels.json?.models ?? []).length}`);
+  const emailStatus = await call(dev.base, "GET", "/v1/admin/email", { token: wiredAdmin });
+  check("main worker reaches the email relay over the service binding",
+    emailStatus.status === 200 && emailStatus.json?.relayHealth?.ok === true,
+    `status ${emailStatus.status} ${emailStatus.text.slice(0, 200)}`);
+
+  // The native Instance Manager's own health code against this instance.
+  // The GUI cannot run headless here; osler-core is the code its Cloud
+  // screen calls. Without cargo this step is an explicit skip, not a pass.
+  const cargo = spawnSync("cargo", [
+    "test", "--offline", "--manifest-path", join(ROOT, "crates", "osler-core", "Cargo.toml"),
+    "health::tests::trial_instance_answers_health_when_asked", "--", "--exact", "--nocapture",
+  ], {
+    env: {
+      ...env,
+      PATH: `${join(process.env.HOME ?? "", ".cargo", "bin")}:${env.PATH ?? ""}`,
+      OSLER_TRIAL_WORKER_URL: dev.base,
+    },
+    encoding: "utf8", timeout: 900_000,
+  });
+  if (cargo.error?.code === "ENOENT") {
+    console.log("  skip native osler-core health — cargo not available on this machine");
+  } else {
+    check("native osler-core health check answers against the local instance",
+      cargo.status === 0 && `${cargo.stdout ?? ""}`.includes("1 passed"),
+      cargo.status === 0 ? "" : `${cargo.stdout ?? ""}\n${cargo.stderr ?? ""}`.slice(-400));
+  }
+  await stopDev(dev);
+  dev = null;
+  await stopDev(emailDev);
+
+  // ── 6. Backup and restore of the populated instance ────────────────────
+  console.log("\nbackup/restore (logical D1 backup of the fresh instance, restored and served):");
+  const backupScript = join(ROOT, "scripts", "d1-logical-backup.mjs");
+  function backupTool(args) {
+    const res = spawnSync(process.execPath, [backupScript, ...args], {
+      cwd: ROOT, env, encoding: "utf8", timeout: 900_000,
+    });
+    return { ok: res.status === 0, out: `${res.stdout ?? ""}\n${res.stderr ?? ""}` };
+  }
+  const coreBackup = join(tmp, "backup-core");
+  const examsBackup = join(tmp, "backup-exams");
+  const coreBackupRun = backupTool([
+    "backup", "--database", "osler-cloud", "--migrations", "cloudflare/worker/migrations",
+    "--output", coreBackup, "--local", "--persist-to", fresh,
+  ]);
+  check("logical backup of the core database", coreBackupRun.ok, coreBackupRun.ok ? "" : coreBackupRun.out.slice(-400));
+  const coreManifest = coreBackupRun.ok
+    ? JSON.parse(readFileSync(join(coreBackup, "manifest.json"), "utf8"))
+    : { tables: [], tableRowCounts: {} };
+  check("core backup carries the runtime AI key tables",
+    coreManifest.tables.includes("ai_instance_keys") && coreManifest.tableRowCounts.ai_instance_keys === 1,
+    `tables ${coreManifest.tables.length}`);
+  const examsBackupRun = backupTool([
+    "backup", "--database", "osler-exams", "--migrations", "cloudflare/worker/migrations-exams",
+    "--output", examsBackup, "--local", "--persist-to", fresh,
+  ]);
+  check("logical backup of the exams database", examsBackupRun.ok, examsBackupRun.ok ? "" : examsBackupRun.out.slice(-400));
+
+  const restored = join(tmp, "restored");
+  const coreRestoreRun = backupTool([
+    "restore", "--database", "osler-cloud", "--migrations", "cloudflare/worker/migrations",
+    "--backup", coreBackup, "--local", "--persist-to", restored,
+  ]);
+  check("core restore into a new local state directory", coreRestoreRun.ok,
+    coreRestoreRun.ok ? "" : coreRestoreRun.out.slice(-400));
+  const examsRestoreRun = backupTool([
+    "restore", "--database", "osler-exams", "--migrations", "cloudflare/worker/migrations-exams",
+    "--backup", examsBackup, "--local", "--persist-to", restored,
+  ]);
+  check("exams restore into a new local state directory", examsRestoreRun.ok,
+    examsRestoreRun.ok ? "" : examsRestoreRun.out.slice(-400));
+
+  dev = await startDev(restored, freePort());
+  const restoredLogin = await call(dev.base, "POST", "/v1/auth/login", {
+    body: { identifier: STUDENT.username, password: STUDENT.password },
+  });
+  check("student logs in on the restored instance", restoredLogin.status === 200, `status ${restoredLogin.status}`);
+  const restoredToken = restoredLogin.json?.token;
+  const restoredSync = await call(dev.base, "GET", "/v1/sync", { token: restoredToken });
+  check("sync record survives backup/restore",
+    restoredSync.status === 200 && restoredSync.json?.qbank?.records?.["trial-q1"]?.correct === 1,
+    `status ${restoredSync.status}`);
+  // The explicit limit, in three places: D1 backup carries no R2 objects.
+  // The instance config document, the pack body and the search index built
+  // from pack bodies all live in the CONTENT bucket, so none of them come
+  // back with the databases. They return through the CONTENT_BACKUP bucket
+  // copy, a separate procedure — the trial asserts their absence rather
+  // than implying a D1 restore is a whole-instance restore.
+  const restoredConfig = await call(dev.base, "GET", "/v1/config");
+  check("instance config absent after D1-only restore (config lives in R2)",
+    !restoredConfig.text.includes("Osler Local Trial"),
+    `status ${restoredConfig.status}`);
+  const restoredExams = await call(dev.base, "GET", "/v1/exams", { token: restoredToken });
+  check("exam survives backup/restore",
+    restoredExams.status === 200 && restoredExams.text.includes(examId ?? "∅"),
+    `status ${restoredExams.status} ${restoredExams.text.slice(0, 160)}`);
+  const restoredSearch = await call(dev.base, "GET", "/v1/search?q=1042", { token: restoredToken });
+  check("qid search empty after D1-only restore (index is built from R2 bodies)",
+    restoredSearch.status === 200 && !(restoredSearch.json?.items ?? []).some((i) => i.qid === "1042"),
+    `status ${restoredSearch.status} ${restoredSearch.text.slice(0, 160)}`);
+  const restoredPack = await call(dev.base, "GET", "/v1/content/qbank/cardiology/questions.json", { token: restoredToken });
+  check("pack body absent after D1-only restore (R2 is a separate backup)",
+    restoredPack.status !== 200 || !restoredPack.text.includes("q-cardio-1"),
+    `status ${restoredPack.status}`);
+  await stopDev(dev);
+  dev = null;
+
+  const restoredAi = await startDev(restored, freePort(), {
+    cwd: AI_WORKER, healthPath: "/health", healthHeaders: aiHeaders,
+  });
+  sideDevs.push(restoredAi);
+  const restoredKeys = await call(restoredAi.base, "GET", "/keys/instance", { headers: aiHeaders });
+  check("AI instance key survives backup/restore",
+    restoredKeys.status === 200 && (restoredKeys.json?.providers ?? []).includes("google")
+      && !restoredKeys.text.includes(fakeKey),
+    `status ${restoredKeys.status} ${restoredKeys.text.slice(0, 120)}`);
+  const keyDelete = await call(restoredAi.base, "DELETE", "/keys/instance", {
+    headers: aiHeaders, body: { provider: "google" },
+  });
+  check("AI worker deletes the restored instance key", keyDelete.status === 200, `status ${keyDelete.status}`);
+  await stopDev(restoredAi);
 } finally {
   await stopDev(dev);
-  if (devVarsBefore) writeFileSync(devVarsPath, devVarsBefore);
-  else rmSync(devVarsPath, { force: true });
+  for (const side of sideDevs) await stopDev(side);
+  for (const { path, before } of devVarsFiles) {
+    if (before) writeFileSync(path, before);
+    else rmSync(path, { force: true });
+  }
+  for (const path of tempFiles) rmSync(path, { force: true });
   if (KEEP) console.log(`\nkept scratch at ${tmp}`);
   else rmSync(tmp, { recursive: true, force: true });
 }
