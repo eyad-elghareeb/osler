@@ -507,30 +507,90 @@ export const qbankSpec = {
       covers: ["/qbank", "/qbank/history"],
       route: "/qbank",
       async run({ page, waitForText }) {
+        // This flow used to take 440s and report "answered 15" for a
+        // six-question session in which exactly one answer registered. The
+        // player keeps the neighbouring questions mounted beside the current
+        // one, rendered non-interactive, so the first [role="radio"] in the
+        // DOM is a disabled choice of a question that is not on screen:
+        // every click on it waited out Playwright's 30s default timeout,
+        // a .catch(() => {}) swallowed the failure, and `answered` was
+        // incremented anyway. Fourteen swallowed timeouts is the 440s, and
+        // the score at the end was real, which is why nobody looked.
+        // So: only a visible, enabled choice is clicked, every click has a
+        // short timeout and no catch, an answer counts only once the choice
+        // reads aria-checked, and the loop is bounded by the session's own
+        // counter instead of a guessed fifteen.
         await page.goto(`${BASE}/qbank/?uid=${PACK}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-        const start = page.getByRole("button", { name: /^\s*(start quiz|start session|start|ابدأ)\s*$/i }).first();
+        const start = page.locator('[data-walkthrough="launch-start"]').first();
         await start.waitFor({ timeout: 90_000 });
-        await start.click();
-        // The launch panel asks for a mode; Tutor is the default the picker
-        // shows, and starting again commits the session.
-        const confirm = page.getByRole("button", { name: /^\s*(start quiz|start session|ابدأ)\s*$/i }).first();
-        if (await confirm.count()) await confirm.click().catch(() => {});
-        await page.waitForTimeout(1_000);
+        await start.click({ timeout: 10_000 });
+        const counter = async () => {
+          const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+          const match = text.match(/question\s+(\d+)\s+of\s+(\d+)/i) || text.match(/سؤال\s+(\d+)\s+من\s+(\d+)/i);
+          return match ? { at: Number(match[1]), total: Number(match[2]) } : null;
+        };
+        const choices = page.locator('[role="radio"]:visible:not([disabled])');
+        await choices.first().waitFor({ timeout: 60_000 });
+        const opening = await counter();
+        if (!opening) throw new Error("the session shows no question counter, so its length cannot bound the answering loop");
         let answered = 0;
-        for (let i = 0; i < 15; i++) {
-          const option = page.locator('[role="radio"], [role="option"]').first();
-          if (!(await option.count())) break;
-          await option.click().catch(() => {});
+        for (let step = 0; step < opening.total; step++) {
+          const before = await counter();
+          if (!before) throw new Error(`the question counter vanished after ${answered} answer(s)`);
+          const option = choices.first();
+          if (!(await option.count())) {
+            throw new Error(`question ${before.at} of ${before.total} shows no enabled choice to answer`);
+          }
+          // Checked choices before the click, so registration is a change
+          // and not a leftover: the neighbouring panels keep earlier answers
+          // mounted and checked, and "some choice is checked" would pass on
+          // those alone.
+          const checkedBefore = await page.locator('[role="radio"][aria-checked="true"]').count();
+          await option.click({ timeout: 5_000 });
+          // The answer counts when the choice says it registered, not when
+          // the click was dispatched: a click the app ignored is the exact
+          // failure the swallowed timeouts hid.
+          const registered = await page
+            .waitForFunction(
+              (beforeCount) =>
+                document.querySelectorAll('[role="radio"][aria-checked="true"]').length > beforeCount,
+              checkedBefore,
+              { timeout: 5_000 },
+            )
+            .then(() => true)
+            .catch(() => false);
+          if (!registered) {
+            throw new Error(`answering question ${before.at} of ${before.total} registered nothing: no choice reads aria-checked after the click`);
+          }
           answered += 1;
-          await page.waitForTimeout(350);
-          const next = page.getByRole("button", { name: /^\s*(next|next question|التالي)\s*$/i }).first();
-          if (await next.count()) await next.click().catch(() => {});
-          await page.waitForTimeout(250);
+          if (before.at >= before.total) break;
+          const next = page.locator('[data-walkthrough="qbank-next"]:visible').first();
+          if (!(await next.count())) {
+            throw new Error(`no Next control on question ${before.at} of ${before.total} after answering it`);
+          }
+          await next.click({ timeout: 5_000 });
+          const advanced = await page
+            .waitForFunction(
+              (at) => {
+                const text = document.body.innerText.replace(/\s+/g, " ");
+                const match = text.match(/question\s+(\d+)\s+of\s+\d+/i) || text.match(/سؤال\s+(\d+)\s+من\s+\d+/i);
+                return match !== null && Number(match[1]) > at;
+              },
+              before.at,
+              { timeout: 5_000 },
+            )
+            .then(() => true)
+            .catch(() => false);
+          if (!advanced) {
+            throw new Error(`Next on question ${before.at} of ${before.total} did not advance the session`);
+          }
         }
-        if (!answered) throw new Error("no answer options appeared in the session");
-        const submit = page.getByRole("button", { name: /submit all|end test|submit|finish|إنهاء/i }).first();
+        if (answered !== opening.total) {
+          throw new Error(`answered ${answered} of ${opening.total} questions before the session ended`);
+        }
+        const submit = page.locator('[data-walkthrough="qbank-next"]:visible').first();
         if (!(await submit.count())) throw new Error(`no submit control after ${answered} answer(s)`);
-        await submit.click();
+        await submit.click({ timeout: 5_000 });
         // Not conditional: an absent confirmation has to fail here rather
         // than skip the check, which is how this flow passed on a tree with no
         // data-origin at all.
@@ -542,10 +602,11 @@ export const qbankSpec = {
         }
         await assertDialogOrigin(submitDialog, "the submit confirmation");
         const dialogConfirm = submitDialog.getByRole("button", { name: /submit|end|finish|إنهاء/i }).first();
-        if (await dialogConfirm.count()) await dialogConfirm.click().catch(() => {});
+        if (!(await dialogConfirm.count())) throw new Error("the submit confirmation has no confirm control");
+        await dialogConfirm.click({ timeout: 5_000 });
         const text = await waitForText(page, /%|score|correct|النتيجة/i, { timeout: 30_000 });
         if (!/%|\d+\s*\/\s*\d+/.test(text)) throw new Error(`no score on the result screen: ${text.slice(0, 240)}`);
-        return `answered ${answered}, score shown`;
+        return `answered ${answered} of ${opening.total}, score shown`;
       },
     },
     {

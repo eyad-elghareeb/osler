@@ -24,6 +24,26 @@ settings provider now exposes `hydrated` so the paid default cannot fire
 over a stored explicit "off" before the persisted settings are read.
 Canonical detail: [plan-limits.md](./plan-limits.md).
 
+## QBank session flow: 440s of swallowed click timeouts
+
+The UI suite's session flow (`scripts/e2e/specs/qbank.spec.mjs`, "a session
+starts, takes answers and reports a score") took 440.6s locally and reported
+"answered 15" for a six-question session in which exactly one answer had
+registered. The player keeps neighbouring questions mounted beside the
+current one, rendered non-interactive, so the first `[role="radio"]` in the
+DOM is a disabled choice of a question that is not on screen; each click on
+it waited out Playwright's 30s default timeout, a `.catch(() => {})`
+swallowed the failure, and the counter incremented anyway. Fourteen
+swallowed timeouts were the 440s, and the final score was real, which is
+why the flow stayed green. The flow now clicks only a visible, enabled
+choice, with a 5s timeout and no catch; an answer counts only when the
+checked-choice count rises after the click (earlier answers stay mounted
+and checked in the neighbouring panels, so "some choice is checked" would
+pass on leftovers); Next must advance the session counter; and the loop is
+bounded by that counter instead of a guessed fifteen. Measured on the same
+local build: 440.6s → 19.0s, "answered 6 of 6", and a mutated selector
+pointed at disabled choices fails explicitly instead of passing slowly.
+
 ## CI cost: the sweep wait and duplicated gates
 
 The paint wait (`scripts/e2e/lib/paint.mjs`) schedules its reads instead
