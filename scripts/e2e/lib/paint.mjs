@@ -131,6 +131,17 @@ function samePaint(a, b) {
  * `read`, `sleep` and `now` are injectable so the timing contract - settle
  * floor honoured, cap honoured, slow paint waited for, blank paint not
  * waited on forever - is tested without a browser.
+ *
+ * The reads are scheduled, not just spaced. Spacing alone (read, sleep the
+ * interval, read again) put the first possible verdict one interval past
+ * the settle floor - 900ms of settle became a 1000ms wait on every fast
+ * route, six `painted` evaluations deep - and the sweep pays that per shot,
+ * 126 times. So the first read is taken one interval before the floor and
+ * the second on it: a fast route still proves two identical reads a full
+ * interval apart and still waits the whole settle, it just stops paying
+ * the overshoot and the four evaluations inside the floor that could not
+ * change the verdict. A slow route is then polled every interval as
+ * before, with the cap itself as the last read time.
  */
 export async function waitForPaint(
   page,
@@ -143,27 +154,35 @@ export async function waitForPaint(
     now = () => Date.now(),
   } = {},
 ) {
+  const cap = Math.max(0, timeout);
+  const settle = Math.max(0, settleMs);
+  const interval = Math.max(1, intervalMs);
   const started = now();
   let previous = null;
   let paint = { ...EMPTY_PAINT };
   let polls = 0;
+  // First read one interval before the settle floor (or at the cap, when
+  // the cap is sooner), so the floor itself is a read time.
+  let readAt = Math.min(cap, Math.max(0, settle - interval));
   for (;;) {
+    const beforeMs = now() - started;
+    if (readAt > beforeMs) await sleep(readAt - beforeMs);
     paint = await read(page).catch(() => ({ ...EMPTY_PAINT }));
     polls += 1;
     const waitedMs = now() - started;
     if (
       paintReady(paint) &&
-      waitedMs >= settleMs &&
+      waitedMs >= settle &&
       previous &&
       samePaint(previous, paint)
     ) {
       return { paint, waitedMs, settled: true, polls };
     }
-    if (waitedMs >= timeout) {
+    if (waitedMs >= cap) {
       return { paint, waitedMs, settled: false, polls };
     }
     previous = paint;
-    await sleep(Math.min(intervalMs, Math.max(0, timeout - waitedMs)));
+    readAt = Math.min(cap, waitedMs < settle ? settle : waitedMs + interval);
   }
 }
 

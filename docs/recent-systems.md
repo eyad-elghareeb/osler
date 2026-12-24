@@ -4,6 +4,30 @@ What landed on `dev` in the December 2026 polish rounds, where it lives in
 the code, and what is still unproven. Each section names its canonical
 deeper document where one exists; this page is the map, not a replacement.
 
+## CI cost: the sweep wait and duplicated gates
+
+The paint wait (`scripts/e2e/lib/paint.mjs`) schedules its reads instead
+of only spacing them: the first read lands one interval before the 900ms
+settle floor and the second on it, so a fast route proves the same two
+agreeing reads a full interval apart and waits the same settle, without
+the interval of overshoot (1000ms) and four extra `painted` evaluations
+inside the floor. The sweep's post-walk settle is the same 120ms the
+walk used to sleep through, now spent proving stability across it
+instead of sleeping and then polling another 200ms. Deterministic wait
+per shot: 1320ms → 1020ms and 8 → 4 paint evaluations, ×126 shots =
+37.8s a sweep when every route is fast; the 1.5% ink floor, the 15s
+cap, and the slow-route polling are unchanged, and a route that never
+paints still fails unsettled at the cap. Seven gate steps that were
+listed in both `prebuild:chain` and `build` (alias in one, the node
+command it resolves to in the other) now run once, in prebuild, which
+`npm run build` always runs first; `test:run-chain` fails if a step
+drifts back into both. `audit:claim-text` stays twice on purpose
+(first in prebuild, again after `next build`). Four exports with no
+reference anywhere in code, tests, or docs were deleted
+(`modelsForProvider`, `resetAiSchemaCache`, `isSupportedVoiceModel`,
+`PDF_SAMPLE_MANIFEST_ITEM`), as was the unreferenced one-off
+`scripts/test-csv-roundtrip.mjs`.
+
 ## QC hardening: corrupt records, search focus, touch target
 
 A browser QC round (Arabic RTL and English at 1280/820/390, plus corrupt

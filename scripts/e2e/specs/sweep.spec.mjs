@@ -136,7 +136,10 @@ async function walk(page, height) {
     if (atBottom) break;
   }
   await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {});
-  await page.waitForTimeout(120);
+  // No settle sleep here: the caller's post-walk waitForPaint owns the
+  // 120ms back-at-the-top settle, and its first read is taken at the top
+  // of that window instead of after it, so the two reads that prove the
+  // screen settled span the settle rather than follow it.
   return steps;
 }
 
@@ -256,8 +259,16 @@ function sweepFlow({ role, routes, signedOut = false }) {
             // The walk scrolls and returns to the top, which can restart
             // reveal animations and lazy panels; settle again briefly so
             // the shot is the screen after the walk, not during it, and let
-            // a frame of it actually present before photographing.
-            const settledPaint = await waitForPaint(page, { timeout: 5_000, settleMs: 0 });
+            // a frame of it actually present before photographing. The
+            // 120ms is the settle the walk used to sleep through after
+            // scrolling back to the top, now spent proving two reads
+            // agree across it instead of sleeping and then polling for
+            // another interval on top.
+            const settledPaint = await waitForPaint(page, {
+              timeout: 5_000,
+              settleMs: 120,
+              intervalMs: 120,
+            });
             await nextFrame(page);
             const paint = settledPaint.paint;
             const waitMs = firstPaint.waitedMs + settledPaint.waitedMs;

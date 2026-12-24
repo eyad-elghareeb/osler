@@ -61,8 +61,6 @@ export const PDF_SAMPLE_MANIFEST_ITEMS = SHELF.map(([uid, title, file]) => ({
   tags: [],
 }));
 
-/** The first shelf entry: the document the reader flow opens by uid. */
-export const PDF_SAMPLE_MANIFEST_ITEM = PDF_SAMPLE_MANIFEST_ITEMS[0];
 
 /** Every name the stub answers with the sample bytes: uids and file names. */
 export const PDF_SAMPLE_NAMES = new Set(

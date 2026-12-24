@@ -45,10 +45,6 @@ export async function ensureAiSchema(env: AiEnv): Promise<void> {
   schemaReady = true;
 }
 
-/** Test seam: the module-level flag would otherwise hide the first-run path. */
-export function resetAiSchemaCache(): void {
-  schemaReady = false;
-}
 
 function requireEncryptionKey(env: AiEnv): string {
   if (!env.AI_KEY_ENCRYPTION_KEY) throw new Error("AI_KEY_ENCRYPTION_KEY is not set");
