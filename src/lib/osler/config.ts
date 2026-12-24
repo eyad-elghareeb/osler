@@ -134,8 +134,9 @@ export interface CloudConfig {
   /** Absolute Worker URL, for example https://study-api.example.com.
    *
    *  Worker-only hosting (one Worker serving the app and the API) writes
-   *  "same-origin" here instead: getConfig() resolves it to the page's own
-   *  origin once, so every reader of this field still sees an absolute URL.
+   *  "same-origin" here instead: the config loaders resolve it to the
+   *  page's own origin, so every reader of this field still sees an
+   *  absolute URL.
    *  An empty string keeps meaning "cloud is configured but has no address",
    *  which the app treats as cloud off. */
   apiUrl: string;
@@ -810,7 +811,10 @@ function bundledRawConfig(): unknown {
 /** Memoized merge of the bundled config over DEFAULT_CONFIG. */
 let bundledMerged: OslerConfig | null = null;
 function bundledConfig(): OslerConfig {
-  if (!bundledMerged) bundledMerged = mergeConfig(bundledRawConfig());
+  // Resolve here, not only in `getConfig()`: `loadBootConfig()` hands this
+  // object to session restoration, and a reader that builds a request URL
+  // from it must never see the literal "same-origin" token.
+  if (!bundledMerged) bundledMerged = resolveSameOriginApiUrl(mergeConfig(bundledRawConfig()));
   return bundledMerged;
 }
 
@@ -847,13 +851,22 @@ export async function loadConfig(): Promise<OslerConfig> {
 
   loadingPromise = (async () => {
     const raw = bundledRawConfig();
-    const base = mergeConfig(raw);
+    // Resolve the same-origin token BEFORE the overlay fetch and before
+    // caching: this fresh merge is not the object `getConfig()` resolves,
+    // so without this the async readers (cloud sync, content) built
+    // relative "same-origin/v1/..." URLs, the Worker answered 401, and
+    // the sync loop read that as a dead session — signed out on every
+    // fresh page load of a Worker-only instance, with the server-side
+    // session still live.
+    const base = resolveSameOriginApiUrl(mergeConfig(raw));
     // No Worker, nothing to ask: the baked copy IS this instance's config.
     if (!base.cloud.enabled || !base.cloud.apiUrl) {
       cached = base;
       return cached;
     }
-    cached = await fetchCloudConfigOverlay(raw, base);
+    // The overlay merge re-reads the baked cloud section, token and all,
+    // so its result needs resolving again before anyone builds a URL.
+    cached = resolveSameOriginApiUrl(await fetchCloudConfigOverlay(raw, base));
     return cached;
   })().then((cfg) => {
     // Applied to the STORED promise so every concurrent and later caller gets
@@ -983,9 +996,9 @@ export function getConfig(): OslerConfig {
 }
 
 /**
- * The stored config, with `cloud.apiUrl` still as written. Split out so the
- * same-origin token is resolved at exactly one place (getConfig) instead of
- * every reader of `cloud.apiUrl` having to know about it.
+ * The stored config. The same-origin token is resolved by the loaders that
+ * produce these objects (`bundledConfig`, `loadConfig`) and again here, so
+ * no reader of `cloud.apiUrl` ever has to know about it.
  */
 function getConfigUnresolved(): OslerConfig {
   if (cached) return cached;
