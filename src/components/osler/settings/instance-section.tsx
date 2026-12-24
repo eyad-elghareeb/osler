@@ -173,6 +173,105 @@ export function InstanceSettingsSection() {
     }
   };
 
+  /** The all-cohorts walk: every cohort the plan names — missing or
+   *  stale, shared included when it holds content, unknown cohorts
+   *  never — backed up and verified one at a time, in plan order.
+   *  Sequential on purpose: the runs share one backup bucket, and a
+   *  failure in one cohort must neither hide behind nor cancel the
+   *  others, so each cohort's outcome is collected and named. The
+   *  cohort is named in the path for every request; the session's own
+   *  cohort is never trusted to be the tree being copied. */
+  const runAllBackups = async () => {
+    const plan = backup?.plan ?? [];
+    if (!plan.length) return;
+    setBusy("backup-all");
+    setError(null);
+    setNote(null);
+    const failed: string[] = [];
+    let done = 0;
+    for (let index = 0; index < plan.length; index += 1) {
+      const entry = plan[index];
+      setNote(
+        t("admin.instance.backup.allProgress", {
+          cohort: entry.cohort,
+          index: String(index + 1),
+          total: String(plan.length),
+        }),
+      );
+      try {
+        const started = (await instanceApi.contentBackupActionForCohort(entry.cohort, {
+          action: "start",
+        })) as { runId?: string; warning?: unknown };
+        const runId = started?.runId;
+        // A warning at start means the instance does not know this
+        // cohort after all — the plan said otherwise, so something
+        // changed under us. Stop this cohort rather than finish a
+        // config-only run that lists as complete.
+        if (!runId || started.warning) throw new Error(t("admin.instance.backup.noRun"));
+        let cursor: string | null = null;
+        let complete = false;
+        for (let guard = 0; guard < 200; guard += 1) {
+          const chunk = (await instanceApi.contentBackupActionForCohort(entry.cohort, {
+            action: "chunk",
+            runId,
+            cursor,
+          })) as { done?: boolean; cursor?: string | null };
+          if (chunk.done) {
+            complete = true;
+            break;
+          }
+          cursor = chunk.cursor ?? null;
+        }
+        if (!complete) throw new Error(t("admin.instance.backup.verifyIncomplete"));
+        // Verify before moving on: a copy that was never read back is
+        // a hope, and the next cohort's run must not be the thing that
+        // discovers this one was overwritten or corrupt.
+        let verifyCursor: string | null = null;
+        let verified = false;
+        for (let page = 0; page < 500; page += 1) {
+          const result = (await instanceApi.contentBackupActionForCohort(entry.cohort, {
+            action: "verify",
+            runId,
+            cursor: verifyCursor,
+          })) as {
+            complete?: boolean;
+            done?: boolean;
+            nextCursor?: string | null;
+            missing?: string[];
+            mismatched?: string[];
+          };
+          if (result.complete !== true) break;
+          if ((result.missing?.length ?? 0) > 0 || (result.mismatched?.length ?? 0) > 0) {
+            throw new Error(
+              t("admin.instance.backup.verifyFailed", {
+                missing: String(result.missing?.length ?? 0),
+                mismatched: String(result.mismatched?.length ?? 0),
+              }),
+            );
+          }
+          if (result.done !== false) {
+            verified = true;
+            break;
+          }
+          if (!result.nextCursor || result.nextCursor === verifyCursor) break;
+          verifyCursor = result.nextCursor;
+        }
+        if (!verified) throw new Error(t("admin.instance.backup.verifyIncomplete"));
+        done += 1;
+      } catch {
+        failed.push(entry.cohort);
+      }
+    }
+    await refresh();
+    setNote(
+      t("admin.instance.backup.allDone", { done: String(done), total: String(plan.length) }),
+    );
+    if (failed.length) {
+      setError(t("admin.instance.backup.allFailed", { cohorts: failed.join(", ") }));
+    }
+    setBusy(null);
+  };
+
   const verifyLatest = async () => {
     const latest = backup?.runs?.[0];
     if (!latest?.complete) return;
@@ -331,6 +430,14 @@ export function InstanceSettingsSection() {
                 {busy === "verify" ? <Loader2 className="size-4 animate-spin" /> : <ShieldCheck className="size-4" />}
                 <span className="ms-1">{t("admin.instance.backup.verify")}</span>
               </Button>
+              {backup?.plan?.length ? (
+                <Button size="sm" variant="outline" onClick={() => void runAllBackups()} disabled={busy !== null}>
+                  {busy === "backup-all" ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
+                  <span className="ms-1">
+                    {t("admin.instance.backup.startAll", { count: String(backup.plan.length) })}
+                  </span>
+                </Button>
+              ) : null}
             </div>
             {backup?.warnings?.length ? (
               <div className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 space-y-1">
@@ -340,9 +447,16 @@ export function InstanceSettingsSection() {
                     <span>
                       {warning.code === "unknown_cohort_run"
                         ? t("admin.instance.backup.warningUnknownRun", { cohort: warning.cohort })
-                        : warning.cohort === "shared"
-                          ? t("admin.instance.backup.warningSharedNoRun")
-                          : t("admin.instance.backup.warningNoRun", { cohort: warning.cohort })}
+                        : warning.code === "cohort_backup_stale"
+                          ? warning.cohort === "shared"
+                            ? t("admin.instance.backup.warningSharedStale", { days: String(warning.ageDays ?? "7+") })
+                            : t("admin.instance.backup.warningStale", {
+                                cohort: warning.cohort,
+                                days: String(warning.ageDays ?? "7+"),
+                              })
+                          : warning.cohort === "shared"
+                            ? t("admin.instance.backup.warningSharedNoRun")
+                            : t("admin.instance.backup.warningNoRun", { cohort: warning.cohort })}
                     </span>
                   </p>
                 ))}

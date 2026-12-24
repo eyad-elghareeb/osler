@@ -1601,10 +1601,29 @@ export interface InstanceVersionState {
 export interface ContentBackupState {
   binding: boolean;
   runs: Array<{ runId: string; cohort?: string; startedAt: number; finishedAt: number | null; complete: boolean; objects: number; bytes: number }>;
-  /** Cohorts with no complete run, and runs naming a cohort this instance
-   *  does not know (a mistyped name, listing as complete). Absent on a
-   *  worker that predates the warnings. */
-  warnings?: Array<{ code: string; cohort: string; runId?: string; message: string }>;
+  /** Cohorts with no complete run, cohorts whose newest complete run is
+   *  past the weekly cadence (`cohort_backup_stale`, with its age), and
+   *  runs naming a cohort this instance does not know (a mistyped name,
+   *  listing as complete). Absent on a worker that predates the warnings. */
+  warnings?: Array<{
+    code: string;
+    cohort: string;
+    runId?: string;
+    finishedAt?: number;
+    ageDays?: number;
+    message: string;
+  }>;
+  /** Every known cohort that needs a run now — missing or stale, the
+   *  shared tree only when it holds content, unknown cohorts never —
+   *  each naming the cohort path its run is driven on. Absent on a
+   *  worker that predates the plan. */
+  plan?: Array<{
+    cohort: string;
+    reason: "missing" | "stale";
+    path: string;
+    lastCompleteAt: number | null;
+    ageDays?: number;
+  }>;
   setup?: { command: string; config: string; note: string };
 }
 
@@ -1613,6 +1632,21 @@ export const instanceApi = {
   contentBackup: () => authedFetch<ContentBackupState>("/v1/admin/instance/content-backup"),
   contentBackupAction: (body: Record<string, unknown>) =>
     authedFetch<Record<string, unknown>>("/v1/admin/instance/content-backup", "POST", body),
+  /** One backup action on a named cohort's path. The cohort is named in
+   *  the path rather than trusted from the session — that is what makes
+   *  the all-cohorts walk cover each tree in turn. The path is built
+   *  here from a validated cohort id, never taken from the plan payload,
+   *  so a malformed plan cannot point the walk at another route. */
+  contentBackupActionForCohort: (cohort: string, body: Record<string, unknown>) => {
+    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(cohort)) {
+      return Promise.reject(new AdminApiError(400, `Invalid cohort: ${cohort}`));
+    }
+    return authedFetch<Record<string, unknown>>(
+      `/c/${encodeURIComponent(cohort)}/v1/admin/instance/content-backup`,
+      "POST",
+      body,
+    );
+  },
 };
 
 export const geminiApi = {
