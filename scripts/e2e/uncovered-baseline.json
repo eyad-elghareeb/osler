@@ -3,6 +3,7 @@
     "/admin/access",
     "/admin/billing",
     "/admin/cards",
+    "/admin/cohorts",
     "/admin/curriculum",
     "/admin/email",
     "/admin/exams",
