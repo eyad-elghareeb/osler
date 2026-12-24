@@ -326,7 +326,7 @@ function AdminShellInner({ children }: AdminShellProps) {
             padding-inline-end REPLACES this row's own inline-end padding
             (ps/pe split below), reserving the controls column exactly
             once — on the header it would stack with the row's own padding. */}
-        <div className="osler-titlebar-safe-x h-full w-full ps-3 sm:ps-4 pe-3 sm:pe-4 flex items-center gap-2 sm:gap-3">
+        <div className="osler-titlebar-safe-x flex h-full w-full items-center gap-1 ps-2 pe-2 sm:gap-2 sm:ps-3 sm:pe-3">
           {/* Logo doubles as the sidebar toggle — desktop: collapse/expand;
               mobile: open slide-in sheet. The Dashboard nav item remains the
               route home, so no separate menu button is needed. */}
@@ -342,18 +342,18 @@ function AdminShellInner({ children }: AdminShellProps) {
             }}
             aria-label={t("admin.shell.menu")}
             title={t("admin.shell.menu")}
-            className="flex min-h-11 min-w-11 items-center justify-center gap-2 me-0.5 sm:me-3 shrink-0 rounded-lg px-1.5 py-1 text-start transition-colors hover:bg-muted/60 active:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 md:min-h-9 md:min-w-0 md:justify-start"
+            className="flex h-11 min-w-11 shrink-0 items-center justify-center gap-2.5 rounded-xl px-2 text-start outline-none transition-[background-color,transform] duration-150 hover:bg-muted/60 active:bg-muted motion-safe:active:scale-[0.98] focus-visible:ring-[3px] focus-visible:ring-ring/50 md:justify-start"
           >
             {/* On a phone this button is the only way into the nav, so it
                 carries a menu glyph — the bare logo read as branding, not
                 as a control. Desktop keeps the logo-only collapse toggle. */}
             <Menu className="size-5 shrink-0 text-foreground md:hidden" aria-hidden="true" />
             <OslerMark variant="line" className="size-6 text-primary shrink-0" />
-            <div className="hidden lg:block leading-tight text-start">
-              <div className="text-sm font-semibold">
+            <div className="hidden min-w-0 max-w-48 text-start lg:block xl:max-w-64">
+              <div className="truncate text-sm font-semibold leading-5 tracking-[-0.01em]">
                 {t("app.name")} · {t("admin.shell.brandAdmin")}
               </div>
-              <div className="text-xs text-muted-foreground">
+              <div className="truncate text-xs leading-4 text-muted-foreground">
                 {t("admin.shell.tagline")}
               </div>
             </div>
@@ -363,11 +363,14 @@ function AdminShellInner({ children }: AdminShellProps) {
               Page-local breadcrumbs remain inside AdminPageFrame. */}
           {/* Wayfinding at every width: on a phone the sidebar is behind
               the menu, so the top bar is the only place that says which
-              section you are in. It truncates before the toolbar does. */}
+              section you are in. It truncates before the toolbar does, and
+              its flex-1 is the spacer that pins the toolbar to the
+              inline-end — dropping it on desktop (lg:flex-none) clustered
+              every control at the start with the rest of the bar empty. */}
           {currentSection ? (
-            <div className="flex min-w-0 flex-1 items-center gap-2 lg:flex-none">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 ps-1 sm:gap-2">
               <ChevronRight className="hidden size-3.5 shrink-0 text-muted-foreground/50 rtl-flip-x sm:block" aria-hidden="true" />
-              <span className="truncate text-sm font-semibold text-foreground/90 lg:font-medium lg:text-foreground/80" aria-current="location">
+              <span className="truncate text-sm font-semibold text-foreground/90 lg:font-medium lg:text-foreground/80" aria-current="location" title={t(currentSection.labelKey as never)}>
                 {t(currentSection.labelKey as never)}
               </span>
             </div>
@@ -377,7 +380,7 @@ function AdminShellInner({ children }: AdminShellProps) {
 
           {/* One toolbar cluster — tools grouped, account separated by a
               hairline so the destructive-ish menu reads as a different plane. */}
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="ms-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
           {/* Which cohort this screen is looking at. Renders nothing on a
               single-cohort instance, and always shows what the last read
               answered for rather than what it asked for (cohort-control.tsx). */}
@@ -394,9 +397,9 @@ function AdminShellInner({ children }: AdminShellProps) {
             }}
             aria-label={t("admin.search.shortcut", { key: describeBinding(bindings["admin.palette"] ?? "") })}
             title={t("admin.search.shortcut", { key: describeBinding(bindings["admin.palette"] ?? "") })}
-            className="size-11 shrink-0 hover:bg-muted/60 hover:text-foreground active:bg-muted sm:size-9"
+            className="size-11 shrink-0 rounded-full text-muted-foreground hover:bg-muted/60 hover:text-foreground active:bg-muted"
           >
-            <Search className="size-4" />
+            <Search className="size-[1.125rem]" />
           </Button>
 
           {/* Back to the student app. The only such control — the sidebar and
@@ -406,14 +409,14 @@ function AdminShellInner({ children }: AdminShellProps) {
             asChild
             variant="ghost"
             size="icon"
-            className="size-11 shrink-0 hover:bg-muted/60 hover:text-foreground active:bg-muted sm:size-9"
+            className="size-11 shrink-0 rounded-full text-muted-foreground hover:bg-muted/60 hover:text-foreground active:bg-muted"
           >
             <Link
             href="/"
             aria-label={t("admin.shell.backToApp")}
             title={t("admin.shell.backToApp")}
             >
-              <Home className="size-4 rtl-flip-x" />
+              <Home className="size-[1.125rem] rtl-flip-x" />
             </Link>
           </Button>
 
@@ -425,16 +428,16 @@ function AdminShellInner({ children }: AdminShellProps) {
             onClick={handleThemeToggle}
             aria-label={t("admin.shell.toggleTheme")}
             title={t("admin.shell.toggleTheme")}
-            className="size-11 shrink-0 hover:bg-muted/60 hover:text-foreground active:bg-muted sm:size-9"
+            className="size-11 shrink-0 rounded-full text-muted-foreground hover:bg-muted/60 hover:text-foreground active:bg-muted"
           >
             {theme === "dark" ? (
-              <Sun className="size-4" />
+              <Sun className="size-[1.125rem]" />
             ) : (
-              <Moon className="size-4" />
+              <Moon className="size-[1.125rem]" />
             )}
           </Button>
 
-          <span className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden="true" />
+          <span className="mx-1.5 hidden h-6 w-px bg-border sm:block" aria-hidden="true" />
 
           {/* User menu — same recipe as main AppShell */}
           <DropdownMenu>
@@ -442,13 +445,13 @@ function AdminShellInner({ children }: AdminShellProps) {
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-11 shrink-0 px-2 hover:bg-muted/60 hover:text-foreground active:bg-muted sm:h-9"
+                className="h-11 shrink-0 gap-2 rounded-full ps-1.5 pe-2.5 hover:bg-muted/60 hover:text-foreground active:bg-muted"
                 aria-label={t("admin.shell.accountMenu", { name: identity.user.displayName })}
               >
-                <div className="size-7 rounded-full bg-gradient-to-br from-primary/80 to-primary/40 flex items-center justify-center text-xs font-semibold text-primary-foreground">
+                <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-primary/80 to-primary/40 text-xs font-semibold text-primary-foreground">
                   {identity.user.displayName.slice(0, 2).toUpperCase()}
                 </div>
-                <span className="hidden sm:block text-sm font-medium max-w-[8rem] truncate">
+                <span className="hidden max-w-28 truncate text-sm font-medium sm:block xl:max-w-36">
                   {identity.user.displayName}
                 </span>
                 <ChevronDown className="hidden size-3.5 text-muted-foreground sm:block" />
@@ -464,14 +467,14 @@ function AdminShellInner({ children }: AdminShellProps) {
               </DropdownMenuLabel>
               <DropdownMenuSeparator />
               <DropdownMenuItem
-                className="cursor-pointer"
+                className="min-h-11 cursor-pointer"
                 onClick={() => router.push("/admin/settings")}
               >
                 <SettingsIcon className="size-4 me-2" />
                 {t("admin.settings.title")}
               </DropdownMenuItem>
               <DropdownMenuItem
-                className="cursor-pointer text-destructive focus:text-destructive"
+                className="min-h-11 cursor-pointer text-destructive focus:text-destructive"
                 onClick={signOut}
               >
                 <LogOut className="size-4 me-2" />
