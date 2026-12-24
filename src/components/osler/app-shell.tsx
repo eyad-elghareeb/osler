@@ -630,9 +630,10 @@ export function AppShell({ children }: AppShellProps) {
               </div>
             </button>
 
-            {/* Desktop tabs sit flat in the bar itself — no capsule, shadow,
-             * blur or border around them (owner direction); the phone bar
-             * keeps its floating capsule. Placement note: it sits after the
+            {/* Desktop tabs sit flat in the bar itself — no capsule, shadow
+             * or blur around them; the active tab carries the outlined
+             * tint from main (owner direction), and the phone bar keeps
+             * its floating capsule. Placement note: it sits after the
              * logo rather than dead-centre, because the search pill owns the
              * centre of this row. */}
             <nav className="flex items-center gap-1">
@@ -933,7 +934,7 @@ function NavButton({
       {active && (
         <Motion.div
           layoutId={layoutId}
-          className="absolute inset-0 rounded-md bg-primary/10 -z-10"
+          className="absolute inset-0 rounded-md border border-primary/30 bg-primary/10 -z-10"
           transition={MOTION_SPRING.push}
         />
       )}
