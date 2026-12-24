@@ -17,7 +17,7 @@
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { PDF_SAMPLE_BASE64, PDF_SAMPLE_MANIFEST_ITEM, PDF_SAMPLE_UID } from "../fixtures/pdf-sample.mjs";
+import { PDF_SAMPLE_BASE64, PDF_SAMPLE_MANIFEST_ITEMS, PDF_SAMPLE_NAMES } from "../fixtures/pdf-sample.mjs";
 
 const CONTENT_ROOT = join(import.meta.dirname, "../../../public/osler-content");
 
@@ -395,16 +395,20 @@ export function answer(route, url, world, role, overrides = {}) {
   // Both the manifest and the file are served from the e2e fixture, so nothing
   // about the shipped content changes.
   if (path === "/v1/content/pdf/manifest.json") {
-    return jsonBody(route, 200, JSON.stringify({ type: "pdf", items: [PDF_SAMPLE_MANIFEST_ITEM] }));
+    return jsonBody(route, 200, JSON.stringify({ type: "pdf", items: PDF_SAMPLE_MANIFEST_ITEMS }));
   }
-  if (path === `/v1/content/pdf/${PDF_SAMPLE_UID}` || path === `/v1/content/pdf/${PDF_SAMPLE_UID}.pdf`) {
+  // Any shelf entry opens: the reader addresses a document by its file name
+  // (`?article=<file>`) and the deep link by uid, and both names are the
+  // fixture's, so both answer with the sample bytes. A name the fixture does
+  // not hold falls through to the content mirror and 404s there, as before.
+  if (path.startsWith("/v1/content/pdf/") && PDF_SAMPLE_NAMES.has(path.slice("/v1/content/pdf/".length))) {
     return route.fulfill({ status: 200, contentType: "application/pdf", body: Buffer.from(PDF_SAMPLE_BASE64, "base64") });
   }
 
   if (path.startsWith("/v1/content-manifests/")) {
     const rest = path.replace("/v1/content-manifests/", "");
     if (rest === "pdf/manifest.json") {
-      return jsonBody(route, 200, JSON.stringify({ type: "pdf", items: [PDF_SAMPLE_MANIFEST_ITEM] }));
+      return jsonBody(route, 200, JSON.stringify({ type: "pdf", items: PDF_SAMPLE_MANIFEST_ITEMS }));
     }
     const file = contentFile(rest);
     if (!file) return jsonBody(route, 404, JSON.stringify({ error: "no such manifest" }));
