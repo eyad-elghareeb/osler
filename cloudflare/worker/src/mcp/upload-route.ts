@@ -24,7 +24,7 @@
 import type { RateLimitBucket } from "../rate-buckets";
 import { verifyApiToken } from "./auth";
 import { ImageTooLargeError } from "../image-probe";
-import { MAX_UPLOAD_BYTES, deleteUpload, listUploads, stageUpload, type UploadStore } from "./uploads";
+import { MAX_UPLOAD_BYTES, collectListedObjects, deleteUpload, listUploads, stageUpload, type UploadStore } from "./uploads";
 import { readBinaryBody } from "../upload-multipart";
 
 export interface UploadRouteDeps {
@@ -48,12 +48,18 @@ function envUploadStore(env: any): UploadStore {
     remove: async (key) => {
       await env.CONTENT.delete(key);
     },
-    list: async (prefix) => {
-      const listed: any = await env.CONTENT.list({ prefix, limit: 200 });
-      return {
-        objects: (listed?.objects ?? []).map((o: any) => ({ key: String(o.key), size: Number(o.size) || 0, uploaded: Number(o.uploaded) || 0 })),
-      };
-    },
+    list: async (prefix) =>
+      // Paginated: the per-owner cap (1000 files) exceeds one listing
+      // page, so a single page would undercount the cap check and hide
+      // uploads from the listing.
+      collectListedObjects(async (cursor) => {
+        const listed: any = await env.CONTENT.list({ prefix, limit: 1000, cursor });
+        return {
+          objects: (listed?.objects ?? []).map((o: any) => ({ key: String(o.key), size: Number(o.size) || 0, uploaded: Number(o.uploaded) || 0 })),
+          truncated: !!listed?.truncated,
+          cursor: listed?.cursor,
+        };
+      }),
   };
 }
 
