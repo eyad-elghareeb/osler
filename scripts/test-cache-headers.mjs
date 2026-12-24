@@ -18,6 +18,8 @@
  * no longer warms the stripped `/osler.config.json`, and the idle warm-ups
  * are gated on Data Saver.
  */
+const CLAIM =
+  "source: public/_headers as written, with its blocks merged in file order by this script's own simulation, plus the cache-policy strings in src/sw.ts, src/lib/osler/precache.ts, src/components/osler/app-shell.tsx and src/components/osler/lazy-tools.tsx as written";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
