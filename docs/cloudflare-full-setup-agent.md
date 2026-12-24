@@ -1153,6 +1153,100 @@ user what the screen actually says, adapt with their approval, and
 note the divergence in the final report — never to force the runbook
 onto the account.
 
+## Field notes — disposable trial instance (2026-12-24)
+
+These notes come from a real attempt to stand up a throwaway Osler
+instance on a brand-new Cloudflare account, separate from any live
+instance with student data, to prove deploy and load behaviour A to Z.
+They record what actually happened, including where it stopped, so the
+next agent (and the next user) does not rediscover it.
+
+### The three Cloudflare auth surfaces are not interchangeable
+
+The single biggest time sink was assuming one sign-in covers the rest.
+It does not. There are three separate surfaces, and each must be
+established on its own:
+
+1. **Dashboard browser login.** The user signs in at
+   `dash.cloudflare.com` in the agent's browser. Saving that login in a
+   credential vault lets the browser sign in again later, but it grants
+   no API access and no CLI access.
+2. **Connector / MCP OAuth.** If the agent platform offers a Cloudflare
+   connector, it has its own OAuth consent flow and its own connection
+   state. A saved dashboard login does **not** connect it: in this run
+   the connector still reported `not_connected` after the dashboard
+   login was saved, and the connect link had to be sent to the user
+   separately. Check connector status explicitly; never infer it from
+   the browser.
+3. **Wrangler auth.** `wrangler deploy`, `wrangler d1`, and
+   `wrangler r2` need either `wrangler login` (browser OAuth approval
+   by the user) or `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`
+   in the environment. Neither the dashboard session nor the connector
+   supplies these. Decide which route the user prefers in Phase 0 and
+   collect it before provisioning anything.
+
+Practical order that avoids dead ends: send the user the connector
+connect link **and** ask which wrangler route they want, in the same
+message, before touching resources. Verify each surface with a
+harmless read (connector `status`/`whoami`, `wrangler whoami`) and
+record which are green.
+
+### Expect an email one-time code on first dashboard sign-in
+
+First sign-in to a new account from a new browser triggered an email
+one-time code even with the correct saved password. Plan for it: tell
+the user a code may arrive, ask them for it when the page asks, and
+enter it promptly (codes expire). Do not retry the password repeatedly
+while waiting; that risks lockout and does not skip the code step.
+
+### Disposable trial hygiene
+
+- Name everything for the trial (Worker, D1 databases, R2 bucket,
+  Pages project) with an obvious throwaway suffix, and write the names
+  down before creating anything, so teardown is a checklist, not an
+  archaeology project.
+- Never point a trial at a live instance's databases, bucket, or
+  hostname, and never reuse live secrets. Generate fresh trial secrets.
+- Seed only synthetic/demo content. No real student data, ever, even
+  "just to test with realistic volume" — generate volume instead.
+- Record the exact `dev` commit deployed, so results map to code.
+
+### Stress test plan for the trial instance
+
+Run load only against the trial hostname, in this order, recording
+p50/p95 latency, error rate, and status-code mix for each stage:
+
+1. **Smoke first.** Health endpoint, home page, one authenticated
+   read, one write (attempt/review ingest) — all green before load.
+2. **Read ramp.** Concurrent GETs on the hottest read paths (content
+   lists, question bank reads) at increasing concurrency
+   (for example 10 → 50 → 100), short bursts, watching for 429s from
+   the Worker's own rate limits versus platform errors — they mean
+   opposite things.
+3. **Write ramp.** Authenticated ingest writes at the same steps.
+   Confirm the per-user buckets and daily D1 write caps behave as
+   documented instead of erroring unpredictably.
+4. **Mixed soak.** A few minutes of mixed read/write at the highest
+   clean level from the ramps. Watch D1 rows read/written and R2
+   operations in the dashboard against free-tier quotas.
+5. **Stop conditions.** Stop the ramp on sustained 5xx, on quota
+   warnings, or if latency degrades non-linearly; record the level
+   where it happened. A trial that burns the account's daily quota
+   teaches nothing and blocks the rest of the day's testing.
+
+Report template: commit, hostname, stage, concurrency, duration,
+requests, p50/p95, error %, 429 count, quota consumed, verdict. If a
+stage was not run, say so plainly — never present a plan as results.
+
+### Status of this run (honest)
+
+As of 2026-12-24 the trial stopped at authentication: dashboard login
+saved, email code requested, connector still `not_connected`, wrangler
+not yet authenticated. No resources were created, nothing was deployed,
+and no load numbers exist yet. The next agent should start from the
+auth checklist above, then follow Phases 2–7 of this runbook, then the
+stress plan, and append the measured results here.
+
 ## See also
 
 [SELF-HOSTING.md](../SELF-HOSTING.md) (canonical human guide) ·
