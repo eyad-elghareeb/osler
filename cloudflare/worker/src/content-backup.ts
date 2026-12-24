@@ -460,6 +460,73 @@ export async function listContentBackups(env: any): Promise<
   return { ok: true, runs };
 }
 
+export interface ContentBackupWarning {
+  code: "cohort_without_complete_run" | "unknown_cohort_run";
+  cohort: string;
+  /** The offending run, for `unknown_cohort_run`. */
+  runId?: string;
+  message: string;
+}
+
+/**
+ * What the run listing cannot say on its own: which cohorts have no copy,
+ * and which runs name a cohort this instance does not know.
+ *
+ * A run is one cohort's tree, so "a backup exists" and "the instance is
+ * backed up" are different facts, and only the first was ever reported. A
+ * cohort nobody ran looked exactly like a cohort that was covered, and a
+ * mistyped cohort in the path produced a config-only run that listed as
+ * complete — the two ways an operator ends up believing in a copy that is
+ * not there. Both are warnings, not refusals: a run for a cohort the
+ * registry has not caught up with may still be the only copy of a real
+ * tree, and refusing it would trade a visible warning for no copy at all.
+ *
+ * The shared instance-wide tree is the one exception to "every known
+ * cohort needs a run": most instances keep nothing there, so it warns
+ * only when the caller says it holds content (`sharedHasContent`, from
+ * the content registry — this module never sees an unscoped bucket, so
+ * it cannot list another cohort's tree to check). That signal is also
+ * the limit: content that reached the shared tree without a registry
+ * row does not raise the warning.
+ */
+export function contentBackupWarnings(input: {
+  knownCohorts: readonly string[];
+  sharedHasContent?: boolean;
+  runs: readonly ContentBackupSummary[];
+}): ContentBackupWarning[] {
+  const known: string[] = [];
+  for (const raw of input.knownCohorts) {
+    const cohort = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+    if (cohort && !known.includes(cohort)) known.push(cohort);
+  }
+  const covered = new Set(
+    input.runs.filter((run) => run.complete).map((run) => run.cohort.trim().toLowerCase()),
+  );
+  const warnings: ContentBackupWarning[] = [];
+  for (const cohort of known) {
+    if (covered.has(cohort)) continue;
+    if (cohort === "shared" && !input.sharedHasContent) continue;
+    warnings.push({
+      code: "cohort_without_complete_run",
+      cohort,
+      message: cohort === "shared"
+        ? "The shared instance-wide tree holds content but has no complete backup run. Run a backup on the shared cohort path (/c/shared/…) or that content has no second copy."
+        : `Cohort ${cohort} has no complete backup run, so its content tree has no second copy. A run covers one cohort only; run a backup for ${cohort} as well.`,
+    });
+  }
+  for (const run of input.runs) {
+    const cohort = run.cohort.trim().toLowerCase();
+    if (known.includes(cohort)) continue;
+    warnings.push({
+      code: "unknown_cohort_run",
+      cohort,
+      runId: run.runId,
+      message: `Backup run ${run.runId} names cohort ${cohort}, which this instance does not know, and copied ${run.objects} object(s). That is what a mistyped cohort name produces — a run that lists as complete while covering no real tree. Check the spelling before trusting it.`,
+    });
+  }
+  return warnings;
+}
+
 /**
  * Give up on an unfinished restore, on purpose.
  *
