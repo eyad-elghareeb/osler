@@ -2627,6 +2627,42 @@ function parseExamConfig(body: any): { ok: true; values: Record<string, unknown>
   };
 }
 
+/** Aggregate attempt stats for exactly the exams being listed.
+ *
+ *  The list page is LIMIT 500, but the aggregate used to GROUP BY the
+ *  whole exam_attempts table — every attempt ever recorded, including
+ *  exams outside the page and outside the cohort filter. Restricting to
+ *  `WHERE exam_id IN (listed ids)` lets the exam_id index serve only the
+ *  listed exams' attempts. Ids are chunked at 90 (D1 caps bound
+ *  variables at 100) and the chunks run as one batch. */
+export async function examAttemptAggregates(
+  db: D1Database,
+  examIds: string[],
+): Promise<Map<string, any>> {
+  const aggByExam = new Map<string, any>();
+  if (!examIds.length) return aggByExam;
+  const statements = [];
+  for (let i = 0; i < examIds.length; i += 90) {
+    const chunk = examIds.slice(i, i + 90);
+    statements.push(
+      db.prepare(
+        `SELECT exam_id,
+           SUM(CASE WHEN status != 'abandoned' THEN 1 ELSE 0 END) AS attempts,
+           COUNT(DISTINCT CASE WHEN status != 'abandoned' THEN user_id END) AS users,
+           SUM(CASE WHEN status IN ('submitted','expired') THEN 1 ELSE 0 END) AS submitted,
+           SUM(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END) AS in_progress,
+           SUM(CASE WHEN grading_status = 'pending' THEN 1 ELSE 0 END) AS pending_grading,
+           AVG(CASE WHEN status IN ('submitted','expired') THEN score_percent END) AS avg_score
+         FROM exam_attempts WHERE exam_id IN (${chunk.map(() => "?").join(",")}) GROUP BY exam_id`,
+      ).bind(...chunk),
+    );
+  }
+  for (const result of await db.batch<any>(statements)) {
+    for (const r of result.results ?? []) aggByExam.set(r.exam_id, r);
+  }
+  return aggByExam;
+}
+
 /** Handles admin /v1/admin/exams* routes. Returns null when not an exams
  *  route. Callers must already have verified the bearer is an admin. */
 export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response | null> {
@@ -2652,8 +2688,9 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
 
   /* GET /v1/admin/exams — list with aggregate attempt stats. One GROUP BY
    *  pass over exam_attempts (indexed by exam_id) replaces the six
-   *  correlated subqueries per exam row the v2 list ran — the panel's cost
-   *  now scales with total attempts, once, instead of exams × 6 scans. */
+   *  correlated subqueries per exam row the v2 list ran. The aggregate is
+   *  restricted to the listed exams (examAttemptAggregates), so the cost
+   *  scales with attempts on the page, not every attempt ever recorded. */
   if (request.method === "GET" && path === "/v1/admin/exams") {
     const db = examDb(env);
     // Absent means every cohort's exams - what this list has always returned -
@@ -2664,20 +2701,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       "SELECT e.*, f.name AS folder_name FROM exams e LEFT JOIN exam_folders f ON f.id = e.folder_id WHERE 1 = 1" + cohort.clause + " ORDER BY e.created_at DESC LIMIT 500"
     ).bind(...cohort.params).all<any>();
     const exams = rows.results ?? [];
-    const aggByExam = new Map<string, any>();
-    if (exams.length > 0) {
-      const aggs = await db.prepare(
-        `SELECT exam_id,
-           SUM(CASE WHEN status != 'abandoned' THEN 1 ELSE 0 END) AS attempts,
-           COUNT(DISTINCT CASE WHEN status != 'abandoned' THEN user_id END) AS users,
-           SUM(CASE WHEN status IN ('submitted','expired') THEN 1 ELSE 0 END) AS submitted,
-           SUM(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END) AS in_progress,
-           SUM(CASE WHEN grading_status = 'pending' THEN 1 ELSE 0 END) AS pending_grading,
-           AVG(CASE WHEN status IN ('submitted','expired') THEN score_percent END) AS avg_score
-         FROM exam_attempts GROUP BY exam_id`
-      ).all<any>();
-      for (const r of aggs.results ?? []) aggByExam.set(r.exam_id, r);
-    }
+    const aggByExam = await examAttemptAggregates(db, exams.map((r) => r.id));
     const folders = (await loadExamFolders(env)).map((f) => folderPublic(f));
     return json({ exams: exams.map((r) => adminExamPublic(r, aggByExam.get(r.id))), folders }, 200, origin, log);
   }

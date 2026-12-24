@@ -36,6 +36,19 @@ const QBANK_STATS_RESPONDENT_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
  *  overlapping trigger (which would double-run every other maintenance job). */
 const QSTATS_REFRESH_HOURS = new Set([0, 12]);
 
+/** Token/session expiry cleanup runs every 6h, not hourly. Every reader
+ *  enforces expiry (and revocation) itself — sessions, refresh tokens,
+ *  OAuth states, handoffs, reset/verify tokens and login codes are all
+ *  selected with `expires_at > now` (revoked rows likewise filtered) —
+ *  so an expired row lingering up to 6h is dead weight, never a usable
+ *  credential. The hourly DELETEs each scanned their table 24x/day to
+ *  remove rows that mostly were not there; 4 runs/day removes the same
+ *  rows. Everything else in cleanupStale (retention prunes, upload
+ *  aborts, rollups) keeps its hourly cadence. */
+export function shouldRunTokenCleanup(scheduledTime: number): boolean {
+  return new Date(scheduledTime).getUTCHours() % 6 === 0;
+}
+
 /**
  * Rebuild the student-facing answer-stat cache from the raw counter table.
  *
@@ -97,7 +110,7 @@ export async function reportExamsSchemaDriftCron(env: Env): Promise<void> {
   await reportExamsSchemaDrift(env.EXAMS_DB, env.DB, (message, meta) => console.error(`[exams-schema] ${message}`, meta));
 }
 
-async function cleanupStale(env: Env, _log?: Logger): Promise<void> {
+async function cleanupStale(env: Env, scheduledTime: number, _log?: Logger): Promise<void> {
   const log = _log || createLogger();
   try {
     const cutoff = now() - AUDIT_RETENTION_MS;
@@ -107,14 +120,19 @@ async function cleanupStale(env: Env, _log?: Logger): Promise<void> {
     // was a no-op. Leaving it out also removes the one statement that could
     // abort the whole sweep (a failed statement fails the batch, and the catch
     // below only logs — see JOB-01).
+    const tokenCleanup = shouldRunTokenCleanup(scheduledTime)
+      ? [
+        env.DB.prepare("DELETE FROM oauth_states WHERE expires_at < ?").bind(now()),
+        env.DB.prepare("DELETE FROM auth_handoffs WHERE expires_at < ?").bind(now()),
+        env.DB.prepare("DELETE FROM password_reset_tokens WHERE expires_at < ?").bind(now()),
+        env.DB.prepare("DELETE FROM email_verify_tokens WHERE expires_at < ?").bind(now()),
+        env.DB.prepare("DELETE FROM login_codes WHERE expires_at < ?").bind(now()),
+        env.DB.prepare("DELETE FROM sessions WHERE expires_at < ? OR revoked_at IS NOT NULL").bind(now()),
+        env.DB.prepare("DELETE FROM refresh_tokens WHERE expires_at < ? OR revoked_at IS NOT NULL").bind(now()),
+      ]
+      : [];
     await env.DB.batch([
-      env.DB.prepare("DELETE FROM oauth_states WHERE expires_at < ?").bind(now()),
-      env.DB.prepare("DELETE FROM auth_handoffs WHERE expires_at < ?").bind(now()),
-      env.DB.prepare("DELETE FROM password_reset_tokens WHERE expires_at < ?").bind(now()),
-      env.DB.prepare("DELETE FROM email_verify_tokens WHERE expires_at < ?").bind(now()),
-      env.DB.prepare("DELETE FROM login_codes WHERE expires_at < ?").bind(now()),
-      env.DB.prepare("DELETE FROM sessions WHERE expires_at < ? OR revoked_at IS NOT NULL").bind(now()),
-      env.DB.prepare("DELETE FROM refresh_tokens WHERE expires_at < ? OR revoked_at IS NOT NULL").bind(now()),
+      ...tokenCleanup,
       // Lockout rows past their lock window are dead weight - drop them.
       env.DB.prepare("DELETE FROM login_failures WHERE locked_until IS NOT NULL AND locked_until < ?").bind(now() - LOGIN_LOCKOUT_MS),
       env.DB.prepare("DELETE FROM admin_audit WHERE created_at < ?").bind(cutoff),
@@ -385,7 +403,7 @@ export async function runScheduled(event: ScheduledEvent, env: Env, ctx: Executi
         }
       }
     })());
-    ctx.waitUntil(cleanupStale(env));
+    ctx.waitUntil(cleanupStale(env, event.scheduledTime));
     ctx.waitUntil(reportExamsSchemaDriftCron(env));
     ctx.waitUntil(reconcileAccountDeletions(env));
     // Exam mode: grade in-progress attempts whose deadline passed without

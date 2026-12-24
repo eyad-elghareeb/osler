@@ -235,7 +235,7 @@ Local IndexedDB remains the primary offline storage. While online, progress even
 
 The `[triggers]` block in `wrangler.toml` registers two crons:
 
-- `"0 * * * *"` — hourly cleanup: expired `oauth_states`, `auth_handoffs`, `password_reset_tokens`, sessions, email logs and old audit rows; analytics rollups and bounded retention prunes.
+- `"0 * * * *"` — hourly cleanup: email logs and old audit rows, plus expired `oauth_states`, `auth_handoffs`, `password_reset_tokens` and sessions every 6h (expiry is enforced at read, so the deletes are only dead-weight removal); analytics rollups and bounded retention prunes.
 - `"0 0,12 * * *"` — twice-daily (00:00 and 12:00 UTC) precompute of student-facing answer statistics. It groups `question_choice_stats` into `question_choice_stats_cache`, applying the privacy min-sample gate and storing ready-to-render percentages. `GET /v1/qbank/stats` reads that single row; a live aggregation remains as a fallback for fresh installs. Only packs whose `updated_at` advanced are recomputed, so the scan stays bounded.
 
 This keeps D1 row counts within free-tier limits and removes per-request aggregation from the student read path without affecting active users.

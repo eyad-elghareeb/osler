@@ -1547,7 +1547,8 @@ export async function searchContent(
   }
 }
 
-async function runMatch(
+/** Exported for tests: the one-query total contract below. */
+export async function runMatch(
   db: D1Database,
   match: string,
   tokens: string[],
@@ -1556,28 +1557,46 @@ async function runMatch(
   offset: number,
   filter: { sql: string; binds: string[] },
 ): Promise<{ items: SearchHit[]; total: number }> {
-  const countRow = await db
-    .prepare(
-      `SELECT COUNT(*) AS n FROM search_fts JOIN search_docs d ON d.id = search_fts.rowid
-        WHERE search_fts MATCH ? ${filter.sql}`,
-    )
-    .bind(match, ...filter.binds)
-    .first<{ n: number }>();
-  const total = Number(countRow?.n ?? 0);
-  if (!total) return { items: [], total: 0 };
+  // One MATCH scan, not two: COUNT(*) OVER () rides the page query and
+  // reports the full match total on every returned row, replacing the
+  // separate COUNT(*) MATCH that re-walked the same FTS postings (and
+  // the same search_docs join) before the page query walked them again.
+  // The window sits in an outer query because SQLite refuses bm25()
+  // beside a window function ("unable to use function bm25 in the
+  // requested context"); the inner query is the old page query minus
+  // its LIMIT, and the title-prefix boost moves to the outer ORDER BY
+  // over the already-computed score.
   const rows = await db
     .prepare(
-      `SELECT d.category, d.kind, d.pack_uid, d.pack_title, d.item_id, d.item_index, d.title, d.snippet,
-              bm25(search_fts, 8.0, 2.0) AS score
-         FROM search_fts
-         JOIN search_docs d ON d.id = search_fts.rowid
-        WHERE search_fts MATCH ? ${filter.sql}
-        ORDER BY (bm25(search_fts, 8.0, 2.0) - CASE WHEN d.title_fold LIKE ? THEN 2.0 ELSE 0 END) ASC, d.id ASC
+      `SELECT *, COUNT(*) OVER () AS total_count FROM (
+         SELECT d.id, d.category, d.kind, d.pack_uid, d.pack_title, d.item_id, d.item_index,
+                d.title, d.title_fold, d.snippet,
+                bm25(search_fts, 8.0, 2.0) AS score
+           FROM search_fts
+           JOIN search_docs d ON d.id = search_fts.rowid
+          WHERE search_fts MATCH ? ${filter.sql}
+       )
+        ORDER BY (score - CASE WHEN title_fold LIKE ? THEN 2.0 ELSE 0 END) ASC, id ASC
         LIMIT ? OFFSET ?`,
     )
     .bind(match, ...filter.binds, `${folded}%`, limit, offset)
     .all<any>();
-  const items = (rows.results ?? []).map((row) => ({
+  const page = rows.results ?? [];
+  let total = page.length ? Number(page[0].total_count ?? 0) : 0;
+  if (!page.length && offset > 0) {
+    // An empty page past the end carries no window total, and the caller
+    // still needs the real total to render pagination. Only this case
+    // pays the standalone count; an empty first page is simply zero.
+    const countRow = await db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM search_fts JOIN search_docs d ON d.id = search_fts.rowid
+          WHERE search_fts MATCH ? ${filter.sql}`,
+      )
+      .bind(match, ...filter.binds)
+      .first<{ n: number }>();
+    total = Number(countRow?.n ?? 0);
+  }
+  const items = page.map((row) => ({
     kind: String(row.kind),
     category: String(row.category),
     packUid: String(row.pack_uid),

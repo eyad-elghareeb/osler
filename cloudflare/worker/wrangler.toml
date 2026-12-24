@@ -165,8 +165,9 @@ new_sqlite_classes = ["RateWindow"]
 tag = "v3"
 new_sqlite_classes = ["VoiceRelay"]
 
-# Cron triggers — hourly cleanup (expired sessions, OAuth states, reset
-# tokens, 1-year audit rows), scheduled publish/unpublish and the exam
+# Cron triggers — hourly cleanup (1-year audit rows; expired sessions,
+# OAuth states and reset tokens every 6h — expiry is enforced at read),
+# scheduled publish/unpublish and the exam
 # deadline sweep. A second DAILY trigger (03:17 UTC) owns the qstats rollup;
 # the hourly trigger STILL refreshes qstats at 00:00/12:00 so an instance
 # deployed with only one cron expression keeps working (3 refreshes/day when

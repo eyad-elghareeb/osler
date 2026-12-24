@@ -26,10 +26,15 @@ import { json, stampServerTiming } from "../http";
  * (range/limit params included) so different panels never collide. TTLs stay
  * short because "today" counters and error lists move: 300s for the all-time
  * content snapshot (the dashboard polls it every 60s, so one compute serves
- * five polls per POP), 60s for everything range-bound.
+ * five polls per POP), 60s for everything range-bound — except the three
+ * range-bound series panels (timeseries, top-pages, web-vitals), whose
+ * bucketed aggregates barely move inside five minutes and whose raw scans
+ * are the expensive ones; they share the 300s tier. The timeseries
+ * visitorsNow rides that TTL too (the ?live=1 ticker stays uncached).
  */
 export const CONTENT_ANALYTICS_EDGE_TTL_S = 300;
 export const ADMIN_ANALYTICS_EDGE_TTL_S = 60;
+export const ANALYTICS_SERIES_EDGE_TTL_S = 300;
 
 export async function matchCachedAdminJson(request: Request, origin: string, log: Logger): Promise<Response | null> {
   try {
