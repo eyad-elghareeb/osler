@@ -219,3 +219,83 @@ describe("recastCacheScope", () => {
     expect(recastCacheScope(bare, "public")).toBe(bare);
   });
 });
+
+describe("conditional requests on edge hits", () => {
+  it("answers 304 for a content hit when the client holds the entry's ETag", async () => {
+    const image = freshImage();
+    const content = makeContent(image);
+    const env = makeEnv(content);
+    const guest = await mintGuestToken(env, undefined, "guest-aid", "default");
+    const path = `/v1/content/${image}?g=${encodeURIComponent(guest!.token)}`;
+
+    const first = await call(env, path);
+    expect(first.status).toBe(200);
+    const etag = first.headers.get("etag");
+    expect(etag).toBeTruthy();
+    await bodyText(first);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(content.imageReads()).toBe(1);
+
+    // Warm entry + matching If-None-Match: bodyless 304, still no R2 read.
+    // Before this, the conditional logic ran only on the miss path, so a
+    // hit always transferred the whole body.
+    const revalidated = await call(env, path, { "if-none-match": etag! });
+    expect(revalidated.status).toBe(304);
+    expect(await bodyText(revalidated)).toBe("");
+    expect(revalidated.headers.get("etag")).toBe(etag);
+    expect(revalidated.headers.get("x-osler-cache")).toBe("HIT");
+    expect(content.imageReads()).toBe(1);
+
+    // A stale tag gets the body from the hit, unchanged.
+    const stale = await call(env, path, { "if-none-match": '"not-this-one"' });
+    expect(stale.status).toBe(200);
+    expect(await bodyText(stale)).toBe("PNG-BYTES");
+    expect(content.imageReads()).toBe(1);
+  });
+
+  it("answers 304 for a manifest hit when the client holds the entry's ETag", async () => {
+    const manifest = JSON.stringify({ category: "qbank", folders: [] });
+    const store = new Map<string, string>([
+      ["_osler.config.json", CONFIG],
+      ["tenants/default/content-manifests/qbank/manifest.json", manifest],
+    ]);
+    let manifestReads = 0;
+    const bucket = {
+      get: async (key: string) => {
+        if (key.endsWith("content-manifests/qbank/manifest.json")) manifestReads += 1;
+        if (!store.has(key)) return null;
+        const value = store.get(key)!;
+        return {
+          text: async () => value,
+          body: new Response(value).body,
+          httpMetadata: { contentType: "application/json" },
+          writeHttpMetadata: (headers: Headers) => headers.set("content-type", "application/json"),
+          arrayBuffer: async () => new TextEncoder().encode(value),
+          size: value.length,
+          etag: "manifest-etag-1",
+        };
+      },
+      head: async () => null,
+      put: async (key: string, value: any) => void store.set(key, String(value)),
+      delete: async (key: string) => void store.delete(key),
+      list: async () => ({ objects: [], truncated: false, delimitedPrefixes: [] }),
+    };
+    const env = { DB: untouchedDb, CONTENT: bucket, JWT_SECRET, ALLOWED_ORIGIN: ALLOWED, GEMINI_ENCRYPTION_KEY: GEMINI_KEY } as any;
+    const guest = await mintGuestToken(env, undefined, "guest-aid", "default");
+    const path = `/v1/content-manifests/qbank/manifest.json?g=${encodeURIComponent(guest!.token)}`;
+
+    const first = await call(env, path);
+    expect(first.status).toBe(200);
+    const etag = first.headers.get("etag");
+    expect(etag).toBe('"manifest-etag-1"');
+    await bodyText(first);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(manifestReads).toBe(1);
+
+    const revalidated = await call(env, path, { "if-none-match": etag! });
+    expect(revalidated.status).toBe(304);
+    expect(await bodyText(revalidated)).toBe("");
+    expect(revalidated.headers.get("etag")).toBe(etag);
+    expect(manifestReads).toBe(1);
+  });
+});

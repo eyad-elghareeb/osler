@@ -154,3 +154,35 @@ describe("curriculum sync fixes", () => {
     expect((await readCurriculumDoc(h.env)).tree).toHaveLength(1);
   });
 });
+
+describe("curriculum read coalescing", () => {
+  it("concurrent cold reads share one R2 read", async () => {
+    const h = makeEnv();
+    h.stored.set(CURRICULUM_KEY, JSON.stringify({ schemaVersion: 1, tracks: [], tree: [folder("f1", "Cardio")], updatedAt: 1, updatedBy: null }));
+    let gets = 0;
+    const bucket = h.env.CONTENT as any;
+    const slow = bucket.get.bind(bucket);
+    bucket.get = async (key: string) => {
+      gets += 1;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return slow(key);
+    };
+    const docs = await Promise.all(Array.from({ length: 5 }, () => readCurriculumDoc(h.env)));
+    expect(docs.every((doc) => doc.tree.length === 1)).toBe(true);
+    expect(gets).toBe(1);
+    // And the memo serves the next read without touching R2.
+    await readCurriculumDoc(h.env);
+    expect(gets).toBe(1);
+  });
+
+  it("scopes the memo by cohort: one batch's doc never answers another's", async () => {
+    const a = makeEnv();
+    const b = makeEnv();
+    a.stored.set(CURRICULUM_KEY, JSON.stringify({ schemaVersion: 1, tracks: [], tree: [folder("fa", "A")], updatedAt: 1, updatedBy: null }));
+    b.stored.set(CURRICULUM_KEY, JSON.stringify({ schemaVersion: 1, tracks: [], tree: [folder("fb", "B")], updatedAt: 1, updatedBy: null }));
+    const docA = await readCurriculumDoc({ ...a.env, COHORT: "batch-a", SEMESTER: null });
+    const docB = await readCurriculumDoc({ ...b.env, COHORT: "batch-b", SEMESTER: null });
+    expect((docA.tree[0] as any).id).toBe("fa");
+    expect((docB.tree[0] as any).id).toBe("fb");
+  });
+});

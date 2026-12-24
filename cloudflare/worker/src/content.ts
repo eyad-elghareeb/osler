@@ -15,7 +15,7 @@ import { json } from "./http";
 import { cohortOf } from "./tenant";
 import { FileMeta, mergeFileMetas, metadataForDataFile } from "./backfill-adopt";
 import { OpLedger, ledgerFrom, listingPageCap, opReserve } from "./backfill-scope";
-import { canonicalCacheKey, getCacheFlags, purgePublishedCache, readConfigForRequest } from "./caching";
+import { canonicalCacheKey, coalesceScoped, getCacheFlags, memoScopeId, purgePublishedCache, readWorkerConfig, weakEtagFor } from "./caching";
 import { diffPublishedBodies, recordContentEditEvent } from "./content-edit-events";
 import { AssetCopyResult, copyPackAssets, withMissingReferences } from "./pack-assets";
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex } from "./publish-guard";
@@ -606,6 +606,56 @@ export function announcementsForReader(fileText: string, username: string | null
   });
   return JSON.stringify({ announcements: visible });
 }
+
+/** How long the raw announcements object is memoised per isolate. The client
+ *  polls at most once a minute, so 60s turns a cohort's polls into at most
+ *  one R2 read per isolate per minute; an admin edit surfaces within the
+ *  same window the old edge TTL already allowed. */
+export const ANNOUNCEMENTS_MEMO_TTL_MS = 60_000;
+const announcementsMemo = new Map<string, { text: string | null; expires: number }>();
+
+/** The raw announcements file text, memoised + coalesced per scope.
+ *
+ *  The memo holds the RAW object, never a reader's filtered answer: the
+ *  per-reader filter runs on every request, so a targeted entry cannot leak
+ *  through the memo, and two readers in one isolate share the one R2 read.
+ *  Keyed by cohort/semester scope (the file lives under that prefix); a
+ *  missing file is memoised too, so an instance that never configured
+ *  announcements stops billing an R2 read per poll. A failed read rejects
+ *  and is not memoised — the next poll retries. */
+export async function readAnnouncementsRaw(
+  env: { CONTENT?: R2Bucket; COHORT?: string; SEMESTER?: string | null },
+): Promise<{ text: string; memoHit: boolean } | null> {
+  const scope = memoScopeId(env);
+  const hit = announcementsMemo.get(scope);
+  if (hit && Date.now() < hit.expires) {
+    return hit.text === null ? null : { text: hit.text, memoHit: true };
+  }
+  const text = await coalesceScoped(env, "announcements-raw", async (): Promise<string | null> => {
+    const filled = announcementsMemo.get(scope);
+    if (filled && Date.now() < filled.expires) return filled.text;
+    const obj = await env.CONTENT?.get(ANNOUNCEMENTS_R2_KEY);
+    const raw = obj ? await obj.text() : null;
+    if (announcementsMemo.size > 64) announcementsMemo.clear();
+    announcementsMemo.set(scope, { text: raw, expires: Date.now() + ANNOUNCEMENTS_MEMO_TTL_MS });
+    return raw;
+  });
+  return text === null ? null : { text, memoHit: false };
+}
+
+/** The validator for one reader's announcements answer.
+ *
+ *  Reader-scoped on purpose: the body is filtered per reader, so a shared
+ *  ETag would let one reader's If-None-Match 304 against another reader's
+ *  copy on a shared device (the client stores the tag and replays it). The
+ *  username is folded into the hash, so two readers get different tags even
+ *  when their visible bodies happen to be identical, and a tag only ever
+ *  matches the reader it was issued to. Guests share the broadcast tag —
+ *  their body is the same for every guest. */
+export function announcementsEtag(body: string, username: string | null): string {
+  const reader = username?.trim().toLowerCase() ?? "";
+  return weakEtagFor(body, reader ? `reader:${reader}` : "reader:guest");
+}
 /** How long the edge may serve a content-version stamp without re-reading R2.
  *  Deliberately short: the poll cadence is 180s at best (see
  *  content-version.ts), and a publish evicts the entry outright, so this only
@@ -752,7 +802,11 @@ export interface ContentPresentation {
 async function readContentPresentation(env: Env): Promise<ContentPresentation | null> {
   try {
     if (!env.CONTENT) return { order: {}, icons: {} };
-    const cfg = await readConfigForRequest<{ contentOrder?: unknown; folderIcons?: unknown }>(env);
+    // Fresh from R2, never the memo/KV snapshot: the writers persist what
+    // this returns into the manifest, and a config write only invalidates
+    // the isolate that served it — a rebuild on another isolate must not
+    // stamp a just-cleared icon (or order) back in. See readWorkerConfig.
+    const cfg = await readWorkerConfig<{ contentOrder?: unknown; folderIcons?: unknown }>(env, { useKv: false, fresh: true });
     if (!cfg) return { order: {}, icons: {} };
     const order = cfg?.contentOrder;
     const icons = cfg?.folderIcons;

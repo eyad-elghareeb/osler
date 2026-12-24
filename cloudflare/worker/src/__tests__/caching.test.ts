@@ -15,7 +15,11 @@ import {
   KV_CONFIG_CACHE_KEY,
   WORKER_CONFIG_KEY,
   canonicalCacheKey,
+  coalesce,
+  etagMatches,
   getCacheFlags,
+  notModifiedIfMatches,
+  weakEtagFor,
   purgePublishedCache,
   readConfigForRequest,
   readWorkerConfig,
@@ -202,5 +206,138 @@ describe("purgePublishedCache", () => {
     const deleted = await keysDeleted(() => purgePublishedCache(["qbank"], "b1", "", null));
     expect(deleted).toContain(canonicalCacheKey("/v1/content-manifests/qbank/manifest.json", "b1", "", null).url);
     expect(deleted).not.toContain(canonicalCacheKey("/v1/content-manifests/qbank/manifest.json", "b1", "", "sem-7").url);
+  });
+});
+
+/**
+ * Coalescing + the parsed-config memo: a cold isolate answering a burst used
+ * to run the same config/flags read once per concurrent request, and every
+ * route re-read the document the flags lookup had just parsed.
+ */
+describe("coalesce", () => {
+  it("runs one compute for concurrent callers and shares the result", async () => {
+    let computes = 0;
+    const compute = async () => {
+      computes += 1;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return { n: computes };
+    };
+    const results = await Promise.all([
+      coalesce("test:single", compute),
+      coalesce("test:single", compute),
+      coalesce("test:single", compute),
+    ]);
+    expect(computes).toBe(1);
+    expect(results).toEqual([{ n: 1 }, { n: 1 }, { n: 1 }]);
+    // Settled entries are dropped: the next caller computes again.
+    expect(await coalesce("test:single", compute)).toEqual({ n: 2 });
+  });
+
+  it("never caches a rejection: waiters share it, the next caller retries", async () => {
+    let computes = 0;
+    const flaky = async () => {
+      computes += 1;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      if (computes === 1) throw new Error("R2 down");
+      return "ok";
+    };
+    const settled = await Promise.allSettled([coalesce("test:flaky", flaky), coalesce("test:flaky", flaky)]);
+    expect(computes).toBe(1);
+    expect(settled.map((r) => r.status)).toEqual(["rejected", "rejected"]);
+    expect(await coalesce("test:flaky", flaky)).toBe("ok");
+    expect(computes).toBe(2);
+  });
+});
+
+describe("parsed-config memo", () => {
+  it("coalesces concurrent config reads into one R2 read, then memoises", async () => {
+    const env = r2Env(JSON.stringify({ site: { name: "Osler" } }));
+    const slow = env.CONTENT.get;
+    env.CONTENT.get = vi.fn(async (...args: unknown[]) => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return slow(...args);
+    });
+    const results = await Promise.all(Array.from({ length: 5 }, () => readWorkerConfig<any>(env)));
+    expect(results.every((cfg) => cfg.site.name === "Osler")).toBe(true);
+    expect(env.CONTENT.get).toHaveBeenCalledTimes(1);
+    // Within the memo TTL a later read costs no R2 read at all.
+    expect((await readWorkerConfig<any>(env)).site.name).toBe("Osler");
+    expect(env.CONTENT.get).toHaveBeenCalledTimes(1);
+    // Invalidation (the config-write path) drops the memo.
+    resetCacheFlags();
+    await readWorkerConfig<any>(env);
+    expect(env.CONTENT.get).toHaveBeenCalledTimes(2);
+  });
+
+  it("a fresh read bypasses the memo and refreshes it", async () => {
+    // The manifest writers persist what they read, and a config write only
+    // invalidates the isolate that served it: a rebuild elsewhere must see
+    // the cleared icon, not this isolate's memoised document.
+    let text = JSON.stringify({ folderIcons: { "library/notes": "notebook" } });
+    const env = { CONTENT: { get: vi.fn(async () => ({ text: async () => text })) } };
+    expect((await readWorkerConfig<any>(env)).folderIcons["library/notes"]).toBe("notebook");
+    text = JSON.stringify({ folderIcons: {} });
+    // A normal reader still gets the memo within its TTL…
+    expect((await readWorkerConfig<any>(env)).folderIcons["library/notes"]).toBe("notebook");
+    // …a fresh reader re-reads R2, and the memo now holds the new document.
+    expect((await readWorkerConfig<any>(env, { useKv: false, fresh: true })).folderIcons).toEqual({});
+    expect((await readWorkerConfig<any>(env)).folderIcons).toEqual({});
+    expect(env.CONTENT.get).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not memoise a missing/unreadable config", async () => {
+    const env = r2Env(null);
+    expect(await readWorkerConfig(env)).toBeNull();
+    expect(await readWorkerConfig(env)).toBeNull();
+    expect(env.CONTENT.get).toHaveBeenCalledTimes(2);
+  });
+
+  it("coalesces concurrent flag lookups into one R2 read", async () => {
+    resetCacheFlags();
+    const env = r2Env(JSON.stringify({ worker: { cache: { enabled: false } } }));
+    const slow = env.CONTENT.get;
+    env.CONTENT.get = vi.fn(async (...args: unknown[]) => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return slow(...args);
+    });
+    const results = await Promise.all(Array.from({ length: 5 }, () => getCacheFlags(env)));
+    expect(results.every((flags) => flags.enabled === false)).toBe(true);
+    expect(env.CONTENT.get).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * Conditional requests on a warm entry: the 304 logic used to run only on
+ * the R2 miss path, so an edge HIT always transferred the body.
+ */
+describe("etagMatches / notModifiedIfMatches", () => {
+  it("matches weak tags, lists and *; never matches without a tag", () => {
+    expect(etagMatches('"abc"', '"abc"')).toBe(true);
+    expect(etagMatches('W/"abc"', '"abc"')).toBe(true);
+    expect(etagMatches('"abc"', 'W/"abc"')).toBe(true);
+    expect(etagMatches('"x", "abc"', '"abc"')).toBe(true);
+    expect(etagMatches("*", '"abc"')).toBe(true);
+    expect(etagMatches('"other"', '"abc"')).toBe(false);
+    expect(etagMatches("*", null)).toBe(false);
+    expect(etagMatches(null, '"abc"')).toBe(false);
+  });
+
+  it("answers a bodyless 304 carrying the cached validators on a hit", async () => {
+    const cached = new Response("PNG-BYTES", {
+      headers: { etag: '"e-9"', "cache-control": "private, max-age=86400, immutable" },
+    });
+    const notModified = notModifiedIfMatches('"e-9"', cached);
+    expect(notModified?.status).toBe(304);
+    expect(await notModified!.text()).toBe("");
+    expect(notModified!.headers.get("etag")).toBe('"e-9"');
+    expect(notModified!.headers.get("cache-control")).toBe("private, max-age=86400, immutable");
+    expect(notModifiedIfMatches('"stale"', cached)).toBeNull();
+    expect(notModifiedIfMatches(null, cached)).toBeNull();
+  });
+
+  it("weakEtagFor is stable per body and scoped by salt", () => {
+    expect(weakEtagFor("body")).toBe(weakEtagFor("body"));
+    expect(weakEtagFor("body")).not.toBe(weakEtagFor("body!"));
+    expect(weakEtagFor("body", "reader:sara")).not.toBe(weakEtagFor("body", "reader:omar"));
   });
 });

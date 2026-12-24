@@ -13,7 +13,7 @@
 // invocation can die mid-loop, which is worse than converging over two runs.
 // ---------------------------------------------------------------------------
 
-import { readConfigForRequest } from "./caching";
+import { clearWorkerConfigMemo, coalesce, readConfigForRequest } from "./caching";
 import { ACCESS_OPEN, parseAccessSettings, type AccessSettings } from "./access";
 import { EMPTY_COHORTS, allowedOriginSet, parseCohortSettings, type CohortSettings } from "./tenant";
 import { EMPTY_BILLING, parseBillingSettings, type BillingSettings } from "./entitlements";
@@ -28,6 +28,8 @@ import {
 export interface PlanEnv {
   CONTENT?: R2Bucket;
   CONFIG_CACHE?: KVNamespace;
+  COHORT?: string;
+  SEMESTER?: string | null;
   BULK_OP_BUDGET?: string | number;
   /** The deployment's primary origin. The allowed-origin set is built around
    *  it, so it has to be visible to the cached read. */
@@ -68,24 +70,32 @@ export function parseEmailProvider(raw: unknown): EmailProviderChoice | null {
   return name === "cloudflare" || name === "binding" || name === "relay" || name === "resend" ? name : null;
 }
 
+let planGeneration = 0;
+
 /** Refresh the cached plan flag from admin config. Call once per request
  *  (await it early in the fetch handler); the TTL keeps it to one read/minute
- *  per isolate. */
+ *  per isolate, and coalescing keeps a cold-isolate burst to one read total
+ *  instead of one per concurrent request. */
 export async function refreshWorkerPlan(env: PlanEnv): Promise<void> {
   const now = Date.now();
   if (planMemory && (now < retryPlanAt || now - planMemory.at < PLAN_TTL_MS)) return;
+  const generation = planGeneration;
+  return coalesce(`worker-plan|g${generation}`, async () => {
+  // A twin may have refreshed while this call queued behind it.
+  const queuedAt = Date.now();
+  if (planMemory && (queuedAt < retryPlanAt || queuedAt - planMemory.at < PLAN_TTL_MS)) return;
   try {
     const cfg = await readConfigForRequest<{ engines?: unknown; worker?: { paidPlan?: unknown; guestEpoch?: unknown; access?: unknown; cohorts?: unknown; origins?: unknown; email?: unknown; billing?: unknown } }>(env);
     // readWorkerConfig returns null on ANY read failure. Keep the last known
     // plan in that case instead of silently dropping a paid instance to the
     // 40-op free ledger for a minute.
     if (cfg === null && planMemory) {
-      retryPlanAt = Date.now() + PLAN_FAILURE_RETRY_MS;
+      if (generation === planGeneration) retryPlanAt = Date.now() + PLAN_FAILURE_RETRY_MS;
       return;
     }
-    retryPlanAt = 0;
+    if (generation === planGeneration) retryPlanAt = 0;
     const epoch = Number(cfg?.worker?.guestEpoch);
-    planMemory = {
+    const next = {
       paid: cfg?.worker?.paidPlan === true,
       guestEpoch: Number.isFinite(epoch) && epoch > 0 ? Math.floor(epoch) : 0,
       // Invite-only mode rides the same config read: the registration and
@@ -112,13 +122,17 @@ export async function refreshWorkerPlan(env: PlanEnv): Promise<void> {
       // category whose engines are all off, and that check sits on the hot
       // path — it must never cost a second R2 read per pack request.
       engines: parseEngineSettings(cfg?.engines),
-      at: now,
+      at: Date.now(),
     };
+    // An invalidation during the read (config write) wins: the pre-write
+    // plan must not land afterwards with a fresh timestamp.
+    if (generation === planGeneration) planMemory = next;
   } catch {
     // Keep the last known plan and avoid re-reading R2 on every API request
     // while the config is unavailable. Never skip the first lookup.
     if (planMemory) retryPlanAt = Date.now() + PLAN_FAILURE_RETRY_MS;
   }
+  });
 }
 
 /** The instance's access settings (open registration, or invite-only). Reads
@@ -203,13 +217,18 @@ export function workerOpBudget(env: PlanEnv): number {
   return isPaidPlan() ? PAID_BUDGET : FREE_SAFE_BUDGET;
 }
 
-/** Drop the cached flag after an admin config write. */
+/** Drop the cached flag after an admin config write. The parsed-config memo
+ *  goes with it, or the next refresh would re-derive the plan from the
+ *  pre-write document it was told to forget. */
 export function invalidateWorkerPlan(): void {
+  planGeneration += 1;
   retryPlanAt = 0;
   planMemory = null;
+  clearWorkerConfigMemo();
 }
 
 /** Test seam: set the cached plan and guest epoch without a config read. */
 export function __setWorkerPlanForTests(paid: boolean, guestEpoch: number, access: AccessSettings = ACCESS_OPEN, cohorts: CohortSettings = EMPTY_COHORTS, origins: Set<string> = new Set<string>(), emailProvider: EmailProviderChoice | null = null, billing: BillingSettings = EMPTY_BILLING, engines: EngineSettings = DEFAULT_ENGINES): void {
+  planGeneration += 1;
   planMemory = { paid, guestEpoch, access, cohorts, origins, emailProvider, billing, engines, at: Date.now() };
 }

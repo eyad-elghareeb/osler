@@ -219,6 +219,9 @@ import {
 } from "./publish-staged";
 import {
   canonicalCacheKey,
+  etagMatches,
+  notModifiedIfMatches,
+  quotedEtag,
   servePublicMetadata,
   getCacheFlags,
   invalidateWorkerConfigCache,
@@ -295,7 +298,7 @@ import { reportExamsSchemaDriftCron, runScheduled } from "./cron";
 import { closeRealtimeSockets, closeRealtimeSocketsNow } from "./realtime-close";
 import { handleAdmin, isAdmin, isAdminOrContent } from "./admin";
 import { MAX_USER_STORAGE_BYTES, applySyncPush, getAllDocuments, getDocumentsBatch, getSelectedDocuments, getSyncHead, splitValidPushKinds, SyncPushError, toSyncPushBody, userStorageLimit, type SyncPushResponse, type SyncUser } from "./sync-store";
-import { CATEGORY_TYPE_TO_TYPE, ANNOUNCEMENTS_R2_KEY, announcementsForReader, COHORT_CREDENTIAL_REFUSED, CONTENT_NOT_FOUND_EDGE_TTL_S, CONTENT_VERSION_EDGE_TTL_MS, COPY_MARKER_FILE, DAILY_ROLLUP_CRON, GUEST_CHAIN_EXHAUSTED_MESSAGE, MANIFEST_UNVERSIONED_EDGE_TTL_MS, PACK_ASSET_FOLDERS, RANGE_CACHE_MAX_BYTES, UNVERSIONED_JSON_EDGE_TTL_MS, adoptInsertStmt, countInserted, deleteContentObject, deleteManagedBase, hybridPublish, lastAssetCopyReports, propagateContentWrite, publishContentObject, r2Draft, r2Pending, r2Published, r2Put, readContentVersion, regenerateManifestForCategory, regenerateManifestForScope, repointPublishedKeys, staleManifestFolders, unpublishContentObject, updateManifestIncremental, writeImportAssetsHttp } from "./content";
+import { CATEGORY_TYPE_TO_TYPE, ANNOUNCEMENTS_R2_KEY, announcementsEtag, announcementsForReader, readAnnouncementsRaw, COHORT_CREDENTIAL_REFUSED, CONTENT_NOT_FOUND_EDGE_TTL_S, CONTENT_VERSION_EDGE_TTL_MS, COPY_MARKER_FILE, DAILY_ROLLUP_CRON, GUEST_CHAIN_EXHAUSTED_MESSAGE, MANIFEST_UNVERSIONED_EDGE_TTL_MS, PACK_ASSET_FOLDERS, RANGE_CACHE_MAX_BYTES, UNVERSIONED_JSON_EDGE_TTL_MS, adoptInsertStmt, countInserted, deleteContentObject, deleteManagedBase, hybridPublish, lastAssetCopyReports, propagateContentWrite, publishContentObject, r2Draft, r2Pending, r2Published, r2Put, readContentVersion, regenerateManifestForCategory, regenerateManifestForScope, repointPublishedKeys, staleManifestFolders, unpublishContentObject, updateManifestIncremental, writeImportAssetsHttp } from "./content";
 // Durable Object classes must be reachable from the entry module for the
 // wrangler migration to bind them.
 export { UserSyncHub };
@@ -1564,33 +1567,43 @@ export default {
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
         const edgeEnabled = (await getCacheFlags(env)).enabled;
         const r2Key = `content-files/${contentPath}`;
-        // The announcements file is answered per reader, before any cache:
-        // it mixes broadcasts with single-user entries, so the raw object is
-        // never a response — not whole, not as a Range slice, not from the
-        // shared edge entry this route used to keep for it, and not as a
-        // 304 against another reader's copy. `announcementsForReader` is
-        // the filter; no-store is what keeps one reader's answer out of the
-        // next reader's browser cache on a shared device. The client
-        // throttles its poll to a minute, so the R2 read this costs is the
-        // cadence the old 60s TTL already allowed.
+        // The announcements file is answered per reader, before any shared
+        // cache: it mixes broadcasts with single-user entries, so the raw
+        // object is never a response — not whole, not as a Range slice, and
+        // not from a shared edge entry. `announcementsForReader` is the
+        // filter, run on every request; no-store is what keeps one reader's
+        // answer out of the next reader's browser cache on a shared device.
+        // What IS shared is the raw object read: a 60s in-isolate memo (the
+        // client's own poll cadence) so a cohort's polls cost one R2 read
+        // per isolate per minute instead of one per student. And the answer
+        // carries a reader-scoped ETag — the client already stores it and
+        // replays If-None-Match — so an unchanged poll is a bodyless 304,
+        // while another reader's tag can never match this reader's copy.
         if (r2Key === ANNOUNCEMENTS_R2_KEY) {
           if (!rateLimit(ip, "content")) {
             return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
           }
-          const obj = await env.CONTENT.get(r2Key);
-          if (!obj) return json({ error: "Not found" }, 404, origin, log);
+          const raw = await readAnnouncementsRaw(env);
+          if (!raw) return json({ error: "Not found" }, 404, origin, log);
           const reader = await requireUser(request, env, ctx).catch(() => null);
-          const body = announcementsForReader(await obj.text(), reader?.user.username ?? null);
-          return stampServerTiming(new Response(body, {
-            status: 200,
-            headers: {
-              "content-type": "application/json",
-              "cache-control": "private, no-store",
-              ...cors(origin),
-              ...SECURITY_HEADERS,
-              "cross-origin-resource-policy": "cross-origin",
-            } as any,
-          }), log.startedAt, "MISS", origin);
+          const body = announcementsForReader(raw.text, reader?.user.username ?? null);
+          const etag = announcementsEtag(body, reader?.user.username ?? null);
+          const headers = {
+            "content-type": "application/json",
+            "cache-control": "private, no-store",
+            etag,
+            ...cors(origin),
+            vary: "Origin, authorization, x-osler-guest",
+            ...SECURITY_HEADERS,
+            "cross-origin-resource-policy": "cross-origin",
+          } as any;
+          const cacheStatus = raw.memoHit ? "HIT" : "MISS";
+          const notModified = notModifiedIfMatches(
+            request.headers.get("if-none-match"),
+            new Response(null, { headers }),
+          );
+          if (notModified) return stampServerTiming(notModified, log.startedAt, cacheStatus, origin);
+          return stampServerTiming(new Response(body, { status: 200, headers }), log.startedAt, cacheStatus, origin);
         }
         const ext = contentPath.split(".").pop()?.toLowerCase() ?? "";
         const cacheable = ext !== "json" && ext !== "md";
@@ -1640,8 +1653,14 @@ export default {
             // A hit is the whole point of the cache: no R2 read, no billable
             // subrequest, sub-millisecond handler. Labelled so the client can
             // tell an edge hit apart from a genuinely slow origin read.
-            // `origin` re-stamps ACAO — the entry was keyed on URL alone.
-            if (cached) return stampServerTiming(recastCacheScope(cached, "private"), log.startedAt, "HIT", origin);
+            // `origin` re-stamps ACAO — the entry was keyed on URL alone. A
+            // client revalidating with the entry's own ETag gets a bodyless
+            // 304 from the cached headers: the conditional logic used to run
+            // only on the R2 miss path, so a warm entry always transferred.
+            if (cached) {
+              const hit = recastCacheScope(cached, "private");
+              return stampServerTiming(notModifiedIfMatches(ifNoneMatch, hit) ?? hit, log.startedAt, "HIT", origin);
+            }
           } catch {}
         }
         // Rate limit sits AFTER the cache lookup, not before it. An exam hall
@@ -1687,7 +1706,7 @@ export default {
             return stampServerTiming(json({ error: "Not found" }, 404, origin, log), log.startedAt, "MISS", origin);
           }
           const { size: objectSize, etag: etagHeader } = lookup.meta;
-          if (etagHeader && ifNoneMatch && (ifNoneMatch.trim() === "*" || ifNoneMatch.split(",").map((s) => s.trim()).includes(etagHeader))) {
+          if (etagMatches(ifNoneMatch, etagHeader)) {
             return stampServerTiming(
               new Response(null, {
                 status: 304,
@@ -1724,7 +1743,10 @@ export default {
           if (range && edgeEnabled) {
             try {
               const sliceHit = await caches.default.match(rangeKey);
-              if (sliceHit) return stampServerTiming(recastCacheScope(sliceHit, "private"), log.startedAt, "HIT", origin);
+              if (sliceHit) {
+                const hit = recastCacheScope(sliceHit, "private");
+                return stampServerTiming(notModifiedIfMatches(ifNoneMatch, hit) ?? hit, log.startedAt, "HIT", origin);
+              }
             } catch {}
           }
           if (!lookup.charged && !rateLimit(ip, "media")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
@@ -1796,9 +1818,8 @@ export default {
           // Not cached: see the note on the range 404 above.
           return stampServerTiming(json({ error: "Not found" }, 404, origin, log), log.startedAt, "MISS", origin);
         }
-        const objEtag = (obj as unknown as { etag?: unknown }).etag;
-        const objEtagHeader = typeof objEtag === "string" && objEtag ? (objEtag.startsWith('"') ? objEtag : `"${objEtag}"`) : null;
-        if (objEtagHeader && ifNoneMatch && (ifNoneMatch.trim() === "*" || ifNoneMatch.split(",").map((s) => s.trim()).includes(objEtagHeader))) {
+        const objEtagHeader = quotedEtag((obj as unknown as { etag?: unknown }).etag);
+        if (etagMatches(ifNoneMatch, objEtagHeader)) {
           return stampServerTiming(
             new Response(null, {
               status: 304,
@@ -1985,8 +2006,13 @@ export default {
           const cached = await caches.default.match(manifestCacheKey);
           // Stamped like every other edge HIT: the client tells origin reads
           // apart from cache reads, and ACAO is rebuilt for this request's
-          // origin instead of replaying the populating request's.
-          if (cached) return stampServerTiming(recastCacheScope(cached, "private"), log.startedAt, "HIT", origin);
+          // origin instead of replaying the populating request's. A
+          // revalidating client holding the entry's ETag gets a 304, not
+          // the manifest body again.
+          if (cached) {
+            const hit = recastCacheScope(cached, "private");
+            return stampServerTiming(notModifiedIfMatches(request.headers.get("if-none-match"), hit) ?? hit, log.startedAt, "HIT", origin);
+          }
           }
         } catch {}
         // After the lookup, for the same reason as the content route: a class
@@ -2001,10 +2027,9 @@ export default {
           // Not cached: see the note on the content route's 404s.
           return stampServerTiming(json({ error: "Not found" }, 404, origin, log), log.startedAt, "MISS", origin);
         }
-        const objManifestEtag = (obj as unknown as { etag?: unknown }).etag;
-        const manifestEtagHeader = typeof objManifestEtag === "string" && objManifestEtag ? (objManifestEtag.startsWith('"') ? objManifestEtag : `"${objManifestEtag}"`) : null;
+        const manifestEtagHeader = quotedEtag((obj as unknown as { etag?: unknown }).etag);
         const manifestIfNoneMatch = request.headers.get("if-none-match");
-        if (!paidConfigured && manifestEtagHeader && manifestIfNoneMatch && (manifestIfNoneMatch.trim() === "*" || manifestIfNoneMatch.split(",").map((s) => s.trim()).includes(manifestEtagHeader))) {
+        if (!paidConfigured && etagMatches(manifestIfNoneMatch, manifestEtagHeader)) {
           return stampServerTiming(
             new Response(null, {
               status: 304,

@@ -34,6 +34,7 @@ function makeEnv() {
         reads += 1;
         return {
           body: "PNG-BYTES",
+          etag: "exam-etag-1",
           httpMetadata: { contentType: "image/png" },
           writeHttpMetadata: (headers: Headers) => headers.set("content-type", "image/png"),
         };
@@ -141,5 +142,50 @@ describe("exam asset edge cache", () => {
     const res = await handleExamAssetRequest(env, new Request(url), url, "https://site.example", () => true, () => "1.1.1.1");
     expect(res!.status).toBe(401);
     expect(reads()).toBe(0);
+  });
+});
+
+describe("exam asset conditional requests", () => {
+  it("answers 304 on an edge hit when the client holds the entry's ETag", async () => {
+    const { env, reads } = makeEnv();
+    const { ctx, settle } = makeCtx();
+    const ticket = await ticketFor(env, "attempt-6");
+    const url = new URL(`https://host/v1/exams/exam-1/assets/images/conditional.png?t=${ticket}`);
+    const first = await handleExamAssetRequest(env, new Request(url), url, "https://site.example", () => true, () => "1.1.1.1", ctx);
+    await settle();
+    expect(first!.status).toBe(200);
+    const etag = first!.headers.get("etag");
+    expect(etag).toBe('"exam-etag-1"');
+    expect(reads()).toBe(1);
+
+    // Revalidation against the warm entry: 304, no body, no R2 read.
+    const revalidated = await handleExamAssetRequest(
+      env,
+      new Request(url, { headers: { "if-none-match": etag! } }),
+      url,
+      "https://site.example",
+      () => true,
+      () => "1.1.1.1",
+      ctx,
+    );
+    expect(revalidated!.status).toBe(304);
+    expect(await bodyText(revalidated!)).toBe("");
+    expect(revalidated!.headers.get("etag")).toBe(etag);
+    expect(revalidated!.headers.get("cache-control")).toBe("private, max-age=600");
+    expect(reads()).toBe(1);
+
+    // A stale tag still gets the bytes from the hit.
+    const stale = await handleExamAssetRequest(
+      env,
+      new Request(url, { headers: { "if-none-match": '"someone-elses"' } }),
+      url,
+      "https://site.example",
+      () => true,
+      () => "1.1.1.1",
+      ctx,
+    );
+    expect(stale!.status).toBe(200);
+    expect(await bodyText(stale!)).toBe("PNG-BYTES");
+    expect(reads()).toBe(1);
   });
 });
