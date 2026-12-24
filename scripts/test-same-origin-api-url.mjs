@@ -39,5 +39,41 @@ check("no origin available leaves the token alone", resolveSameOriginApiUrl(cfg(
 check("a file:// origin is refused", resolveSameOriginApiUrl(cfg("same-origin"), "null").cloud.apiUrl === "same-origin");
 check("isSameOriginApiUrl only accepts the token", isSameOriginApiUrl("same-origin") && !isSameOriginApiUrl("") && !isSameOriginApiUrl(undefined) && !isSameOriginApiUrl("same-origin.example.com"));
 
+// Integration: `loadConfig()` is what cloud.ts and the content loaders read,
+// and it must hand back the resolved origin — resolving only in `getConfig()`
+// left the async path building "same-origin/v1/sync", which the Worker
+// answers 401, and the sync loop read that as a dead session and signed the
+// user out on every fresh page load of a Worker-only instance. The overlay
+// fetch must also go to the resolved origin, or the live config never loads.
+{
+  const baked = JSON.stringify({ cloud: { enabled: true, apiUrl: "same-origin" } });
+  let configMod = null;
+  try {
+    await esbuild.build({
+      entryPoints: ["src/lib/osler/config.ts"], bundle: true, format: "cjs", platform: "node",
+      outdir: DIR, logLevel: "silent",
+      define: { "process.env.NEXT_PUBLIC_OSLER_CONFIG": JSON.stringify(baked) },
+    });
+    globalThis.window = { location: { origin } };
+    const fetched = [];
+    globalThis.fetch = async (url) => {
+      fetched.push(String(url));
+      return { ok: true, json: async () => ({ worker: { paidPlan: false } }) };
+    };
+    configMod = require(path.resolve(DIR, "config.js"));
+    const loaded = await configMod.loadConfig();
+    check("loadConfig resolves the token before returning", loaded.cloud.apiUrl === origin, loaded.cloud.apiUrl);
+    check("the config overlay is fetched from the resolved origin", fetched[0] === `${origin}/v1/config`, fetched[0]);
+    const boot = await configMod.loadBootConfig();
+    check("loadBootConfig resolves the token too", boot.cloud.apiUrl === origin, boot.cloud.apiUrl);
+  } catch (e) {
+    check("config module builds and loads", false, String(e.message).split("\n")[0]);
+  } finally {
+    fs.rmSync(DIR, { recursive: true, force: true });
+    delete globalThis.window;
+    delete globalThis.fetch;
+  }
+}
+
 if (failures) { console.log(`\n${failures} check(s) failed`); process.exit(1); }
 console.log("\nall checks passed");
