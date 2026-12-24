@@ -61,3 +61,9 @@ DROP INDEX IF EXISTS email_verify_active;
 --    created_at ordering. Every audit insert — admin actions and
 --    assistant tool calls — drops from ~6 billed rows to ~5.
 DROP INDEX IF EXISTS admin_audit_chain;
+--
+-- 6. question_bank_attempts_question (bank_id, question_id): the only
+--    read is the answering student's own per-bank rate, served by
+--    question_bank_attempts_user_bank. This table takes one insert per
+--    answered bank question, so the dead index billed on every answer.
+DROP INDEX IF EXISTS question_bank_attempts_question;

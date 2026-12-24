@@ -44,7 +44,7 @@ describe("migration 0048 drops only the redundant indexes", () => {
     ]);
   });
 
-  it("0054 is exactly the ten unserved hot-table index drops", () => {
+  it("0054 is exactly the eleven unserved hot-table index drops", () => {
     const files = Object.entries(all).filter(([p]) => p.includes("/0054_"));
     expect(files).toHaveLength(1);
     const stmts = sourceText(files[0][1])
@@ -65,6 +65,7 @@ describe("migration 0048 drops only the redundant indexes", () => {
       "DROP INDEX IF EXISTS auth_handoffs_active",
       "DROP INDEX IF EXISTS email_verify_active",
       "DROP INDEX IF EXISTS admin_audit_chain",
+      "DROP INDEX IF EXISTS question_bank_attempts_question",
     ]);
   });
 });
