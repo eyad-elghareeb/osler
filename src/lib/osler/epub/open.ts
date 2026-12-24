@@ -17,7 +17,7 @@
 import type { Book } from "epubjs";
 import { chaptersFromNav, chaptersFromSpine } from "./manifest";
 import { installRemoteResourceBlock } from "./remote";
-import { EPUB_CHAPTERS_TIMEOUT_MS, EPUB_RTL_LANGS } from "./tokens";
+import { EPUB_CHAPTERS_TIMEOUT_MS, EPUB_COVER_TIMEOUT_MS, EPUB_ENGINE_TIMEOUT_MS, EPUB_READY_TIMEOUT_MS, EPUB_RTL_LANGS } from "./tokens";
 import { EpubOpenError, type EpubMetadata, type EpubTocEntry, type OpenEpubBook } from "./types";
 
 function readingDir(language: string): "ltr" | "rtl" {
@@ -57,7 +57,10 @@ async function loadEpubFactory(): Promise<EpubFactory> {
     epubFactoryPromise = null;
     throw err;
   });
-  return epubFactoryPromise;
+  return Promise.race([
+    epubFactoryPromise,
+    new Promise<never>((_, reject) => setTimeout(() => reject(new EpubOpenError("engine", "epubjs timed out")), EPUB_ENGINE_TIMEOUT_MS)),
+  ]);
 }
 
 
@@ -136,7 +139,10 @@ export async function openEpubBook(
   installRemoteResourceBlock(book);
 
   try {
-    await book.ready;
+    await Promise.race([
+      book.ready,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("book.ready timed out")), EPUB_READY_TIMEOUT_MS)),
+    ]);
   } catch {
     try {
       book.destroy();
@@ -196,7 +202,7 @@ export async function openEpubBook(
 
   let cover: string | null = null;
   try {
-    const url = await book.coverUrl();
+    const url = await withTimeout(book.coverUrl(), EPUB_COVER_TIMEOUT_MS);
     cover = typeof url === "string" && url ? url : null;
   } catch {
     cover = null;
@@ -223,6 +229,7 @@ export async function openEpubBook(
       coverUrl: cover,
     },
     spineLength,
+    initialChapters: chaptersFromSpine(book, sectionLabel),
     loadChapters,
     destroy: () => {
       if (cover) {
@@ -302,7 +309,7 @@ export async function fetchEpubArchive(
       const fallback = await res.blob();
       if (fallback.size > MAX_EPUB_BYTES) throw tooLargeArchive();
       onProgress?.({ loaded: fallback.size, total: fallback.size });
-      return fallback;
+      return normalizeEpubArchive(fallback);
     } catch (err) {
       if (err instanceof EpubOpenError) throw err;
       throw new EpubOpenError("network", "the book body could not be read");
@@ -341,5 +348,32 @@ export async function fetchEpubArchive(
       // Already closed with the stream — harmless.
     }
   }
-  return new Blob(chunks, { type: "application/epub+zip" });
+  return normalizeEpubArchive(new Blob(chunks, { type: "application/epub+zip" }));
+}
+
+/**
+ * Some published books were stored as the admin editor's staging body:
+ * the literal text `data:application/epub+zip;base64,...` instead of ZIP
+ * bytes. epubjs never settles on that text, leaving the reader on its
+ * landing overlay forever. Decode that legacy shape (and reject non-ZIP
+ * bodies immediately with a retryable invalid-book error).
+ */
+async function normalizeEpubArchive(blob: Blob): Promise<Blob> {
+  const head = new Uint8Array(await blob.slice(0, 64).arrayBuffer());
+  const isZip = head.length > 4 && head[0] === 0x50 && head[1] === 0x4b && head[2] === 0x03 && head[3] === 0x04;
+  if (isZip) return blob;
+  const prefix = new TextDecoder().decode(head);
+  if (!/^data:[^;,]*;base64,/i.test(prefix)) throw new EpubOpenError("invalid", "the archive is not an EPUB ZIP");
+  const text = await blob.text();
+  const comma = text.indexOf(",");
+  const b64 = text.slice(comma + 1).replace(/\s+/g, "");
+  let binary: string;
+  try { binary = atob(b64); } catch { throw new EpubOpenError("invalid", "the stored EPUB data URI is corrupt"); }
+  if (binary.length > MAX_EPUB_BYTES) throw tooLargeArchive();
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  if (!(bytes.length > 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04)) {
+    throw new EpubOpenError("invalid", "the stored EPUB data URI is not a ZIP");
+  }
+  return new Blob([bytes], { type: "application/epub+zip" });
 }

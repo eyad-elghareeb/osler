@@ -54,6 +54,8 @@ export interface OpenEpubBook {
   metadata: EpubMetadata;
   /** Number of spine items — drives the reading-progress fraction. */
   spineLength: number;
+  /** Spine-derived chapters available immediately, before nav parsing. */
+  initialChapters: EpubTocEntry[];
   /**
    * Lazily built chapter list: the navigation document (EPUB3 nav / EPUB2
    * NCX) when it exists, otherwise chapters derived from the OPF spine. Only

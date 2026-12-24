@@ -39,6 +39,12 @@ export const EPUB_MIN_STAGE_PX = 8;
 /** Animation frames to wait for a laid-out stage before giving up waiting. */
 export const EPUB_LAYOUT_MAX_FRAMES = 60;
 
+/** Ceilings for opening: a hung engine/archive/cover must surface retry,
+ * never leave the landing overlay up forever. */
+export const EPUB_ENGINE_TIMEOUT_MS = 15000;
+export const EPUB_READY_TIMEOUT_MS = 20000;
+export const EPUB_COVER_TIMEOUT_MS = 5000;
+
 /** How long the (lazy) table-of-contents parse may take before the reader
  *  renders the usable spine-derived chapter list instead. Pathological NCX
  *  files can otherwise leave the chapter menu spinning forever. */
