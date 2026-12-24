@@ -615,6 +615,7 @@ async function backfill(ctx: QuestionBankCtx, id: string, apply: boolean): Promi
       .run();
     inserted += 1;
   }
+  if (inserted > 0) invalidateBankCount(row.db_binding, row.table_name);
   await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_backfill", row.id, {
     source: loaded.sourceBank,
     inserted,
@@ -743,6 +744,7 @@ async function questions(ctx: QuestionBankCtx, id: string, questionId: string | 
         ctx.userId,
       )
       .run();
+    invalidateBankCount(bank.db_binding, table);
     await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_question_create", rowId, { bankId: bank.id }, ctx.log);
     return ctx.json({ question: { ...candidate, id: rowId } }, 201, ctx.origin, ctx.log);
   }
@@ -775,6 +777,7 @@ async function questions(ctx: QuestionBankCtx, id: string, questionId: string | 
         questionId,
       )
       .run();
+    invalidateBankCount(bank.db_binding, table);
     await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_question_update", questionId, { bankId: bank.id }, ctx.log);
     return ctx.json({ question: { ...candidate, id: questionId } }, 200, ctx.origin, ctx.log);
   }
@@ -811,6 +814,15 @@ async function questions(ctx: QuestionBankCtx, id: string, questionId: string | 
  *  bank must say so on the next load, not for a minute. */
 const bankCountCache = new Map<string, { count: number; at: number }>();
 export const BANK_COUNT_CACHE_MS = 60_000;
+
+/** A question write in this isolate drops the cached count at once, so a
+ *  withdrawal or publish through the editor/backfill is reflected on the
+ *  next list load here. Other isolates still lag by under the cache
+ *  window — the question itself is unlisted and unanswerable everywhere
+ *  immediately; only the count is eventually consistent. */
+function invalidateBankCount(dbBinding: string, tableName: string): void {
+  bankCountCache.delete(`${dbBinding}:${tableName}`);
+}
 
 async function openBanksForStudent(ctx: QuestionBankCtx): Promise<Response> {
   const db = questionBankDb(ctx.env, "DB");

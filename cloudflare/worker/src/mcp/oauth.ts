@@ -38,6 +38,7 @@
  */
 
 import type { RateLimitBucket } from "../rate-buckets";
+import { readJsonBody, requestBodyText } from "../http";
 import type { McpEnv } from "./auth";
 
 const CODE_TTL_MS = 10 * 60 * 1000;
@@ -132,17 +133,26 @@ export function isValidRedirectUri(raw: string): boolean {
   }
 }
 
+/** OAuth form/JSON bodies are a handful of short fields. Bounded at the
+ *  worker's standard 1 MB body cap: these endpoints are pre-auth, and the
+ *  old unbounded reads buffered whatever a caller sent before the rate
+ *  limiter's verdict could matter. An oversized body reads as empty,
+ *  which every caller already answers as a 400. */
 async function readBody(request: Request): Promise<URLSearchParams> {
   const type = request.headers.get("content-type") ?? "";
   if (type.includes("application/json")) {
     try {
-      const body = await request.json();
+      const body = await readJsonBody(request, 1_000_000);
       return new URLSearchParams(Object.entries(body ?? {}).map(([k, v]) => [k, v == null ? "" : String(v)]));
     } catch {
       return new URLSearchParams();
     }
   }
-  return new URLSearchParams(await request.text());
+  try {
+    return new URLSearchParams(await requestBodyText(request, 1_000_000));
+  } catch {
+    return new URLSearchParams();
+  }
 }
 
 // ─── Metadata documents ──────────────────────────────────────────────────────
@@ -198,12 +208,21 @@ export async function handleRegister(request: Request, env: McpOAuthEnv, origin:
 
   let body: any;
   try {
-    body = await request.json();
+    body = await readJsonBody(request, 1_000_000);
   } catch {
     return oauthError(400, "invalid_client_metadata", "Body must be JSON", origin);
   }
   const redirectUris: string[] = Array.isArray(body?.redirect_uris) ? body.redirect_uris.filter((u: unknown) => typeof u === "string") : [];
-  if (!redirectUris.length || !redirectUris.every(isValidRedirectUri)) {
+  // Registration is pre-auth and stores this list verbatim in D1, one row
+  // per call, with no retention sweep behind it. A real client registers
+  // one to three callbacks; cap the count and each URI's length so one
+  // call cannot store an unbounded row.
+  if (
+    !redirectUris.length ||
+    redirectUris.length > 10 ||
+    redirectUris.some((u) => u.length > 2048) ||
+    !redirectUris.every(isValidRedirectUri)
+  ) {
     return oauthError(400, "invalid_redirect_uri", "redirect_uris must be https, loopback http, or custom app-scheme URIs without fragments", origin);
   }
   // Most OAuth clients (Claude included) request ["authorization_code",

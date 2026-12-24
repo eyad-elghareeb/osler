@@ -267,3 +267,54 @@ a design here and not code:
 
 Until those land, the honest state is: queueing is bounded and status is
 truthful (`queued`, never a fake `ready`).
+
+## Round-3 hardening notes (2026-12-24)
+
+What changed in code, and what is deliberately left as an operator decision:
+
+- **Stored bytes get the same serve decision on every door.** Exam pack
+  assets (`GET /v1/exams/:id/assets/*`) and the admin raw preview
+  (`GET /v1/admin/content/r2-content?raw=1`) served the uploader's stored
+  content type verbatim, so an SVG/HTML object rendered — script included —
+  in the worker origin. Both now run `contentServeDecision` (HTML/script
+  download, SVG under its no-script policy, images unchanged), the exam
+  route sets `nosniff`, and on the content/admin-asset routes the serve
+  policy now lands after `SECURITY_HEADERS` instead of being overwritten
+  by it.
+- **Every request body is size-bounded.** The exam submit, grading-import
+  CSV, admin draft save, Gemini live-token mint, MCP OAuth register/token
+  and the remaining admin option reads buffered unbounded bodies
+  (`request.text()`/`request.json()`); they now read through the capped
+  helpers in `http.ts` at the caps their sibling routes already used
+  (1 MB, or the existing 30 MB large-body ceiling). OAuth registration
+  additionally caps `redirect_uris` at 10 entries of 2048 chars, since it
+  is pre-auth and stores the list verbatim.
+- **Metering gaps closed at existing numbers.** `PUT /v1/me/cohort` and
+  `/v1/me/semester` spend `account:mutation`; `GET /v1/auth/me`, account
+  sessions/MCP-tokens/Gemini-key reads spend `student_read_user`; logout
+  spends `auth:refresh`; the public `/og` card spends `public:metadata`;
+  PDF text extraction gained the per-user half of its existing ceiling
+  (`pdf:text_user`, same 30/min, plan-fixed like `pdf:text`).
+- **Exam list cost no longer grows with history.** `GET /v1/exams` loaded
+  every attempt the student had ever made, answer blobs included, to
+  decorate the list; it now reads only the listed exams' attempts and
+  only the columns the decoration uses.
+- **Internal errors stay internal.** Search and PDF failures no longer
+  return the raw index/parser message to the student.
+
+Left as operator/product decisions, with no numbers changed here:
+
+- **Exam autosave writes are outside the daily ingest cap.** Progress
+  autosaves are one D1 row update per save at up to `exam_user`
+  (240/min); a student looping autosaves can spend write budget the
+  ingest cap does not count. Counting or coalescing autosaves risks
+  losing answers if the client does not retry, so the trade-off (cap,
+  minimum interval, or accept) is a product call.
+- **OAuth client registrations have no retention sweep.** Registration is
+  now size-bounded and rate-limited, but rows accumulate forever; a
+  retention window for clients that never completed a flow is an
+  operator decision.
+- **AI chat still accepts client-sent `system` messages** (the tutor's
+  own prompt travels that way today), so a student can add instructions
+  of their own on top of a feature prompt. Moving the tutor prompt
+  server-side is a product change, not done here.

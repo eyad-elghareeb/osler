@@ -80,7 +80,8 @@ import { gzipString, gunzipString } from "./sync-docs";
 import { sendEmailBatch, emailProviderReady, examResultsReleasedEmail, type EmailEnv } from "./email";
 import { MAX_REALTIME_POKE_FANOUT, type UserSyncHub } from "./realtime-hub";
 import type { RateLimitBucket } from "./rate-buckets";
-import { recastCacheScope } from "./http";
+import { recastCacheScope, requestBodyText } from "./http";
+import { contentServeDecision } from "./content-serve";
 import { mintExamAssetTicket, verifyExamAssetTicket } from "./exam-asset-ticket";
 
 // The asset ticket itself lives in exam-asset-ticket.ts: the scope seam
@@ -1431,9 +1432,16 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     const exams = rows.results ?? [];
     let mine: any[] = [];
     if (exams.length > 0) {
+      // Only the attempts that decorate THIS list, and only the columns
+      // the decoration reads. The old query loaded every attempt the
+      // student had ever made — answer and result blobs included — on
+      // every hub open, so the cost grew with their whole history instead
+      // of with the 200 exams being listed.
+      const placeholders = exams.map(() => "?").join(", ");
       const attemptRows = await examDb(env).prepare(
-        "SELECT * FROM exam_attempts WHERE user_id = ? ORDER BY started_at ASC"
-      ).bind(session.user.id).all<any>();
+        `SELECT id, exam_id, status, score_percent, correct_count, total_questions, submitted_at, started_at, deadline_at, attempt_number, grading_status
+         FROM exam_attempts WHERE user_id = ? AND exam_id IN (${placeholders}) ORDER BY started_at ASC`
+      ).bind(session.user.id, ...exams.map((e) => e.id)).all<any>();
       mine = attemptRows.results ?? [];
     }
     const byExam = new Map<string, any[]>();
@@ -1669,7 +1677,23 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
      * and closes the attempt, so a truncated final payload would cost the
      * student their last answers and still answer 200. Refuse it and leave the
      * attempt open so the client can retry. */
-    const rawBody = await request.text().catch(() => "");
+    // Bounded like every other body in the worker (readJson's 1 MB): this
+    // route used to buffer whatever the client sent — up to the platform
+    // request limit — and JSON.parse it, at 240 calls a minute per user.
+    // An oversized submit is refused with the attempt left open, exactly
+    // like a malformed one: the autosave is still the student's paper.
+    let rawBody: string;
+    try {
+      rawBody = await requestBodyText(request, 1_000_000);
+    } catch (error) {
+      const tooLarge = error instanceof Error && /too large/i.test(error.message);
+      return json(
+        { error: tooLarge ? "Submit body is too large" : "Malformed request body" },
+        tooLarge ? 413 : 400,
+        origin,
+        log,
+      );
+    }
     let body: any = {};
     if (rawBody.trim()) {
       try {
@@ -2827,7 +2851,16 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     let body: unknown = null;
     let csvInvalid = 0;
     if (contentType === "text/csv") {
-      const text = await request.text().catch(() => "");
+      // The JSON half of this route reads through the 1 MB-capped
+      // readJson; the CSV half buffered unbounded text and parsed every
+      // row before the grade caps applied. 30 MB is the worker's existing
+      // large-body ceiling (readJsonLarge), far past a 5,000-grade file.
+      let text: string;
+      try {
+        text = await requestBodyText(request, 30_000_000);
+      } catch {
+        return json({ error: "Grading import file is too large" }, 413, origin, log);
+      }
       const parsed = normalizeGradingCsv(text);
       body = { grades: parsed.grades };
       csvInvalid = parsed.invalid;
@@ -3373,13 +3406,27 @@ export async function handleExamAssetRequest(
   if (!obj) return badRequest("Not found", 404);
   const r2Key = rel.startsWith("images/") || rel.startsWith("media/") ? `${contentObj.r2_key_base}/${rel}` : `${contentObj.r2_key_base}/images/${rel}`;
   const ext = r2Key.split(".").pop()?.toLowerCase() ?? "";
-  const headers = new Headers({
-    "content-type": obj.httpMetadata?.contentType ?? MIME_BY_EXT[ext] ?? "application/octet-stream",
-    "cache-control": `private, max-age=${EXAM_ASSET_EDGE_TTL_S}`,
-    "cross-origin-resource-policy": "cross-origin",
-    "access-control-allow-origin": origin || "*",
-  });
+  // The same serve decision the content and admin-asset routes make
+  // (content-serve.ts): the stored type is the uploader's, and this route
+  // was the one door onto pack bytes that served it verbatim — an SVG or
+  // HTML object under images/ rendered, script included, in the worker
+  // origin, with no CSP and no nosniff. HTML/script types download, SVG
+  // carries its no-script policy, everything else is unchanged.
+  const serve = contentServeDecision(obj.httpMetadata?.contentType, rel, MIME_BY_EXT[ext] ?? "application/octet-stream");
+  const headers = new Headers();
+  // R2 metadata first: writeHttpMetadata writes the uploader's
+  // content-type/disposition/cache-control back over whatever is already
+  // set, so the decision below must land after it to mean anything.
   obj.writeHttpMetadata(headers);
+  headers.set("content-type", serve.contentType);
+  headers.set("cache-control", `private, max-age=${EXAM_ASSET_EDGE_TTL_S}`);
+  headers.set("cross-origin-resource-policy", "cross-origin");
+  headers.set("access-control-allow-origin", origin || "*");
+  headers.set("x-content-type-options", "nosniff");
+  if (serve.contentDisposition) headers.set("content-disposition", serve.contentDisposition);
+  else headers.delete("content-disposition");
+  if (serve.contentSecurityPolicy) headers.set("content-security-policy", serve.contentSecurityPolicy);
+  else headers.delete("content-security-policy");
   const response = new Response(obj.body, { status: 200, headers });
   // ACCEPTED WINDOW, and why no purge covers it. This entry is keyed on the
   // request path with `?t=` dropped, and `purgeAssetEdges` (content.ts) only
