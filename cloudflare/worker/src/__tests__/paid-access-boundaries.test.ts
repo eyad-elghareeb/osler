@@ -21,7 +21,7 @@ import { clearR2JsonMemo, resetCacheFlags } from "../caching";
 import { clearQuestionStatsMemo } from "../analytics";
 import { invalidateWorkerPlan, __setWorkerPlanForTests } from "../worker-plan";
 import { clearPublishedCache } from "../search-index";
-import { paidGuardBucket } from "../pack-access";
+import { packAccessForUid, paidGuardBucket } from "../pack-access";
 import { EMPTY_BILLING, type BillingSettings } from "../entitlements";
 import { ACCESS_OPEN } from "../access";
 import { EMPTY_COHORTS } from "../tenant";
@@ -592,6 +592,38 @@ describe("the bucket guard", () => {
       reader: async () => ({ kind: "anonymous", userId: null, role: null, cohort: null }),
     });
     expect(guarded).toBe(content.bucket);
+  });
+});
+
+/* ──────────────────────── unit: the uid verdict ─────────────────────────── */
+
+describe("packAccessForUid", () => {
+  const blocked = new Set([PAID_PACK]);
+  const paths = (entries: [string, Map<string, string> | null][]) => new Map(entries);
+
+  it("judges a uid by its worst mapping across categories", () => {
+    const verdict = packAccessForUid(PAID_UID, blocked, paths([
+      ["flashcard", new Map([[PAID_UID, "free-deck"]])],
+      ["qbank", new Map([[PAID_UID, "paid-pack"]])],
+    ]));
+    expect(verdict).toEqual({ verdict: "blocked", packId: PAID_PACK });
+  });
+
+  it("fails closed when a manifest could not be read, even for a free mapping", () => {
+    expect(packAccessForUid(FREE_UID, blocked, paths([
+      ["qbank", new Map([[FREE_UID, "free-pack"]])],
+      ["library", null],
+    ]))).toEqual({ verdict: "unavailable", packId: null });
+  });
+
+  it("calls an unpublished uid unknown and a free pack open", () => {
+    const maps = paths([["qbank", new Map([[FREE_UID, "free-pack"]])]]);
+    expect(packAccessForUid("pk-gone", blocked, maps)).toEqual({ verdict: "unknown", packId: null });
+    expect(packAccessForUid(FREE_UID, blocked, maps)).toEqual({ verdict: "open", packId: FREE_PACK });
+  });
+
+  it("is open without a manifest when nothing is blocked", () => {
+    expect(packAccessForUid(PAID_UID, new Set(), paths([["qbank", null]]))).toEqual({ verdict: "open", packId: null });
   });
 });
 

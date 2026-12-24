@@ -256,7 +256,7 @@ import { ATTEMPT_BATCH_MAX, MIN_PEER_SET, applyAttemptBatch, parseAttemptItem, p
 import { announcementVisibilityClause, exportAccess, parseAnnouncementInput, parseExportRequest, planAnnouncementPlacement } from "./announcements";
 import { blockedSourcePacks, buildApkgExport, type ApkgExportRow } from "./apkg/builder";
 import { loadAccessPolicy, loadAccessSettings, loadAccountScope, refusalResponse, resolveGuestClaim, resolveRequestScope, withScope } from "./request-scope";
-import { blockedPacksFor, filterBlockedEditEvents, filterManifestTree, isStaffRole, packAccessFor, paidGuardBucket, readerCoversCohort, requestReader, type ContentReader } from "./pack-access";
+import { PACK_NEEDS_ACCOUNT, PACK_REQUIRES_PURCHASE, blockedPacksFor, filterBlockedEditEvents, filterManifestTree, isStaffRole, packAccessFor, packAccessForUid, paidGuardBucket, readerCoversCohort, requestReader, type ContentReader } from "./pack-access";
 import { effectiveRole, isAdminRole, isMissingScopeTable, isRole, parseScopes, roleWritePlan } from "./roles";
 import { publicConfig } from "./public-config";
 import {
@@ -3084,6 +3084,44 @@ export default {
         // as /v1/content and the search index.
         if (!(await questionStatsReadAllowed(request, env, ctx, url))) {
           return json({ error: "Content requires a student session or guest credential" }, 401, origin, log);
+        }
+        // The credential gate says who may ask; the pack's own rule says
+        // whether THIS pack's numbers may travel. A paid pack's percentages
+        // are its contents in miniature, so a guest or an unentitled student
+        // who knows the uid gets the same refusal the content route gives,
+        // with the same codes — the uid is resolved through the manifests
+        // (uid → path → pack id), the way the edit-event feed resolves it.
+        // Nothing here runs on an instance that sells nothing, and a reader
+        // blocked from nothing (staff, entitled) pays no manifest read.
+        const statsBilling = billingSettings();
+        const statsUid = sanitizeStatsId(url.searchParams.get("uid"));
+        if (statsBilling.paidPacks.length && statsUid) {
+          const statsReader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
+          const statsBlocked = await blockedPacksFor({ db: env.DB, reader: statsReader, billing: statsBilling });
+          if (statsBlocked.size) {
+            const pathsByCategory = new Map<string, Map<string, string> | null>(
+              await Promise.all(
+                BACKFILL_CATEGORIES.map(async (category) => [category, await publishedPackPaths(env, category)] as const),
+              ),
+            );
+            const verdict = packAccessForUid(statsUid, statsBlocked, pathsByCategory);
+            if (verdict.verdict === "blocked") {
+              const refusal = statsReader.userId ? PACK_REQUIRES_PURCHASE : PACK_NEEDS_ACCOUNT;
+              return json({ error: refusal.error, code: refusal.code }, refusal.status, origin, log);
+            }
+            // A manifest that could not be read means the paid mapping is
+            // unknown: fail closed with a retryable 503 rather than serving
+            // percentages that might belong to a pack behind the paywall.
+            if (verdict.verdict === "unavailable") {
+              return json({ error: "Choice stats are unavailable right now", code: "qstats_unavailable" }, 503, origin, log);
+            }
+            // No manifest publishes this uid: withdrawn or never a pack.
+            // Its counters, if any survive, are not a published pack's to
+            // serve on an instance that sells packs.
+            if (verdict.verdict === "unknown") {
+              return json({ error: "Not found" }, 404, origin, log);
+            }
+          }
         }
         return handleQuestionStatsGet(url, env, origin, log, request.headers.get("if-none-match"));
       }
