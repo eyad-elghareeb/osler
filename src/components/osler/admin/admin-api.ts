@@ -511,6 +511,54 @@ export type BankQuestionInput = {
   itemIndex?: number;
 };
 
+// ── Nav badge counts ─────────────────────────────────────────────────────
+//
+// One counts query (/v1/admin/badges) behind a 45s cache, instead of the
+// full pending queue plus a ticket-list page on every navigation. The
+// shell still asks on every navigation; within the TTL that is a memory
+// read. Mutations that move a count (approve/reject/submit, ticket
+// update/delete) invalidate the cache and notify the shell, so the badge
+// refreshes immediately rather than at the next navigation.
+export interface AdminBadges { pendingCount: number; openTicketCount: number }
+export const ADMIN_BADGES_TTL_MS = 45_000;
+export const ADMIN_BADGES_STALE_EVENT = "osler:admin-badges-stale";
+let badgesCache: { at: number; value: AdminBadges } | null = null;
+let badgesInFlight: Promise<AdminBadges> | null = null;
+
+export function invalidateAdminBadges(): void {
+  badgesCache = null;
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(ADMIN_BADGES_STALE_EVENT));
+}
+
+// Mutations in sibling modules (content submit) signal staleness by event
+// only, to avoid an import cycle; clear the cache when one lands.
+if (typeof window !== "undefined") {
+  window.addEventListener(ADMIN_BADGES_STALE_EVENT, () => { badgesCache = null; });
+}
+
+function fetchAdminBadges(force: boolean): Promise<AdminBadges> {
+  if (!force && badgesCache && Date.now() - badgesCache.at < ADMIN_BADGES_TTL_MS) {
+    return Promise.resolve(badgesCache.value);
+  }
+  badgesInFlight ??= req<AdminBadges>("/v1/admin/badges")
+    .catch(async (err: unknown) => {
+      // An older Worker has no badges route; fall back to the two list
+      // reads this replaced so the counts still show during a rollout.
+      if (!(err instanceof AdminApiError) || err.status !== 404) throw err;
+      const [pending, tickets] = await Promise.all([
+        req<{ items: unknown[] }>("/v1/admin/content/pending"),
+        req<{ openCount: number }>("/v1/admin/tickets?page=1&status=open"),
+      ]);
+      return { pendingCount: pending.items.length, openTicketCount: tickets.openCount };
+    })
+    .then((value) => {
+      badgesCache = { at: Date.now(), value };
+      return value;
+    })
+    .finally(() => { badgesInFlight = null; });
+  return badgesInFlight;
+}
+
 export const adminApi = {
   ...contentApi,
   // Identity
@@ -593,6 +641,10 @@ export const adminApi = {
   // Stats (admin only)
   stats:           ()                            => req<AdminStats>("/v1/admin/stats"),
 
+  // Nav badges (admin only): pending-review + open-ticket counts, cached
+  // 45s; pass force after a mutation invalidation (see above).
+  badges:          (force = false)               => fetchAdminBadges(force),
+
   // Audit log (admin only). `q` matches actor username/display name,
   // target id, and action; `from`/`to` are ms-epoch bounds on created_at.
   auditLog:        (page: number, action?: string, limit?: number, filters?: { q?: string; from?: number; to?: number }) => {
@@ -672,16 +724,20 @@ export const adminApi = {
   pendingQueue:    ()                            => req<{ items: ContentObject[] }>("/v1/admin/content/pending"),
   getDiff:         (id: string)                  => req<{ pending: string | null; published: string | null }>(`/v1/admin/content/${id}/diff`),
   approveContent:  (id: string, targetPath?: string, opts?: { force?: boolean; silent?: boolean }) =>
-                                                    req<{ ok: boolean; status: string; hybridKeys: string[] }>(`/v1/admin/content/${id}/approve`, "POST", { ...(targetPath ? { targetPath } : {}), ...(opts?.force ? { force: true } : {}), ...(opts?.silent ? { silent: true } : {}) }),
-  rejectContent:   (id: string, reason: string)  => req<{ ok: boolean; status: string }>(`/v1/admin/content/${id}/reject`, "POST", { reason }),
+                                                    req<{ ok: boolean; status: string; hybridKeys: string[] }>(`/v1/admin/content/${id}/approve`, "POST", { ...(targetPath ? { targetPath } : {}), ...(opts?.force ? { force: true } : {}), ...(opts?.silent ? { silent: true } : {}) })
+                                                      .then((r) => { invalidateAdminBadges(); return r; }),
+  rejectContent:   (id: string, reason: string)  => req<{ ok: boolean; status: string }>(`/v1/admin/content/${id}/reject`, "POST", { reason })
+                                                      .then((r) => { invalidateAdminBadges(); return r; }),
 
   // Support tickets (admin + content_admin)
   getTicketThread:   (id: string)             => req<{ tickets: AdminSupportTicket[] }>(`/v1/admin/tickets/${encodeURIComponent(id)}/thread`),
   tickets:         (page: number, status: TicketStatusFilter, limit?: number) =>
                                                    req<AdminTicketPage>(`/v1/admin/tickets?page=${page}${limit ? `&limit=${limit}` : ""}${status !== "all" ? `&status=${status}` : ""}`),
   updateTicket:    (id: string, patch: { status?: AdminSupportTicket["status"]; reply?: string | null; expectedVersion?: number }) =>
-                                                   req<{ ticket: AdminSupportTicket | null }>(`/v1/admin/tickets/${encodeURIComponent(id)}`, "PATCH", patch),
-  deleteTicket:    (id: string)                  => req<{ ok: boolean }>(`/v1/admin/tickets/${encodeURIComponent(id)}`, "DELETE"),
+                                                   req<{ ticket: AdminSupportTicket | null }>(`/v1/admin/tickets/${encodeURIComponent(id)}`, "PATCH", patch)
+                                                     .then((r) => { invalidateAdminBadges(); return r; }),
+  deleteTicket:    (id: string)                  => req<{ ok: boolean }>(`/v1/admin/tickets/${encodeURIComponent(id)}`, "DELETE")
+                                                     .then((r) => { invalidateAdminBadges(); return r; }),
 
   // Exams (admin only) — see cloudflare/worker/src/exams.ts
   listExams:      ()                            => req<{ exams: AdminExam[]; folders?: AdminExamFolder[]; notConfigured?: boolean }>("/v1/admin/exams"),

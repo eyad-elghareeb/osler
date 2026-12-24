@@ -39,6 +39,7 @@ export const SCOPED_ADMIN_READS = ["/v1/admin/question-banks", "/v1/admin/qbank-
 export const CROSS_COHORT_ADMIN_READS = [
   "/v1/admin/content",
   "/v1/admin/content/pending",
+  "/v1/admin/badges",
   "/v1/admin/users",
   "/v1/admin/invites",
   "/v1/admin/exams",

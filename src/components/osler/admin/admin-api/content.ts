@@ -47,7 +47,7 @@ export async function listAllContent(status: string = "all"): Promise<ContentObj
   for (let i = 0; i < pages.length; i += 4) {
     const batch = await Promise.all(
       pages.slice(i, i + 4).map((page) =>
-        req<{ items: ContentObject[]; total: number }>(`/v1/admin/content?status=${status}&page=${page}&limit=${limit}`),
+        req<{ items: ContentObject[]; total: number | null }>(`/v1/admin/content?status=${status}&page=${page}&limit=${limit}&count=0`),
       ),
     );
     for (const res of batch) all.push(...(res.items || []));
@@ -56,7 +56,7 @@ export async function listAllContent(status: string = "all"): Promise<ContentObj
 }
 
 export const contentApi = {
-  listContent:     (status: string, q?: string, page = 1, limit = 50)  => req<{ items: ContentObject[]; total: number; page: number; limit: number }>(`/v1/admin/content?status=${status}${q ? `&q=${encodeURIComponent(q)}` : ""}&page=${page}&limit=${limit}`),
+  listContent:     (status: string, q?: string, page = 1, limit = 50)  => req<{ items: ContentObject[]; total: number | null; page: number; limit: number }>(`/v1/admin/content?status=${status}${q ? `&q=${encodeURIComponent(q)}` : ""}&page=${page}&limit=${limit}`),
   listAllContent:  (status = "all") => listAllContent(status),
   getContent:      (id: string, opts?: { slot?: "draft" | "pending" | "published"; skipBinaryArtifactBody?: boolean }) => {
                         const params = new URLSearchParams();
@@ -71,7 +71,13 @@ export const contentApi = {
                         const qs = opts?.expectedUpdatedAt !== undefined ? `?expectedUpdatedAt=${encodeURIComponent(String(opts.expectedUpdatedAt))}` : "";
                         return req<{ ok: boolean; updatedAt?: number }>(`/v1/admin/content/${id}/draft${qs}`, "PUT", body);
                       },
-  submitForReview: (id: string)                  => req<{ ok: boolean; status: string; updatedAt?: number }>(`/v1/admin/content/${id}/submit`, "POST"),
+  submitForReview: (id: string)                  => req<{ ok: boolean; status: string; updatedAt?: number }>(`/v1/admin/content/${id}/submit`, "POST")
+                                                      .then((r) => {
+                                                        // A submission moves the pending badge; the
+                                                        // shell listens for this and refetches.
+                                                        if (typeof window !== "undefined") window.dispatchEvent(new Event("osler:admin-badges-stale"));
+                                                        return r;
+                                                      }),
   /** Direct publish with optional hybrid push to student-facing R2 keyspace.
    *  `targetPath` lets you choose where the content lands inside the category
    *  folder (e.g. "cardiology/acute-coronary/questions.json"). Pass `hybrid:

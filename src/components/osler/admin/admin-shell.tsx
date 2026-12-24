@@ -34,7 +34,7 @@ import {
   AdminSettingsProvider,
   useAdminSettings,
 } from "@/components/osler/admin/admin-settings-context";
-import { adminApi, type AdminIdentity } from "@/components/osler/admin/admin-api";
+import { ADMIN_BADGES_STALE_EVENT, adminApi, type AdminIdentity } from "@/components/osler/admin/admin-api";
 import { isEngineEnabled } from "@/lib/osler/config";
 import { AdminCommandPalette } from "@/components/osler/admin/admin-command-palette";
 import { describeBinding } from "@/lib/osler/shortcuts";
@@ -165,29 +165,39 @@ function AdminShellInner({ children }: AdminShellProps) {
   // role rather than the approveContent capability: the nav item that renders
   // this badge is admin-only, so a content admin was paying for a request
   // whose result was never displayed.
-  // Badge counts. Re-fetched on navigation as well as on identity, because
-  // the counts only ever came from [identity]: approve three items in the
-  // Review queue and the badge still read 3 until a full page reload. The
-  // routes that can change a count are the ones the user is already on, so
-  // keying on the pathname keeps the badge honest without polling.
+  // Badge counts: one counts query behind a 45s cache (admin-api), asked
+  // for on navigation and force-refreshed when a mutation that moves a
+  // count invalidates it. Previously every navigation fetched the whole
+  // pending queue plus a ticket-list page just to read two lengths.
   //
   // Skipped on the OAuth consent route, which renders bare (no nav chrome, so
   // no badges) and returns after these hooks have run - the two requests
   // there were issued and their results never displayed.
   const isConsentRoute = pathname.includes("/mcp-authorize");
+  const isAdminForBadges = isAdminRole(identity?.user.role);
   React.useEffect(() => {
-    if (!isAdminRole(identity?.user.role) || isConsentRoute) return;
+    if (!isAdminForBadges || isConsentRoute) return;
     let cancelled = false;
-    adminApi
-      .pendingQueue()
-      .then((r) => { if (!cancelled) setPendingCount(r.items.length); })
-      .catch(() => {});
-    adminApi
-      .tickets(1, "open")
-      .then((r) => { if (!cancelled) setOpenTicketCount(r.openCount); })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [identity, pathname, isConsentRoute]);
+    const load = (force: boolean) => {
+      adminApi
+        .badges(force)
+        .then((r) => {
+          if (cancelled) return;
+          setPendingCount(r.pendingCount);
+          setOpenTicketCount(r.openTicketCount);
+        })
+        .catch(() => {});
+    };
+    // Navigation asks, the 45s cache in admin-api answers; a mutation that
+    // moves a count fires the stale event and forces one refetch.
+    load(false);
+    const onStale = () => load(true);
+    window.addEventListener(ADMIN_BADGES_STALE_EVENT, onStale);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(ADMIN_BADGES_STALE_EVENT, onStale);
+    };
+  }, [isAdminForBadges, pathname, isConsentRoute]);
 
   const signOut = React.useCallback(() => {
     haptic("light");
