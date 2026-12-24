@@ -124,7 +124,7 @@ function finiteNumber(value: unknown): number | null {
 
 /** A pack id is a content path prefix: `<category>/<pack>`. Both segments are
  *  compared exactly, so `qbank/a` never matches `qbank/ab`. */
-function normalizePackId(value: unknown): string | null {
+export function normalizePackId(value: unknown): string | null {
   const raw = text(value, MAX_PACK_ID).replace(/^\/+/, "").replace(/\/+$/, "");
   if (!raw || raw.includes("..") || raw.includes("\\") || raw.includes("//")) return null;
   return raw;

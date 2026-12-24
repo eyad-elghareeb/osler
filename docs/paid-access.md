@@ -227,12 +227,7 @@ What changed in code, and what is deliberately left as an operator decision:
   Parallel calls can still each pass against the same remaining allowance —
   the per-minute `ai:chat` bucket bounds that burst, and a reservation
   ledger is the fix if that ever needs to be exact.
-- **D1 question banks are not paid-gated.** `paidPacks` names content paths
-  (`qbank/<pack>`); a D1 bank (`/v1/question-banks/*`) is open to its whole
-  cohort and has no paid flag. An operator who sells a pack must not import
-  the same questions into an open D1 bank, or the bank is a free door onto
-  paid content. Giving banks a paid flag (and deciding whether it names a
-  pack id or a plan) is a product decision, not done here.
+- **D1 question banks were not paid-gated** (closed later, below).
 - **Voice is not raised by a plan.** A subscriber gets the same voice caps
   (`ai.voice.*`) as a free student; the plan raises chat allowance and
   storage only. Whether a plan should carry voice minutes is a product
@@ -435,3 +430,22 @@ Left as operator/product decisions, with no numbers changed here:
   cap would be a new product number (pack size is unbounded today), so
   neither was invented here. This sits next to the round-3 note on
   autosave writes and the daily ingest cap.
+
+## D1 question banks are paid-gated (2026-12-24)
+
+Eyad decided banks are paid content. A bank carries `paid_pack_id`
+(migration `0049`), naming the pack whose entitlement unlocks it — the same
+id listed in `paidPacks`, granted directly, or bundled in a plan's
+`packIds`, so one purchase opens the pack and the bank built from it. Null
+(every pre-existing bank) stays open to its whole cohort.
+
+The student routes enforce it server-side: the list omits a paid bank the
+caller cannot open (name and count included), and questions/answers refuse
+with the content route's codes — `pack_needs_account` for a guest,
+`pack_requires_purchase` for a signed-in student without the grant. Staff
+read across, as with packs. The flag itself is the authority: removing the
+pack from `paidPacks` does not reopen a flagged bank, and a direct pack
+grant still unlocks it. Admins set or clear the flag on create or from the
+Question banks panel; both are audited. Importing a paid pack into a bank
+and flagging it with that pack id is now the supported shape — the bank is
+no longer a free door onto paid questions.

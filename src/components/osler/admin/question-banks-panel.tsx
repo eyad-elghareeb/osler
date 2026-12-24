@@ -58,7 +58,7 @@ export function QuestionBanksPanel() {
     void load();
   }, [load]);
 
-  const create = async (input: { slug: string; name: string; tableName: string; dbBinding: string }) => {
+  const create = async (input: { slug: string; name: string; tableName: string; dbBinding: string; paidPackId?: string | null }) => {
     setCreating(true);
     try {
       const { bank } = await adminApi.createQuestionBank(input);
@@ -157,6 +157,11 @@ export function QuestionBanksPanel() {
                 <span className="rounded border border-border px-1.5 py-px text-2xs uppercase tracking-wide text-muted-foreground">
                   {t(`admin.banks.status.${bank.status}`)}
                 </span>
+                {bank.paidPackId ? (
+                  <span className="rounded border border-primary/30 bg-primary/10 px-1.5 py-px text-2xs font-semibold text-foreground" dir="ltr">
+                    {t("admin.banks.paid")} · {bank.paidPackId}
+                  </span>
+                ) : null}
                 <span className="text-2xs text-muted-foreground">
                   {t("admin.banks.updated", {
                     date: new Date(bank.updatedAt).toLocaleDateString(dateLocale(lang)),
@@ -177,6 +182,20 @@ export function QuestionBanksPanel() {
                 >
                   {t(bank.status === "open" ? "admin.banks.close" : "admin.banks.open")}
                 </Button>
+                <PaidPackEditor bank={bank} busy={busyId === bank.id} onSave={async (paidPackId) => {
+                  setBusyId(bank.id);
+                  try {
+                    await adminApi.updateQuestionBank(bank.id, { paidPackId });
+                    haptic("success");
+                    toast({ title: t("admin.banks.paidUpdated", { name: bank.name }) });
+                    await load();
+                  } catch (err) {
+                    haptic("error");
+                    toast({ title: t("admin.banks.updateFailed"), description: err instanceof Error ? err.message : String(err), variant: "destructive" });
+                  } finally {
+                    setBusyId(null);
+                  }
+                }} />
               </Card>
             </li>
           ))}
@@ -213,7 +232,7 @@ function NewBankForm({
 }: {
   bindings: string[];
   creating: boolean;
-  onCreate: (input: { slug: string; name: string; tableName: string; dbBinding: string }) => Promise<boolean>;
+  onCreate: (input: { slug: string; name: string; tableName: string; dbBinding: string; paidPackId?: string | null }) => Promise<boolean>;
 }) {
   const { t } = useI18n();
   const [open, setOpen] = React.useState(false);
@@ -221,6 +240,7 @@ function NewBankForm({
   const [slug, setSlug] = React.useState("");
   const [tableName, setTableName] = React.useState("");
   const [binding, setBinding] = React.useState(bindings[0] ?? "DB");
+  const [paidPackId, setPaidPackId] = React.useState("");
 
   React.useEffect(() => {
     if (!bindings.includes(binding)) setBinding(bindings[0] ?? "DB");
@@ -278,7 +298,12 @@ function NewBankForm({
             ))}
           </select>
         </label>
+        <label className="text-2xs text-muted-foreground sm:col-span-2">
+          {t("admin.banks.fieldPaidPack")}
+          <Input value={paidPackId} onChange={(e) => setPaidPackId(e.target.value)} className="mt-1 h-8 font-mono text-xs" dir="ltr" placeholder="qbank/cardio" />
+        </label>
       </div>
+      <p className="mt-2 text-2xs text-muted-foreground">{t("admin.banks.paidPackHint")}</p>
       <p className="mt-2 text-2xs text-muted-foreground">{t("admin.banks.bindingHint")}</p>
       <div className="mt-3 flex gap-2">
         <Button
@@ -286,12 +311,13 @@ function NewBankForm({
           className="h-7 text-xs"
           disabled={creating || name.trim().length < 2 || slug.length < 2}
           onClick={async () => {
-            const ok = await onCreate({ name: name.trim(), slug, tableName: table, dbBinding: binding });
+            const ok = await onCreate({ name: name.trim(), slug, tableName: table, dbBinding: binding, paidPackId: paidPackId.trim() || null });
             if (ok) {
               setOpen(false);
               setName("");
               setSlug("");
               setTableName("");
+              setPaidPackId("");
             }
           }}
         >
@@ -302,5 +328,38 @@ function NewBankForm({
         </Button>
       </div>
     </Card>
+  );
+}
+
+/** The bank's paid flag, edited in place: a pack id gates the bank behind
+ *  that pack's entitlement; clearing it reopens the bank to its cohort. */
+function PaidPackEditor({
+  bank,
+  busy,
+  onSave,
+}: {
+  bank: QuestionBankSummary;
+  busy: boolean;
+  onSave: (paidPackId: string | null) => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const [value, setValue] = React.useState(bank.paidPackId ?? "");
+  React.useEffect(() => setValue(bank.paidPackId ?? ""), [bank.paidPackId]);
+  const changed = value.trim() !== (bank.paidPackId ?? "");
+  return (
+    <span className="flex w-full items-center gap-1.5">
+      <label className="sr-only" htmlFor={`paid-pack-${bank.id}`}>{t("admin.banks.fieldPaidPack")}</label>
+      <Input
+        id={`paid-pack-${bank.id}`}
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        className="h-7 max-w-56 font-mono text-xs"
+        dir="ltr"
+        placeholder="qbank/cardio"
+      />
+      <Button size="sm" variant="outline" className="h-7 text-xs" disabled={busy || !changed} onClick={() => void onSave(value.trim() || null)}>
+        {t("admin.banks.savePaidPack")}
+      </Button>
+    </span>
   );
 }

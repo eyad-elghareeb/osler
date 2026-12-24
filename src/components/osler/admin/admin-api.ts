@@ -453,6 +453,8 @@ export interface QuestionBankSummary {
   tableName: string;
   mediaPrefix: string | null;
   status: "draft" | "open" | "closed";
+  /** Pack whose entitlement unlocks this bank; null is open to its cohort. */
+  paidPackId: string | null;
   createdAt: number;
   updatedAt: number;
   /** Questions in the bank's own table. A missing table reads as 0. */
@@ -614,9 +616,9 @@ export const adminApi = {
     ),
   qbankAnalysisPause: (runId: string, action: "pause" | "resume") =>
     req<{ run: QbankAnalysisRun }>(`/v1/admin/qbank-analysis/runs/${encodeURIComponent(runId)}/${action}`, "POST", {}),
-  createQuestionBank: (input: { slug: string; name: string; tableName: string; dbBinding?: string }) =>
+  createQuestionBank: (input: { slug: string; name: string; tableName: string; dbBinding?: string; paidPackId?: string | null }) =>
                                                     req<{ bank: QuestionBankSummary }>("/v1/admin/question-banks", "POST", input),
-  updateQuestionBank: (id: string, patch: { status?: QuestionBankSummary["status"]; name?: string }) =>
+  updateQuestionBank: (id: string, patch: { status?: QuestionBankSummary["status"]; name?: string; paidPackId?: string | null }) =>
                                                     req<{ bank: QuestionBankSummary }>(`/v1/admin/question-banks/${encodeURIComponent(id)}`, "PATCH", patch),
   // Backfill: the preview and the apply are the same plan server-side; the
   // apply must send back the signature it was shown.

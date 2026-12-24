@@ -3626,6 +3626,12 @@ export default {
           newId: () => id(),
           cohort: env.COHORT ?? DEFAULT_COHORT,
           cohortDefault: env.COHORT_DEFAULT ?? DEFAULT_COHORT,
+          // The paid-bank gate resolves the same entitlements as the
+          // content route: a guest holds none, staff read across.
+          billing: billingSettings(),
+          entitlementUserId: session?.user?.id ?? null,
+          entitlementCohort: session?.activeCohortId ?? session?.user?.cohort_id ?? null,
+          isStaff: isStaffRole(session?.user?.role),
         };
         return (await handleQuestionBankStudentRoutes(bankStudentCtx)) ?? json({ error: "Not found" }, 404, origin, log);
       }

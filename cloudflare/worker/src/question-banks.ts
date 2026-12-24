@@ -24,6 +24,7 @@ import { normalizeCohort } from "./tenant";
 import { rateLimitUser } from "./rate-limit";
 import { planLimits } from "./plan-limits";
 import { bumpDailyCounter, dailyWriteCountOk } from "./shared/daily";
+import { EMPTY_BILLING, normalizePackId, readEntitlementsForUser, resolveAccess, type BillingSettings } from "./entitlements";
 
 export interface QuestionBankRow {
   id: string;
@@ -39,6 +40,9 @@ export interface QuestionBankRow {
   /** The cohort the bank belongs to. Every row written before cohorts existed
    *  is 'default', which is the cohort the bare host resolves to. */
   cohort_id: string;
+  /** The pack whose entitlement unlocks this bank, or null for a bank open
+   *  to its whole cohort. Set by an admin; see migration 0049. */
+  paid_pack_id: string | null;
 }
 
 export interface QuestionBankCtx {
@@ -68,6 +72,17 @@ export interface QuestionBankCtx {
   cohort: string;
   /** The instance's default cohort, for rows written before cohorts existed. */
   cohortDefault: string;
+  /** Billing config for the paid-bank gate. Absent reads as nothing sold,
+   *  which still gates a paid bank on a direct pack grant alone. */
+  billing?: BillingSettings;
+  /** The signed-in account behind the request, for entitlement reads. Null
+   *  for a guest credential: guests hold no grants. Distinct from userId,
+   *  which keys a guest's tally as `guest:<aid>`. */
+  entitlementUserId?: string | null;
+  /** The cohort entitlement rows are read for (the session's active batch). */
+  entitlementCohort?: string | null;
+  /** Staff (admin/content_admin) read paid banks as they read paid packs. */
+  isStaff?: boolean;
 }
 
 /** Table names a bank may own. Deliberately narrow: the name reaches SQL. */
@@ -169,13 +184,16 @@ export async function ensureQuestionBankSchema(db: D1Database): Promise<void> {
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
         created_by TEXT,
-        cohort_id TEXT NOT NULL DEFAULT 'default'
+        cohort_id TEXT NOT NULL DEFAULT 'default',
+        paid_pack_id TEXT
       )`,
     )
     .run();
   // Slug uniqueness is per cohort, not global: the same word in two batches is
   // two banks. Same shape the migration builds, so a fresh instance and a
   // migrated one cannot disagree.
+  // A registry created before migration 0049 has no paid column yet.
+  await db.prepare("ALTER TABLE question_banks ADD COLUMN paid_pack_id TEXT").run().catch(() => {});
   await db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS question_banks_cohort_slug ON question_banks(cohort_id, slug)").run();
   await db.prepare("CREATE INDEX IF NOT EXISTS question_banks_cohort_status ON question_banks(cohort_id, status, created_at DESC)").run();
 }
@@ -278,6 +296,7 @@ function publicBank(row: QuestionBankRow): Record<string, unknown> {
     mediaPrefix: row.media_prefix,
     status: row.status,
     cohortId: row.cohort_id,
+    paidPackId: row.paid_pack_id ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -289,6 +308,16 @@ interface CreateBody {
   dbBinding?: unknown;
   tableName?: unknown;
   mediaPrefix?: unknown;
+  paidPackId?: unknown;
+}
+
+/** A bank's paid flag: absent/null/empty is an open bank; anything else must
+ *  be a well-formed pack id, the same shape `paidPacks` and plan `packIds`
+ *  use, so one grant unlocks the pack and the bank built from it. */
+export function parsePaidPackId(value: unknown): { ok: true; value: string | null } | { ok: false } {
+  if (value == null || (typeof value === "string" && !value.trim())) return { ok: true, value: null };
+  const id = normalizePackId(value);
+  return id ? { ok: true, value: id } : { ok: false };
 }
 
 /**
@@ -307,6 +336,8 @@ async function createBank(ctx: QuestionBankCtx): Promise<Response> {
   // gets told the name is wrong, not silently given a different table.
   const tableName = typeof body.tableName === "string" ? body.tableName.trim() : "";
   const mediaPrefix = typeof body.mediaPrefix === "string" && body.mediaPrefix.trim() ? body.mediaPrefix.trim() : null;
+  const paid = parsePaidPackId(body.paidPackId);
+  if (!paid.ok) return ctx.json({ error: "Paid pack must be a pack id like qbank/cardio", code: "invalid_paid_pack" }, 400, ctx.origin, ctx.log);
 
   if (!QUESTION_BANK_SLUG_PATTERN.test(slug)) {
     return ctx.json({ error: "Slug must be 2-41 characters: lowercase letters, digits and dashes", code: "invalid_slug" }, 400, ctx.origin, ctx.log);
@@ -366,13 +397,14 @@ async function createBank(ctx: QuestionBankCtx): Promise<Response> {
     updated_at: nowMs,
     created_by: ctx.userId,
     cohort_id: scope.cohort,
+    paid_pack_id: paid.value,
   };
   await db
     .prepare(
-      `INSERT INTO question_banks (id, slug, name, db_binding, table_name, media_prefix, status, created_at, updated_at, created_by, cohort_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO question_banks (id, slug, name, db_binding, table_name, media_prefix, status, created_at, updated_at, created_by, cohort_id, paid_pack_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .bind(row.id, row.slug, row.name, row.db_binding, row.table_name, row.media_prefix, row.status, row.created_at, row.updated_at, row.created_by, row.cohort_id)
+    .bind(row.id, row.slug, row.name, row.db_binding, row.table_name, row.media_prefix, row.status, row.created_at, row.updated_at, row.created_by, row.cohort_id, row.paid_pack_id)
     .run();
   // The table is created with the row, in this order, and the row is removed if
   // the table cannot be made: a registry row that points at no table is worse
@@ -393,7 +425,7 @@ async function createBank(ctx: QuestionBankCtx): Promise<Response> {
       ctx.log,
     );
   }
-  await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_create", row.id, { slug, tableName, dbBinding }, ctx.log);
+  await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_create", row.id, { slug, tableName, dbBinding, paidPackId: row.paid_pack_id }, ctx.log);
   return ctx.json({ bank: { ...publicBank(row), questionCount: 0 } }, 201, ctx.origin, ctx.log);
 }
 
@@ -422,7 +454,7 @@ async function listBanks(ctx: QuestionBankCtx): Promise<Response> {
 
 /** PATCH /v1/admin/question-banks/:id — status and name only, for now. */
 async function updateBank(ctx: QuestionBankCtx, id: string): Promise<Response> {
-  const body = ((await ctx.readJson(ctx.request).catch(() => ({}))) ?? {}) as { status?: unknown; name?: unknown };
+  const body = ((await ctx.readJson(ctx.request).catch(() => ({}))) ?? {}) as { status?: unknown; name?: unknown; paidPackId?: unknown };
   const db = questionBankDb(ctx.env, "DB");
   if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const row = await db.prepare("SELECT * FROM question_banks WHERE id = ?").bind(id).first<QuestionBankRow>();
@@ -434,12 +466,15 @@ async function updateBank(ctx: QuestionBankCtx, id: string): Promise<Response> {
     return ctx.json({ error: "Status must be draft, open or closed", code: "invalid_status" }, 400, ctx.origin, ctx.log);
   }
   const nextName = typeof body.name === "string" && body.name.trim() ? body.name.trim() : row.name;
+  // Absent keeps the flag; an explicit null/empty clears it back to open.
+  const paid = "paidPackId" in body ? parsePaidPackId(body.paidPackId) : { ok: true as const, value: row.paid_pack_id ?? null };
+  if (!paid.ok) return ctx.json({ error: "Paid pack must be a pack id like qbank/cardio", code: "invalid_paid_pack" }, 400, ctx.origin, ctx.log);
   await db
-    .prepare("UPDATE question_banks SET status = ?, name = ?, updated_at = ? WHERE id = ?")
-    .bind(nextStatus, nextName, ctx.now(), id)
+    .prepare("UPDATE question_banks SET status = ?, name = ?, paid_pack_id = ?, updated_at = ? WHERE id = ?")
+    .bind(nextStatus, nextName, paid.value, ctx.now(), id)
     .run();
-  await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_update", id, { status: nextStatus }, ctx.log);
-  return ctx.json({ bank: publicBank({ ...row, status: nextStatus, name: nextName, updated_at: ctx.now() }) }, 200, ctx.origin, ctx.log);
+  await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_update", id, { status: nextStatus, paidPackId: paid.value }, ctx.log);
+  return ctx.json({ bank: publicBank({ ...row, status: nextStatus, name: nextName, paid_pack_id: paid.value, updated_at: ctx.now() }) }, 200, ctx.origin, ctx.log);
 }
 
 /** Every identity a bank already holds, for duplicate detection. Read in pages
@@ -824,13 +859,47 @@ function invalidateBankCount(dbBinding: string, tableName: string): void {
   bankCountCache.delete(`${dbBinding}:${tableName}`);
 }
 
+/**
+ * The paid-bank gate. A bank with `paid_pack_id` set is paid content in
+ * another shape: the same entitlement that opens the pack (a direct pack
+ * grant, or a live plan bundling it) opens the bank, and nobody else does.
+ * Staff read across, as they do for packs. A guest holds no grants and is
+ * told to sign in; a signed-in student without the grant is told the bank
+ * is part of a paid plan — the same two codes the content route speaks.
+ *
+ * Returns the pack ids this caller may open, or null when every bank is
+ * open to them (staff, or no paid bank in the set), so a list resolves
+ * entitlements once instead of once per bank. No paid bank in the set means
+ * no entitlement query at all: an instance that sells nothing pays nothing.
+ */
+async function allowedPaidPacks(ctx: QuestionBankCtx, db: D1Database, banks: QuestionBankRow[]): Promise<Set<string> | null> {
+  if (ctx.isAdmin || ctx.isStaff) return null;
+  if (!banks.some((bank) => bank.paid_pack_id)) return null;
+  if (!ctx.entitlementUserId) return new Set();
+  const rows = await readEntitlementsForUser(db, ctx.entitlementUserId, ctx.entitlementCohort ?? ctx.cohort);
+  return resolveAccess(rows, ctx.billing ?? EMPTY_BILLING, ctx.now()).packs;
+}
+
+function bankPaidRefusal(ctx: QuestionBankCtx, bank: QuestionBankRow, allowed: Set<string> | null): Response | null {
+  if (!bank.paid_pack_id || allowed === null || allowed.has(bank.paid_pack_id)) return null;
+  return ctx.entitlementUserId
+    ? ctx.json({ error: "This bank is part of a paid plan", code: "pack_requires_purchase" }, 403, ctx.origin, ctx.log)
+    : ctx.json({ error: "This bank needs an account. Sign in to buy it.", code: "pack_needs_account" }, 403, ctx.origin, ctx.log);
+}
+
 async function openBanksForStudent(ctx: QuestionBankCtx): Promise<Response> {
   const db = questionBankDb(ctx.env, "DB");
   if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const scope = bankCohortScope(ctx);
   const rows = await db.prepare(`SELECT * FROM question_banks WHERE status = 'open'${scope.clause} ORDER BY name`).bind(...scope.params).all<QuestionBankRow>();
+  // A paid bank the caller cannot open is omitted, not redacted — the same
+  // rule manifests follow for paid packs. Its name and count are contents
+  // in miniature, and counting it would spend a D1 read on a bank that is
+  // not theirs to see.
+  const allowed = await allowedPaidPacks(ctx, db, rows.results ?? []);
+  const visible = (rows.results ?? []).filter((row) => !row.paid_pack_id || allowed === null || allowed.has(row.paid_pack_id));
   const banks = await Promise.all(
-    (rows.results ?? []).map(async (row) => {
+    visible.map(async (row) => {
       const bankDb = questionBankDb(ctx.env, row.db_binding);
       let count = 0;
       // A bank we could not count is not a bank with nothing in it. If the
@@ -857,7 +926,7 @@ async function openBanksForStudent(ctx: QuestionBankCtx): Promise<Response> {
       }
       // Never the binding or the table name: a student does not need to know
       // where the rows live, and it is not theirs to see.
-      return { id: row.id, slug: row.slug, name: row.name, questions: count, available };
+      return { id: row.id, slug: row.slug, name: row.name, questions: count, available, paid: !!row.paid_pack_id };
     }),
   );
   return ctx.json({ banks }, 200, ctx.origin, ctx.log);
@@ -868,6 +937,8 @@ async function studentQuestions(ctx: QuestionBankCtx, id: string): Promise<Respo
   if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const bank = await db.prepare("SELECT * FROM question_banks WHERE id = ? AND status = 'open'").bind(id).first<QuestionBankRow>();
   if (!bank || !rowInScope(bank, bankCohortScope(ctx))) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
+  const refusal = bankPaidRefusal(ctx, bank, await allowedPaidPacks(ctx, db, [bank]));
+  if (refusal) return refusal;
   const bankDb = questionBankDb(ctx.env, bank.db_binding);
   if (!bankDb || !QUESTION_BANK_TABLE_PATTERN.test(bank.table_name)) {
     return ctx.json({ error: "This bank is not available right now", code: "bank_unavailable" }, 503, ctx.origin, ctx.log);
@@ -943,6 +1014,10 @@ async function answerQuestion(ctx: QuestionBankCtx, id: string): Promise<Respons
   if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const bank = await db.prepare("SELECT * FROM question_banks WHERE id = ? AND status = 'open'").bind(id).first<QuestionBankRow>();
   if (!bank || !rowInScope(bank, bankCohortScope(ctx))) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
+  // Before any grading or attempt write: an unentitled answer must not
+  // reach the answer key, and must not spend the daily ingest cap either.
+  const refusal = bankPaidRefusal(ctx, bank, await allowedPaidPacks(ctx, db, [bank]));
+  if (refusal) return refusal;
   const bankDb = questionBankDb(ctx.env, bank.db_binding);
   if (!bankDb || !QUESTION_BANK_TABLE_PATTERN.test(bank.table_name)) {
     return ctx.json({ error: "This bank is not available right now", code: "bank_unavailable" }, 503, ctx.origin, ctx.log);
