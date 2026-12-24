@@ -17,16 +17,54 @@ export const PDF_SAMPLE_UID = "e2e-sample";
 export const PDF_SAMPLE_BASE64 =
   "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUiA0IDAgUl0gL0NvdW50IDIgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCAzMDAgNDAwXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA3IDAgUiA+PiA+PiAvQ29udGVudHMgNSAwIFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCAzMDAgNDAwXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA3IDAgUiA+PiA+PiAvQ29udGVudHMgNiAwIFIgPj4KZW5kb2JqCjUgMCBvYmoKPDwgL0xlbmd0aCA1NCA+PgpzdHJlYW0KQlQgL0YxIDE4IFRmIDQwIDMyMCBUZCAoRTJFIFNhbXBsZSBQREYgLSBwYWdlIDEpIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKNiAwIG9iago8PCAvTGVuZ3RoIDU0ID4+CnN0cmVhbQpCVCAvRjEgMTggVGYgNDAgMzIwIFRkIChFMkUgU2FtcGxlIFBERiAtIHBhZ2UgMikgVGogRVQKZW5kc3RyZWFtCmVuZG9iago3IDAgb2JqCjw8IC9UeXBlIC9Gb250IC9TdWJ0eXBlIC9UeXBlMSAvQmFzZUZvbnQgL0hlbHZldGljYSA+PgplbmRvYmoKeHJlZgowIDgKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAwIG4gCjAwMDAwMDAwNTggMDAwMDAgbiAKMDAwMDAwMDEyMSAwMDAwMCBuIAowMDAwMDAwMjQ3IDAwMDAwIG4gCjAwMDAwMDAzNzMgMDAwMDAgbiAKMDAwMDAwMDQ3NyAwMDAwMCBuIAowMDAwMDAwNTgxIDAwMDAwIG4gCnRyYWlsZXIKPDwgL1NpemUgOCAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYKNjUxCiUlRU9GCg==";
 
-export const PDF_SAMPLE_MANIFEST_ITEM = {
-  uid: PDF_SAMPLE_UID,
-  title: "E2E Sample PDF",
+/**
+ * The shelf the stub serves: nine documents, not one.
+ *
+ * One document was enough for the reader flow, but the visual sweep
+ * photographs /pdfs and measures the first screen's ink against a 1.5%
+ * floor: a lone card on an otherwise empty shelf measured 1.45-1.499% and
+ * the sweep reported the page unpainted even though it had painted exactly
+ * what the fixture gave it. The floor is calibrated to catch a blank panel
+ * (0.8%), so the fixture is what was thin, not the threshold - a real shelf
+ * holds more than one document, and nine cards fill the first screen at
+ * every swept width (one column on a phone, three on desktop).
+ *
+ * The first entry is the document the reader flow opens by uid
+ * (`?uid=e2e-sample&page=2`); it stays first and unchanged. Every entry
+ * carries its own file name because the shelf titles a leaf from its file
+ * slug, and the stub serves the same two-page bytes under each name, so any
+ * card on the shelf opens a real document.
+ */
+const SHELF = [
+  [PDF_SAMPLE_UID, "E2E Sample PDF", "e2e-sample.pdf"],
+  ["e2e-cardiology-notes", "Cardiology Lecture Notes", "cardiology-lecture-notes.pdf"],
+  ["e2e-ecg-workbook", "ECG Interpretation Workbook", "ecg-interpretation-workbook.pdf"],
+  ["e2e-pharmacology-tables", "Pharmacology Drug Tables", "pharmacology-drug-tables.pdf"],
+  ["e2e-anatomy-atlas", "Anatomy Atlas Plates", "anatomy-atlas-plates.pdf"],
+  ["e2e-biochemistry-pathways", "Biochemistry Pathways Summary", "biochemistry-pathways-summary.pdf"],
+  ["e2e-microbiology-charts", "Microbiology Organism Charts", "microbiology-organism-charts.pdf"],
+  ["e2e-pathology-slides", "Pathology Slide Guide", "pathology-slide-guide.pdf"],
+  ["e2e-physiology-formulas", "Physiology Formula Sheet", "physiology-formula-sheet.pdf"],
+];
+
+export const PDF_SAMPLE_MANIFEST_ITEMS = SHELF.map(([uid, title, file]) => ({
+  uid,
+  title,
   type: "pdf",
   path: "",
-  files: ["e2e-sample.pdf"],
+  files: [file],
   images: [],
   items: [],
   packCount: 0,
   questionCount: 0,
   itemCount: 0,
   tags: [],
-};
+}));
+
+/** The first shelf entry: the document the reader flow opens by uid. */
+export const PDF_SAMPLE_MANIFEST_ITEM = PDF_SAMPLE_MANIFEST_ITEMS[0];
+
+/** Every name the stub answers with the sample bytes: uids and file names. */
+export const PDF_SAMPLE_NAMES = new Set(
+  PDF_SAMPLE_MANIFEST_ITEMS.flatMap((item) => [item.uid, ...item.files]),
+);
