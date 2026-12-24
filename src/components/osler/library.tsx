@@ -2318,7 +2318,7 @@ function EmptyState({
                   className="text-start text-xs px-3 py-2 rounded-md border border-border bg-card hover:border-primary/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
                   <div dir="auto" className="truncate font-medium" title={a.title}>{a.title}</div>
-                  <div className="text-muted-foreground text-2xs mt-0.5">
+                  <div dir="auto" className="text-muted-foreground text-2xs mt-0.5">
                     <bdi>{a.specialty}</bdi>{a.readTimeMin ? <> &middot; <bdi>{t("library.readTimeShort", { n: a.readTimeMin })}</bdi></> : null}
                   </div>
                 </button>

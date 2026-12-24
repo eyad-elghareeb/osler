@@ -5,6 +5,13 @@ use a paid AI allowance, what an operator can turn on around that, and what this
 design does **not** defend against. The first slice of the feature is on branch
 `feat/entitlements`; the rules below are the ones that slice already enforces.
 
+Not this document: the Cloudflare **paid plan** (`worker.paidPlan`) is a
+different "paid" — the account tier the instance itself runs on, sizing
+Worker limits (see [plan-limits.md](./plan-limits.md)). It also defaults
+the admin panel's deferred sections to auto-load on arrival; that flag
+reaches signed-in staff only, as `instance.paidPlan` on
+`GET /v1/admin/me`, and grants nobody any content access.
+
 ## The honest part: screenshots
 
 On the open web, capture of text and PDF cannot be prevented. The browser APIs

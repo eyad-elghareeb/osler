@@ -4,6 +4,26 @@ What landed on `dev` in the December 2026 polish rounds, where it lives in
 the code, and what is still unproven. Each section names its canonical
 deeper document where one exists; this page is the map, not a replacement.
 
+## Paid-instance admin auto-load
+
+Deferred admin sections (users, audit, review, tickets, content studio,
+stats, analytics, email, notifications, content inventory) used to fetch
+nothing on open on every instance: a "Load data" click, the persisted
+Admin → Settings → Behavior toggle, or a route already clicked this
+browser session. On a paid instance (`worker.paidPlan: true`) they now
+fetch on arrival with no manual step; a free instance keeps the
+click-to-load bar unchanged, and an explicit persisted "off" restores it
+on any plan. The Worker projects the flag as the single staff-only
+boolean `instance.paidPlan` on `GET /v1/admin/me` (admin + content_admin;
+students never reach the namespace, and `/v1/config` still drops `worker`
+whole). The decision is the pure `shouldAutoPrime` in
+`src/components/osler/admin/opt-in-policy.ts`, consumed by `useAutoPrime`
+and the Settings toggle; `npm run test:admin-autoload` pins the decision
+table and the projection, and a Worker test pins the `/me` shape. The
+settings provider now exposes `hydrated` so the paid default cannot fire
+over a stored explicit "off" before the persisted settings are read.
+Canonical detail: [plan-limits.md](./plan-limits.md).
+
 ## CI cost: the sweep wait and duplicated gates
 
 The paint wait (`scripts/e2e/lib/paint.mjs`) schedules its reads instead

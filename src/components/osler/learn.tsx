@@ -293,7 +293,7 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
             />
           ))}
           <TrackerCard onOpen={() => onNavigate("study-tracker")} />
-          <NotesCard onOpen={() => onNavigate("notes")} count={noteCount} />
+          <NotesCard onOpen={() => onNavigate("notes")} count={noteCount} wide={(modules.length + 2) % 2 === 1} />
         </Motion.div>
       </div>
     </div>
@@ -359,7 +359,7 @@ function ModuleCard({
             <span className="text-2xs text-muted-foreground tabular-nums">
               {count === null ? "—" : count === 1 ? t(`learn.count.${def.id}One`) : t(`learn.count.${def.id}`, { n: count })}
             </span>
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright transition-transform group-hover:translate-x-0.5">
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright transition-transform group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5">
               {t("learn.open")}
               <ArrowRight
                 className={cn("size-3.5", rtl && "rtl-flip-x")}
@@ -393,7 +393,7 @@ function TrackerCard({ onOpen }: { onOpen: () => void }) {
           <h3 className="text-base md:text-lg font-semibold mb-1">{t("learn.tracker.title")}</h3>
           <p className="text-xs text-muted-foreground mb-3 line-clamp-2">{t("learn.tracker.desc")}</p>
           <div className="flex items-center justify-end">
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright transition-transform group-hover:translate-x-0.5">
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright transition-transform group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5">
               {t("learn.open")}
               <ArrowRight className={cn("size-3.5", rtl && "rtl-flip-x")} />
             </span>
@@ -406,7 +406,7 @@ function TrackerCard({ onOpen }: { onOpen: () => void }) {
 
 /** Notes — the always-on notes hub card. Mirrors TrackerCard styling;
  *  live note count keeps the card informative at a glance. */
-function NotesCard({ onOpen, count }: { onOpen: () => void; count: number | null }) {
+function NotesCard({ onOpen, count, wide }: { onOpen: () => void; count: number | null; wide?: boolean }) {
   const { t, rtl } = useI18n();
   return (
     <Motion.button
@@ -415,7 +415,7 @@ function NotesCard({ onOpen, count }: { onOpen: () => void; count: number | null
       variants={fadeUp}
       whileHover={{ y: -2 }}
       whileTap={{ scale: 0.99 }}
-      className="group relative text-start osler-card--default osler-motion-card overflow-hidden hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      className={cn("group relative text-start osler-card--default osler-motion-card overflow-hidden hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40", wide && "sm:col-span-2")}
     >
       <div className="flex items-start gap-4">
         <div className="w-12 h-12 rounded-lg flex items-center justify-center shrink-0 bg-primary/10 text-primary">
@@ -428,7 +428,7 @@ function NotesCard({ onOpen, count }: { onOpen: () => void; count: number | null
             <span className="text-2xs text-muted-foreground tabular-nums">
               {count === null ? "—" : count === 1 ? t("learn.count.notesOne") : t("learn.count.notes", { n: count })}
             </span>
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright transition-transform group-hover:translate-x-0.5">
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright transition-transform group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5">
               {t("learn.open")}
               <ArrowRight className={cn("size-3.5", rtl && "rtl-flip-x")} />
             </span>

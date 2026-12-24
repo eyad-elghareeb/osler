@@ -288,7 +288,10 @@ export function makeWorld() {
     expiresAt: Date.now() + 3_600_000,
     user: USERS[role],
   });
-  world.meFor = (role) => ({ user: USERS[role], adminEmail: null, capabilities: CAPABILITIES[role] });
+  // `instance.paidPlan` mirrors the Worker: the staff-only projection of
+  // `worker.paidPlan`. A spec sets `world.paidPlan = true` for a paid
+  // instance; absent/false is the free click-to-load behaviour.
+  world.meFor = (role) => ({ user: USERS[role], adminEmail: null, capabilities: CAPABILITIES[role], instance: { paidPlan: world.paidPlan === true } });
   return world;
 }
 

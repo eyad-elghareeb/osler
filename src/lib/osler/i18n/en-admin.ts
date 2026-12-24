@@ -198,7 +198,7 @@ export const enAdmin = {
     "admin.onDemand.hint": "Data on this page is fetched only when you ask, so an idle visit costs the database nothing. Click to load it now.",
     "admin.onDemand.failed": "The load failed: nothing is cached. Click to try again.",
     "admin.settings.behavior.autoLoad": "Load sections automatically",
-    "admin.settings.behavior.autoLoadDesc": "Open every deferred admin page and fetch its data on arrival instead of waiting for a click. Idle visits then reach the database on every visit, so leave this off on tight quota plans. Without it, a \"Load data\" click only opens that page for the current browser session; closing the tab returns to per-page confirmation.",
+    "admin.settings.behavior.autoLoadDesc": "Open every deferred admin page and fetch its data on arrival instead of waiting for a click. On a paid Cloudflare plan this is on by default; on a free plan it stays off, because idle visits then reach the database on every visit. Turning it off here restores the click-to-load bar on any plan. Without it, a \"Load data\" click only opens that page for the current browser session; closing the tab returns to per-page confirmation.",
     "admin.inventory.title": "Content inventory",
     "admin.inventory.subtitle": "Live question and item counts derived from the content manifests.",
     "admin.inventory.breakdown": "Per-site breakdown",

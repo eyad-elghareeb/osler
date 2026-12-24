@@ -28,6 +28,7 @@ import {
 } from "@/components/osler/admin/admin-settings-context";
 import { haptic } from "@/lib/osler/native";
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
+import { effectiveAutoLoad } from "@/components/osler/admin/opt-in-policy";
 import { APP_VERSION } from "@/lib/osler/version";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { OslerCard } from "@/components/osler/ui-primitives";
@@ -371,7 +372,7 @@ function BehaviorSettingsSection() {
         <ToggleRow
           label={t("admin.settings.behavior.autoLoad")}
           desc={t("admin.settings.behavior.autoLoadDesc")}
-          checked={settings.autoLoadSections ?? false}
+          checked={effectiveAutoLoad(settings.autoLoadSections, identity.instance?.paidPlan)}
           onChange={(v) => update("autoLoadSections", v, t("admin.settings.behavior.autoLoad"))}
         />
         <ToggleRow

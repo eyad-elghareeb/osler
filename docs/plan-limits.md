@@ -28,6 +28,21 @@ same knobs to what the paid tier actually carries:
 Every number below lives in `cloudflare/worker/src/plan-limits.ts`. That file is
 the single table; nothing else in the worker hardcodes a plan-dependent limit.
 
+One panel behaviour rides the same flag: deferred admin sections (the
+"Load data" gates) fetch on arrival on a paid instance, with no manual
+step, because the paid quota carries idle admin visits. A free instance
+keeps the click-to-load bar exactly as before. The admin's persisted
+Admin → Settings → Behavior choice still wins either way — an explicit
+"off" restores the bar on a paid instance, an explicit "on" auto-loads on
+a free one — and a route already clicked this browser session stays open.
+The panel learns the flag as the single staff-only boolean
+`instance.paidPlan` on `GET /v1/admin/me` (admin + content_admin; the
+`/v1/admin` namespace is staff-gated, and `/v1/config` still drops the
+whole `worker` section), never as the `worker.*` section itself. The
+decision is `shouldAutoPrime` in
+`src/components/osler/admin/opt-in-policy.ts`, pinned by
+`npm run test:admin-autoload`.
+
 | Knob | What it caps | Free | Paid |
 | --- | --- | --- | --- |
 | `unauthWriteDailyCap` | Shared backstop for the pre-auth write surface (guest presence, choice stats) | 25,000 rows/day | 250,000 rows/day |
