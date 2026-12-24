@@ -10,8 +10,6 @@
 import * as SyncProtocol from "./sync-protocol";
 import { downloadBlob } from "@/lib/osler/download";
 
-export type ImportMode = "merge" | "replace";
-
 export interface ImportResult {
   success: boolean;
   payload?: SyncProtocol.SyncPayload;

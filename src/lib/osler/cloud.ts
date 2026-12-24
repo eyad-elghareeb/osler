@@ -1658,11 +1658,6 @@ export interface SupportMessage {
   deletedAt: number | null;
 }
 
-export interface SupportThreadResponse {
-  thread: SupportThreadSummary;
-  messages: SupportMessage[];
-}
-
 export async function fetchSupportThreads(cursor = "", accessTokens: Record<string, string> = {}): Promise<{ threads: SupportThreadSummary[]; nextCursor: string | null } | null> {
   const session = readCloudSession();
   if (!session) {
