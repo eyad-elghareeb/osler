@@ -88,6 +88,7 @@ const APP_SHELL_ROUTES = [
   "/login/",
   "/learn/",
   "/library/",
+  "/pdfs/",
   "/qbank/",
   "/qbank/history/",
   "/flashcards/",
@@ -294,7 +295,7 @@ function canonicalNavigationUrl(href: string): string {
   }
 }
 
-function fetchWithTimeout(req: RequestInfo, ms: number): Promise<Response> {
+function fetchWithTimeout(req: RequestInfo, ms: number, cacheMode?: RequestCache): Promise<Response> {
   const ctrl = new AbortController();
   // The bound measures ACTIVE waiting time, not wall-clock time. A suspended
   // page freezes the worker too, so the timer fires the instant the device
@@ -328,9 +329,9 @@ function fetchWithTimeout(req: RequestInfo, ms: number): Promise<Response> {
         signal: ctrl.signal,
         credentials: "same-origin",
         redirect: "follow",
-        cache: (req as Request).cache === "reload" ? "reload" : "default",
+        cache: (req as Request).cache === "reload" ? "reload" : (cacheMode ?? "default"),
       })
-    : fetch(req, { signal: ctrl.signal });
+    : fetch(req, { signal: ctrl.signal, ...(cacheMode ? { cache: cacheMode } : {}) });
   return call
     .then(cleanResponse)
     .finally(() => {
@@ -572,9 +573,17 @@ const runtimeCaching: RuntimeCaching[] = [
         try {
           const fetchEvent = event as unknown as FetchEvent;
           const preload = fetchEvent.preloadResponse;
+          // `no-cache`: the background refresh must revalidate with the
+          // origin, not be answered by the HTTP cache underneath the
+          // worker. A shell stored before the _headers default shipped
+          // (or served by a host without it) can sit under heuristic
+          // freshness for days; a default-mode fetch would hand those
+          // same stale bytes back and re-store them as the "refresh",
+          // pinning the old deploy. Conditional revalidation is a cheap
+          // 304 when nothing changed.
           const net: Promise<Response> = preload
-            ? Promise.resolve(preload).then((pr) => (pr ? cleanResponse(pr) : fetchWithTimeout(req, NAV_TIMEOUT_MS)))
-            : fetchWithTimeout(req, NAV_TIMEOUT_MS);
+            ? Promise.resolve(preload).then((pr) => (pr ? cleanResponse(pr) : fetchWithTimeout(req, NAV_TIMEOUT_MS, "no-cache")))
+            : fetchWithTimeout(req, NAV_TIMEOUT_MS, "no-cache");
           event.waitUntil(
             net.then(async (networkRes) => {
               if (networkRes && networkRes.ok) await cachePut(networkRes);

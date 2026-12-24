@@ -1,23 +1,48 @@
 # Cloudflare Pages headers.
 #
-# Applied to all responses unless overridden by a more specific block.
-# Static assets under /_next/static/ get long-lived immutable caching
-# because Next.js content-hashes them.
+# Precedence, because Pages does NOT let a specific block override a broad
+# one: every matching block applies, in file order, and a header set twice
+# is JOINED with a comma (two max-age directives in one Cache-Control).
+# The only override is detach-then-set: a narrower block placed AFTER the
+# broad one first removes the header with `! Cache-Control`, then sets its
+# own value. That is why the default below comes first and every specific
+# Cache-Control block after it detaches before setting.
+# scripts/test-cache-headers.mjs simulates this order and fails on a join.
+
+# ── Default: HTML shells and RSC payloads revalidate ──
+# Route shells (/, /learn/, …), their .txt flight payloads and every other
+# unhashed document change with each deploy while their URLs do not, so
+# they must never sit in a heuristic HTTP cache: store them, but check
+# with the origin (a cheap conditional request) before every reuse. The
+# service worker still serves its own cache instantly and refreshes
+# behind it; this governs the HTTP cache underneath it (first visit,
+# worker-less browsers, the revalidation fetch itself).
+/*
+  Cache-Control: public, max-age=0, must-revalidate
 
 # ── Long-lived immutable cache for hashed static assets ──
 /_next/static/*
+  ! Cache-Control
   Cache-Control: public, max-age=31536000, immutable
 
 # ── Block directory listing via robots for private dirs ──
 /docs/*
   X-Robots-Tag: noindex, nofollow
+  ! Cache-Control
   Cache-Control: no-store
 
-# ── Fonts & icons — long cache, but revalidate occasionally ──
+# ── Fonts & icons — unhashed, so a day fresh plus a week of SWR ──
+# These filenames carry no content hash: a replaced font or icon at the
+# same URL used to be invisible for 30 days. One day of freshness with a
+# week of stale-while-revalidate keeps repeat loads instant (the stale
+# copy paints, the refresh lands behind it) and bounds how long a swap
+# can hide.
 /fonts/*
-  Cache-Control: public, max-age=2592000
+  ! Cache-Control
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 /assets/*
-  Cache-Control: public, max-age=2592000
+  ! Cache-Control
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
 # ── Local content packs — short cache, network-first via SW ──
 # When a ?v= content-version is present the URL is effectively immutable
@@ -25,30 +50,37 @@
 # ?v= we still serve stale-while-revalidate so a slow revalidate never
 # blocks first paint and offline cache wins via SW NetworkFirst.
 /osler-content/*
+  ! Cache-Control
   Cache-Control: public, max-age=300, stale-while-revalidate=86400
 
 # ── Content version & site config — never cache at edge/browser cache ──
 # Polling with `cache: no-store` bypasses the browser cache, but edge
 # (Pages) would still cache without these headers. Kept tiny; must be fresh.
 /osler-content/content-version.json
+  ! Cache-Control
   Cache-Control: no-cache, no-store, must-revalidate
 /osler.config.json
+  ! Cache-Control
   Cache-Control: public, max-age=60, must-revalidate
 
 # ── Offline fallback — short cache, always fresh enough ──
 /offline.html
+  ! Cache-Control
   Cache-Control: public, max-age=300
 
 # ── Service worker — NEVER cache (always fetch fresh) ──
 /sw.js
+  ! Cache-Control
   Cache-Control: no-cache, no-store, must-revalidate
 
 # ── SW sourcemap — dev only, never cache in prod ──
 /sw.js.map
+  ! Cache-Control
   Cache-Control: no-store
 
 # ── Manifest — short cache ──
 /manifest.webmanifest
+  ! Cache-Control
   Cache-Control: public, max-age=300
   Content-Type: application/manifest+json; charset=utf-8
 
@@ -109,8 +141,12 @@
 # same-origin — which the browser applies to that opaque origin and refuses with
 # ERR_BLOCKED_BY_RESPONSE.NotSameOrigin, so the engine never loads and the
 # preview silently renders nothing. These are public vendor files; the frame
-# needs to be able to read them.
+# needs to be able to read them. Their filenames are unhashed, so the cache
+# is a day fresh plus a week of stale-while-revalidate (a replaced vendor
+# build at the same URL must not hide for a week), and the detach removes
+# the /* default Cache-Control instead of joining with it.
 /vendor/*
   Cross-Origin-Resource-Policy: cross-origin
-  Cache-Control: public, max-age=604800
+  ! Cache-Control
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 # <<< csp:generated

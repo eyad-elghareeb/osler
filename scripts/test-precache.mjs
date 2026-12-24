@@ -113,7 +113,10 @@ ok(message && message.type === "PRECACHE_APP_SHELL", "the shell message is poste
 const urls = message.urls;
 eq(new Set(urls).size, urls.length, "the URL list has no duplicates");
 for (const asset of CORE_STATIC_ASSETS) ok(urls.includes(asset), `${asset}: is warmed`);
-for (const route of ["/", "/qbank/", "/settings/", "/study-tracker/"]) ok(urls.includes(route), `${route}: the route shell is warmed`);
+for (const route of ["/", "/qbank/", "/settings/", "/study-tracker/", "/pdfs/"]) ok(urls.includes(route), `${route}: the route shell is warmed`);
+// The instance config is baked in and stripped from the export: warming it
+// only ever fetched a 404 on a deployed instance.
+ok(!urls.includes("/osler.config.json"), "the stripped instance config is not warmed");
 ok(urls.includes("/qbank"), "and the trailing-slash-free form");
 ok(urls.includes("/qbank/index.txt"), "with its RSC payload");
 ok(urls.includes("/osler-content/content-version.json"), "the content version is warmed");
