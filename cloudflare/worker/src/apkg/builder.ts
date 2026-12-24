@@ -76,6 +76,8 @@ interface PackLeaf {
   ancestorUids: string[];
   tags: string[];
   itemCount: number;
+  /** Data files in the leaf; a leaf may split cards across several JSON. */
+  files: string[];
 }
 
 interface RawCard {
@@ -85,8 +87,8 @@ interface RawCard {
   back?: string;
   text?: string;
   extra?: string;
-  image?: { src?: string; alt?: string; caption?: string } | null;
-  backImage?: { src?: string; alt?: string; caption?: string } | null;
+  image?: unknown;
+  backImage?: unknown;
   audio?: string | { src?: string } | null;
   tags?: string[];
   subdeckId?: string;
@@ -108,8 +110,10 @@ function collectLeaves(manifest: ManifestNode): PackLeaf[] {
         walk(node.items, [...titles, title], uid ? [...ancestorUids, uid] : ancestorUids);
         continue;
       }
-      const files = Array.isArray(node.files) ? node.files : [];
-      if (!files.includes("cards.json")) continue;
+      const files = (Array.isArray(node.files) ? node.files : []).filter(
+        (f): f is string => typeof f === "string" && f.endsWith(".json"),
+      );
+      if (!files.length) continue;
       leaves.push({
         uid,
         title,
@@ -118,6 +122,7 @@ function collectLeaves(manifest: ManifestNode): PackLeaf[] {
         ancestorUids,
         tags: Array.isArray(node.tags) ? node.tags.filter((t): t is string => typeof t === "string") : [],
         itemCount: Number(node.itemCount) || 0,
+        files,
       });
     }
   };
@@ -146,16 +151,38 @@ function escapeHtml(text: string): string {
 
 const IMAGE_MD_RE = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
 
-/** Media references a card carries, before resolution: markdown images in
- *  its text plus the structured image/audio fields. */
+interface CardImage { src: string; alt?: string; caption?: string }
+
+/** Normalize image/backImage: canonical {src}, legacy bare string, or a
+ *  mixed array — the same shapes the client's asImageList accepts. */
+function asImageList(field: unknown): CardImage[] {
+  if (!field) return [];
+  const raw = Array.isArray(field) ? field : [field];
+  const out: CardImage[] = [];
+  for (const entry of raw) {
+    if (typeof entry === "string") {
+      if (entry.trim()) out.push({ src: entry });
+    } else if (entry && typeof entry === "object") {
+      const src = (entry as CardImage).src;
+      if (typeof src === "string" && src.trim()) out.push(entry as CardImage);
+    }
+  }
+  return out;
+}
+
+const IMAGE_HTML_RE = /<img\s[^>]*?src=["']([^"']+)["'][^>]*>/gi;
+
+/** Media references a card carries, before resolution: markdown and inline
+ *  HTML images in its text (live packs embed most images inline) plus the
+ *  structured image/audio fields. */
 function cardMediaRefs(card: RawCard): string[] {
   const refs: string[] = [];
   for (const field of [card.front, card.back, card.text, card.extra]) {
     if (!field) continue;
     for (const match of field.matchAll(IMAGE_MD_RE)) refs.push(match[2]);
+    for (const match of field.matchAll(IMAGE_HTML_RE)) refs.push(match[1]);
   }
-  if (card.image?.src) refs.push(card.image.src);
-  if (card.backImage?.src) refs.push(card.backImage.src);
+  for (const image of [...asImageList(card.image), ...asImageList(card.backImage)]) refs.push(image.src);
   const audio = typeof card.audio === "string" ? card.audio : card.audio?.src;
   if (audio) refs.push(audio);
   return refs;
@@ -168,7 +195,12 @@ function mediaKeyFor(packPath: string, ref: string): string | null {
   if (!clean || /^(https?:|data:|blob:)/i.test(clean)) return null;
   let path = clean.replace(/^\/+/, "");
   if (path.startsWith("content-files/")) path = path.slice("content-files/".length);
-  if (!path.startsWith("flashcard/")) path = `flashcard/${packPath ? `${packPath}/` : ""}${path}`;
+  if (!path.startsWith("flashcard/")) {
+    // A bare filename resolves against the pack's images/ folder, exactly as
+    // the client's resolveContentAsset does; a path is pack-relative.
+    const base = path.includes("/") ? path : `images/${path}`;
+    path = `flashcard/${packPath ? `${packPath}/` : ""}${base}`;
+  }
   const segments: string[] = [];
   for (const segment of path.split("/")) {
     if (!segment || segment === ".") continue;
@@ -193,6 +225,10 @@ function renderField(markdown: string, mediaName: (ref: string) => string | null
   text = text.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g, (_m, alt: string, ref: string) => {
     const name = mediaName(ref.replace(/&amp;/g, "&"));
     return name ? `<img src="${escapeHtml(name)}" alt="${alt}">` : alt;
+  });
+  text = text.replace(/&lt;img\s[^&]*?src=&quot;([^&]+?)&quot;[^&]*?&gt;/gi, (_m, ref: string) => {
+    const name = mediaName(ref.replace(/&amp;/g, "&"));
+    return name ? `<img src="${escapeHtml(name)}">` : "";
   });
   text = text
     .replace(/\[([^\]]+)\]\((https?:[^)\s]+|mailto:[^)\s]+)\)/g, '<a href="$2">$1</a>')
@@ -231,14 +267,10 @@ function cardDue(records: Record<string, ReviewRecord>, leafUid: string, card: R
     ? clozeOrds(card.text ?? "").map((ord) => `${base}::c${ord + 1}`)
     : [base];
   const relevant = (units.length ? units : [base]).map((key) => records[key]).filter(Boolean);
-  if (relevant.length && relevant.every((r) => r.deletedAt)) return false;
   if (!relevant.length) return true; // never studied counts as due
-  return relevant.some((r) => !r.deletedAt && (Number(r.dueDate) || 0) <= nowMs);
-}
-
-function cardDeleted(records: Record<string, ReviewRecord>, leafUid: string, card: RawCard): boolean {
-  const record = records[`${leafUid}:${card.id}`];
-  return Boolean(record?.deletedAt);
+  // A deletedAt record is a deck-reset/undo tombstone with dueDate 0: the
+  // card is new again, not gone, so it counts as due like the client does.
+  return relevant.some((r) => (Number(r.dueDate) || 0) <= nowMs);
 }
 
 async function readerFor(env: Env, row: ApkgExportRow) {
@@ -290,26 +322,29 @@ async function buildOne(env: Env, row: ApkgExportRow, nowMs: number): Promise<vo
   const declared = leaves.reduce((n, leaf) => n + leaf.itemCount, 0);
   if (row.scope !== "due" && declared > APKG_MAX_CARDS) throw new ExportFailure("export_too_many_cards");
 
-  // The student's own review state: due filtering reads it, and a deleted
-  // (tombstoned) card stays out of every scope.
+  // The student's own review state, for due filtering.
   const records = (await getDocument(env, user, "flashcards")).records as Record<string, ReviewRecord>;
 
   interface PendingCard { leaf: PackLeaf; pack: RawPack; card: RawCard }
   const pending: PendingCard[] = [];
   const sourcePacks = new Set<string>();
   for (const leaf of leaves) {
-    const object = await scoped.CONTENT.get(`content-files/flashcard/${leaf.path}/cards.json`);
-    if (!object) continue;
-    let pack: RawPack;
-    try {
-      pack = (await object.json()) as RawPack;
-    } catch {
-      continue;
+    // A leaf may split its cards across several JSON files; merge them the
+    // way the client's loadNodeContent does.
+    const pack: RawPack = { cards: [], subdecks: [] };
+    for (const file of leaf.files) {
+      const object = await scoped.CONTENT.get(`content-files/flashcard/${leaf.path}/${file}`);
+      if (!object) continue;
+      try {
+        const part = (await object.json()) as RawPack;
+        if (Array.isArray(part.cards)) pack.cards!.push(...part.cards);
+        if (Array.isArray(part.subdecks)) pack.subdecks!.push(...part.subdecks);
+      } catch { /* one unreadable file does not void the leaf */ }
     }
-    const cards = Array.isArray(pack.cards) ? pack.cards : [];
+    const cards = pack.cards ?? [];
     let kept = 0;
     for (const card of cards) {
-      if (!card.id || cardDeleted(records, leaf.uid, card)) continue;
+      if (!card.id) continue;
       if (row.scope === "due" && !cardDue(records, leaf.uid, card, nowMs)) continue;
       pending.push({ leaf, pack, card });
       kept += 1;
@@ -363,13 +398,12 @@ async function buildOne(env: Env, row: ApkgExportRow, nowMs: number): Promise<vo
       const key = mediaKeyFor(leaf.path, ref);
       return key ? mediaNameByKey.get(key) ?? null : null;
     };
-    const imageHtml = (image: RawCard["image"]) => {
-      if (!image?.src) return "";
+    const imageHtml = (field: unknown) => asImageList(field).map((image) => {
       const name = nameFor(image.src);
       if (!name) return "";
       const caption = image.caption ? `<br><i>${escapeHtml(image.caption)}</i>` : "";
       return `<br><img src="${escapeHtml(name)}" alt="${escapeHtml(image.alt ?? "")}">${caption}`;
-    };
+    }).join("");
     const audioRef = typeof card.audio === "string" ? card.audio : card.audio?.src;
     const audioName = audioRef ? nameFor(audioRef) : null;
     const audioHtml = audioName ? `<br>[sound:${audioName}]` : "";

@@ -24,7 +24,7 @@ async function seedContent(itemCount = 3) {
         uid: "flashcard-cardio-ecg",
         title: "ECG Basics",
         path: "cardio/ecg/",
-        files: ["cards.json"],
+        files: ["cards.json", "more.json"],
         images: ["trace.png"],
         items: [],
         itemCount,
@@ -37,12 +37,17 @@ async function seedContent(itemCount = 3) {
       { id: "c1", front: "What does **STEMI** stand for?", back: "ST-elevation MI", image: { src: "trace.png", alt: "ECG" }, tags: ["mi"] },
       { id: "c2", type: "cloze", text: "First-line is {{c1::primary PCI}} within {{c2::90 minutes}}.", extra: "Door to balloon." },
       { id: "c3", front: "Future card", back: "Not due yet" },
-      { id: "c4", front: "Deleted card", back: "Tombstoned" },
+      { id: "c4", front: "Reset card", back: "Tombstoned = new again" },
     ],
   };
   await bucket().put("tenants/default/content-manifests/flashcard/manifest.json", JSON.stringify(manifest));
   await bucket().put("tenants/default/content-files/flashcard/cardio/ecg/cards.json", JSON.stringify(pack));
-  await bucket().put("tenants/default/content-files/flashcard/cardio/ecg/trace.png", new Uint8Array([137, 80, 78, 71]));
+  // A leaf may split cards across JSON files; legacy image shapes ride along.
+  await bucket().put("tenants/default/content-files/flashcard/cardio/ecg/more.json", JSON.stringify({
+    cards: [{ id: "c5", front: "Split-file card", back: 'Inline <img src="trace.png"> image', backImage: ["trace.png"] }],
+  }));
+  // Bare filenames resolve against the pack's images/ folder.
+  await bucket().put("tenants/default/content-files/flashcard/cardio/ecg/images/trace.png", new Uint8Array([137, 80, 78, 71]));
 }
 
 async function queueExport(id: string, scope: string, scopeRef: string | null, includeMedia = 1) {
@@ -105,8 +110,8 @@ describe("apkg export builder", () => {
     const row = await exportRow("exp-1");
     expect(row.status).toBe("ready");
     expect(row.error).toBeNull();
-    // Basic (1) + cloze (2 units) + future card (1); the tombstoned card is out.
-    expect(row.card_count).toBe(4);
+    // Basic + cloze (2 units) + future + reset (tombstone = new) + split-file.
+    expect(row.card_count).toBe(6);
     expect(row.media_count).toBe(1);
     expect(row.expires_at).toBe(NOW + APKG_EXPIRY_MS);
     expect(JSON.parse(row.source_packs)).toEqual(["flashcard/cardio"]);
@@ -123,12 +128,12 @@ describe("apkg export builder", () => {
     expect(new TextDecoder().decode(collection)).toContain("Osler::Cardiology::ECG Basics");
   });
 
-  it("due scope keeps new and due cards, drops future and deleted ones", async () => {
+  it("due scope keeps new, due and reset cards, drops future ones", async () => {
     await queueExport("exp-due", "due", "*");
     await buildApkgExport(env as any, "exp-due", NOW);
     const row = await exportRow("exp-due");
     expect(row.status).toBe("ready");
-    expect(row.card_count).toBe(3); // c1 + cloze c2×2; c3 not due, c4 deleted
+    expect(row.card_count).toBe(5); // c1 + cloze c2×2 + reset c4 + c5; c3 not due
   });
 
   it("includeMedia=false bundles no media", async () => {

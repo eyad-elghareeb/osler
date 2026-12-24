@@ -265,9 +265,8 @@ bundles no media.
 How the four design requirements landed:
 
 1. **Card source.** The student's own cards from content they are entitled
-   to: the builder joins the synced `flashcards` document (due state and
-   tombstones; a deleted card stays out of every scope, a never-studied card
-   counts as due) to the published flashcard packs in the export's cohort
+   to: the builder joins the synced `flashcards` document (due state; a
+   reset tombstone counts as new, and a never-studied card counts as due) to the published flashcard packs in the export's cohort
    and semester. Scopes: `all`, `pack` (leaf uid, path, or paid-pack id),
    `deck` (branch uid or path prefix), `due` (a deck selector, or `*` for
    everything due). The server `cards` table still has no writer and is not
