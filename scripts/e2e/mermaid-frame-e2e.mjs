@@ -24,7 +24,11 @@
  *      and arrives sanitised (no <script>, no inline handler);
  *   4. the frame's own CSP block ('unsafe-eval', connect-src 'none') is what
  *      lets the engine run, and /vendor/* carries CORP: cross-origin so an
- *      opaque origin may read it.
+ *      opaque origin may read it;
+ *   5. the app-side sanitiser, in a real DOM, neutralises the attribute
+ *      separators and entity-encoded schemes a regex filter missed
+ *      (`<svg/onload=…>`, `class="x"onclick=…`, `href="&#106;avascript:…"`)
+ *      while keeping the diagram's shapes, text and scoped styles.
  */
 import { createServer } from "node:http";
 import { execFileSync, spawn } from "node:child_process";
@@ -51,7 +55,7 @@ writeFileSync(join(site, "harness.html"), `<!doctype html>
 <style>body{font-family:system-ui;margin:16px}#out{max-width:640px}</style></head>
 <body><div id="out">rendering…</div>
 <script type="module">
-import { renderMermaidInFrame } from "./helper.js";
+import { renderMermaidInFrame, sanitizeMermaidSvg } from "./helper.js";
 const code = "graph TD\\n  A[Student opens exam] --> B{Released?}\\n  B -->|yes| C[Score shown]\\n  B -->|no| D[Score hidden]";
 window.__result = null;
 (async () => {
@@ -59,9 +63,29 @@ window.__result = null;
   try {
     const svg = await renderMermaidInFrame(code, { theme: "default", timeoutMs: 20000 });
     document.getElementById("out").innerHTML = svg;
+    // A hostile answer from the frame, injected the same way a preview
+    // injects a real one. Every payload sets __pwned if it executes; the
+    // diagram parts (rect, text, id-scoped style) must survive.
+    window.__pwned = [];
+    const hostile = sanitizeMermaidSvg(
+      '<svg id="d1" viewBox="0 0 10 10"/onload="__pwned.push(1)">' +
+      "<style>#d1 .node{fill:red} body{display:none} @import 'https://evil.example/x.css';</style>" +
+      '<g class="node"onclick="__pwned.push(2)"><rect width="10" height="10"/></g>' +
+      '<a href="&#106;avascript:__pwned.push(3)"><text>click</text></a>' +
+      '<form><button formaction="javascript:__pwned.push(4)">go</button></form>' +
+      '<math><annotation-xml encoding="text/html"><img src=x onerror="__pwned.push(5)"></annotation-xml></math>' +
+      '<image href="https://evil.example/track.png" width="1" height="1"/>' +
+      "</svg>");
+    const host = document.createElement("div");
+    host.innerHTML = hostile;
+    document.body.appendChild(host);
+    await new Promise((r) => setTimeout(r, 300));
     window.__result = { ok: true, ms: Date.now() - started, length: svg.length,
       hasSvgRoot: /<svg[\\s>]/.test(svg), hasScript: /<script/i.test(svg),
-      hasHandler: /\\son[a-z]+\\s*=/i.test(svg), hasLabel: svg.includes("Released") };
+      hasHandler: /\\son[a-z]+\\s*=/i.test(svg), hasLabel: svg.includes("Released"),
+      pwned: window.__pwned, hostile,
+      hostileKeptDiagram: hostile.includes("<rect") && hostile.includes("<text>click</text>") && hostile.includes("#d1 .node"),
+      hostileStyledPage: hostile.includes("body{") || hostile.includes("@import") || hostile.includes("evil.example") };
   } catch (error) {
     window.__result = { ok: false, ms: Date.now() - started, error: String((error && error.message) || error) };
   }
@@ -138,6 +162,9 @@ if (result && !result.hasSvgRoot) failures.push("no <svg> root in the answer");
 if (result && result.hasScript) failures.push("the sanitised SVG still contains a <script>");
 if (result && result.hasHandler) failures.push("the sanitised SVG still contains an inline handler");
 if (result && !result.hasLabel) failures.push("the diagram label is missing (it did not really render)");
+if (result && result.pwned?.length) failures.push(`the hostile SVG executed: ${JSON.stringify(result.pwned)}`);
+if (result && !result.hostileKeptDiagram) failures.push("the sanitiser ate the diagram (rect/text/scoped style)");
+if (result && result.hostileStyledPage) failures.push("the hostile SVG kept page-level CSS or an external load");
 if (svgCount !== 1) failures.push(`expected one rendered <svg>, found ${svgCount}`);
 if (markup < 200) failures.push("injected markup too small to be a diagram");
 
