@@ -309,7 +309,8 @@
     "test:roving-focus": "node scripts/test-roving-focus.mjs",
     "build:bundle-mapper": "esbuild src/lib/osler/banks/bundle.ts --bundle --platform=node --format=esm --outfile=out/bundle-mapper.mjs --log-level=error",
     "test:bundle-import": "node scripts/test-bundle-import.mjs",
-    "test:d1-banks-ui": "node scripts/test-d1-banks-ui.mjs"
+    "test:d1-banks-ui": "node scripts/test-d1-banks-ui.mjs",
+    "trial:local-instance": "node scripts/local-instance-trial.mjs"
   },
   "dependencies": {
     "@milkdown/crepe": "^7.22.1",

@@ -16,6 +16,7 @@ This folder contains the complete documentation for the Osler medical study plat
 | Understand free-tier limits, DAU capacity and D1 cost traps | [`hosting-costs.md`](./hosting-costs.md) |
 | Get the full capability / tech-stack overview | [`overview.md`](./overview.md) |
 | Back up an instance, or prove a restore works before you need it | [`instance-backup-and-restore.md`](./instance-backup-and-restore.md) |
+| Prove a fresh instance and an upgrade work, entirely locally | [`local-instance-trial.md`](./local-instance-trial.md) |
 | Compare hosting targets before deciding | [`hosting.md`](./hosting.md) |
 | Fork & customise Osler for your school | [`forking.md`](./forking.md) |
 | Understand the security model | [`security.md`](./security.md) |
@@ -54,6 +55,7 @@ This folder contains the complete documentation for the Osler medical study plat
 | [`environment.md`](./environment.md) | Operators / Developers | Complete reference for all env vars, `osler.config.json` schema, `wrangler.toml` config, hardcoded constants, validation rules, precedence. |
 | [`feature-flags.md`](./feature-flags.md) | Operators / Developers | Every feature flag and config switch: name, purpose, values, default, who controls it; public projection vs admin-only `worker.*`; themes live in code, not config. |
 | [`decisions-grading.md`](./decisions-grading.md) | Developers / Operators | Gemini Decisions essay grading: how the dormant path works, credential handling on both transports, fallback rules, and what enabling it still requires. |
+| [`local-instance-trial.md`](./local-instance-trial.md) | Operators / Developers | The disposable-instance trial run locally: every migration chain from zero, HTTP smoke through `wrangler dev`, restart persistence, a pre-cohort upgrade in place, and what local proof cannot claim. |
 | [`instance-backup-and-restore.md`](./instance-backup-and-restore.md) | Operators | What an instance holds, how the D1 half and the R2 half are each backed up and restored, the scratch rehearsal that proves the procedure, and the rules that keep production out of a rehearsal. |
 | [`updates/`](./updates/README.md) | Operators / Contributors | Every change between `main` and `dev` up to `fe8b6ec5`, by area: migrations, breaking changes, each new system, and what is still unproven. |
 | [`troubleshooting.md`](./troubleshooting.md) | Everyone | Symptom → cause → fix for ~80 common issues across build, deploy, auth, admin, sync, PWA, content, performance. |
