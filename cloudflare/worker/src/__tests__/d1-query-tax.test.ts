@@ -43,6 +43,30 @@ describe("migration 0048 drops only the redundant indexes", () => {
       "DROP INDEX IF EXISTS user_cohorts_one_primary",
     ]);
   });
+
+  it("0054 is exactly the ten unserved hot-table index drops", () => {
+    const files = Object.entries(all).filter(([p]) => p.includes("/0054_"));
+    expect(files).toHaveLength(1);
+    const stmts = sourceText(files[0][1])
+      .split("\n")
+      .filter((line) => !line.trim().startsWith("--"))
+      .join("\n")
+      .split(";")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    expect(stmts).toEqual([
+      "DROP INDEX IF EXISTS attempt_items_user_time",
+      "DROP INDEX IF EXISTS attempt_items_scope_time",
+      "DROP INDEX IF EXISTS card_reviews_cohort_time",
+      "DROP INDEX IF EXISTS cards_cohort_due",
+      "DROP INDEX IF EXISTS sessions_user_active",
+      "DROP INDEX IF EXISTS sessions_cohort",
+      "DROP INDEX IF EXISTS refresh_tokens_lookup",
+      "DROP INDEX IF EXISTS auth_handoffs_active",
+      "DROP INDEX IF EXISTS email_verify_active",
+      "DROP INDEX IF EXISTS admin_audit_chain",
+    ]);
+  });
 });
 
 describe("token/session cleanup runs every 6h", () => {

@@ -75,7 +75,6 @@ CREATE TABLE admin_audit (
 CREATE INDEX admin_audit_actor ON admin_audit(actor_id, created_at DESC);
 CREATE INDEX admin_audit_recent ON admin_audit(created_at DESC);
 CREATE INDEX admin_audit_cohort ON admin_audit(cohort_id, created_at DESC);
-CREATE INDEX admin_audit_chain ON admin_audit(created_at DESC) WHERE row_hash != '';
 
 -- ── API tokens (MCP) ─────────────────────────────────────────────────────
 --
