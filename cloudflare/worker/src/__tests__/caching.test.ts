@@ -269,6 +269,22 @@ describe("parsed-config memo", () => {
     expect(env.CONTENT.get).toHaveBeenCalledTimes(2);
   });
 
+  it("a fresh read bypasses the memo and refreshes it", async () => {
+    // The manifest writers persist what they read, and a config write only
+    // invalidates the isolate that served it: a rebuild elsewhere must see
+    // the cleared icon, not this isolate's memoised document.
+    let text = JSON.stringify({ folderIcons: { "library/notes": "notebook" } });
+    const env = { CONTENT: { get: vi.fn(async () => ({ text: async () => text })) } };
+    expect((await readWorkerConfig<any>(env)).folderIcons["library/notes"]).toBe("notebook");
+    text = JSON.stringify({ folderIcons: {} });
+    // A normal reader still gets the memo within its TTL…
+    expect((await readWorkerConfig<any>(env)).folderIcons["library/notes"]).toBe("notebook");
+    // …a fresh reader re-reads R2, and the memo now holds the new document.
+    expect((await readWorkerConfig<any>(env, { useKv: false, fresh: true })).folderIcons).toEqual({});
+    expect((await readWorkerConfig<any>(env)).folderIcons).toEqual({});
+    expect(env.CONTENT.get).toHaveBeenCalledTimes(2);
+  });
+
   it("does not memoise a missing/unreadable config", async () => {
     const env = r2Env(null);
     expect(await readWorkerConfig(env)).toBeNull();

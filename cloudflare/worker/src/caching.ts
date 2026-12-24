@@ -159,10 +159,18 @@ export function clearWorkerConfigMemo(): void {
 /** Read the admin config through KV when available, falling back to R2.
  *  Returns null when the object is missing or unreadable — callers keep their
  *  existing defaults on that path. Concurrent reads coalesce into one, and a
- *  parsed document is memoised in-isolate (see above). */
+ *  parsed document is memoised in-isolate (see above).
+ *
+ *  `fresh` bypasses the memo (the fetched document still refreshes it). It is
+ *  for callers whose result is PERSISTED — the manifest writers stamp folder
+ *  icons/order from the config into a stored manifest. A config write only
+ *  invalidates the isolate that served it, so a rebuild landing on another
+ *  isolate could otherwise bake a just-cleared icon back into the manifest
+ *  for as long as that manifest lives, long past the memo TTL. Pair it with
+ *  `useKv: false`: a stale KV snapshot must not revert the write either. */
 export async function readWorkerConfig<T = Record<string, unknown>>(
   env: CacheEnv,
-  opts: { useKv?: boolean } = {},
+  opts: { useKv?: boolean; fresh?: boolean } = {},
 ): Promise<T | null> {
   // `useKv` is read directly from the fetched document by getCacheFlags (which
   // calls this with useKv:false) to avoid a self-referential flag lookup.
@@ -177,11 +185,13 @@ export async function readWorkerConfig<T = Record<string, unknown>>(
     const entry = configMemo.get(memoKey(slot));
     return entry && Date.now() - entry.at < CONFIG_MEMO_TTL_MS ? (entry.value as T) : undefined;
   };
-  const fromMemo = memoised(kv ? "kv" : "r2");
+  const fromMemo = opts.fresh ? undefined : memoised(kv ? "kv" : "r2");
   if (fromMemo !== undefined) return fromMemo;
-  return coalesce(`${memoKey(kv ? "kv" : "r2")}|g${generation}`, async (): Promise<T | null> => {
+  // Fresh reads coalesce only with each other: joining a normal in-flight
+  // read could hand back a document fetched before the write being checked.
+  return coalesce(`${memoKey(kv ? "kv" : "r2")}|g${generation}${opts.fresh ? "|fresh" : ""}`, async (): Promise<T | null> => {
     // A coalesced twin may have filled the memo while this call queued.
-    const filled = memoised(kv ? "kv" : "r2");
+    const filled = opts.fresh ? undefined : memoised(kv ? "kv" : "r2");
     if (filled !== undefined) return filled;
     const remember = (slot: "kv" | "r2", cfg: unknown) => {
       if (generation === configGeneration && cfg && typeof cfg === "object") {

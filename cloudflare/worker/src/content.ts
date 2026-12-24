@@ -15,7 +15,7 @@ import { json } from "./http";
 import { cohortOf } from "./tenant";
 import { FileMeta, mergeFileMetas, metadataForDataFile } from "./backfill-adopt";
 import { OpLedger, ledgerFrom, listingPageCap, opReserve } from "./backfill-scope";
-import { canonicalCacheKey, coalesceScoped, getCacheFlags, memoScopeId, purgePublishedCache, readConfigForRequest, weakEtagFor } from "./caching";
+import { canonicalCacheKey, coalesceScoped, getCacheFlags, memoScopeId, purgePublishedCache, readWorkerConfig, weakEtagFor } from "./caching";
 import { diffPublishedBodies, recordContentEditEvent } from "./content-edit-events";
 import { AssetCopyResult, copyPackAssets, withMissingReferences } from "./pack-assets";
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex } from "./publish-guard";
@@ -802,7 +802,11 @@ export interface ContentPresentation {
 async function readContentPresentation(env: Env): Promise<ContentPresentation | null> {
   try {
     if (!env.CONTENT) return { order: {}, icons: {} };
-    const cfg = await readConfigForRequest<{ contentOrder?: unknown; folderIcons?: unknown }>(env);
+    // Fresh from R2, never the memo/KV snapshot: the writers persist what
+    // this returns into the manifest, and a config write only invalidates
+    // the isolate that served it — a rebuild on another isolate must not
+    // stamp a just-cleared icon (or order) back in. See readWorkerConfig.
+    const cfg = await readWorkerConfig<{ contentOrder?: unknown; folderIcons?: unknown }>(env, { useKv: false, fresh: true });
     if (!cfg) return { order: {}, icons: {} };
     const order = cfg?.contentOrder;
     const icons = cfg?.folderIcons;
