@@ -260,6 +260,42 @@ describe("the gate: reads run, writes wait", () => {
     expect(result.kind).toBe("content");
     if (result.kind === "content") expect(result.content).toMatch(/stopped/i);
   });
+
+  it("bounds the reads one step can fan out, however many the model asks for", async () => {
+    // maxSteps bounds model turns, not the calls inside one turn: a single
+    // reply carrying 50 expensive reads (download_folder is 200 files /
+    // 15 MB a call) used to run all 50. The turn's read budget is the same
+    // 20 the conversation store keeps per message; the excess is refused
+    // as a tool result, never executed.
+    const calls = Array.from({ length: 50 }, (_, i) => ({
+      id: `c${i}`,
+      name: "download_folder",
+      args: { prefix: "content-files/qbank" },
+    }));
+    const { result, ran } = await drive([{ toolCalls: calls }, { content: "done" }]);
+    expect(ran).toHaveLength(20);
+    expect(result.kind).toBe("content");
+    if (result.kind === "content") {
+      expect(result.toolCalls).toHaveLength(50);
+      expect(result.toolCalls.filter((call) => call.ok)).toHaveLength(20);
+    }
+  });
+
+  it("bounds reads across the whole turn, not per step", async () => {
+    const batch = (offset: number) =>
+      Array.from({ length: 15 }, (_, i) => ({
+        id: `c${offset + i}`,
+        name: "export_content_packs",
+        args: { ids: ["pack-1"] },
+      }));
+    const { result, ran } = await drive([
+      { toolCalls: batch(0) },
+      { toolCalls: batch(15) },
+      { content: "done" },
+    ]);
+    expect(ran).toHaveLength(20);
+    expect(result.kind).toBe("content");
+  });
 });
 
 /* ── 3b. Status: the waiting line names what is running ───────────────── */
