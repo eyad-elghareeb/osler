@@ -61,6 +61,7 @@ import {
   renderMermaidToSvg,
 } from "@/components/osler/admin/editors/mermaid-editor";
 import { htmlEmbedsPlugin } from "@/components/osler/milkdown-html-embeds";
+import { imageBlockSchema } from "@/components/osler/milkdown-image-block";
 import { useEmbedModal } from "@/components/osler/admin/editors/embed-editor";
 
 // ── Callout authoring helpers ────────────────────────────────────────────
@@ -528,6 +529,11 @@ function InnerMilkdownEditor({
       defaultTitle: t("editor.embed.embeddedContent"),
       resolveImage: resolveImageSrc,
     }));
+
+    // Crepe's image-block schema drops every untitled figure (caption
+    // validates as string, mdast hands it null) — replace it with the
+    // corrected spec, or opening an article to edit it deletes its images.
+    if (enableImageUpload) crepe.editor.use(imageBlockSchema);
 
     registerCrepe(crepe);
     crepeRef.current = crepe;
