@@ -7,7 +7,7 @@ import { OslerMark } from "@/components/osler/osler-mark";
 import { usePathname, useRouter } from "next/navigation";
 import { CohortControl } from "@/components/osler/admin/cohort-control";
 import { m as Motion } from "framer-motion";
-import { Activity, BarChart3, ChevronDown, ChevronRight, ClipboardList, CreditCard, FileBadge, FileDown, FileText, GitBranch, GraduationCap, Home, KeyRound, LayoutDashboard, LifeBuoy, LogOut, Mail, Megaphone, Moon, ScrollText, Search, Settings as SettingsIcon, Share2, Sun, Users } from "lucide-react";
+import { Activity, BarChart3, ChevronDown, ChevronRight, ClipboardList, CreditCard, FileBadge, FileDown, FileText, GitBranch, GraduationCap, Home, KeyRound, LayoutDashboard, LifeBuoy, LogOut, Mail, Megaphone, Menu, Moon, ScrollText, Search, Settings as SettingsIcon, Share2, Sun, Users } from "lucide-react";
 import { AdminAccessDenied } from "./admin-route-guard";
 import { buildAdminNav } from "./admin-nav";
 import {
@@ -332,10 +332,14 @@ function AdminShellInner({ children }: AdminShellProps) {
             }}
             aria-label={t("admin.shell.menu")}
             title={t("admin.shell.menu")}
-            className="flex items-center gap-2.5 me-1 sm:me-3 shrink-0 rounded-lg px-1 py-1 text-start transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="flex min-h-11 min-w-11 items-center justify-center gap-2 me-0.5 sm:me-3 shrink-0 rounded-lg px-1.5 py-1 text-start transition-colors hover:bg-muted/60 active:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 md:min-h-9 md:min-w-0 md:justify-start"
           >
+            {/* On a phone this button is the only way into the nav, so it
+                carries a menu glyph — the bare logo read as branding, not
+                as a control. Desktop keeps the logo-only collapse toggle. */}
+            <Menu className="size-5 shrink-0 text-foreground md:hidden" aria-hidden="true" />
             <OslerMark variant="line" className="size-6 text-primary shrink-0" />
-            <div className="hidden sm:block leading-tight text-start">
+            <div className="hidden lg:block leading-tight text-start">
               <div className="text-sm font-semibold">
                 {t("app.name")} · {t("admin.shell.brandAdmin")}
               </div>
@@ -347,17 +351,19 @@ function AdminShellInner({ children }: AdminShellProps) {
 
           {/* Current section — where you are, always visible on wide screens.
               Page-local breadcrumbs remain inside AdminPageFrame. */}
-          {currentSection && (
-            <div className="hidden min-w-0 items-center gap-2 lg:flex">
-              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground/50 rtl-flip-x" aria-hidden="true" />
-              <span className="truncate text-sm font-medium text-foreground/80" aria-current="location">
+          {/* Wayfinding at every width: on a phone the sidebar is behind
+              the menu, so the top bar is the only place that says which
+              section you are in. It truncates before the toolbar does. */}
+          {currentSection ? (
+            <div className="flex min-w-0 flex-1 items-center gap-2 lg:flex-none">
+              <ChevronRight className="hidden size-3.5 shrink-0 text-muted-foreground/50 rtl-flip-x sm:block" aria-hidden="true" />
+              <span className="truncate text-sm font-semibold text-foreground/90 lg:font-medium lg:text-foreground/80" aria-current="location">
                 {t(currentSection.labelKey as never)}
               </span>
             </div>
+          ) : (
+            <div className="flex-1" />
           )}
-
-          {/* Spacer */}
-          <div className="flex-1" />
 
           {/* One toolbar cluster — tools grouped, account separated by a
               hairline so the destructive-ish menu reads as a different plane. */}
@@ -378,7 +384,7 @@ function AdminShellInner({ children }: AdminShellProps) {
             }}
             aria-label={t("admin.search.shortcut", { key: describeBinding(bindings["admin.palette"] ?? "") })}
             title={t("admin.search.shortcut", { key: describeBinding(bindings["admin.palette"] ?? "") })}
-            className="shrink-0 hover:bg-muted/60 hover:text-foreground active:bg-muted"
+            className="size-11 shrink-0 hover:bg-muted/60 hover:text-foreground active:bg-muted sm:size-9"
           >
             <Search className="size-4" />
           </Button>
@@ -390,7 +396,7 @@ function AdminShellInner({ children }: AdminShellProps) {
             asChild
             variant="ghost"
             size="icon"
-            className="shrink-0 hover:bg-muted/60 hover:text-foreground active:bg-muted"
+            className="size-11 shrink-0 hover:bg-muted/60 hover:text-foreground active:bg-muted sm:size-9"
           >
             <Link
             href="/"
@@ -409,7 +415,7 @@ function AdminShellInner({ children }: AdminShellProps) {
             onClick={handleThemeToggle}
             aria-label={t("admin.shell.toggleTheme")}
             title={t("admin.shell.toggleTheme")}
-            className="shrink-0 hover:bg-muted/60 hover:text-foreground active:bg-muted"
+            className="size-11 shrink-0 hover:bg-muted/60 hover:text-foreground active:bg-muted sm:size-9"
           >
             {theme === "dark" ? (
               <Sun className="size-4" />
@@ -426,7 +432,7 @@ function AdminShellInner({ children }: AdminShellProps) {
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-9 shrink-0 px-2 hover:bg-muted/60 hover:text-foreground active:bg-muted"
+                className="h-11 shrink-0 px-2 hover:bg-muted/60 hover:text-foreground active:bg-muted sm:h-9"
                 aria-label={t("admin.shell.accountMenu", { name: identity.user.displayName })}
               >
                 <div className="size-7 rounded-full bg-gradient-to-br from-primary/80 to-primary/40 flex items-center justify-center text-xs font-semibold text-primary-foreground">
@@ -513,6 +519,14 @@ function AdminShellInner({ children }: AdminShellProps) {
                   </div>
                 </div>
               </div>
+              {/* The cohort switcher lives in the top bar from md up; on a
+                  phone it was simply absent, so an instance admin could not
+                  change cohort at all. The drawer is its mobile home. */}
+              {instanceAdmin && (
+                <div className="shrink-0 border-b border-border px-4 py-3">
+                  <CohortControl variant="sheet" />
+                </div>
+              )}
               <div className="flex-1 overflow-y-auto p-3 safe-pb">
                 <SidebarNav
                   workItems={workItems}
@@ -674,7 +688,7 @@ function SidebarLink({
       }}
       title={collapsed ? label : undefined}
       className={cn(
-        "group relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+        "group relative flex min-h-11 items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors lg:min-h-9",
         collapsed && "justify-center px-0",
         // Apple §12 (materials): hover is a subtle structural lift via the
         // dedicated sidebar-accent material — never the saturated generic

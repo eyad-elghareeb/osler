@@ -30,6 +30,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { cn } from "@/lib/utils";
 import {
   adminApi,
 } from "@/components/osler/admin/admin-api";
@@ -37,7 +38,8 @@ import { cohortAnswerFor, cohortSelectionFromSearch, onCohortEcho, type CohortEc
 
 const ALL = "all";
 
-export function CohortControl() {
+export function CohortControl({ variant = "bar" }: { variant?: "bar" | "sheet" }) {
+  const sheet = variant === "sheet";
   const { t } = useI18n();
   const router = useRouter();
   const pathname = usePathname();
@@ -88,11 +90,14 @@ export function CohortControl() {
           : t("admin.cohort.answerOther", { cohort: echo.cohort });
 
   return (
-    <div className="hidden min-w-0 items-center gap-1.5 md:flex" data-cohort-control>
+    <div className={cn("min-w-0 items-center gap-1.5", sheet ? "flex w-full" : "hidden md:flex")} data-cohort-control>
       <Globe2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
       <Select value={selection} onValueChange={choose}>
         <SelectTrigger
-          className="h-7 w-auto min-w-[7rem] gap-1.5 px-2 text-xs"
+          className={cn(
+            "gap-1.5 px-2",
+            sheet ? "h-11 min-w-0 flex-1 text-sm" : "h-9 w-auto min-w-[7rem] text-xs",
+          )}
           aria-label={t("admin.cohort.label")}
           title={`${t("admin.cohort.label")} — ${t("admin.cohort.answered", { cohort: answeredLabel })}`}
         >
@@ -109,7 +114,7 @@ export function CohortControl() {
       </Select>
       {/* What the screen actually answered for. Separate from the select on
           purpose: the selection is an intention, this is the fact. */}
-      <span className="hidden text-2xs text-muted-foreground lg:inline" data-cohort-answer>
+      <span className={cn("text-muted-foreground", sheet ? "max-w-[45%] shrink-0 truncate text-xs" : "hidden text-2xs lg:inline")} data-cohort-answer>
         {answeredLabel}
       </span>
     </div>
