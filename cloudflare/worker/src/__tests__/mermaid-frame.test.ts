@@ -56,6 +56,37 @@ describe("sanitizeMermaidSvg", () => {
     expect(clean).toContain("<text>x</text>");
   });
 
+  it("strips handlers and URLs the plain-space filter missed", () => {
+    // The answer crosses from an opaque-origin frame into
+    // dangerouslySetInnerHTML, so the filter has to read markup the way the
+    // HTML parser does: a slash or a closing quote is as good an attribute
+    // separator as a space, and character references in a URL are decoded
+    // before the scheme is judged. Each of these survived the old
+    // whitespace-anchored regexes verbatim.
+    const dirty = [
+      "<svg/onload=alert(1)>",
+      '<g class="node"onclick="alert(2)"><rect/></g>',
+      "<details/open/ontoggle=alert(3)>",
+      '<a href="&#106;avascript:alert(4)"><text>click</text></a>',
+      '<a href="java&#x09;script:alert(5)"><text>click</text></a>',
+      '<form><button formaction="javascript:alert(6)">go</button></form>',
+      '<iframe srcdoc="<p>hi</p>"></iframe>',
+      '<object data="data:text/html;base64,AAA"></object>',
+      '<math><annotation-xml encoding="text/html"><img/src=x/onerror=alert(7)></annotation-xml></math>',
+      '<a><animate attributeName="href" values="javascript:alert(8)"/><text>click</text></a>',
+      "</svg>",
+    ].join("");
+    const clean = sanitizeMermaidSvg(dirty);
+    expect(clean).not.toMatch(/on(load|click|toggle|error)\s*=/i);
+    expect(clean).not.toMatch(/javascript:/i);
+    expect(clean).not.toMatch(/&#106;|&#x09;/i);
+    expect(clean).not.toMatch(/<(form|button|iframe|object|math|annotation-xml|animate|details|img)\b/i);
+    expect(clean).not.toMatch(/formaction/i);
+    // The diagram itself survives: this is a filter, not a replacement.
+    expect(clean).toContain("<rect/>");
+    expect(clean).toContain("<text>click</text>");
+  });
+
   it("leaves a normal mermaid SVG untouched", () => {
     const svg =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><g class="node"><rect width="10" height="10"/><text>A</text></g></svg>';
