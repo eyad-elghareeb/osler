@@ -367,6 +367,9 @@ export function ExamsAdmin() {
               {
                 key: "title",
                 label: t("admin.exams.colTitle"),
+                // Cap the title cell on phones so status + row actions stay
+                // on screen instead of sliding off into a horizontal scroll.
+                className: "max-w-[10.5rem] sm:max-w-none",
                 render: (e) => (
                   <div className="min-w-0">
                     <div className="truncate font-medium" title={e.title}>{e.title}</div>
