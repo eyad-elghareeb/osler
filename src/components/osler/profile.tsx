@@ -241,18 +241,22 @@ export function Profile({
             <Motion.div
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
-              className="osler-card--roomy mb-6 flex items-center gap-4"
+              className="osler-card--roomy mb-6 flex items-center gap-3 sm:gap-4"
             >
-              <div className="w-16 h-16 rounded-full bg-gradient-to-br from-primary/80 to-primary/40 flex items-center justify-center text-2xl font-bold text-primary-foreground shrink-0 shadow-e1">
+              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-gradient-to-br from-primary/80 to-primary/40 flex items-center justify-center text-2xl font-bold text-primary-foreground shrink-0 shadow-e1">
                 {(cloudSession?.user.displayName || username).slice(0, 2).toUpperCase()}
               </div>
               <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2">
+                {/* Wrap, don't squeeze: avatar + two icon buttons leave the
+                    name ~35px at 390px, and "Student" rendered as "St…"
+                    beside its own role badge. The badge drops below the
+                    name instead of eating it. */}
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <h1 className="text-xl md:text-2xl font-bold tracking-tight truncate">
                     {cloudSession?.user.displayName || username}
                   </h1>
                   {cloudSession && (
-                    <Badge variant="outline" className="text-2xs bg-primary/10 text-primary-bright border-primary/30">
+                    <Badge variant="outline" className="text-2xs bg-primary/10 text-primary-bright border-primary/30 shrink-0">
                       <Cloud className="size-3 me-1" />
                       {t(roleLabelKey(cloudSession.user.role) as any)}
                     </Badge>

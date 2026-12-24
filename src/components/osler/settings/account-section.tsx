@@ -451,15 +451,18 @@ export function AccountSettingsSection() {
       <PlanCard />
       {/* Account Overview Header */}
       <Card className="p-5">
-        <div className="flex items-center gap-4">
-          <div className="size-14 rounded-full bg-gradient-to-br from-primary to-primary/60 flex items-center justify-center text-xl font-bold text-primary-foreground shrink-0 shadow-e1">
+        <div className="flex items-center gap-3 sm:gap-4">
+          <div className="size-12 sm:size-14 rounded-full bg-gradient-to-br from-primary to-primary/60 flex items-center justify-center text-xl font-bold text-primary-foreground shrink-0 shadow-e1">
             {account.user.displayName.slice(0, 2).toUpperCase()}
           </div>
           <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2">
+            {/* Wrap, don't squeeze: at 320px the sign-out button left the
+                name no room at all beside the role badge - the badge was
+                the only thing on the line. It drops below the name now. */}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <h2 className="text-lg font-bold truncate">{account.user.displayName}</h2>
               <span className={cn(
-                "text-2xs uppercase font-semibold px-2 py-0.5 rounded-full border",
+                "text-2xs uppercase font-semibold px-2 py-0.5 rounded-full border shrink-0",
                 isAdminRole(account.user.role)
                   ? "bg-primary/10 text-primary-bright border-primary/30"
                   : "bg-muted text-muted-foreground border-border"
@@ -471,9 +474,17 @@ export function AccountSettingsSection() {
               <bdi>@{account.user.username}</bdi>{account.user.email ? <> · <bdi>{account.user.email}</bdi></> : null}
             </p>
           </div>
-          <Button variant="outline" size="sm" onClick={handleSignOut} className="gap-1.5 shrink-0 text-xs">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleSignOut}
+            className="gap-1.5 shrink-0 text-xs"
+            aria-label={t("settings.account.signOut")}
+          >
             <LogOut className="size-3.5" />
-            {t("settings.account.signOut")}
+            {/* Icon-only under 400px: the labelled button was what squeezed
+                the name/email column to ~65px at 320px. */}
+            <span className="hidden min-[400px]:inline">{t("settings.account.signOut")}</span>
           </Button>
         </div>
       </Card>
