@@ -13,9 +13,14 @@
  *    `Answers.correctPercentage` are 0 on every row of the bundles seen so far.
  *    A stored 0.0 would read as "0% got this right", which is a different and
  *    false claim, so a zero becomes absent, never a number.
- * 2. **The answer index is 1-based in `corrAns`.** `extraJson.correct_index`
- *    is 0-based and equals `corrAns - 1`. A row with `corrAns` 0 has no answer
- *    marker at all; it is refused with a reason, never dropped silently.
+ * 2. **The answer index is 1-based in `corrAns`.** It names an
+ *    `Answers.answerId`, not a position: nothing promises answerIds are a
+ *    gapless 1..N, so the marker is resolved by looking the id up among the
+ *    question's answers (in the bundles seen so far the ids are gapless and
+ *    `extraJson.correct_index`, 0-based, equals `corrAns - 1`). A row with
+ *    `corrAns` 0 has no answer marker at all, and a `corrAns` naming no
+ *    answerId row is a marker pointing at a deleted option; both are refused
+ *    with a reason, never dropped silently or shifted onto a neighbour.
  * 3. **Difficulty is real data.** It is the one number these bundles actually
  *    carry, so it lands as ours to show - not as a "source" figure.
  * 4. **Identity is kept.** resourceId, the row id, `originalId` and
@@ -157,17 +162,19 @@ export function readBundle(manifest: BundleManifest, rows: BundleRows): BundleIm
     }
 
     // corrAns is 1-based into Answers.answerId; 0 means the row has no marker.
+    // Resolve it by id, not by position: answerIds with a gap (a deleted
+    // middle option) would otherwise shift the marker onto the next option.
     const corrAns = Number(q.corrAns ?? 0);
     const extraIndex = Number(extra.correct_index);
     let correctIndex: number | null = null;
-    if (Number.isInteger(corrAns) && corrAns > 0) correctIndex = corrAns - 1;
+    if (Number.isInteger(corrAns) && corrAns > 0) correctIndex = answers.findIndex((a) => Number(a.answerId) === corrAns);
     else if (Number.isInteger(extraIndex) && extraIndex >= 0) correctIndex = extraIndex;
 
     if (correctIndex == null) {
       refused.push({ id, reason: "no_correct_answer" });
       continue;
     }
-    if (correctIndex >= answers.length) {
+    if (correctIndex < 0 || correctIndex >= answers.length) {
       refused.push({ id, reason: "answer_out_of_range" });
       continue;
     }
@@ -177,13 +184,15 @@ export function readBundle(manifest: BundleManifest, rows: BundleRows): BundleIm
     if (ppl != null) sawPassRate = true;
 
     const uptake: Record<string, number> = {};
-    for (const a of answers) {
+    answers.forEach((a, i) => {
       const pct = countOrNull(a.correctPercentage);
       if (pct != null) {
-        uptake[String(a.answerId - 1)] = pct;
+        // Keyed by our option position, like `correct` — answerId - 1 is
+        // only the same number while the bundle's ids stay gapless.
+        uptake[String(i)] = pct;
         sawUptake = true;
       }
-    }
+    });
 
     const questionType = Number(q.questionType ?? 0) || 0;
     const parentQId = Number(q.parentQId ?? 0) || 0;
