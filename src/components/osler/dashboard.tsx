@@ -990,7 +990,7 @@ function QuickAction({
       </div>
       <ArrowRight
         className={cn(
-          "size-4 text-muted-foreground shrink-0 transition-transform duration-200 group-hover:translate-x-0.5",
+          "size-4 text-muted-foreground shrink-0 transition-transform duration-200 group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5",
           rtl && "rtl-flip-x",
         )}
       />
