@@ -3374,7 +3374,27 @@ A backup runs in chunks: one request cannot walk a bucket. Every action is audit
 A run holds one cohort's content tree plus the instance config document
 (`_osler.config.json`, copied explicitly from the bucket root, outside the
 cohort prefix); a manifest taken on another cohort is refused on chunk,
-verify and restore. An instance with several cohorts needs a run per cohort.
+verify and restore (`409`, `reason: "cohort_mismatch"`). An instance with
+several cohorts needs a run per cohort — there is no all-cohorts action, so
+the operator enumerates the cohorts (the shared instance-wide tree, if the
+instance uses one, is a run of its own). Name the cohort in the path
+(`/c/<cohort>/v1/admin/instance/content-backup`) rather than relying on the
+admin session's own cohort.
+
+Each run's objects sit in the backup bucket under
+`content-backup-objects/<runId>/` (recorded as `objectsPrefix` in the
+manifest at `content-backup/<runId>/manifest.json`), never at their content
+keys: every cohort has a qbank manifest and a qid index at the same
+unprefixed key, so runs copied to the bucket root overwrote each other and
+the overwritten run could no longer verify or restore. A manifest without
+`objectsPrefix` predates the separation and its objects are read at the
+bucket root, where they were written. The price is explicit: every run is a
+full copy — no deduplication between runs, and no retention pruning, so old
+runs accumulate until the operator deletes them. The config in a run is the
+config as of that run, so restoring cohorts from runs taken at different
+times lands the config of the last run restored. A restore writes the
+manifest's objects and deletes nothing: objects the manifest does not name
+stay in the content bucket.
 
 | Status | Body | When |
 | --- | --- | --- |

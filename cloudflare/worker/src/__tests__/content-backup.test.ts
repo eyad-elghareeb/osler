@@ -54,7 +54,7 @@ describe("content backup", () => {
     expect(drained.objects).toBe(3);
     expect(drained.bytes).toBe("alpha".length + "beta".length + "gamma".length);
 
-    const copied = await backup().get("qbank/a.json");
+    const copied = await backup().get("content-backup-objects/run-1/qbank/a.json");
     expect(await copied!.text()).toBe("alpha");
     const expected = await sha256Hex(new TextEncoder().encode("alpha").buffer as ArrayBuffer);
     expect(copied!.customMetadata?.sha256).toBe(expected);
@@ -82,8 +82,8 @@ describe("content backup", () => {
     await startContentBackup(env(), { runId: "run-3", now: 1_000 });
     await drain("run-3");
 
-    await backup().delete("qbank/a.json");
-    await backup().put("qbank/b.json", "beta but longer");
+    await backup().delete("content-backup-objects/run-3/qbank/a.json");
+    await backup().put("content-backup-objects/run-3/qbank/b.json", "beta but longer");
 
     const verified = await verifyContentBackup(env(), "run-3");
     expect(verified.ok).toBe(true);
@@ -174,7 +174,7 @@ describe("content restore, as a drill rather than a paragraph", () => {
     await startContentBackup(env(), { runId: "drill-3", now: 1_000 });
     await drain("drill-3");
     // The backup copy rots.
-    await backup().put("qbank/a.json", "alpha but not the same bytes");
+    await backup().put("content-backup-objects/drill-3/qbank/a.json", "alpha but not the same bytes");
 
     const step = await restoreContentBackup(env(), { runId: "drill-3" });
     // A page that had work to do and wrote nothing is a refusal, not a
@@ -239,7 +239,7 @@ describe("bounded content backup verification", () => {
     await content().put("qbank/a.json", "alpha");
     await startContentBackup(env(), { runId: "missing-digest", now: 1_000 });
     await drain("missing-digest");
-    await backup().put("qbank/a.json", "omega");
+    await backup().put("content-backup-objects/missing-digest/qbank/a.json", "omega");
     expect(await verifyContentBackup(env(), "missing-digest")).toMatchObject({ mismatched: ["qbank/a.json"] });
   });
 });

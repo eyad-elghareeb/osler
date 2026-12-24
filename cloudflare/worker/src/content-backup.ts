@@ -21,6 +21,12 @@ import { WORKER_CONFIG_KEY } from "./caching";
 
 export const CONTENT_BACKUP_PREFIX = "content-backup/";
 
+/** Where a run's copied objects live in the backup bucket:
+ *  `content-backup-objects/<runId>/<content key>`. Outside
+ *  `CONTENT_BACKUP_PREFIX` so listing runs walks manifests and markers
+ *  only, never every copied object. */
+export const CONTENT_BACKUP_OBJECTS_PREFIX = "content-backup-objects/";
+
 export type BackupRefusal = "no_content_bucket" | "no_backup_bucket" | "missing_manifest" | "run_not_found" | "cohort_mismatch" | "verification_requires_paging" | "invalid_cursor" | "nothing_restored" | "restore_unfinished" | "manifest_conflict";
 const VERIFY_PAGE_MAX = 128;
 /** How many objects per verification page are read back and hashed. The rest
@@ -47,6 +53,22 @@ export interface ContentBackupManifest {
    *  a different thing on every host. Restoring one on the wrong host writes
    *  that batch's tree over this one's, silently. */
   cohort: string;
+  /** Where this run's objects sit in the backup bucket:
+   *  `content-backup-objects/<runId>/`, with each entry's key under it.
+   *  Absent on a manifest written before runs were separated, whose
+   *  objects sit at their content keys in the backup bucket root.
+   *
+   *  The separation is what makes a run a snapshot. Entry keys are
+   *  unprefixed, so every cohort has a qbank manifest and a qid index at
+   *  the same key — copied to the bucket root, the second cohort's run
+   *  overwrote the first's objects, and a newer run of the same cohort
+   *  overwrote the older one's. The overwritten run's manifest then
+   *  pointed at bytes it never recorded: verification reported its own
+   *  copy mismatched and restore refused the other run's bytes as
+   *  corrupted. Per-run objects cost a full copy per run — there is no
+   *  deduplication and no retention pruning — and that is the price of
+   *  every listed run actually being restorable. */
+  objectsPrefix?: string;
   startedAt: number;
   finishedAt: number | null;
   /** True once the listing has been walked to its end. */
@@ -58,6 +80,19 @@ export interface ContentBackupManifest {
 }
 
 const manifestKey = (runId: string) => `${CONTENT_BACKUP_PREFIX}${runId}/manifest.json`;
+
+/**
+ * An entry's key in the BACKUP bucket, as opposed to the content key the
+ * manifest records. A run-scoped manifest names its own prefix, and only
+ * exactly its own is honoured — a prefix naming another run (or anywhere
+ * else) falls back to the legacy root layout rather than letting one
+ * manifest read another run's objects. The sha256 check would refuse
+ * wrong bytes anyway; this keeps the refusal from being the only guard.
+ */
+function backupObjectKey(manifest: ContentBackupManifest, key: string): string {
+  const own = `${CONTENT_BACKUP_OBJECTS_PREFIX}${manifest.runId}/`;
+  return manifest.objectsPrefix === own ? `${own}${key}` : key;
+}
 
 /**
  * The restore-in-progress marker, one per cohort.
@@ -184,6 +219,7 @@ export async function startContentBackup(
   const manifest: ContentBackupManifest = {
     runId: input.runId,
     cohort: cohortOf(env),
+    objectsPrefix: `${CONTENT_BACKUP_OBJECTS_PREFIX}${input.runId}/`,
     startedAt: input.now,
     finishedAt: null,
     complete: false,
@@ -230,7 +266,7 @@ export async function backupChunk(
     if (!body) return false;
     const buffer = await body.arrayBuffer();
     const digest = await sha256Hex(buffer);
-    await pair.backup.put(key, buffer, {
+    await pair.backup.put(backupObjectKey(manifest, key), buffer, {
       httpMetadata: body.httpMetadata,
       customMetadata: { ...(body.customMetadata ?? {}), sha256: digest, backupRun: input.runId },
     });
@@ -341,7 +377,7 @@ export async function verifyContentBackup(
   for (let index = 0; index < pageEntries.length; index += 1) {
     const entry = pageEntries[index];
     if (index % step === 0) {
-      const object = await pair.backup.get(entry.key);
+      const object = await pair.backup.get(backupObjectKey(manifest, entry.key));
       if (!object) {
         missing.push(entry.key);
         continue;
@@ -354,7 +390,7 @@ export async function verifyContentBackup(
       }
       continue;
     }
-    const head = await pair.backup.head(entry.key);
+    const head = await pair.backup.head(backupObjectKey(manifest, entry.key));
     if (!head) {
       missing.push(entry.key);
       continue;
@@ -536,7 +572,7 @@ export async function restoreContentBackup(
   const wouldRestore: string[] = [];
 
   for (const entry of slice) {
-    const object = await pair.backup.get(entry.key);
+    const object = await pair.backup.get(backupObjectKey(manifest, entry.key));
     if (!object) {
       skipped += 1;
       continue;

@@ -18,7 +18,10 @@
  *    realtime ticket, admin login/stats/users/cohorts, instance config,
  *    content create/publish/read/manifest, the hourly cron trigger and the
  *    qid search it feeds, an exam created, listed, started and submitted,
- *    question-bank listing, and a cohort reassignment.
+ *    question-bank listing, a second cohort (2027) with its own student
+ *    and its own pack at the same target path as the default cohort's —
+ *    same relative keys, different bytes, qid search scoped per cohort —
+ *    and a cohort reassignment.
  * 3. **Restart persistence.** The dev server stops and starts again on the
  *    same `--persist-to` directory; the account and the published pack are
  *    still there.
@@ -40,9 +43,13 @@
  *    code (`osler-core`) is pointed at the same local instance when cargo
  *    is available.
  * 6. **Backup and restore.** The populated fresh instance first takes a
- *    content backup through the shipped admin route (the documented
- *    `CONTENT_BACKUP` binding added to the shipped config, chunked at a
- *    page size of two, then verified), and is backed up with the shipped
+ *    content backup run per cohort through the shipped admin route (the
+ *    documented `CONTENT_BACKUP` binding added to the shipped config,
+ *    chunked at a page size of two; both runs are taken before either is
+ *    verified, so a run overwriting the other's objects in the one
+ *    backup bucket would fail verification, and verifying or restoring
+ *    one cohort's run on the other cohort is refused), and is backed up
+ *    with the shipped
  *    logical-backup script (`--local --persist-to`), restored into a new
  *    local state directory, and served: account, sync record and exam
  *    come back, the AI instance key survives (its table is
@@ -52,8 +59,10 @@
  *    bucket's objects are carried to the restored state directory (the
  *    local stand-in for the backup bucket surviving the loss; no
  *    `CONTENT` object is carried), a restore dry run writes nothing, the
- *    real restore runs chunked, and the config, pack body, manifest and
- *    qid search all answer again on the restored instance.
+ *    real restore runs chunked per cohort — restoring the default cohort
+ *    leaves the 2027 tree absent until its own run is restored — and the
+ *    config, both pack bodies, manifest and both qid searches answer
+ *    again on the restored instance, each cohort's bytes its own.
  *
  * Everything lives in one temp directory, deleted on success (`--keep`
  * keeps it and prints the path). The only files touched in the tree are
@@ -71,7 +80,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pbkdf2Sync, randomBytes } from "node:crypto";
 
-const CLAIM = "runs: a fresh local instance, a pre-cohort upgrade, the email/AI side workers wired to it, and a D1 plus R2 content backup/restore, through the real wrangler CLI and dev servers over HTTP";
+const CLAIM = "runs: a fresh local instance, a pre-cohort upgrade, the email/AI side workers wired to it, and a multi-cohort D1 plus R2 content backup/restore (a run per cohort), through the real wrangler CLI and dev servers over HTTP";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WORKER = join(ROOT, "cloudflare", "worker");
@@ -82,6 +91,7 @@ const KEEP = process.argv.includes("--keep");
 const ORIGIN = "http://localhost:3000";
 const ADMIN = { username: "trial_admin", password: "TrialAdmin#2026" };
 const STUDENT = { username: "trial_student", password: "TrialStudent#2026" };
+const STUDENT_2027 = { username: "trial_student_2027", password: "TrialStudent2027#2026" };
 const LEGACY = { username: "legacy_student", password: "LegacyStudent#2026" };
 
 if (!existsSync(WRANGLER)) {
@@ -417,6 +427,72 @@ try {
   const banks = await call(base, "GET", "/v1/question-banks", { token: student });
   check("student lists question banks", banks.status === 200, `status ${banks.status} ${banks.text.slice(0, 120)}`);
 
+  // A second cohort with its own student and its own pack at the SAME
+  // target path as the default cohort's. Same relative keys, different
+  // bytes, in both the content bucket and — the part that used to break —
+  // the backup bucket: every cohort has a qbank manifest and a qid index
+  // at the same unprefixed key, so a backup run per cohort is only a
+  // backup of the instance if the runs cannot overwrite each other.
+  const registered2027 = await call(base, "POST", "/v1/auth/register", {
+    body: { username: STUDENT_2027.username, password: STUDENT_2027.password, displayName: "Trial Student 2027" },
+  });
+  check("register 2027 student", registered2027.status === 201 && Boolean(registered2027.json?.user?.id),
+    `status ${registered2027.status}`);
+  const moved2027 = await call(base, "PATCH", `/v1/admin/users/${registered2027.json?.user?.id}`, {
+    token: admin, body: { cohortId: "2027" },
+  });
+  check("admin moves the second student to cohort 2027", moved2027.status === 200,
+    `status ${moved2027.status} ${moved2027.text.slice(0, 120)}`);
+  const login2027 = await call(base, "POST", "/v1/auth/login", {
+    body: { identifier: STUDENT_2027.username, password: STUDENT_2027.password },
+  });
+  const student2027 = login2027.json?.token;
+  check("2027 student logs in", login2027.status === 200 && Boolean(student2027), `status ${login2027.status}`);
+
+  const pack2027 = JSON.stringify({
+    title: "Neurology trial 2027",
+    questions: [{ id: "q-neuro-1", qid: "2042", question: "Trial stem 2027?", options: ["A", "B"], correct: 0 }],
+  });
+  const created2027 = await call(base, "POST", "/c/2027/v1/admin/content", {
+    token: admin,
+    body: { contentType: "quiz", title: "Neurology trial 2027", targetPath: "cardiology", content: pack2027 },
+  });
+  check("create content pack in cohort 2027 at the same path as default",
+    created2027.status === 201 && Boolean(created2027.json?.id),
+    `status ${created2027.status} ${created2027.text.slice(0, 120)}`);
+  const published2027 = await call(base, "POST", `/c/2027/v1/admin/content/${created2027.json?.id}/publish`, {
+    token: admin, body: { targetPath: "cardiology" },
+  });
+  check("publish cohort 2027 pack", published2027.status === 200 && published2027.json?.status === "published",
+    `status ${published2027.status} ${published2027.text.slice(0, 120)}`);
+  const read2027 = await call(base, "GET", "/v1/content/qbank/cardiology/questions.json", { token: student2027 });
+  check("2027 student reads the 2027 pack, not the default one",
+    read2027.status === 200 && read2027.text.includes("q-neuro-1") && !read2027.text.includes("q-cardio-1"),
+    `status ${read2027.status}`);
+  const rereadDefault = await call(base, "GET", "/v1/content/qbank/cardiology/questions.json", { token: student });
+  check("default pack unchanged by the 2027 publish at the same path",
+    rereadDefault.status === 200 && rereadDefault.text.includes("q-cardio-1") && !rereadDefault.text.includes("q-neuro-1"),
+    `status ${rereadDefault.status}`);
+  const cross2027 = await call(base, "GET", "/c/default/v1/content/qbank/cardiology/questions.json", { token: student2027 });
+  check("2027 student naming the default cohort is refused", cross2027.status === 403, `status ${cross2027.status}`);
+
+  const cron2027 = await fetch(`${base}/cdn-cgi/local/scheduled?cron=${encodeURIComponent("0 * * * *")}`, {
+    signal: AbortSignal.timeout(300_000),
+  });
+  check("hourly cron trigger runs for the second cohort", cron2027.ok, `status ${cron2027.status}`);
+  const search2027 = await call(base, "GET", "/v1/search?q=2042", { token: student2027 });
+  check("qid 2042 resolves through search for the 2027 student",
+    search2027.status === 200 && (search2027.json?.items ?? []).some((i) => i.qid === "2042"),
+    `status ${search2027.status} ${search2027.text.slice(0, 160)}`);
+  const searchCross2027 = await call(base, "GET", "/v1/search?q=1042", { token: student2027 });
+  check("default qid 1042 does not resolve for the 2027 student",
+    searchCross2027.status === 200 && !(searchCross2027.json?.items ?? []).some((i) => i.qid === "1042"),
+    `status ${searchCross2027.status} ${searchCross2027.text.slice(0, 160)}`);
+  const searchCrossDefault = await call(base, "GET", "/v1/search?q=2042", { token: student });
+  check("2027 qid 2042 does not resolve for the default student",
+    searchCrossDefault.status === 200 && !(searchCrossDefault.json?.items ?? []).some((i) => i.qid === "2042"),
+    `status ${searchCrossDefault.status} ${searchCrossDefault.text.slice(0, 160)}`);
+
   // Cohort reassignment through the admin route, then back.
   const moved = await call(base, "PATCH", `/v1/admin/users/${studentId}`, { token: admin, body: { cohortId: "2027" } });
   check("admin moves student to cohort 2027", moved.status === 200, `status ${moved.status} ${moved.text.slice(0, 120)}`);
@@ -667,40 +743,66 @@ try {
   });
   check("student is refused the content-backup route", backupForbidden.status === 403,
     `status ${backupForbidden.status}`);
-  const backupStart = await call(dev.base, "POST", "/v1/admin/instance/content-backup", {
-    token: backupAdmin, body: { action: "start" },
-  });
-  const contentRunId = backupStart.json?.runId;
-  check("content backup starts", backupStart.status === 200 && Boolean(contentRunId),
-    `status ${backupStart.status} ${backupStart.text.slice(0, 160)}`);
-  let contentObjects = 0;
-  let contentDone = false;
-  let contentCursor = null;
-  for (let i = 0; i < 50 && !contentDone; i++) {
-    const chunk = await call(dev.base, "POST", "/v1/admin/instance/content-backup", {
-      token: backupAdmin, body: { action: "chunk", runId: contentRunId, cursor: contentCursor, limit: 2 },
-    });
-    if (chunk.status !== 200) break;
-    contentObjects = chunk.json?.objects ?? contentObjects;
-    contentDone = chunk.json?.done === true;
-    contentCursor = chunk.json?.cursor ?? null;
+  // One run per cohort, named explicitly in the path: a run is one
+  // cohort's tree plus the instance config, so backing up the instance
+  // means a run for every cohort it holds. Both runs are taken BEFORE
+  // either is verified — verifying the first only after the second has
+  // copied is what proves the runs did not overwrite each other in the
+  // one backup bucket (they share the manifest and qid-index keys).
+  async function contentBackupRun(cohort) {
+    const route = `/c/${cohort}/v1/admin/instance/content-backup`;
+    const started = await call(dev.base, "POST", route, { token: backupAdmin, body: { action: "start" } });
+    const runId = started.json?.runId;
+    check(`content backup starts for cohort ${cohort}`, started.status === 200 && Boolean(runId),
+      `status ${started.status} ${started.text.slice(0, 160)}`);
+    let objects = 0;
+    let done = false;
+    let cursor = null;
+    for (let i = 0; i < 50 && !done; i++) {
+      const chunk = await call(dev.base, "POST", route, {
+        token: backupAdmin, body: { action: "chunk", runId, cursor, limit: 2 },
+      });
+      if (chunk.status !== 200) break;
+      objects = chunk.json?.objects ?? objects;
+      done = chunk.json?.done === true;
+      cursor = chunk.json?.cursor ?? null;
+    }
+    check(`content backup chunks to completion for cohort ${cohort} (config, pack, manifest, qid index at least)`,
+      done && objects >= 4, `objects ${objects}`);
+    return { runId, objects };
   }
-  check("content backup chunks to completion (config, pack, manifest, qid index at least)",
-    contentDone && contentObjects >= 4, `objects ${contentObjects}`);
-  const contentVerify = await call(dev.base, "POST", "/v1/admin/instance/content-backup", {
-    token: backupAdmin, body: { action: "verify", runId: contentRunId },
+  async function verifyContentRun(cohort, run) {
+    const verified = await call(dev.base, "POST", `/c/${cohort}/v1/admin/instance/content-backup`, {
+      token: backupAdmin, body: { action: "verify", runId: run.runId },
+    });
+    check(`content backup verifies by read-back for cohort ${cohort}, nothing missing or mismatched`,
+      verified.status === 200 && verified.json?.complete === true
+        && verified.json?.checked === run.objects
+        && (verified.json?.missing ?? []).length === 0
+        && (verified.json?.mismatched ?? []).length === 0,
+      `status ${verified.status} ${verified.text.slice(0, 200)}`);
+  }
+  const defaultRun = await contentBackupRun("default");
+  const contentRunId = defaultRun.runId;
+  const contentObjects = defaultRun.objects;
+  const run2027 = await contentBackupRun("2027");
+  const contentRunId2027 = run2027.runId;
+  const contentObjects2027 = run2027.objects;
+  await verifyContentRun("default", defaultRun);
+  await verifyContentRun("2027", run2027);
+  const crossVerify = await call(dev.base, "POST", "/c/default/v1/admin/instance/content-backup", {
+    token: backupAdmin, body: { action: "verify", runId: contentRunId2027 },
   });
-  check("content backup verifies by read-back, nothing missing or mismatched",
-    contentVerify.status === 200 && contentVerify.json?.complete === true
-      && contentVerify.json?.checked === contentObjects
-      && (contentVerify.json?.missing ?? []).length === 0
-      && (contentVerify.json?.mismatched ?? []).length === 0,
-    `status ${contentVerify.status} ${contentVerify.text.slice(0, 200)}`);
+  check("verifying the 2027 run on the default cohort is refused",
+    crossVerify.status === 409 && crossVerify.json?.reason === "cohort_mismatch",
+    `status ${crossVerify.status} ${crossVerify.text.slice(0, 160)}`);
   const backupRuns = await call(dev.base, "GET", "/v1/admin/instance/content-backup", { token: backupAdmin });
-  check("content backup run lists as complete",
+  check("both content backup runs list as complete, each naming its cohort",
     (backupRuns.json?.runs ?? []).some((run) => run.runId === contentRunId && run.complete === true
-      && run.objects === contentObjects),
-    `runs ${(backupRuns.json?.runs ?? []).length}`);
+      && run.objects === contentObjects && run.cohort === "default")
+      && (backupRuns.json?.runs ?? []).some((run) => run.runId === contentRunId2027 && run.complete === true
+        && run.objects === contentObjects2027 && run.cohort === "2027"),
+    `runs ${JSON.stringify(backupRuns.json?.runs ?? []).slice(0, 200)}`);
   await stopDev(dev);
   dev = null;
 
@@ -777,6 +879,23 @@ try {
   check("pack body absent after D1-only restore (R2 is a separate backup)",
     restoredPack.status !== 200 || !restoredPack.text.includes("q-cardio-1"),
     `status ${restoredPack.status}`);
+  const restored2027Login = await call(dev.base, "POST", "/v1/auth/login", {
+    body: { identifier: STUDENT_2027.username, password: STUDENT_2027.password },
+  });
+  check("2027 student logs in on the restored instance (membership is D1)",
+    restored2027Login.status === 200, `status ${restored2027Login.status}`);
+  const restoredPack2027 = await call(dev.base, "GET", "/v1/content/qbank/cardiology/questions.json", {
+    token: restored2027Login.json?.token,
+  });
+  check("2027 pack body absent after D1-only restore",
+    restoredPack2027.status !== 200 || !restoredPack2027.text.includes("q-neuro-1"),
+    `status ${restoredPack2027.status}`);
+  const restoredSearch2027 = await call(dev.base, "GET", "/v1/search?q=2042", {
+    token: restored2027Login.json?.token,
+  });
+  check("qid 2042 search empty after D1-only restore",
+    restoredSearch2027.status === 200 && !(restoredSearch2027.json?.items ?? []).some((i) => i.qid === "2042"),
+    `status ${restoredSearch2027.status} ${restoredSearch2027.text.slice(0, 160)}`);
   await stopDev(dev);
   dev = null;
 
@@ -792,27 +911,42 @@ try {
   // local artifact: verification already ran against the original bucket
   // above, and restore checks each body against the manifest itself.)
   console.log("\ncontent restore (backup bucket carried over, dry run, chunked restore):");
-  const manifestFile = join(tmp, "content-backup-manifest.json");
-  wrangler(["r2", "object", "get", `osler-content-backup/content-backup/${contentRunId}/manifest.json`,
-    "--local", "--persist-to", fresh, "--config", backupConfig, "--file", manifestFile]);
-  const contentManifest = JSON.parse(readFileSync(manifestFile, "utf8"));
-  const contentKeys = (contentManifest.entries ?? []).map((entry) => entry.key);
-  check("content backup manifest names the config, the pack and the qid index",
-    contentKeys.includes("_osler.config.json")
-      && contentKeys.some((key) => key.includes("cardiology"))
-      && contentKeys.includes("content-files/qbank/qid-index.json"),
-    `entries ${contentKeys.length}: ${contentKeys.join(", ").slice(0, 200)}`);
-  let carried = 0;
-  for (const [index, key] of [...contentKeys, `content-backup/${contentRunId}/manifest.json`].entries()) {
-    const objectFile = join(tmp, `content-object-${index}`);
-    wrangler(["r2", "object", "get", `osler-content-backup/${key}`,
-      "--local", "--persist-to", fresh, "--config", backupConfig, "--file", objectFile]);
-    wrangler(["r2", "object", "put", `osler-content-backup/${key}`,
-      "--local", "--persist-to", restored, "--config", backupConfig, "--file", objectFile]);
-    carried += 1;
+  function carryContentRun(cohort, runId) {
+    const manifestFile = join(tmp, `content-backup-manifest-${cohort}.json`);
+    wrangler(["r2", "object", "get", `osler-content-backup/content-backup/${runId}/manifest.json`,
+      "--local", "--persist-to", fresh, "--config", backupConfig, "--file", manifestFile]);
+    const manifest = JSON.parse(readFileSync(manifestFile, "utf8"));
+    const keys = (manifest.entries ?? []).map((entry) => entry.key);
+    check(`content backup manifest for cohort ${cohort} names the config, the pack and the qid index`,
+      manifest.cohort === cohort
+        && keys.includes("_osler.config.json")
+        && keys.some((key) => key.includes("cardiology"))
+        && keys.includes("content-files/qbank/qid-index.json"),
+      `entries ${keys.length}: ${keys.join(", ").slice(0, 200)}`);
+    // The run's objects sit under its own prefix in the backup bucket,
+    // not at their content keys: that separation is what let the second
+    // cohort's run copy the same manifest/qid-index keys without
+    // overwriting this run's objects.
+    check(`content backup objects for cohort ${cohort} sit under the run's own prefix`,
+      manifest.objectsPrefix === `content-backup-objects/${runId}/`,
+      `objectsPrefix ${manifest.objectsPrefix}`);
+    const prefix = manifest.objectsPrefix ?? "";
+    let carried = 0;
+    const bucketKeys = [...keys.map((key) => `${prefix}${key}`), `content-backup/${runId}/manifest.json`];
+    for (const [index, key] of bucketKeys.entries()) {
+      const objectFile = join(tmp, `content-object-${cohort}-${index}`);
+      wrangler(["r2", "object", "get", `osler-content-backup/${key}`,
+        "--local", "--persist-to", fresh, "--config", backupConfig, "--file", objectFile]);
+      wrangler(["r2", "object", "put", `osler-content-backup/${key}`,
+        "--local", "--persist-to", restored, "--config", backupConfig, "--file", objectFile]);
+      carried += 1;
+    }
+    check(`backup bucket objects carried for cohort ${cohort} (manifest + entries)`,
+      carried === keys.length + 1, `carried ${carried}`);
+    return keys;
   }
-  check("backup bucket objects carried to the restored instance (manifest + entries)",
-    carried === contentKeys.length + 1, `carried ${carried}`);
+  const contentKeys = carryContentRun("default", contentRunId);
+  const contentKeys2027 = carryContentRun("2027", contentRunId2027);
 
   dev = await startDev(restored, freePort(), { configs: [backupConfig] });
   const contentAdminLogin = await call(dev.base, "POST", "/v1/auth/login", {
@@ -823,12 +957,20 @@ try {
     body: { identifier: STUDENT.username, password: STUDENT.password },
   });
   const contentStudent = contentStudentLogin.json?.token;
+  const contentStudent2027Login = await call(dev.base, "POST", "/v1/auth/login", {
+    body: { identifier: STUDENT_2027.username, password: STUDENT_2027.password },
+  });
+  const contentStudent2027 = contentStudent2027Login.json?.token;
   const stillAbsent = await call(dev.base, "GET", "/v1/content/qbank/cardiology/questions.json", { token: contentStudent });
   check("pack still absent with only the backup bucket present (nothing was smuggled into CONTENT)",
     stillAbsent.status !== 200 || !stillAbsent.text.includes("q-cardio-1"),
     `status ${stillAbsent.status}`);
+  const stillAbsent2027 = await call(dev.base, "GET", "/v1/content/qbank/cardiology/questions.json", { token: contentStudent2027 });
+  check("2027 pack still absent with only the backup bucket present",
+    stillAbsent2027.status !== 200 || !stillAbsent2027.text.includes("q-neuro-1"),
+    `status ${stillAbsent2027.status}`);
 
-  async function contentRestore(action) {
+  async function contentRestore(action, cohort, runId) {
     let cursor = null;
     let total = 0;
     let moved = 0;
@@ -836,8 +978,8 @@ try {
     let skipped = 0;
     let done = false;
     for (let i = 0; i < 50 && !done; i++) {
-      const res = await call(dev.base, "POST", "/v1/admin/instance/content-backup", {
-        token: contentAdmin, body: { action, runId: contentRunId, cursor, limit: 2 },
+      const res = await call(dev.base, "POST", `/c/${cohort}/v1/admin/instance/content-backup`, {
+        token: contentAdmin, body: { action, runId, cursor, limit: 2 },
       });
       if (res.status !== 200) return { ok: false, status: res.status, text: res.text, total, moved, corrupted, skipped, done };
       total = res.json?.total ?? total;
@@ -850,7 +992,14 @@ try {
     return { ok: done, status: 200, text: "", total, moved, corrupted, skipped, done };
   }
 
-  const dryRun = await contentRestore("restore-dry-run");
+    const crossDryRun = await call(dev.base, "POST", "/c/default/v1/admin/instance/content-backup", {
+    token: contentAdmin, body: { action: "restore-dry-run", runId: contentRunId2027 },
+  });
+  check("restoring the 2027 run on the default cohort is refused",
+    crossDryRun.status === 409 && crossDryRun.json?.reason === "cohort_mismatch",
+    `status ${crossDryRun.status} ${crossDryRun.text.slice(0, 160)}`);
+
+  const dryRun = await contentRestore("restore-dry-run", "default", contentRunId);
   check("content restore dry run names every object and corrupts none",
     dryRun.ok && dryRun.total === contentKeys.length && dryRun.moved === contentKeys.length
       && dryRun.corrupted === 0 && dryRun.skipped === 0,
@@ -860,7 +1009,7 @@ try {
     afterDryRun.status !== 200 || !afterDryRun.text.includes("q-cardio-1"),
     `status ${afterDryRun.status}`);
 
-  const contentRestoreRun = await contentRestore("restore");
+  const contentRestoreRun = await contentRestore("restore", "default", contentRunId);
   check("content restore writes every object, none corrupted or skipped",
     contentRestoreRun.ok && contentRestoreRun.moved === contentKeys.length
       && contentRestoreRun.corrupted === 0 && contentRestoreRun.skipped === 0,
@@ -882,6 +1031,45 @@ try {
   check("qid 1042 resolves again after the content restore",
     returnedSearch.status === 200 && (returnedSearch.json?.items ?? []).some((i) => i.qid === "1042"),
     `status ${returnedSearch.status} ${returnedSearch.text.slice(0, 160)}`);
+  // Restoring one cohort is not restoring the instance: the 2027 tree
+  // stays absent until its own run is restored, on its own cohort path.
+  const notYet2027 = await call(dev.base, "GET", "/v1/content/qbank/cardiology/questions.json", { token: contentStudent2027 });
+  check("2027 pack still absent after only the default cohort was restored",
+    notYet2027.status !== 200 || !notYet2027.text.includes("q-neuro-1"),
+    `status ${notYet2027.status}`);
+  const notYetSearch2027 = await call(dev.base, "GET", "/v1/search?q=2042", { token: contentStudent2027 });
+  check("qid 2042 still empty after only the default cohort was restored",
+    notYetSearch2027.status === 200 && !(notYetSearch2027.json?.items ?? []).some((i) => i.qid === "2042"),
+    `status ${notYetSearch2027.status} ${notYetSearch2027.text.slice(0, 160)}`);
+
+  const dryRun2027 = await contentRestore("restore-dry-run", "2027", contentRunId2027);
+  check("2027 content restore dry run names every object and corrupts none",
+    dryRun2027.ok && dryRun2027.total === contentKeys2027.length && dryRun2027.moved === contentKeys2027.length
+      && dryRun2027.corrupted === 0 && dryRun2027.skipped === 0,
+    `total ${dryRun2027.total} wouldRestore ${dryRun2027.moved} ${dryRun2027.text.slice(0, 120)}`);
+  const contentRestoreRun2027 = await contentRestore("restore", "2027", contentRunId2027);
+  check("2027 content restore writes every object, none corrupted or skipped",
+    contentRestoreRun2027.ok && contentRestoreRun2027.moved === contentKeys2027.length
+      && contentRestoreRun2027.corrupted === 0 && contentRestoreRun2027.skipped === 0,
+    `restored ${contentRestoreRun2027.moved}/${contentKeys2027.length} ${contentRestoreRun2027.text.slice(0, 120)}`);
+  const returnedPack2027 = await call(dev.base, "GET", "/v1/content/qbank/cardiology/questions.json", { token: contentStudent2027 });
+  check("2027 pack body returns with its own content restore",
+    returnedPack2027.status === 200 && returnedPack2027.text.includes("q-neuro-1")
+      && !returnedPack2027.text.includes("q-cardio-1"),
+    `status ${returnedPack2027.status}`);
+  const returnedSearch2027 = await call(dev.base, "GET", "/v1/search?q=2042", { token: contentStudent2027 });
+  check("qid 2042 resolves again after the 2027 content restore",
+    returnedSearch2027.status === 200 && (returnedSearch2027.json?.items ?? []).some((i) => i.qid === "2042"),
+    `status ${returnedSearch2027.status} ${returnedSearch2027.text.slice(0, 160)}`);
+  const defaultAfter2027 = await call(dev.base, "GET", "/v1/content/qbank/cardiology/questions.json", { token: contentStudent });
+  check("default pack unchanged by the 2027 restore at the same path",
+    defaultAfter2027.status === 200 && defaultAfter2027.text.includes("q-cardio-1")
+      && !defaultAfter2027.text.includes("q-neuro-1"),
+    `status ${defaultAfter2027.status}`);
+  const crossAfterRestore = await call(dev.base, "GET", "/c/default/v1/content/qbank/cardiology/questions.json", { token: contentStudent2027 });
+  check("2027 student naming the default cohort is still refused after restore",
+    crossAfterRestore.status === 403, `status ${crossAfterRestore.status}`);
+
   const returnedExams = await call(dev.base, "GET", "/v1/exams", { token: contentStudent });
   check("exam still listed after the content restore (exams engine back on in config)",
     returnedExams.status === 200 && returnedExams.text.includes(examId ?? "∅"),

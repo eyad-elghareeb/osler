@@ -224,24 +224,57 @@ Two scoping facts decide what a run actually holds. A run is **one cohort's
 tree**: the content bucket is prefixed per cohort (`tenants/<cohort>/…`), the
 backup walks the requesting cohort's prefix, and a manifest from another
 cohort is refused on chunk, verify and restore alike, so an instance with
-several cohorts needs a run per cohort. And the instance config document,
-`_osler.config.json`, lives at the bucket root, outside every cohort prefix —
-the one document that says which cohorts exist cannot live under one. The
-backup copies it explicitly beside the listing, and a restore lands it back
-at the root; before that was done, a content backup held every pack and the
-qid index while silently leaving the config behind, so a restored instance
-served its content under default settings. An instance that has never written
-a config simply has no config entry in the manifest.
+several cohorts needs a run per cohort. There is no all-cohorts action: the
+operator enumerates the cohorts from the admin panel and runs each one,
+naming it in the path (`/c/<cohort>/v1/admin/instance/content-backup`)
+rather than trusting the session's own cohort — and the shared
+instance-wide tree, if the instance keeps content there, is a run of its
+own. A cohort nobody runs is not backed up, and nothing warns about it; a
+mistyped cohort name produces a config-only run that still lists as
+complete, so read the cohort and object count in the run listing before
+trusting it. And the instance config document, `_osler.config.json`, lives
+at the bucket root, outside every cohort prefix — the one document that
+says which cohorts exist cannot live under one. The backup copies it
+explicitly beside the listing, and a restore lands it back at the root;
+before that was done, a content backup held every pack and the qid index
+while silently leaving the config behind, so a restored instance served its
+content under default settings. An instance that has never written a config
+simply has no config entry in the manifest. The config in a run is the
+config as of that run: restoring several cohorts from runs taken at
+different times lands the config of whichever run was restored last, so
+take the runs together and restore them together.
+
+Where the copies sit matters as much. Each run's objects live in the backup
+bucket under `content-backup-objects/<runId>/`, recorded as `objectsPrefix`
+in the manifest — not at their content keys. Every cohort has a qbank
+manifest and a qid index at the same unprefixed key, and two batches can
+hold a pack at the same path, so runs copied to the bucket root overwrote
+each other: the second cohort's run destroyed the first's copy, whose
+manifest then pointed at bytes it never recorded, failing verification and
+refusing restore as corrupted. A newer run of the same cohort did the same
+to the older one — the run an operator reaches for when the newer content
+is the problem. Runs taken before the separation have no `objectsPrefix`
+and their objects are still read at the bucket root, where they were
+written; only the newest such run per cohort is intact, for the reason
+above. The separation costs a full copy per run: there is no deduplication
+between runs and no retention pruning, so the backup bucket grows by one
+tree per run until the operator deletes old runs by hand. A restore writes
+the manifest's objects and deletes nothing — objects the manifest does not
+name (a pack published after the backup, say) stay in the content bucket,
+so a restore is a floor under the content, not a rewind of it.
 
 The test suite runs this end to end: it backs up, empties the content bucket,
 restores, and compares every object byte for byte
 (`cloudflare/worker/src/__tests__/content-backup.test.ts`), and the
 cohort-scoped cases drive the same module through the real scoped bucket
-(`content-backup-cohort.test.ts`). The local instance trial
-(`npm run trial:local-instance`, see `docs/local-instance-trial.md`) proves
-the whole-instance shape locally: D1 restore alone leaves config, pack body
-and qid search absent, then the content restore — dry run first, chunked —
-brings all three back on the restored instance.
+(`content-backup-cohort.test.ts`), including two cohorts sharing one backup
+bucket at the same relative keys and an earlier run surviving a later one.
+The local instance trial (`npm run trial:local-instance`, see
+`docs/local-instance-trial.md`) proves the whole-instance shape locally with
+two cohorts: D1 restore alone leaves config, both pack bodies and both qid
+searches absent, then each cohort's content restore — dry run first,
+chunked, on its own cohort path — brings its own tree back, and restoring
+one cohort leaves the other absent until its run is restored too.
 
 ## What an instance owner has to do
 
@@ -249,7 +282,10 @@ brings all three back on the restored instance.
    `node cloudflare/worker/scripts/restore-rehearsal.mjs`. It needs Node and
    `wrangler` installed (`npx` fetches it the first time); it needs no Cloudflare
    account, no credentials and no instance data.
-2. Bind a backup bucket, then take one content backup and verify it.
+2. Bind a backup bucket, then take a content backup run for every cohort
+   the instance holds (the shared tree included, if it holds content) and
+   verify each run after all of them are taken — that order is what proves
+   the runs did not overwrite each other.
 3. Rehearse the hosted path once in a disposable account with synthetic rows, as
    above. It is the only way to see the remote procedure work before a bad day.
 4. Write down, somewhere you will find it, which database and bucket are

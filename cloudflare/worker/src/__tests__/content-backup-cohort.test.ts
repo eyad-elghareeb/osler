@@ -153,6 +153,33 @@ describe("a content backup and the cohort it belongs to", () => {
     expect(onCohort.ok === false && onCohort.reason).toBe("cohort_mismatch");
   });
 
+  it("still verifies and restores a run whose objects sit at the bucket root", async () => {
+    // A run taken before runs were separated recorded no objectsPrefix
+    // and copied to the backup bucket root. Those runs are the only copy
+    // an instance that backed up before the change has, so the old layout
+    // keeps reading exactly where it was written.
+    const { backup } = await takenBackup("default");
+    const manifestKey = "content-backup/run-1/manifest.json";
+    const raw = JSON.parse(await (await backup.get(manifestKey))!.text());
+    // Move the copy back to the root layout and drop the prefix record.
+    for (const entry of raw.entries) {
+      const object = await backup.get(`content-backup-objects/run-1/${entry.key}`);
+      await backup.put(entry.key, await object!.text(), { customMetadata: object!.customMetadata });
+      await backup.delete(`content-backup-objects/run-1/${entry.key}`);
+    }
+    delete raw.objectsPrefix;
+    await backup.put(manifestKey, JSON.stringify(raw));
+
+    const verified = await verifyContentBackup(envFor("default", bucket(), backup), "run-1");
+    expect(verified.ok === true && verified.missing).toEqual([]);
+    expect(verified.ok === true && verified.mismatched).toEqual([]);
+
+    const target = bucket();
+    const restored = await restoreContentBackup(envFor("default", target, backup), { runId: "run-1" });
+    expect(restored.ok).toBe(true);
+    expect([...target.store.keys()]).toContain("content-files/qbank/cardio.json");
+  });
+
   it("names the cohort in the run listing so a restore is a decision", async () => {
     const { backup } = await takenBackup("2027");
     const listed = await listContentBackups(envFor("2027", bucket(), backup));
@@ -173,12 +200,23 @@ describe("a content backup and the cohort it belongs to", () => {
  * the real `scopedBucket`, which the cases above never did.
  */
 describe("a content backup through the cohort-scoped bucket", () => {
-  function scopedEnv(raw: ReturnType<typeof bucket>, backup: ReturnType<typeof bucket>) {
+  function scopedEnv(raw: ReturnType<typeof bucket>, backup: ReturnType<typeof bucket>, cohort = "default") {
     return {
-      CONTENT: scopedBucket(raw as any, "tenants/default/"),
+      CONTENT: scopedBucket(raw as any, `tenants/${cohort}/`),
       CONTENT_BACKUP: backup,
-      COHORT: "default",
+      COHORT: cohort,
     } as any;
+  }
+
+  async function runRestore(env: any, runId: string) {
+    let cursor: string | null = null;
+    for (let i = 0; i < 10; i++) {
+      const restored = await restoreContentBackup(env, { runId, cursor, limit: 2 });
+      if (!restored.ok) throw new Error(`restore refused: ${restored.reason}`);
+      if (restored.done) return restored;
+      cursor = restored.nextCursor;
+    }
+    throw new Error("restore never finished");
   }
 
   async function runBackup(env: any, runId = "run-scoped") {
@@ -251,6 +289,72 @@ describe("a content backup through the cohort-scoped bucket", () => {
     ]);
     const config = await (await target.get("_osler.config.json"))!.text();
     expect(config).toContain("Trial Instance");
+  });
+
+  it("keeps two cohorts' runs apart in one backup bucket, same relative keys and all", async () => {
+    // Every cohort has a qbank manifest and a qid index at the SAME
+    // unprefixed key, and two batches can hold a pack at the same path
+    // with different questions. If a run's objects land in the backup
+    // bucket at those unprefixed keys, the second cohort's run overwrites
+    // the first's copy: the first run then fails verification against its
+    // own manifest and its restore refuses the other batch's bytes as
+    // corrupted. A run per cohort is the documented procedure, so the
+    // runs have to survive each other in the one backup bucket.
+    const raw = bucket({
+      "_osler.config.json": JSON.stringify({ site: { name: "Trial Instance" } }),
+      "tenants/default/content-files/qbank/cardiology/questions.json": '{"questions":[{"qid":"1042"}]}',
+      "tenants/default/content-files/qbank/qid-index.json": '{"entries":{"1042":["cardiology"]}}',
+      "tenants/default/content-files/qbank/manifest.json": '{"packs":["cardiology"]}',
+      "tenants/2027/content-files/qbank/cardiology/questions.json": '{"questions":[{"qid":"2042"}]}',
+      "tenants/2027/content-files/qbank/qid-index.json": '{"entries":{"2042":["cardiology"]}}',
+      "tenants/2027/content-files/qbank/manifest.json": '{"packs":["cardiology-2027"]}',
+    });
+    const backup = bucket();
+    await runBackup(scopedEnv(raw, backup, "default"), "run-default");
+    await runBackup(scopedEnv(raw, backup, "2027"), "run-2027");
+
+    // Both runs verify AFTER both were taken, not just the newer one.
+    for (const [cohort, runId] of [["default", "run-default"], ["2027", "run-2027"]] as const) {
+      const verified = await verifyContentBackup(scopedEnv(raw, backup, cohort), runId);
+      expect(verified.ok, runId).toBe(true);
+      expect(verified.ok === true && verified.missing, runId).toEqual([]);
+      expect(verified.ok === true && verified.mismatched, runId).toEqual([]);
+    }
+
+    // And each restores its own batch's bytes into an empty bucket.
+    const target = bucket();
+    await runRestore(scopedEnv(target, backup, "default"), "run-default");
+    expect(await (await target.get("tenants/default/content-files/qbank/cardiology/questions.json"))!.text())
+      .toContain("1042");
+    expect(target.store.has("tenants/2027/content-files/qbank/cardiology/questions.json")).toBe(false);
+    await runRestore(scopedEnv(target, backup, "2027"), "run-2027");
+    expect(await (await target.get("tenants/2027/content-files/qbank/cardiology/questions.json"))!.text())
+      .toContain("2042");
+    expect(await (await target.get("tenants/default/content-files/qbank/qid-index.json"))!.text())
+      .toContain("1042");
+    expect(await (await target.get("_osler.config.json"))!.text()).toContain("Trial Instance");
+  });
+
+  it("keeps an earlier run restorable after a later run of the same cohort", async () => {
+    // The same collision within one cohort: a newer run overwriting the
+    // objects at their content keys leaves the older manifest pointing at
+    // bytes it never recorded, so the older run — the one an operator
+    // reaches for when the newer content is the problem — cannot restore.
+    const raw = bucket({
+      "tenants/default/content-files/qbank/cardiology/questions.json": '{"questions":[{"qid":"1042"}]}',
+    });
+    const backup = bucket();
+    await runBackup(scopedEnv(raw, backup), "run-first");
+    await raw.put("tenants/default/content-files/qbank/cardiology/questions.json", '{"questions":[{"qid":"9999"}]}');
+    await runBackup(scopedEnv(raw, backup), "run-second");
+
+    const verified = await verifyContentBackup(scopedEnv(raw, backup), "run-first");
+    expect(verified.ok === true && verified.mismatched).toEqual([]);
+
+    const target = bucket();
+    await runRestore(scopedEnv(target, backup), "run-first");
+    expect(await (await target.get("tenants/default/content-files/qbank/cardiology/questions.json"))!.text())
+      .toContain("1042");
   });
 
   it("still completes when the instance has never written a config", async () => {

@@ -52,9 +52,9 @@ describe("verify reads the bytes back", () => {
     // Rewrite the COPY with different bytes of the same length, leaving the
     // recorded sha256 metadata in place. This is what a partial write or bit
     // rot looks like: size unchanged, metadata unchanged, content wrong.
-    const original = await backup().get("qbank/a.json");
+    const original = await backup().get("content-backup-objects/run-c/qbank/a.json");
     const originalMeta = original!.customMetadata ?? {};
-    await backup().put("qbank/a.json", "ALPHA", { customMetadata: originalMeta });
+    await backup().put("content-backup-objects/run-c/qbank/a.json", "ALPHA", { customMetadata: originalMeta });
 
     const verified = await verifyContentBackup(env(), "run-c");
     expect(verified.ok).toBe(true);
@@ -84,7 +84,7 @@ describe("a restore that wrote nothing does not report success", () => {
     await drain("run-r");
 
     // Corrupt every backed-up object so the hash check refuses each one.
-    await backup().put("qbank/a.json", "tampered", { customMetadata: { sha256: "0".repeat(64) } });
+    await backup().put("content-backup-objects/run-r/qbank/a.json", "tampered", { customMetadata: { sha256: "0".repeat(64) } });
     const restored = await restoreContentBackup(env(), { runId: "run-r" });
 
     expect(restored.ok).toBe(false);
