@@ -30,6 +30,7 @@ interface Counted {
 /** Count statements issued and rows returned at the D1 client boundary. */
 function counting(db: D1Database, stats: Counted) {
   const wrap = (stmt: any): any => ({
+    __stmt: stmt,
     bind: (...args: unknown[]) => wrap(stmt.bind(...args)),
     first: async (...args: unknown[]) => {
       const row = await stmt.first(...args);
@@ -50,7 +51,7 @@ function counting(db: D1Database, stats: Counted) {
       stats.sqls?.push(sql);
       return wrap(db.prepare(sql));
     },
-    batch: (stmts: any[]) => db.batch(stmts),
+    batch: (stmts: any[]) => db.batch(stmts.map((s) => s.__stmt ?? s)),
     exec: (sql: string) => db.exec(sql),
   } as unknown as D1Database;
 }
