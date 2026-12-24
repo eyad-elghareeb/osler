@@ -194,6 +194,9 @@ export interface AdminUsersPage {
   guests?: AdminGuest[];
   /** Total matching guests across all pages (absent on older Workers). */
   guestTotal?: number;
+  /** Guest page echoed by the Worker (absent on older Workers). */
+  guestPage?: number;
+  guestLimit?: number;
 }
 
 /** Server-side attribute filters for GET /v1/admin/users. Every field is
@@ -209,9 +212,12 @@ export interface AdminUsersFilter {
   sort?: "newest" | "oldest" | "username" | "name" | "updated";
 }
 
-export function buildUsersQuery(page: number, q: string, f: AdminUsersFilter = {}, limit?: number): string {
+export function buildUsersQuery(page: number, q: string, f: AdminUsersFilter = {}, limit?: number, guestPage?: number, guestsOnly?: boolean): string {
   const params = new URLSearchParams({ page: String(page) });
   if (limit) params.set("limit", String(limit));
+  if (guestPage && guestPage > 1) params.set("guestPage", String(guestPage));
+  if (limit) params.set("guestLimit", String(limit));
+  if (guestsOnly) params.set("guestsOnly", "1");
   if (q.trim()) params.set("q", q.trim());
   if (f.role) params.set("role", f.role);
   if (f.hasPassword !== undefined) params.set("hasPassword", f.hasPassword ? "1" : "0");
@@ -658,7 +664,7 @@ export const adminApi = {
                                                   },
 
   // User management (admin only)
-  users:           (page: number, q: string, f: AdminUsersFilter = {}, limit?: number) => req<AdminUsersPage>(buildUsersQuery(page, q, f, limit)),
+  users:           (page: number, q: string, f: AdminUsersFilter = {}, limit?: number, guestPage?: number, guestsOnly?: boolean) => req<AdminUsersPage>(buildUsersQuery(page, q, f, limit, guestPage, guestsOnly)),
   getUser:         (id: string)                  => req<AdminUserDetail>(`/v1/admin/users/${id}`),
   /** `cohortId` moves the student; `reason` is recorded in the audit trail
    *  beside the previous cohort. A move the Worker refuses comes back as an
