@@ -5,7 +5,7 @@ An instance holds two kinds of data and they need different handling:
 | What | Where | How it is backed up | How it comes back |
 |---|---|---|---|
 | Users, content records, exams, counters | D1 (one to three databases) | The Instance Generator exports it, table by table | Applied back into the same instance |
-| Packs, PDFs, images, every asset | The `CONTENT` R2 bucket | `POST /v1/admin/instance/content-backup` copies it into `CONTENT_BACKUP` | `action: restore`, after a dry run |
+| Packs, PDFs, images, every asset, and the instance config document | The `CONTENT` R2 bucket | `POST /v1/admin/instance/content-backup` copies it into `CONTENT_BACKUP` | `action: restore`, after a dry run |
 
 Two rules run through everything below. **A production database is never the
 source of a rehearsal**, and **a live bucket is never the target of a restore**.
@@ -220,9 +220,28 @@ behind it, and never a restore pointed at a live bucket to "see what happens".
 Rehearse restores against a disposable bucket with a handful of synthetic
 objects.
 
+Two scoping facts decide what a run actually holds. A run is **one cohort's
+tree**: the content bucket is prefixed per cohort (`tenants/<cohort>/…`), the
+backup walks the requesting cohort's prefix, and a manifest from another
+cohort is refused on chunk, verify and restore alike, so an instance with
+several cohorts needs a run per cohort. And the instance config document,
+`_osler.config.json`, lives at the bucket root, outside every cohort prefix —
+the one document that says which cohorts exist cannot live under one. The
+backup copies it explicitly beside the listing, and a restore lands it back
+at the root; before that was done, a content backup held every pack and the
+qid index while silently leaving the config behind, so a restored instance
+served its content under default settings. An instance that has never written
+a config simply has no config entry in the manifest.
+
 The test suite runs this end to end: it backs up, empties the content bucket,
 restores, and compares every object byte for byte
-(`cloudflare/worker/src/__tests__/content-backup.test.ts`).
+(`cloudflare/worker/src/__tests__/content-backup.test.ts`), and the
+cohort-scoped cases drive the same module through the real scoped bucket
+(`content-backup-cohort.test.ts`). The local instance trial
+(`npm run trial:local-instance`, see `docs/local-instance-trial.md`) proves
+the whole-instance shape locally: D1 restore alone leaves config, pack body
+and qid search absent, then the content restore — dry run first, chunked —
+brings all three back on the restored instance.
 
 ## What an instance owner has to do
 
