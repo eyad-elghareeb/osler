@@ -111,6 +111,12 @@ function asEvent(value: unknown): ContentEditEvent | null {
  * Returns null on any failure so the caller can leave its cursor untouched
  * and retry on the next refresh.
  */
+/** Last validator the worker issued for one exact feed URL. The worker
+ *  hashes the reader-filtered body into the tag, so replaying it after a
+ *  grant change or on a shared device can only 304 when this reader's
+ *  answer is byte-identical — the tag is a validator, not a credential. */
+let editFeedValidator: { url: string; etag: string } | null = null;
+
 export async function fetchContentEditEvents(
   baseUrl: string | null,
   since: number,
@@ -118,9 +124,16 @@ export async function fetchContentEditEvents(
   if (!baseUrl || typeof fetch === "undefined") return null;
   try {
     const url = `${baseUrl.replace(/\/$/, "")}/v1/content/edit-events?since=${encodeURIComponent(String(since))}`;
-    // The worker answers 304 from its cheap MAX(id) probe when the cursor is
-    // current, so no conditional header is needed here.
-    const requestFeed = () => fetch(url, { cache: "no-store", headers: contentRequestHeaders() });
+    // Replay the last validator for this exact cursor: the common poll
+    // (nothing new) then answers a bodyless 304 instead of the same tiny
+    // JSON body on every focus/timer refresh.
+    const requestFeed = () => fetch(url, {
+      cache: "no-store",
+      headers: {
+        ...contentRequestHeaders(),
+        ...(editFeedValidator?.url === url ? { "If-None-Match": editFeedValidator.etag } : {}),
+      },
+    });
     let res = await requestFeed();
     if (res.status === 401) {
       // This feed is students-only now: it names packs, categories and how many
@@ -131,6 +144,8 @@ export async function fetchContentEditEvents(
     }
     if (res.status === 304) return { events: [], latestId: since };
     if (!res.ok) return null;
+    const etag = res.headers?.get("etag");
+    if (etag) editFeedValidator = { url, etag };
     const doc = (await res.json()) as Record<string, unknown>;
     if (!doc || !Array.isArray(doc.events)) return null;
     return {

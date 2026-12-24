@@ -231,8 +231,27 @@ async function requestWithAuthRetry<T>(path: string, init: RequestInit = {}): Pr
   }
 }
 
+/** One shared /v1/health answer for the login screen's two questions
+ *  (Google? email code?): they fired concurrently on every boot and the
+ *  browser HTTP cache cannot coalesce two in-flight misses, so each
+ *  login paid two Worker invocations for one document. Cached for the
+ *  60s the response itself promises; a failure is not cached. */
+let healthCache: { at: number; status: { googleEnabled: boolean; emailCodeEnabled?: boolean } } | null = null;
+let healthInFlight: Promise<{ googleEnabled: boolean; emailCodeEnabled?: boolean }> | null = null;
+
+function cloudHealth(): Promise<{ googleEnabled: boolean; emailCodeEnabled?: boolean }> {
+  if (healthCache && Date.now() - healthCache.at < 60_000) return Promise.resolve(healthCache.status);
+  healthInFlight ??= request<{ googleEnabled: boolean; emailCodeEnabled?: boolean }>("/v1/health", { method: "GET" })
+    .then((status) => {
+      healthCache = { at: Date.now(), status };
+      return status;
+    })
+    .finally(() => { healthInFlight = null; });
+  return healthInFlight;
+}
+
 export async function cloudGoogleEnabled(): Promise<boolean> {
-  const status = await request<{ googleEnabled: boolean }>("/v1/health", { method: "GET" });
+  const status = await cloudHealth();
   return status.googleEnabled;
 }
 
@@ -240,7 +259,7 @@ export async function cloudGoogleEnabled(): Promise<boolean> {
  *  does not report the field, and a missing field must hide the option rather
  *  than offer a form whose mail can never arrive. */
 export async function cloudEmailCodeEnabled(): Promise<boolean> {
-  const status = await request<{ emailCodeEnabled?: boolean }>("/v1/health", { method: "GET" });
+  const status = await cloudHealth();
   return status.emailCodeEnabled === true;
 }
 
@@ -1351,7 +1370,31 @@ export async function reportQuestionStats(uid: string, aid: string, answers: Arr
  * has to present the credential it already holds for every other content fetch;
  * mint one first if this device has none yet, or the call comes back 401 and
  * review mode loses its peer percentages for no visible reason. */
+/** Peer percentages for one pack, memoised for a minute and coalesced
+ *  in flight: reopening a pack (or a hub and a session asking together)
+ *  used to re-ask the Worker for the same aggregate every time. The
+ *  numbers are the same for every reader and move slowly; a failure is
+ *  never cached, so the next open retries. */
+const questionStatsCache = new Map<string, { at: number; stats: Record<string, QuestionChoiceStats> }>();
+const questionStatsInFlight = new Map<string, Promise<Record<string, QuestionChoiceStats>>>();
+
 export async function fetchQuestionStats(uid: string): Promise<Record<string, QuestionChoiceStats>> {
+  const hit = questionStatsCache.get(uid);
+  if (hit && Date.now() - hit.at < 60_000) return hit.stats;
+  const pending = questionStatsInFlight.get(uid);
+  if (pending) return pending;
+  const load = fetchQuestionStatsUncached(uid)
+    .then((stats) => {
+      if (questionStatsCache.size > 64) questionStatsCache.clear();
+      questionStatsCache.set(uid, { at: Date.now(), stats });
+      return stats;
+    })
+    .finally(() => { questionStatsInFlight.delete(uid); });
+  questionStatsInFlight.set(uid, load);
+  return load;
+}
+
+async function fetchQuestionStatsUncached(uid: string): Promise<Record<string, QuestionChoiceStats>> {
   const session = readCloudSession();
   if (!session && !guestCredentialHeaders()["x-osler-guest"]) await ensureGuestCredential();
   const result = await request<QuestionStatsResponse>(

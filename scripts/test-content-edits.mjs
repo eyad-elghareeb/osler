@@ -113,7 +113,12 @@ const manyRecords = Array.from({ length: 400 }, (_, i) => ({ qid: `w${i}`, times
 eq(selectAnsweredChanges(wildcard, getFrom({}), () => manyRecords).length, 250, "the wildcard expansion is capped at 250 questions");
 
 // --- fetchContentEditEvents: transport and defensive parsing --------------
-const json = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+const json = (body, status = 200, headers = {}) => ({
+  ok: status >= 200 && status < 300,
+  status,
+  headers: { get: (name) => headers[name.toLowerCase()] ?? null },
+  json: async () => body,
+});
 
 eq(await fetchContentEditEvents(null, 5), null, "no worker origin means no feed");
 globalThis.fetch = undefined;
@@ -144,6 +149,22 @@ eq(feed.events.map((e) => e.id), [9, 11], "rows without a pack uid are dropped, 
 eq(feed.latestId, 9, "the latest id is passed through");
 eq(feed.events[0].questions[0].changes[0].field, "correct", "a change keeps its field");
 eq(feed.events[1].questions, [], "unparseable changes fall back to an empty list");
+
+// The validator from a 200 is replayed on the next poll of the same
+// cursor, so the common nothing-new poll answers a bodyless 304.
+let seenValidator = null;
+globalThis.fetch = async (url, init) => {
+  if (seenValidator === null) {
+    seenValidator = init?.headers?.["If-None-Match"] ?? "";
+    return json({ latestId: 9, events: [] }, 200, { etag: 'W/"feed-9"' });
+  }
+  seenValidator = init?.headers?.["If-None-Match"] ?? "";
+  return json({}, 304);
+};
+eq(await fetchContentEditEvents("https://worker.test", 9), { events: [], latestId: 9 }, "first poll of a cursor reads the body");
+eq(seenValidator, "", "no validator is sent before one was issued for this cursor");
+eq(await fetchContentEditEvents("https://worker.test", 9), { events: [], latestId: 9 }, "the repeat poll 304s");
+eq(seenValidator, 'W/"feed-9"', "the issued validator is replayed verbatim");
 
 if (failures.length) {
   console.error(`test:content-edits - ${failures.length} failure(s)`);
