@@ -361,14 +361,17 @@ export function Settings({
                         aria-current={active ? "true" : undefined}
                         title={t(s.labelKey)}
                         className={cn(
-                          "relative w-full text-start h-9 px-3 rounded-md text-sm font-medium flex items-center gap-2 transition-colors",
+                          "relative w-full text-start min-h-9 py-1.5 px-3 rounded-md text-sm font-medium flex items-center gap-2 transition-colors",
                           active
                             ? "text-primary-bright bg-primary/10"
                             : "text-muted-foreground hover:text-foreground hover:bg-muted/60",
                         )}
                       >
                         <I className="size-4 shrink-0" />
-                        <span className="min-w-0 truncate">{t(s.labelKey)}</span>
+                        {/* Wrap, never truncate: at the 220px md sidebar the
+                            voice label clipped mid-word, and in Arabic the
+                            ellipsis landed inside the Latin "Google". */}
+                        <span className="min-w-0 leading-snug">{t(s.labelKey)}</span>
                         </button>
                       );
                     })}
