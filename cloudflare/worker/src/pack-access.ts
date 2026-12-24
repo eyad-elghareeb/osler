@@ -318,6 +318,58 @@ export function filterBlockedEditEvents<T extends { category: string; pack_uid: 
   return visible;
 }
 
+/** What a uid-addressed read (the qbank choice stats) may be told. */
+export type UidPackVerdict =
+  | { verdict: "open"; packId: string | null }
+  | { verdict: "blocked"; packId: string }
+  | { verdict: "unknown"; packId: null }
+  | { verdict: "unavailable"; packId: null };
+
+/**
+ * May this reader open the pack a uid names, when the request carries no
+ * path — only the uid?
+ *
+ * The manifests map uid to path, and the path names the pack id the blocked
+ * set speaks, exactly as the edit-event feed resolves it. Three fail-closed
+ * rules, because the payload behind a uid (peer percentages) is the pack's
+ * contents in miniature:
+ *
+ * - a uid found in more than one category is judged by its worst mapping:
+ *   one blocked home refuses it, however free another home looks;
+ * - a category whose manifest could not be read makes the mapping
+ *   unavailable, not free — the uid could live there, behind the paywall,
+ *   and "could not look" is not "nothing to hide";
+ * - a uid no manifest publishes is unknown, not open: a withdrawn paid pack
+ *   leaves its counters behind, and its uid must not keep answering once
+ *   the manifest node is gone.
+ *
+ * An empty blocked set (staff, an entitled student, an instance that sells
+ * nothing) is open without consulting a manifest at all.
+ */
+export function packAccessForUid(
+  uid: string,
+  blocked: ReadonlySet<string>,
+  pathsByCategory: ReadonlyMap<string, ReadonlyMap<string, string> | null>,
+): UidPackVerdict {
+  if (!blocked.size) return { verdict: "open", packId: null };
+  let found: string | null = null;
+  let unavailable = false;
+  for (const [category, paths] of pathsByCategory) {
+    if (!paths) {
+      unavailable = true;
+      continue;
+    }
+    if (!paths.has(uid)) continue;
+    const path = paths.get(uid) ?? "";
+    const packId = packIdFromContentPath(`${category}/${path}`);
+    if (packId && blocked.has(packId)) return { verdict: "blocked", packId };
+    if (packId) found = packId;
+  }
+  if (unavailable) return { verdict: "unavailable", packId: null };
+  if (!found) return { verdict: "unknown", packId: null };
+  return { verdict: "open", packId: found };
+}
+
 /* ────────────────────────────── the bucket guard ─────────────────────────── */
 
 /** The pack a storage key belongs to, or null when the key is not a pack file

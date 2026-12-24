@@ -41,7 +41,7 @@ nothing in this slice pretends to detect capture.
 
 | Attacker | What they want | What stops them here |
 | --- | --- | --- |
-| A student who did not pay | The pack's bytes | Every door onto a pack asks the same verdict — the content route, the manifests, the search index and the MCP tools — and the content binding itself is guarded, so a route that forgets the check reads nothing rather than everything |
+| A student who did not pay | The pack's bytes | Every door onto a pack asks the same verdict — the content route, the manifests, the search index, the MCP tools and the qbank choice stats — and the content binding itself is guarded, so a route that forgets the check reads nothing rather than everything |
 | A paying student | To hand the pack to their class | Paid bytes are never cached and never carry a long-lived URL; the account is the unit of access, and revocation is immediate |
 | A student in cohort A | Cohort B's paid pack | The cohort claim is checked on the credential, and the entitlement is resolved against the requester's own cohort |
 | A student with the browser console | To grant themselves a plan | Terms come from the instance config, never from the request; grants are admin-only rows |
@@ -97,7 +97,7 @@ sits where it does rather than in the client.
 ## Every door, not one
 
 A pack is not only served by `/v1/content/*`. The same bytes are reachable
-through four other surfaces, and the rule that decides who may open a pack lives
+through five other surfaces, and the rule that decides who may open a pack lives
 in one module (`pack-access.ts`) so they cannot drift apart:
 
 | Door | What it does |
@@ -106,14 +106,18 @@ in one module (`pack-access.ts`) so they cannot drift apart:
 | `GET /v1/content-manifests/*` | The tree is filtered per reader: a paid pack's node is **omitted**, not redacted, and the route stops using the shared edge cache while anything is for sale. The **raw** manifest is memoised per isolate (30s, coalesced, keyed by cohort/semester scope and the caller's `?v=` stamp, cleared by a publish in that isolate) and the filter runs per request on top of it, so a selling instance no longer pays one R2 read per student per hub load. The answer is always `private, no-store` while anything is for sale — even for a reader blocked from nothing, whose unfiltered tree names every paid pack — with an ETag salted by the reader's blocked set, so a revoked grant can never revalidate against the copy it held. |
 | `GET /v1/search`, `GET /v1/content/edit-events` | A hit or an event inside a pack the caller cannot open is left out of the answer entirely — a title, a path and a stem are the pack's contents in miniature |
 | `POST /v1/mcp` (`question_read`, `content_search`, `search_published_questions`) | The study suite asks the same verdict; `question_read` refuses a pack the token holds no grant for instead of redacting it |
+| `GET /v1/qbank/stats?uid=…` | Peer choice percentages are the pack in miniature, and the request names no path — only a uid. The uid is resolved through the manifests (uid → path → pack id) and judged against the reader's blocked set: a blocked pack refuses with `pack_requires_purchase` / `pack_needs_account`, a uid no manifest publishes 404s (a withdrawn paid pack's counters must not keep answering), and a manifest that cannot be read 503s rather than guessing. A reader blocked from nothing pays no manifest read |
 
-Underneath all four, `paidGuardBucket` wraps the content binding for the duration
-of a request: a key under a paid pack this reader holds no grant for reads as
-missing, to every route in the handler, including one written later. It costs
-nothing on an instance that sells nothing, and nothing until the first paid key
-is touched. The cron is deliberately outside it — it builds the search index from
-every pack and has no reader at all — and so is `/v1/mcp`, which wraps its own
-bucket once the token identifies the caller.
+Underneath the first four, `paidGuardBucket` wraps the content binding for the
+duration of a request: a key under a paid pack this reader holds no grant for
+reads as missing, to every route in the handler, including one written later.
+It costs nothing on an instance that sells nothing, and nothing until the first
+paid key is touched. The cron is deliberately outside it — it builds the search
+index from every pack and has no reader at all — and so is `/v1/mcp`, which
+wraps its own bucket once the token identifies the caller. The stats door reads
+counters from D1, not the bucket, so the guard cannot cover it: its explicit
+uid verdict is the only line, which is why it fails closed on an unreadable
+manifest and on a uid no manifest publishes.
 
 `question_read`'s `reveal` flag is bounded separately, because an answer key is
 not a billing question: staff always get answers, and a student gets them only
