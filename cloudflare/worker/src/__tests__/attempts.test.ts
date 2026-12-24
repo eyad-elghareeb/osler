@@ -181,16 +181,17 @@ describe("applyAttemptBatch", () => {
     const { db, batches } = fakeDb(0);
     const result = await applyAttemptBatch({ ...base, db, items: [item] });
     expect(result).toMatchObject({ inserted: 0, duplicates: 1 });
-    // One batch, the inserts. No score, histogram or item-stat writes.
-    expect(batches).toEqual([1]);
+    // One batch: the session marker plus the inserts. No score,
+    // histogram or item-stat writes.
+    expect(batches).toEqual([2]);
   });
 
   it("writes the score, the histogram bucket and the item counters when the items land", async () => {
     const { db, batches } = fakeDb(1);
     const result = await applyAttemptBatch({ ...base, db, items: [item] });
     expect(result).toMatchObject({ inserted: 1, duplicates: 0 });
-    // inserts, then score+bucket, then the item stats.
-    expect(batches).toEqual([1, 2, 1]);
+    // marker+inserts, then score+bucket, then the item stats.
+    expect(batches).toEqual([2, 2, 1]);
   });
 
   it("still records the items when the client reported no percentage", async () => {
@@ -198,7 +199,7 @@ describe("applyAttemptBatch", () => {
     const result = await applyAttemptBatch({ ...base, db, percent: null, items: [item] });
     expect(result.inserted).toBe(1);
     // No histogram bucket without a percentage: a bucket would be invented.
-    expect(batches).toEqual([1, 1, 1]);
+    expect(batches).toEqual([2, 1, 1]);
   });
 
   it("caps a batch at the write budget", () => {

@@ -203,6 +203,22 @@ CREATE TABLE pack_scores (
 );
 CREATE INDEX pack_scores_scope_pack ON pack_scores(cohort_id, semester_id, pack_uid);
 
+-- One row per counted attempt session (migration 0057 on the old chain):
+-- the marker lands in the same atomic batch as the session's items, and
+-- only the pass that lands it moves pack_scores/score_buckets, so a
+-- partial replay cannot count one session twice. Pruned past the
+-- attempt_items retention window by the cron, bounded per run.
+CREATE TABLE attempt_session_markers (
+  user_id     TEXT NOT NULL,
+  cohort_id   TEXT NOT NULL,
+  semester_id TEXT NOT NULL,
+  source      TEXT NOT NULL CHECK (source IN ('session', 'exam')),
+  session_id  TEXT NOT NULL,
+  pack_uid    TEXT NOT NULL,
+  created_at  INTEGER NOT NULL,
+  PRIMARY KEY (user_id, cohort_id, semester_id, source, session_id, pack_uid)
+) WITHOUT ROWID;
+
 CREATE TABLE score_buckets (
   cohort_id   TEXT NOT NULL REFERENCES cohorts(id) ON DELETE RESTRICT,
   semester_id TEXT NOT NULL,

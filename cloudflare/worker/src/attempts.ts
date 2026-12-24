@@ -236,9 +236,23 @@ export interface AttemptBatchResult {
  *
  * Idempotency is the UNIQUE key on `(user_id, source, session_id, item_id)`,
  * enforced with `INSERT OR IGNORE`: a device that never saw an acknowledgement
- * re-sends the session and writes nothing the second time. The derived tables
- * are only touched when at least one row actually landed, so a replay does not
- * count the session twice in the histogram.
+ * re-sends the session and writes nothing the second time.
+ *
+ * The derived score tables need their own guard, because a PARTIAL replay
+ * (some items already stored, the rest new) lands rows and used to increment
+ * `pack_scores.attempts` and the histogram once per retry that landed at
+ * least one item (#552 fixed the per-question counters; this was the
+ * remainder). A session marker row — inserted in the same atomic batch as
+ * the items, keyed exactly like the score it protects — records that this
+ * session has been counted. Only the pass that lands the marker moves
+ * `pack_scores`/`score_buckets`; later passes still store and fold their
+ * new items. The first landing pass's percent is the counted one.
+ *
+ * Sessions stored before migration 0057 have no marker: their first partial
+ * replay after the migration counts once more (the old behaviour, not
+ * worse), and the marker it lands stops every replay after that. Backfilling
+ * markers for every historical session would bill one write per session at
+ * deploy time for sessions that will never be replayed, so it is not done.
  */
 export async function applyAttemptBatch(input: {
   db: D1Database;
@@ -269,7 +283,29 @@ export async function applyAttemptBatch(input: {
     item.correct ? 1 : 0, item.skipped ? 1 : 0, item.chosen ?? null, item.ms ?? null,
     item.flagged ? 1 : 0, item.revealed ? 1 : 0, input.nowMs,
   ));
-  const applied = await db.batch(inserts);
+  // The marker rides in the same batch: D1 batches are atomic, so the
+  // marker and the items it vouches for land together or not at all, and
+  // two concurrent partial submissions cannot both claim the count.
+  const marker = db.prepare(
+    `INSERT OR IGNORE INTO attempt_session_markers
+       (user_id, cohort_id, semester_id, source, session_id, pack_uid, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(userId, cohortId, semesterId, input.source, input.sessionId, input.packUid, input.nowMs);
+  let applied: D1Result[];
+  let sessionCounted: boolean;
+  try {
+    applied = await db.batch([marker, ...inserts]);
+    sessionCounted = (applied[0]?.meta?.changes ?? 0) > 0;
+    applied = applied.slice(1);
+  } catch (error) {
+    // A Worker deployed before migration 0057 has no marker table. The
+    // batch rolled back whole, so retrying items-only is exact; the score
+    // falls back to the pre-marker behaviour until the migration lands
+    // instead of failing every student's ingest.
+    if (!/no such table: attempt_session_markers/i.test(error instanceof Error ? error.message : String(error))) throw error;
+    applied = await db.batch(inserts);
+    sessionCounted = true;
+  }
   const landed: AttemptItemInput[] = [];
   for (let i = 0; i < applied.length; i += 1) {
     if ((applied[i]?.meta?.changes ?? 0) > 0) {
@@ -284,7 +320,9 @@ export async function applyAttemptBatch(input: {
   const percent = typeof input.percent === "number" && Number.isFinite(input.percent)
     ? Math.max(0, Math.min(100, input.percent))
     : null;
-  const statements: D1PreparedStatement[] = [
+  // Only the pass that landed the marker counts the session. A partial
+  // replay's new items still fold into the per-question counters below.
+  const statements: D1PreparedStatement[] = sessionCounted ? [
     db.prepare(
       `INSERT INTO pack_scores (user_id, cohort_id, semester_id, pack_uid, attempts, best_percent, last_percent, last_at)
        VALUES (?, ?, ?, ?, 1, ?, ?, ?)
@@ -294,8 +332,8 @@ export async function applyAttemptBatch(input: {
          last_percent = excluded.last_percent,
          last_at = excluded.last_at`,
     ).bind(userId, cohortId, semesterId, input.packUid, percent, percent, input.nowMs),
-  ];
-  if (percent !== null) {
+  ] : [];
+  if (sessionCounted && percent !== null) {
     // The histogram is the peer set. One row per bucket per pack per scope, so
     // a cohort of 200 costs ten rows rather than 200.
     statements.push(db.prepare(
@@ -304,7 +342,7 @@ export async function applyAttemptBatch(input: {
        ON CONFLICT(cohort_id, semester_id, source, item_key, bucket) DO UPDATE SET n = n + 1`,
     ).bind(cohortId, semesterId, input.packUid, bucketOf(percent)));
   }
-  await db.batch(statements);
+  if (statements.length) await db.batch(statements);
 
   // Per-question counters, folded in memory then written once per item. The
   // decile the option matrix is indexed by is the answering student's own, so
