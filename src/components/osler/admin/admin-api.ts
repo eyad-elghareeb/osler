@@ -1538,7 +1538,11 @@ export interface InstanceVersionState {
 
 export interface ContentBackupState {
   binding: boolean;
-  runs: Array<{ runId: string; startedAt: number; finishedAt: number | null; complete: boolean; objects: number; bytes: number }>;
+  runs: Array<{ runId: string; cohort?: string; startedAt: number; finishedAt: number | null; complete: boolean; objects: number; bytes: number }>;
+  /** Cohorts with no complete run, and runs naming a cohort this instance
+   *  does not know (a mistyped name, listing as complete). Absent on a
+   *  worker that predates the warnings. */
+  warnings?: Array<{ code: string; cohort: string; runId?: string; message: string }>;
   setup?: { command: string; config: string; note: string };
 }
 
