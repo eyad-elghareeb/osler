@@ -134,7 +134,7 @@ Every JSON response includes the following security headers:
 `Cache-Control` is set to:
 
 - `no-store` — for all authenticated responses, `/v1/auth/username-available`, and all error responses.
-- `public, max-age=60` — for `GET /v1/health` and the public content endpoints' JSON/Markdown responses.
+- `public, max-age=60` — for `GET /v1/health`, `GET /v1/config`, `GET /v1/curriculum` and the public content endpoints' JSON/Markdown responses. The config/curriculum/content-version responses also carry a weak `ETag`, so a revalidation with `If-None-Match` answers `304` instead of re-sending the document.
 - `public, max-age=86400, immutable` — for the public content endpoints' non-JSON/Markdown assets (images, PDFs, video, CSS/JS).
 
 **CORP exception:** the public content endpoints (`/v1/content/*`, `/v1/content-manifests/*`) override `Cross-Origin-Resource-Policy` to `cross-origin` (the default is `same-origin`) so the Pages site — a different origin — can read R2-backed content. All other endpoints keep `CORP: same-origin`.
@@ -385,7 +385,8 @@ legacy instances keep working; an instance with neither returns empty
 arrays.
 
 - **Auth**: none
-- **Rate limit**: `content` bucket — 240 req/min per IP.
+- **Cache**: `Cache-Control: public, max-age=60` with a weak `ETag`; a matching `If-None-Match` answers `304` with no body, on an edge-cache hit and on a miss. `HEAD` answers the same headers with no body (as do `HEAD /v1/health`, `HEAD /v1/config` and `HEAD /v1/content-version`).
+- **Rate limit**: `public:metadata` bucket, charged on an edge-cache miss only.
 - **Errors**: `503 {"error":"Content storage not configured"}` when the `CONTENT` R2 binding is missing.
 
 ```bash

@@ -224,6 +224,7 @@ import {
   notModifiedIfMatches,
   quotedEtag,
   servePublicMetadata,
+  weakEtagFor,
   getCacheFlags,
   invalidateWorkerConfigCache,
   purgePublishedCache,
@@ -1231,6 +1232,15 @@ async function paidContentVerdict(
 
 
 
+/** HEAD is GET without the body (RFC 9110 §9.3.2). The public boot routes
+ *  answer it explicitly: a monitor's HEAD used to fall through every GET
+ *  route into the auth gate and report a healthy instance as 401. Headers
+ *  (ETag, Cache-Control, Content-Length when known) ride unchanged. */
+function headOnly(request: Request, response: Response): Response {
+  if (request.method !== "HEAD") return response;
+  return new Response(null, { status: response.status, statusText: response.statusText, headers: response.headers });
+}
+
 // ─── Main fetch handler ─────────────────────────────────────────────────────
 
 // eslint-disable-next-line import/no-anonymous-default-export -- a default-exported handler object is the Cloudflare Workers platform convention.
@@ -1341,11 +1351,11 @@ export default {
 
     try {
       // ── Public health check ──
-      if (request.method === "GET" && url.pathname === "/v1/health") {
+      if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/v1/health") {
         // `emailCodeEnabled` is what the sign-in screen keys the "email me a
         // code" entry on: the option must not appear on an instance that has no
         // way to deliver the mail, or it is a dead end dressed as a feature.
-        return json({ ok: true, googleEnabled: googleReady(env), turnstileEnabled: env.TURNSTILE_ENABLED === "true", emailCodeEnabled: emailProviderReady(emailEnv(env)) && await emailEnabled(env) }, 200, origin, { requestId: log.requestId, cacheControl: "public, max-age=60" });
+        return headOnly(request, json({ ok: true, googleEnabled: googleReady(env), turnstileEnabled: env.TURNSTILE_ENABLED === "true", emailCodeEnabled: emailProviderReady(emailEnv(env)) && await emailEnabled(env) }, 200, origin, { requestId: log.requestId, cacheControl: "public, max-age=60" }));
       }
 
       // ── The guest picker: which batches/semesters a guest may enter ──
@@ -1914,7 +1924,7 @@ export default {
       // first Worker call on every page load. Freshness comes from the short
       // TTL plus eviction on publish (canonical keys make the delete exact),
       // so the stale window is bounded even without a realtime connection.
-      if (request.method === "GET" && url.pathname === "/v1/content-version") {
+      if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/v1/content-version") {
         // The route takes no query params — strip them so a junk `?x=` cannot
         // fragment the cache into one entry per unique query string.
         const versionCacheKey = canonicalCacheKey(url.pathname, env.COHORT, env.COHORT_DEFAULT, env.SEMESTER);
@@ -1922,35 +1932,39 @@ export default {
         try {
           if (versionCacheEnabled) {
             const cachedVersion = await caches.default.match(versionCacheKey);
-            if (cachedVersion) return stampServerTiming(cachedVersion, log.startedAt, "HIT", origin);
+            if (cachedVersion) return headOnly(request, stampServerTiming(notModifiedIfMatches(request.headers.get("if-none-match"), cachedVersion) ?? cachedVersion, log.startedAt, "HIT", origin));
           }
         } catch {}
         if (!rateLimit(ip, "public:metadata")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const version = await readContentVersion(env);
-        const versionResponse = new Response(JSON.stringify({ version }), {
+        const versionBody = JSON.stringify({ version });
+        const versionResponse = new Response(versionBody, {
           status: 200,
           headers: {
             "content-type": "application/json",
             "cache-control": `public, max-age=${CONTENT_VERSION_EDGE_TTL_MS / 1000}`,
+            etag: weakEtagFor(versionBody),
+            "content-length": String(new TextEncoder().encode(versionBody).length),
             ...cors(origin),
             ...SECURITY_HEADERS,
             "cross-origin-resource-policy": "cross-origin",
           },
         });
         if (versionCacheEnabled) ctx.waitUntil(caches.default.put(versionCacheKey, versionResponse.clone()).catch(() => {}));
-        return stampServerTiming(versionResponse, log.startedAt, "MISS");
+        return headOnly(request, stampServerTiming(notModifiedIfMatches(request.headers.get("if-none-match"), versionResponse) ?? versionResponse, log.startedAt, "MISS"));
       }
 
       // Public, stable boot metadata. Returning Cache-Control alone does not
       // cache a dynamic Worker response at Cloudflare. Cache only the scrubbed
       // JSON, never the admin representation, under path and cohort alone.
-      if (request.method === "GET" && (url.pathname === "/v1/config" || url.pathname === "/v1/curriculum")) {
-        if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      if ((request.method === "GET" || request.method === "HEAD") && (url.pathname === "/v1/config" || url.pathname === "/v1/curriculum")) {
+        if (!env.CONTENT) return headOnly(request, json({ error: "Content storage not configured" }, 503, origin, log));
         const result = await servePublicMetadata({
           key: canonicalCacheKey(url.pathname, env.COHORT, env.COHORT_DEFAULT, env.SEMESTER),
           cache: (await getCacheFlags(env)).enabled ? caches.default : undefined,
           allowMiss: () => rateLimit(ip, "public:metadata"),
           waitUntil: (work) => ctx.waitUntil(work),
+          ifNoneMatch: request.headers.get("if-none-match"),
           load: async () => {
             let payload: unknown;
             if (url.pathname === "/v1/curriculum") {
@@ -1965,14 +1979,24 @@ export default {
               } catch { /* serve the original config if curriculum is unavailable */ }
               payload = publicConfig(cfg) ?? {};
             }
-            return new Response(JSON.stringify(payload), {
+            const body = JSON.stringify(payload);
+            return new Response(body, {
               status: 200,
-              headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=60", ...cors(origin), ...SECURITY_HEADERS },
+              headers: {
+                "content-type": "application/json; charset=utf-8",
+                "cache-control": "public, max-age=60",
+                // A validator for the revalidation every boot makes after
+                // max-age: 304 instead of the whole ~277 KB document.
+                etag: weakEtagFor(body),
+                "content-length": String(new TextEncoder().encode(body).length),
+                ...cors(origin),
+                ...SECURITY_HEADERS,
+              },
             });
           },
         });
-        if (!result) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
-        return stampServerTiming(result.response, log.startedAt, result.hit ? "HIT" : "MISS", origin);
+        if (!result) return headOnly(request, json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 }));
+        return headOnly(request, stampServerTiming(result.response, log.startedAt, result.hit ? "HIT" : "MISS", origin));
       }
 
       // ── Public content manifests (R2-backed) ──

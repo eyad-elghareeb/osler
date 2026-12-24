@@ -379,16 +379,22 @@ export async function servePublicMetadata(input: {
   allowMiss: () => boolean;
   load: () => Promise<Response>;
   waitUntil: (promise: Promise<unknown>) => void;
+  /** The caller's validator, when it sent one. /v1/config is ~277 KB on a
+   *  real instance and every boot revalidates it after max-age; without a
+   *  304 path that revalidation re-downloads the whole document. */
+  ifNoneMatch?: string | null;
 }): Promise<{ response: Response; hit: boolean } | null> {
-  const { key, cache, allowMiss, load, waitUntil } = input;
+  const { key, cache, allowMiss, load, waitUntil, ifNoneMatch } = input;
   try {
     const cached = await cache?.match(key);
-    if (cached) return { response: cached, hit: true };
+    if (cached) return { response: notModifiedIfMatches(ifNoneMatch, cached) ?? cached, hit: true };
   } catch { /* edge cache is optional */ }
   if (!allowMiss()) return null;
   const response = await load();
   if (cache && response.ok) {
     waitUntil(cache.put(key, response.clone()).catch(() => {}));
   }
-  return { response, hit: false };
+  // Cache the full body above even when this caller only needs the 304:
+  // the next reader may hold no validator at all.
+  return { response: (response.ok && notModifiedIfMatches(ifNoneMatch, response)) || response, hit: false };
 }

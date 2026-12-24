@@ -54,6 +54,10 @@ const PUBLIC_API: RegExp[] = [
   // minting still re-checks the claim in resolveGuestClaim.
   /^\/v1\/cohorts$/,
   /^\/v1\/config$/,
+  // The documented public curriculum sheet. It is the same tree /v1/config
+  // already embeds anonymously, so this exposes nothing new — without it
+  // the public-metadata handler for the route was unreachable signed-out.
+  /^\/v1\/curriculum$/,
   /^\/v1\/instance\/modules$/,
   /^\/v1\/content-version$/,
   /^\/v1\/auth\//,

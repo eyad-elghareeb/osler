@@ -22,6 +22,9 @@ describe("isPublicPath", () => {
   it("lets the routes that must answer before anyone signs in", () => {
     expect(isPublicPath("/v1/health")).toBe(true);
     expect(isPublicPath("/v1/config")).toBe(true);
+    // Documented public sheet, and the same tree /v1/config already embeds:
+    // without this line the handler below it is unreachable anonymously.
+    expect(isPublicPath("/v1/curriculum")).toBe(true);
     expect(isPublicPath("/v1/instance/modules")).toBe(true);
     expect(isPublicPath("/v1/auth/login")).toBe(true);
     expect(isPublicPath("/v1/auth/register")).toBe(true);
