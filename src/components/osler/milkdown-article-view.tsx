@@ -45,6 +45,7 @@ import {
 import { resolveHighlightColor } from "@/lib/osler/highlight-palette";
 import { MermaidModal } from "./mermaid-modal";
 import { htmlEmbedsPlugin } from "./milkdown-html-embeds";
+import { imageBlockSchema } from "./milkdown-image-block";
 
 /* ── Markdown prep ────────────────────────────────────────────────────── */
 
@@ -378,6 +379,10 @@ function InnerArticleView({ markdown, highlights }: InnerArticleViewProps) {
     });
 
     crepe.setReadonly(true);
+    // Crepe's image-block schema drops every untitled figure (caption
+    // validates as string, mdast hands it null) — replace it with the
+    // corrected spec before the editor builds its schema.
+    crepe.editor.use(imageBlockSchema);
     crepe.editor.use(decorationsPlugin);
     // Raw HTML atoms (sandboxed iframes, widget placeholders, images) render
     // as real embeds in the student reader — the same node view the author

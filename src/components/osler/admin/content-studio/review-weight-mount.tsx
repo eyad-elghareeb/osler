@@ -17,7 +17,6 @@ import * as React from "react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { adminApi } from "@/components/osler/admin/admin-api";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
-import { stripKeyspace } from "./types";
 import { ReviewWeightControl } from "./review-weight-control";
 import { clampReviewWeight, withReviewWeight, type WeightablePack } from "@/lib/osler/review-weights";
 
@@ -65,9 +64,14 @@ export function ReviewWeightMount({ node, canManage }: { node: ContentTreeNode; 
   }, [files, node]);
 
   const folderKey = React.useMemo(() => {
-    const base = node.r2Key ? stripKeyspace(node.r2Key) : node.sourcePath ?? "";
-    if (!base) return null;
-    return `${base.replace(/\/+$/, "")}/folder.json`;
+    // The upload route only accepts keys inside a content keyspace
+    // (`content-files/…`); stripping that prefix here made every folder
+    // weight save fail with "Invalid key". Keep the key as the tree holds
+    // it, and only accept a sourcePath that already names a keyspace.
+    const raw = node.r2Key ?? node.sourcePath ?? "";
+    const base = raw.replace(/\/+$/, "");
+    if (!base.startsWith("content-files/") && !base.startsWith("content-staging/")) return null;
+    return `${base}/folder.json`;
   }, [node]);
 
   const onSaveFolder = async (weight: number) => {

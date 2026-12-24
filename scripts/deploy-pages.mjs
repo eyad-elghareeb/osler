@@ -2,6 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { NPX, NPX_SHELL } from "./lib/npx.mjs";
 import { checkBuiltConfig } from "./check-built-config.mjs";
+import { verifyDeployOrFail } from "./check-post-deploy.mjs";
 
 if (process.argv.includes("--help") || process.argv.includes("-h")) {
   console.log(`deploy-pages — publish out/ to Cloudflare Pages.
@@ -36,4 +37,11 @@ if (result.error) {
   console.error(result.error.message);
   process.exit(1);
 }
-process.exit(result.status ?? 1);
+if ((result.status ?? 1) !== 0) {
+  process.exit(result.status ?? 1);
+}
+// A deploy command exiting 0 once shipped a page that downloaded
+// instead of rendering, in local mode, with zero content. Verify what
+// visitors and the admin actually get; a red post-deploy check fails
+// this command, so a broken deploy is never reported as done.
+process.exit(await verifyDeployOrFail());
