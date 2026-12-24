@@ -253,7 +253,7 @@ import { normalizeCohortId, normalizeSemesterId, pathWithoutCohort, staffScope }
 import { planCohortSwitch, planSemesterSet } from "./me-scope";
 import { REVIEW_BATCH_MAX, applyReviewBatch, parseReviewItem, type ReviewRequestItem } from "./reviews";
 import { ATTEMPT_BATCH_MAX, MIN_PEER_SET, applyAttemptBatch, parseAttemptItem, percentileFor, readScoreBuckets, type AttemptItemInput } from "./attempts";
-import { announcementVisibilityClause, exportAccess, parseAnnouncementInput, parseExportRequest, planAnnouncementPlacement } from "./announcements";
+import { clearAnnouncementsRouteMemo, exportAccess, parseAnnouncementInput, parseExportRequest, planAnnouncementPlacement, readAnnouncementsMemoised } from "./announcements";
 import { blockedSourcePacks, buildApkgExport, type ApkgExportRow } from "./apkg/builder";
 import { loadAccessPolicy, loadAccessSettings, loadAccountScope, refusalResponse, resolveGuestClaim, resolveRequestScope, withScope } from "./request-scope";
 import { blockedPacksFor, filterManifestTree, isStaffRole, packAccessFor, paidGuardBucket, readerCoversCohort, requestReader, type ContentReader } from "./pack-access";
@@ -4360,23 +4360,16 @@ export default {
         const resolution = scope.ok && scope.kind === "scoped" ? scope.resolution : null;
         if (!resolution) return json({ error: "Authentication required" }, 401, origin, log);
         if (!rateLimitUser(session.user.id, "student_read_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
-        const clause = announcementVisibilityClause({
+        // Memoised per cohort+semester, bounded by the next scheduled
+        // publish/expire instant so the window semantics stay exact
+        // (see readAnnouncementsMemoised).
+        const announcements = await readAnnouncementsMemoised({
+          db: env.DB,
           cohortId: resolution.cohortId,
           semesterId: resolution.semesterId,
           nowMs: now(),
         });
-        const rows = await env.DB.prepare(
-          `SELECT id, cohort_id, semester_id, title, body_md, level, pinned, publish_at, expires_at
-             FROM announcements WHERE ${clause.sql}
-            ORDER BY pinned DESC, COALESCE(publish_at, created_at) DESC LIMIT 50`,
-        ).bind(...clause.params).all<Record<string, unknown>>();
-        return json({
-          announcements: (rows.results ?? []).map((r) => ({
-            id: String(r.id), cohort: String(r.cohort_id), semester: r.semester_id === null ? null : String(r.semester_id),
-            title: String(r.title), body: String(r.body_md), level: String(r.level), pinned: Number(r.pinned) === 1,
-            publishAt: r.publish_at === null ? null : Number(r.publish_at), expiresAt: r.expires_at === null ? null : Number(r.expires_at),
-          })),
-        }, 200, origin, log);
+        return json({ announcements }, 200, origin, log);
       }
 
       // POST /v1/admin/announcements — the author's scope decides where it lands.
@@ -4407,6 +4400,7 @@ export default {
           item.publish ? "published" : "draft", item.pinned ? 1 : 0, item.publishAt, item.expiresAt,
           session.user.id, at, at,
         ).run();
+        clearAnnouncementsRouteMemo(placement.cohortId);
         return json({ ok: true, id, cohort: placement.cohortId, semester: placement.semesterId, status: item.publish ? "published" : "draft" }, 201, origin, log);
       }
 
