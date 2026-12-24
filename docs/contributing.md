@@ -591,11 +591,24 @@ Each content type has a schema defined in `src/lib/osler/types.ts`. The schemas 
       "correct": 2,                 // 0-indexed; here, option index 2
       "explanation": "The ECG shows…",
       "tags": ["cardiology", "arrhythmia", "ecg"],
+      "relatedArticles": ["cardiology/arrhythmias/atrial-fibrillation.md"],
       "images": [{ "src": "ecg-strip.png", "alt": "ECG rhythm strip" }]  // optional; resolves against pack's images/ subfolder
     }
   ]
 }
 ```
+
+**Linking questions to library articles.** Any quiz/bank/mixed/written
+question (and EMQ stem or set, bank passage, chapter, or the pack `meta`)
+may carry `relatedArticles`: library-relative paths such as
+`"cardiology/ischemic-syndrome/st-elevation-mi.md"`. The extension and the
+folders may be omitted when what remains is unambiguous. Linked articles are
+pinned at the top of the in-session article picker and offered under the
+explanation once the question is answered; question-level links win over
+passage/chapter links, which win over pack-level links, and all of them are
+merged. With no authored link, the picker suggests articles whose title or
+path matches the question's tags, chapter, or pack title. The structured
+question editor exposes the same field as "Related library articles".
 
 #### Bank (`passages.json`)
 

@@ -271,6 +271,13 @@ export const QuestionRow = React.memo(function QuestionRow({
               onChange={(v) => onPatch(i, { tags: v })}
               readOnly={readOnly}
             />
+            <TagListField
+              label={t("admin.structured.relatedArticles")}
+              tags={q.relatedArticles ?? []}
+              onChange={(v) => onPatch(i, { relatedArticles: v.length ? v : undefined })}
+              placeholder="cardiology/ischemic-syndrome/st-elevation-mi"
+              readOnly={readOnly}
+            />
             <Field label="Difficulty (1-5)">
               <Input
                 type="number"

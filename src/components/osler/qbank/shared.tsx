@@ -311,6 +311,8 @@ export interface SessionQuestion {
   exhibits?: Exhibit[];
   modelAnswer?: string;
   tags?: string[];
+  /** Library articles linked to this question (authored; see types.ts). */
+  relatedArticles?: string[];
   difficulty?: string;
   rubric?: RubricItem[];
   /** Declared full credit; defaults to the summed rubric points. */

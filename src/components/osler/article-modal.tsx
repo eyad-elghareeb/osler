@@ -375,31 +375,51 @@ export function FloatingArticleModal({
                 {showSidebar && (
                   <Motion.aside
                     initial={{ width: 0, opacity: 0 }}
-                    animate={{ width: 280, opacity: 1 }}
+                    animate={{ width: "min(280px, 85vw)", opacity: 1 }}
                     exit={{ width: 0, opacity: 0 }}
                     transition={MOTION_TRANSITION.quick}
                     className="border-e border-border bg-sidebar overflow-hidden flex flex-col"
                   >
-                    <div className="flex-1 overflow-y-auto osler-scroll p-2 space-y-0.5">
-                      {allArticles.map((a) => (
-                        <button
-                          key={a.file}
-                          onClick={() => handleOpen(a.file)}
-                          className={`w-full text-start px-2 py-2 rounded-md text-xs transition-colors flex items-start gap-2 ${
-                            a.file === activeId
-                              ? "bg-primary/10 text-primary-bright font-medium"
-                              : "hover:bg-muted/60 text-foreground"
-                          }`}
-                        >
-                          <BookOpen className="size-3.5 text-muted-foreground shrink-0 mt-0.5" />
-                          <div className="flex-1 min-w-0">
-                            <div className="truncate">{a.title}</div>
-                            <div className="text-2xs text-muted-foreground">
-                              {a.specialty} · {a.readTimeMin} min
+                    <div className="flex-1 overflow-y-auto osler-scroll p-2">
+                      {(() => {
+                        const groups = new Map<string, ArticleMeta[]>();
+                        for (const a of allArticles) {
+                          const key = a.specialty || a.file.split("/")[0] || "";
+                          groups.set(key, [...(groups.get(key) ?? []), a]);
+                        }
+                        return [...groups.entries()].map(([group, items]) => (
+                          <div key={group} className="mb-2">
+                            {group && (
+                              <div className="px-2 pb-1 pt-2 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
+                                {group}
+                              </div>
+                            )}
+                            <div className="space-y-0.5">
+                              {items.map((a) => (
+                                <button
+                                  key={a.file}
+                                  onClick={() => handleOpen(a.file)}
+                                  aria-current={a.file === activeId ? "true" : undefined}
+                                  className={`flex w-full items-start gap-2 rounded-lg px-2 py-2 text-start text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
+                                    a.file === activeId
+                                      ? "bg-primary/10 font-medium text-primary-bright"
+                                      : "text-foreground hover:bg-muted/60"
+                                  }`}
+                                >
+                                  <BookOpen className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block truncate">{a.title}</span>
+                                    <span className="block text-2xs text-muted-foreground">
+                                      {[a.system, a.readTimeMin ? `${a.readTimeMin} min` : null].filter(Boolean).join(" · ")}
+                                    </span>
+                                  </span>
+                                  {bookmarks.has(a.file) && <BookmarkCheck className="mt-0.5 size-3.5 shrink-0 text-primary" />}
+                                </button>
+                              ))}
                             </div>
                           </div>
-                        </button>
-                      ))}
+                        ));
+                      })()}
                     </div>
                   </Motion.aside>
                 )}

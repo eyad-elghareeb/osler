@@ -24,7 +24,7 @@ const files = {
 };
 const failures = [];
 
-const MOVED = ["TWO_COL_MIN_OPTIONS", "TWO_COL_MIN_VIEWPORT", "contentIsRtl", "findArticleFolder", "articleLeaves"];
+const MOVED = ["TWO_COL_MIN_OPTIONS", "TWO_COL_MIN_VIEWPORT", "contentIsRtl"];
 /**
  * Cut 2: the question card moved to its own component. Two things can go wrong
  * silently there - a second copy of the card left behind in the view (both

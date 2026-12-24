@@ -11,6 +11,7 @@
       "explanation": "ST elevation in **II, III, aVF** with reciprocal depression in I, aVL localizes to the inferior wall, which is supplied by the right coronary artery in 85% of patients.",
       "explanationImages": [{ "src": "rca-supply.svg", "alt": "RCA coronary supply", "caption": "RCA supplies the inferior wall in 85% of patients" }],
       "tags": ["cardiology", "stemi", "ecg-localization"],
+      "relatedArticles": ["cardiology/ischemic-syndrome/st-elevation-mi.md", "cardiology/ischemic-syndrome/acute-coronary-syndrome.md"],
       "difficulty": 2
     },
     {
@@ -21,6 +22,7 @@
       "correct": 2,
       "explanation": "ST depression in V1-V4 with posterior wall hypokinesis suggests posterior MI. The posterior wall is primarily supplied by the left circumflex artery (LCx).",
       "tags": ["cardiology", "nstemi", "posterior-mi"],
+      "relatedArticles": ["cardiology/ischemic-syndrome/st-elevation-mi.md", "cardiology/ischemic-syndrome/acute-coronary-syndrome.md"],
       "difficulty": 3
     },
     {
@@ -31,6 +33,7 @@
       "correct": 0,
       "explanation": "GRACE score >140 indicates very high risk, warranting an invasive strategy within 2 hours according to ESC guidelines for NSTEMI management.",
       "tags": ["cardiology", "nstemi", "invasive-strategy"],
+      "relatedArticles": ["cardiology/ischemic-syndrome/st-elevation-mi.md", "cardiology/ischemic-syndrome/acute-coronary-syndrome.md"],
       "difficulty": 3
     },
     {

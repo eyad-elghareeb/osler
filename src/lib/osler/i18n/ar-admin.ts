@@ -981,6 +981,7 @@ export const arAdmin = {
     "admin.structured.chapterQuestionIds": "معرفات الأسئلة",
     "admin.structured.chapterPassageIds": "معرفات المقاطع",
     "admin.structured.chapterRef": "الفصل (المعرف أو العنوان)",
+    "admin.structured.relatedArticles": "مقالات مكتبة مرتبطة",
     "admin.structured.mixedQuestions": "أسئلة الاختيار",
     "admin.structured.mixedPrompts": "الموجهات المقالية",
     "admin.structured.mixedPassages": "المقاطع",

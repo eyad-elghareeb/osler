@@ -38,6 +38,15 @@ export interface ContentMeta {
   updatedAt?: string;
   /** Language this content was authored in. Drives `dir` on the rendered body. */
   lang?: ContentLang;
+  /**
+   * Library articles this item is linked to, as library-relative paths
+   * ("cardiology/ischemic-syndrome/st-elevation-mi.md"; the extension and
+   * folders may be omitted and are resolved against the library tree).
+   * The quiz view surfaces them as "Related articles" and pins them at the
+   * top of the article picker. Absent means no explicit link — the picker
+   * then falls back to tag/title matching.
+   */
+  relatedArticles?: string[];
 }
 
 /* ── Content Chapters ─────────────────────────────────────────────── */
@@ -61,6 +70,15 @@ export interface ContentChapter {
   range?: string;
   questionIds?: string[];
   passageIds?: string[];
+  /**
+   * Library articles this item is linked to, as library-relative paths
+   * ("cardiology/ischemic-syndrome/st-elevation-mi.md"; the extension and
+   * folders may be omitted and are resolved against the library tree).
+   * The quiz view surfaces them as "Related articles" and pins them at the
+   * top of the article picker. Absent means no explicit link — the picker
+   * then falls back to tag/title matching.
+   */
+  relatedArticles?: string[];
 }
 
 /* ── Content Tree (folder-based discovery) ─────────────────────────── */
@@ -219,6 +237,15 @@ export interface QuizQuestion {
   /** Optional image(s) shown below the explanation. */
   explanationImages?: ContentImage | ContentImage[] | string | string[];
   tags?: string[];
+  /**
+   * Library articles this item is linked to, as library-relative paths
+   * ("cardiology/ischemic-syndrome/st-elevation-mi.md"; the extension and
+   * folders may be omitted and are resolved against the library tree).
+   * The quiz view surfaces them as "Related articles" and pins them at the
+   * top of the article picker. Absent means no explicit link — the picker
+   * then falls back to tag/title matching.
+   */
+  relatedArticles?: string[];
   difficulty?: number;
   chapter?: string;
   chapterId?: string;
@@ -251,6 +278,15 @@ export interface EmqStem {
   /** Optional image(s) shown below the explanation. */
   explanationImages?: ContentImage | ContentImage[] | string | string[];
   tags?: string[];
+  /**
+   * Library articles this item is linked to, as library-relative paths
+   * ("cardiology/ischemic-syndrome/st-elevation-mi.md"; the extension and
+   * folders may be omitted and are resolved against the library tree).
+   * The quiz view surfaces them as "Related articles" and pins them at the
+   * top of the article picker. Absent means no explicit link — the picker
+   * then falls back to tag/title matching.
+   */
+  relatedArticles?: string[];
   difficulty?: number;
   chapter?: string;
   chapterId?: string;
@@ -272,6 +308,15 @@ export interface EmqSet {
   /** Optional image(s) shown with the theme; a stem image overrides it. */
   images?: ContentImage | ContentImage[] | string | string[];
   tags?: string[];
+  /**
+   * Library articles this item is linked to, as library-relative paths
+   * ("cardiology/ischemic-syndrome/st-elevation-mi.md"; the extension and
+   * folders may be omitted and are resolved against the library tree).
+   * The quiz view surfaces them as "Related articles" and pins them at the
+   * top of the article picker. Absent means no explicit link — the picker
+   * then falls back to tag/title matching.
+   */
+  relatedArticles?: string[];
   difficulty?: number;
   chapter?: string;
   chapterId?: string;
@@ -319,6 +364,15 @@ export interface BankQuestion {
   /** Optional image(s) shown below the explanation. */
   explanationImages?: ContentImage | ContentImage[] | string | string[];
   tags?: string[];
+  /**
+   * Library articles this item is linked to, as library-relative paths
+   * ("cardiology/ischemic-syndrome/st-elevation-mi.md"; the extension and
+   * folders may be omitted and are resolved against the library tree).
+   * The quiz view surfaces them as "Related articles" and pins them at the
+   * top of the article picker. Absent means no explicit link — the picker
+   * then falls back to tag/title matching.
+   */
+  relatedArticles?: string[];
   difficulty?: number;
   chapter?: string;
   chapterId?: string;
@@ -333,6 +387,15 @@ export interface BankPassage {
   questions: BankQuestion[];
   chapter?: string;
   chapterId?: string;
+  /**
+   * Library articles this item is linked to, as library-relative paths
+   * ("cardiology/ischemic-syndrome/st-elevation-mi.md"; the extension and
+   * folders may be omitted and are resolved against the library tree).
+   * The quiz view surfaces them as "Related articles" and pins them at the
+   * top of the article picker. Absent means no explicit link — the picker
+   * then falls back to tag/title matching.
+   */
+  relatedArticles?: string[];
 }
 
 export interface BankContent {
@@ -373,6 +436,15 @@ export interface MixedQuestion {
   maxScore?: number;
   wordLimit?: number;
   tags?: string[];
+  /**
+   * Library articles this item is linked to, as library-relative paths
+   * ("cardiology/ischemic-syndrome/st-elevation-mi.md"; the extension and
+   * folders may be omitted and are resolved against the library tree).
+   * The quiz view surfaces them as "Related articles" and pins them at the
+   * top of the article picker. Absent means no explicit link — the picker
+   * then falls back to tag/title matching.
+   */
+  relatedArticles?: string[];
   difficulty?: number;
   chapter?: string;
   chapterId?: string;
@@ -509,6 +581,15 @@ export interface WrittenPrompt {
   wordLimit?: number;
   explanation?: string;
   tags?: string[];
+  /**
+   * Library articles this item is linked to, as library-relative paths
+   * ("cardiology/ischemic-syndrome/st-elevation-mi.md"; the extension and
+   * folders may be omitted and are resolved against the library tree).
+   * The quiz view surfaces them as "Related articles" and pins them at the
+   * top of the article picker. Absent means no explicit link — the picker
+   * then falls back to tag/title matching.
+   */
+  relatedArticles?: string[];
   chapter?: string;
   chapterId?: string;
   children?: WrittenPromptChild[];

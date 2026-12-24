@@ -979,6 +979,7 @@ export const enAdmin = {
     "admin.structured.chapterQuestionIds": "Question IDs",
     "admin.structured.chapterPassageIds": "Passage IDs",
     "admin.structured.chapterRef": "Chapter (id or title)",
+    "admin.structured.relatedArticles": "Related library articles",
     "admin.structured.mixedQuestions": "MCQ questions",
     "admin.structured.mixedPrompts": "Written prompts",
     "admin.structured.mixedPassages": "Passages",
