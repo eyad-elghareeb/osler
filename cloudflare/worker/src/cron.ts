@@ -111,7 +111,7 @@ export async function reportExamsSchemaDriftCron(env: Env): Promise<void> {
   await reportExamsSchemaDrift(env.EXAMS_DB, env.DB, (message, meta) => console.error(`[exams-schema] ${message}`, meta));
 }
 
-async function cleanupStale(env: Env, scheduledTime: number, _log?: Logger): Promise<void> {
+export async function cleanupStale(env: Env, scheduledTime: number, _log?: Logger): Promise<void> {
   const log = _log || createLogger();
   try {
     const cutoff = now() - AUDIT_RETENTION_MS;
@@ -121,24 +121,39 @@ async function cleanupStale(env: Env, scheduledTime: number, _log?: Logger): Pro
     // was a no-op. Leaving it out also removes the one statement that could
     // abort the whole sweep (a failed statement fails the batch, and the catch
     // below only logs — see JOB-01).
+    // Bounded like every retention delete below (pruneRowsPerRun per
+    // table): every reader enforces expiry/revocation itself, so a
+    // backlog draining over successive 6h runs is dead weight, never a
+    // usable credential - while one unbounded pass over a stuffed
+    // login_codes/sessions backlog bills the whole table at once.
+    const tokenPruneLimit = planLimits().pruneRowsPerRun;
     const tokenCleanup = shouldRunTokenCleanup(scheduledTime)
       ? [
-        env.DB.prepare("DELETE FROM oauth_states WHERE expires_at < ?").bind(now()),
-        env.DB.prepare("DELETE FROM auth_handoffs WHERE expires_at < ?").bind(now()),
-        env.DB.prepare("DELETE FROM password_reset_tokens WHERE expires_at < ?").bind(now()),
-        env.DB.prepare("DELETE FROM email_verify_tokens WHERE expires_at < ?").bind(now()),
-        env.DB.prepare("DELETE FROM login_codes WHERE expires_at < ?").bind(now()),
-        env.DB.prepare("DELETE FROM sessions WHERE expires_at < ? OR revoked_at IS NOT NULL").bind(now()),
-        env.DB.prepare("DELETE FROM refresh_tokens WHERE expires_at < ? OR revoked_at IS NOT NULL").bind(now()),
+        env.DB.prepare("DELETE FROM oauth_states WHERE state IN (SELECT state FROM oauth_states WHERE expires_at < ? LIMIT ?)").bind(now(), tokenPruneLimit),
+        env.DB.prepare("DELETE FROM auth_handoffs WHERE id IN (SELECT id FROM auth_handoffs WHERE expires_at < ? LIMIT ?)").bind(now(), tokenPruneLimit),
+        env.DB.prepare("DELETE FROM password_reset_tokens WHERE id IN (SELECT id FROM password_reset_tokens WHERE expires_at < ? LIMIT ?)").bind(now(), tokenPruneLimit),
+        env.DB.prepare("DELETE FROM email_verify_tokens WHERE id IN (SELECT id FROM email_verify_tokens WHERE expires_at < ? LIMIT ?)").bind(now(), tokenPruneLimit),
+        env.DB.prepare("DELETE FROM login_codes WHERE id IN (SELECT id FROM login_codes WHERE expires_at < ? LIMIT ?)").bind(now(), tokenPruneLimit),
+        env.DB.prepare("DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE expires_at < ? OR revoked_at IS NOT NULL LIMIT ?)").bind(now(), tokenPruneLimit),
+        env.DB.prepare("DELETE FROM refresh_tokens WHERE id IN (SELECT id FROM refresh_tokens WHERE expires_at < ? OR revoked_at IS NOT NULL LIMIT ?)").bind(now(), tokenPruneLimit),
       ]
       : [];
+    // Every retention delete below is BOUNDED to pruneRowsPerRun, the
+    // same bound the analytics prune already had: DELETEs bill the
+    // removed rows plus their index entries, so an unbounded hourly
+    // delete turns any backlog (a credential-stuffing run's lockout
+    // rows, a bulk import's audit rows, a retention change) into a
+    // one-pass quota burn - the shape of the search-refresh incident.
+    // Steady state deletes what the day wrote either way; a backlog
+    // drains over successive runs instead of billing in one.
+    const pruneLimit = planLimits().pruneRowsPerRun;
     await env.DB.batch([
       ...tokenCleanup,
       // Lockout rows past their lock window are dead weight - drop them.
-      env.DB.prepare("DELETE FROM login_failures WHERE locked_until IS NOT NULL AND locked_until < ?").bind(now() - LOGIN_LOCKOUT_MS),
-      env.DB.prepare("DELETE FROM admin_audit WHERE created_at < ?").bind(cutoff),
+      env.DB.prepare("DELETE FROM login_failures WHERE (identifier, ip) IN (SELECT identifier, ip FROM login_failures WHERE locked_until IS NOT NULL AND locked_until < ? LIMIT ?)").bind(now() - LOGIN_LOCKOUT_MS, pruneLimit),
+      env.DB.prepare("DELETE FROM admin_audit WHERE id IN (SELECT id FROM admin_audit WHERE created_at < ? LIMIT ?)").bind(cutoff, pruneLimit),
       // Email delivery log: 90 days of accountability, then drop.
-      env.DB.prepare("DELETE FROM email_log WHERE created_at < ?").bind(now() - 90 * 24 * 60 * 60 * 1000),
+      env.DB.prepare("DELETE FROM email_log WHERE id IN (SELECT id FROM email_log WHERE created_at < ? LIMIT ?)").bind(now() - 90 * 24 * 60 * 60 * 1000, pruneLimit),
     ]);
     // Abandoned multipart uploads: a crashed tab never calls abort, and the
     // Workers R2 API exposes no listMultipartUploads, so D1-tracked
@@ -231,9 +246,9 @@ async function cleanupStale(env: Env, scheduledTime: number, _log?: Logger): Pro
       // Presence rows expire one day after their last heartbeat: the table
       // only needs to answer "who is live right now" (5-minute window), so
       // this keeps it at one row per tab-session seen today.
-      tdb.prepare("DELETE FROM analytics_presence WHERE last_seen < ?").bind(t - 24 * 60 * 60 * 1000),
+      tdb.prepare("DELETE FROM analytics_presence WHERE session_id IN (SELECT session_id FROM analytics_presence WHERE last_seen < ? LIMIT ?)").bind(t - 24 * 60 * 60 * 1000, planLimits().pruneRowsPerRun),
       // Daily write-cap counters: keep ~90 days for trend debugging, then drop.
-      telemetryDb(env).prepare("DELETE FROM daily_counters WHERE day < ?").bind(utcDateString(now() - 90 * 24 * 60 * 60 * 1000)),
+      telemetryDb(env).prepare("DELETE FROM daily_counters WHERE (name, day) IN (SELECT name, day FROM daily_counters WHERE day < ? LIMIT ?)").bind(utcDateString(now() - 90 * 24 * 60 * 60 * 1000), planLimits().pruneRowsPerRun),
       // Choice-stats respondent rows: only needed to dedup contributors;
       // past this window a contributor may legitimately count again. The
       // choice AGGREGATES in question_choice_stats are never pruned.
@@ -251,16 +266,16 @@ async function cleanupStale(env: Env, scheduledTime: number, _log?: Logger): Pro
     // Spent and expired assistant proposals live in the main database, not the
     // telemetry one: the table only has to answer "was this used", so a day
     // past expiry is enough to keep one. Best-effort, like every other prune.
-    await env.DB.prepare("DELETE FROM ai_assistant_proposals WHERE expires_at < ?")
-      .bind(now() - 24 * 60 * 60 * 1000)
+    await env.DB.prepare("DELETE FROM ai_assistant_proposals WHERE id IN (SELECT id FROM ai_assistant_proposals WHERE expires_at < ? LIMIT ?)")
+      .bind(now() - 24 * 60 * 60 * 1000, planLimits().pruneRowsPerRun)
       .run()
       .catch(() => undefined);
 
     // The admin assistant's conversations go the same way, on the same pass:
     // a row is kept 30 days after its last change, so the history an admin
     // comes back to is the recent one and nothing older lingers in the table.
-    await env.DB.prepare("DELETE FROM ai_assistant_conversations WHERE updated_at < ?")
-      .bind(now() - 30 * 24 * 60 * 60 * 1000)
+    await env.DB.prepare("DELETE FROM ai_assistant_conversations WHERE (user_id, conversation_id) IN (SELECT user_id, conversation_id FROM ai_assistant_conversations WHERE updated_at < ? LIMIT ?)")
+      .bind(now() - 30 * 24 * 60 * 60 * 1000, planLimits().pruneRowsPerRun)
       .run()
       .catch(() => undefined);
     log.info("cleanupStale completed");

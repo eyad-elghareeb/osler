@@ -93,6 +93,7 @@ describe("applyAttemptBatch against the real schema", () => {
     expect(Number(stats?.correct)).toBe(1);
     expect(Number(stats?.ms_count)).toBe(1);
   });
+
 });
 
 describe("a partial replay", () => {
