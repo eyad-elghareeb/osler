@@ -2,8 +2,8 @@
 
 import * as React from "react";
 import { m as Motion } from "framer-motion";
-import { ClipboardCheck, SlidersHorizontal, Activity, Grid3x3, FileBadge, Zap, HelpCircle } from "lucide-react";
-import { loadCategoryTree, getCachedCategoryTree, loadContentByUid, flattenTree, isFolderNotPublished, ENGINE_META } from "@/lib/osler/content";
+import { ClipboardCheck, SlidersHorizontal, Activity, Grid3x3, FileBadge, Zap, HelpCircle, CloudOff, RefreshCw } from "lucide-react";
+import { loadCategoryTree, getCachedCategoryTree, getCategoryTreeFallback, loadContentByUid, flattenTree, isFolderNotPublished, ENGINE_META } from "@/lib/osler/content";
 import type { AnyContent, EngineType, ContentTreeNode } from "@/lib/osler/types";
 import { storage, sessions, type SavedSession } from "@/lib/osler/storage";
 import nextDynamic from "next/dynamic";
@@ -13,6 +13,7 @@ import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { PageHeader, ContentUnavailableState, HubSkeleton } from "@/components/osler/ui-primitives";
+import { Button } from "@/components/ui/button";
 import { ToastAction } from "@/components/ui/toast";
 import { haptic } from "@/lib/osler/native";
 import { rovingKeyDown } from "@/lib/osler/roving-focus";
@@ -104,6 +105,16 @@ export function HomeView({
   });
   const [progressRev, force] = React.useReducer((x) => x + 1, 0);
   const [treeError, setTreeError] = React.useState(false);
+  // The pack list on screen is the device's local copy because refreshing
+  // it from the server failed (500, no answer, unparseable manifest). The
+  // local copy keeps studying possible — offline-first — but it must not
+  // pass as fresh: the banner below names it and offers a real retry.
+  const [staleTree, setStaleTree] = React.useState(() => getCategoryTreeFallback("quiz") !== null);
+  const [retryingTree, setRetryingTree] = React.useState(false);
+  const dataRef = React.useRef(data);
+  React.useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
   const { t } = useI18n();
   const { toast } = useToast();
   const [savedSessions, setSavedSessions] = React.useState<SavedSession[]>([]);
@@ -167,9 +178,10 @@ export function HomeView({
   // test rather than by this comment.
   const activeTab = resolveHomeTab(homeTab, { examsEnabled, reviewGate });
 
-  const loadTreeData = React.useCallback(() => {
+  const loadTreeData = React.useCallback((forceRefresh = false) => {
     setTreeError(false);
-    loadCategoryTree("quiz")
+    if (forceRefresh) setRetryingTree(true);
+    loadCategoryTree("quiz", { force: forceRefresh })
       .then((tree) => {
         const leaves = flattenTree(tree).filter(
           (node) => node.type === "quiz" || node.type === "bank" || node.type === "written",
@@ -178,6 +190,9 @@ export function HomeView({
           items: leaves.map((node) => ({ node, content: null })),
           trees: { quiz: tree, bank: tree, written: tree },
         });
+        // Resolved is not the same as fresh: the loader may have served
+        // the bundled manifest after the remote one failed. Say so.
+        setStaleTree(getCategoryTreeFallback("quiz") !== null);
       })
       .catch((err) => {
         // Previously swallowed: `data` stayed null and the hub rendered its
@@ -187,11 +202,17 @@ export function HomeView({
         // this instance, which is an answer, not an error. Show the hub empty.
         if (isFolderNotPublished(err)) {
           setData({ items: [], trees: { quiz: [], bank: [], written: [] } });
+          setStaleTree(false);
           return;
         }
         console.error("Failed to load QBank manifest:", err);
-        setTreeError(true);
-      });
+        // With a tree already on screen, a failed refresh is a stale
+        // notice over usable content, not a dead hub. Only a cold failure
+        // with nothing local to show earns the full error surface.
+        if (dataRef.current) setStaleTree(true);
+        else setTreeError(true);
+      })
+      .finally(() => setRetryingTree(false));
   }, []);
 
   React.useEffect(() => {
@@ -319,7 +340,7 @@ export function HomeView({
       <div className="flex flex-1 min-h-0 overflow-hidden bg-background">
         <div className="flex-1 min-w-0 overflow-y-auto">
           <div className="osler-page__inner">
-            <ContentUnavailableState onRetry={loadTreeData} />
+            <ContentUnavailableState onRetry={() => loadTreeData(true)} />
           </div>
         </div>
       </div>
@@ -482,6 +503,35 @@ export function HomeView({
           </div>
           </div>
         </div>
+
+        {/* Stale-tree notice: the server refresh failed and the packs below
+            are this device's local copy. Non-blocking by design — studying
+            continues offline-first — but never silent. */}
+        {staleTree && data ? (
+          <div className="shrink-0 w-full max-w-5xl mx-auto px-4 md:px-6 lg:px-8 pt-3">
+            <div
+              role="status"
+              data-testid="qbank-stale-banner"
+              className="flex items-start gap-3 rounded-xl border border-warning/30 bg-warning-soft p-3"
+            >
+              <CloudOff className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-foreground">{t("qbank.home.staleTitle")}</p>
+                <p className="text-xs text-foreground/80">{t("qbank.home.staleBody")}</p>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                className="shrink-0 gap-1.5"
+                loading={retryingTree}
+                onClick={() => { haptic("light"); loadTreeData(true); }}
+              >
+                {!retryingTree && <RefreshCw className="size-3.5" aria-hidden="true" />}
+                {t("common.retry")}
+              </Button>
+            </div>
+          </div>
+        ) : null}
 
         {/* Content zone — fills remaining height; each tab owns its own
             padding and scroll so we don't double-apply horizontal padding.
