@@ -170,20 +170,10 @@ html[lang="ar"] #osler-boot-gate [lang="ar"]{display:inline}
  */
 const BOOT_GATE_SCRIPT = `(function(){var t=${BOOT_GATE_MS};var LK='${UI_LANG_STORAGE_KEY}';function syncLang(){try{var v=localStorage.getItem(LK);var l=(v==='ar'||v==='en')?v:'en';var h=document.documentElement;h.setAttribute('lang',l);h.setAttribute('dir',l==='ar'?'rtl':'ltr');if(l==='ar'){h.classList.add('osler-ar')}else{h.classList.remove('osler-ar')}}catch(e){}}var HTML='<div class="osler-boot-gate__card"><p class="osler-boot-gate__title"><span lang="en">Still loading…</span><span lang="ar">\\u0644\\u0627 \\u064a\\u0632\\u0627\\u0644 \\u0627\\u0644\\u062a\\u062d\\u0645\\u064a\\u0644 \\u062c\\u0627\\u0631\\u064a\\u064b\\u0627\\u2026</span></p><p class="osler-boot-gate__body"><span lang="en">This page is taking longer than usual to start. Reloading usually fixes it.</span><span lang="ar">\\u064a\\u0633\\u062a\\u063a\\u0631\\u0642 \\u0628\\u062f\\u0621 \\u0647\\u0630\\u0647 \\u0627\\u0644\\u0635\\u0641\\u062d\\u0629 \\u0648\\u0642\\u062a\\u064b\\u0627 \\u0623\\u0637\\u0648\\u0644 \\u0645\\u0646 \\u0627\\u0644\\u0645\\u0639\\u062a\\u0627\\u062f\\u002e \\u063a\\u0627\\u0644\\u0628\\u064b\\u0627 \\u0645\\u0627 \\u062a\\u062d\\u0644 \\u0625\\u0639\\u0627\\u062f\\u0629 \\u0627\\u0644\\u062a\\u062d\\u0645\\u064a\\u0644 \\u0627\\u0644\\u0645\\u0634\\u0643\\u0644\\u0629\\u002e</span></p><button type="button" class="osler-boot-gate__btn" data-retry="1"><span lang="en">Reload</span><span lang="ar">\\u0625\\u0639\\u0627\\u062f\\u0629 \\u0627\\u0644\\u062a\\u062d\\u0645\\u064a\\u0644</span></button></div>';function ready(){return window.__OSLER_ROUTE_READY__===true}function ensure(){try{if(ready())return null;var el=document.getElementById("osler-boot-gate");if(!el){el=document.createElement("div");el.id="osler-boot-gate";el.setAttribute("hidden","");el.innerHTML=HTML;var b=el.querySelector("[data-retry]");if(b)b.addEventListener("click",function(){location.reload()});(document.body||document.documentElement).appendChild(el)}return el}catch(e){return null}}function gate(){syncLang();var el=ensure();if(el){try{el.removeAttribute("hidden")}catch(e){}}}document.addEventListener("DOMContentLoaded",ensure);setTimeout(gate,t);window.addEventListener("load",function(){setTimeout(gate,t)});document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible")setTimeout(gate,1500)});window.addEventListener("online",function(){setTimeout(gate,1500)})})();`;
 
-/**
- * iOS 27 installed-PWA top blur workaround. `navigator.standalone` exists on
- * Apple devices only and is true only when launched from the Home Screen, so
- * this runs nowhere else — not Android, desktop, or iOS Safari tabs.
- *
- * The node is created with raw DOM APIs (never React JSX — see BOOT_GATE_SCRIPT
- * above) and is `position: fixed`, so it occupies no layout space. It sits in
- * the 12px status-bar band that iOS already paints with the system blur.
- */
 /** Apply the manual Low Power tier before first paint so shadows/heavy CSS
  *  never flash on iOS devices where the browser exposes no LPM signal. */
 const LOW_POWER_INIT_SCRIPT = `(function(){try{if(localStorage.getItem("osler-low-power-mode")==="true")document.documentElement.dataset.perf="low"}catch(e){}})();`;
 
-const IOS_PWA_BLUR_FIX_SCRIPT = `(function(){try{if(!navigator.standalone)return;try{if(localStorage.getItem("osler-ios-pwa-blur-fix-enabled")==="false")return}catch(e){}var h=document.documentElement;var d=document.createElement("div");d.className="osler-ios-pwa-blur-fix";d.setAttribute("aria-hidden","true");h.dataset.iosPwaBlurFix="on";h.appendChild(d)}catch(e){}})();`;
 
 /**
  * Absolute base for og:image / twitter:image / og:url resolution. Next
@@ -219,10 +209,9 @@ export const metadata: Metadata = {
   applicationName: siteName,
   appleWebApp: {
     capable: true,
-    // Translucent gives white status-bar glyphs on the painted strip and
-    // exposes the real safe-area inset to CSS. The blur workaround reads
-    // `env(safe-area-inset-top)` through --osler-top-inset instead of a fixed
-    // 12px, so iPhone notches and iPad status bars get the correct height.
+    // Translucent gives white status-bar glyphs over the app surface and
+    // exposes the real safe-area inset to CSS, which --osler-top-inset
+    // folds in so iPhone notches and iPad status bars get the right height.
     statusBarStyle: "black-translucent",
     title: siteShortName,
   },
@@ -326,7 +315,6 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: langInitScript(siteConfig.defaultUiLang) }} />
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       <script dangerouslySetInnerHTML={{ __html: LOW_POWER_INIT_SCRIPT }} />
-      <script dangerouslySetInnerHTML={{ __html: IOS_PWA_BLUR_FIX_SCRIPT }} />
         {/* WCO pre-init: raw inline script per the boot-scripts contract (constraint
          * #333) — next/script would defer it and the first WCO frame would paint
          * with Chromium's env(safe-area-inset-top) alias double-counting into the

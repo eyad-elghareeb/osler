@@ -1567,49 +1567,6 @@ html[data-wco="on"] .osler-wco-bar :is(
     height: 100dvh;
   }
 }
-/* ── iOS 27 standalone-PWA top blur workaround ───────────────────────────
- * WebKit suppresses the system blur only while a visible fixed/sticky
- * element at the top edge gives it a solid colour to extend into. The strip
- * must sit within 4px of the top, span ~90% of the width and be >10px tall.
- * It is appended by IOS_PWA_BLUR_FIX_SCRIPT only when navigator.standalone
- * is true — installed iOS PWAs only — and is position:fixed, so it costs no
- * usable layout space. Safari tabs, Android and desktop never get the node.
- * A solid 16px spacer was proven effective earlier but wasted vertical
- * space; this strip lives inside the already-unusable status-bar band. */
-.osler-ios-pwa-blur-fix {
-  position: fixed;
-  top: 0;
-  inset-inline-start: 0;
-  width: 100%;
-  height: var(--osler-strip-height, 12px);
-  /* The colour of whatever surface is at the top, published to the root by that
-     surface itself (src/lib/osler/native/top-surface.ts). No rule here keys on a
-     surface's class or reaches for a token of its own: the strip paints what the
-     surface resolved to, and falls back to the page background only when nothing
-     has published. */
-  background: var(--osler-top-surface, var(--background));
-  /* Below modality layers so dialogs, sheets, lightboxes and the walkthrough
-     cover it; WebKit only needs a solid top-edge paint, not the topmost one. */
-  z-index: 40;
-  pointer-events: none;
-}
-
-/* One authoritative inset. Toggling the workaround only flips this flag —
-   the value follows the real safe area on notched iPhones/iPads, with a
-   minimum band for devices that report zero. WCO wins because it is a later
-   rule on the same attribute set. */
-html[data-ios-pwa-blur-fix="on"] {
-  --osler-top-inset: max(12px, env(safe-area-inset-top, 0px));
-  /* The strip's height is its own variable: it covers the status-bar band, while
-     --osler-top-inset is what content pads by. They are the same length today
-     and no longer have to be — changing one used to shift the other. */
-  --osler-strip-height: max(12px, env(safe-area-inset-top, 0px));
-}
-
-@media (forced-colors: active) {
-  .osler-ios-pwa-blur-fix { background: Canvas; }
-}
-
 /* ── Mobile touch / scroll behavior ───────────────────────────────────────
  * Phones have their own overscroll physics (rubber-banding on iOS). For
  * the app shell we want:

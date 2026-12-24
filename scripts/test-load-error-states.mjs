@@ -331,7 +331,6 @@ const PREF_MODULES = [
   "src/lib/osler/motion.ts",
   "src/lib/osler/performance.ts",
   "src/lib/osler/native/blur-effects.ts",
-  "src/lib/osler/native/ios-pwa-blur.ts",
 ];
 for (const file of PREF_MODULES) {
   const text = read(file);
@@ -340,7 +339,7 @@ for (const file of PREF_MODULES) {
   check(/return persisted;/.test(text), `${file} must report whether the write persisted`);
 }
 const nativeSection = read("src/components/osler/settings/backup-native-section.tsx");
-for (const setter of ["setAnimationsEnabled", "setBlurEffectsEnabled", "setLowPowerModeEnabled", "setIosPwaBlurFixEnabled"]) {
+for (const setter of ["setAnimationsEnabled", "setBlurEffectsEnabled", "setLowPowerModeEnabled"]) {
   check(
     new RegExp(`SessionOnly\\(!${setter}\\(`).test(nativeSection),
     `the native section must keep the outcome of ${setter}`,

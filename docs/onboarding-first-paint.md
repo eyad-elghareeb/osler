@@ -48,11 +48,11 @@ is what paints.
 
 ## 3. What already runs before hydration
 
-`src/app/layout.tsx` ships six inline scripts in `<head>`, all synchronous, all before any bundle:
+`src/app/layout.tsx` ships five inline scripts in `<head>`, all synchronous, all before any bundle:
 
 - `LANG_INIT_SCRIPT` sets `<html lang>`/`dir` from the stored UI language.
 - `THEME_INIT_SCRIPT` applies the stored theme.
-- `LOW_POWER_INIT_SCRIPT`, `IOS_PWA_BLUR_FIX_SCRIPT`, `WCO_INIT_SCRIPT` (window controls).
+- `LOW_POWER_INIT_SCRIPT`, `WCO_INIT_SCRIPT` (window controls).
 - `BOOT_GATE_SCRIPT` plus `BOOT_GATE_CSS`: the stuck-boot takeover. It creates its node with raw DOM
   APIs, appends it to `<body>` with `hidden`, and reveals it only if `window.__OSLER_ROUTE_READY__`
   is not true after 10 s (`BOOT_GATE_MS`). `<RouteReady />`, rendered by every student route and by

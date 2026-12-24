@@ -23,7 +23,6 @@ import { useQuizSettings } from "@/hooks/use-quiz-settings";
 import { useProximitySidebar } from "@/hooks/use-proximity-sidebar";
 import { haptic } from "@/lib/osler/native";
 import { rovingKeyDown } from "@/lib/osler/roving-focus";
-import { useTopSurfaceColor } from "@/lib/osler/native/top-surface";
 import { QuestionContent } from "./quiz-view/question-content";
 import { MOTION_DURATION, MOTION_EASE_CSS, MOTION_SPRING, tabIndicator, useAnimationsEnabled } from "@/lib/osler/motion";
 import { gradeWithAI, createManualEvaluation, getApiKey, rubricVerdict } from "@/lib/osler/grading";
@@ -697,10 +696,6 @@ export function QuizView({
   // Notes panel state — replaced sticky-note floating cards. Notes are
   // persisted in IndexedDB and shared across the profile page.
   const questionBodyRef = React.useRef<HTMLElement>(null);
-  // The session bar is the surface at the top of the screen, so it publishes the
-  // colour the iOS status-bar strip paints (globals.css).
-  const sessionBarRef = React.useRef<HTMLElement>(null);
-  useTopSurfaceColor(sessionBarRef, []);
   // Both action bars own the bottom edge of the screen (one at a time: the
   // desktop row from lg, the touch row below it), so toasts, the shortcut hint
   // and any floating pill rest above the bar instead of on its buttons.
@@ -1477,7 +1472,6 @@ export function QuizView({
           aliases the overlay strip into env(safe-area-inset-top) and
           absorbing it would push the tools under the caption buttons. */}
       <header
-        ref={sessionBarRef}
         data-walkthrough="qbank-session-bar"
         className={cn(
           // Preview too: the admin student-preview dialog is full-screen,
