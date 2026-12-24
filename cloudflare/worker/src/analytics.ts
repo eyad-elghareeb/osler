@@ -412,7 +412,20 @@ export async function handleAnalyticsIngest(request: Request, env: Env, origin: 
  * the shared unauth backstop and the choice-stats cap (see plan-limits.ts).
  */
 
-export async function handleQuestionStatsReport(request: Request, env: Env, session: Session | null, guest: GuestIdentity | null, origin: string, log: Logger): Promise<Response> {
+export async function handleQuestionStatsReport(
+  request: Request,
+  env: Env,
+  session: Session | null,
+  guest: GuestIdentity | null,
+  origin: string,
+  log: Logger,
+  /** The pack's paid verdict for the uid this report names, supplied by the
+   *  route (which owns the reader/manifest machinery): a refusal Response, or
+   *  null when the report may land. Asked once the uid is known and before
+   *  anything is written, so a refused report moves no counter and spends no
+   *  write budget. */
+  authorizeUid?: (uid: string) => Promise<Response | null>,
+): Promise<Response> {
   if (!session && !guest) return json({ error: "Guest credential required" }, 401, origin, log);
   const parsed = await readTelemetryBody(request);
   if (parsed.status !== 200) return json({ error: parsed.status === 413 ? "Request body too large" : "Missing uid or answers" }, parsed.status, origin, log);
@@ -424,6 +437,12 @@ export async function handleQuestionStatsReport(request: Request, env: Env, sess
   if (answers.length > QBANK_STATS_MAX_BATCH) {
     return json({ error: `Too many answers (max ${QBANK_STATS_MAX_BATCH} per report)` }, 413, origin, log);
   }
+  // The same verdict the read door asks, for the same reason in reverse: the
+  // counters are a paid pack's contents in miniature, so a writer who may not
+  // open the pack may not move its percentages either — and a uid no manifest
+  // publishes mints no counters on an instance that sells packs.
+  const refusal = authorizeUid ? await authorizeUid(uid) : null;
+  if (refusal) return refusal;
   if (answers.length === 0) return json({ ok: true, accepted: 0 }, 200, origin, log);
   await ensureShardSchema(env, "telemetry");
   if (!(await dailyWriteCountOk(env, "qstats", planLimits().qbankStatsDailyWriteCap))

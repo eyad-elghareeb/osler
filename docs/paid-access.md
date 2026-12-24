@@ -106,7 +106,7 @@ in one module (`pack-access.ts`) so they cannot drift apart:
 | `GET /v1/content-manifests/*` | The tree is filtered per reader: a paid pack's node is **omitted**, not redacted, and the route stops using the shared edge cache while anything is for sale. The **raw** manifest is memoised per isolate (30s, coalesced, keyed by cohort/semester scope and the caller's `?v=` stamp, cleared by a publish in that isolate) and the filter runs per request on top of it, so a selling instance no longer pays one R2 read per student per hub load. The answer is always `private, no-store` while anything is for sale — even for a reader blocked from nothing, whose unfiltered tree names every paid pack — with an ETag salted by the reader's blocked set, so a revoked grant can never revalidate against the copy it held. |
 | `GET /v1/search`, `GET /v1/content/edit-events` | A hit or an event inside a pack the caller cannot open is left out of the answer entirely — a title, a path and a stem are the pack's contents in miniature |
 | `POST /v1/mcp` (`question_read`, `content_search`, `search_published_questions`) | The study suite asks the same verdict; `question_read` refuses a pack the token holds no grant for instead of redacting it |
-| `GET /v1/qbank/stats?uid=…` | Peer choice percentages are the pack in miniature, and the request names no path — only a uid. The uid is resolved through the manifests (uid → path → pack id) and judged against the reader's blocked set: a blocked pack refuses with `pack_requires_purchase` / `pack_needs_account`, a uid no manifest publishes 404s (a withdrawn paid pack's counters must not keep answering), and a manifest that cannot be read 503s rather than guessing. A reader blocked from nothing pays no manifest read |
+| `GET /v1/qbank/stats?uid=…`, `POST /v1/qbank/stats` | Peer choice percentages are the pack in miniature, and neither request names a path — only a uid (the query on the read, the body on the report). Both ask the one uid verdict: the uid is resolved through the manifests (uid → path → pack id) and judged against the caller's blocked set. A blocked pack refuses with `pack_requires_purchase` / `pack_needs_account` — on the report before anything is written, so a writer who may not open the pack cannot move its percentages either — a uid no manifest publishes 404s (a withdrawn paid pack's counters must not keep answering, and a report must not mint new ones), and a manifest that cannot be read 503s rather than guessing. A caller blocked from nothing pays no manifest read |
 
 Underneath the first four, `paidGuardBucket` wraps the content binding for the
 duration of a request: a key under a paid pack this reader holds no grant for
@@ -114,8 +114,8 @@ reads as missing, to every route in the handler, including one written later.
 It costs nothing on an instance that sells nothing, and nothing until the first
 paid key is touched. The cron is deliberately outside it — it builds the search
 index from every pack and has no reader at all — and so is `/v1/mcp`, which
-wraps its own bucket once the token identifies the caller. The stats door reads
-counters from D1, not the bucket, so the guard cannot cover it: its explicit
+wraps its own bucket once the token identifies the caller. The stats doors read
+and write counters in D1, not the bucket, so the guard cannot cover them: their explicit
 uid verdict is the only line, which is why it fails closed on an unreadable
 manifest and on a uid no manifest publishes.
 
