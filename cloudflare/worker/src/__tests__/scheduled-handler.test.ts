@@ -123,7 +123,15 @@ describe("the hourly cron", () => {
   });
 
   it("does the maintenance sweeps that are not cohort-scoped", async () => {
-    const { seen } = await runCron("0 * * * *", 5);
+    // Token/session expiry cleanup is on a 6h cadence (00/06/12/18 UTC):
+    // at 05:00 the hourly sweeps run but the token deletes do not —
+    // expiry is enforced at read, so the rows are only dead weight.
+    const offHour = await runCron("0 * * * *", 5);
+    const offDeletes = offHour.seen.map((s) => s.sql).join("\n");
+    expect(offDeletes).not.toMatch(/DELETE FROM oauth_states/);
+    expect(offDeletes).not.toMatch(/DELETE FROM sessions/);
+    expect(offDeletes).toMatch(/DELETE FROM admin_audit/);
+    const { seen } = await runCron("0 * * * *", 6);
     const deletes = seen.map((s) => s.sql).join("\n");
     expect(deletes).toMatch(/DELETE FROM oauth_states/);
     expect(deletes).toMatch(/DELETE FROM sessions/);
