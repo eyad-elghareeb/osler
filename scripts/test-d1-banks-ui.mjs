@@ -39,6 +39,8 @@ check(!/listD1Banks\(\).*reduce|totalCorrect|acrossBanks/.test(section), "nothin
 check(/kind: "failed"/.test(section), "the section must model a failed load");
 check(section.indexOf('state.kind === "failed"') < section.indexOf("state.banks.length === 0"), "failure must be decided before the empty case");
 check(/role="alert"/.test(section), "the failure must be announced");
+check(/state\.kind === "loading"\) return null/.test(section), "no loading indicator paints over the packs while banks load");
+check(!/qbank\.banks\.loading/.test(section), "the hidden loading label stays gone");
 
 // ── the screen itself ──────────────────────────────────────────────────────
 check(/dir="auto"/.test(section) && /unicodeBidi: "isolate"/.test(section), "a Latin stem inside an Arabic screen keeps its own direction");

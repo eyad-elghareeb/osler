@@ -49,13 +49,9 @@ export function D1BanksSection() {
     void load();
   }, [load]);
 
-  if (state.kind === "loading") {
-    return (
-      <div className="mb-3 flex items-center gap-2 px-1 text-2xs text-muted-foreground" aria-busy="true">
-        <Loader2 className="size-3 animate-spin" /> {t("qbank.banks.loading")}
-      </div>
-    );
-  }
+  // No loading indicator: the packs below are the screen, and the banks
+  // section simply appears once the server answers (or fails, below).
+  if (state.kind === "loading") return null;
 
   if (state.kind === "failed") {
     return (
