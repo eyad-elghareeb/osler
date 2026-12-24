@@ -99,6 +99,8 @@ export const arAdmin = {
     "admin.banks.backfill.confirmHint": "تُعاد مراجعة المعاينة عند التأكيد؛ إن تغيّر البنك فلن يُكتب شيء وسترى الخطة الجديدة.",
     "admin.banks.backfill.applied": "أُضيف {n} سؤالًا",
     "admin.banks.backfill.appliedBody": "{skipped} كان موجودًا بالفعل، و{failed} تعذّرت إضافته.",
+    "admin.banks.backfill.appliedPartial": "أُضيف {n} سؤالًا؛ تبقّى {remaining}",
+    "admin.banks.backfill.appliedPartialBody": "توقّفت هذه الجولة عند حدّ كتابة قاعدة البيانات حتى لا يحرق استيراد واحد اليوم كله. المعاينة بالأسفل هي المتبقّي فقط — أكّد مرة أخرى للمتابعة.",
     "admin.banks.backfill.pdfReviewLabel": "مراجعة استيراد PDF",
     "admin.banks.backfill.reason.source_id": "موجود بالفعل في هذا البنك",
     "admin.banks.backfill.reason.fingerprint": "السؤال نفسه موجود بالفعل في هذا البنك",

@@ -20,10 +20,10 @@ describe("migration 0048 drops only the redundant indexes", () => {
     eager: true,
   }) as Record<string, string>;
 
-  it("core migration numbering is contiguous from 0001 and ends at 0055", () => {
+  it("core migration numbering is contiguous from 0001 and ends at 0056", () => {
     const names = Object.keys(all).map((p) => p.split("/").pop()!).sort();
     expect(names.map((n) => Number(n.slice(0, 4)))).toEqual(names.map((_, i) => i + 1));
-    expect(names[names.length - 1]).toMatch(/^0055_/);
+    expect(names[names.length - 1]).toMatch(/^0056_/);
   });
 
   it("0048 is exactly four DROP INDEX IF EXISTS statements", () => {
@@ -66,6 +66,25 @@ describe("migration 0048 drops only the redundant indexes", () => {
       "DROP INDEX IF EXISTS email_verify_active",
       "DROP INDEX IF EXISTS admin_audit_chain",
       "DROP INDEX IF EXISTS question_bank_attempts_question",
+    ]);
+  });
+
+  it("0056 is exactly five DROP INDEX IF EXISTS statements", () => {
+    const files = Object.entries(all).filter(([p]) => p.includes("/0056_"));
+    expect(files).toHaveLength(1);
+    const stmts = sourceText(files[0][1])
+      .split("\n")
+      .filter((line) => !line.trim().startsWith("--"))
+      .join("\n")
+      .split(";")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    expect(stmts).toEqual([
+      "DROP INDEX IF EXISTS search_docs_pack",
+      "DROP INDEX IF EXISTS search_docs_cohort_pack",
+      "DROP INDEX IF EXISTS search_docs_kind",
+      "DROP INDEX IF EXISTS content_objects_target_path",
+      "DROP INDEX IF EXISTS idx_content_edit_events_pack",
     ]);
   });
 });

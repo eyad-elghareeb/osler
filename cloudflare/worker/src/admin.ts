@@ -1709,18 +1709,24 @@ function parseAuditDetail(raw: unknown): unknown {
       });
       // Record what the batch actually put there, so an undo can prove the file
       // is still this batch's before it touches it.
+      // One batch for every status write: row-by-row spent a subrequest
+      // per file on top of the R2 heads, against the same invocation wall
+      // the ledger sizes the run by.
+      const statusStatements: any[] = [];
       for (const dstKey of outcome.published) {
         const after = await env.CONTENT.head(dstKey);
-        await env.DB.prepare("UPDATE content_publish_batch_items SET status = 'published', new_etag = ?, new_size = ? WHERE batch_id = ? AND dst_key = ?")
-          .bind(after?.etag ?? null, after?.size ?? null, batchId, dstKey)
-          .run();
+        statusStatements.push(
+          env.DB.prepare("UPDATE content_publish_batch_items SET status = 'published', new_etag = ?, new_size = ? WHERE batch_id = ? AND dst_key = ?")
+            .bind(after?.etag ?? null, after?.size ?? null, batchId, dstKey),
+        );
       }
       for (const key of outcome.failedKeys) {
-        await env.DB.prepare("UPDATE content_publish_batch_items SET status = 'failed' WHERE batch_id = ? AND staged_key = ?").bind(batchId, key).run();
+        statusStatements.push(env.DB.prepare("UPDATE content_publish_batch_items SET status = 'failed' WHERE batch_id = ? AND staged_key = ?").bind(batchId, key));
       }
       for (const key of outcome.skippedKeys) {
-        await env.DB.prepare("UPDATE content_publish_batch_items SET status = 'skipped' WHERE batch_id = ? AND staged_key = ?").bind(batchId, key).run();
+        statusStatements.push(env.DB.prepare("UPDATE content_publish_batch_items SET status = 'skipped' WHERE batch_id = ? AND staged_key = ?").bind(batchId, key));
       }
+      if (statusStatements.length) await env.DB.batch(statusStatements);
       for (const cat of outcome.categories) {
         try { await regenerateManifestForCategory(env, cat, batchLedger); } catch (e) { console.error("manifest regen failed:", e); }
       }
@@ -1776,8 +1782,11 @@ function parseAuditDetail(raw: unknown): unknown {
           await env.CONTENT.delete(entry.backupKey!);
         }
         for (const entry of plan.delete) await env.CONTENT.delete(entry.dstKey);
-        for (const entry of [...plan.restore, ...plan.delete]) {
-          await env.DB.prepare("UPDATE content_publish_batch_items SET status = 'undone' WHERE batch_id = ? AND dst_key = ?").bind(batchId, entry.dstKey).run();
+        const undoneEntries = [...plan.restore, ...plan.delete];
+        if (undoneEntries.length) {
+          await env.DB.batch(undoneEntries.map((entry) =>
+            env.DB.prepare("UPDATE content_publish_batch_items SET status = 'undone' WHERE batch_id = ? AND dst_key = ?").bind(batchId, entry.dstKey),
+          ));
         }
         // An undo is a publish in reverse, so it goes through the same funnel:
         // the category manifest is what says which files exist, and the search
@@ -2139,7 +2148,14 @@ function parseAuditDetail(raw: unknown): unknown {
       // had its published_r2_key rewritten onto the wrong record. Rows whose
       // published key is missing are adopted fresh instead of guessed at; a
       // rare duplicate is strictly better than silent record corruption.
-      const existingRows = await env.DB.prepare("SELECT id, r2_key_base, content_type, published_r2_key FROM content_objects").all<any>();
+      // Scoped to what this run can adopt: the unscoped read billed every
+      // registry row (every cohort, every category) on every run, and the
+      // client loops this endpoint until complete — adopting 1,000 packs
+      // at 40/run re-read a ~1,500-row registry 25 times. Only the key is
+      // read; existence is all the walk checks.
+      const existingRows = scope
+        ? await env.DB.prepare("SELECT published_r2_key FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\' AND cohort_id = ?").bind(`${escapeLike(scope)}%`, cohortOf(env)).all<any>()
+        : await env.DB.prepare("SELECT published_r2_key FROM content_objects WHERE published_r2_key LIKE 'content-files/%' AND cohort_id = ?").bind(cohortOf(env)).all<any>();
       const existingByPub = new Map<string, any>();
       for (const row of existingRows.results || []) {
         if (row.published_r2_key) existingByPub.set(row.published_r2_key, row);
@@ -3367,7 +3383,7 @@ function parseAuditDetail(raw: unknown): unknown {
         if (!draft) return json({ error: "Draft is empty" }, 400, origin, log);
         let targetPath: string | null = null; let doHybrid = true; let allowMove = false; let force = false; let silent = false;
         try { const b: any = await readJson(request.clone()); if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, ""); if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log); if (b.hybrid === false) doHybrid = false; if (b.allowMove === true) allowMove = true; if (b.force === true) force = true; if (b.silent === true) silent = true; } catch {}
-        if (targetPath) { try { await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(targetPath, objectId).run(); (obj as any).target_path = targetPath; } catch {} }
+        if (targetPath && (obj as any).target_path !== targetPath) { try { await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(targetPath, objectId).run(); (obj as any).target_path = targetPath; } catch {} }
         let pub = { hybridKeys: [] as string[], moved: false, previousKey: obj.published_r2_key ?? null, publishedKey: obj.published_r2_key ?? "" };
         if (doHybrid) {
           try {
@@ -3405,7 +3421,7 @@ function parseAuditDetail(raw: unknown): unknown {
         if (!pending) return json({ error: "No pending snapshot found" }, 400, origin, log);
         let targetPath: string | null = null; let allowMove = false; let force = false; let silent = false;
         try { const b: any = await readJson(request.clone()); if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, ""); if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log); if (b.allowMove === true) allowMove = true; if (b.force === true) force = true; if (b.silent === true) silent = true; } catch {}
-        if (targetPath) { try { await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(targetPath, objectId).run(); (obj as any).target_path = targetPath; } catch {} }
+        if (targetPath && (obj as any).target_path !== targetPath) { try { await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(targetPath, objectId).run(); (obj as any).target_path = targetPath; } catch {} }
         let hybridKeys: string[] = []; let moved = false; let previousKey: string | null = obj.published_r2_key ?? null; let publishedKey = obj.published_r2_key ?? "";
         try {
           const pub = await hybridPublish(env, obj, pending, targetPath, { allowMove, force, silent });

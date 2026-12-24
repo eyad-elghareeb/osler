@@ -78,7 +78,6 @@ CREATE INDEX content_objects_scheduled_publish
 CREATE INDEX content_objects_scheduled_unpublish
   ON content_objects(scheduled_unpublish_at) WHERE scheduled_unpublish_at IS NOT NULL;
 CREATE INDEX content_objects_origin_key ON content_objects(origin_r2_key);
-CREATE INDEX content_objects_target_path ON content_objects(target_path);
 
 -- Multipart upload bookkeeping. Cohort-owned because the sweep must be able to
 -- answer "whose upload is this" when it aborts one.
@@ -153,7 +152,6 @@ CREATE TABLE content_edit_events (
   created_at      INTEGER NOT NULL,
   FOREIGN KEY (cohort_id, semester_id) REFERENCES semesters(cohort_id, id) ON DELETE RESTRICT
 );
-CREATE INDEX content_edit_events_pack ON content_edit_events(cohort_id, pack_uid, id);
 CREATE INDEX content_edit_events_cohort ON content_edit_events(cohort_id, id);
 
 -- ── Question banks ───────────────────────────────────────────────────────
@@ -230,8 +228,7 @@ CREATE TABLE search_docs (
   updated_at INTEGER NOT NULL,
   FOREIGN KEY (cohort_id, semester_id) REFERENCES semesters(cohort_id, id) ON DELETE RESTRICT
 );
-CREATE INDEX search_docs_cohort_pack ON search_docs(cohort_id, semester_id, category, pack_uid);
-CREATE INDEX search_docs_kind ON search_docs(kind, category);
+CREATE INDEX search_docs_cohort_semester_pack ON search_docs(cohort_id, semester_id, category, pack_uid);
 
 CREATE VIRTUAL TABLE search_fts USING fts5(
   title,

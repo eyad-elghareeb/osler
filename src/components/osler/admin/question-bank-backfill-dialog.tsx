@@ -110,6 +110,23 @@ export function QuestionBankBackfillDialog({
     try {
       const res = await adminApi.questionBankBackfillApply(bank.id, { ...body, signature: preview.signature });
       haptic("success");
+      if (!res.applied.complete) {
+        // The pass stopped at the D1 write budget with questions left.
+        // Stay open on a fresh preview of exactly the remaining delta, so
+        // continuing is one more confirm — never a silent half-import
+        // behind a success toast.
+        toast({
+          title: t("admin.banks.backfill.appliedPartial", {
+            n: String(res.applied.inserted),
+            remaining: String(res.applied.remaining),
+          }),
+          description: t("admin.banks.backfill.appliedPartialBody"),
+        });
+        const again = await adminApi.questionBankBackfillPreview(bank.id, body);
+        setPreview(again.preview);
+        onApplied();
+        return;
+      }
       toast({
         title: t("admin.banks.backfill.applied", { n: String(res.applied.inserted) }),
         description: t("admin.banks.backfill.appliedBody", {

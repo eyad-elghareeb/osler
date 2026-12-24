@@ -163,6 +163,38 @@ describe("backfill routes", () => {
     await env.DB.prepare(`DROP TABLE ${bank.tableName}`).run();
   });
 
+  it("bounds one apply by billed rows and resumes from the delta", async () => {
+    const slug = `bnd-${suffix.slice(0, 8)}`;
+    const created = await route("POST", "/v1/admin/question-banks", { slug, name: "Bounded", tableName: `bank_${slug.replace(/-/g, "_")}` });
+    const { bank } = await created!.json<any>();
+    const questions = Array.from({ length: 1500 }, (_, i) => q({ id: String(i), stem: `Question ${i}` }));
+    const source = { kind: "questions", label: "big pack", questions };
+
+    let totalInserted = 0;
+    let passes = 0;
+    for (;;) {
+      passes += 1;
+      expect(passes).toBeLessThanOrEqual(5);
+      const previewRes = await route("POST", `/v1/admin/question-banks/${bank.id}/backfill/preview`, { source });
+      const { preview } = await previewRes!.json<any>();
+      const appliedRes = await route("POST", `/v1/admin/question-banks/${bank.id}/backfill/apply`, { source, signature: preview.signature });
+      expect(appliedRes?.status).toBe(200);
+      const { applied } = await appliedRes!.json<any>();
+      // The free per-pass cap is 3,000 billed rows; a pass never exceeds it
+      // by more than the estimate slack of its final chunk.
+      expect(applied.rowsWritten).toBeLessThanOrEqual(3000);
+      expect(applied.inserted + applied.remaining).toBe(preview.insert);
+      totalInserted += applied.inserted;
+      if (applied.complete) break;
+      expect(applied.remaining).toBeGreaterThan(0);
+    }
+    expect(passes).toBeGreaterThan(1);
+    expect(totalInserted).toBe(1500);
+    const count = await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${bank.tableName}`).first<any>();
+    expect(count.n).toBe(1500);
+    await env.DB.prepare(`DROP TABLE ${bank.tableName}`).run();
+  });
+
   it("requires a signature, so nothing is written blind", async () => {
     const slug = `sig-${suffix.slice(0, 8)}`;
     const created = await route("POST", "/v1/admin/question-banks", { slug, name: "Signed", tableName: `bank_${slug.replace(/-/g, "_")}` });
