@@ -1215,12 +1215,24 @@ export async function refreshCategory(
       }
       ledger.used += 1;
       const body = await readObject(env, `content-files/${category}/${pack.path}${pack.file}`);
-      if (body.status !== "ok") continue; // listed but unreadable: leave whatever is indexed
+      if (body.status !== "ok") {
+        // Listed but unreadable: leave whatever is indexed. That takes
+        // both halves — `seen` so reconcile does not delete the pack as
+        // withdrawn, and incomplete so the qid index is not rebuilt
+        // without it and the category stays dirty for the next pass.
+        seen.add(pack.uid);
+        result.complete = false;
+        continue;
+      }
       let data: any;
       try {
         data = JSON.parse(body.text);
       } catch {
-        continue; // one broken file must not empty the category's index
+        // One broken file must not empty the category's index — same
+        // leave-it-indexed, stay-dirty rule as an unreadable body.
+        seen.add(pack.uid);
+        result.complete = false;
+        continue;
       }
       const extracted = extractPackDocumentsDetailed(data, {
         category,

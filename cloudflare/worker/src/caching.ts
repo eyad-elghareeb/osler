@@ -337,6 +337,13 @@ export async function purgePublishedCache(categories: readonly string[], cohort?
 export const R2_JSON_MEMO_TTL_MS = 30_000;
 /** Documents larger than this are served but never held in isolate memory. */
 export const R2_JSON_MEMO_MAX_BYTES = 8 * 1024 * 1024;
+/** Whole-memo bounds. The slot is caller-chosen (`?v=`), so entry count
+ *  alone did not bound memory: 65 slots of an 8MB manifest is half a
+ *  gigabyte of isolate heap, and the old clear-all at 65 entries let a
+ *  slot-cycling caller evict every legitimate entry on every pass.
+ *  Eviction is now oldest-first under both bounds. */
+export const R2_JSON_MEMO_MAX_ENTRIES = 64;
+export const R2_JSON_MEMO_MAX_TOTAL_BYTES = 16 * 1024 * 1024;
 
 export type R2JsonRead =
   | { status: "ok"; text: string; parsed: unknown; etag: string | null; memoHit: boolean }
@@ -344,13 +351,22 @@ export type R2JsonRead =
   | { status: "error" }
   | { status: "throttled" };
 
-const r2JsonMemo = new Map<string, { read: R2JsonRead; expires: number }>();
+const r2JsonMemo = new Map<string, { read: R2JsonRead; expires: number; bytes: number }>();
+let r2JsonMemoBytes = 0;
 let r2JsonGeneration = 0;
 
 /** Drop every memoised R2 JSON document (publish, tests). */
 export function clearR2JsonMemo(): void {
   r2JsonGeneration += 1;
   r2JsonMemo.clear();
+  r2JsonMemoBytes = 0;
+}
+
+function memoDrop(key: string): void {
+  const entry = r2JsonMemo.get(key);
+  if (!entry) return;
+  r2JsonMemoBytes -= entry.bytes;
+  r2JsonMemo.delete(key);
 }
 
 export async function readR2JsonMemo(
@@ -362,8 +378,13 @@ export async function readR2JsonMemo(
   const memoKey = `${scope}|r2json:${key}|${opts.slot ?? ""}`;
   const hit = r2JsonMemo.get(memoKey);
   if (hit && Date.now() < hit.expires) {
+    // LRU touch: a hot manifest must not be the eviction victim of a
+    // burst of one-off slots.
+    r2JsonMemo.delete(memoKey);
+    r2JsonMemo.set(memoKey, hit);
     return { ...hit.read, memoHit: true } as R2JsonRead;
   }
+  if (hit) memoDrop(memoKey);
   // A memo hit costs no R2 read, so it is not metered — the same rule as
   // an edge hit. Only the caller that would pay for the miss is charged,
   // through allowMiss; a throttled miss reads nothing.
@@ -400,8 +421,18 @@ export async function readR2JsonMemo(
     // A publish during the read must not let the pre-publish copy land
     // with a fresh TTL (same generation rule as the config memo).
     if (generation === r2JsonGeneration) {
-      if (r2JsonMemo.size > 64) r2JsonMemo.clear();
-      r2JsonMemo.set(memoKey, { read, expires: Date.now() + (opts.ttlMs ?? R2_JSON_MEMO_TTL_MS) });
+      const bytes = read.status === "ok" ? read.text.length : 0;
+      memoDrop(memoKey);
+      while (
+        r2JsonMemo.size >= R2_JSON_MEMO_MAX_ENTRIES ||
+        (r2JsonMemo.size > 0 && r2JsonMemoBytes + bytes > R2_JSON_MEMO_MAX_TOTAL_BYTES)
+      ) {
+        const oldest = r2JsonMemo.keys().next().value;
+        if (oldest === undefined) break;
+        memoDrop(oldest);
+      }
+      r2JsonMemo.set(memoKey, { read, expires: Date.now() + (opts.ttlMs ?? R2_JSON_MEMO_TTL_MS), bytes });
+      r2JsonMemoBytes += bytes;
     }
     return read;
   });

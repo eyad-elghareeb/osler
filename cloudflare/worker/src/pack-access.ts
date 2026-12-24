@@ -289,6 +289,35 @@ export function filterManifestTree<T>(manifest: T, category: string, blocked: Se
   return { manifest: { ...(manifest as object), items } as T, filtered: true };
 }
 
+/**
+ * The edit-event feed, minus the packs this reader may not open.
+ *
+ * An event names its pack by uid; the manifest maps uid to path, and the
+ * path names the pack id the blocked set speaks. Two fail-closed rules:
+ * an event whose pack the manifest no longer lists is dropped (a
+ * withdrawn pack's title is not news for anyone), and a category whose
+ * manifest could not be read at all returns null — the caller answers a
+ * retryable 503 instead of guessing, because guessing here names paid
+ * packs to readers without a grant.
+ */
+export function filterBlockedEditEvents<T extends { category: string; pack_uid: string }>(
+  events: readonly T[],
+  blocked: ReadonlySet<string>,
+  pathsByCategory: ReadonlyMap<string, ReadonlyMap<string, string> | null>,
+): T[] | null {
+  const visible: T[] = [];
+  for (const event of events) {
+    const paths = pathsByCategory.get(event.category);
+    if (!paths) return null;
+    const path = paths.get(event.pack_uid);
+    if (!path) continue;
+    const packId = packIdFromContentPath(`${event.category}/${path}`);
+    if (packId && blocked.has(packId)) continue;
+    visible.push(event);
+  }
+  return visible;
+}
+
 /* ────────────────────────────── the bucket guard ─────────────────────────── */
 
 /** The pack a storage key belongs to, or null when the key is not a pack file

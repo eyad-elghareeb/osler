@@ -247,7 +247,7 @@ import { COHORT_ECHO_HEADER, adminCohortScope, cohortEchoFor } from "./admin-coh
 import { DEFAULT_ALLOWANCE, DEFAULT_VOICE, capWindows, geminiEndpointAllowed, readAiSettings } from "./ai-policy";
 import { planCohortMove, type CohortMoveEntitlements } from "./cohort-move";
 import { planViewFor } from "./me-plan";
-import { TOKENS_PER_ANSWER, allowanceForPlan, billingEnabled, grantEntitlement, isPaidPack, listEntitlements, packAllowed, packIdFromContentPath, parseBillingSettings, parseGrant, protectionHeaderValue, readEntitlementsForUser, resolveAccess, revokeEntitlement, storageLimitFor } from "./entitlements";
+import { TOKENS_PER_ANSWER, allowanceForPlan, billingEnabled, grantEntitlement, isPaidPack, listEntitlements, packAllowed, parseBillingSettings, parseGrant, protectionHeaderValue, readEntitlementsForUser, resolveAccess, revokeEntitlement, storageLimitFor } from "./entitlements";
 import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortOf, hostSetOf, mayMintForCohort, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
 import { normalizeCohortId, normalizeSemesterId, pathWithoutCohort, staffScope } from "./cohort-context";
 import { planCohortSwitch, planSemesterSet } from "./me-scope";
@@ -256,7 +256,7 @@ import { ATTEMPT_BATCH_MAX, MIN_PEER_SET, applyAttemptBatch, parseAttemptItem, p
 import { announcementVisibilityClause, exportAccess, parseAnnouncementInput, parseExportRequest, planAnnouncementPlacement } from "./announcements";
 import { blockedSourcePacks, buildApkgExport, type ApkgExportRow } from "./apkg/builder";
 import { loadAccessPolicy, loadAccessSettings, loadAccountScope, refusalResponse, resolveGuestClaim, resolveRequestScope, withScope } from "./request-scope";
-import { blockedPacksFor, filterManifestTree, isStaffRole, packAccessFor, paidGuardBucket, readerCoversCohort, requestReader, type ContentReader } from "./pack-access";
+import { blockedPacksFor, filterBlockedEditEvents, filterManifestTree, isStaffRole, packAccessFor, paidGuardBucket, readerCoversCohort, requestReader, type ContentReader } from "./pack-access";
 import { effectiveRole, isAdminRole, isMissingScopeTable, isRole, parseScopes, roleWritePlan } from "./roles";
 import { publicConfig } from "./public-config";
 import {
@@ -1571,17 +1571,16 @@ export default {
           const editBlocked = await blockedPacksFor({ db: env.DB, reader: editReader, billing: editBilling });
           if (editBlocked.size) {
             const pathsByCategory = new Map<string, Map<string, string> | null>();
-            const visible = [];
             for (const event of result.events) {
-              let paths = pathsByCategory.get(event.category);
-              if (paths === undefined) {
-                paths = await publishedPackPaths(env, event.category);
-                pathsByCategory.set(event.category, paths);
+              if (!pathsByCategory.has(event.category)) {
+                pathsByCategory.set(event.category, await publishedPackPaths(env, event.category));
               }
-              const path = paths?.get(event.pack_uid) ?? "";
-              const packId = path ? packIdFromContentPath(`${event.category}/${path}`) : null;
-              if (!packId || !editBlocked.has(packId)) visible.push(event);
             }
+            const visible = filterBlockedEditEvents(result.events, editBlocked, pathsByCategory);
+            // A manifest that could not be read means the paid mapping is
+            // unknown: fail closed with a retryable 503 (the client's
+            // cursor stays put) rather than naming blocked packs.
+            if (!visible) return json({ error: "Edit events unavailable" }, 503, origin, log);
             result.events = visible;
           }
         }
@@ -1812,7 +1811,10 @@ export default {
             return stampServerTiming(
               new Response(null, {
                 status: 304,
-                headers: { etag: etagHeader, "cache-control": cacheable ? "private, max-age=86400, immutable" : `private, max-age=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}`, ...cors(origin), ...SECURITY_HEADERS } as any,
+                // paidHeaders last: a paid pack's 304 must repeat the
+                // no-store its 200 carried, or the revalidation renews a
+                // cached copy the entitlement no longer covers.
+                headers: { etag: etagHeader, "cache-control": cacheable ? "private, max-age=86400, immutable" : `private, max-age=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}`, ...cors(origin), ...SECURITY_HEADERS, ...paidHeaders } as any,
               }),
               log.startedAt, "MISS", origin,
             );
@@ -1842,7 +1844,7 @@ export default {
           const rangeKey = range
             ? new Request(`${contentCacheKey.url}${contentCacheKey.url.includes("?") ? "&" : "?"}__range=${range.start}-${range.end}`, { method: "GET" })
             : contentCacheKey;
-          if (range && edgeEnabled) {
+          if (range && edgeEnabled && useEdgeCache) {
             try {
               const sliceHit = await caches.default.match(rangeKey);
               if (sliceHit) {
@@ -1930,7 +1932,7 @@ export default {
           return stampServerTiming(
             new Response(null, {
               status: 304,
-              headers: { etag: objEtagHeader, "cache-control": cacheable ? "private, max-age=86400, immutable" : versionedJson ? "private, max-age=31536000, immutable" : `private, max-age=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}`, ...cors(origin), ...SECURITY_HEADERS } as any,
+              headers: { etag: objEtagHeader, "cache-control": cacheable ? "private, max-age=86400, immutable" : versionedJson ? "private, max-age=31536000, immutable" : `private, max-age=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}`, ...cors(origin), ...SECURITY_HEADERS, ...paidHeaders } as any,
             }),
             log.startedAt, "MISS", origin,
           );
