@@ -1,0 +1,20 @@
+-- 0058_search_state_published_uids.sql
+--
+-- The published pack set per (cohort, semester, category), as a JSON array
+-- of pack uids, recorded by every manifest sync and every search refresh.
+--
+-- Why: syncPublishedState runs inside every manifest write and must delete
+-- a withdrawn pack's documents immediately. It found withdrawals with
+-- `SELECT DISTINCT pack_uid FROM search_docs ...`, which bills
+-- rows_read = the category's whole document count (~7,812 on the trial
+-- shape) on every publish, however small the change (#553 measured it and
+-- left it for a deliberate change). With the previous set stored,
+-- withdrawals are an in-memory difference: one state-row read plus the
+-- upsert the sync already paid.
+--
+-- NULL means "never recorded": pre-0058 rows, and any sync whose delete
+-- failed (it keeps the old value so the next manifest write retries the
+-- withdrawal). A NULL set falls back to the DISTINCT scan once and then
+-- records the truth. ALTER ... ADD COLUMN is metadata-only in SQLite, so
+-- this costs no per-row writes on a live database.
+ALTER TABLE search_state ADD COLUMN published_uids TEXT;
