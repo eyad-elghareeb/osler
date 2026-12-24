@@ -118,10 +118,24 @@ async function startSession(page) {
   const group = page.getByRole("radiogroup").first();
   await group.waitFor({ timeout: 60_000 });
 
-  const text = await pageText(page);
+  // The first radiogroup is not proof the session mounted: the hub itself
+  // carries one (its mode/source pickers), so this wait can resolve while
+  // the hub is still on screen and the session is a beat behind it. That is
+  // the PR #486 CI failure exactly - sampled once, the text was the hub's
+  // ("Q-Bank Studio Build a study session..."), and the failure screenshot
+  // ~2s later showed the fixture session with its tour already up. Poll for
+  // the stem itself; a fallback pack never shows it, so the assertion keeps
+  // its teeth and only the sampling race goes.
+  let text = "";
+  const stemDeadline = Date.now() + 30_000;
+  while (Date.now() < stemDeadline) {
+    text = await pageText(page);
+    if (text.includes(FIXTURE_STEM_1)) break;
+    await page.waitForTimeout(250);
+  }
   if (!text.includes(FIXTURE_STEM_1)) {
     throw new Error(
-      `the fixture pack ${PACK} was not the pack served - its first question is not on screen: ${text.slice(0, 220)}`,
+      `the fixture pack ${PACK} was not the pack served - its first question is not on screen after 30s: ${text.slice(0, 220)}`,
     );
   }
   // The group mounts before its choices finish rendering, so an exact count

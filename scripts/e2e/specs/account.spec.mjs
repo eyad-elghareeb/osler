@@ -351,40 +351,65 @@ export const accountSpec = {
         // harness and a flow that claimed playback would be measuring an
         // iframe with no network. What is real: the listing, the opened
         // video's own metadata, and the chapters it ships with.
-        await page.goto(`${BASE}/videos/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-        const deadline = Date.now() + 25_000;
-        let body = "";
-        while (Date.now() < deadline) {
-          body = await text(page);
-          if (/ECG Interpretation|Heart Failure|All Videos/i.test(body)) break;
-          await page.waitForTimeout(500);
-        }
-        // The hub lists FOLDERS, not videos: the shipped ECG video
-        // (ecg-basic-interpretation, public/osler-content/videos/cardiology/
-        // clinical-skills/videos.json) lives under Cardiology > Clinical
-        // Skills. The flow used to look for the video title on the hub and
-        // reported a missing video for a hub that was doing its job.
-        if (!/Cardiology/i.test(body)) {
-          throw new Error(`the videos hub does not list the shipped Cardiology folder: ${body.slice(0, 240)}`);
-        }
+        //
+        // One boot, deep link first, then the shell's own Videos nav back to
+        // the hub. This used to goto the hub and then goto ?video= - two app
+        // boots and two content-tree loads (the in-memory video cache does
+        // not survive a reload), 27.3s on the dev CI run at 8d357a51, the
+        // suite's second-slowest flow. Both assertions stand; only the
+        // second boot goes.
         await page.goto(`${BASE}/videos/?video=ecg-basic-interpretation`, { waitUntil: "domcontentloaded", timeout: 120_000 });
         // listAllVideos() resolves async; a fixed 2s read the hub (or a
         // half-loaded player) under local load and called it the wrong
-        // video. Poll for the opened video's own title + chapters.
-        let opened = "";
-        const openDeadline = Date.now() + 60_000;
-        while (Date.now() < openDeadline) {
-          opened = await text(page);
-          if (/ECG Interpretation/i.test(opened) && /\bAxis\b/.test(opened)) break;
-          await page.waitForTimeout(500);
-        }
-        if (!/ECG Interpretation/i.test(opened)) {
+        // video. Wait for the opened video's own title + chapters.
+        const openedOk = await page
+          .waitForFunction(
+            () => {
+              const body = document.body.innerText || "";
+              return /ECG Interpretation/i.test(body) && /\bAxis\b/.test(body);
+            },
+            null,
+            { timeout: 60_000 },
+          )
+          .then(() => true)
+          .catch(() => false);
+        const opened = await text(page);
+        if (!openedOk && !/ECG Interpretation/i.test(opened)) {
           throw new Error(`opening the ECG video showed a different video: ${opened.slice(0, 240)}`);
         }
         // A chapter title from the shipped JSON: proof the page read the real
         // record rather than rendering the id it was given.
         if (!/\bAxis\b/.test(opened) || !/Rhythm/i.test(opened)) {
           throw new Error(`the opened video does not show its shipped chapters: ${opened.slice(0, 300)}`);
+        }
+        // Back to the hub through the player's own back control,
+        // client-side, no second boot.
+        await page
+          .getByRole("button", { name: /back to videos/i })
+          .or(page.getByRole("link", { name: /back to videos/i }))
+          .first()
+          .click({ timeout: 30_000 });
+        // The hub renders under the player, so Cardiology alone would pass
+        // even if the back control did nothing: the player must be gone.
+        const hubOk = await page
+          .waitForFunction(
+            () => {
+              const body = document.body.innerText || "";
+              return /Cardiology/i.test(body) && !/back to videos/i.test(body);
+            },
+            null,
+            { timeout: 25_000 },
+          )
+          .then(() => true)
+          .catch(() => false);
+        // The hub lists FOLDERS, not videos: the shipped ECG video
+        // (ecg-basic-interpretation, public/osler-content/videos/cardiology/
+        // clinical-skills/videos.json) lives under Cardiology > Clinical
+        // Skills. The flow used to look for the video title on the hub and
+        // reported a missing video for a hub that was doing its job.
+        if (!hubOk) {
+          const body = await text(page);
+          throw new Error(`the videos hub does not list the shipped Cardiology folder: ${body.slice(0, 240)}`);
         }
         return "hub lists the shipped videos, ?video= opens the right one with its chapters";
       },

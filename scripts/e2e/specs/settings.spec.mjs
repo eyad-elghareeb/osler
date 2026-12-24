@@ -632,23 +632,45 @@ export const settingsSpec = {
       covers: ["/settings"],
       route: "/settings",
       async run({ page, hardErrors }) {
+        // One page load, then the sidebar - the way a student walks the
+        // sections. This used to `goto ?section=<id>` per section: 17 full
+        // app boots plus openSection's fixed 600ms settle each (10.2s of
+        // fixed waiting alone), which made it the suite's third-slowest
+        // flow (19.7s on the dev CI run at 8d357a51) for assertions that
+        // are about the sections, not about booting. The ?section= deep
+        // link keeps its coverage from the appearance/language flows.
+        await page.goto(`${BASE}/settings/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        const rail = page.locator("aside nav button");
+        await rail.first().waitFor({ timeout: 30_000 });
+        const railCount = await rail.count();
+        if (railCount !== SECTIONS.length) {
+          throw new Error(`the settings rail shows ${railCount} section(s), expected ${SECTIONS.length} - a section was added or removed without updating SECTIONS here`);
+        }
         const walked = [];
-        for (const section of SECTIONS) {
-          await openSection(page, section);
+        let previous = "";
+        for (const [index, section] of SECTIONS.entries()) {
+          await rail.nth(index).click();
           // Give the section its own data before judging what it rendered. The
           // account section reads /v1/auth/me and paints a skeleton until it
           // answers, so reading the text immediately measures the network, not
           // the section - and reports "rendered almost nothing" for a screen
-          // that was about to render. The assertion below is unchanged.
+          // that was about to render. The rail's aria-current proves the pick
+          // landed, and the text must move on from the previous section's:
+          // body text alone is >=60 chars from the shell before any section
+          // chunk arrives, so length by itself would pass on the shell.
           let text = "";
+          let current = false;
           const deadline = Date.now() + 15_000;
           while (Date.now() < deadline) {
+            current = (await rail.nth(index).getAttribute("aria-current")) === "true";
             text = (await page.locator("body").innerText()).replace(/\s+/g, " ").trim();
-            if (text.length >= 60) break;
-            await page.waitForTimeout(250);
+            if (current && text.length >= 60 && text !== previous) break;
+            await page.waitForTimeout(100);
           }
-          if (text.length < 60) throw new Error(`/settings?section=${section} rendered almost nothing (${text.length} chars) after 15s`);
-          if (/application error|unhandled runtime error/i.test(text)) throw new Error(`/settings?section=${section} crashed`);
+          if (!current) throw new Error(`picking settings section ${section} never marked it current in the rail`);
+          if (text.length < 60 || text === previous) throw new Error(`settings section ${section} rendered almost nothing (${text.length} chars) after 15s`);
+          if (/application error|unhandled runtime error/i.test(text)) throw new Error(`settings section ${section} crashed`);
+          previous = text;
           walked.push(section);
         }
         const hard = hardErrors();
@@ -668,23 +690,32 @@ export const settingsSpec = {
         // chips, never that his instance reports these figures.
         const problems = [];
         const shots = [];
+        // One load, two viewports: the tablet pass resizes the mounted panel
+        // instead of booting the admin app a second time. What differs at
+        // 820 is layout and paint, which a resize re-runs honestly; a reload
+        // only re-proved the boot the desktop pass already proved. (19.5s
+        // on the dev CI run at 8d357a51, fourth-slowest flow, half of it
+        // the second boot plus fixed settles.)
+        let mounted = false;
         for (const [tag, size] of [["desktop", { width: 1280, height: 900 }], ["tablet", { width: 820, height: 1180 }]]) {
           await page.setViewportSize(size);
-          await page.goto(`${BASE}/admin/analytics`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-          // The Cloudflare section lives on the Performance tab, not on the
-          // default Platform usage tab: looking for it there is why the first
-          // run reported "no Cloudflare section" with the page rendering fine.
-          // The tab strip is a SegmentedControl: a role=radiogroup of
-          // role=radio buttons, so neither getByRole("tab") nor
-          // getByRole("button", {name}) matches it - the first version clicked
-          // nothing and reported the panel missing.
-          const perfTab = page.getByRole("radio", { name: /performance|الأداء/i }).first();
-          const clicked = await perfTab.click({ timeout: 15_000 }).then(() => true).catch(() => false);
-          if (!clicked) {
-            problems.push(`${tag}: the Performance tab could not be selected, so the Cloudflare section was never mounted`);
-            continue;
+          if (!mounted) {
+            await page.goto(`${BASE}/admin/analytics`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+            // The Cloudflare section lives on the Performance tab, not on the
+            // default Platform usage tab: looking for it there is why the first
+            // run reported "no Cloudflare section" with the page rendering fine.
+            // The tab strip is a SegmentedControl: a role=radiogroup of
+            // role=radio buttons, so neither getByRole("tab") nor
+            // getByRole("button", {name}) matches it - the first version clicked
+            // nothing and reported the panel missing.
+            const perfTab = page.getByRole("radio", { name: /performance|الأداء/i }).first();
+            const clicked = await perfTab.click({ timeout: 15_000 }).then(() => true).catch(() => false);
+            if (!clicked) {
+              problems.push(`${tag}: the Performance tab could not be selected, so the Cloudflare section was never mounted`);
+              continue;
+            }
+            mounted = true;
           }
-          await page.waitForTimeout(1200);
           const heading = page.getByText(/cloudflare/i).first();
           const found = await heading.waitFor({ timeout: 60_000 }).then(() => true).catch(() => false);
           if (!found) {
@@ -704,14 +735,10 @@ export const settingsSpec = {
             .first();
           const hasPanel = await panel.count();
           const section = hasPanel ? panel : page.locator('section:has-text("Cloudflare")').first();
-          // Evidence, not verdict: the whole section in one picture, for the
-          // report. It is deliberately NOT what the check reads - a section
-          // this tall cannot be photographed honestly in one shot (see below).
-          const path = `/tmp/e2e-ui-shots/admin-cloudflare-live-${tag}.png`;
-          await section.scrollIntoViewIfNeeded().catch(() => {});
-          await page.waitForTimeout(300);
-          await section.screenshot({ path }).catch(() => {});
-          shots.push(path);
+          // No whole-section picture: it was evidence, not verdict, and a
+          // section this tall cannot be photographed honestly in one shot
+          // (see below) - the per-block shots are the evidence, and the
+          // clipped whole-section capture only cost time.
 
           // PAINTED, one block at a time.
           //
@@ -763,7 +790,6 @@ export const settingsSpec = {
             // scrollIntoViewIfNeeded walks the nested scroll container, which is
             // what the earlier window.scrollBy loop could not do.
             await blockEl.scrollIntoViewIfNeeded().catch(() => {});
-            await page.waitForTimeout(250);
             const box = await blockEl.boundingBox();
             // In view, not merely scrolled. A block photographed below the fold
             // comes back as a blank strip - the exact failure this check exists

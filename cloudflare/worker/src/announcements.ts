@@ -143,7 +143,15 @@ export function parseExportRequest(raw: unknown): { ok: true; request: ExportReq
   const scope: ExportScope | null =
     r.scope === "pack" || r.scope === "deck" || r.scope === "due" || r.scope === "all" ? r.scope : null;
   if (!scope) return { ok: false, code: "invalid_scope" };
-  const scopeRef = typeof r.scopeRef === "string" && r.scopeRef ? r.scopeRef.slice(0, 128) : null;
+  // A ref past the stored ceiling is refused, never clipped: slice(0, 128)
+  // silently re-pointed the export at a different pack/deck whose id shares
+  // the prefix, and the queue dedupe then answered with that twin. Control
+  // characters are refused for the same reason ticket ids refuse them — a
+  // ref carrying one is not an id any pack or deck was issued.
+  const scopeRef = typeof r.scopeRef === "string" && r.scopeRef ? r.scopeRef : null;
+  if (scopeRef && (scopeRef.length > 128 || /[\u0000-\u001f\u007f]/.test(scopeRef))) {
+    return { ok: false, code: "invalid_scope_ref" };
+  }
   // `all` takes no ref; the other three are meaningless without one, and a
   // request that names a pack but no pack id would export the whole collection.
   if (scope === "all" && scopeRef) return { ok: false, code: "invalid_scope_ref" };

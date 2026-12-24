@@ -16,7 +16,9 @@
   *   a status change or a fresh admin reply raises one alert per thread.
  * - Announcements: admins publish `content-files/notifications/
  *   announcements.json` through the existing R2 upload endpoint; students
- *   fetch it through the existing public `/v1/content/` endpoint.
+ *   fetch it through `/v1/content/`, where the worker answers per reader —
+ *   a single-user (`targetUsername`) entry is only ever sent to that
+ *   account, never in the broadcast every guest can read.
  */
 
 import { readLocal, writeLocal } from "@/lib/osler/local";
@@ -122,7 +124,9 @@ export interface Announcement {
   body: string;
   bodyAr?: string;
   /** Optional single-user target (exact username, matched case-insensitively
-   *  on device). Absent/blank = broadcast to everyone. */
+   *  by the worker when it serves the file; the on-device match below is the
+   *  second line, for a cached copy from before an account switch).
+   *  Absent/blank = broadcast to everyone. */
   targetUsername?: string;
   createdAt: number;
 }
@@ -552,10 +556,11 @@ async function snapshotPackRoster(): Promise<PackRoster | null> {
  *  logs each one as a console error). */
 let announcementsMissingUntil = 0;
 const ANNOUNCEMENTS_MISSING_COOLDOWN_MS = 10 * 60 * 1000;
-/** Client-side freshness for the broadcast file: the worker serves it with
- *  `max-age=60` plus a 60s edge TTL, so a minute of staleness is invisible
- *  by design. Throttle to the same window — a focus/visibility storm (every
- *  alt-tab) must not become N network round trips. */
+/** Client-side freshness for the announcements file: the worker answers it
+ *  per reader with `no-store` (it can carry a single-user entry), so this
+ *  throttle is what bounds the poll — a minute of staleness is invisible by
+ *  design, and a focus/visibility storm (every alt-tab) must not become N
+ *  network round trips. */
 const ANNOUNCEMENTS_FETCH_THROTTLE_MS = 60_000;
 let announcementsLastFetchAt = 0;
 let announcementsLastEtag: string | null = null;
