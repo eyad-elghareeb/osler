@@ -289,6 +289,87 @@ export function filterManifestTree<T>(manifest: T, category: string, blocked: Se
   return { manifest: { ...(manifest as object), items } as T, filtered: true };
 }
 
+/**
+ * The edit-event feed, minus the packs this reader may not open.
+ *
+ * An event names its pack by uid; the manifest maps uid to path, and the
+ * path names the pack id the blocked set speaks. Two fail-closed rules:
+ * an event whose pack the manifest no longer lists is dropped (a
+ * withdrawn pack's title is not news for anyone), and a category whose
+ * manifest could not be read at all returns null — the caller answers a
+ * retryable 503 instead of guessing, because guessing here names paid
+ * packs to readers without a grant.
+ */
+export function filterBlockedEditEvents<T extends { category: string; pack_uid: string }>(
+  events: readonly T[],
+  blocked: ReadonlySet<string>,
+  pathsByCategory: ReadonlyMap<string, ReadonlyMap<string, string> | null>,
+): T[] | null {
+  const visible: T[] = [];
+  for (const event of events) {
+    const paths = pathsByCategory.get(event.category);
+    if (!paths) return null;
+    const path = paths.get(event.pack_uid);
+    if (!path) continue;
+    const packId = packIdFromContentPath(`${event.category}/${path}`);
+    if (packId && blocked.has(packId)) continue;
+    visible.push(event);
+  }
+  return visible;
+}
+
+/** What a uid-addressed read (the qbank choice stats) may be told. */
+export type UidPackVerdict =
+  | { verdict: "open"; packId: string | null }
+  | { verdict: "blocked"; packId: string }
+  | { verdict: "unknown"; packId: null }
+  | { verdict: "unavailable"; packId: null };
+
+/**
+ * May this reader open the pack a uid names, when the request carries no
+ * path — only the uid?
+ *
+ * The manifests map uid to path, and the path names the pack id the blocked
+ * set speaks, exactly as the edit-event feed resolves it. Three fail-closed
+ * rules, because the payload behind a uid (peer percentages) is the pack's
+ * contents in miniature:
+ *
+ * - a uid found in more than one category is judged by its worst mapping:
+ *   one blocked home refuses it, however free another home looks;
+ * - a category whose manifest could not be read makes the mapping
+ *   unavailable, not free — the uid could live there, behind the paywall,
+ *   and "could not look" is not "nothing to hide";
+ * - a uid no manifest publishes is unknown, not open: a withdrawn paid pack
+ *   leaves its counters behind, and its uid must not keep answering once
+ *   the manifest node is gone.
+ *
+ * An empty blocked set (staff, an entitled student, an instance that sells
+ * nothing) is open without consulting a manifest at all.
+ */
+export function packAccessForUid(
+  uid: string,
+  blocked: ReadonlySet<string>,
+  pathsByCategory: ReadonlyMap<string, ReadonlyMap<string, string> | null>,
+): UidPackVerdict {
+  if (!blocked.size) return { verdict: "open", packId: null };
+  let found: string | null = null;
+  let unavailable = false;
+  for (const [category, paths] of pathsByCategory) {
+    if (!paths) {
+      unavailable = true;
+      continue;
+    }
+    if (!paths.has(uid)) continue;
+    const path = paths.get(uid) ?? "";
+    const packId = packIdFromContentPath(`${category}/${path}`);
+    if (packId && blocked.has(packId)) return { verdict: "blocked", packId };
+    if (packId) found = packId;
+  }
+  if (unavailable) return { verdict: "unavailable", packId: null };
+  if (!found) return { verdict: "unknown", packId: null };
+  return { verdict: "open", packId: found };
+}
+
 /* ────────────────────────────── the bucket guard ─────────────────────────── */
 
 /** The pack a storage key belongs to, or null when the key is not a pack file

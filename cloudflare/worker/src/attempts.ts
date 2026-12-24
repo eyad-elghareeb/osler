@@ -248,6 +248,9 @@ export interface AttemptBatchResult {
  * `pack_scores`/`score_buckets`; later passes still store and fold their
  * new items. The first landing pass's percent is the counted one.
  *
+ * (The duplicates>0 heuristic #556 landed is subsumed: it cannot tell two
+ * concurrent first sends apart, and both would count.)
+ *
  * Sessions stored before migration 0057 have no marker: their first partial
  * replay after the migration counts once more (the old behaviour, not
  * worse), and the marker it lands stops every replay after that. Backfilling

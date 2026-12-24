@@ -17,10 +17,11 @@
  */
 import { beforeEach, describe, expect, it } from "vitest";
 import { env as testEnv } from "cloudflare:test";
-import { resetCacheFlags } from "../caching";
+import { clearR2JsonMemo, resetCacheFlags } from "../caching";
+import { clearQuestionStatsMemo } from "../analytics";
 import { invalidateWorkerPlan, __setWorkerPlanForTests } from "../worker-plan";
 import { clearPublishedCache } from "../search-index";
-import { paidGuardBucket } from "../pack-access";
+import { packAccessForUid, paidGuardBucket } from "../pack-access";
 import { EMPTY_BILLING, type BillingSettings } from "../entitlements";
 import { ACCESS_OPEN } from "../access";
 import { EMPTY_COHORTS } from "../tenant";
@@ -218,6 +219,8 @@ async function instance(config: string = CONFIG) {
   resetCacheFlags();
   invalidateWorkerPlan();
   clearPublishedCache();
+  clearR2JsonMemo();
+  clearQuestionStatsMemo();
   const content = makeContent(config, "tenants/default/");
   const env = makeEnv(db, content);
   await seed(db);
@@ -388,6 +391,96 @@ describe("the list-shaped answers", () => {
   });
 });
 
+/* ────────────────────────── the qbank stats door ────────────────────────── */
+
+/** Peer choice counters for the paid and free packs, above the min-sample
+ *  gate, so an ungated read has real percentages to leak (90/10 paid). */
+async function seedChoiceStats(db: D1Database) {
+  for (const table of ["question_choice_stats", "question_choice_stats_cache"]) {
+    await db.prepare(`DROP TABLE IF EXISTS ${table}`).run();
+  }
+  await db
+    .prepare(
+      `CREATE TABLE question_choice_stats (uid TEXT NOT NULL, qid TEXT NOT NULL, choice INTEGER NOT NULL, options_count INTEGER NOT NULL DEFAULT 0, count INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, PRIMARY KEY (uid, qid, choice))`,
+    )
+    .run();
+  await db
+    .prepare(
+      `CREATE TABLE question_choice_stats_cache (uid TEXT NOT NULL PRIMARY KEY, stats TEXT NOT NULL, percentages TEXT NOT NULL, computed_at INTEGER NOT NULL, source_max_updated INTEGER NOT NULL, min_sample INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID`,
+    )
+    .run();
+  const row = (uid: string, choice: number, count: number) =>
+    db
+      .prepare("INSERT INTO question_choice_stats (uid, qid, choice, options_count, count, updated_at) VALUES (?, 'q1', ?, 2, ?, ?)")
+      .bind(uid, choice, count, Date.now())
+      .run();
+  await row(PAID_UID, 0, 9);
+  await row(PAID_UID, 1, 1);
+  await row(FREE_UID, 0, 5);
+  await row(FREE_UID, 1, 5);
+}
+
+describe("the qbank stats door onto the same pack", () => {
+  it("refuses a guest and an unentitled student who know the paid pack uid", async () => {
+    const { db, env } = await instance();
+    await seedChoiceStats(db);
+
+    const guest = await mintGuestToken(env, undefined, "guest-aid", "default");
+    const asGuest = await call(env, `/v1/qbank/stats?uid=${PAID_UID}&g=${encodeURIComponent(guest!.token)}`);
+    expect(asGuest.status).toBe(403);
+    const guestBody = await asGuest.text();
+    expect(JSON.parse(guestBody)).toMatchObject({ code: "pack_needs_account" });
+    expect(guestBody).not.toContain("percentages");
+    expect(guestBody).not.toContain("90");
+
+    const free = await sessionToken(db, "u-free");
+    const asFree = await call(env, `/v1/qbank/stats?uid=${PAID_UID}`, { headers: { authorization: `Bearer ${free}` } });
+    expect(asFree.status).toBe(403);
+    const freeBody = await asFree.text();
+    expect(JSON.parse(freeBody)).toMatchObject({ code: "pack_requires_purchase" });
+    expect(freeBody).not.toContain("percentages");
+    expect(freeBody).not.toContain("90");
+  });
+
+  it("serves the paid pack's percentages to an entitled student and to staff", async () => {
+    const { db, env } = await instance();
+    await seedChoiceStats(db);
+    await db
+      .prepare("INSERT INTO entitlements (id, subject_type, subject_id, kind, item_key, source, granted_at) VALUES (?,?,?,?,?,?,?)")
+      .bind("e-stats", "user", "u-rich", "pack", PAID_PACK, "manual", Date.now())
+      .run();
+
+    const rich = await sessionToken(db, "u-rich");
+    const asRich = await call(env, `/v1/qbank/stats?uid=${PAID_UID}`, { headers: { authorization: `Bearer ${rich}` } });
+    expect(asRich.status).toBe(200);
+    expect(await asRich.text()).toContain("90");
+
+    const staff = await sessionToken(db, "u-staff", "admin");
+    const asStaff = await call(env, `/v1/qbank/stats?uid=${PAID_UID}`, { headers: { authorization: `Bearer ${staff}` } });
+    expect(asStaff.status).toBe(200);
+    expect(await asStaff.text()).toContain("90");
+  });
+
+  it("still serves a free pack's percentages to a guest", async () => {
+    const { db, env } = await instance();
+    await seedChoiceStats(db);
+    const guest = await mintGuestToken(env, undefined, "guest-aid", "default");
+    const res = await call(env, `/v1/qbank/stats?uid=${FREE_UID}&g=${encodeURIComponent(guest!.token)}`);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("percentages");
+  });
+
+  it("does not serve stats for a uid no manifest publishes, on a selling instance", async () => {
+    // A withdrawn paid pack leaves its counters behind; its uid must not
+    // keep answering just because the manifest node is gone.
+    const { db, env } = await instance();
+    await seedChoiceStats(db);
+    const guest = await mintGuestToken(env, undefined, "guest-aid", "default");
+    const res = await call(env, `/v1/qbank/stats?uid=pk-withdrawn&g=${encodeURIComponent(guest!.token)}`);
+    expect(res.status).toBe(404);
+  });
+});
+
 /* ─────────────────────────── the public config view ─────────────────────── */
 
 describe("the public config", () => {
@@ -499,6 +592,38 @@ describe("the bucket guard", () => {
       reader: async () => ({ kind: "anonymous", userId: null, role: null, cohort: null }),
     });
     expect(guarded).toBe(content.bucket);
+  });
+});
+
+/* ──────────────────────── unit: the uid verdict ─────────────────────────── */
+
+describe("packAccessForUid", () => {
+  const blocked = new Set([PAID_PACK]);
+  const paths = (entries: [string, Map<string, string> | null][]) => new Map(entries);
+
+  it("judges a uid by its worst mapping across categories", () => {
+    const verdict = packAccessForUid(PAID_UID, blocked, paths([
+      ["flashcard", new Map([[PAID_UID, "free-deck"]])],
+      ["qbank", new Map([[PAID_UID, "paid-pack"]])],
+    ]));
+    expect(verdict).toEqual({ verdict: "blocked", packId: PAID_PACK });
+  });
+
+  it("fails closed when a manifest could not be read, even for a free mapping", () => {
+    expect(packAccessForUid(FREE_UID, blocked, paths([
+      ["qbank", new Map([[FREE_UID, "free-pack"]])],
+      ["library", null],
+    ]))).toEqual({ verdict: "unavailable", packId: null });
+  });
+
+  it("calls an unpublished uid unknown and a free pack open", () => {
+    const maps = paths([["qbank", new Map([[FREE_UID, "free-pack"]])]]);
+    expect(packAccessForUid("pk-gone", blocked, maps)).toEqual({ verdict: "unknown", packId: null });
+    expect(packAccessForUid(FREE_UID, blocked, maps)).toEqual({ verdict: "open", packId: FREE_PACK });
+  });
+
+  it("is open without a manifest when nothing is blocked", () => {
+    expect(packAccessForUid(PAID_UID, new Set(), paths([["qbank", null]]))).toEqual({ verdict: "open", packId: null });
   });
 });
 

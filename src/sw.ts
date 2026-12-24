@@ -215,7 +215,7 @@ const guestKeyStrip = {
 function isNeverStore(res: Response): boolean {
   if (res.headers.get("x-osler-paid") === "1") return true;
   const cc = res.headers.get("cache-control") ?? "";
-  return /(?:^|,)\s*no-store\b/.test(cc);
+  return /(?:^|,)\s*no-store\b/i.test(cc);
 }
 
 const cacheableResponse = withWireSanitizer({
