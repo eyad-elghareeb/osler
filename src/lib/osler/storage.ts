@@ -46,7 +46,7 @@ import {
 } from "./srs";
 import { ARTICLE_BOOKMARKS_KEY, articleBookmarks, readBookmarkState } from "./article-bookmarks";
 import { annotationsStore } from "./annotations-store";
-import { mergeNotesWithConflicts } from "./notes-merge";
+import { mergeNotesWithConflicts, normalizeNoteFolderRecord, normalizeNoteRecord } from "./notes-merge";
 import type { Annotation } from "./annotations";
 import { VIDEO_WATCH_EVENT, videoWatch } from "./video-watch";
 import { parseSavedEpubPosition, type SavedEpubPosition } from "./epub/position";
@@ -1846,8 +1846,9 @@ export const storage = {
       const current = await ensureFoldersCache();
       const byId = new Map(current.map((f) => [f.id, f]));
       let changed = false;
-      for (const incoming of foldersArr) {
-        if (!incoming || typeof incoming !== "object" || typeof incoming.id !== "string") continue;
+      for (const rawIncoming of foldersArr) {
+        const incoming = normalizeNoteFolderRecord<NoteFolderRecord>(rawIncoming);
+        if (!incoming) continue;
         if (!isSafeImportKey(incoming.id)) continue;
         const local = byId.get(incoming.id);
         if (!local || (incoming.updatedAt ?? 0) > (local.updatedAt ?? 0)) {
@@ -2730,7 +2731,14 @@ async function idbGetAllFolders(): Promise<NoteFolderRecord[]> {
     const tx = db.transaction("noteFolders", "readonly");
     const store = tx.objectStore("noteFolders");
     const req = store.getAll();
-    req.onsuccess = () => resolve((req.result ?? []) as NoteFolderRecord[]);
+    // Coerce at the boundary: one malformed stored folder (a non-string
+    // name from a buggy client or a hand-edited backup) must not crash
+    // the Notes screen on every visit. See notes-merge.ts.
+    req.onsuccess = () => resolve(
+      (req.result ?? [])
+        .map((f) => normalizeNoteFolderRecord<NoteFolderRecord>(f))
+        .filter((f): f is NoteFolderRecord => f !== null),
+    );
     req.onerror = () => reject(req.error);
   });
 }
@@ -2895,7 +2903,12 @@ async function idbGetAllNotesOnce(): Promise<NoteRecord[]> {
     const tx = db.transaction("notes", "readonly");
     const store = tx.objectStore("notes");
     const req = store.getAll();
-    req.onsuccess = () => resolve((req.result ?? []) as NoteRecord[]);
+    // Coerce at the boundary, same reason as idbGetAllFolders above.
+    req.onsuccess = () => resolve(
+      (req.result ?? [])
+        .map((n) => normalizeNoteRecord<NoteRecord>(n))
+        .filter((n): n is NoteRecord => n !== null),
+    );
     req.onerror = () => reject(req.error);
   });
 }

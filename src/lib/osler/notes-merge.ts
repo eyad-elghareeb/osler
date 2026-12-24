@@ -37,6 +37,102 @@ function isLive(note: MergeableNote): boolean {
   return note.deletedAt == null;
 }
 
+/* ── Record normalization (the storage boundary) ─────────────────────
+ *
+ * Note and folder records arrive from IndexedDB, cloud sync, and backup
+ * imports — none of which guarantee the shape the UI casts them to. One
+ * malformed record (a `tags` object from a buggy client, a folder `name`
+ * that is not a string) used to crash the whole Notes screen on every
+ * visit, retry included, because the bad record was still there. Every
+ * record is therefore coerced here, at each entry point: good text
+ * survives verbatim, bad fields read as empty/unfiled/epoch, a record
+ * without a usable id is dropped, and a non-numeric tombstone never
+ * deletes a live note. Unknown extra fields ride through untouched so a
+ * newer client's fields survive an older client's merge. */
+
+function asText(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return "";
+}
+
+function asEpoch(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function asOptionalText(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+/** Coerce one untrusted value into a note record, or null if it has no id. */
+export function normalizeNoteRecord<T extends MergeableNote>(raw: unknown): T | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.id !== "string" || r.id.length === 0) return null;
+  // Already clean: return the record itself so merge callers comparing by
+  // identity do not rewrite every note on every sync.
+  if (
+    typeof r.title === "string" && typeof r.body === "string" &&
+    Array.isArray(r.tags) && r.tags.every((t) => typeof t === "string") &&
+    asEpoch(r.createdAt) === r.createdAt && asEpoch(r.updatedAt) === r.updatedAt &&
+    (r.deletedAt === undefined || (typeof r.deletedAt === "number" && r.deletedAt > 0)) &&
+    (r.folderId === undefined || r.folderId === null || typeof r.folderId === "string") &&
+    [r.packUid, r.packTitle, r.engine, r.itemId, r.conflictOf].every((v) => v === undefined || typeof v === "string") &&
+    (r.questionIdx === undefined || (typeof r.questionIdx === "number" && Number.isFinite(r.questionIdx)))
+  ) return raw as T;
+  const deletedAt = asEpoch(r.deletedAt);
+  return {
+    ...r,
+    id: r.id,
+    title: asText(r.title),
+    body: asText(r.body),
+    tags: Array.isArray(r.tags) ? r.tags.filter((t): t is string => typeof t === "string") : [],
+    packUid: asOptionalText(r.packUid),
+    packTitle: asOptionalText(r.packTitle),
+    questionIdx: typeof r.questionIdx === "number" && Number.isFinite(r.questionIdx) ? r.questionIdx : undefined,
+    engine: asOptionalText(r.engine),
+    itemId: asOptionalText(r.itemId),
+    folderId: typeof r.folderId === "string" && r.folderId.length > 0 ? r.folderId : null,
+    createdAt: asEpoch(r.createdAt),
+    updatedAt: asEpoch(r.updatedAt),
+    deletedAt: deletedAt > 0 ? deletedAt : undefined,
+    conflictOf: asOptionalText(r.conflictOf),
+  } as unknown as T;
+}
+
+/** The fields a note folder needs. Structural, so it works on NoteFolderRecord. */
+export interface MergeableNoteFolder {
+  id: string;
+  name: string;
+  parentId: string | null;
+  createdAt: number;
+  updatedAt: number;
+  deletedAt?: number;
+}
+
+/** Coerce one untrusted value into a folder record, or null if it has no id. */
+export function normalizeNoteFolderRecord<T extends MergeableNoteFolder>(raw: unknown): T | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.id !== "string" || r.id.length === 0) return null;
+  if (
+    typeof r.name === "string" &&
+    (r.parentId === null || typeof r.parentId === "string") &&
+    asEpoch(r.createdAt) === r.createdAt && asEpoch(r.updatedAt) === r.updatedAt &&
+    (r.deletedAt === undefined || (typeof r.deletedAt === "number" && r.deletedAt > 0))
+  ) return raw as T;
+  const deletedAt = asEpoch(r.deletedAt);
+  return {
+    ...r,
+    id: r.id,
+    name: asText(r.name),
+    parentId: typeof r.parentId === "string" && r.parentId.length > 0 ? r.parentId : null,
+    createdAt: asEpoch(r.createdAt),
+    updatedAt: asEpoch(r.updatedAt),
+    deletedAt: deletedAt > 0 ? deletedAt : undefined,
+  } as unknown as T;
+}
+
 /**
  * Merge `incoming` over `current`, keeping the losing text as a conflicted copy.
  *
@@ -50,12 +146,14 @@ export function mergeNotesWithConflicts<T extends MergeableNote>(
 ): NotesMergeResult<T> {
   const byId = new Map<string, T>();
   for (const note of current) {
-    if (note && typeof note === "object" && typeof note.id === "string") byId.set(note.id, note);
+    const normalized = normalizeNoteRecord<T>(note);
+    if (normalized) byId.set(normalized.id, normalized);
   }
   const conflicts: T[] = [];
 
-  for (const inc of incoming) {
-    if (!inc || typeof inc !== "object" || typeof inc.id !== "string") continue;
+  for (const rawInc of incoming) {
+    const inc = normalizeNoteRecord<T>(rawInc);
+    if (!inc) continue;
     const existing = byId.get(inc.id);
     if (!existing) {
       byId.set(inc.id, inc);
