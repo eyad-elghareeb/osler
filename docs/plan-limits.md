@@ -59,6 +59,7 @@ decision is `shouldAutoPrime` in
 | `staleUploadAbortLimit` | Abandoned multipart uploads aborted per cron run | 100 | 400 |
 | `pruneRowsPerRun` | Rows each retention sweep deletes per cron run, per table | 500 | 2,000 |
 | `searchRowsWrittenPerPass` | Billed D1 rows one search-index refresh pass may write | 3,000/pass | 25,000/pass |
+| `bankBackfillRowsWrittenPerPass` | Billed D1 rows one question-bank backfill apply may write | 3,000/pass | 25,000/pass |
 
 ## Why these numbers
 
@@ -93,6 +94,13 @@ notice (login, sync, content):
   repeated the same rebuild the next hour without ever completing.
   `SEARCH_ROWS_WRITTEN_PER_PASS` in wrangler `[vars]` overrides the plan value
   (clamped to 100–100,000).
+- `bankBackfillRowsWrittenPerPass` is the same bound for one question-bank
+  backfill apply, at the same numbers. The apply used to insert row by row
+  with no bound: a 7,800-question pack billed ~39K rows in one click and
+  died on the subrequest wall part-way, answering 500 over a half-done
+  import. Inserts now batch and charge the real `meta.rows_written`; a pass
+  that hits the cap stops partial, reports `remaining`, and the dialog
+  re-previews exactly the delta so continuing is one more confirm.
 - `rateMultiplier` widens the capacity buckets, which exist to protect a free
   account's invocation and row budgets. A paid instance carries more of both. The
   per-bucket values themselves are in `cloudflare/worker/src/rate-buckets.ts`.

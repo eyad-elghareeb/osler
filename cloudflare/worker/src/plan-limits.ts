@@ -76,6 +76,15 @@ export interface PlanLimits {
    *  hourly passes while leaving the rest of the free day's 100K for login,
    *  sync and content. `SEARCH_ROWS_WRITTEN_PER_PASS` overrides it. */
   searchRowsWrittenPerPass: number;
+  /** Billed D1 rows one question-bank backfill apply may write. Same
+   *  numbers as the search pass, for the same reason: an apply that
+   *  inserts a whole 7,800-question pack in one request bills ~5 rows
+   *  per question (~39K, over a third of the free day) and dies on the
+   *  subrequest wall part-way, leaving the admin a 500 over a half-done
+   *  import. A bounded apply stops partial, reports what remains, and
+   *  the next preview/apply writes only the delta (dedupe makes the
+   *  resume exact). */
+  bankBackfillRowsWrittenPerPass: number;
 }
 
 /** Today's numbers, unchanged: an instance that never sets the flag must behave
@@ -102,6 +111,7 @@ export const FREE_LIMITS: PlanLimits = {
   staleUploadAbortLimit: 100,
   pruneRowsPerRun: 500,
   searchRowsWrittenPerPass: 3_000,
+  bankBackfillRowsWrittenPerPass: 3_000,
 };
 
 /** The same knobs where the plan actually carries the budget. Sum of the daily
@@ -126,6 +136,7 @@ export const PAID_LIMITS: PlanLimits = {
   staleUploadAbortLimit: 400,
   pruneRowsPerRun: 2_000,
   searchRowsWrittenPerPass: 25_000,
+  bankBackfillRowsWrittenPerPass: 25_000,
 };
 
 /** The effective limits for this instance. `isPaidPlan()` is a memory read of
@@ -159,4 +170,5 @@ export const PLAN_LIMIT_NAMES: Array<{ key: keyof PlanLimits; label: string }> =
   { key: "staleUploadAbortLimit", label: "Abandoned uploads aborted per cron run" },
   { key: "pruneRowsPerRun", label: "Rows pruned per cron run, per table" },
   { key: "searchRowsWrittenPerPass", label: "Search-index rows written per refresh pass" },
+  { key: "bankBackfillRowsWrittenPerPass", label: "Question-bank backfill rows written per apply" },
 ];

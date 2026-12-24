@@ -99,6 +99,8 @@ export const enAdmin = {
     "admin.banks.backfill.confirmHint": "The preview is re-checked when you confirm; if the bank changed, nothing is written and you see the new plan.",
     "admin.banks.backfill.applied": "Inserted {n} questions",
     "admin.banks.backfill.appliedBody": "{skipped} were already there, {failed} could not be inserted.",
+    "admin.banks.backfill.appliedPartial": "Inserted {n} questions; {remaining} remain",
+    "admin.banks.backfill.appliedPartialBody": "This pass stopped at the database write budget so one import cannot burn the day. The preview below is the remaining delta — confirm again to continue.",
     "admin.banks.backfill.pdfReviewLabel": "PDF import review",
     "admin.banks.backfill.reason.source_id": "already in this bank",
     "admin.banks.backfill.reason.fingerprint": "the same question is already in this bank",

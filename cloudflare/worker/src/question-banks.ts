@@ -611,18 +611,23 @@ async function updateBank(ctx: QuestionBankCtx, id: string): Promise<Response> {
 }
 
 /** Every identity a bank already holds, for duplicate detection. Read in pages
- *  so a large bank does not hit a statement limit. */
+ *  so a large bank does not hit a statement limit. Keyset pages, not OFFSET:
+ *  OFFSET re-reads every skipped row on each page, so reading a 7,812-row
+ *  bank billed ~67,800 rows read instead of ~7,800 (measured on a local D1:
+ *  7,000 vs 2,001 for 2,000 rows) — and preview and apply each pay it. */
 async function existingQuestions(db: D1Database, tableName: string): Promise<ExistingQuestion[]> {
   if (!QUESTION_BANK_TABLE_PATTERN.test(tableName)) return [];
   const out: ExistingQuestion[] = [];
   const page = 500;
   try {
-    for (let offset = 0; ; offset += page) {
+    let lastRowid = 0;
+    for (;;) {
       const rows = await db
-        .prepare(`SELECT source_id, stem, options FROM ${tableName} ORDER BY rowid LIMIT ? OFFSET ?`)
-        .bind(page, offset)
-        .all<{ source_id: string | null; stem: string; options: string }>();
+        .prepare(`SELECT rowid AS rid, source_id, stem, options FROM ${tableName} WHERE rowid > ? ORDER BY rowid LIMIT ?`)
+        .bind(lastRowid, page)
+        .all<{ rid: number; source_id: string | null; stem: string; options: string }>();
       const batch = rows.results ?? [];
+      if (batch.length) lastRowid = Number(batch[batch.length - 1].rid);
       for (const r of batch) {
         let options: string[] = [];
         try {
@@ -736,61 +741,99 @@ async function backfill(ctx: QuestionBankCtx, id: string, apply: boolean): Promi
   }
 
   const nowMs = ctx.now();
+  // Batched and bounded, like the search refresh (PR #551): one .run() per
+  // question spent a subrequest each, so a large pack died on the free
+  // invocation wall part-way and answered 500 over a half-done import, and
+  // nothing bounded the billed rows (~5 per question with indexes: a
+  // 7,800-question pack is ~39K rows, over a third of the free day, in one
+  // click). Inserts now run in batches of 40 charged at the real
+  // meta.rows_written against the per-pass cap; a pass that hits the cap
+  // stops partial and reports `remaining`, and the next preview/apply
+  // writes only the delta because dedupe already knows what landed.
+  const writeCap = planLimits().bankBackfillRowsWrittenPerPass;
+  const insertStmt = bankDb.prepare(
+    `INSERT INTO ${row.table_name}
+      (id, source_id, source_bank, source_platform, source_imported_at, source_original_id, source_content_hash, parent_q_id, question_type, item_index,
+       stem, options, correct, multiple, min_select, max_select, scoring, explanation, tags, difficulty, chapter, exhibits,
+       ppl_taken, corr_taken, source_pass_rate, source_difficulty, choice_stats, status, created_at, updated_at, updated_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
   let inserted = 0;
-  for (const q of plan.toInsert) {
-    const questionId = `q-${crypto.randomUUID()}`;
-    await bankDb
-      .prepare(
-        `INSERT INTO ${row.table_name}
-          (id, source_id, source_bank, source_platform, source_imported_at, source_original_id, source_content_hash, parent_q_id, question_type, item_index,
-           stem, options, correct, multiple, min_select, max_select, scoring, explanation, tags, difficulty, chapter, exhibits,
-           ppl_taken, corr_taken, source_pass_rate, source_difficulty, choice_stats, status, created_at, updated_at, updated_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        questionId,
-        q.id ?? null,
-        loaded.sourceBank,
-        body?.source?.platform ?? null,
-        nowMs,
-        q.originalId ?? null,
-        q.contentHash ?? null,
-        q.parentQId ?? null,
-        Number(q.questionType ?? 0),
-        Number(q.itemIndex ?? 0),
-        q.stem,
-        JSON.stringify(q.options ?? []),
-        JSON.stringify(q.correct ?? []),
-        (q.correct ?? []).length > 1 ? 1 : 0,
-        null,
-        null,
-        null,
-        q.explanation ?? null,
-        q.tags ? JSON.stringify(q.tags) : null,
-        q.difficulty ?? null,
-        q.chapter ?? null,
-        null,
-        q.pplTaken ?? null,
-        q.corrTaken ?? null,
-        q.sourcePassRate ?? null,
-        q.sourceDifficulty ?? null,
-        q.choiceStats ? JSON.stringify(q.choiceStats) : null,
-        q.status ?? "draft",
-        nowMs,
-        nowMs,
-        ctx.userId,
-      )
-      .run();
-    inserted += 1;
+  let rowsWritten = 0;
+  const BATCH_SIZE = 40;
+  // Estimated billed rows per question (row + PK index + status index,
+  // plus the two legacy indexes on banks created before they were
+  // dropped from the table builder). The estimate only sizes the chunk
+  // before it runs; the ledger is charged the real rows_written.
+  const ESTIMATE_PER_QUESTION = 5;
+  while (inserted < plan.toInsert.length) {
+    const remainingBudget = writeCap - rowsWritten;
+    if (remainingBudget <= 0 && inserted > 0) break;
+    const size = Math.min(
+      BATCH_SIZE,
+      plan.toInsert.length - inserted,
+      Math.max(1, Math.floor(remainingBudget / ESTIMATE_PER_QUESTION)),
+    );
+    const chunk = plan.toInsert.slice(inserted, inserted + size);
+    const results = await bankDb.batch(
+      chunk.map((q) =>
+        insertStmt.bind(
+          `q-${crypto.randomUUID()}`,
+          q.id ?? null,
+          loaded.sourceBank,
+          body?.source?.platform ?? null,
+          nowMs,
+          q.originalId ?? null,
+          q.contentHash ?? null,
+          q.parentQId ?? null,
+          Number(q.questionType ?? 0),
+          Number(q.itemIndex ?? 0),
+          q.stem,
+          JSON.stringify(q.options ?? []),
+          JSON.stringify(q.correct ?? []),
+          (q.correct ?? []).length > 1 ? 1 : 0,
+          null,
+          null,
+          null,
+          q.explanation ?? null,
+          q.tags ? JSON.stringify(q.tags) : null,
+          q.difficulty ?? null,
+          q.chapter ?? null,
+          null,
+          q.pplTaken ?? null,
+          q.corrTaken ?? null,
+          q.sourcePassRate ?? null,
+          q.sourceDifficulty ?? null,
+          q.choiceStats ? JSON.stringify(q.choiceStats) : null,
+          q.status ?? "draft",
+          nowMs,
+          nowMs,
+          ctx.userId,
+        ),
+      ),
+    );
+    for (const result of results as any[]) {
+      const billed = result?.meta?.rows_written;
+      rowsWritten += typeof billed === "number" && Number.isFinite(billed) ? billed : ESTIMATE_PER_QUESTION;
+    }
+    inserted += chunk.length;
   }
+  const remaining = plan.toInsert.length - inserted;
   if (inserted > 0) invalidateBankCount(row.db_binding, row.table_name);
   await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_backfill", row.id, {
     source: loaded.sourceBank,
     inserted,
+    remaining,
+    rowsWritten,
     skipped: plan.skipped.length,
     failed: plan.failed.length,
   }, ctx.log);
-  return ctx.json({ applied: { inserted, skipped: plan.skipped.length, failed: plan.failed.length, signature: plan.signature } }, 200, ctx.origin, ctx.log);
+  return ctx.json(
+    { applied: { inserted, remaining, complete: remaining === 0, rowsWritten, skipped: plan.skipped.length, failed: plan.failed.length, signature: plan.signature } },
+    200,
+    ctx.origin,
+    ctx.log,
+  );
 }
 
 /** One row of a bank's question table, in the shape the editor speaks. */

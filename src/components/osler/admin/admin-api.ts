@@ -643,7 +643,7 @@ export const adminApi = {
   questionBankUpdateQuestion: (id: string, questionId: string, body: BankQuestionInput) =>
                                                     req<{ question: BankQuestion }>(`/v1/admin/question-banks/${encodeURIComponent(id)}/questions/${encodeURIComponent(questionId)}`, "PATCH", body),
   questionBankBackfillApply: (id: string, body: BackfillRequest & { signature: string }) =>
-                                                    req<{ applied: { inserted: number; skipped: number; failed: number; signature: string } }>(`/v1/admin/question-banks/${encodeURIComponent(id)}/backfill/apply`, "POST", body),
+                                                    req<{ applied: { inserted: number; remaining: number; complete: boolean; rowsWritten: number; skipped: number; failed: number; signature: string } }>(`/v1/admin/question-banks/${encodeURIComponent(id)}/backfill/apply`, "POST", body),
 
   /** Cohorts this instance knows, and the one this request resolved to.
    *  `current` is the host's cohort - the default the control must start on. */
