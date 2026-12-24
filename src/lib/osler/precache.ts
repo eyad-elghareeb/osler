@@ -1,5 +1,5 @@
 
-import { isConstrainedDevice } from "@/lib/osler/performance";
+import { isConstrainedDevice, isDataSaverConnection } from "@/lib/osler/performance";
 
 /**
  * Osler Background Precaching Engine
@@ -14,16 +14,19 @@ import { isConstrainedDevice } from "@/lib/osler/performance";
  *     to discover them) plus a bounded parse of each route shell.
  *   - Everything goes through ONE PRECACHE_APP_SHELL message; the worker
  *     fetches sequentially and skips URLs already cached.
- *   - Data Saver (`navigator.connection.saveData`) skips chunks/manifests
+ *   - Data Saver (`saveData`, or a slow-2g/2g link — `isDataSaverConnection`,
+ *     the same gate the app-shell idle warm-up uses) skips chunks/manifests
  *     and warms route shells only.
  *   - Explicit pack downloads (useContentCache) remain the only path that
  *     pins pack bodies offline; this engine never bulk-downloads content.
  */
 
-/** Small assets required for PWA identity and first-run configuration. */
+/** Small assets required for PWA identity and the offline fallback. The
+ *  instance config is deliberately absent: it is baked into the bundle at
+ *  build time and stripped from the export, so warming `/osler.config.json`
+ *  only ever fetched a 404 on a deployed instance. */
 export const CORE_STATIC_ASSETS = [
   "/manifest.webmanifest",
-  "/osler.config.json",
   "/offline.html",
   "/assets/favicon.png",
   "/assets/icons/icon-192.png",
@@ -276,9 +279,7 @@ export async function startBackgroundPrecaching(options?: { force?: boolean }): 
     runOnIdle(() => {
       void (async () => {
         try {
-          const saveData =
-            typeof navigator !== "undefined" &&
-            (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true;
+          const saveData = isDataSaverConnection();
           // Route shells are kilobytes and the exact surface the iPad "empty
           // page" report was about — warm all of them on every tier.
           // Constrained devices still skip chunks/manifests below.

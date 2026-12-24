@@ -12,7 +12,7 @@
 // ---------------------------------------------------------------------------
 
 export interface PlanCardInput {
-  plan: { name: string; answersPerDay: number; storageBytes: number | null; expiresAt: number | null } | null;
+  plan: { name: string; answersPerDay: number; voiceMinutesPerDay?: number | null; storageBytes: number | null; expiresAt: number | null } | null;
   ai: { answersPerDay: number; answersUsedToday: number; tokensPerDay: number } | null;
   storage: { usedBytes: number; limitBytes: number } | null;
   packs: string[];
@@ -26,6 +26,7 @@ export type PlanCardView =
       name: string;
       answersPerDay: number;
       answersUsed: number;
+      voiceMinutesPerDay: number | null;
       storage: { usedBytes: number; limitBytes: number } | null;
       expiresAt: number | null;
     }
@@ -47,6 +48,7 @@ export function planCardView(loaded: boolean, state: PlanCardInput | null): Plan
       name: state.plan.name,
       answersPerDay: state.ai?.answersPerDay ?? state.plan.answersPerDay,
       answersUsed: state.ai?.answersUsedToday ?? 0,
+      voiceMinutesPerDay: state.plan.voiceMinutesPerDay ?? null,
       storage: state.storage,
       expiresAt: state.plan.expiresAt,
     };

@@ -50,6 +50,26 @@ export function subscribeLowPowerMode(listener: () => void): () => void {
 }
 
 /**
+ * The user (Data Saver) or the link itself (slow-2g / 2g) has said bytes are
+ * expensive. This is the one gate speculative network work checks by name —
+ * the app-shell idle warm-up and the precache chunk sweep — rather than each
+ * restating the `navigator.connection` shape. It is deliberately narrower
+ * than the minimal tier: a low-memory tablet on fast Wi-Fi still warms its
+ * route shells, and a capable phone on 2g still keeps its motion.
+ */
+export function isDataSaverConnection(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const connection = (navigator as Navigator & {
+    connection?: { effectiveType?: string; saveData?: boolean };
+  }).connection;
+  return (
+    connection?.saveData === true ||
+    connection?.effectiveType === "slow-2g" ||
+    connection?.effectiveType === "2g"
+  );
+}
+
+/**
  * Which tier this device starts on. It is a starting point, not a verdict: the
  * user's own switches beat it (see motion.ts and blur-effects.ts), and Low
  * Power Mode is a manual override that forces the lowest tier.
@@ -63,18 +83,8 @@ export function getPerformanceTier(): PerformanceTier {
   if (typeof navigator === "undefined") return "full";
   if (isLowPowerModeEnabled()) return "minimal";
 
-  const nav = navigator as Navigator & {
-    deviceMemory?: number;
-    connection?: {
-      effectiveType?: string;
-      saveData?: boolean;
-    };
-  };
-  const connection = nav.connection;
-  const constrainedNetwork =
-    connection?.saveData === true ||
-    connection?.effectiveType === "slow-2g" ||
-    connection?.effectiveType === "2g";
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  const constrainedNetwork = isDataSaverConnection();
   const lowMemory = nav.deviceMemory !== undefined && nav.deviceMemory <= 2;
   const fewCores = nav.hardwareConcurrency !== undefined && nav.hardwareConcurrency <= 4;
   // Firefox on Android does not expose deviceMemory. Use the model string for

@@ -41,7 +41,7 @@ export interface QuestionBankRow {
    *  is 'default', which is the cohort the bare host resolves to. */
   cohort_id: string;
   /** The pack whose entitlement unlocks this bank, or null for a bank open
-   *  to its whole cohort. Set by an admin; see migration 0049. */
+   *  to its whole cohort. Set by an admin; see migration 0050. */
   paid_pack_id: string | null;
 }
 
@@ -192,7 +192,7 @@ export async function ensureQuestionBankSchema(db: D1Database): Promise<void> {
   // Slug uniqueness is per cohort, not global: the same word in two batches is
   // two banks. Same shape the migration builds, so a fresh instance and a
   // migrated one cannot disagree.
-  // A registry created before migration 0049 has no paid column yet.
+  // A registry created before migration 0050 has no paid column yet.
   await db.prepare("ALTER TABLE question_banks ADD COLUMN paid_pack_id TEXT").run().catch(() => {});
   await db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS question_banks_cohort_slug ON question_banks(cohort_id, slug)").run();
   await db.prepare("CREATE INDEX IF NOT EXISTS question_banks_cohort_status ON question_banks(cohort_id, status, created_at DESC)").run();
@@ -316,7 +316,7 @@ interface CreateBody {
  *  use, so one grant unlocks the pack and the bank built from it. */
 /**
  * Run a registry write that names `paid_pack_id`, healing a database that
- * has not met migration 0049 yet. A Worker deployed ahead of its migrations
+ * has not met migration 0050 yet. A Worker deployed ahead of its migrations
  * must not 500 every bank create/update until an operator runs them; the
  * column is additive and nullable, so adding it here is the same change the
  * migration makes. Only the missing-column failure retries — anything else

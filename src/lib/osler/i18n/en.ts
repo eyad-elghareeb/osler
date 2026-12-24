@@ -3781,6 +3781,7 @@ export const en = {
     "ai.instance.allowanceSpend": "You have used today's allowance of ${usd}. It resets at {time}.",
     "settings.plan.title": "Your plan",
     "settings.plan.answers": "{used} of {total} answers used today",
+    "settings.plan.voice": "Includes {minutes} voice minutes a day",
     "settings.plan.storage": "{used} MB of {total} MB storage used",
     "settings.plan.until": "Until {date}",
     "settings.plan.noEnd": "No end date",

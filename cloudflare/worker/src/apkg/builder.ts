@@ -1,0 +1,460 @@
+/**
+ * The .apkg export builder: claims queued `apkg_exports` rows, joins the
+ * student's own flashcard state (the synced `flashcards` document) to the
+ * flashcard content they are entitled to, writes a real Anki package, and
+ * stores it in R2 for seven days.
+ *
+ * Product limits (owner-approved): at most 5,000 cards, at most 50MB of
+ * bundled media, download expires seven days after the build. An export that
+ * would exceed a limit fails with a named error instead of silently
+ * truncating — the student narrows the scope and retries.
+ *
+ * Entitlement is checked twice: packs the student may not open are dropped
+ * at build time, and the download route re-checks the recorded source packs
+ * so a revoked grant cannot keep serving the file until expiry.
+ */
+import type { Env } from "../env";
+import { packIdFromContentPath } from "../entitlements";
+import { blockedPacksFor } from "../pack-access";
+import { withScope } from "../request-scope";
+import { isStaffRole } from "../roles";
+import { getDocument } from "../sync-store";
+import { refreshWorkerPlan } from "../worker-plan";
+import { buildApkg, type ApkgMedia, type ApkgNote } from "./collection";
+
+export const APKG_MAX_CARDS = 5000;
+export const APKG_MAX_MEDIA_BYTES = 50 * 1024 * 1024;
+export const APKG_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
+const STALE_BUILD_MS = 30 * 60 * 1000;
+
+export interface ApkgExportRow {
+  id: string;
+  user_id: string;
+  cohort_id: string;
+  semester_id: string | null;
+  scope: string;
+  scope_ref: string | null;
+  status: string;
+  r2_key: string | null;
+  bytes: number | null;
+  card_count: number | null;
+  media_count: number | null;
+  error: string | null;
+  created_at: number;
+  ready_at: number | null;
+  expires_at: number | null;
+  include_media: number | null;
+  source_packs: string | null;
+  claimed_at: number | null;
+}
+
+class ExportFailure extends Error {
+  constructor(readonly code: string) {
+    super(code);
+  }
+}
+
+/* ── content shapes (the published flashcard packs) ──────────────────── */
+
+interface ManifestNode {
+  uid?: string;
+  title?: string;
+  path?: string;
+  files?: string[];
+  tags?: string[];
+  itemCount?: number;
+  items?: ManifestNode[];
+}
+
+interface PackLeaf {
+  uid: string;
+  title: string;
+  /** Path inside the flashcard category, trailing slash stripped. */
+  path: string;
+  /** Ancestor titles, outermost first, for the Anki deck hierarchy. */
+  titles: string[];
+  ancestorUids: string[];
+  tags: string[];
+  itemCount: number;
+}
+
+interface RawCard {
+  id?: string;
+  type?: string;
+  front?: string;
+  back?: string;
+  text?: string;
+  extra?: string;
+  image?: { src?: string; alt?: string; caption?: string } | null;
+  backImage?: { src?: string; alt?: string; caption?: string } | null;
+  audio?: string | { src?: string } | null;
+  tags?: string[];
+  subdeckId?: string;
+}
+
+interface RawPack {
+  cards?: RawCard[];
+  subdecks?: Array<{ id?: string; title?: string; name?: string }>;
+  meta?: { title?: string };
+}
+
+function collectLeaves(manifest: ManifestNode): PackLeaf[] {
+  const leaves: PackLeaf[] = [];
+  const walk = (nodes: ManifestNode[], titles: string[], ancestorUids: string[]) => {
+    for (const node of nodes) {
+      const title = typeof node.title === "string" && node.title.trim() ? node.title.trim() : "Deck";
+      const uid = typeof node.uid === "string" ? node.uid : "";
+      if (Array.isArray(node.items) && node.items.length) {
+        walk(node.items, [...titles, title], uid ? [...ancestorUids, uid] : ancestorUids);
+        continue;
+      }
+      const files = Array.isArray(node.files) ? node.files : [];
+      if (!files.includes("cards.json")) continue;
+      leaves.push({
+        uid,
+        title,
+        path: String(node.path ?? "").replace(/^\/+|\/+$/g, ""),
+        titles: [...titles, title],
+        ancestorUids,
+        tags: Array.isArray(node.tags) ? node.tags.filter((t): t is string => typeof t === "string") : [],
+        itemCount: Number(node.itemCount) || 0,
+      });
+    }
+  };
+  walk(Array.isArray(manifest.items) ? manifest.items : [], [], []);
+  return leaves;
+}
+
+function leafSelected(leaf: PackLeaf, scope: string, ref: string | null): boolean {
+  if (scope === "all") return true;
+  const wanted = (ref ?? "").trim().replace(/^\/+|\/+$/g, "");
+  if (!wanted || wanted === "*") return scope === "due";
+  if (leaf.uid === wanted || leaf.path === wanted) return true;
+  if (scope === "pack") {
+    // A paid-pack id (`flashcard/<first segment>`) selects every leaf in it.
+    return packIdFromContentPath(`flashcard/${leaf.path}`) === wanted;
+  }
+  // deck / due: a branch uid or a path prefix selects the subtree.
+  return leaf.ancestorUids.includes(wanted) || leaf.path.startsWith(`${wanted}/`);
+}
+
+/* ── markdown → Anki field HTML ──────────────────────────────────────── */
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+const IMAGE_MD_RE = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
+
+/** Media references a card carries, before resolution: markdown images in
+ *  its text plus the structured image/audio fields. */
+function cardMediaRefs(card: RawCard): string[] {
+  const refs: string[] = [];
+  for (const field of [card.front, card.back, card.text, card.extra]) {
+    if (!field) continue;
+    for (const match of field.matchAll(IMAGE_MD_RE)) refs.push(match[2]);
+  }
+  if (card.image?.src) refs.push(card.image.src);
+  if (card.backImage?.src) refs.push(card.backImage.src);
+  const audio = typeof card.audio === "string" ? card.audio : card.audio?.src;
+  if (audio) refs.push(audio);
+  return refs;
+}
+
+/** Resolve a media reference to a content-files key, or null when it is not
+ *  bundleable (external URL, data URI, or escaping the flashcard tree). */
+function mediaKeyFor(packPath: string, ref: string): string | null {
+  const clean = ref.trim();
+  if (!clean || /^(https?:|data:|blob:)/i.test(clean)) return null;
+  let path = clean.replace(/^\/+/, "");
+  if (path.startsWith("content-files/")) path = path.slice("content-files/".length);
+  if (!path.startsWith("flashcard/")) path = `flashcard/${packPath ? `${packPath}/` : ""}${path}`;
+  const segments: string[] = [];
+  for (const segment of path.split("/")) {
+    if (!segment || segment === ".") continue;
+    if (segment === "..") {
+      if (segments.length <= 1) return null;
+      segments.pop();
+      continue;
+    }
+    segments.push(segment);
+  }
+  if (segments[0] !== "flashcard" || segments.length < 2) return null;
+  return `content-files/${segments.join("/")}`;
+}
+
+function renderField(markdown: string, mediaName: (ref: string) => string | null): string {
+  const codeSpans: string[] = [];
+  let text = escapeHtml(markdown.replace(/\r\n?/g, "\n"));
+  text = text.replace(/`([^`]+)`/g, (_m, code: string) => {
+    codeSpans.push(`<code>${code}</code>`);
+    return `\u0001${codeSpans.length - 1}\u0002`;
+  });
+  text = text.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g, (_m, alt: string, ref: string) => {
+    const name = mediaName(ref.replace(/&amp;/g, "&"));
+    return name ? `<img src="${escapeHtml(name)}" alt="${alt}">` : alt;
+  });
+  text = text
+    .replace(/\[([^\]]+)\]\((https?:[^)\s]+|mailto:[^)\s]+)\)/g, '<a href="$2">$1</a>')
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+    .replace(/__([^_]+)__/g, "<b>$1</b>")
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<i>$2</i>")
+    .replace(/~~([^~]+)~~/g, "<s>$1</s>");
+  const lines = text.split("\n").map((line) => {
+    const heading = line.match(/^#{1,6}\s+(.*)$/);
+    if (heading) return `<b>${heading[1]}</b>`;
+    const bullet = line.match(/^\s*[-*]\s+(.*)$/);
+    if (bullet) return `• ${bullet[1]}`;
+    return line.replace(/^&gt;\s?/, "");
+  });
+  return lines
+    .join("<br>\n")
+    .replace(/\u0001(\d+)\u0002/g, (_m, i: string) => codeSpans[Number(i)] ?? "");
+}
+
+function clozeOrds(text: string): number[] {
+  const ords = new Set<number>();
+  for (const match of text.matchAll(/\{\{c(\d+)::/g)) ords.add(Math.max(0, Number(match[1]) - 1));
+  return [...ords].sort((a, b) => a - b);
+}
+
+/* ── the build ───────────────────────────────────────────────────────── */
+
+interface ReviewRecord {
+  dueDate?: number;
+  deletedAt?: number;
+}
+
+function cardDue(records: Record<string, ReviewRecord>, leafUid: string, card: RawCard, nowMs: number): boolean {
+  const base = `${leafUid}:${card.id}`;
+  const units = card.type === "cloze" || (card.text && /\{\{c\d+::/.test(card.text))
+    ? clozeOrds(card.text ?? "").map((ord) => `${base}::c${ord + 1}`)
+    : [base];
+  const relevant = (units.length ? units : [base]).map((key) => records[key]).filter(Boolean);
+  if (relevant.length && relevant.every((r) => r.deletedAt)) return false;
+  if (!relevant.length) return true; // never studied counts as due
+  return relevant.some((r) => !r.deletedAt && (Number(r.dueDate) || 0) <= nowMs);
+}
+
+function cardDeleted(records: Record<string, ReviewRecord>, leafUid: string, card: RawCard): boolean {
+  const record = records[`${leafUid}:${card.id}`];
+  return Boolean(record?.deletedAt);
+}
+
+async function readerFor(env: Env, row: ApkgExportRow) {
+  const user = await env.DB.prepare("SELECT id, role, sync_shard FROM users WHERE id = ?")
+    .bind(row.user_id)
+    .first<{ id: string; role: string; sync_shard: number | null }>();
+  if (!user) throw new ExportFailure("export_user_gone");
+  return {
+    user,
+    reader: {
+      kind: isStaffRole(user.role) ? ("staff" as const) : ("student" as const),
+      userId: user.id,
+      role: user.role,
+      cohort: row.cohort_id,
+      semester: row.semester_id,
+    },
+  };
+}
+
+/** Packs among `sourcePacks` the owner may no longer open; empty = allowed. */
+export async function blockedSourcePacks(env: Env, row: ApkgExportRow): Promise<string[]> {
+  let sourcePacks: string[] = [];
+  try {
+    const parsed = JSON.parse(row.source_packs ?? "[]");
+    if (Array.isArray(parsed)) sourcePacks = parsed.filter((p): p is string => typeof p === "string");
+  } catch { /* a corrupt list re-checks as empty; build wrote it, so this is defensive */ }
+  if (!sourcePacks.length) return [];
+  await refreshWorkerPlan(env);
+  const { reader } = await readerFor(env, row);
+  const blocked = await blockedPacksFor({ db: env.DB, reader });
+  return sourcePacks.filter((packId) => blocked.has(packId));
+}
+
+async function buildOne(env: Env, row: ApkgExportRow, nowMs: number): Promise<void> {
+  const scoped = withScope(env, { cohortId: row.cohort_id, semesterId: row.semester_id });
+  if (!scoped.CONTENT) throw new ExportFailure("export_no_content_store");
+  await refreshWorkerPlan(env);
+  const { user, reader } = await readerFor(env, row);
+  const blocked = await blockedPacksFor({ db: env.DB, reader });
+
+  const manifestObject = await scoped.CONTENT.get("content-manifests/flashcard/manifest.json");
+  if (!manifestObject) throw new ExportFailure("export_no_flashcard_content");
+  const manifest = (await manifestObject.json()) as ManifestNode;
+  const leaves = collectLeaves(manifest).filter(
+    (leaf) => leafSelected(leaf, row.scope, row.scope_ref)
+      && !blocked.has(packIdFromContentPath(`flashcard/${leaf.path}`) ?? ""),
+  );
+  if (!leaves.length) throw new ExportFailure("export_scope_empty");
+  const declared = leaves.reduce((n, leaf) => n + leaf.itemCount, 0);
+  if (row.scope !== "due" && declared > APKG_MAX_CARDS) throw new ExportFailure("export_too_many_cards");
+
+  // The student's own review state: due filtering reads it, and a deleted
+  // (tombstoned) card stays out of every scope.
+  const records = (await getDocument(env, user, "flashcards")).records as Record<string, ReviewRecord>;
+
+  interface PendingCard { leaf: PackLeaf; pack: RawPack; card: RawCard }
+  const pending: PendingCard[] = [];
+  const sourcePacks = new Set<string>();
+  for (const leaf of leaves) {
+    const object = await scoped.CONTENT.get(`content-files/flashcard/${leaf.path}/cards.json`);
+    if (!object) continue;
+    let pack: RawPack;
+    try {
+      pack = (await object.json()) as RawPack;
+    } catch {
+      continue;
+    }
+    const cards = Array.isArray(pack.cards) ? pack.cards : [];
+    let kept = 0;
+    for (const card of cards) {
+      if (!card.id || cardDeleted(records, leaf.uid, card)) continue;
+      if (row.scope === "due" && !cardDue(records, leaf.uid, card, nowMs)) continue;
+      pending.push({ leaf, pack, card });
+      kept += 1;
+      if (pending.length > APKG_MAX_CARDS) throw new ExportFailure("export_too_many_cards");
+    }
+    if (kept) {
+      const packId = packIdFromContentPath(`flashcard/${leaf.path}`);
+      if (packId) sourcePacks.add(packId);
+    }
+  }
+  if (!pending.length) throw new ExportFailure("export_empty");
+
+  // Media: fetch each referenced file once, under the 50MB ceiling.
+  const includeMedia = row.include_media !== 0;
+  const media: ApkgMedia[] = [];
+  const mediaNameByKey = new Map<string, string>();
+  const usedNames = new Set<string>();
+  if (includeMedia) {
+    const wanted = new Map<string, string>(); // key -> first ref
+    for (const { leaf, card } of pending) {
+      for (const ref of cardMediaRefs(card)) {
+        const key = mediaKeyFor(leaf.path, ref);
+        if (key && !wanted.has(key)) wanted.set(key, ref);
+      }
+    }
+    let mediaBytes = 0;
+    for (const key of wanted.keys()) {
+      const object = await scoped.CONTENT.get(key);
+      if (!object) continue; // a broken reference drops the image, not the export
+      mediaBytes += object.size;
+      if (mediaBytes > APKG_MAX_MEDIA_BYTES) throw new ExportFailure("export_media_too_large");
+      const data = new Uint8Array(await object.arrayBuffer());
+      let filename = key.split("/").pop() || "media";
+      filename = filename.replace(/[^\p{L}\p{N}._-]+/gu, "-");
+      if (usedNames.has(filename)) {
+        const dot = filename.lastIndexOf(".");
+        const stem = dot > 0 ? filename.slice(0, dot) : filename;
+        const ext = dot > 0 ? filename.slice(dot) : "";
+        let suffix = 2;
+        while (usedNames.has(`${stem}-${suffix}${ext}`)) suffix += 1;
+        filename = `${stem}-${suffix}${ext}`;
+      }
+      usedNames.add(filename);
+      mediaNameByKey.set(key, filename);
+      media.push({ filename, data });
+    }
+  }
+
+  const notes: ApkgNote[] = pending.map(({ leaf, pack, card }) => {
+    const nameFor = (ref: string) => {
+      const key = mediaKeyFor(leaf.path, ref);
+      return key ? mediaNameByKey.get(key) ?? null : null;
+    };
+    const imageHtml = (image: RawCard["image"]) => {
+      if (!image?.src) return "";
+      const name = nameFor(image.src);
+      if (!name) return "";
+      const caption = image.caption ? `<br><i>${escapeHtml(image.caption)}</i>` : "";
+      return `<br><img src="${escapeHtml(name)}" alt="${escapeHtml(image.alt ?? "")}">${caption}`;
+    };
+    const audioRef = typeof card.audio === "string" ? card.audio : card.audio?.src;
+    const audioName = audioRef ? nameFor(audioRef) : null;
+    const audioHtml = audioName ? `<br>[sound:${audioName}]` : "";
+    const isCloze = card.type === "cloze" || Boolean(card.text && /\{\{c\d+::/.test(card.text));
+    const subdeck = pack.subdecks?.find((s) => s.id && s.id === card.subdeckId);
+    const deckParts = ["Osler", ...leaf.titles, ...(subdeck ? [subdeck.title || subdeck.name || ""] : [])]
+      .map((part) => part.replace(/::/g, ":").trim())
+      .filter(Boolean);
+    return {
+      guidSeed: `${leaf.path}/${card.id}`,
+      deckName: deckParts.join("::"),
+      type: isCloze ? "cloze" : "basic",
+      fields: isCloze
+        ? [renderField(card.text ?? card.front ?? "", nameFor), renderField(card.extra ?? card.back ?? "", nameFor) + imageHtml(card.backImage) + audioHtml]
+        : [renderField(card.front ?? "", nameFor) + imageHtml(card.image), renderField(card.back ?? "", nameFor) + imageHtml(card.backImage) + audioHtml],
+      tags: ["osler", ...leaf.tags, ...(card.tags ?? [])],
+      clozeOrds: isCloze ? clozeOrds(card.text ?? "") : undefined,
+    };
+  });
+
+  const built = await buildApkg({ notes, media, nowMs });
+  const r2Key = `exports/${row.user_id}/${row.id}.apkg`;
+  await scoped.CONTENT.put(r2Key, new Blob(built.parts as unknown as ArrayBuffer[], { type: "application/octet-stream" }), {
+    httpMetadata: { contentType: "application/octet-stream" },
+  });
+  const updated = await env.DB.prepare(
+    `UPDATE apkg_exports SET status = 'ready', r2_key = ?, bytes = ?, card_count = ?, media_count = ?,
+       ready_at = ?, expires_at = ?, source_packs = ?, error = NULL
+     WHERE id = ? AND status = 'building'`,
+  ).bind(r2Key, built.bytes, built.cardCount, media.length, nowMs, nowMs + APKG_EXPIRY_MS, JSON.stringify([...sourcePacks]), row.id).run();
+  if (!updated.meta.changes) {
+    await scoped.CONTENT.delete(r2Key).catch(() => undefined);
+    throw new ExportFailure("export_claim_lost");
+  }
+}
+
+/** Claim and build one export by id. Returns false when it was not claimable
+ *  (already building elsewhere, done, or unknown). */
+export async function buildApkgExport(env: Env, id: string, nowMs = Date.now()): Promise<boolean> {
+  const claimed = await env.DB.prepare(
+    `UPDATE apkg_exports SET status = 'building', claimed_at = ?
+     WHERE id = ? AND (status = 'queued' OR (status = 'building' AND COALESCE(claimed_at, created_at) < ?))`,
+  ).bind(nowMs, id, nowMs - STALE_BUILD_MS).run();
+  if (!claimed.meta.changes) return false;
+  const row = await env.DB.prepare("SELECT * FROM apkg_exports WHERE id = ?").bind(id).first<ApkgExportRow>();
+  if (!row) return false;
+  try {
+    await buildOne(env, row, nowMs);
+  } catch (error) {
+    const code = error instanceof ExportFailure ? error.code : "export_build_failed";
+    await env.DB.prepare("UPDATE apkg_exports SET status = 'failed', error = ? WHERE id = ? AND status = 'building'")
+      .bind(code, id).run().catch(() => undefined);
+    if (!(error instanceof ExportFailure)) console.error("apkg export build failed", id, error);
+  }
+  return true;
+}
+
+/** Cron entry: build a bounded batch of queued exports, oldest first. */
+export async function processApkgExports(env: Env, limit = 3, nowMs = Date.now()): Promise<number> {
+  const rows = await env.DB.prepare(
+    `SELECT id FROM apkg_exports
+     WHERE status = 'queued' OR (status = 'building' AND COALESCE(claimed_at, created_at) < ?)
+     ORDER BY created_at ASC LIMIT ?`,
+  ).bind(nowMs - STALE_BUILD_MS, limit).all<{ id: string }>();
+  let built = 0;
+  for (const row of rows.results ?? []) {
+    if (await buildApkgExport(env, row.id, nowMs)) built += 1;
+  }
+  return built;
+}
+
+/** Delete expired export objects and mark their rows expired. */
+export async function cleanupExpiredApkgExports(env: Env, nowMs = Date.now()): Promise<number> {
+  const rows = await env.DB.prepare(
+    "SELECT * FROM apkg_exports WHERE status = 'ready' AND expires_at IS NOT NULL AND expires_at <= ? LIMIT 50",
+  ).bind(nowMs).all<ApkgExportRow>();
+  let cleaned = 0;
+  for (const row of rows.results ?? []) {
+    if (row.r2_key) {
+      const scoped = withScope(env, { cohortId: row.cohort_id, semesterId: row.semester_id });
+      await scoped.CONTENT?.delete(row.r2_key).catch(() => undefined);
+    }
+    await env.DB.prepare("UPDATE apkg_exports SET status = 'expired', r2_key = NULL WHERE id = ? AND status = 'ready'")
+      .bind(row.id).run();
+    cleaned += 1;
+  }
+  return cleaned;
+}

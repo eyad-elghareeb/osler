@@ -160,7 +160,7 @@ import { AchievementToasts } from "./achievement-toasts";
 import { ContentChangeDialog } from "./content-change-dialog";
 import { CONTENT_EDIT_ALERT_EVENT } from "@/lib/osler/notifications";
 import { OPEN_CONTENT_CHANGES_EVENT } from "@/lib/osler/content-edits";
-import { isConstrainedDevice } from "@/lib/osler/performance";
+import { isConstrainedDevice, isDataSaverConnection } from "@/lib/osler/performance";
 
 const GlobalSearchPanel = withChunkBoundary(dynamic(
   () => resilientImport(() => import("./global-search-panel").then((module) => ({ default: module.GlobalSearchPanel }))),
@@ -214,7 +214,11 @@ export function AppShell({ children }: AppShellProps) {
       // A Galaxy Tab A-class device has little CPU/RAM headroom after the
       // initial render. Keep its first navigation intent-driven; capable
       // devices retain the complete route + overlay warm-up for instant opens.
-      if (isConstrainedDevice()) return;
+      // Data Saver (or a 2g link) is named separately, matching the precache
+      // chunk sweep: it is the user's explicit "bytes are expensive" signal,
+      // so speculative route data and lazy chunks stay unfetched even if the
+      // performance tier's own network rule ever changes.
+      if (isConstrainedDevice() || isDataSaverConnection()) return;
       prefetchAll();
       // Deliberately NOT gated on navigator.onLine: that boolean lies on
       // iOS after sleep and network switches, and gating on it meant a whole
@@ -626,9 +630,10 @@ export function AppShell({ children }: AppShellProps) {
               </div>
             </button>
 
-            {/* Desktop tabs sit flat in the bar itself — no capsule, shadow,
-             * blur or border around them (owner direction); the phone bar
-             * keeps its floating capsule. Placement note: it sits after the
+            {/* Desktop tabs sit flat in the bar itself — no capsule, shadow
+             * or blur around them; the active tab carries the outlined
+             * tint from main (owner direction), and the phone bar keeps
+             * its floating capsule. Placement note: it sits after the
              * logo rather than dead-centre, because the search pill owns the
              * centre of this row. */}
             <nav className="flex items-center gap-1">
@@ -929,7 +934,7 @@ function NavButton({
       {active && (
         <Motion.div
           layoutId={layoutId}
-          className="absolute inset-0 rounded-md bg-primary/10 -z-10"
+          className="absolute inset-0 rounded-md border border-primary/30 bg-primary/10 -z-10"
           transition={MOTION_SPRING.push}
         />
       )}

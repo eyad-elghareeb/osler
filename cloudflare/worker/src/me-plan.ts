@@ -24,6 +24,9 @@ export interface PlanView {
     name: string;
     priceLabel: string;
     answersPerDay: number;
+    /** Voice minutes a day the student's live plans carry, or null when no
+     *  plan includes any and the instance voice default applies. */
+    voiceMinutesPerDay: number | null;
     storageBytes: number | null;
     expiresAt: number | null;
   } | null;
@@ -47,6 +50,7 @@ export function planViewFor(access: ResolvedAccess, baseStorageBytes: number): P
           name: plan.name,
           priceLabel: plan.priceLabel,
           answersPerDay,
+          voiceMinutesPerDay: access.voiceMinutesPerDay > 0 ? access.voiceMinutesPerDay : null,
           storageBytes: plan.storageBytes ?? null,
           expiresAt: access.planExpiresAt,
         }

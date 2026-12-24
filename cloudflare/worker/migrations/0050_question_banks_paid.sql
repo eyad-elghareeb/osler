@@ -1,4 +1,4 @@
--- 0049_question_banks_paid.sql - a D1 bank can be paid content.
+-- 0050_question_banks_paid.sql - a D1 bank can be paid content.
 --
 -- `paid_pack_id` names the pack whose entitlement unlocks this bank: the same
 -- id an operator lists in `worker.billing.paidPacks` and grants directly or

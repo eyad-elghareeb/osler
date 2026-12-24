@@ -35,14 +35,15 @@ export const MAX_UPLOAD_BYTES = 10_000_000;
 /** Ceilings for one owner's whole staging folder. A staged file has no
  *  expiry and nothing sweeps the folder, so without a bound a content_admin
  *  token could park 10 MB per call at the per-token rate (240/min) forever
- *  — storage exhaustion by accumulation, and past the 200-key listing page
- *  the oldest uploads also become invisible to list_uploads, hence
- *  undeletable through the tools. The count stays under that page; the
- *  byte bound is the count bound's worth of ordinary pack bodies, not of
- *  maximum-size files. Advisory under a concurrent burst, like the other
- *  per-owner caps: the check and the put are two operations. */
-export const MAX_STAGED_UPLOADS_PER_OWNER = 100;
-export const MAX_STAGED_BYTES_PER_OWNER = 200_000_000;
+ *  — storage exhaustion by accumulation. The count bound sits above one
+ *  R2 listing page, so every listing behind these caps (and list_uploads)
+ *  paginates with the cursor — see collectListedObjects — or uploads past
+ *  the first page would be invisible, hence undeletable through the tools,
+ *  and the cap check would undercount. Advisory under a concurrent burst,
+ *  like the other per-owner caps: the check and the put are two
+ *  operations. */
+export const MAX_STAGED_UPLOADS_PER_OWNER = 1000;
+export const MAX_STAGED_BYTES_PER_OWNER = 2_000_000_000;
 
 /** One staged upload, as reported back to the client. */
 export interface StagedUpload {
@@ -62,6 +63,26 @@ export interface UploadStore {
   getBytes(key: string): Promise<Uint8Array | null>;
   remove(key: string): Promise<void>;
   list(prefix: string): Promise<{ objects: { key: string; size?: number; uploaded?: number }[] }>;
+}
+
+/** Walk a cursor-paginated listing to the end. One R2 page holds at most
+ *  1000 keys and the per-owner count cap is 1000, so a single page can
+ *  miss held uploads — the cap check would undercount and list_uploads
+ *  would hide the rest. The page bound keeps a folder that somehow grew
+ *  past the cap (older caps, manual writes) from turning every staging
+ *  call into an unbounded walk; past it the count is already over cap. */
+export async function collectListedObjects(
+  page: (cursor?: string) => Promise<{ objects: { key: string; size?: number; uploaded?: number }[]; truncated?: boolean; cursor?: string }>,
+): Promise<{ objects: { key: string; size?: number; uploaded?: number }[] }> {
+  const objects: { key: string; size?: number; uploaded?: number }[] = [];
+  let cursor: string | undefined;
+  for (let i = 0; i < 10; i++) {
+    const listed = await page(cursor);
+    objects.push(...listed.objects);
+    if (!listed.truncated || !listed.cursor) break;
+    cursor = listed.cursor;
+  }
+  return { objects };
 }
 
 /** Filesystem-safe display name: no path separators, no control characters,

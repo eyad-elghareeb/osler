@@ -21,6 +21,7 @@ const requireBundle = createRequire(import.meta.url);
 const {
   getPerformanceTier, isConstrainedDevice, isLowPowerModeEnabled, setLowPowerModeEnabled,
   subscribeLowPowerMode, applyPerformanceTier, allowsExpensiveEffects, canSpeculate,
+  isDataSaverConnection,
 } = requireBundle("../out/.performance.cjs");
 
 const failures = [];
@@ -118,6 +119,21 @@ setNav({ connection: { effectiveType: "3g" } });
 eq(getPerformanceTier(), "full", "3g is left alone");
 setNav({ connection: { saveData: false, effectiveType: "4g" } });
 eq(getPerformanceTier(), "full", "and a fast connection with Data Saver off is full");
+
+// The named gate speculative network work checks (app-shell idle warm-up,
+// precache chunk sweep): Data Saver or a 2g-class link, nothing else.
+setNav({ connection: { saveData: true, effectiveType: "4g" } });
+eq(isDataSaverConnection(), true, "Data Saver on is a data-saver connection even on 4g");
+setNav({ connection: { saveData: false, effectiveType: "slow-2g" } });
+eq(isDataSaverConnection(), true, "slow-2g is a data-saver connection");
+setNav({ connection: { effectiveType: "2g" } });
+eq(isDataSaverConnection(), true, "and so is 2g");
+setNav({ connection: { saveData: false, effectiveType: "3g" } });
+eq(isDataSaverConnection(), false, "3g with Data Saver off is not");
+setNav({ hardwareConcurrency: 4, deviceMemory: 2 });
+eq(isDataSaverConnection(), false, "weak hardware alone is not a data-saver connection");
+setNav({});
+eq(isDataSaverConnection(), false, "and a browser reporting no connection is not either");
 
 // --- Android tablets -------------------------------------------------------
 reset();

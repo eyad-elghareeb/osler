@@ -31,6 +31,10 @@ import type { InkMark } from "@/components/osler/pdf-reader/ink-layer";
 const MARK_COLOUR = "#111827";
 
 function num(value: string | null, fallback: number): number {
+  // A missing parameter is null, and Number(null) is 0 — finite, so the
+  // fallback never fired and the plain no-query view rendered a 0x0 SVG
+  // at pressure 0. Absent means default; only a present value parses.
+  if (value === null || value === "") return fallback;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : fallback;
 }
@@ -97,7 +101,11 @@ export default function InkPreviewPage() {
   );
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6 p-6">
+    // Shell scroll root (see mcp-authorize/page.tsx): without .osler-page
+    // the title slides under the floating phone header and the panels
+    // cannot scroll. The content column keeps its own width/padding.
+    <div className="osler-page osler-page--fade-top osler-page--fade-bottom flex-1 min-h-0 w-full">
+      <div className="mx-auto max-w-5xl space-y-6 p-6">
       <RouteReady />
       <header className="space-y-2">
         <h1 className="text-lg font-semibold">Ink preview</h1>
@@ -110,6 +118,7 @@ export default function InkPreviewPage() {
       </header>
       {panel("With tilt (current)", "The lean widens the stroke as it travels.", withTilt)}
       {panel("Without tilt (what the old path drew)", "Same samples and pressures, no altitude recorded.", withoutTilt)}
+      </div>
     </div>
   );
 }

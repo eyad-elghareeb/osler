@@ -1944,6 +1944,9 @@ export interface AdminBillingPlan {
   /** The AI promise in the unit the admin types: answers a day. The Worker maps
    *  it to a token budget; this screen never sends one. */
   answersPerDay?: number;
+  /** Voice minutes a day the plan includes. Absent means the instance voice
+   *  default applies; the Worker only ever raises the ceiling with it. */
+  voiceMinutesPerDay?: number;
   aiAllowance?: { tokensPerDay?: number; usdPerDay?: number };
   storageBytes?: number;
   packIds?: string[];
@@ -1985,7 +1988,7 @@ export interface AdminEntitlement {
  *  server. `plan: null` means this instance sells nothing, and the UI renders
  *  nothing rather than an empty box. */
 export interface StudentPlan {
-  plan: { id: string; name: string; priceLabel: string; answersPerDay: number; storageBytes: number | null; expiresAt: number | null } | null;
+  plan: { id: string; name: string; priceLabel: string; answersPerDay: number; voiceMinutesPerDay: number | null; storageBytes: number | null; expiresAt: number | null } | null;
   ai: {
     answersPerDay: number;
     answersUsedToday: number;
