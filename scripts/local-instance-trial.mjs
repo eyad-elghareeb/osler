@@ -39,13 +39,21 @@
  *    through its admin routes. The native Instance Manager's own health
  *    code (`osler-core`) is pointed at the same local instance when cargo
  *    is available.
- * 6. **Backup and restore.** The populated fresh instance is backed up
- *    with the shipped logical-backup script (`--local --persist-to`),
- *    restored into a new local state directory, and served: account, sync
- *    record and exam come back, the AI instance key survives (its table
- *    is runtime-created, not migrated), and the instance config, pack
- *    body and qid search are absent — D1 backup carries no R2 objects,
- *    which is the explicit limit this section pins down.
+ * 6. **Backup and restore.** The populated fresh instance first takes a
+ *    content backup through the shipped admin route (the documented
+ *    `CONTENT_BACKUP` binding added to the shipped config, chunked at a
+ *    page size of two, then verified), and is backed up with the shipped
+ *    logical-backup script (`--local --persist-to`), restored into a new
+ *    local state directory, and served: account, sync record and exam
+ *    come back, the AI instance key survives (its table is
+ *    runtime-created, not migrated), and the instance config, pack body
+ *    and qid search are absent — D1 backup carries no R2 objects, which
+ *    is the explicit limit this section pins down. Then the backup
+ *    bucket's objects are carried to the restored state directory (the
+ *    local stand-in for the backup bucket surviving the loss; no
+ *    `CONTENT` object is carried), a restore dry run writes nothing, the
+ *    real restore runs chunked, and the config, pack body, manifest and
+ *    qid search all answer again on the restored instance.
  *
  * Everything lives in one temp directory, deleted on success (`--keep`
  * keeps it and prints the path). The only files touched in the tree are
@@ -63,7 +71,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pbkdf2Sync, randomBytes } from "node:crypto";
 
-const CLAIM = "runs: a fresh local instance, a pre-cohort upgrade, the email/AI side workers wired to it, and a D1 backup/restore, through the real wrangler CLI and dev servers over HTTP";
+const CLAIM = "runs: a fresh local instance, a pre-cohort upgrade, the email/AI side workers wired to it, and a D1 plus R2 content backup/restore, through the real wrangler CLI and dev servers over HTTP";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WORKER = join(ROOT, "cloudflare", "worker");
@@ -633,6 +641,69 @@ try {
   await stopDev(emailDev);
 
   // ── 6. Backup and restore of the populated instance ────────────────────
+  // The content half first, while the instance is whole: the documented
+  // CONTENT_BACKUP binding appended to the shipped config (the same shape
+  // an owner adds after `wrangler r2 bucket create osler-content-backup`),
+  // then the shipped admin route, chunked at a page size of two so the
+  // paging is exercised, and verified by read-back.
+  console.log("\ncontent backup (admin route, CONTENT_BACKUP binding, chunked + verified):");
+  const backupConfig = join(WORKER, "wrangler.trial-backup.toml");
+  tempFiles.push(backupConfig);
+  writeFileSync(backupConfig, `${shippedToml}\n[[r2_buckets]]\nbinding = "CONTENT_BACKUP"\nbucket_name = "osler-content-backup"\n`);
+  dev = await startDev(fresh, freePort(), { configs: [backupConfig] });
+  const backupAdminLogin = await call(dev.base, "POST", "/v1/auth/login", {
+    body: { identifier: ADMIN.username, password: ADMIN.password },
+  });
+  const backupAdmin = backupAdminLogin.json?.token;
+  const backupState = await call(dev.base, "GET", "/v1/admin/instance/content-backup", { token: backupAdmin });
+  check("content-backup route reports the backup bucket bound",
+    backupState.status === 200 && backupState.json?.binding === true && Array.isArray(backupState.json?.runs),
+    `status ${backupState.status} ${backupState.text.slice(0, 160)}`);
+  const backupStudentLogin = await call(dev.base, "POST", "/v1/auth/login", {
+    body: { identifier: STUDENT.username, password: STUDENT.password },
+  });
+  const backupForbidden = await call(dev.base, "GET", "/v1/admin/instance/content-backup", {
+    token: backupStudentLogin.json?.token,
+  });
+  check("student is refused the content-backup route", backupForbidden.status === 403,
+    `status ${backupForbidden.status}`);
+  const backupStart = await call(dev.base, "POST", "/v1/admin/instance/content-backup", {
+    token: backupAdmin, body: { action: "start" },
+  });
+  const contentRunId = backupStart.json?.runId;
+  check("content backup starts", backupStart.status === 200 && Boolean(contentRunId),
+    `status ${backupStart.status} ${backupStart.text.slice(0, 160)}`);
+  let contentObjects = 0;
+  let contentDone = false;
+  let contentCursor = null;
+  for (let i = 0; i < 50 && !contentDone; i++) {
+    const chunk = await call(dev.base, "POST", "/v1/admin/instance/content-backup", {
+      token: backupAdmin, body: { action: "chunk", runId: contentRunId, cursor: contentCursor, limit: 2 },
+    });
+    if (chunk.status !== 200) break;
+    contentObjects = chunk.json?.objects ?? contentObjects;
+    contentDone = chunk.json?.done === true;
+    contentCursor = chunk.json?.cursor ?? null;
+  }
+  check("content backup chunks to completion (config, pack, manifest, qid index at least)",
+    contentDone && contentObjects >= 4, `objects ${contentObjects}`);
+  const contentVerify = await call(dev.base, "POST", "/v1/admin/instance/content-backup", {
+    token: backupAdmin, body: { action: "verify", runId: contentRunId },
+  });
+  check("content backup verifies by read-back, nothing missing or mismatched",
+    contentVerify.status === 200 && contentVerify.json?.complete === true
+      && contentVerify.json?.checked === contentObjects
+      && (contentVerify.json?.missing ?? []).length === 0
+      && (contentVerify.json?.mismatched ?? []).length === 0,
+    `status ${contentVerify.status} ${contentVerify.text.slice(0, 200)}`);
+  const backupRuns = await call(dev.base, "GET", "/v1/admin/instance/content-backup", { token: backupAdmin });
+  check("content backup run lists as complete",
+    (backupRuns.json?.runs ?? []).some((run) => run.runId === contentRunId && run.complete === true
+      && run.objects === contentObjects),
+    `runs ${(backupRuns.json?.runs ?? []).length}`);
+  await stopDev(dev);
+  dev = null;
+
   console.log("\nbackup/restore (logical D1 backup of the fresh instance, restored and served):");
   const backupScript = join(ROOT, "scripts", "d1-logical-backup.mjs");
   function backupTool(args) {
@@ -706,6 +777,115 @@ try {
   check("pack body absent after D1-only restore (R2 is a separate backup)",
     restoredPack.status !== 200 || !restoredPack.text.includes("q-cardio-1"),
     `status ${restoredPack.status}`);
+  await stopDev(dev);
+  dev = null;
+
+  // ── 7. Content restore: the backup bucket brings the R2 half back ──────
+  // In a real loss the CONTENT_BACKUP bucket is the thing that survives:
+  // the owner binds it to the rebuilt instance and restores from it.
+  // Locally the two state directories share nothing, so the trial carries
+  // the backup bucket's objects — the manifest and every entry it names,
+  // byte for byte through `wrangler r2 object get/put` — into the
+  // restored directory. No CONTENT object is carried; the absence checks
+  // above and the still-absent check below are what keep that honest.
+  // (The CLI transfer drops the recorded sha256 in custom metadata, a
+  // local artifact: verification already ran against the original bucket
+  // above, and restore checks each body against the manifest itself.)
+  console.log("\ncontent restore (backup bucket carried over, dry run, chunked restore):");
+  const manifestFile = join(tmp, "content-backup-manifest.json");
+  wrangler(["r2", "object", "get", `osler-content-backup/content-backup/${contentRunId}/manifest.json`,
+    "--local", "--persist-to", fresh, "--config", backupConfig, "--file", manifestFile]);
+  const contentManifest = JSON.parse(readFileSync(manifestFile, "utf8"));
+  const contentKeys = (contentManifest.entries ?? []).map((entry) => entry.key);
+  check("content backup manifest names the config, the pack and the qid index",
+    contentKeys.includes("_osler.config.json")
+      && contentKeys.some((key) => key.includes("cardiology"))
+      && contentKeys.includes("content-files/qbank/qid-index.json"),
+    `entries ${contentKeys.length}: ${contentKeys.join(", ").slice(0, 200)}`);
+  let carried = 0;
+  for (const [index, key] of [...contentKeys, `content-backup/${contentRunId}/manifest.json`].entries()) {
+    const objectFile = join(tmp, `content-object-${index}`);
+    wrangler(["r2", "object", "get", `osler-content-backup/${key}`,
+      "--local", "--persist-to", fresh, "--config", backupConfig, "--file", objectFile]);
+    wrangler(["r2", "object", "put", `osler-content-backup/${key}`,
+      "--local", "--persist-to", restored, "--config", backupConfig, "--file", objectFile]);
+    carried += 1;
+  }
+  check("backup bucket objects carried to the restored instance (manifest + entries)",
+    carried === contentKeys.length + 1, `carried ${carried}`);
+
+  dev = await startDev(restored, freePort(), { configs: [backupConfig] });
+  const contentAdminLogin = await call(dev.base, "POST", "/v1/auth/login", {
+    body: { identifier: ADMIN.username, password: ADMIN.password },
+  });
+  const contentAdmin = contentAdminLogin.json?.token;
+  const contentStudentLogin = await call(dev.base, "POST", "/v1/auth/login", {
+    body: { identifier: STUDENT.username, password: STUDENT.password },
+  });
+  const contentStudent = contentStudentLogin.json?.token;
+  const stillAbsent = await call(dev.base, "GET", "/v1/content/qbank/cardiology/questions.json", { token: contentStudent });
+  check("pack still absent with only the backup bucket present (nothing was smuggled into CONTENT)",
+    stillAbsent.status !== 200 || !stillAbsent.text.includes("q-cardio-1"),
+    `status ${stillAbsent.status}`);
+
+  async function contentRestore(action) {
+    let cursor = null;
+    let total = 0;
+    let moved = 0;
+    let corrupted = 0;
+    let skipped = 0;
+    let done = false;
+    for (let i = 0; i < 50 && !done; i++) {
+      const res = await call(dev.base, "POST", "/v1/admin/instance/content-backup", {
+        token: contentAdmin, body: { action, runId: contentRunId, cursor, limit: 2 },
+      });
+      if (res.status !== 200) return { ok: false, status: res.status, text: res.text, total, moved, corrupted, skipped, done };
+      total = res.json?.total ?? total;
+      moved += action === "restore-dry-run" ? (res.json?.wouldRestore ?? []).length : (res.json?.restored ?? 0);
+      corrupted += (res.json?.corrupted ?? []).length;
+      skipped += res.json?.skipped ?? 0;
+      done = res.json?.done === true;
+      cursor = res.json?.nextCursor ?? null;
+    }
+    return { ok: done, status: 200, text: "", total, moved, corrupted, skipped, done };
+  }
+
+  const dryRun = await contentRestore("restore-dry-run");
+  check("content restore dry run names every object and corrupts none",
+    dryRun.ok && dryRun.total === contentKeys.length && dryRun.moved === contentKeys.length
+      && dryRun.corrupted === 0 && dryRun.skipped === 0,
+    `total ${dryRun.total} wouldRestore ${dryRun.moved} ${dryRun.text.slice(0, 120)}`);
+  const afterDryRun = await call(dev.base, "GET", "/v1/content/qbank/cardiology/questions.json", { token: contentStudent });
+  check("dry run wrote nothing (pack still absent)",
+    afterDryRun.status !== 200 || !afterDryRun.text.includes("q-cardio-1"),
+    `status ${afterDryRun.status}`);
+
+  const contentRestoreRun = await contentRestore("restore");
+  check("content restore writes every object, none corrupted or skipped",
+    contentRestoreRun.ok && contentRestoreRun.moved === contentKeys.length
+      && contentRestoreRun.corrupted === 0 && contentRestoreRun.skipped === 0,
+    `restored ${contentRestoreRun.moved}/${contentKeys.length} ${contentRestoreRun.text.slice(0, 120)}`);
+
+  const returnedConfig = await call(dev.base, "GET", "/v1/config");
+  check("instance config returns with the content restore",
+    returnedConfig.status === 200 && returnedConfig.text.includes("Osler Local Trial"),
+    `status ${returnedConfig.status}`);
+  const returnedPack = await call(dev.base, "GET", "/v1/content/qbank/cardiology/questions.json", { token: contentStudent });
+  check("pack body returns with the content restore",
+    returnedPack.status === 200 && returnedPack.text.includes("q-cardio-1"),
+    `status ${returnedPack.status}`);
+  const returnedManifest = await call(dev.base, "GET", "/v1/content-manifests/qbank/manifest.json", { token: contentStudent });
+  check("qbank manifest returns with the content restore",
+    returnedManifest.status === 200 && returnedManifest.text.includes("cardiology"),
+    `status ${returnedManifest.status}`);
+  const returnedSearch = await call(dev.base, "GET", "/v1/search?q=1042", { token: contentStudent });
+  check("qid 1042 resolves again after the content restore",
+    returnedSearch.status === 200 && (returnedSearch.json?.items ?? []).some((i) => i.qid === "1042"),
+    `status ${returnedSearch.status} ${returnedSearch.text.slice(0, 160)}`);
+  const returnedExams = await call(dev.base, "GET", "/v1/exams", { token: contentStudent });
+  check("exam still listed after the content restore (exams engine back on in config)",
+    returnedExams.status === 200 && returnedExams.text.includes(examId ?? "∅"),
+    `status ${returnedExams.status} ${returnedExams.text.slice(0, 160)}`);
   await stopDev(dev);
   dev = null;
 
