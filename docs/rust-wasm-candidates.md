@@ -142,6 +142,22 @@ document.
 - **Gate:** index-build time or search latency measured as a problem at
   real pack sizes, or a correctness bug caused by the two normalisers
   drifting apart.
+- **Spike result (2026-12-24, round 13):** a dependency-free Rust kernel
+  (`wasm32-unknown-unknown`, 19,681 B raw / 7,801 B gzip; JS keeps NFKC,
+  lone surrogates fall back to TS) reproduced `foldText`/`indexText`
+  **exactly** over 20,038 parity cases x 2 modes (38 hand cases plus
+  20,000 deterministic fuzz strings; 0 failures), and measured, boundary
+  copying included, Node 24 at low load: index 2 KB doc 171 -> 40 us
+  (4.3x), 20 KB doc 1.47 -> 0.39 ms (3.7x), 40-doc chunk (one
+  `insertPackDocs` D1 batch) 6.28 -> 1.82 ms (3.4x), 1,000-doc pack
+  180 -> 47 ms (3.8x). Per-query folding is already ~4 us, so the value
+  is batch indexing only. The normaliser has not changed since
+  2026-12-18, so the parity corpus still pins current behaviour.
+  **Not merged:** production wiring is unverified (wrangler
+  `CompiledWasm` import, CI wasm32 build step, TS fallback flag per
+  section 2.6, repo parity tests, workerd-shaped timing). Next step is
+  that wiring behind a flag in the batch path only, keeping query
+  folding in TS; merge only if the workerd numbers hold.
 - **Risks:** normalisation is behaviour, not just speed — a subtle folding
   difference changes what students find. Golden-file parity over Arabic
   corpora is mandatory. Payload copying across the boundary can eat the
