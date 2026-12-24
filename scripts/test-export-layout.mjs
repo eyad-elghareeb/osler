@@ -47,6 +47,31 @@ for (const column of columns) {
   }
 }
 
+// The Sources column is much shorter than the options column; on desktop
+// it sticks so the selection stays in view while the options scroll.
+if (columns.length === 2 && !/\blg:sticky\b/.test(columns[0])) {
+  failures.push(
+    "advanced-export.tsx Sources column is not lg:sticky — it scrolls away and leaves half the desktop page empty while the options column runs on",
+  );
+}
+
+// The action bar floats clear of the page edge; flush at bottom-0 it sat
+// over the Structure card and hid the label underneath it.
+if (!/\bsticky bottom-3\b/.test(src)) {
+  failures.push(
+    "advanced-export.tsx action bar is not sticky bottom-3 — flush with the page edge it covers the option labels it scrolls over",
+  );
+}
+
+// ScrollSegment stretches to the card when its labels fit and scrolls
+// only when they do not; without fullWidth the short controls (contents
+// detail, numbering) huddle at the inline start of a wide card.
+if (!/fullWidth\s*\n\s*className="min-w-max"/.test(src)) {
+  failures.push(
+    "advanced-export.tsx ScrollSegment lost fullWidth — short segmented controls no longer fill their card",
+  );
+}
+
 if (failures.length > 0) {
   console.error(`\ntest:export-layout — FAILED (${failures.length})\n`);
   for (const failure of failures) console.error(`  - ${failure}`);
