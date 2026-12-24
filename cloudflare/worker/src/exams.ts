@@ -82,6 +82,7 @@ import { MAX_REALTIME_POKE_FANOUT, type UserSyncHub } from "./realtime-hub";
 import type { RateLimitBucket } from "./rate-buckets";
 import { recastCacheScope, requestBodyText } from "./http";
 import { contentServeDecision } from "./content-serve";
+import { parseHttpRange } from "./http-range";
 import { mintExamAssetTicket, verifyExamAssetTicket } from "./exam-asset-ticket";
 
 // The asset ticket itself lives in exam-asset-ticket.ts: the scope seam
@@ -1569,10 +1570,61 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     // attempt is in fact running, with the clock going. The constraint is the
     // right answer, so catch it and hand the loser the same resume payload the
     // winner got; anything else still throws.
+    //
+    // The INSERT itself is guarded, because the index alone does not hold the
+    // attempt cap: a start that read "no prior attempts" and then stalled
+    // while another attempt started AND submitted landed a second attempt
+    // against a spent single-attempt policy (and, the same shape, past a
+    // close/convert/window-end that landed in the gap). The exam's live
+    // status, window and the cap are therefore re-decided inside the one
+    // statement that writes, and attempt_number is counted there too.
+    const attemptCap = exam.attempts_policy === "single" ? 1 : maxAttempts;
+    let attemptNumber = priorCount + 1;
     try {
-      await examDb(env).prepare(
-        "INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at, question_order, option_order, answer_key) VALUES (?, ?, ?, ?, 'in_progress', ?, ?, ?, ?, ?)"
-      ).bind(attemptId, exam.id, session.user.id, priorCount + 1, t, deadline, JSON.stringify(order), optionOrder ? JSON.stringify(optionOrder) : null, pinnedAnswerKey(pack)).run();
+      const inserted = await examDb(env).prepare(
+        `INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at, question_order, option_order, answer_key)
+         SELECT ?, e.id, ?,
+           (SELECT COUNT(*) FROM exam_attempts WHERE exam_id = e.id AND user_id = ? AND status != 'abandoned') + 1,
+           'in_progress', ?, ?, ?, ?, ?
+         FROM exams e
+         WHERE e.id = ? AND e.status = 'active'
+           AND (e.available_from IS NULL OR e.available_from <= ?)
+           AND (e.available_until IS NULL OR e.available_until >= ?)
+           AND (? IS NULL OR (SELECT COUNT(*) FROM exam_attempts WHERE exam_id = e.id AND user_id = ? AND status != 'abandoned') < ?)
+         RETURNING attempt_number`
+      ).bind(
+        attemptId, session.user.id, session.user.id,
+        t, deadline, JSON.stringify(order), optionOrder ? JSON.stringify(optionOrder) : null, pinnedAnswerKey(pack),
+        exam.id, t, t, attemptCap, session.user.id, attemptCap,
+      ).first<any>();
+      if (!inserted) {
+        // The guard refused: the world changed between the checks above and
+        // this write. Answer with whichever refusal is now true — a running
+        // attempt to resume, else the precise 403.
+        const raced = await examDb(env).prepare(
+          "SELECT * FROM exam_attempts WHERE exam_id = ? AND user_id = ? AND status = 'in_progress' ORDER BY started_at DESC LIMIT 1"
+        ).bind(exam.id, session.user.id).first<any>();
+        if (raced) return json(await attemptStartPayload(ctx, exam, obj, pack, raced), 200, origin, log);
+        const fresh = await getExam(ctx, exam.id);
+        const nowCount = Number((await examDb(env).prepare(
+          "SELECT COUNT(*) AS n FROM exam_attempts WHERE exam_id = ? AND user_id = ? AND status != 'abandoned'"
+        ).bind(exam.id, session.user.id).first<any>())?.n ?? 0);
+        if (fresh?.attempts_policy === "single" && nowCount > 0) {
+          return json({ error: "This exam allows only one attempt", code: "single_attempt_used" }, 403, origin, log);
+        }
+        const freshMax = fresh?.max_attempts == null ? null : Number(fresh.max_attempts);
+        if (fresh?.attempts_policy === "multiple" && freshMax != null && nowCount >= freshMax) {
+          return json({ error: "You have used all attempts for this exam", code: "attempts_exhausted", attemptsUsed: nowCount, maxAttempts: freshMax }, 403, origin, log);
+        }
+        if (fresh && fresh.available_from != null && t < Number(fresh.available_from)) {
+          return json({ error: "This exam has not opened yet", code: "exam_not_open" }, 403, origin, log);
+        }
+        if (fresh && fresh.available_until != null && t > Number(fresh.available_until)) {
+          return json({ error: "This exam window has closed", code: "exam_window_closed" }, 403, origin, log);
+        }
+        return json({ error: "This exam is not accepting attempts", code: "exam_closed" }, 403, origin, log);
+      }
+      attemptNumber = Number(inserted.attempt_number ?? attemptNumber);
     } catch (error: any) {
       if (/UNIQUE constraint failed/i.test(String(error?.message ?? ""))) {
         const raced = await examDb(env).prepare(
@@ -1586,12 +1638,12 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
       }
       throw error;
     }
-    await ctx.auditLog(ctx.env, session.user.id, "exam_attempt_start", exam.id, { attemptId, attemptNumber: priorCount + 1 }, log);
+    await ctx.auditLog(ctx.env, session.user.id, "exam_attempt_start", exam.id, { attemptId, attemptNumber }, log);
     // The response row is built from the values just written — a hall-full of
     // simultaneous starts must not also pay one re-SELECT (or an exams-row
     // UPDATE) each on the database.
     const attempt = {
-      id: attemptId, exam_id: exam.id, user_id: session.user.id, attempt_number: priorCount + 1,
+      id: attemptId, exam_id: exam.id, user_id: session.user.id, attempt_number: attemptNumber,
       status: "in_progress", started_at: t, deadline_at: deadline, question_order: JSON.stringify(order),
       option_order: optionOrder ? JSON.stringify(optionOrder) : null, answer_key: pinnedAnswerKey(pack),
       answers: null, answers_compressed: null, question_results: null, question_results_compressed: null,
@@ -1995,9 +2047,15 @@ export async function sweepExpiredExamAttempts(env: ExamEnv): Promise<void> {
 
 /* ── CSV export (server-side, bearer-authed) ───────────────────────────── */
 
-/** RFC-4180 cell escaping: quote everything, double the quotes. */
+/** RFC-4180 cell escaping: quote everything, double the quotes. A string
+ *  cell whose first non-space character is =, +, - or @ is prefixed with an
+ *  apostrophe: written answers and display names are student-controlled
+ *  text landing in an admin's spreadsheet, where a leading one of those is
+ *  a formula, not text (CSV injection). Real numbers stay numeric. */
 export function csvEscape(value: unknown): string {
-  return `"${String(value ?? "").replaceAll('"', '""').replaceAll("\r\n", "\n").replaceAll("\r", "\n")}"`;
+  const text = String(value ?? "").replaceAll('"', '""').replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+  const formula = typeof value === "string" && /^[ \t]*[=+\-@]/.test(text);
+  return `"${formula ? "'" : ""}${text}"`;
 }
 
 function csvRow(cells: unknown[]): string {
@@ -3323,7 +3381,14 @@ export async function handleExamAssetRequest(
   }
   const badRequest = (msg: string, status: number) =>
     new Response(JSON.stringify({ error: msg }), { status, headers: { "content-type": "application/json", "access-control-allow-origin": origin || "*" } });
-  const name = decodeURIComponent(match[2]);
+  let name: string;
+  try {
+    name = decodeURIComponent(match[2]);
+  } catch {
+    // Malformed percent-encoding is a junk path, not a server fault: the
+    // content route answers the same bytes with a 404.
+    return badRequest("Not found", 404);
+  }
   if (!name || name.includes("..") || name.includes("\\") || name.startsWith("/") || /[\u0000-\u001f]/.test(name)) {
     return badRequest("Not found", 404);
   }
@@ -3365,7 +3430,12 @@ export async function handleExamAssetRequest(
   // caller) exactly as the public content route does.
   const assetCacheKey = new Request(`${url.origin}${url.pathname}`, { method: "GET" });
   const edge = typeof caches !== "undefined" ? (caches as CacheStorage & { default?: Cache }).default : undefined;
-  if (edge) {
+  // A Range request never reads or writes the full-body entry: a cached
+  // whole object answering a seek (or a slice stored under the whole-object
+  // key) is exactly the confusion the content route's range keys exist to
+  // prevent, and this route has no slice keys.
+  const rangeHeader = request.headers.get("range");
+  if (edge && !rangeHeader) {
     try {
       const cached = await edge.match(assetCacheKey);
       if (cached) {
@@ -3389,17 +3459,49 @@ export async function handleExamAssetRequest(
   ).bind(exam.content_id).first<any>();
   if (!contentObj?.r2_key_base) return badRequest("Not found", 404);
   const rel = name.startsWith("images/") || name.startsWith("media/") ? name : `images/${name}`;
-  let obj = await env.CONTENT.get(`${contentObj.r2_key_base}/${rel}`);
-  if (!obj) {
-    // Imported packs can leave their assets beside the published/origin keys
-    // instead of under r2_key_base. Mirror the admin asset fallback so an
-    // exam never 404s on an image the student can see elsewhere.
-    const folders = [contentObj.origin_r2_key, contentObj.published_r2_key]
+  // Imported packs can leave their assets beside the published/origin keys
+  // instead of under r2_key_base. Mirror the admin asset fallback so an
+  // exam never 404s on an image the student can see elsewhere.
+  const candidateKeys = [
+    `${contentObj.r2_key_base}/${rel}`,
+    ...[contentObj.origin_r2_key, contentObj.published_r2_key]
       .filter((k: unknown): k is string => typeof k === "string" && k.length > 0)
-      .map((k: string) => k.replace(/[^/]*$/, ""));
-    for (const folder of folders) {
-      if (!folder) continue;
-      obj = await env.CONTENT.get(`${folder}${rel}`);
+      .map((k: string) => `${k.replace(/[^/]*$/, "")}${rel}`),
+  ];
+  let obj: R2ObjectBody | null = null;
+  let range: { start: number; end: number } | null = null;
+  let objectSize: number | null = null;
+  if (rangeHeader) {
+    // Exam media (a video/audio exhibit) used to answer every seek with the
+    // whole object: no Range support on this door, while the content route
+    // has had it all along. One head() to learn the size, then one ranged
+    // get() for the slice — the same shape as /v1/content.
+    for (const key of candidateKeys) {
+      const head = await env.CONTENT.head(key);
+      if (!head) continue;
+      objectSize = head.size;
+      const parsed = parseHttpRange(rangeHeader, head.size);
+      if (parsed === "unsatisfiable") {
+        return new Response("Range Not Satisfiable", {
+          status: 416,
+          headers: {
+            "content-range": `bytes */${head.size}`,
+            "accept-ranges": "bytes",
+            "access-control-allow-origin": origin || "*",
+            "x-content-type-options": "nosniff",
+          },
+        });
+      }
+      // Malformed/multi-range: full 200 below, as the content route does.
+      range = parsed;
+      obj = range
+        ? await env.CONTENT.get(key, { range: { offset: range.start, length: range.end - range.start + 1 } })
+        : await env.CONTENT.get(key);
+      break;
+    }
+  } else {
+    for (const key of candidateKeys) {
+      obj = await env.CONTENT.get(key);
       if (obj) break;
     }
   }
@@ -3427,7 +3529,12 @@ export async function handleExamAssetRequest(
   else headers.delete("content-disposition");
   if (serve.contentSecurityPolicy) headers.set("content-security-policy", serve.contentSecurityPolicy);
   else headers.delete("content-security-policy");
-  const response = new Response(obj.body, { status: 200, headers });
+  headers.set("accept-ranges", "bytes");
+  if (range && objectSize != null) {
+    headers.set("content-range", `bytes ${range.start}-${range.end}/${objectSize}`);
+    headers.set("content-length", String(range.end - range.start + 1));
+  }
+  const response = new Response(obj.body, { status: range ? 206 : 200, headers });
   // ACCEPTED WINDOW, and why no purge covers it. This entry is keyed on the
   // request path with `?t=` dropped, and `purgeAssetEdges` (content.ts) only
   // knows `content-files/...` keys mapped to `/v1/content/...`, so nothing
@@ -3449,7 +3556,7 @@ export async function handleExamAssetRequest(
   // state this route was in. So the stored copy says `public` with the same
   // ten-minute window: an image replaced under the same name goes stale for at
   // most that long, and every student inside it is served without an R2 read.
-  if (edge) {
+  if (edge && !rangeHeader) {
     try {
       const put = edge.put(assetCacheKey, recastCacheScope(response.clone(), "public"));
       if (ctx) ctx.waitUntil(put);

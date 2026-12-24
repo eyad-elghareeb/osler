@@ -735,6 +735,8 @@ export const ar = {
     "qbank.home.cardActions": "إجراءات {title}",
     "qbank.home.loadFailedTitle": "تعذّر تحميل هذه الحزمة",
     "qbank.home.loadFailedBody": "تحقّق من الاتصال وحاول مرة أخرى.",
+    "qbank.home.staleTitle": "تعذّر التحديث من الخادم",
+    "qbank.home.staleBody": "تُعرض قائمة الحزم المحفوظة على هذا الجهاز، فقد لا تكون محدّثة. الحزم المنزّلة ما زالت تعمل.",
     "qbank.home.emptyBody": "لا شيء لعرضه هنا بعد.",
     "qbank.home.emptyFilteredTitle": "لا حزم بهذه اللغة",
     "qbank.home.emptyFilteredBody": "فلتر اللغة يخفي كل الحزم هنا. اعرض كل اللغات لرؤيتها.",

@@ -106,4 +106,61 @@ describe("concurrent exam starts", () => {
     expect(again?.status).toBe(403);
     expect((await again!.json<any>()).code).toBe("single_attempt_used");
   });
+
+  it("cannot mint a second single-policy attempt when the first submits mid-start", async () => {
+    // The interleaving the one-in-progress index cannot stop: start B reads
+    // "no prior attempts", its INSERT is held, attempt A starts and submits
+    // in the gap, and only then does B's INSERT land — against a
+    // single-attempt policy that has already been spent. The delay is
+    // injected at B's INSERT so the race is deterministic.
+    const path = `/v1/exams/${examId}/start`;
+
+    let releaseInsert!: () => void;
+    const insertHeld = new Promise<void>((resolve) => { releaseInsert = resolve; });
+    let insertReached!: () => void;
+    const insertSeen = new Promise<void>((resolve) => { insertReached = resolve; });
+    const realDb = env.EXAMS_DB as any;
+    const heldDb = {
+      ...realDb,
+      prepare(sql: string) {
+        const stmt = realDb.prepare(sql);
+        if (!/INSERT INTO exam_attempts/i.test(sql)) return stmt;
+        return {
+          bind: (...args: unknown[]) => {
+            const bound = stmt.bind(...args);
+            return {
+              ...bound,
+              run: async (...runArgs: unknown[]) => {
+                insertReached();
+                await insertHeld;
+                return bound.run(...runArgs);
+              },
+              first: async (...a: unknown[]) => {
+                insertReached();
+                await insertHeld;
+                return bound.first(...a);
+              },
+              all: (...a: unknown[]) => bound.all(...a),
+            };
+          },
+        };
+      },
+      batch: (stmts: unknown[]) => realDb.batch(stmts),
+    };
+    const ctxB = ctxFor(path);
+    ctxB.env = { ...ctxB.env, EXAMS_DB: heldDb };
+    const startB = handleExamRoutes(ctxB);
+    await insertSeen;
+    const started = await handleExamRoutes(ctxFor(path));
+    expect(started?.status).toBe(201);
+    const attemptId = (await started!.json<any>()).attempt.id;
+    const submitted = await handleExamRoutes(ctxFor(`/v1/exams/${examId}/attempts/${attemptId}/submit`, { answers: { q1: 1 } }));
+    expect(submitted?.status).toBe(200);
+    releaseInsert();
+    const second = await startB;
+    expect(second?.status).toBe(403);
+    expect((await second!.json<any>()).code).toBe("single_attempt_used");
+    const rows = await env.EXAMS_DB.prepare("SELECT COUNT(*) AS n FROM exam_attempts WHERE exam_id = ? AND user_id = ?").bind(examId, userId).first<any>();
+    expect(Number(rows?.n)).toBe(1);
+  });
 });

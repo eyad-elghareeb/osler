@@ -86,6 +86,7 @@
     "test:ui": "node scripts/e2e/suite.mjs",
     "test:ui:coverage": "node scripts/e2e/coverage.mjs",
     "test:ui:sweep": "node scripts/e2e/suite.mjs --only sweep --strict",
+    "test:ui:overflow": "node scripts/e2e/mobile-overflow.mjs",
     "test:ui:helpers": "node --test scripts/e2e/lib/helpers.test.mjs",
     "test:ui:audit-assertions": "node scripts/e2e/audit-conditional-assertions.mjs",
     "test:metrics": "node scripts/test-metrics.mjs",

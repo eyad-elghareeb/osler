@@ -61,6 +61,11 @@ export interface RelaySession {
   voice: string;
   /** Set when the socket opens; absent means prepared but not started. */
   startedAt?: number;
+  /** Set once the client's one setup frame has been forwarded. A second
+   *  setup is dropped, never forwarded or stored: each one used to cost a
+   *  provider re-setup plus a DO storage write, unbounded inside a session
+   *  billed by the minute, and swapped the prompt mid-conversation. */
+  setupSeen?: boolean;
   /** Set once the bill is written, so a hibernation wake cannot bill twice. */
   finalized?: boolean;
 }
@@ -79,6 +84,10 @@ export class VoiceRelay extends DurableObject<Env> {
   /** Whether the model has produced anything this turn, for the protocols that
    *  have no end-of-turn event of their own. */
   private modelSpoke = false;
+  /** Synchronous twin of RelaySession.setupSeen: two setup frames can
+   *  interleave at the storage read, and only a flag set before the first
+   *  await stops both. The persisted flag covers hibernation. */
+  private setupSeenMemory = false;
   /** `/prepare` stores what the socket will need. `/stream` (an upgrade) opens
    *  the provider socket and pairs it with the browser. Nothing else exists:
    *  there is no read route, so a session's material has one way in and one way
@@ -152,6 +161,7 @@ export class VoiceRelay extends DurableObject<Env> {
     // not depend on how its predecessor ended.
     this.outputBuffer = "";
     this.modelSpoke = false;
+    this.setupSeenMemory = false;
 
     // The provider socket first: if it cannot be opened there is no session, and
     // failing before the browser sees a 101 is the honest order.
@@ -211,6 +221,13 @@ export class VoiceRelay extends DurableObject<Env> {
       // stays up. See readClientFrame for why an empty frame is not an error.
       if (read.kind === "drop") return;
       const frame = read.frame;
+      if (frame.type === "setup") {
+        // One setup per session (see RelaySession.setupSeen). Dropped, not
+        // rejected: the session the student is in stays up.
+        if (this.setupSeenMemory || state.setupSeen) return;
+        this.setupSeenMemory = true;
+        await this.ctx.storage.put(STATE_KEY, { ...state, setupSeen: true });
+      }
       const upstream = this.ctx.getWebSockets(TAG_UPSTREAM)[0];
       const protocol = voiceProtocol(state.protocol);
       if (!upstream || !protocol) return;

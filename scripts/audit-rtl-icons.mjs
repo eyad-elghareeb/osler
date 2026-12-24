@@ -29,6 +29,13 @@
  * with `scaleX(-1)` under `html[dir="rtl"]`), a Tailwind `rtl:` variant, or an
  * explicit `rtl &&` condition in the className.
  *
+ * Hover nudges are the third population: `group-hover:translate-x-0.5` moves
+ * an "open" affordance toward the reading direction's end, which is left in
+ * Arabic, so it needs the mirrored `rtl:group-hover:-translate-x-0.5` (same
+ * magnitude, opposite sign) on the same element. The icon flipping alone
+ * (rtl-flip-x) does not move it the right way — the wrapper still slides
+ * right, against the arrow it carries.
+ *
  * A line that genuinely needs a physical arrow opts out with the comment
  * `rtl-icon-ok: <why>` on the same line.
  */
@@ -45,6 +52,7 @@ const MOTION_ROTATE = /animate=\{\{\s*rotate:/;
 const NAV_KEY = /"[a-zA-Z.]*(next|prev|back|forward|continue|advance)[a-zA-Z.]*"/i;
 const RTL_GUARD = /(rtl-flip-x|\brtl:|rtl &&)/;
 const OPT_OUT = "rtl-icon-ok";
+const HOVER_NUDGE = /(?<!rtl:)group-hover:(-?)translate-x-([0-9.]+)/g;
 
 function files(dir, acc = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -63,6 +71,19 @@ for (const root of ROOTS) {
     const lines = readFileSync(file, "utf8").split("\n");
     lines.forEach((line, i) => {
       if (line.includes(OPT_OUT)) return;
+      // A hover nudge along +x slides against the reading direction in RTL;
+      // it needs the mirrored rtl: variant with the opposite sign nearby
+      // (same class string, or the next cn() argument).
+      for (const m of line.matchAll(HOVER_NUDGE)) {
+        checked++;
+        const want = `rtl:group-hover:${m[1] ? "" : "-"}translate-x-${m[2]}`;
+        const around = lines.slice(i, i + 3).join(" ");
+        if (!around.includes(want)) {
+          failures.push(
+            `${relative(ROOT, file)}:${i + 1} — hover nudge group-hover:${m[1]}translate-x-${m[2]} with no RTL mirror (want ${want}): ${line.trim().slice(0, 90)}`,
+          );
+        }
+      }
       // A Motion wrapper rotating a disclosure chevron: the rotation sign
       // has to reverse in RTL, or the mirrored icon ends up pointing up.
       if (MOTION_ROTATE.test(line) && /\b90\b/.test(line)) {

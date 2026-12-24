@@ -61,9 +61,35 @@ if (checkedTranslate.length > 0 && guarded.length === 0) {
   );
 }
 
+// 4. Hub card chrome follows the UI direction, never the pack language.
+//    A card root flipped by content lang (dir="rtl" + .osler-content-ar in an
+//    English grid, or dirForContent in Arabic) swaps icon/actions against its
+//    neighbours, points the chevron back into the card, reverses UI counts
+//    ("questions 5", "stations 2") and truncates the title against its badge
+//    (QC round 5, UX round 6). Content text carries dir="auto" instead.
+const cardFiles = [
+  "src/components/osler/qbank/content-tab.tsx",
+  "src/components/osler/osce-studio/index.tsx",
+  "src/components/osler/flashcard-studio/index.tsx",
+  "src/components/osler/videos-studio/index.tsx",
+];
+for (const rel of cardFiles) {
+  const src = read(rel);
+  if (src.includes("osler-content-ar") || /dir=\{(isAr|node\.lang|lang)[^}]*\?\s*"rtl"/.test(src) || /dir=\{dirForContent\(lang\)\}/.test(src)) {
+    failures.push(
+      `${rel} flips a hub card by pack language — keep chrome on the UI direction and put dir="auto" on the title/description text only`,
+    );
+  }
+}
+if (/dir=\{a\.lang/.test(read("src/components/osler/library.tsx"))) {
+  failures.push(
+    "library.tsx flips an article row by article language — keep chrome on the UI direction and put dir=\"auto\" on the title only",
+  );
+}
+
 if (failures.length) {
   console.error(`\ntest:rtl-primitives — FAILED (${failures.length})\n`);
   for (const f of failures) console.error(`  - ${f}`);
   process.exit(1);
 }
-console.log("ok: direction-sensitive primitives stay correct in RTL (provider, progress fill, switch thumb)");
+console.log("ok: direction-sensitive primitives stay correct in RTL (provider, progress fill, switch thumb, hub card chrome)");
