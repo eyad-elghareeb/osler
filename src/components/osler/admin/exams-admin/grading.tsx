@@ -324,7 +324,7 @@ export function GradingImportDialog({ open, onOpenChange, onImported }: { open: 
 
   return (
     <Dialog open={open} onOpenChange={(next) => { onOpenChange(next); if (!next) reset(); }}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="sm:max-w-md p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2"><Sparkles className="size-4 text-primary" />{t("admin.exams.gradingImport")}</DialogTitle>
           <DialogDescription>{t("admin.exams.gradingImportBody")}</DialogDescription>

@@ -557,7 +557,7 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
 
       {/* ── Delete confirmation — destructive sheet, cancel is the safe default ── */}
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <AlertDialogContent>
+        <AlertDialogContent className="p-4 sm:p-6">
           <AlertDialogHeader>
             <AlertDialogTitle>{t("admin.exams.deleteTitle")}</AlertDialogTitle>
             <AlertDialogDescription>{t("admin.exams.confirmDelete", { title: exam.title })}</AlertDialogDescription>

@@ -273,7 +273,7 @@ export function PdfImportDialog({
         }
       }}
     >
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="sm:max-w-2xl p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>{t("admin.studio.pdfTitle")}</DialogTitle>
           <DialogDescription>{t("admin.studio.pdfHint")}</DialogDescription>

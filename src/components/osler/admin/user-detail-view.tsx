@@ -807,7 +807,7 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
           records it beside the previous cohort, and a move made without one is
           still a recorded move. */}
       <AlertDialog open={moveOpen} onOpenChange={(o) => !o && !moving && setMoveOpen(false)}>
-        <AlertDialogContent>
+        <AlertDialogContent className="p-4 sm:p-6">
           <AlertDialogHeader>
             <AlertDialogTitle>{t("admin.userDetail.cohort.title")}</AlertDialogTitle>
             <AlertDialogDescription>{t("admin.userDetail.cohort.explain")}</AlertDialogDescription>
@@ -852,7 +852,7 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
 
       {/* Clear key dialog */}
       <AlertDialog open={clearKeyOpen} onOpenChange={(o) => !o && setClearKeyOpen(false)}>
-        <AlertDialogContent>
+        <AlertDialogContent className="p-4 sm:p-6">
           <AlertDialogHeader>
             <AlertDialogTitle>{t("admin.userDetail.gemini.clearKey")}</AlertDialogTitle>
             <AlertDialogDescription>
@@ -874,7 +874,7 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
 
       {/* Reset password dialog */}
       <AlertDialog open={resetOpen} onOpenChange={(o) => { if (!o) { setResetOpen(false); setNewPassword(""); } }}>
-        <AlertDialogContent>
+        <AlertDialogContent className="p-4 sm:p-6">
           <AlertDialogHeader>
             <AlertDialogTitle>{t("admin.users.resetPassword")}</AlertDialogTitle>
             <AlertDialogDescription>
@@ -906,7 +906,7 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
 
       {/* Delete confirmation dialog */}
       <AlertDialog open={deleteOpen} onOpenChange={(o) => !o && setDeleteOpen(false)}>
-        <AlertDialogContent>
+        <AlertDialogContent className="p-4 sm:p-6">
           <AlertDialogHeader>
             <AlertDialogTitle>{t("admin.users.deleteUser")}</AlertDialogTitle>
             <AlertDialogDescription>
@@ -928,7 +928,7 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
 
       {/* Role change confirmation */}
       <AlertDialog open={roleConfirm !== null} onOpenChange={(o) => !o && setRoleConfirm(null)}>
-        <AlertDialogContent>
+        <AlertDialogContent className="p-4 sm:p-6">
           <AlertDialogHeader>
             <AlertDialogTitle>{t("admin.users.confirmRoleTitle")}</AlertDialogTitle>
             <AlertDialogDescription>

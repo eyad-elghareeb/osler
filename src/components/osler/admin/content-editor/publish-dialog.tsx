@@ -55,8 +55,8 @@ export function PublishDialog({
   const { t } = useI18n();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
-        <DialogContent className="max-w-lg">
+      <DialogContent className="sm:max-w-lg p-4 sm:p-6">
+        <DialogContent className="sm:max-w-lg p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle>{t("admin.content.publishDialogTitle")}</DialogTitle>
           </DialogHeader>

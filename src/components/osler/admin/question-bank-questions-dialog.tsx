@@ -87,7 +87,7 @@ export function QuestionBankQuestionsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] max-w-4xl overflow-y-auto">
+      <DialogContent className="max-h-[85vh] sm:max-w-4xl overflow-y-auto p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>{t("admin.banks.questions.title", { name: bank.name })}</DialogTitle>
           <DialogDescription>{t("admin.banks.questions.subtitle")}</DialogDescription>

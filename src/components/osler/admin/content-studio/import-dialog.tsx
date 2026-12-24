@@ -281,7 +281,7 @@ export function ImportBundleDialog({
         }
       }}
     >
-      <DialogContent className="max-w-lg">
+      <DialogContent className="sm:max-w-lg p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>{t("admin.studio.importTitle")}</DialogTitle>
           <DialogDescription>{t("admin.studio.importHint")}</DialogDescription>

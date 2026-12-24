@@ -1692,7 +1692,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
       {/* D1 question banks: its own surface, opened from the rail. No tree, no
           drop target - a bank is a table, not a folder. */}
       <Dialog open={banksOpen} onOpenChange={setBanksOpen}>
-        <DialogContent className="max-w-3xl p-0">
+        <DialogContent className="sm:max-w-3xl p-0">
           <DialogTitle className="sr-only">{t("admin.banks.title")}</DialogTitle>
           <div className="max-h-[80vh] overflow-y-auto">
             <QuestionBanksPanel />

@@ -48,8 +48,8 @@ export function ContentMetaDialog({
   const { t, lang } = useI18n();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
-        <DialogContent className="max-w-md">
+      <DialogContent className="sm:max-w-md p-4 sm:p-6">
+        <DialogContent className="sm:max-w-md p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle>{t("admin.content.editor.metadata")}</DialogTitle>
           </DialogHeader>

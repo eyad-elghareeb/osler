@@ -139,7 +139,7 @@ export function QuestionBankBackfillDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl">
+      <DialogContent className="sm:max-w-3xl p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>{t("admin.banks.backfill.title", { name: bank.name })}</DialogTitle>
           <DialogDescription>{t("admin.banks.backfill.subtitle")}</DialogDescription>

@@ -29,7 +29,7 @@ export function CardComposerDialog({ open, onOpenChange, spec, title }: CardComp
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent aria-describedby={undefined} className="max-h-[92dvh] overflow-y-auto osler-scroll sm:max-w-6xl">
+      <DialogContent aria-describedby={undefined} className="max-h-[92dvh] overflow-y-auto osler-scroll sm:max-w-6xl p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Share2 className="size-4 text-primary" />

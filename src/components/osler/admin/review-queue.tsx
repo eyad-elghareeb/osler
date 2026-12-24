@@ -1008,7 +1008,7 @@ export function ReviewQueue() {
 
       {/* Bulk reject reason dialog */}
       <AlertDialog open={rejectTargets !== null} onOpenChange={(o) => { if (!o) setRejectTargets(null); }}>
-        <AlertDialogContent>
+        <AlertDialogContent className="p-4 sm:p-6">
           <AlertDialogHeader>
             <AlertDialogTitle>
               {t("admin.review.confirmBulkReject", { n: String(rejectTargets?.length ?? 0) })}
@@ -1040,7 +1040,7 @@ export function ReviewQueue() {
       </AlertDialog>
       {/* Staged publish/discard confirmation dialog */}
       <AlertDialog open={stagedConfirm !== null} onOpenChange={(o) => { if (!o && !busy) setStagedConfirm(null); }}>
-        <AlertDialogContent>
+        <AlertDialogContent className="p-4 sm:p-6">
           <AlertDialogHeader>
             <AlertDialogTitle>
               {stagedConfirm?.kind === "discard"
