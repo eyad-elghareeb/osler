@@ -18,6 +18,8 @@
  * the Crepe shape (alt carries the ratio, title carries the caption).
  */
 import { createRequire } from "node:module";
+
+const CLAIM = "runs: the image-block parseMarkdown and toMarkdown runners from milkdown-image-block.ts against untitled and titled figure nodes";
 import { runNpx } from "./lib/npx.mjs";
 
 runNpx(
@@ -87,3 +89,4 @@ if (failures.length) {
   process.exit(1);
 }
 console.log("test:image-block-schema - ok");
+console.log(`  ${CLAIM}`);
