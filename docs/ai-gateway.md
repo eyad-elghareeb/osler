@@ -207,6 +207,14 @@ client that never reports a duration must not spend the instance's money.
 
 ## Configuration
 
+The default provider is Google: every feature (tutor, explain, grade, osce,
+admin) defaults to `google/gemini-3.5-flash-lite`, voice to
+`google/gemini-4-live`, and Decisions grading to `gemini-decision-2` — one
+Gemini API key funds the whole instance. An admin can still move any feature
+to another catalog model; the defaults only decide where an unconfigured
+instance starts.
+
+
 The admin screen writes the `ai` section of the instance config document, and
 `readAiSettings` reads that section out of the document (it also accepts the
 section on its own, which is what the tests pass). The shape it writes:
@@ -214,8 +222,8 @@ section on its own, which is what the tests pass). The shape it writes:
 ```json
 {
   "ai": {
-    "providers": ["deepseek"],
-    "features": { "tutor": { "model": "deepseek/deepseek-flash", "enabled": true } },
+    "providers": ["google"],
+    "features": { "tutor": { "model": "google/gemini-3.5-flash-lite", "enabled": true } },
     "defaultAllowance": { "tokensPerDay": 20000, "usdPerDay": 0.5 },
     "caps": { "instanceUsdPerDay": 2, "instanceUsdPerMonth": 40, "studentUsdPerDay": 0.25 },
     "studentKeyProviders": ["deepseek", "openai", "google", "workers-ai"],
@@ -346,7 +354,7 @@ device-local, in the browser, never on the instance, and clearing it removes it
 from the device (privacy policy §2.6).
 
 **Money.** Each model turn is gated by the same caps and allowance as any other
-call and recorded in the same ledger. It runs on `deepseek/deepseek-flash` with
+call and recorded in the same ledger. It runs on `google/gemini-3.5-flash-lite` with
 `max_tokens` 1,024 and temperature 0.2: tool schemas and a system prompt make
 every turn expensive in input tokens, so the cheapest model that can call tools
 is the right one, and a long answer here is a bug. The feature is called `admin`

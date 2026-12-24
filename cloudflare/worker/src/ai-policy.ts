@@ -161,24 +161,24 @@ export interface AiSettings {
 export const AI_FEATURES = ["tutor", "explain", "grade", "osce", "admin"] as const;
 export type AiFeature = (typeof AI_FEATURES)[number];
 
-/** Sized against DeepSeek's published prices: an explanation is roughly
- *  $0.0004, so a dollar a day per student was ~1,250 explanations. The owner
+/** Sized against Gemini Flash-Lite's published prices: an explanation is
+ *  roughly $0.0004, so a dollar a day per student was ~1,250 explanations. The owner
  *  settled on 60,000 tokens and $0.25 a day per student, which is generous for
  *  a study session and cheap if a whole cohort uses it at once. */
 export const DEFAULT_ALLOWANCE: AiAllowance = { tokensPerDay: 60_000, usdPerDay: 0.25 };
 
-/** DeepSeek flash for the high-volume work, v4-pro only where a wrong answer
- *  is expensive. These are starting points an admin overrides, not verdicts:
- *  the model comparison has not been run yet. */
+/** Google Gemini Flash-Lite for every feature: the instance's AI provider is
+ *  Google, funded by one Gemini API key (chat, voice and Decisions grading all
+ *  speak to the same key). These are starting points an admin overrides. */
 export const DEFAULT_FEATURES: Record<string, AiFeatureConfig> = {
-  tutor: { enabled: true, model: "deepseek/deepseek-flash", maxTokens: 1_024, temperature: 0.7, cache: false },
-  explain: { enabled: true, model: "deepseek/deepseek-flash", maxTokens: 800, temperature: 0.3, cache: false },
-  grade: { enabled: true, model: "deepseek/deepseek-v4-pro", maxTokens: 1_500, temperature: 0.1, cache: false },
-  osce: { enabled: true, model: "deepseek/deepseek-flash", maxTokens: 800, temperature: 0.8, cache: false },
+  tutor: { enabled: true, model: "google/gemini-3.5-flash-lite", maxTokens: 1_024, temperature: 0.7, cache: false },
+  explain: { enabled: true, model: "google/gemini-3.5-flash-lite", maxTokens: 800, temperature: 0.3, cache: false },
+  grade: { enabled: true, model: "google/gemini-3.5-flash-lite", maxTokens: 1_500, temperature: 0.1, cache: false },
+  osce: { enabled: true, model: "google/gemini-3.5-flash-lite", maxTokens: 800, temperature: 0.8, cache: false },
   // The admin assistant: tool schemas and a system prompt make every call
   // expensive in input tokens, so it runs on the cheapest model that can call
   // tools, with a small output cap. A long answer here is a bug.
-  admin: { enabled: true, model: "deepseek/deepseek-flash", maxTokens: 1_024, temperature: 0.2, cache: false },
+  admin: { enabled: true, model: "google/gemini-3.5-flash-lite", maxTokens: 1_024, temperature: 0.2, cache: false },
 };
 
 export const DEFAULT_STUDENT_KEY_RATE_LIMIT = 20;
@@ -329,7 +329,7 @@ export function readAiSettings(raw: unknown): AiSettings {
     gateway: gateway && typeof gateway.accountId === "string" && typeof gateway.id === "string"
       ? { accountId: gateway.accountId.trim(), id: gateway.id.trim() }
       : null,
-    providers: stringList(source.providers) ?? ["deepseek"],
+    providers: stringList(source.providers) ?? ["google"],
     studentKeyProviders: stringList(source.studentKeyProviders) ?? ["deepseek", "openai", "google", "workers-ai"],
     studentKeyRateLimitPerMin: Math.floor(num(source.studentKeyRateLimitPerMin, DEFAULT_STUDENT_KEY_RATE_LIMIT)),
     logPayloads: source.logPayloads === true,

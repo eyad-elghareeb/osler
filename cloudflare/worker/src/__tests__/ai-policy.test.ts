@@ -120,10 +120,19 @@ describe("AI settings parsing", () => {
   it("falls back to defaults for a missing or hostile section", () => {
     for (const raw of [null, undefined, "nope", 42, []]) {
       const settings = readAiSettings(raw);
-      expect(settings.providers).toEqual(["deepseek"]);
+      expect(settings.providers).toEqual(["google"]);
       expect(settings.logPayloads).toBe(false);
       expect(featureConfig(settings, "tutor")).not.toBeNull();
     }
+  });
+
+  it("defaults every feature to Google, the instance provider", () => {
+    const settings = readAiSettings({});
+    expect(settings.providers).toEqual(["google"]);
+    for (const feature of AI_FEATURES) {
+      expect(featureConfig(settings, feature)?.model).toBe("google/gemini-3.5-flash-lite");
+    }
+    expect(settings.voice?.model).toBe("google/gemini-4-live");
   });
 
   it("refuses a feature the app does not ship", () => {
