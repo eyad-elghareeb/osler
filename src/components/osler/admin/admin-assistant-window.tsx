@@ -452,7 +452,7 @@ export function AdminAssistantWindow() {
             ref={searchButtonRef}
             variant="ghost"
             size="icon"
-            className="size-7"
+            className="size-10 sm:size-7"
             aria-label={t("admin.assistant.search")}
             aria-pressed={searchOpen}
             onClick={() => {
@@ -469,7 +469,7 @@ export function AdminAssistantWindow() {
               <Button
                 variant="ghost"
                 size="icon"
-                className="size-7"
+                className="size-10 sm:size-7"
                 aria-label={t("admin.assistant.export")}
                 disabled={assistant.messages.length === 0}
               >
@@ -488,7 +488,7 @@ export function AdminAssistantWindow() {
           <Button
             variant="ghost"
             size="icon"
-            className="size-7"
+            className="size-10 sm:size-7"
             aria-label={t("admin.assistant.clear")}
             onClick={assistant.clear}
             disabled={assistant.busy || assistant.messages.length === 0}
@@ -498,7 +498,7 @@ export function AdminAssistantWindow() {
           <Button
             variant="ghost"
             size="icon"
-            className="size-7"
+            className="size-10 sm:size-7"
             aria-label={t("admin.assistant.collapse")}
             onClick={() => assistant.setCollapsed(true)}
           >
@@ -507,7 +507,7 @@ export function AdminAssistantWindow() {
           <Button
             variant="ghost"
             size="icon"
-            className="size-7"
+            className="size-10 sm:size-7"
             aria-label={t("admin.assistant.close")}
             onClick={() => assistant.setOpen(false)}
           >
@@ -549,7 +549,7 @@ export function AdminAssistantWindow() {
           <Button
             variant="ghost"
             size="icon"
-            className="size-7 shrink-0"
+            className="size-10 shrink-0 sm:size-7"
             aria-label={t("admin.assistant.searchPrevious")}
             onClick={() => stepMatch(-1)}
             disabled={!matches.length}
@@ -559,7 +559,7 @@ export function AdminAssistantWindow() {
           <Button
             variant="ghost"
             size="icon"
-            className="size-7 shrink-0"
+            className="size-10 shrink-0 sm:size-7"
             aria-label={t("admin.assistant.searchNext")}
             onClick={() => stepMatch(1)}
             disabled={!matches.length}
@@ -569,7 +569,7 @@ export function AdminAssistantWindow() {
           <Button
             variant="ghost"
             size="icon"
-            className="size-7 shrink-0"
+            className="size-10 shrink-0 sm:size-7"
             aria-label={t("admin.assistant.searchClose")}
             onClick={closeSearch}
           >
@@ -613,7 +613,7 @@ export function AdminAssistantWindow() {
               <Button
                 variant="ghost"
                 size="icon"
-                className="size-7 shrink-0"
+                className="size-10 shrink-0 sm:size-7"
                 aria-label={t("admin.assistant.alert.dismiss")}
                 onClick={() => {
                   haptic("light");

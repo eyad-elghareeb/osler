@@ -258,7 +258,7 @@ export function ContentInventory() {
       </div>
       {/* Per-site breakdown — collapsed by default; tiles above carry the totals */}
       <AnimatedDisclosure label={t("admin.inventory.breakdown")} icon={BarChart3} className="mt-3">
-      <div className="rounded-xl border border-border bg-card p-4 overflow-x-auto">
+      <div className="rounded-xl border border-border bg-card p-4 overflow-x-auto osler-scroll-x">
         <table className="osler-table">
           <thead>
             <tr>

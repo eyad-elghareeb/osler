@@ -91,7 +91,7 @@ export function AnalyticsWebVitalsPanel({ data, loading }: AnalyticsWebVitalsPan
                 <Skeleton className="h-4 w-20" />
                 <Skeleton className="h-5 w-16 rounded-full" />
               </div>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 gap-2 min-[420px]:grid-cols-4">
                 {[0, 1, 2, 3].map((j) => (
                   <div key={j} className="rounded-md bg-muted/40 py-1.5 px-2">
                     <Skeleton className="h-2.5 w-8 mx-auto mb-1" />
@@ -128,7 +128,7 @@ export function AnalyticsWebVitalsPanel({ data, loading }: AnalyticsWebVitalsPan
                     {t(`admin.analytics.webVitals.rating.${r === "n/a" ? "na" : r}` as any)}
                   </span>
                 </div>
-                <div className="grid grid-cols-4 gap-2 text-center">
+                <div className="grid grid-cols-2 gap-2 text-center min-[420px]:grid-cols-4">
                   {(["p50", "p75", "p95", "max"] as const).map((k) => (
                     <div key={k} className="rounded-md bg-muted/40 py-1.5 px-2">
                       <div className="text-2xs uppercase tracking-wider text-muted-foreground">

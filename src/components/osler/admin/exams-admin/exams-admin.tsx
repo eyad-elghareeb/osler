@@ -471,6 +471,7 @@ export function ExamsAdmin() {
                     <Button
                       variant="ghost"
                       size="iconSm"
+                      className="size-10 sm:size-7"
                       title={t("admin.exams.actionScores")}
                       aria-label={t("admin.exams.actionScores")}
                       onClick={() => { haptic("selection"); setScoresId(e.id); }}
@@ -480,6 +481,7 @@ export function ExamsAdmin() {
                     <Button
                       variant="ghost"
                       size="iconSm"
+                      className="size-10 sm:size-7"
                       title={t("admin.exams.actionEdit")}
                       aria-label={t("admin.exams.actionEdit")}
                       onClick={() => { haptic("selection"); setEditing(e); }}
