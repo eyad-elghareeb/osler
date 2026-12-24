@@ -18,6 +18,7 @@
 // thousand objects is twenty-five rewrites of a small JSON document.
 
 import { WORKER_CONFIG_KEY } from "./caching";
+import { normalizeCohort } from "./tenant";
 
 export const CONTENT_BACKUP_PREFIX = "content-backup/";
 
@@ -461,11 +462,118 @@ export async function listContentBackups(env: any): Promise<
 }
 
 export interface ContentBackupWarning {
-  code: "cohort_without_complete_run" | "unknown_cohort_run";
+  code: "cohort_without_complete_run" | "unknown_cohort_run" | "cohort_backup_stale";
   cohort: string;
-  /** The offending run, for `unknown_cohort_run`. */
+  /** The offending run, for `unknown_cohort_run` and `cohort_backup_stale`. */
   runId?: string;
+  /** When the newest complete run finished, for `cohort_backup_stale`. */
+  finishedAt?: number;
+  /** Whole days since that run finished, for `cohort_backup_stale`. */
+  ageDays?: number;
   message: string;
+}
+
+/**
+ * How old the newest complete run may be before it stops counting as a
+ * current copy. The documented cadence is a weekly backup (admin guide,
+ * security checklist), so a run older than a week means at least one
+ * scheduled copy was missed and everything published since is held by
+ * the live bucket alone.
+ */
+export const CONTENT_BACKUP_STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+
+export interface ContentBackupPlanEntry {
+  cohort: string;
+  /** Why this cohort is in the plan: no complete run at all, or the
+   *  newest complete run is older than the freshness window. */
+  reason: "missing" | "stale";
+  /** The cohort-named route a run for this cohort is driven on. The
+   *  cohort is named in the path, never trusted from the session. */
+  path: string;
+  lastCompleteAt: number | null;
+  ageDays?: number;
+}
+
+interface BackupCoverageInput {
+  knownCohorts: readonly string[];
+  sharedHasContent?: boolean;
+  runs: readonly ContentBackupSummary[];
+  /** Injectable clock for tests; defaults to the wall clock. */
+  now?: number;
+  staleAfterMs?: number;
+}
+
+function knownCohortList(input: BackupCoverageInput): string[] {
+  const known: string[] = [];
+  for (const raw of input.knownCohorts) {
+    const cohort = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+    if (cohort && !known.includes(cohort)) known.push(cohort);
+  }
+  return known;
+}
+
+/** The newest complete run for one cohort, by finish time. An incomplete
+ *  run never counts: a copy that stopped halfway is not a copy, and a
+ *  fresh incomplete run must not clear the staleness of the last whole
+ *  one. */
+function newestCompleteRun(
+  runs: readonly ContentBackupSummary[],
+  cohort: string,
+): { run: ContentBackupSummary; finishedAt: number | null } | null {
+  let best: { run: ContentBackupSummary; finishedAt: number | null } | null = null;
+  for (const run of runs) {
+    if (!run.complete || run.cohort.trim().toLowerCase() !== cohort) continue;
+    const finishedAt = Number.isFinite(run.finishedAt)
+      ? run.finishedAt
+      : Number.isFinite(run.startedAt)
+        ? run.startedAt
+        : null;
+    if (!best || (finishedAt ?? -Infinity) > (best.finishedAt ?? -Infinity)) {
+      best = { run, finishedAt };
+    }
+  }
+  return best;
+}
+
+/** Per-cohort coverage, the one derivation both the warnings and the
+ *  all-cohorts plan read, so the two can never disagree about which
+ *  cohorts need a run. The shared tree is included only when the caller
+ *  says it holds content. */
+function backupCoverage(input: BackupCoverageInput): Array<{
+  cohort: string;
+  status: "missing" | "stale" | "fresh";
+  runId?: string;
+  finishedAt: number | null;
+  ageDays?: number;
+}> {
+  const now = Number.isFinite(input.now) ? (input.now as number) : Date.now();
+  const staleAfterMs = Number.isFinite(input.staleAfterMs) && (input.staleAfterMs as number) > 0
+    ? (input.staleAfterMs as number)
+    : CONTENT_BACKUP_STALE_AFTER_MS;
+  const coverage = [];
+  for (const cohort of knownCohortList(input)) {
+    if (cohort === "shared" && !input.sharedHasContent) continue;
+    const newest = newestCompleteRun(input.runs, cohort);
+    if (!newest) {
+      coverage.push({ cohort, status: "missing" as const, finishedAt: null });
+      continue;
+    }
+    // A complete run with no readable timestamp cannot prove it is
+    // current, so it warns as stale rather than clearing the warning.
+    const ageMs = newest.finishedAt === null ? null : now - newest.finishedAt;
+    if (ageMs === null || ageMs > staleAfterMs) {
+      coverage.push({
+        cohort,
+        status: "stale" as const,
+        runId: newest.run.runId,
+        finishedAt: newest.finishedAt,
+        ...(ageMs === null ? {} : { ageDays: Math.floor(ageMs / (24 * 60 * 60 * 1000)) }),
+      });
+    } else {
+      coverage.push({ cohort, status: "fresh" as const, runId: newest.run.runId, finishedAt: newest.finishedAt });
+    }
+  }
+  return coverage;
 }
 
 /**
@@ -488,31 +596,40 @@ export interface ContentBackupWarning {
  * it cannot list another cohort's tree to check). That signal is also
  * the limit: content that reached the shared tree without a registry
  * row does not raise the warning.
+ *
+ * Coverage is also freshness: a complete run from before the last
+ * publish used to clear the warning forever. A cohort whose newest
+ * complete run is older than `CONTENT_BACKUP_STALE_AFTER_MS` (the
+ * documented weekly cadence) warns as `cohort_backup_stale`, naming
+ * the run and its age, because everything published since that run
+ * is held by the live bucket alone.
  */
-export function contentBackupWarnings(input: {
-  knownCohorts: readonly string[];
-  sharedHasContent?: boolean;
-  runs: readonly ContentBackupSummary[];
-}): ContentBackupWarning[] {
-  const known: string[] = [];
-  for (const raw of input.knownCohorts) {
-    const cohort = typeof raw === "string" ? raw.trim().toLowerCase() : "";
-    if (cohort && !known.includes(cohort)) known.push(cohort);
-  }
-  const covered = new Set(
-    input.runs.filter((run) => run.complete).map((run) => run.cohort.trim().toLowerCase()),
-  );
+export function contentBackupWarnings(input: BackupCoverageInput): ContentBackupWarning[] {
+  const known = knownCohortList(input);
   const warnings: ContentBackupWarning[] = [];
-  for (const cohort of known) {
-    if (covered.has(cohort)) continue;
-    if (cohort === "shared" && !input.sharedHasContent) continue;
-    warnings.push({
-      code: "cohort_without_complete_run",
-      cohort,
-      message: cohort === "shared"
-        ? "The shared instance-wide tree holds content but has no complete backup run. Run a backup on the shared cohort path (/c/shared/…) or that content has no second copy."
-        : `Cohort ${cohort} has no complete backup run, so its content tree has no second copy. A run covers one cohort only; run a backup for ${cohort} as well.`,
-    });
+  for (const entry of backupCoverage(input)) {
+    const { cohort } = entry;
+    if (entry.status === "missing") {
+      warnings.push({
+        code: "cohort_without_complete_run",
+        cohort,
+        message: cohort === "shared"
+          ? "The shared instance-wide tree holds content but has no complete backup run. Run a backup on the shared cohort path (/c/shared/…) or that content has no second copy."
+          : `Cohort ${cohort} has no complete backup run, so its content tree has no second copy. A run covers one cohort only; run a backup for ${cohort} as well.`,
+      });
+    } else if (entry.status === "stale") {
+      const age = entry.ageDays === undefined ? "an unknown number of" : String(entry.ageDays);
+      warnings.push({
+        code: "cohort_backup_stale",
+        cohort,
+        runId: entry.runId,
+        ...(entry.finishedAt === null ? {} : { finishedAt: entry.finishedAt }),
+        ...(entry.ageDays === undefined ? {} : { ageDays: entry.ageDays }),
+        message: cohort === "shared"
+          ? `The shared instance-wide tree's newest complete backup run is ${age} day(s) old, past the weekly cadence. Everything published since is held by the live bucket alone; run a backup on the shared cohort path (/c/shared/…).`
+          : `Cohort ${cohort}'s newest complete backup run is ${age} day(s) old, past the weekly cadence. Everything published since is held by the live bucket alone; run a backup for ${cohort}.`,
+      });
+    }
   }
   for (const run of input.runs) {
     const cohort = run.cohort.trim().toLowerCase();
@@ -525,6 +642,37 @@ export function contentBackupWarnings(input: {
     });
   }
   return warnings;
+}
+
+/**
+ * The all-cohorts plan: every known cohort that needs a run right now —
+ * no complete run, or a stale one — in registry order, each naming the
+ * cohort path its run is driven on. This is what an operator (or the
+ * panel's one button) walks sequentially, one cohort at a time, so the
+ * whole instance is covered without enumerating cohorts by hand and
+ * without trusting the session's own cohort.
+ *
+ * Deliberately excluded: fresh cohorts (a run would only spend a full
+ * copy to replace a current one), an empty shared tree, and every
+ * unknown cohort — a mistyped name must never be auto-run, because
+ * that is exactly the config-only run the warnings exist to name.
+ * The plan is a read: taking the runs stays with the caller, chunked
+ * per cohort, because one Worker request cannot walk a bucket and the
+ * handler only ever holds one cohort's scoped bucket.
+ */
+export function contentBackupPlan(input: BackupCoverageInput): ContentBackupPlanEntry[] {
+  return backupCoverage(input)
+    // A registry row whose id cannot be named in a cohort path still
+    // warns above, but it is never planned: the walk must only ever
+    // drive routes the router will resolve to that cohort.
+    .filter((entry) => entry.status !== "fresh" && normalizeCohort(entry.cohort) !== null)
+    .map((entry) => ({
+      cohort: entry.cohort,
+      reason: entry.status as "missing" | "stale",
+      path: `/c/${encodeURIComponent(entry.cohort)}/v1/admin/instance/content-backup`,
+      lastCompleteAt: entry.finishedAt,
+      ...(entry.ageDays === undefined ? {} : { ageDays: entry.ageDays }),
+    }));
 }
 
 /**

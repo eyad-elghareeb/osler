@@ -11,7 +11,9 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  CONTENT_BACKUP_STALE_AFTER_MS,
   backupChunk,
+  contentBackupPlan,
   contentBackupWarnings,
   listContentBackups,
   restoreContentBackup,
@@ -378,11 +380,12 @@ describe("a content backup through the cohort-scoped bucket", () => {
  * instance config in it.
  */
 describe("content backup coverage warnings", () => {
-  const run = (cohort: string, complete = true, objects = 5) => ({
+  const NOW = 1_800_000_000_000;
+  const run = (cohort: string, complete = true, objects = 5, finishedAt = NOW - 60_000) => ({
     runId: `run-${cohort}`,
     cohort,
-    startedAt: 1,
-    finishedAt: complete ? 2 : null,
+    startedAt: finishedAt - 1000,
+    finishedAt: complete ? finishedAt : null,
     complete,
     objects,
     bytes: 10,
@@ -393,6 +396,7 @@ describe("content backup coverage warnings", () => {
       knownCohorts: ["default", "2027", "shared"],
       sharedHasContent: true,
       runs: [run("default")],
+      now: NOW,
     });
     expect(warnings.map((w) => [w.code, w.cohort])).toEqual([
       ["cohort_without_complete_run", "2027"],
@@ -405,12 +409,14 @@ describe("content backup coverage warnings", () => {
       knownCohorts: ["default", "shared"],
       sharedHasContent: false,
       runs: [run("default")],
+      now: NOW,
     });
     expect(empty).toEqual([]);
     const holding = contentBackupWarnings({
       knownCohorts: ["default", "shared"],
       sharedHasContent: true,
       runs: [run("default")],
+      now: NOW,
     });
     expect(holding.map((w) => w.cohort)).toEqual(["shared"]);
     expect(holding[0].message).toContain("/c/shared/");
@@ -420,6 +426,7 @@ describe("content backup coverage warnings", () => {
     const warnings = contentBackupWarnings({
       knownCohorts: ["default", "2027"],
       runs: [run("default"), run("2027", false)],
+      now: NOW,
     });
     expect(warnings.map((w) => w.cohort)).toEqual(["2027"]);
   });
@@ -428,6 +435,7 @@ describe("content backup coverage warnings", () => {
     const warnings = contentBackupWarnings({
       knownCohorts: ["default", "2027"],
       runs: [run("default"), run("2027"), run("2029", true, 1)],
+      now: NOW,
     });
     expect(warnings).toHaveLength(1);
     expect(warnings[0].code).toBe("unknown_cohort_run");
@@ -441,10 +449,107 @@ describe("content backup coverage warnings", () => {
     const warnings = contentBackupWarnings({
       knownCohorts: ["default", "2027"],
       runs: [run("default"), run("2029", true, 1)],
+      now: NOW,
     });
     expect(warnings.map((w) => [w.code, w.cohort])).toEqual([
       ["cohort_without_complete_run", "2027"],
       ["unknown_cohort_run", "2029"],
     ]);
+  });
+
+  it("warns cohort_backup_stale when the newest complete run is past the weekly cadence", () => {
+    const staleAt = NOW - CONTENT_BACKUP_STALE_AFTER_MS - 24 * 60 * 60 * 1000;
+    const warnings = contentBackupWarnings({
+      knownCohorts: ["default", "2027"],
+      runs: [run("default"), run("2027", true, 5, staleAt)],
+      now: NOW,
+    });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0].code).toBe("cohort_backup_stale");
+    expect(warnings[0].cohort).toBe("2027");
+    expect(warnings[0].runId).toBe("run-2027");
+    expect(warnings[0].finishedAt).toBe(staleAt);
+    expect(warnings[0].ageDays).toBe(8);
+    expect(warnings[0].message).toContain("8 day(s) old");
+  });
+
+  it("a run exactly at the freshness boundary is not stale, and a fresh run clears an old one", () => {
+    const boundary = contentBackupWarnings({
+      knownCohorts: ["2027"],
+      runs: [run("2027", true, 5, NOW - CONTENT_BACKUP_STALE_AFTER_MS)],
+      now: NOW,
+    });
+    expect(boundary).toEqual([]);
+    const renewed = contentBackupWarnings({
+      knownCohorts: ["2027"],
+      runs: [
+        { ...run("2027", true, 5, NOW - 30 * 24 * 60 * 60 * 1000), runId: "run-old" },
+        run("2027"),
+      ],
+      now: NOW,
+    });
+    expect(renewed).toEqual([]);
+  });
+
+  it("a fresh incomplete run does not clear staleness", () => {
+    const warnings = contentBackupWarnings({
+      knownCohorts: ["2027"],
+      runs: [
+        run("2027", true, 5, NOW - 9 * 24 * 60 * 60 * 1000),
+        { ...run("2027", false), runId: "run-partial" },
+      ],
+      now: NOW,
+    });
+    expect(warnings.map((w) => w.code)).toEqual(["cohort_backup_stale"]);
+  });
+
+  it("the shared tree warns stale only when it holds content", () => {
+    const old = run("shared", true, 5, NOW - 10 * 24 * 60 * 60 * 1000);
+    expect(contentBackupWarnings({
+      knownCohorts: ["default", "shared"], sharedHasContent: false,
+      runs: [run("default"), old], now: NOW,
+    })).toEqual([]);
+    const holding = contentBackupWarnings({
+      knownCohorts: ["default", "shared"], sharedHasContent: true,
+      runs: [run("default"), old], now: NOW,
+    });
+    expect(holding.map((w) => [w.code, w.cohort])).toEqual([["cohort_backup_stale", "shared"]]);
+    expect(holding[0].message).toContain("/c/shared/");
+  });
+
+  it("the all-cohorts plan lists missing and stale cohorts, never fresh or unknown ones", () => {
+    const staleAt = NOW - 8 * 24 * 60 * 60 * 1000;
+    const plan = contentBackupPlan({
+      knownCohorts: ["default", "2027", "2028", "shared"],
+      sharedHasContent: true,
+      runs: [run("default"), run("2027", true, 5, staleAt), run("2029", true, 1)],
+      now: NOW,
+    });
+    expect(plan).toEqual([
+      {
+        cohort: "2027", reason: "stale",
+        path: "/c/2027/v1/admin/instance/content-backup",
+        lastCompleteAt: staleAt, ageDays: 8,
+      },
+      {
+        cohort: "2028", reason: "missing",
+        path: "/c/2028/v1/admin/instance/content-backup",
+        lastCompleteAt: null,
+      },
+      {
+        cohort: "shared", reason: "missing",
+        path: "/c/shared/v1/admin/instance/content-backup",
+        lastCompleteAt: null,
+      },
+    ]);
+  });
+
+  it("the plan is empty when every cohort is fresh and the shared tree is empty", () => {
+    expect(contentBackupPlan({
+      knownCohorts: ["default", "2027", "shared"],
+      sharedHasContent: false,
+      runs: [run("default"), run("2027")],
+      now: NOW,
+    })).toEqual([]);
   });
 });

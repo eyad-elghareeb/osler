@@ -22,7 +22,7 @@ import { BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, copyPageSize, escapeLike, ledger
 import { WORKER_CONFIG_KEY, invalidateWorkerConfigCache, readConfigForRequest, resetCacheFlags } from "./caching";
 import { planCohortMove, type CohortMoveEntitlements } from "./cohort-move";
 import { CATEGORY_TYPE_TO_TYPE, COPY_MARKER_FILE, PACK_ASSET_FOLDERS, adoptInsertStmt, countInserted, deleteManagedBase, lastAssetCopyReports, hybridPublish, propagateContentWrite, publishContentObject, r2Draft, r2Pending, r2Published, r2Put, regenerateManifestForCategory, regenerateManifestForScope, repointPublishedKeys, staleManifestFolders, updateManifestIncremental, writeImportAssetsHttp } from "./content";
-import { abandonContentRestore, backupChunk, contentBackupWarnings, listContentBackups, restoreContentBackup, startContentBackup, verifyContentBackup } from "./content-backup";
+import { abandonContentRestore, backupChunk, contentBackupPlan, contentBackupWarnings, listContentBackups, restoreContentBackup, startContentBackup, verifyContentBackup } from "./content-backup";
 import { batchBackupKey, planUndo, type BatchItemFacts, undoCategories } from "./content-batch-undo";
 import { DRY_RUN_ITEM_LIMIT, dryRunContent, dryRunVerdict, stagedRelative, type StagedFacts } from "./content-pipeline";
 import { contentServeDecision } from "./content-serve";
@@ -394,6 +394,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
         binding: false,
         runs: [],
         warnings: [],
+        plan: [],
         setup: {
           command: "npx wrangler r2 bucket create osler-content-backup",
           config: "[[r2_buckets]]\nbinding = \"CONTENT_BACKUP\"\nbucket_name = \"osler-content-backup\"",
@@ -403,12 +404,19 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     }
     const listed = await listContentBackups(env);
     if (!listed.ok) return json({ error: listed.message, reason: listed.reason }, 409, origin, log);
-    // The listing alone cannot say a cohort was never run, or that a run
+    // The listing alone cannot say a cohort was never run, that its
+    // newest complete run is past the weekly cadence, or that a run
     // names a cohort nobody knows (a typo, listing as complete). The
-    // warnings say both, beside the runs they qualify.
+    // warnings say all three, beside the runs they qualify; the plan
+    // is the same derivation as a work list — every cohort that needs
+    // a run now, each naming its own cohort path — so an operator or
+    // the panel can cover the whole instance sequentially instead of
+    // enumerating cohorts by hand. Unknown cohorts are never planned.
     const coverage = await backupCohortCoverage(env);
-    const warnings = contentBackupWarnings({ ...coverage, runs: listed.runs });
-    return json({ ok: true, binding: true, runs: listed.runs, warnings }, 200, origin, log);
+    const at = now();
+    const warnings = contentBackupWarnings({ ...coverage, runs: listed.runs, now: at });
+    const plan = contentBackupPlan({ ...coverage, runs: listed.runs, now: at });
+    return json({ ok: true, binding: true, runs: listed.runs, warnings, plan }, 200, origin, log);
   }
 
   if (path === "/v1/admin/instance/content-backup" && request.method === "POST") {
