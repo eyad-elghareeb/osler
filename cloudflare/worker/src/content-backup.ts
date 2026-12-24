@@ -17,6 +17,8 @@
 // number of chunks and entirely fine at the size of a question bank — a
 // thousand objects is twenty-five rewrites of a small JSON document.
 
+import { WORKER_CONFIG_KEY } from "./caching";
+
 export const CONTENT_BACKUP_PREFIX = "content-backup/";
 
 export type BackupRefusal = "no_content_bucket" | "no_backup_bucket" | "missing_manifest" | "run_not_found" | "cohort_mismatch" | "verification_requires_paging" | "invalid_cursor" | "nothing_restored" | "restore_unfinished" | "manifest_conflict";
@@ -223,20 +225,40 @@ export async function backupChunk(
   const page = await pair.content.list({ limit, cursor: input.cursor ?? manifest.cursor ?? undefined });
   let processed = 0;
   let bytes = 0;
-  for (const object of page.objects ?? []) {
-    const body = await pair.content.get(object.key);
-    if (!body) continue;
+  const copyOne = async (key: string): Promise<boolean> => {
+    const body = await pair.content.get(key);
+    if (!body) return false;
     const buffer = await body.arrayBuffer();
     const digest = await sha256Hex(buffer);
-    await pair.backup.put(object.key, buffer, {
+    await pair.backup.put(key, buffer, {
       httpMetadata: body.httpMetadata,
       customMetadata: { ...(body.customMetadata ?? {}), sha256: digest, backupRun: input.runId },
     });
-    manifest.entries.push({ key: object.key, size: buffer.byteLength, sha256: digest, at: input.now });
+    manifest.entries.push({ key, size: buffer.byteLength, sha256: digest, at: input.now });
     manifest.objects += 1;
     manifest.bytes += buffer.byteLength;
     processed += 1;
     bytes += buffer.byteLength;
+    return true;
+  };
+  for (const object of page.objects ?? []) {
+    // The instance config is copied explicitly below; on an unscoped
+    // bucket the listing also names it, and it must be recorded once.
+    if (object.key === WORKER_CONFIG_KEY && manifest.entries.some((entry) => entry.key === WORKER_CONFIG_KEY)) continue;
+    await copyOne(object.key);
+  }
+  // The instance config lives at the bucket root, outside the cohort
+  // prefix the scoped bucket lists (`tenants/<cohort>/…`), so walking the
+  // listing alone never copies it: packs and the qid index came back
+  // from a restore while the instance name, engines and cohort map
+  // silently reverted to defaults. The scoped bucket passes this one key
+  // through unprefixed on get and put, so copying it by name is enough —
+  // and restoring it lands it back at the root. One extra get/put on the
+  // first chunk that finds it; a config written mid-run is picked up by
+  // the next chunk, and an instance that never wrote one simply has no
+  // entry, which is the truth about it.
+  if (!manifest.entries.some((entry) => entry.key === WORKER_CONFIG_KEY)) {
+    await copyOne(WORKER_CONFIG_KEY);
   }
 
   const done = !page.truncated;

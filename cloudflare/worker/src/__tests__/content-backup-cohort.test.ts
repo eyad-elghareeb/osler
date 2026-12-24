@@ -18,6 +18,7 @@ import {
   verifyContentBackup,
   type ContentBackupManifest,
 } from "../content-backup";
+import { scopedBucket } from "../tenant";
 
 const enc = new TextEncoder();
 
@@ -63,9 +64,16 @@ function bucket(initial: Record<string, string> = {}) {
     async delete(key: string) {
       store.delete(key);
     },
-    async list(options: { prefix?: string } = {}) {
+    async list(options: { prefix?: string; limit?: number; cursor?: string } = {}) {
       const keys = [...store.keys()].filter((k) => k.startsWith(options.prefix ?? "")).sort();
-      return { objects: keys.map((key) => ({ key })), truncated: false, delimitedPrefixes: [] };
+      const start = options.cursor ? Number.parseInt(options.cursor, 10) || 0 : 0;
+      const end = Math.min(start + (options.limit ?? keys.length), keys.length);
+      return {
+        objects: keys.slice(start, end).map((key) => ({ key })),
+        truncated: end < keys.length,
+        cursor: end < keys.length ? String(end) : undefined,
+        delimitedPrefixes: [],
+      };
     },
   };
 }
@@ -150,5 +158,110 @@ describe("a content backup and the cohort it belongs to", () => {
     const listed = await listContentBackups(envFor("2027", bucket(), backup));
     expect(listed.ok).toBe(true);
     expect(listed.ok === true && listed.runs[0].cohort).toBe("2027");
+  });
+});
+
+/**
+ * The bucket the admin route actually hands this module is cohort-scoped
+ * (`withScope` in request-scope.ts): listings walk `tenants/<cohort>/` and
+ * come back unprefixed, and the one instance document,
+ * `_osler.config.json`, lives at the bucket root outside that prefix. A
+ * backup that only walks the listing therefore copies every pack and the
+ * qid index but never the instance config — and a restore of it brings
+ * back content for an instance whose name, engines and cohort map have
+ * silently reverted to defaults. These cases drive the module through
+ * the real `scopedBucket`, which the cases above never did.
+ */
+describe("a content backup through the cohort-scoped bucket", () => {
+  function scopedEnv(raw: ReturnType<typeof bucket>, backup: ReturnType<typeof bucket>) {
+    return {
+      CONTENT: scopedBucket(raw as any, "tenants/default/"),
+      CONTENT_BACKUP: backup,
+      COHORT: "default",
+    } as any;
+  }
+
+  async function runBackup(env: any, runId = "run-scoped") {
+    const started = await startContentBackup(env, { runId, now: 1 });
+    if (!started.ok) throw new Error("backup did not start");
+    let cursor: string | null = null;
+    for (let i = 0; i < 10; i++) {
+      // A page size of two, so the run is several chunks and the config
+      // has to be recorded exactly once across them.
+      const chunk = await backupChunk(env, { runId, cursor, limit: 2, now: 2 });
+      if (!chunk.ok) throw new Error(`chunk refused: ${chunk.reason}`);
+      if (chunk.done) return chunk.manifest;
+      cursor = chunk.nextCursor;
+    }
+    throw new Error("backup never finished");
+  }
+
+  it("copies the instance config beside the packs and the qid index, and nothing of another cohort", async () => {
+    const raw = bucket({
+      "_osler.config.json": JSON.stringify({ site: { name: "Trial Instance" } }),
+      "tenants/default/content-files/qbank/cardiology/questions.json": '{"questions":[{"qid":"1042"}]}',
+      "tenants/default/content-files/qbank/qid-index.json": '{"version":1,"entries":{"1042":["cardiology","q1"]}}',
+      "tenants/default/content-files/qbank/manifest.json": '{"packs":["cardiology"]}',
+      "tenants/2027/content-files/qbank/other/questions.json": '{"questions":[]}',
+    });
+    const backup = bucket();
+    const manifest = await runBackup(scopedEnv(raw, backup));
+
+    const keys = manifest.entries.map((entry) => entry.key);
+    expect(keys).toContain("_osler.config.json");
+    expect(keys.filter((key) => key === "_osler.config.json")).toHaveLength(1);
+    expect(keys).toContain("content-files/qbank/cardiology/questions.json");
+    expect(keys).toContain("content-files/qbank/qid-index.json");
+    expect(keys.some((key) => key.includes("2027") || key.includes("other"))).toBe(false);
+    expect(manifest.objects).toBe(manifest.entries.length);
+
+    const verified = await verifyContentBackup(scopedEnv(raw, backup), "run-scoped");
+    expect(verified.ok).toBe(true);
+    expect(verified.ok === true && verified.missing).toEqual([]);
+    expect(verified.ok === true && verified.mismatched).toEqual([]);
+    expect(verified.ok === true && verified.checked).toBe(manifest.entries.length);
+  });
+
+  it("restores the config to the bucket root, not under the cohort prefix", async () => {
+    const raw = bucket({
+      "_osler.config.json": JSON.stringify({ site: { name: "Trial Instance" } }),
+      "tenants/default/content-files/qbank/cardiology/questions.json": '{"questions":[{"qid":"1042"}]}',
+      "tenants/default/content-files/qbank/qid-index.json": '{"version":1,"entries":{"1042":["cardiology","q1"]}}',
+    });
+    const backup = bucket();
+    await runBackup(scopedEnv(raw, backup));
+
+    const target = bucket();
+    let cursor: string | null = null;
+    for (let i = 0; i < 10; i++) {
+      const restored = await restoreContentBackup(scopedEnv(target, backup), {
+        runId: "run-scoped",
+        cursor,
+        limit: 2,
+      });
+      if (!restored.ok) throw new Error(`restore refused: ${restored.reason}`);
+      if (restored.done) break;
+      cursor = restored.nextCursor;
+    }
+
+    expect([...target.store.keys()].sort()).toEqual([
+      "_osler.config.json",
+      "tenants/default/content-files/qbank/cardiology/questions.json",
+      "tenants/default/content-files/qbank/qid-index.json",
+    ]);
+    const config = await (await target.get("_osler.config.json"))!.text();
+    expect(config).toContain("Trial Instance");
+  });
+
+  it("still completes when the instance has never written a config", async () => {
+    const raw = bucket({
+      "tenants/default/content-files/qbank/cardiology/questions.json": '{"questions":[]}',
+    });
+    const backup = bucket();
+    const manifest = await runBackup(scopedEnv(raw, backup));
+    expect(manifest.complete).toBe(true);
+    expect(manifest.entries.map((entry) => entry.key)).toEqual([
+      "content-files/qbank/cardiology/questions.json",
+    ]);
   });
 });
