@@ -41,8 +41,11 @@ jobs:
 
       # Next's incremental build cache, ESLint's cache and tsc's build info
       # survive between runs. None of these can turn a red gate green: Next
-      # and tsc key their caches on file contents, and ESLint's cache is
-      # keyed on the config and file contents it linted. The key carries the
+      # and tsc key their caches on file contents, and the lint step passes
+      # --cache-strategy content so ESLint does too - its default metadata
+      # strategy keys on mtime, and a fresh checkout stamps every file with
+      # the checkout time, so a restored cache missed on every file and the
+      # cache was carried between runs for nothing. The key carries the
       # lockfile so a dependency change starts cold instead of restoring a
       # cache built against other packages.
       - name: Restore build caches
@@ -61,7 +64,7 @@ jobs:
         run: npm run generate-manifests
 
       - name: Lint
-        run: npm run lint -- --cache --cache-location .eslintcache
+        run: npm run lint -- --cache --cache-location .eslintcache --cache-strategy content
 
       # Blocking. This step was advisory while there was a type-error backlog,
       # waiting on `typescript.ignoreBuildErrors` in next.config.ts; neither is

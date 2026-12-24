@@ -11,11 +11,6 @@ export interface ShortcutAction {
   defaultBinding: string;
 }
 
-export interface ShortcutBinding {
-  actionId: string;
-  binding: string;
-}
-
 function action(id: string, scope: ShortcutScope, defaultBinding: string): ShortcutAction {
   return {
     id,
