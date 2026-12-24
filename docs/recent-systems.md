@@ -4,6 +4,27 @@ What landed on `dev` in the December 2026 polish rounds, where it lives in
 the code, and what is still unproven. Each section names its canonical
 deeper document where one exists; this page is the map, not a replacement.
 
+## Reviewer round: notification-meta merge and bundle answer markers
+
+Two merge/import defects proven with failing tests first. (1) The
+account-scoped notification meta merge — in the Worker
+(`cloudflare/worker/src/sync-docs.ts`) and mirrored on the client
+(`src/lib/osler/storage.ts`) — unioned dismissals and announcement ids but
+spread the incoming meta wholesale over the rest, so a stale device's next
+push regressed `seenExamResults` (documented in `notifications.ts` as
+"unioned on merge", but unioned nowhere), flipped `examResultsSeeded` back
+to false, and — on the Worker only — rewound the monotonic
+`lastEditEventSeq` cursor: released exam results re-alerted and
+content-edit events replayed. All three now merge monotonically
+(union / OR / max) on both sides. (2) The bundle mapper
+(`src/lib/osler/banks/bundle.ts`) resolved `corrAns` as a position
+(`corrAns - 1`) and keyed per-choice uptake by `answerId - 1`, which is
+only correct while a bundle's answerIds are a gapless 1..N; a deleted
+middle option shifted the correct marker onto the next option. `corrAns`
+now resolves by answerId lookup, uptake keys by option position, and a
+marker naming no answerId row is refused as `answer_out_of_range`. The
+real bundles seen so far have gapless ids, so their mapping is unchanged.
+
 ## Paid-instance admin auto-load
 
 Deferred admin sections (users, audit, review, tickets, content studio,
