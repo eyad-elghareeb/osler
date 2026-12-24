@@ -1,0 +1,191 @@
+/**
+ * The admin dashboard's hot reads, consolidated.
+ *
+ * Audit model (500 users, 1k content objects, 20k audit rows): opening the
+ * paid dashboard cost ~111 queries / ~37.5k rows read. The shell badges
+ * refetched on every navigation (the whole pending queue with no LIMIT plus
+ * a ticket list page, ~20 queries / ~144 rows), stats ran 12 separate COUNT
+ * full scans with no cache (~4,810 rows), the content list paid a JOIN count
+ * on every page (~40k rows for a 1k catalog walk), and the audit list paid a
+ * JOIN count on every open (~40k rows).
+ *
+ * The fixes here, all behaviour-preserving:
+ *  - one badges query (two scalar counts) instead of two list endpoints;
+ *  - stats as conditional aggregates (one scan per table) behind a 60s
+ *    per-isolate cache;
+ *  - content/audit totals counted without the users JOIN, the content total
+ *    only when a caller can use it, the audit total behind the same 60s
+ *    cache keyed by its filter.
+ *
+ * Caches are keyed by the D1 binding object (WeakMap), so two bindings in
+ * one isolate never share an answer, and a binding that goes away takes its
+ * cache with it. Staleness is bounded by the TTL: a count can lag a write
+ * by at most 60s, which the dashboard already tolerated implicitly (badges
+ * only refreshed on navigation).
+ */
+
+/** How long a stats payload / audit total may be served from memory. */
+export const ADMIN_READ_CACHE_TTL_MS = 60_000;
+
+/* ── Badges ── */
+
+/**
+ * Pending-review and open-ticket counts in one statement. `cohortClause` is
+ * the adminCohortScope clause for `co.cohort_id` (empty = every cohort, the
+ * shell's view); its params bind after the fixed predicates, so callers pass
+ * them as the only binds. The ticket count is instance-wide, exactly like
+ * the tickets list's openCount it replaces.
+ */
+export function adminBadgesSql(cohortClause: string): string {
+  return `SELECT
+    (SELECT COUNT(*) FROM content_objects co WHERE co.status = 'pending'${cohortClause}) AS pending_count,
+    (SELECT COUNT(*) FROM support_tickets WHERE status = 'open' AND deleted_at IS NULL) AS open_ticket_count`;
+}
+
+/* ── Stats ── */
+
+/** Users + live sessions in one statement (was two COUNTs). Bind: now. */
+export const ADMIN_STATS_PEOPLE_SQL = `SELECT
+  (SELECT COUNT(*) FROM users) AS user_count,
+  (SELECT COUNT(*) FROM sessions WHERE revoked_at IS NULL AND expires_at > ?) AS session_count`;
+
+/** Content totals in one scan (was four COUNTs over the same table). */
+export const ADMIN_STATS_CONTENT_SQL = `SELECT
+  COUNT(*) AS total,
+  COALESCE(SUM(status = 'pending'), 0) AS pending,
+  COALESCE(SUM(status = 'published'), 0) AS published,
+  COALESCE(SUM(status = 'draft'), 0) AS draft
+  FROM content_objects`;
+
+/**
+ * Ticket totals in one scan (was three COUNT/MIN queries). The stalest
+ * active ticket is a conditional MIN so the scan stays single-pass.
+ */
+export const ADMIN_STATS_TICKETS_SQL = `SELECT
+  COALESCE(SUM(deleted_at IS NULL AND status IN ('open', 'in_progress')), 0) AS active,
+  COALESCE(SUM(deleted_at IS NULL), 0) AS total,
+  MIN(CASE WHEN deleted_at IS NULL AND status IN ('open', 'in_progress') THEN updated_at END) AS stalest_at
+  FROM support_tickets`;
+
+/* ── Content list total ── */
+
+/**
+ * Whether the content list should pay for its total. The studio walk
+ * (listAllContent) reads the total from page 1 only, so later pages skip the
+ * count unless a caller explicitly asks (`count=1`); `count=0` always skips.
+ * A skipped total answers `total: null`, never a guessed number.
+ */
+export function shouldCountContent(page: number, countParam: string | null): boolean {
+  if (countParam === "0") return false;
+  if (countParam === "1") return true;
+  return page <= 1;
+}
+
+/**
+ * The content total without the users JOIN the row query needs for creator
+ * names. `whereSql` is the list's own WHERE (alias `co`), so the count
+ * answers for exactly the rows the list filters to; an object whose creator
+ * row is gone still counts, which is the honest total for the catalog.
+ */
+export function adminContentCountSql(whereSql: string): string {
+  return `SELECT COUNT(*) AS n FROM content_objects co${whereSql}`;
+}
+
+/* ── Audit list total ── */
+
+/**
+ * The audit total without joining users into every audit row. A `q` search
+ * still matches actor username/display name, but as an IN-subquery over the
+ * (small) users table instead of a per-row JOIN over the (large) audit
+ * table; target/action LIKEs stay on the audit row itself.
+ */
+export function adminAuditCountQuery(filters: {
+  action: string;
+  q: string;
+  from: number;
+  to: number;
+  like: string | null;
+}): { sql: string; args: (string | number)[] } {
+  const conds: string[] = [];
+  const args: (string | number)[] = [];
+  if (filters.action) {
+    conds.push("a.action = ?");
+    args.push(filters.action);
+  }
+  if (filters.q && filters.like) {
+    conds.push(
+      "(a.actor_id IN (SELECT id FROM users WHERE username LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\')" +
+        " OR a.target_id LIKE ? ESCAPE '\\' OR a.action LIKE ? ESCAPE '\\')",
+    );
+    args.push(filters.like, filters.like, filters.like, filters.like);
+  }
+  if (filters.from > 0) {
+    conds.push("a.created_at >= ?");
+    args.push(filters.from);
+  }
+  if (filters.to > 0) {
+    conds.push("a.created_at <= ?");
+    args.push(filters.to);
+  }
+  const where = conds.length > 0 ? ` WHERE ${conds.join(" AND ")}` : "";
+  return { sql: `SELECT COUNT(*) AS n FROM admin_audit a${where}`, args };
+}
+
+/* ── 60s per-binding caches ── */
+
+interface CacheEntry<T> {
+  at: number;
+  value: T;
+}
+
+/** A TTL cache scoped to one D1 binding; `now` is injectable for tests. */
+export class BindingTtlCache<T> {
+  private readonly byBinding = new WeakMap<object, Map<string, CacheEntry<T>>>();
+  private readonly ttlMs: number;
+
+  constructor(ttlMs: number = ADMIN_READ_CACHE_TTL_MS) {
+    this.ttlMs = ttlMs;
+  }
+
+  get(binding: object, key: string, nowMs: number): T | undefined {
+    const entry = this.byBinding.get(binding)?.get(key);
+    if (!entry || nowMs - entry.at >= this.ttlMs) return undefined;
+    return entry.value;
+  }
+
+  set(binding: object, key: string, value: T, nowMs: number): void {
+    let map = this.byBinding.get(binding);
+    if (!map) {
+      map = new Map();
+      this.byBinding.set(binding, map);
+    }
+    // Bound the key space (audit filters are caller-shaped): drop expired
+    // entries first, then the oldest, so a filter-spraying caller cannot
+    // grow the isolate's memory without limit.
+    if (map.size >= 64 && !map.has(key)) {
+      for (const [k, entry] of map) {
+        if (nowMs - entry.at >= this.ttlMs) map.delete(k);
+      }
+      while (map.size >= 64) {
+        const oldest = map.keys().next().value;
+        if (oldest === undefined) break;
+        map.delete(oldest);
+      }
+    }
+    map.set(key, { at: nowMs, value });
+  }
+
+  invalidate(binding: object, key?: string): void {
+    if (key === undefined) this.byBinding.delete(binding);
+    else this.byBinding.get(binding)?.delete(key);
+  }
+}
+
+/** The stats payload, one entry per binding. */
+export const adminStatsCache = new BindingTtlCache<Record<string, unknown>>();
+/** Audit totals, keyed by their filter signature. */
+export const adminAuditTotalCache = new BindingTtlCache<number>();
+
+export function adminAuditTotalKey(filters: { action: string; q: string; from: number; to: number }): string {
+  return `${filters.action}\n${filters.q}\n${filters.from}\n${filters.to}`;
+}

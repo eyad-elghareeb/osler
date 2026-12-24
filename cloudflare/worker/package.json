@@ -26,7 +26,8 @@
     "test:watch": "vitest",
     "db:migrate:exams": "wrangler d1 migrations apply osler-exams --remote",
     "db:migrate:exams:local": "wrangler d1 migrations apply osler-exams --local",
-    "test:ai": "vitest run src/__tests__/ai-"
+    "test:ai": "vitest run src/__tests__/ai-",
+    "test:admin-reads-sqlite": "node --test scripts/admin-reads-sqlite.test.mjs"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.22.0",

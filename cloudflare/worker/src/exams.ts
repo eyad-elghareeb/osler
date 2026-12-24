@@ -2502,11 +2502,12 @@ export async function examAdminStats(env: ExamEnv): Promise<{ activeExams: numbe
   try {
     if (!examsAvailable(env)) return { activeExams: 0, pendingGrading: 0 };
     const db = examDb(env);
-    const [active, pending] = await Promise.all([
-      db.prepare("SELECT COUNT(*) AS n FROM exams WHERE status = 'active'").first<{ n: number }>(),
-      db.prepare("SELECT COUNT(*) AS n FROM exam_attempts WHERE grading_status = 'pending' AND status IN ('submitted','expired')").first<{ n: number }>(),
-    ]);
-    return { activeExams: Number(active?.n ?? 0), pendingGrading: Number(pending?.n ?? 0) };
+    const row = await db.prepare(
+      `SELECT
+         (SELECT COUNT(*) FROM exams WHERE status = 'active') AS active,
+         (SELECT COUNT(*) FROM exam_attempts WHERE grading_status = 'pending' AND status IN ('submitted','expired')) AS pending`,
+    ).first<{ active: number; pending: number }>();
+    return { activeExams: Number(row?.active ?? 0), pendingGrading: Number(row?.pending ?? 0) };
   } catch {
     return { activeExams: 0, pendingGrading: 0 };
   }

@@ -11,6 +11,7 @@ import { accessPreview, generateInviteCode, inviteCodeHash, parseMintInvite } fr
 import { effectiveRole, isAdminRole, isMissingScopeTable, isRole, isStaffRole, parseScopes, roleWritePlan } from "./roles";
 import { syncMembership, syncStaffGrant } from "./scope-sync";
 import { adminCohortScope } from "./admin-cohort";
+import { ADMIN_STATS_CONTENT_SQL, ADMIN_STATS_PEOPLE_SQL, ADMIN_STATS_TICKETS_SQL, adminAuditCountQuery, adminAuditTotalCache, adminAuditTotalKey, adminBadgesSql, adminContentCountSql, adminStatsCache, shouldCountContent } from "./admin-reads";
 import { closeRealtimeSockets } from "./realtime-close";
 import { beginAccountDeletion, completePersistedAccountDeletion, findAccountDeletionIntent } from "./account-deletion-complete";
 import { buildAdminUsersListQuery } from "./admin-users";
@@ -674,35 +675,61 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     }
   }
 
-  /* ── Stats ── */
+  /* ── Nav badges ──
+   *
+   * The shell's two counts (pending review, open tickets) in one query.
+   * This replaces a full pending-queue fetch (no LIMIT, every column, a
+   * users JOIN) plus a ticket-list page on every admin navigation. The
+   * pending half honours ?cohort= exactly like /content/pending; tickets
+   * are instance-wide, like the list's openCount. */
+  if (request.method === "GET" && path === "/v1/admin/badges") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const cohort = adminCohortScope(cohortOf(env), url.searchParams.get("cohort"), "co.cohort_id");
+    const row = await env.DB.prepare(adminBadgesSql(cohort.clause)).bind(...cohort.params)
+      .first<{ pending_count: number; open_ticket_count: number }>();
+    return json({ pendingCount: Number(row?.pending_count ?? 0), openTicketCount: Number(row?.open_ticket_count ?? 0) }, 200, origin, log);
+  }
+
+  /* ── Stats ──
+   *
+   * Conditional aggregates: one scan per table instead of twelve COUNTs,
+   * behind a 60s per-binding cache (admin-reads.ts). The payload is
+   * unchanged; a count can lag a write by at most the TTL. */
   if (request.method === "GET" && path === "/v1/admin/stats") {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
-    const [userCount, sessionCount, contentCount, pendingCount, publishedCount, draftCount] = await Promise.all([
-      env.DB.prepare("SELECT COUNT(*) as n FROM users").first(),
-      env.DB.prepare("SELECT COUNT(*) as n FROM sessions WHERE revoked_at IS NULL AND expires_at > ?").bind(now()).first(),
-      env.DB.prepare("SELECT COUNT(*) as n FROM content_objects").first(),
-      env.DB.prepare("SELECT COUNT(*) as n FROM content_objects WHERE status = 'pending'").first(),
-      env.DB.prepare("SELECT COUNT(*) as n FROM content_objects WHERE status = 'published'").first(),
-      env.DB.prepare("SELECT COUNT(*) as n FROM content_objects WHERE status = 'draft'").first(),
+    const cached = adminStatsCache.get(env.DB, "stats", now());
+    if (cached) return json(cached, 200, origin, log);
+    const [people, content, tickets, guestCount, exams] = await Promise.all([
+      env.DB.prepare(ADMIN_STATS_PEOPLE_SQL).bind(now()).first<{ user_count: number; session_count: number }>(),
+      env.DB.prepare(ADMIN_STATS_CONTENT_SQL).first<{ total: number; pending: number; published: number; draft: number }>(),
+      env.DB.prepare(ADMIN_STATS_TICKETS_SQL).first<{ active: number; total: number; stalest_at: number | null }>(),
+      // Guests (local-only sessions reporting via /v1/guest/presence).
+      // Missing table (migration 0005 pending) reads as zero, never a 500.
+      env.DB.prepare("SELECT COUNT(*) as n FROM guest_presence").first<{ n: number }>()
+        .then((r) => r?.n ?? 0).catch(() => 0),
+      // Exam counters come from the exams DB (or core fallback) and degrade
+      // to zero when the tables are absent — an older Worker keeps working.
+      examAdminStats(env),
     ]);
-    // Guests (local-only sessions reporting via /v1/guest/presence). Missing
-    // table (migration 0005 pending) reads as zero, never a 500.
-    const guestCount = ((await env.DB.prepare("SELECT COUNT(*) as n FROM guest_presence").first<{ n: number }>().catch(() => ({ n: 0 }))) as { n: number } | null)?.n ?? 0;
-    // Support tickets: active (open+in_progress — same wording the tickets
-    // list uses) and non-deleted total. Table is in the 0001 baseline, so
-    // these run unconditionally like the users/sessions/content counts.
-    const [ticketCount, ticketTotalCount, stalestTicket] = await Promise.all([
-      env.DB.prepare("SELECT COUNT(*) as n FROM support_tickets WHERE deleted_at IS NULL AND status IN ('open', 'in_progress')").first<{ n: number }>(),
-      env.DB.prepare("SELECT COUNT(*) as n FROM support_tickets WHERE deleted_at IS NULL").first<{ n: number }>(),
+    const payload = {
+      userCount: Number(people?.user_count ?? 0),
+      sessionCount: Number(people?.session_count ?? 0),
+      contentCount: Number(content?.total ?? 0),
+      pendingCount: Number(content?.pending ?? 0),
+      publishedCount: Number(content?.published ?? 0),
+      draftCount: Number(content?.draft ?? 0),
+      guestCount,
+      ticketCount: Number(tickets?.active ?? 0),
+      ticketTotalCount: Number(tickets?.total ?? 0),
       // The longest-untouched active ticket, as a bare timestamp: the
       // assistant's stale-ticket card shows an age and a count, never a
       // subject, a message, or who filed it.
-      env.DB.prepare("SELECT MIN(updated_at) as at FROM support_tickets WHERE deleted_at IS NULL AND status IN ('open', 'in_progress')").first<{ at: number | null }>(),
-    ]);
-    // Exam counters come from the exams DB (or core fallback) and degrade
-    // to zero when the tables are absent — an older Worker keeps working.
-    const exams = await examAdminStats(env);
-    return json({ userCount: (userCount as any)?.n ?? 0, sessionCount: (sessionCount as any)?.n ?? 0, contentCount: (contentCount as any)?.n ?? 0, pendingCount: (pendingCount as any)?.n ?? 0, publishedCount: (publishedCount as any)?.n ?? 0, draftCount: (draftCount as any)?.n ?? 0, guestCount, ticketCount: (ticketCount as any)?.n ?? 0, ticketTotalCount: (ticketTotalCount as any)?.n ?? 0, stalestActiveTicketAt: (stalestTicket as any)?.at ?? null, activeExams: exams.activeExams, pendingGrading: exams.pendingGrading }, 200, origin, log);
+      stalestActiveTicketAt: tickets?.stalest_at ?? null,
+      activeExams: exams.activeExams,
+      pendingGrading: exams.pendingGrading,
+    };
+    adminStatsCache.set(env.DB, "stats", payload, now());
+    return json(payload, 200, origin, log);
   }
 
   /* ── Audit log ── */
@@ -742,11 +769,25 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       args.push(to);
     }
     const where = conds.length > 0 ? `WHERE ${conds.join(" AND ")}` : "";
+    // The total is counted without the users JOIN (an IN-subquery carries
+    // the actor-name match) and cached for 60s per filter: paging through
+    // the log no longer rescans it for a number that barely moves. The row
+    // query keeps its JOIN — it is LIMITed and needs the actor names.
+    const totalKey = adminAuditTotalKey({ action, q, from, to });
+    const cachedTotal = adminAuditTotalCache.get(env.DB, totalKey, now());
+    const countQuery = adminAuditCountQuery({ action, q, from, to, like: q ? `%${escapeLike(q)}%` : null });
     const [rows, total] = await Promise.all([
       env.DB.prepare(`SELECT a.*, u.username as actor_username, u.display_name as actor_display_name FROM admin_audit a LEFT JOIN users u ON u.id = a.actor_id ${where} ORDER BY a.created_at DESC LIMIT ? OFFSET ?`).bind(...args, limit, offset).all(),
-      env.DB.prepare(`SELECT COUNT(*) as n FROM admin_audit a LEFT JOIN users u ON u.id = a.actor_id ${where}`).bind(...args).first(),
+      cachedTotal !== undefined
+        ? Promise.resolve(cachedTotal)
+        : env.DB.prepare(countQuery.sql).bind(...countQuery.args).first<{ n: number }>()
+            .then((r) => {
+              const n = Number(r?.n ?? 0);
+              adminAuditTotalCache.set(env.DB, totalKey, n, now());
+              return n;
+            }),
     ]);
-    return json({ items: (rows.results || []).map((r: any) => ({ id: r.id, actorId: r.actor_id, actorUsername: r.actor_username ?? null, actorDisplayName: r.actor_display_name ?? null, action: r.action, targetId: r.target_id ?? null, detail: parseAuditDetail(r.detail), createdAt: r.created_at })), total: (total as any)?.n ?? 0, page, limit }, 200, origin, log);
+    return json({ items: (rows.results || []).map((r: any) => ({ id: r.id, actorId: r.actor_id, actorUsername: r.actor_username ?? null, actorDisplayName: r.actor_display_name ?? null, action: r.action, targetId: r.target_id ?? null, detail: parseAuditDetail(r.detail), createdAt: r.created_at })), total, page, limit }, 200, origin, log);
   }
 
   /* ── Audit verify (M6 HMAC chain) ── */
@@ -2599,11 +2640,18 @@ function parseAuditDetail(raw: unknown): unknown {
       const cohort = adminCohortScope(cohortOf(env), url.searchParams.get("cohort"), "co.cohort_id");
       if (!cohort.all) { where.push(cohort.clause.replace(/^ AND /, "")); params.push(...cohort.params); }
       const whereSql = where.length ? " WHERE " + where.join(" AND ") : "";
+      // The total is counted without the creator JOIN, and only when a
+      // caller can use it: page 1 (where the studio walk reads it) or an
+      // explicit count=1. Later pages answer total: null instead of paying
+      // a full filtered scan per page of a catalog walk.
+      const wantCount = shouldCountContent(page, url.searchParams.get("count"));
       const [rows, total] = await Promise.all([
         env.DB.prepare("SELECT co.*, u.username as creator_username FROM content_objects co JOIN users u ON u.id = co.created_by" + whereSql + " ORDER BY co.updated_at DESC LIMIT ? OFFSET ?").bind(...params, limit, offset).all(),
-        env.DB.prepare("SELECT COUNT(*) as n FROM content_objects co JOIN users u ON u.id = co.created_by" + whereSql).bind(...params).first(),
+        wantCount
+          ? env.DB.prepare(adminContentCountSql(whereSql)).bind(...params).first<{ n: number }>().then((r) => Number(r?.n ?? 0))
+          : Promise.resolve(null),
       ]);
-      return json({ items: rows.results || [], total: (total as any)?.n ?? 0, page, limit }, 200, origin, log);
+      return json({ items: rows.results || [], total, page, limit }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content") {
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
