@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { assetsBlock, decideAssets } from "../../../scripts/lib/worker-assets.mjs";
 import { checkBuiltConfig } from "../../../scripts/check-built-config.mjs";
+import { verifyDeployOrFail } from "../../../scripts/check-post-deploy.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const workerDir = join(here, "..");
@@ -76,4 +77,11 @@ if (result.error) {
   console.error(result.error.message);
   process.exit(1);
 }
-process.exit(result.status ?? 1);
+if ((result.status ?? 1) !== 0) {
+  process.exit(result.status ?? 1);
+}
+// A deploy command exiting 0 once shipped a page that downloaded
+// instead of rendering, in local mode, with zero content. Verify what
+// visitors and the admin actually get; a red post-deploy check fails
+// this command, so a broken deploy is never reported as done.
+process.exit(await verifyDeployOrFail({ root }));
