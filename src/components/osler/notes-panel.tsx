@@ -58,7 +58,7 @@ import {
   sortNotes,
   folderIndex,
   folderChain,
-  folderPathLabel,
+  folderPathLabels,
   descendantFolderIds,
   exportNotesZip,
   downloadNoteMarkdown,
@@ -413,12 +413,11 @@ export function NotesPanel({
     if (selectedIds.length === 0) return;
     haptic("light");
     const byId = new Map(allNotes.map((n) => [n.id, n]));
-    for (const id of selectedIds) {
-      const note = byId.get(id);
-      if (!note) continue;
-      if ((note.folderId ?? null) === destFolderId) continue;
-      await notesStore.save({ ...note, folderId: destFolderId });
-    }
+    const moved = selectedIds
+      .map((id) => byId.get(id))
+      .filter((note): note is NoteRecord => !!note && (note.folderId ?? null) !== destFolderId)
+      .map((note) => ({ ...note, folderId: destFolderId }));
+    await notesStore.saveMany(moved);
     setSelectedIds([]);
     setSelectMode(false);
   };
@@ -426,7 +425,7 @@ export function NotesPanel({
   const commitBulkDelete = async () => {
     if (selectedIds.length === 0) return;
     haptic("warning");
-    await Promise.all(selectedIds.map((id) => notesStore.delete(id)));
+    await notesStore.deleteMany(selectedIds);
     haptic("success");
     setSelectedIds([]);
     setSelectMode(false);
@@ -1162,10 +1161,11 @@ function FolderRow({
   const { t } = useI18n();
   // Self + descendants are not valid move destinations (would cycle).
   const excludeIds = React.useMemo(() => new Set([folder.id, ...descendantFolderIds(folders, folder.id)]), [folders, folder.id]);
+  const pathLabels = React.useMemo(() => folderPathLabels(folders), [folders]);
   const moveOptions = React.useMemo(() => folders
     .filter((f) => !excludeIds.has(f.id))
-    .sort((a, b) => folderPathLabel(folders, a.id).localeCompare(folderPathLabel(folders, b.id))),
-  [folders, excludeIds]);
+    .sort((a, b) => (pathLabels.get(a.id) ?? "").localeCompare(pathLabels.get(b.id) ?? "")),
+  [folders, excludeIds, pathLabels]);
 
   if (confirmingDelete) {
     return (
@@ -1282,7 +1282,7 @@ function FolderRow({
                 {moveOptions.length > 0 && <DropdownMenuSeparator />}
                 {moveOptions.map((f) => (
                   <DropdownMenuItem key={f.id} onClick={() => onMove(f.id)}>
-                    <span className="truncate">{folderPathLabel(folders, f.id)}</span>
+                    <span className="truncate">{pathLabels.get(f.id) ?? ""}</span>
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuSubContent>

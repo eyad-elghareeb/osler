@@ -56,6 +56,11 @@ eq(translate("en", "learn.count.flashcards", { n: "many" }), "many cards", "a st
 eq(translate("en", "learn.count.flashcards", { n: 3, unused: "x" }), "3 cards", "an extra parameter is ignored");
 eq(translate("en", "learn.count.flashcards", {}), "{n} cards", "a missing parameter leaves the placeholder visible");
 eq(translate("en", "nope.not.a.key"), "nope.not.a.key", "an unknown key returns the key itself");
+// The placeholder pattern is cached and shared across calls: repeated
+// substitution of the same parameter must never skip a match.
+for (let i = 0; i < 5; i++) {
+  eq(translate("en", "learn.count.flashcards", { n: i }), `${i} cards`, `repeated substitution ${i} still matches`);
+}
 
 /* -- Replacement-pattern safety ------------------------------------- */
 eq(translate("en", "learn.count.flashcards", { n: "$&" }), "$& cards", "a $& in user data is inserted literally");

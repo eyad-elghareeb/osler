@@ -3082,6 +3082,62 @@ export const notes = {
     return next;
   },
 
+  /**
+   * Batch save: one IndexedDB transaction and one change notification for
+   * the whole set. The bulk move paths used to await `save` per note, so
+   * filing N notes cost N transactions and N subscriber notifications -
+   * each one re-rendering the notes surfaces and re-sorting the list.
+   * Same per-record rules as `save` (createdAt preserved, updatedAt now).
+   */
+  async saveMany(toSave: NoteRecord[]): Promise<void> {
+    if (!toSave.length) return;
+    const now = Date.now();
+    const byId = new Map((notesCache ?? []).map((n) => [n.id, n]));
+    const next = toSave.map((note) => ({
+      ...note,
+      createdAt: byId.get(note.id)?.createdAt ?? note.createdAt ?? now,
+      updatedAt: now,
+    }));
+    await idbPutRawBatch("notes", next);
+    if (notesCache) {
+      const idxById = new Map(notesCache.map((n, i) => [n.id, i]));
+      for (const note of next) {
+        const idx = idxById.get(note.id);
+        if (idx != null) notesCache[idx] = note;
+        else { idxById.set(note.id, notesCache.length); notesCache.push(note); }
+      }
+    } else {
+      notesCache = next;
+    }
+    notifyNotesChanged();
+  },
+
+  /** Batch tombstone: one transaction, one notification (see saveMany). */
+  async deleteMany(ids: string[]): Promise<void> {
+    if (!ids.length) return;
+    const now = Date.now();
+    const byId = new Map((notesCache ?? []).map((n) => [n.id, n]));
+    const tombstones: NoteRecord[] = [];
+    for (const id of new Set(ids)) {
+      const existing = byId.get(id);
+      if (existing && !existing.deletedAt) {
+        tombstones.push({ ...existing, title: "", body: "", tags: [], updatedAt: now, deletedAt: now });
+      }
+    }
+    if (tombstones.length) {
+      await idbPutRawBatch("notes", tombstones);
+      if (notesCache) {
+        const idxById = new Map(notesCache.map((n, i) => [n.id, i]));
+        for (const tombstone of tombstones) {
+          const idx = idxById.get(tombstone.id);
+          if (idx != null) notesCache[idx] = tombstone;
+          else notesCache.push(tombstone);
+        }
+      }
+    }
+    notifyNotesChanged();
+  },
+
   async delete(id: string): Promise<void> {
     // Tombstone instead of removing: notes merge per-key by updatedAt, so a
     // plain delete would be resurrected by the next pull from a device that

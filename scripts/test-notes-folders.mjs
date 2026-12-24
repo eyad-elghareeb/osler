@@ -41,7 +41,7 @@ runNpx(
   ],
 );
 
-const { folderChain, folderIndex, descendantFolderIds } = createRequire(import.meta.url)(`../${OUT}`);
+const { folderChain, folderIndex, descendantFolderIds, folderPathLabel, folderPathLabels } = createRequire(import.meta.url)(`../${OUT}`);
 
 const failures = [];
 const eq = (actual, expected, label) => {
@@ -60,6 +60,14 @@ eq(folderChain(tree, "c").map((f) => f.id), ["a", "b", "c"], "the chain is root-
 eq(folderChain(tree, null).map((f) => f.id), [], "no folder means no chain");
 eq(folderChain(tree, "missing").map((f) => f.id), [], "an unknown id has no chain");
 eq(folderChain([folder("orphan", "gone")], "orphan").map((f) => f.id), ["orphan"], "a dangling parent ends the walk");
+
+/* Batch labels must match the one-at-a-time label for every folder,
+ * including dangling and cyclic trees (the pickers sort by these). */
+for (const set of [tree, [folder("orphan", "gone")], [folder("a", "b"), folder("b", "a")]]) {
+  const labels = folderPathLabels(set);
+  for (const f of set) eq(labels.get(f.id), folderPathLabel(set, f.id), `batch label matches single label for ${f.id}`);
+}
+eq(folderPathLabels(tree).get("c"), "a / b / c", "the batch label is the root-first path");
 
 const index = folderIndex(tree, []);
 eq((index.childFolders.get(null) ?? []).map((f) => f.id), ["a", "x"], "root folders are name-sorted");
