@@ -20,10 +20,10 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
  * belonged to the question on screen.
  */
 
-function articleIcon(uid: string) {
-  if (/\.pdf$/i.test(uid)) return FileText;
-  if (/\.html$/i.test(uid)) return Globe;
-  return BookOpen;
+function ArticleIcon({ uid }: { uid: string }) {
+  if (/\.pdf$/i.test(uid)) return <FileText className="size-4" />;
+  if (/\.html$/i.test(uid)) return <Globe className="size-4" />;
+  return <BookOpen className="size-4" />;
 }
 
 function folderTrail(uid: string): string {
@@ -41,7 +41,6 @@ function ArticleCard({
   onOpen: (uid: string) => void;
 }) {
   const { t } = useI18n();
-  const Icon = articleIcon(node.uid);
   const trail = folderTrail(node.uid);
   return (
     <button
@@ -55,7 +54,7 @@ function ArticleCard({
       )}
     >
       <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-primary/20 bg-primary/10 text-primary">
-        <Icon className="size-4" />
+        <ArticleIcon uid={node.uid} />
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-2">
@@ -75,7 +74,7 @@ function ArticleCard({
         )}
         {trail && <span className="mt-1 block truncate text-2xs text-muted-foreground">{trail}</span>}
       </span>
-      <ChevronRight className="mt-1 size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 rtl-flip-x" />
+      <ChevronRight className="mt-1 size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5 rtl-flip-x" />
     </button>
   );
 }
