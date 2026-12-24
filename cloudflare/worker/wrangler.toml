@@ -225,7 +225,9 @@ WORKER_URL = "http://localhost:8787"
 # APP_ORIGIN = "https://your-app.pages.dev"
 
 # ── Optional: transactional email delivery ──
-# Four interchangeable providers (sendEmail picks the first fully configured):
+# Four interchangeable providers. With no worker.email.provider selection,
+# sendEmail tries every fully configured provider in this order, falling
+# through on transient failures; a selection is honoured alone:
 #   0. Native Cloudflare Email Sending (paid, transactional). No API key or
 #      relay Worker; `from` must use a domain onboarded to Email Sending:
 #        npx wrangler email sending enable yourdomain.com

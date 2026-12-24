@@ -344,6 +344,7 @@ export const arAdmin = {
     "admin.email.modeBinding": "مرحّل Gmail (ربط الخدمة)",
     "admin.email.modeRelay": "مرحّل Gmail (رابط الـ Worker)",
     "admin.email.modeResend": "Resend",
+    "admin.email.modeNone": "لا يوجد مزوّد مهيأ",
     "admin.email.relayHealth": "صحة المُرحِّل",
     "admin.email.healthy": "سليم",
     "admin.email.unreachable": "غير قابل للوصول (HTTP {status})",

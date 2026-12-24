@@ -6,7 +6,6 @@
  * and nothing here is auth-specific: these are the shapes every route that takes
  * a credential or sends mail has to agree on.
  */
-import type { Env } from "./env";
 import { emailProviderChoice } from "./worker-plan";
 /**
  * The env the email module should see: the Worker's env plus the provider an
@@ -17,7 +16,7 @@ import { emailProviderChoice } from "./worker-plan";
  * editing `[vars]` and redeploying just to move between two providers. Unset is
  * null, and null is the precedence the module has always used.
  */
-export function emailEnv(env: Env): Env & { EMAIL_PROVIDER: string | null } {
+export function emailEnv<T extends object>(env: T): T & { EMAIL_PROVIDER: string | null } {
   return { ...env, EMAIL_PROVIDER: emailProviderChoice() };
 }
 export function validUsername(value: unknown): value is string { return typeof value === "string" && /^[a-zA-Z0-9_.-]{3,32}$/.test(value); }

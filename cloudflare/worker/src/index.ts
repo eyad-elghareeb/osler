@@ -327,6 +327,8 @@ const SESSION_REFRESH_GRACE_MS = 48 * 60 * 60 * 1000;
 // expiry; an inactive device must sign in again after 30 days.
 const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const RESET_TTL_MS = 30 * 60 * 1000;
+/** Minimum gap between two mails of the same kind to the same account. */
+const EMAIL_RESEND_COOLDOWN_MS = 60 * 1000;
 // MAX_DOCUMENT_BYTES / MAX_STORED_PAYLOAD_BYTES live in ./sync-docs (shared
 // with the segment orchestrator): a segmented kind spreads its merged doc
 // across multiple rows, each packing to 85% of the raw ceiling.
@@ -672,7 +674,7 @@ async function emailEnabled(env: Env): Promise<boolean> {
 async function emailVerificationRequired(env: Env): Promise<boolean> {
   return shouldRequireEmailVerification({
     ownerEnabled: await emailEnabled(env),
-    providerReady: emailProviderReady(env),
+    providerReady: emailProviderReady(emailEnv(env)),
     appOrigin: env.APP_ORIGIN,
   });
 }
@@ -701,15 +703,21 @@ export function shouldRequireEmailVerification(input: {
 export async function issueVerifyEmail(env: Env, userId: string, email: string, forceNew = false): Promise<boolean> {
   let issuedTokenId: string | null = null;
   try {
-    if (!(await emailEnabled(env)) || !emailProviderReady(env) || !env.APP_ORIGIN) return false;
+    if (!(await emailEnabled(env)) || !emailProviderReady(emailEnv(env)) || !env.APP_ORIGIN) return false;
     const address = email.trim().toLowerCase();
     if (!address) return false;
     // Only a token for THIS address can be reused — a stale token for a
     // previous address must never suppress a fresh link for the current one.
-    const existing = await env.DB.prepare("SELECT id FROM email_verify_tokens WHERE user_id = ? AND email = ? AND used_at IS NULL AND expires_at > ?").bind(userId, address, now()).first<any>();
+    const existing = await env.DB.prepare("SELECT id, created_at FROM email_verify_tokens WHERE user_id = ? AND email = ? AND used_at IS NULL AND expires_at > ? ORDER BY created_at DESC").bind(userId, address, now()).first<any>();
     // A still-valid link is enough for the login gate — don't invalidate it
     // on every attempt. Explicit resends must deliver a fresh link instead.
     if (existing && !forceNew) return true;
+    // Per-recipient cooldown, even on an explicit resend: a link mailed in
+    // the last minute is already in the inbox, and re-mailing only
+    // invalidates it and spends provider quota. This is the mail-bomb guard
+    // the login-code path already has; the IP limiter alone let one address
+    // be flooded from many IPs.
+    if (existing && Number(existing.created_at) > now() - EMAIL_RESEND_COOLDOWN_MS) return true;
     const token = `${id()}${id()}`; const expiresAt = now() + RESET_TTL_MS;
     const newId = id();
     issuedTokenId = newId;
@@ -1225,16 +1233,34 @@ export default {
   /** Queue consumer: delivers email jobs with the inline provider path. The
    *  bypass flag stops a delivered job from being re-enqueued. */
   async queue(batch: MessageBatch<EmailJob>, env: Env, _ctx: ExecutionContext): Promise<void> {
-    const messages = batch.messages
-      .filter((m) => m.body?.kind === "email" && !!m.body.message?.to)
-      .map((m) => m.body.message);
-    if (messages.length === 0) return;
+    const jobs = batch.messages.filter((m) => m.body?.kind === "email" && !!m.body.message?.to);
+    if (jobs.length === 0) return;
+    // The provider selection lives in the cached config the fetch handler
+    // refreshes; a queue invocation never passes through fetch, so refresh
+    // here or a cold isolate sends through whatever precedence picks instead
+    // of the provider the operator selected.
+    await refreshWorkerPlan(env);
     try {
-      await sendEmailBatch({ ...emailEnv(env), EMAIL_QUEUE_BYPASS: true }, env.DB, messages);
+      const result = await sendEmailBatch(
+        { ...emailEnv(env), EMAIL_QUEUE_BYPASS: true },
+        env.DB,
+        jobs.map((m) => m.body.message),
+      );
+      // Retry exactly the jobs that failed (DLQ after max_retries); ack the
+      // rest. The old consumer acked everything because sendEmailBatch never
+      // throws, so a provider outage silently dropped queued mail instead
+      // of using the retry/DLQ the queue was configured with. Each job's
+      // idempotency key rides along, so a retry of a job that actually
+      // delivered is deduped by the relay.
+      const failed = new Set(result.failed);
+      for (const job of jobs) {
+        if (failed.has(job.body.message)) job.retry({ delaySeconds: 60 });
+        else job.ack();
+      }
     } catch (e) {
       // Throwing retries the whole batch (DLQ after max_retries). Per-message
-      // delivery failures are already logged by sendEmailBatch, so only a
-      // genuine infrastructure failure should reach here.
+      // delivery failures come back in the result above, so only a genuine
+      // infrastructure failure should reach here.
       console.error("email queue consumer failed", e);
       throw e;
     }
@@ -1307,7 +1333,7 @@ export default {
         // `emailCodeEnabled` is what the sign-in screen keys the "email me a
         // code" entry on: the option must not appear on an instance that has no
         // way to deliver the mail, or it is a dead end dressed as a feature.
-        return json({ ok: true, googleEnabled: googleReady(env), turnstileEnabled: env.TURNSTILE_ENABLED === "true", emailCodeEnabled: emailProviderReady(env) && await emailEnabled(env) }, 200, origin, { requestId: log.requestId, cacheControl: "public, max-age=60" });
+        return json({ ok: true, googleEnabled: googleReady(env), turnstileEnabled: env.TURNSTILE_ENABLED === "true", emailCodeEnabled: emailProviderReady(emailEnv(env)) && await emailEnabled(env) }, 200, origin, { requestId: log.requestId, cacheControl: "public, max-age=60" });
       }
 
       // ── Content search (students only) ──────────────────────────────────
@@ -2318,7 +2344,7 @@ export default {
         // From here the answer is always {ok:true}. Whether an address has an
         // account is not something this endpoint may tell anyone — the same
         // rule the password-reset request already follows.
-        if (validEmail(address) && emailProviderReady(env)) {
+        if (validEmail(address) && emailProviderReady(emailEnv(env))) {
           const user = await env.DB.prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE").bind(address).first<any>();
           if (user) {
             const issued = await issueLoginCode(env.DB, { userId: user.id, purpose: "login", nowMs: now() });
@@ -2422,25 +2448,42 @@ export default {
         if (!(await emailEnabled(env))) return json({ error: "Email is disabled" }, 400, origin, log);
         if (validEmail(email)) {
           const user = await env.DB.prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE").bind(email).first<any>();
-          if (user && emailProviderReady(env) && env.APP_ORIGIN) {
+          if (user && emailProviderReady(emailEnv(env)) && env.APP_ORIGIN) {
             const token = `${id()}${id()}`; const expiresAt = now() + RESET_TTL_MS;
-            // Revoke any earlier outstanding reset links before issuing a fresh
-            // one, so a compromised old link dies the moment a new reset is
-            // requested instead of remaining usable for its full TTL.
-            await env.DB.batch([
-              env.DB.prepare("UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL").bind(now(), user.id),
-              env.DB.prepare("INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)").bind(id(), user.id, await sha256(token), expiresAt, now()),
-            ]);
-            const link = `${env.APP_ORIGIN.replace(/\/$/, "")}/?reset=${encodeURIComponent(token)}`;
-            try {
-              const { html, text } = passwordResetEmail(link);
-              await sendEmail(emailEnv(env), env.DB, { to: user.email, subject: "Reset your Osler password", text, html });
-            } catch (error) {
-              // A Resend outage must not surface as a 500 — that would flip the
+            const tokenId = id();
+            // Per-account cooldown enforced in the INSERT itself (the
+            // login-code pattern): if a reset mail went out in the last
+            // minute, this request mints nothing and sends nothing — the
+            // link already in the inbox stays valid instead of being
+            // invalidated by a mail-bomb, and provider quota is not spent.
+            // The response below is the same {ok:true} either way.
+            const inserted = await env.DB.prepare(
+              `INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at, created_at)
+               SELECT ?, ?, ?, ?, ?
+               WHERE NOT EXISTS (
+                 SELECT 1 FROM password_reset_tokens WHERE user_id = ? AND created_at > ?
+               )`,
+            ).bind(tokenId, user.id, await sha256(token), expiresAt, now(), user.id, now() - EMAIL_RESEND_COOLDOWN_MS).run();
+            if ((inserted.meta?.rows_written ?? 0) >= 1) {
+              const link = `${env.APP_ORIGIN.replace(/\/$/, "")}/?reset=${encodeURIComponent(token)}`;
+              try {
+                const { html, text } = passwordResetEmail(link);
+                const sent = await sendEmail(emailEnv(env), env.DB, { to: user.email, subject: "Reset your Osler password", text, html });
+                if (!sent.ok) throw new Error(`reset email rejected (HTTP ${sent.status})`);
+                // Delivery succeeded: revoke earlier outstanding links so a
+                // compromised old link dies now instead of at its TTL. On
+                // failure the old link stays alive (below) — revoking first
+                // used to strand the user with no working link at all.
+                await env.DB.prepare("UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL AND id != ?")
+                  .bind(now(), user.id, tokenId).run().catch(() => {});
+              } catch (error) {
+                await env.DB.prepare("DELETE FROM password_reset_tokens WHERE id = ?").bind(tokenId).run().catch(() => {});
+                // A provider outage must not surface as a 500 — that would flip the
               // always-{ok:true} no-enumeration contract into an account-existence
-              // oracle for the outage's duration. The token simply goes undelivered
-              // and expires; the next request revokes it anyway.
-              console.error("password-reset email send failed:", error);
+                // oracle for the outage's duration. The undelivered token is
+                // deleted above; the previous link, if any, still works.
+                console.error("password-reset email send failed:", error);
+              }
             }
           }
         }
@@ -3705,7 +3748,7 @@ export default {
         // who can act instead of offering a send that cannot succeed — the
         // settings screen hides the button on the same signal, and this is the
         // answer if a stale screen asks anyway.
-        const cannotProve = addressProofRefusal({ providerReady: emailProviderReady(env) && await emailEnabled(env), hasPassword: Number(session.user.has_password ?? 1) === 1, purpose: "address" });
+        const cannotProve = addressProofRefusal({ providerReady: emailProviderReady(emailEnv(env)) && await emailEnabled(env), hasPassword: Number(session.user.has_password ?? 1) === 1, purpose: "address" });
         if (cannotProve) return json(cannotProve, 403, origin, log);
         const address = String(session.user.email || "").trim().toLowerCase();
         if (!validEmail(address)) return json({ error: "This account has no email address to verify" }, 400, origin, log);
@@ -3769,7 +3812,7 @@ export default {
               return json({ error: "Current password is incorrect" }, 401, origin, log);
             }
           } else {
-            const cannotProve = addressProofRefusal({ providerReady: emailProviderReady(env) && await emailEnabled(env), hasPassword: false, purpose: "address" });
+            const cannotProve = addressProofRefusal({ providerReady: emailProviderReady(emailEnv(env)) && await emailEnabled(env), hasPassword: false, purpose: "address" });
             if (cannotProve) {
               addressRefusal = cannotProve;
             } else {
@@ -3818,7 +3861,7 @@ export default {
         if (!(await emailEnabled(env))) return json({ error: "Email is disabled" }, 400, origin, log);
         const address = String(session.user.email || "").trim().toLowerCase();
         if (!validEmail(address)) return json({ error: "No email address on this account" }, 400, origin, log);
-        if (emailProviderReady(env) && env.APP_ORIGIN) {
+        if (emailProviderReady(emailEnv(env)) && env.APP_ORIGIN) {
           const token = `${id()}${id()}`; const expiresAt = now() + RESET_TTL_MS;
           // Same single-active-link invariant as the unauthenticated request:
           // a fresh link revokes earlier outstanding ones.
@@ -3847,7 +3890,7 @@ export default {
           // way a stolen session becomes permanent: a password outlives the
           // session that set it. Prove the address first, the same way an
           // address change does.
-          const cannotProve = addressProofRefusal({ providerReady: emailProviderReady(env) && await emailEnabled(env), hasPassword: false, purpose: "password" });
+          const cannotProve = addressProofRefusal({ providerReady: emailProviderReady(emailEnv(env)) && await emailEnabled(env), hasPassword: false, purpose: "password" });
           if (cannotProve) return json(cannotProve, 403, origin, log);
           const proof = await spendLoginCode(env.DB, { userId: session.user.id, purpose: "verify_address", code: normalizeLoginCode(body.addressCode), nowMs: now() });
           if (!proof.ok) return json({ error: "Enter the code we sent to your email address", code: "address_code_required" }, 401, origin, log);

@@ -47,24 +47,26 @@ describe("emailQueueEnabled", () => {
     const sendBatch = vi.fn(async () => {});
     const env = { ...envWithConfig({ worker: { async: { emailQueue: true } } }), EMAIL_QUEUE: { sendBatch } };
     expect(await emailQueueEnabled(env)).toBe(true);
-    const ok = await enqueueEmails(env, [
+    const enqueued = await enqueueEmails(env, [
       { to: "a@example.com", subject: "s", text: "t", html: "h" },
       { to: "b@example.com", subject: "s2", text: "t2", html: "h2" },
     ]);
-    expect(ok).toBe(true);
+    expect(enqueued).toBe(2);
     expect(sendBatch).toHaveBeenCalledOnce();
     const bodies = sendBatch.mock.calls[0][0];
     expect(bodies).toHaveLength(2);
     expect(bodies[0].body.kind).toBe("email");
     expect(bodies[0].body.message.to).toBe("a@example.com");
     expect(bodies[1].body.message.to).toBe("b@example.com");
+    expect(bodies[0].body.message.idempotencyKey).toBeTruthy();
+    expect(bodies[1].body.message.idempotencyKey).not.toBe(bodies[0].body.message.idempotencyKey);
   });
 
-  it("enqueue failure returns false so the caller falls back to inline delivery", async () => {
+  it("enqueue failure returns 0 so the caller falls back to inline delivery", async () => {
     const env = {
       ...envWithConfig({ worker: { async: { emailQueue: true } } }),
       EMAIL_QUEUE: { sendBatch: vi.fn(async () => { throw new Error("queue down"); }) },
     };
-    expect(await enqueueEmails(env, [{ to: "a@example.com", subject: "s", text: "t", html: "h" }])).toBe(false);
+    expect(await enqueueEmails(env, [{ to: "a@example.com", subject: "s", text: "t", html: "h" }])).toBe(0);
   });
 });

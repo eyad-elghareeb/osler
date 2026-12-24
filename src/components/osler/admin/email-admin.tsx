@@ -125,7 +125,9 @@ export function EmailAdmin() {
         ? t("admin.email.modeBinding")
         : data.provider.mode === "relay"
           ? t("admin.email.modeRelay")
-          : t("admin.email.modeResend");
+          : data.provider.mode === "none"
+            ? t("admin.email.modeNone")
+            : t("admin.email.modeResend");
 
   return (
     <div className="space-y-6">
