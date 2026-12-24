@@ -160,7 +160,7 @@ import { AchievementToasts } from "./achievement-toasts";
 import { ContentChangeDialog } from "./content-change-dialog";
 import { CONTENT_EDIT_ALERT_EVENT } from "@/lib/osler/notifications";
 import { OPEN_CONTENT_CHANGES_EVENT } from "@/lib/osler/content-edits";
-import { isConstrainedDevice } from "@/lib/osler/performance";
+import { isConstrainedDevice, isDataSaverConnection } from "@/lib/osler/performance";
 
 const GlobalSearchPanel = withChunkBoundary(dynamic(
   () => resilientImport(() => import("./global-search-panel").then((module) => ({ default: module.GlobalSearchPanel }))),
@@ -214,7 +214,11 @@ export function AppShell({ children }: AppShellProps) {
       // A Galaxy Tab A-class device has little CPU/RAM headroom after the
       // initial render. Keep its first navigation intent-driven; capable
       // devices retain the complete route + overlay warm-up for instant opens.
-      if (isConstrainedDevice()) return;
+      // Data Saver (or a 2g link) is named separately, matching the precache
+      // chunk sweep: it is the user's explicit "bytes are expensive" signal,
+      // so speculative route data and lazy chunks stay unfetched even if the
+      // performance tier's own network rule ever changes.
+      if (isConstrainedDevice() || isDataSaverConnection()) return;
       prefetchAll();
       // Deliberately NOT gated on navigator.onLine: that boolean lies on
       // iOS after sleep and network switches, and gating on it meant a whole

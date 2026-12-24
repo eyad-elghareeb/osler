@@ -4,6 +4,7 @@ import * as React from "react";
 import dynamic from "next/dynamic";
 import { AlertCircle, Loader2 } from "lucide-react";
 import { resilientImport } from "@/lib/osler/dynamic-import";
+import { isDataSaverConnection } from "@/lib/osler/performance";
 import { useI18n } from "@/components/osler/i18n-provider";
 
 /**
@@ -187,6 +188,11 @@ export const MarkdownPreview = withChunkBoundary(dynamic(
  * the single worst chunk's own size.
  */
 export function warmLazySurfaces(): void {
+  // Data Saver / 2g: the warm-up is speculative bytes the user asked the
+  // browser not to spend. The app shell already gates its idle call; the
+  // check lives here too so no future caller can spend them by accident.
+  // First open still loads its chunk on demand, exactly as before warming.
+  if (isDataSaverConnection()) return;
   void Promise.allSettled([
     // Search first: Ctrl+K is typed into immediately, and a cold chunk meant
     // the first keystrokes landed on the page behind the popover (letters

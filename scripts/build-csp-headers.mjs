@@ -164,10 +164,14 @@ ${EXPLAINER}/*
 # same-origin — which the browser applies to that opaque origin and refuses with
 # ERR_BLOCKED_BY_RESPONSE.NotSameOrigin, so the engine never loads and the
 # preview silently renders nothing. These are public vendor files; the frame
-# needs to be able to read them.
+# needs to be able to read them. Their filenames are unhashed, so the cache
+# is a day fresh plus a week of stale-while-revalidate (a replaced vendor
+# build at the same URL must not hide for a week), and the detach removes
+# the /* default Cache-Control instead of joining with it.
 /vendor/*
   Cross-Origin-Resource-Policy: cross-origin
-  Cache-Control: public, max-age=604800
+  ! Cache-Control
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 ${END_MARKER}`;
 }
 
