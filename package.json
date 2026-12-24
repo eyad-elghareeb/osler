@@ -34,6 +34,8 @@
     "osler": "node scripts/osler.mjs",
     "test:agent-cli": "node scripts/test-agent-cli.mjs",
     "check:deploy": "node scripts/check-deploy.mjs",
+    "check:post-deploy": "node scripts/check-post-deploy.mjs",
+    "test:check-post-deploy": "node scripts/test-check-post-deploy.mjs",
     "deploy:worker": "npm run deploy --prefix cloudflare/worker",
     "cloudflare:init": "node scripts/cloudflare-init.js",
     "lint": "eslint .",
