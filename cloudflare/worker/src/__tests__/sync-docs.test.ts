@@ -291,6 +291,23 @@ describe("mergeKind — account-scoped notifications", () => {
     expect(merged.dismissedIds).toEqual(["n1", "n2"]);
     expect(merged.ticketSnap.t1.status).toBe("resolved");
   });
+
+  it("a stale device cannot regress the monotonic meta fields", () => {
+    // seenExamResults is documented in notifications.ts as "unioned on
+    // merge", examResultsSeeded only ever flips false -> true, and
+    // lastEditEventSeq is a monotonic cursor. A device that has not seen
+    // the newer meta yet pushes its older copy on every sync; taking its
+    // fields wholesale re-alerts released exam results and replays
+    // content-edit events the student was already told about.
+    const metaKey = "osler-notifications-meta-v1::account:user-1";
+    const remote = { [metaKey]: JSON.stringify({ dismissedIds: [], seenAnnouncementIds: [], ticketSnap: {}, seenExamResults: ["attempt-1"], examResultsSeeded: true, lastEditEventSeq: 42 }) };
+    const stale = { [metaKey]: JSON.stringify({ dismissedIds: [], seenAnnouncementIds: [], ticketSnap: {}, seenExamResults: ["attempt-2"], examResultsSeeded: false, lastEditEventSeq: 7 }) };
+    const r = mergeKind(remote, stale, "settings");
+    const merged = JSON.parse(r.records[metaKey]);
+    expect(merged.seenExamResults).toEqual(["attempt-1", "attempt-2"]);
+    expect(merged.examResultsSeeded).toBe(true);
+    expect(merged.lastEditEventSeq).toBe(42);
+  });
 });
 
 describe("mergeKind — videoProgress", () => {

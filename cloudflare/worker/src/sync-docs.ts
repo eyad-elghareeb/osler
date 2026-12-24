@@ -274,7 +274,12 @@ function mergeNotificationSetting(remote: any, local: any, key: string): { value
       const current = ticketSnap[id];
       if (!current || Number((incoming as any)?.version ?? (incoming as any)?.updatedAt ?? 0) >= Number((current as any)?.version ?? (current as any)?.updatedAt ?? 0)) ticketSnap[id] = incoming;
     }
-    value = JSON.stringify({ ...remoteMeta, ...localMeta, dismissedIds: union(remoteMeta.dismissedIds, localMeta.dismissedIds), seenAnnouncementIds: union(remoteMeta.seenAnnouncementIds, localMeta.seenAnnouncementIds), ticketSnap, lastContentVersion: String(remoteMeta.lastContentVersion ?? "") >= String(localMeta.lastContentVersion ?? "") ? remoteMeta.lastContentVersion ?? localMeta.lastContentVersion ?? null : localMeta.lastContentVersion ?? null });
+    // seenExamResults / examResultsSeeded / lastEditEventSeq are monotonic
+    // (union / OR / max), exactly as the client merge in storage.ts treats
+    // them: spreading the incoming meta wholesale let a stale device that
+    // had not pulled the newer meta yet regress all three on its next push,
+    // re-alerting released exam results and replaying content-edit events.
+    value = JSON.stringify({ ...remoteMeta, ...localMeta, dismissedIds: union(remoteMeta.dismissedIds, localMeta.dismissedIds), seenAnnouncementIds: union(remoteMeta.seenAnnouncementIds, localMeta.seenAnnouncementIds), seenExamResults: union(remoteMeta.seenExamResults, localMeta.seenExamResults), examResultsSeeded: remoteMeta.examResultsSeeded === true || localMeta.examResultsSeeded === true, lastEditEventSeq: Math.max(Number(remoteMeta.lastEditEventSeq) || 0, Number(localMeta.lastEditEventSeq) || 0), ticketSnap, lastContentVersion: String(remoteMeta.lastContentVersion ?? "") >= String(localMeta.lastContentVersion ?? "") ? remoteMeta.lastContentVersion ?? localMeta.lastContentVersion ?? null : localMeta.lastContentVersion ?? null });
   }
   return { value, changed: value !== (typeof remote === "string" ? remote : JSON.stringify(remoteParsed)) };
 }
