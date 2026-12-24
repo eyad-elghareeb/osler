@@ -53,7 +53,12 @@
  */
 
 import * as React from "react";
-import { m as Motion, AnimatePresence } from "framer-motion";
+import {
+  m as Motion,
+  AnimatePresence,
+  useAnimationControls,
+  useIsPresent,
+} from "framer-motion";
 import { cn } from "@/lib/utils";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { MOTION_SPRING, MOTION_TRANSITION } from "@/lib/osler/motion";
@@ -91,6 +96,105 @@ export interface NavigationStackProps {
   homeClassName?: string;
   /** Additional className for every subpage overlay. */
   subpageClassName?: string;
+}
+
+/**
+ * One stacked subpage layer.
+ *
+ * The layer owns its enter animation through animation controls instead of
+ * a declarative `animate={{ x: 0 }}`, for two failure modes a declarative
+ * target cannot recover from:
+ *
+ *   • Grabbing the layer while it is still sliding in. The drag gesture
+ *     used to be live from the first frame, so a press-and-move on the
+ *     incoming page (a folder card tap with any pointer travel) started a
+ *     drag that interrupted the push spring; on release below the dismiss
+ *     threshold `dragSnapToOrigin` returned the layer to where the drag
+ *     began — mid-enter — and nothing ever animated it the rest of the
+ *     way. The page sat half-open over its parent (the EBM → AI Generated
+ *     report: parent folder visible on the left, child clipped on the
+ *     right). Drag now arms only once the enter spring has settled.
+ *   • An enter spring that never settles (starved frames under load, a
+ *     paused animation). A watchdog snaps the layer to x:0 if the spring
+ *     has not finished shortly after mount, so a subpage can never rest
+ *     at a fractional offset. It stands down while the layer is exiting
+ *     (`useIsPresent`) so a quick pop still slides out.
+ *
+ * Every layer also carries an explicit z-index by depth. Without one, a
+ * positioned descendant of an underlying layer (the folder cards' overflow
+ * button is `relative z-10`) paints — and hit-tests — above the opaque
+ * layer covering it, because the covering layer's transform makes it a
+ * stacking context with z-index auto while the button's z-10 competes in
+ * the parent context. The menu dots of the covered folder showed through
+ * the page on top of it.
+ */
+function NavigationStackLayer({
+  enterX,
+  depth,
+  isTop,
+  dismissProps,
+  className,
+  children,
+}: {
+  enterX: string;
+  depth: number;
+  isTop: boolean;
+  dismissProps: ReturnType<typeof useSwipeBackDismiss>;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const controls = useAnimationControls();
+  const isPresent = useIsPresent();
+  const [entered, setEntered] = React.useState(false);
+  const enteredRef = React.useRef(false);
+  const presentRef = React.useRef(isPresent);
+  presentRef.current = isPresent;
+
+  React.useEffect(() => {
+    let cancelled = false;
+    const settle = () => {
+      if (cancelled || enteredRef.current) return;
+      enteredRef.current = true;
+      setEntered(true);
+    };
+    void controls
+      .start({ x: 0, transition: MOTION_SPRING.push })
+      .then(settle)
+      .catch(settle);
+    // Watchdog: the push spring settles in ~400ms; if it has not finished
+    // well past that, snap to rest instead of leaving the layer offset.
+    const watchdog = window.setTimeout(() => {
+      if (!enteredRef.current && presentRef.current) {
+        controls.set({ x: 0 });
+        settle();
+      }
+    }, 800);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(watchdog);
+    };
+    // Mount-only: the enter runs once per layer; depth/top changes must
+    // not replay it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const dragProps = isTop && entered && isPresent ? dismissProps : {};
+  return (
+    <Motion.div
+      initial={{ x: enterX }}
+      animate={controls}
+      exit={{ x: enterX }}
+      // Critically-damped push spring (no overshoot): enter and exit
+      // share the same curve so the path is symmetric (Apple §7).
+      // The swipe-back snap-back matches via the hook's dragTransition.
+      transition={MOTION_SPRING.push}
+      {...dragProps}
+      style={{ ...dragProps.style, zIndex: depth + 1 }}
+      className={cn("absolute inset-0 bg-background shadow-e4", className)}
+    >
+      {children}
+    </Motion.div>
+  );
 }
 
 export function NavigationStack({
@@ -154,6 +258,7 @@ export function NavigationStack({
         initial={false}
         animate={{ opacity: hasPages ? 0.85 : 1 }}
         transition={MOTION_TRANSITION.normal}
+        style={{ zIndex: 0 }}
         className={cn("absolute inset-0", homeClassName)}
       >
         {home}
@@ -174,23 +279,16 @@ export function NavigationStack({
               ? `navstack-page-${String(page.key)}`
               : `navstack-page-${idx}`;
           return (
-            <Motion.div
+            <NavigationStackLayer
               key={layerKey}
-              initial={{ x: enterX }}
-              animate={{ x: 0 }}
-              exit={{ x: enterX }}
-              // Critically-damped push spring (no overshoot): enter and exit
-              // share the same curve so the path is symmetric (Apple §7).
-              // The swipe-back snap-back matches via the hook's dragTransition.
-              transition={MOTION_SPRING.push}
-              {...(isTop ? dismissProps : {})}
-              className={cn(
-                "absolute inset-0 bg-background shadow-e4",
-                subpageClassName,
-              )}
+              enterX={enterX}
+              depth={idx}
+              isTop={isTop}
+              dismissProps={dismissProps}
+              className={subpageClassName}
             >
               {page}
-            </Motion.div>
+            </NavigationStackLayer>
           );
         })}
       </AnimatePresence>
