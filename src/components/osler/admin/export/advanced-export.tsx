@@ -342,7 +342,7 @@ export function AdvancedExport() {
       )}
 
       <div role="tabpanel" id="export-panel" aria-labelledby={`export-tab-${format}`} className="grid gap-4 lg:grid-cols-2">
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           <SourcePicker
             sources={sources}
             tree={tree}
@@ -363,7 +363,7 @@ export function AdvancedExport() {
           />
         </div>
 
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           {/* ── Document ── */}
           <section className="osler-card--default">
             <SectionHeading>{t("admin.export.options.document")}</SectionHeading>
