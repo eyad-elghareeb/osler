@@ -21,7 +21,7 @@ import { EXAM_TOOLS } from "./exam-tools";
 import { FOLDER_ICON_TOOLS } from "./folder-icon-tools";
 import { STUDENT_TOOLS } from "./student-tools";
 import { ADMIN_TOOLS } from "./admin-tools";
-import { deleteUpload, listUploads, readUpload, stageUpload, type UploadStore } from "./uploads";
+import { collectListedObjects, deleteUpload, listUploads, readUpload, stageUpload, type UploadStore } from "./uploads";
 import { imageDimensions, imageTooLargeMessage, imageDisplayAdvisory } from "../image-probe";
 import { DEFAULT_COHORT } from "../tenant";
 
@@ -421,13 +421,24 @@ function ctxUploadStore(ctx: McpCtx): UploadStore {
     list: async (prefix) => {
       // The R2 listing carries sizes and timestamps the key-only host
       // binding drops — read them straight from the bucket when it exists.
+      // Paginated: the per-owner cap (1000 files) exceeds one listing
+      // page, so a single page would undercount the cap check and hide
+      // uploads from list_uploads.
       if (bucket) {
-        const listed: any = await bucket.list({ prefix, limit: 200 });
-        ctx.ledger.used += 1;
-        return { objects: (listed?.objects ?? []).map((o: any) => ({ key: String(o.key), size: Number(o.size) || 0, uploaded: Number(o.uploaded) || 0 })) };
+        return collectListedObjects(async (cursor) => {
+          const listed: any = await bucket.list({ prefix, limit: 1000, cursor });
+          ctx.ledger.used += 1;
+          return {
+            objects: (listed?.objects ?? []).map((o: any) => ({ key: String(o.key), size: Number(o.size) || 0, uploaded: Number(o.uploaded) || 0 })),
+            truncated: !!listed?.truncated,
+            cursor: listed?.cursor,
+          };
+        });
       }
-      const listed = await ctx.r2List(prefix, 200);
-      return { objects: (listed.keys ?? []).map((key) => ({ key })) };
+      return collectListedObjects(async (cursor) => {
+        const listed = await ctx.r2List(prefix, 1000, cursor);
+        return { objects: (listed.keys ?? []).map((key) => ({ key })), truncated: listed.truncated, cursor: listed.cursor };
+      });
     },
   };
 }

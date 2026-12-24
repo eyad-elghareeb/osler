@@ -512,7 +512,7 @@ Rules:
   `content-files/`, `content-staging/` and `content-manifests/` — a staged
   draft body is never served to students and never walked by the manifest
   generators.
-- **Bounded.** 10 MB per staged file, and at most 100 staged files / 200 MB
+- **Bounded.** 10 MB per staged file, and at most 1000 staged files / 2 GB
   held per account — staged files have no expiry, so the folder itself is
   capped; delete what you no longer need. The body tools keep their own
   2 MB cap, and staging never widens a limit.

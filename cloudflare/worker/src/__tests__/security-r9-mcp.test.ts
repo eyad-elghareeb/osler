@@ -1,7 +1,13 @@
 import { describe, it, expect } from "vitest";
 import { handleRpc } from "../mcp/rpc";
 import type { McpCtx } from "../mcp/tools";
-import { stageUpload, type UploadStore } from "../mcp/uploads";
+import {
+  MAX_STAGED_BYTES_PER_OWNER,
+  MAX_STAGED_UPLOADS_PER_OWNER,
+  collectListedObjects,
+  stageUpload,
+  type UploadStore,
+} from "../mcp/uploads";
 import { handleToken, type McpOAuthHost } from "../mcp/oauth";
 import { ledgerFrom } from "../backfill-scope";
 
@@ -240,8 +246,13 @@ describe("the staging tree is admin-only, as on the HTTP routes", () => {
 });
 
 describe("staged uploads are bounded per owner", () => {
+  it("caps one owner at 1000 staged files / 2 GB", () => {
+    expect(MAX_STAGED_UPLOADS_PER_OWNER).toBe(1000);
+    expect(MAX_STAGED_BYTES_PER_OWNER).toBe(2_000_000_000);
+  });
+
   it("refuses a new staged file once the owner already holds the cap", async () => {
-    const existing = Array.from({ length: 100 }, (_, i) => ({
+    const existing = Array.from({ length: MAX_STAGED_UPLOADS_PER_OWNER }, (_, i) => ({
       key: `mcp-uploads/user-1/00000000-0000-4000-8000-${String(i).padStart(12, "0")}/f.json`,
       size: 10,
       uploaded: 1,
@@ -257,6 +268,41 @@ describe("staged uploads are bounded per owner", () => {
       stageUpload(store, "user-1", { filename: "one-more.json", bytes: new TextEncoder().encode("{}") }),
     ).rejects.toThrow(/staged|upload/i);
     expect(puts).toBe(0);
+  });
+
+  it("refuses a new staged file once the owner already holds the byte cap", async () => {
+    let puts = 0;
+    const store: UploadStore = {
+      put: async () => void puts++,
+      getBytes: async () => null,
+      remove: async () => {},
+      list: async () => ({
+        objects: [
+          {
+            key: "mcp-uploads/user-1/00000000-0000-4000-8000-000000000000/big.json",
+            size: MAX_STAGED_BYTES_PER_OWNER,
+            uploaded: 1,
+          },
+        ],
+      }),
+    };
+    await expect(
+      stageUpload(store, "user-1", { filename: "one-more.json", bytes: new TextEncoder().encode("{}") }),
+    ).rejects.toThrow(/staged|upload/i);
+    expect(puts).toBe(0);
+  });
+
+  it("walks listing pages past the first 1000 keys", async () => {
+    const pages = [
+      { objects: [{ key: "a" }, { key: "b" }], truncated: true, cursor: "c1" },
+      { objects: [{ key: "c" }], truncated: false },
+    ];
+    let call = 0;
+    const listed = await collectListedObjects(async (cursor) => {
+      expect(cursor).toBe(call === 0 ? undefined : "c1");
+      return pages[call++];
+    });
+    expect(listed.objects.map((o) => o.key)).toEqual(["a", "b", "c"]);
   });
 });
 
