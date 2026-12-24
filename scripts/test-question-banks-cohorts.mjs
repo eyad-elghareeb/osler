@@ -122,6 +122,7 @@ migrated.raw.exec(readFileSync("cloudflare/worker/migrations/0031_question_banks
 migrated.raw.exec(`INSERT INTO question_banks (id, slug, name, db_binding, table_name, status, created_at, updated_at)
                    VALUES ('legacy-1', 'cardiology', 'Cardiology', 'DB', 'bank_cardiology', 'open', 1, 1)`);
 migrated.raw.exec(readFileSync("cloudflare/worker/migrations/0038_question_banks_cohort.sql", "utf8"));
+migrated.raw.exec(readFileSync("cloudflare/worker/migrations/0050_question_banks_paid.sql", "utf8"));
 const legacy = migrated.raw.prepare("SELECT slug, cohort_id FROM question_banks WHERE id = 'legacy-1'").get();
 equal("a row that predates cohorts is in the default cohort", legacy, { slug: "cardiology", cohort_id: "default" });
 check("the legacy row still exists after the rebuild", legacy != null);

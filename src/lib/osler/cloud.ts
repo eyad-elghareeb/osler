@@ -2687,6 +2687,9 @@ export interface D1Bank {
   questions: number;
   /** False when the server could not count this bank's table. Not the same as 0 questions. */
   available: boolean;
+  /** True when this bank needs a paid entitlement (already held, or it
+   *  would not be listed at all). */
+  paid?: boolean;
 }
 
 export interface D1Question {
