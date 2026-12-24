@@ -6,6 +6,7 @@ import {
   Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { dateLocale } from "@/lib/osler/i18n";
 import { ChartCard, StatTile } from "@/components/osler/ui-primitives";
 import {
   ChartContainer, ChartTooltip, ChartEmpty, ChartLoading, chartSeries,
@@ -20,7 +21,7 @@ interface AnalyticsVisitorsPanelProps {
 }
 
 export function AnalyticsVisitorsPanel({ timeseries, loading }: AnalyticsVisitorsPanelProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
 
   // Older Workers predate the visitors aggregates — every point lacks the
   // field. Show an explicit nudge instead of a flat zero curve.
@@ -33,9 +34,9 @@ export function AnalyticsVisitorsPanel({ timeseries, loading }: AnalyticsVisitor
   const formatX = (ts: number) => {
     const d = new Date(ts);
     const range = timeseries?.range ?? "24h";
-    if (range === "24h") return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    if (range === "7d") return d.toLocaleDateString([], { weekday: "short", hour: "2-digit" });
-    return d.toLocaleDateString([], { month: "short", day: "numeric" });
+    if (range === "24h") return d.toLocaleTimeString(dateLocale(lang), { hour: "2-digit", minute: "2-digit" });
+    if (range === "7d") return d.toLocaleDateString(dateLocale(lang), { weekday: "short", hour: "2-digit" });
+    return d.toLocaleDateString(dateLocale(lang), { month: "short", day: "numeric" });
   };
 
   const color = chartSeries(2);

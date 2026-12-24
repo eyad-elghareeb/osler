@@ -5,6 +5,7 @@ import {
   Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { dateLocale } from "@/lib/osler/i18n";
 import { ChartCard } from "@/components/osler/ui-primitives";
 import {
   ChartContainer,
@@ -37,14 +38,14 @@ const SERIES: Array<{
 ];
 
 export function AnalyticsTimeseriesPanel({ data, loading }: AnalyticsTimeseriesPanelProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
 
   const formatX = (ts: number) => {
     const d = new Date(ts);
     const range = data?.range ?? "24h";
-    if (range === "24h") return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    if (range === "7d")  return d.toLocaleDateString([], { weekday: "short", hour: "2-digit" });
-    return d.toLocaleDateString([], { month: "short", day: "numeric" });
+    if (range === "24h") return d.toLocaleTimeString(dateLocale(lang), { hour: "2-digit", minute: "2-digit" });
+    if (range === "7d")  return d.toLocaleDateString(dateLocale(lang), { weekday: "short", hour: "2-digit" });
+    return d.toLocaleDateString(dateLocale(lang), { month: "short", day: "numeric" });
   };
 
   return (

@@ -2,7 +2,8 @@
 /**
  * Dates follow the UI language, not the device - `npm run audit:date-locale`.
  *
- * `toLocaleDateString()` with no locale (or `undefined`) hands the format to the
+ * `toLocaleDateString()` with no locale (`undefined`, or the empty array
+ * `[]`, which Intl treats the same way) hands the format to the
  * browser, so an Arabic UI on an English phone prints "Nov 17" and an English UI
  * on an Arabic phone prints Arabic numerals. `dateLocale(lang)` from
  * src/lib/osler/i18n is the one way to format a date the user reads; see
@@ -28,7 +29,7 @@ const EXEMPT = new Set([
   "src/lib/osler/i18n/index.ts",
 ]);
 
-const PATTERN = /toLocale(?:Date|Time)?String\(\s*(?:undefined)?\s*[,)]/;
+const PATTERN = /toLocale(?:Date|Time)?String\(\s*(?:undefined|\[\s*\])?\s*[,)]/;
 const NUMBER_ONLY = /maximumFractionDigits|minimumFractionDigits|style:\s*"(?:percent|currency)"/;
 
 function walk(dir) {
