@@ -44,6 +44,30 @@ bounded by that counter instead of a guessed fifteen. Measured on the same
 local build: 440.6s → 19.0s, "answered 6 of 6", and a mutated selector
 pointed at disabled choices fails explicitly instead of passing slowly.
 
+## CI lint cache: content strategy, and the dead-export ratchet
+
+The frontend job restored `.eslintcache` between runs and linted with
+ESLint's default metadata cache strategy, which keys on file mtime. A fresh
+checkout stamps every file with the checkout time, so the restored cache
+missed on every file and the full lint ran anyway - the cache was carried
+between runs for nothing, while the workflow comment claimed it was keyed
+on contents. The lint step now passes `--cache-strategy content`.
+Measured locally by touching every linted file to simulate a checkout:
+metadata strategy re-linted everything (161s wall, 144s user CPU on a
+loaded box), content strategy answered from cache (9.3s wall, 3.0s user),
+with identical output (0 errors, 5 warnings) in every mode.
+
+`npm run audit:dead-exports` joins prebuild as the ratchet for the manual
+dead-code rounds: it scans the 3,034 export declarations under `src/`
+(outside `src/app/`, whose exports are Next.js route conventions) and fails
+when a name occurs nowhere else in `src/`, `scripts/` or `cloudflare/` and
+not even a second time in its own file. Names used only in their own file
+(547, mostly `*Props` interfaces) are over-exported rather than dead and
+are reported without failing. The count was already clean except three
+type exports referenced nowhere (`SupportThreadResponse`,
+`ShortcutBinding`, `ImportMode`), deleted in the same change, so the
+ratchet starts at zero instead of at a baseline list.
+
 ## CI cost: the sweep wait and duplicated gates
 
 The paint wait (`scripts/e2e/lib/paint.mjs`) schedules its reads instead
