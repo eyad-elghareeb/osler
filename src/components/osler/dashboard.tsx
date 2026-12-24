@@ -22,6 +22,8 @@ import {
   loadNodeContent,
   getEngineMeta,
   getCachedAllCategoryLeaves,
+  getCategoryTreeFallback,
+  isFolderNotPublished,
 } from "@/lib/osler/content";
 import { enabledEngines } from "@/lib/osler/config";
 import type { AnyContent, ContentTreeNode } from "@/lib/osler/types";
@@ -33,8 +35,8 @@ import {
   VIDEO_PROGRESS_EVENT,
   type PackProgress,
 } from "@/lib/osler/storage";
-import { listAllArticles, getCachedAllArticles } from "@/lib/osler/articles";
-import { listAllVideos, getCachedVideoCount, type VideoListItem } from "@/lib/osler/videos";
+import { listAllArticles, getCachedAllArticles, clearArticlesCache, loadArticleTree } from "@/lib/osler/articles";
+import { listAllVideos, getCachedVideoCount, clearVideosCache, loadVideoTree, type VideoListItem } from "@/lib/osler/videos";
 import type { ArticleMeta } from "@/lib/osler/articles";
 import type { OslerView } from "./app-shell";
 import { useViewAvailable } from "./engine-gate";
@@ -47,6 +49,7 @@ import {
   SectionHeading,
   StatTile,
   HubSkeleton,
+  StaleTreeBanner,
 } from "./ui-primitives";
 import { formatPercent } from "@/lib/number-format";
 
@@ -132,31 +135,67 @@ export function Dashboard({
   // Set when no category could be read at all. The dashboard's empty state is
   // "you have no packs", which must never be shown because a read failed.
   const [leavesFailed, setLeavesFailed] = React.useState(false);
+  // The aggregates below (pack joins, article/video counts, continue card)
+  // read the same category manifests as the hubs. When refreshing one fails
+  // and the loader serves this device's local manifest, the numbers are the
+  // local catalogue's — named by the same stale notice the hubs show, never
+  // passed as fresh. Seeded from the loader so a warm revisit paints it
+  // immediately instead of after the first failed round-trip.
+  const aggregatesStale = React.useCallback(
+    () =>
+      enabledEngines().some((type) => getCategoryTreeFallback(type) !== null) ||
+      getCategoryTreeFallback("library") !== null,
+    [],
+  );
+  const [staleAggregates, setStaleAggregates] = React.useState(aggregatesStale);
+  const [retryingAggregates, setRetryingAggregates] = React.useState(false);
+  // Monotonic: the article/video loaders resolving after the pack trees must
+  // not clear a notice the trees already earned. Only a leaves reload or the
+  // retry below recomputes the flag outright.
+  const refreshStaleAggregates = React.useCallback(() => {
+    setStaleAggregates((prev) => prev || aggregatesStale());
+  }, [aggregatesStale]);
 
-  const loadLeavesData = React.useCallback(() => {
+  const leavesRef = React.useRef<ContentTreeNode[] | null>(null);
+  const loadLeavesData = React.useCallback((forceRefresh = false) => {
     const types = enabledEngines().filter((t) => t !== "library");
     const folders = [...new Set(types)];
-    Promise.all(
+    return Promise.all(
       folders.map((type) =>
-        loadCategoryTree(type)
-          .then((tree) => ({ ok: true, tree }))
-          .catch(() => ({ ok: false, tree: [] as ContentTreeNode[] })),
+        loadCategoryTree(type, { force: forceRefresh })
+          .then((tree) => ({ ok: true, tree, error: null as unknown }))
+          .catch((error: unknown) => ({ ok: false, tree: [] as ContentTreeNode[], error })),
       ),
     )
       .then((results) => {
         const byUid = new Map(
           results.flatMap((r) => flattenTree(r.tree)).map((n) => [n.uid, n]),
         );
-        setLeaves([...byUid.values()]);
+        const next = [...byUid.values()];
+        // A refresh that fails over aggregates already on screen keeps them
+        // and names them stale; replacing them with the partial result would
+        // silently shrink every count. Only a cold total miss is the error
+        // surface below.
+        const anyRealFailure = results.some((r) => !r.ok && !isFolderNotPublished(r.error));
+        if (forceRefresh && anyRealFailure && leavesRef.current && leavesRef.current.length > 0) {
+          setStaleAggregates(true);
+          return;
+        }
+        leavesRef.current = next;
+        setLeaves(next);
         // Partial failure still renders what loaded; only a total miss is a
-        // failure the student has to see.
+        // failure the student has to see as an error. A partial real failure
+        // (or a local-manifest substitution) is the stale notice instead:
+        // the aggregates are usable, but they are not the server's numbers.
         setLeavesFailed(results.length > 0 && !results.some((r) => r.ok));
+        if (anyRealFailure && next.length > 0) setStaleAggregates(true);
+        else setStaleAggregates(aggregatesStale());
       })
       .catch(() => {
         setLeaves([]);
         setLeavesFailed(true);
       });
-  }, []);
+  }, [aggregatesStale]);
 
   React.useEffect(() => {
     loadLeavesData();
@@ -399,14 +438,18 @@ export function Dashboard({
   const [videoCount, setVideoCount] = React.useState(() => getCachedVideoCount() ?? 0);
 
   const loadArticlesData = React.useCallback(() => {
-    (async () => {
+    return (async () => {
       try {
         const all = await listAllArticles();
         setArticleCount(all.length);
         setAllArticles(all);
-      } catch {}
+        refreshStaleAggregates();
+      } catch {
+        // The count on screen (if any) is the local catalogue's now.
+        if (getCategoryTreeFallback("library") !== null) setStaleAggregates(true);
+      }
     })();
-  }, []);
+  }, [refreshStaleAggregates]);
 
   React.useEffect(() => {
     loadArticlesData();
@@ -416,13 +459,53 @@ export function Dashboard({
   }, [loadArticlesData]);
 
   const loadVideosData = React.useCallback(() => {
-    listAllVideos()
+    return listAllVideos()
       .then((list) => {
         setVideos(list);
         setVideoCount(list.length);
+        refreshStaleAggregates();
       })
-      .catch(() => {});
-  }, []);
+      .catch(() => {
+        if (getCategoryTreeFallback("video") !== null) setStaleAggregates(true);
+      });
+  }, [refreshStaleAggregates]);
+
+  // The stale notice's retry: force every manifest the aggregates read past
+  // the session caches. A source that answers again drops the metadata
+  // walked from its local tree, so the rebuilt counts come from the fresh
+  // catalogue; a source that still fails keeps the aggregates on screen and
+  // the notice with them (the loaders never evict the local tree).
+  const retryAggregates = React.useCallback(() => {
+    setRetryingAggregates(true);
+    const types = enabledEngines().filter((t) => t !== "library");
+    Promise.allSettled([
+      loadLeavesData(true),
+      loadArticleTree({ force: true }),
+      loadVideoTree({ force: true }),
+    ])
+      .then(async () => {
+        if (getCategoryTreeFallback("library") === null) {
+          clearArticlesCache();
+          await loadArticlesData();
+        }
+        if (getCategoryTreeFallback("video") === null) {
+          clearVideosCache();
+          await loadVideosData();
+        }
+        // Leaves already recomputed the flag; a still-failing article/video
+        // source must keep the notice even when the pack trees recovered.
+        if (
+          getCategoryTreeFallback("library") !== null ||
+          getCategoryTreeFallback("video") !== null ||
+          types.some((type) => getCategoryTreeFallback(type) !== null)
+        ) {
+          setStaleAggregates(true);
+        } else {
+          setStaleAggregates(false);
+        }
+      })
+      .finally(() => setRetryingAggregates(false));
+  }, [loadLeavesData, loadArticlesData, loadVideosData]);
 
   React.useEffect(() => {
     loadVideosData();
@@ -497,6 +580,15 @@ export function Dashboard({
             actions={undefined}
           />
         </FadeIn>
+
+        {staleAggregates ? (
+          <StaleTreeBanner
+            testId="dashboard-stale-banner"
+            className="mb-4"
+            retrying={retryingAggregates}
+            onRetry={retryAggregates}
+          />
+        ) : null}
 
         {/* Resume session dialog — controlled by the "Continue learning"
             card below. The dashboard does NOT auto-pop this modal (the

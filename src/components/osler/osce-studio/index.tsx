@@ -1820,6 +1820,16 @@ function OsceStudioInner({
               </p>
             </div>
 
+            {/* Folder layer covers the hub home: name the local list here. */}
+            {staleTree && !packsLoading ? (
+              <StaleTreeBanner
+                testId="osce-folder-stale-banner"
+                className="mb-3"
+                retrying={retryingTree}
+                onRetry={() => loadOsceData(true)}
+              />
+            ) : null}
+
             {/* Child grid */}
             {childTree.length === 0 ? (
               <div className="osler-empty">
