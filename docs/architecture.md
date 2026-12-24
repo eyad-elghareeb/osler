@@ -267,8 +267,10 @@ a 5xx, an auth failure, no answer at all, or an unparseable body — the
 client falls back to the bundled local manifest so studying continues
 (offline-first). That substitution is recorded by the loader
 (`getCategoryTreeFallback` in `src/lib/osler/content.ts`) and named in the
-UI: the Q-Bank hub shows a non-blocking "couldn't refresh from the server"
-notice over the local pack list, with a retry that forces a real refresh
+UI: every hub sharing the loader — Q-Bank, Flashcards, OSCE, Videos,
+Library, the PDFs shelf, and the Learn counts — shows the one non-blocking
+"couldn't refresh from the server" notice (`StaleTreeBanner`) over the
+local list, with a retry that forces a real refresh past the session cache
 and never evicts the local tree if it fails again. A remote 404 is not a
 stale fallback — it means the category is not published on that instance,
 and the bundled tree is then the content by design. A cold load where both

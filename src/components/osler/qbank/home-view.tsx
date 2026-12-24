@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { m as Motion } from "framer-motion";
-import { ClipboardCheck, SlidersHorizontal, Activity, Grid3x3, FileBadge, Zap, HelpCircle, CloudOff, RefreshCw } from "lucide-react";
+import { ClipboardCheck, SlidersHorizontal, Activity, Grid3x3, FileBadge, Zap, HelpCircle } from "lucide-react";
 import { loadCategoryTree, getCachedCategoryTree, getCategoryTreeFallback, loadContentByUid, flattenTree, isFolderNotPublished, ENGINE_META } from "@/lib/osler/content";
 import type { AnyContent, EngineType, ContentTreeNode } from "@/lib/osler/types";
 import { storage, sessions, type SavedSession } from "@/lib/osler/storage";
@@ -12,8 +12,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
-import { PageHeader, ContentUnavailableState, HubSkeleton } from "@/components/osler/ui-primitives";
-import { Button } from "@/components/ui/button";
+import { PageHeader, ContentUnavailableState, HubSkeleton, StaleTreeBanner } from "@/components/osler/ui-primitives";
 import { ToastAction } from "@/components/ui/toast";
 import { haptic } from "@/lib/osler/native";
 import { rovingKeyDown } from "@/lib/osler/roving-focus";
@@ -511,27 +510,11 @@ export function HomeView({
             continues offline-first — but never silent. */}
         {staleTree && data ? (
           <div className="shrink-0 w-full max-w-5xl mx-auto px-4 md:px-6 lg:px-8 pt-3">
-            <div
-              role="status"
-              data-testid="qbank-stale-banner"
-              className="flex items-start gap-3 rounded-xl border border-warning/30 bg-warning-soft p-3"
-            >
-              <CloudOff className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium text-foreground">{t("qbank.home.staleTitle")}</p>
-                <p className="text-xs text-foreground/80">{t("qbank.home.staleBody")}</p>
-              </div>
-              <Button
-                size="sm"
-                variant="outline"
-                className="shrink-0 gap-1.5"
-                loading={retryingTree}
-                onClick={() => { haptic("light"); loadTreeData(true); }}
-              >
-                {!retryingTree && <RefreshCw className="size-3.5" aria-hidden="true" />}
-                {t("common.retry")}
-              </Button>
-            </div>
+            <StaleTreeBanner
+              testId="qbank-stale-banner"
+              retrying={retryingTree}
+              onRetry={() => loadTreeData(true)}
+            />
           </div>
         ) : null}
 

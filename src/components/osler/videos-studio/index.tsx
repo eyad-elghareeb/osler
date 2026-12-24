@@ -36,7 +36,7 @@ import {
   isVideoWatched,
   type VideoListItem,
 } from "@/lib/osler/videos";
-import { ENGINE_META, findNodeByUid, getCachedCategoryTree } from "@/lib/osler/content";
+import { ENGINE_META, findNodeByUid, getCachedCategoryTree, getCategoryTreeFallback } from "@/lib/osler/content";
 import { storage, videoProgress, videoWatch, VIDEO_PROGRESS_EVENT } from "@/lib/osler/storage";
 import { NextActionStrip } from "@/components/osler/next-action-strip";
 import { useVideoWatch } from "@/hooks/use-video-watch";
@@ -55,7 +55,7 @@ import {
 import { setImmersiveMode } from "../immersive-mode";
 import { useToast } from "@/hooks/use-toast";
 import { useI18n } from "../i18n-provider";
-import { HubSkeleton, EmptyState, ComingSoonState, PageHeader, SectionHeading, MetricBar, ContentUnavailableState } from "../ui-primitives";
+import { HubSkeleton, EmptyState, ComingSoonState, PageHeader, SectionHeading, MetricBar, ContentUnavailableState, StaleTreeBanner } from "../ui-primitives";
 import { NavigationStack } from "../navigation-stack";
 import {
   haptic,
@@ -126,6 +126,10 @@ export function VideosStudio({
   // True when the last tree fetch failed — the hub must read as "load
   // failed" (toast + retry) rather than "no content".
   const [treeError, setTreeError] = React.useState(false);
+  // The folder list on screen is the device's local copy because refreshing
+  // it from the server failed — named by the banner, never passed as fresh.
+  const [staleTree, setStaleTree] = React.useState(() => getCategoryTreeFallback("video") !== null);
+  const [retryingTree, setRetryingTree] = React.useState(false);
   // Mirrors whether the hub has any tree to show. Background refreshes
   // (an admin publish fires osler-content-invalidated → loadTreeData)
   // must stay silent when the hub is already populated — see below.
@@ -221,14 +225,18 @@ export function VideosStudio({
   });
 
   /* ── Load tree (manifest) only — folder videos load on demand ── */
-  const loadTreeData = React.useCallback(() => {
+  const loadTreeData = React.useCallback((forceRefresh = false) => {
     setTreeLoading(true);
     setTreeError(false);
+    if (forceRefresh) setRetryingTree(true);
     (async () => {
       try {
-        const treeData = await loadVideoTree();
+        const treeData = await loadVideoTree({ force: forceRefresh });
         setTree(treeData);
         treeEmptyRef.current = treeData.length === 0;
+        // Resolved is not the same as fresh: the loader may have served the
+        // bundled manifest after the remote one failed. Say so.
+        setStaleTree(getCategoryTreeFallback("video") !== null);
         // Drop drill-down levels whose nodes vanished (admin removed a folder).
         setFolderUidPath((curr) => {
           const pruned = curr.filter((uid) => findNodeByUid(treeData, uid) !== null);
@@ -240,15 +248,18 @@ export function VideosStudio({
         // on folder-card hover (see warmFolderLeaves below) instead.
       } catch (e) {
         console.error("Failed to load videos tree:", e);
-        setTreeError(true);
-        // Silent when the hub is already populated: a failed background
-        // refresh (e.g. an offline blip mid-playback) must not pop an
-        // error toast over the playing video.
+        // With a catalogue already on screen, a failed refresh is a stale
+        // notice over usable content — and still no error toast over a
+        // playing video. Only a cold failure earns the error surface.
         if (treeEmptyRef.current) {
+          setTreeError(true);
           toast({ title: t("videos.loadFailed"), variant: "destructive" });
+        } else {
+          setStaleTree(true);
         }
       } finally {
         setTreeLoading(false);
+        setRetryingTree(false);
       }
     })();
   }, [toast, t]);
@@ -571,7 +582,7 @@ export function VideosStudio({
       // here collapses on older WebKit, hiding the retry surface entirely.
       <div className="osler-page flex flex-1 min-h-0">
         <div className="osler-page__inner">
-          <ContentUnavailableState onRetry={loadTreeData} />
+          <ContentUnavailableState onRetry={() => loadTreeData()} />
         </div>
       </div>
     );
@@ -803,6 +814,14 @@ export function VideosStudio({
         title={t("videos.title")}
         subtitle={t("videos.subtitle")}
       />
+      {staleTree ? (
+        <StaleTreeBanner
+          testId="videos-stale-banner"
+          className="mt-4"
+          retrying={retryingTree}
+          onRetry={() => loadTreeData(true)}
+        />
+      ) : null}
       <div className="mt-4">
         {tree.length === 0 ? (
           treeError ? (

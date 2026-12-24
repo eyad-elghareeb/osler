@@ -16,7 +16,7 @@ import {
 import { useI18n } from "./i18n-provider";
 import type { OslerView } from "./app-shell";
 import { cn } from "@/lib/utils";
-import { flattenTree, getEngineMeta, isFolderNotPublished, loadCategoryTree, loadCategoryTreeByFolder, getCachedCategoryTree } from "@/lib/osler/content";
+import { flattenTree, getEngineMeta, isFolderNotPublished, loadCategoryTree, loadCategoryTreeByFolder, getCachedCategoryTree, getCategoryTreeFallback, getManifestFallbackByFolder } from "@/lib/osler/content";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { storage } from "@/lib/osler/storage";
 import { notes as notesStore } from "@/lib/osler/storage";
@@ -24,7 +24,7 @@ import { fadeUp, staggerContainer, MOTION_TRANSITION } from "@/lib/osler/motion"
 import { isEngineEnabled } from "@/lib/osler/config";
 import { isPdfPath } from "@/lib/osler/pdf-file";
 import { pdfShelfTree } from "@/lib/osler/pdfs";
-import { PageHeader } from "./ui-primitives";
+import { PageHeader, StaleTreeBanner } from "./ui-primitives";
 
 /**
  * Learn — a single hub that groups the four "study" modules that used to live
@@ -154,21 +154,41 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
   // that is not published shows "—" for its own card, and a folder that really
   // failed adds the one line at the top instead of hiding behind a dash.
   const [sectionsFailed, setSectionsFailed] = React.useState(false);
+  // The counts below came from the device's local manifests because
+  // refreshing them from the server failed — named, never passed as fresh.
+  const [staleCounts, setStaleCounts] = React.useState(false);
+  const [retryingCounts, setRetryingCounts] = React.useState(false);
+  const countsRef = React.useRef(counts);
+  React.useEffect(() => {
+    countsRef.current = counts;
+  }, [counts]);
 
-  const loadCounts = React.useCallback(() => {
+  const loadCounts = React.useCallback((forceRefresh = false) => {
+    if (forceRefresh) setRetryingCounts(true);
     Promise.allSettled([
-      loadCategoryTree("library"),
-      loadCategoryTree("flashcard"),
-      loadCategoryTree("osce"),
-      loadCategoryTree("video"),
-      loadCategoryTreeByFolder("pdf"),
+      loadCategoryTree("library", { force: forceRefresh }),
+      loadCategoryTree("flashcard", { force: forceRefresh }),
+      loadCategoryTree("osce", { force: forceRefresh }),
+      loadCategoryTree("video", { force: forceRefresh }),
+      loadCategoryTreeByFolder("pdf", { force: forceRefresh }),
     ])
       .then((settled) => {
         const [libraryTree, flashcardTree, osceTree, videoTree, pdfTree] = settled.map((entry) =>
           entry.status === "fulfilled" ? entry.value : null,
         );
-        setSectionsFailed(
-          settled.some((entry) => entry.status === "rejected" && !isFolderNotPublished(entry.reason)),
+        const anyFailed = settled.some(
+          (entry) => entry.status === "rejected" && !isFolderNotPublished(entry.reason),
+        );
+        setSectionsFailed(anyFailed);
+        // Resolved is not the same as fresh: a folder may have been served
+        // from the bundled manifest after the remote one failed. A forced
+        // retry that fails over counts already on screen is stale too.
+        setStaleCounts(
+          (["library", "flashcard", "osce", "video"] as const).some(
+            (type) => getCategoryTreeFallback(type) !== null,
+          ) ||
+            getManifestFallbackByFolder("pdf") !== null ||
+            (forceRefresh && anyFailed && Object.values(countsRef.current).some((n) => n !== null)),
         );
         const sumCounts = (nodes: ContentTreeNode[] | null) =>
           nodes
@@ -186,7 +206,8 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
           videos: sumCounts(videoTree),
         });
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setRetryingCounts(false));
   }, []);
 
   React.useEffect(() => {
@@ -267,6 +288,15 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
             subtitle={t("learn.subtitle")}
           />
         </Motion.div>
+
+        {staleCounts ? (
+          <StaleTreeBanner
+            testId="learn-stale-banner"
+            className="mb-4"
+            retrying={retryingCounts}
+            onRetry={() => loadCounts(true)}
+          />
+        ) : null}
 
         {sectionsFailed ? (
           <p role="status" className="text-xs text-warning">

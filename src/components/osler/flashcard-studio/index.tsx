@@ -69,7 +69,7 @@ import { setImmersiveMode } from "../immersive-mode";
 import { useI18n } from "../i18n-provider";
 import { dirForContent } from "@/lib/osler/i18n";
 import { ContentCacheButton } from "../content-cache-button";
-import { EmptyState, ComingSoonState, ChartCard, HubSkeleton, ContentUnavailableState } from "../ui-primitives";
+import { EmptyState, ComingSoonState, ChartCard, HubSkeleton, ContentUnavailableState, StaleTreeBanner } from "../ui-primitives";
 import { FlashcardSettingsPanel, flashcardWidthClass } from "../flashcard-settings-panel";
 import { FlashcardSessionDialog } from "../flashcard-session-dialog";
 import { bucketsFromDeclared, bucketsFromTags, UNFILED, type SubdeckBucket } from "@/lib/osler/flashcard-decks";
@@ -175,6 +175,9 @@ function FlashcardStudioInner({
     leafContent,
     loading,
     loadError,
+    stale,
+    retryingStale,
+    retryStale,
     collectLeafUids,
     mergeCards,
     nodeCardCount,
@@ -1607,6 +1610,15 @@ function FlashcardStudioInner({
             {t("flash.home.subtitle")}
           </p>
         </div>
+
+        {stale ? (
+          <StaleTreeBanner
+            testId="flashcards-stale-banner"
+            className="mb-4"
+            retrying={retryingStale}
+            onRetry={retryStale}
+          />
+        ) : null}
 
         {/* ── Library: every metric, in one place ──────────────────────────
             This was two surfaces — a 4-up stat grid and the card below it —

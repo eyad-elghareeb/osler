@@ -287,12 +287,14 @@ export function isFolderNotPublished(error: unknown): boolean {
  */
 const manifestFallbackByFolder = new Map<string, PrimaryFailure>();
 
-function getManifestFallback(folder: string): PrimaryFailure | null {
+/** Folder-keyed twin of `getCategoryTreeFallback`, for categories that are
+ *  not an engine type (the PDF shelf reads the `pdf` folder directly). */
+export function getManifestFallbackByFolder(folder: string): PrimaryFailure | null {
   return manifestFallbackByFolder.get(folder) ?? null;
 }
 
 export function getCategoryTreeFallback(type: EngineType): PrimaryFailure | null {
-  return getManifestFallback(categoryFolder(type));
+  return getManifestFallbackByFolder(categoryFolder(type));
 }
 
 export async function loadManifestTree(
@@ -381,8 +383,11 @@ export async function loadCategoryTree(
  * storage category (`pdf/`) and its own folder structure, but its documents
  * are library content, so there is no `EngineType` to look it up by.
  */
-export async function loadCategoryTreeByFolder(folder: string): Promise<ContentTreeNode[]> {
-  return loadManifestTree(folder);
+export async function loadCategoryTreeByFolder(
+  folder: string,
+  options?: { force?: boolean },
+): Promise<ContentTreeNode[]> {
+  return loadManifestTree(folder, options);
 }
 
 /**

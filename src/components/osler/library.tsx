@@ -32,6 +32,7 @@ import dynamic from "next/dynamic";
 import { resilientImport } from "@/lib/osler/dynamic-import";
 import { withChunkBoundary } from "@/components/osler/lazy-tools";
 import {
+  clearArticlesCache,
   loadArticleTree,
   loadArticleContent,
   listAllArticles,
@@ -57,7 +58,7 @@ import { cn } from "@/lib/utils";
 import { rovingKeyDown } from "@/lib/osler/roving-focus";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { EmptyState as SharedEmptyState, ComingSoonState, ContentUnavailableState } from "./ui-primitives";
+import { EmptyState as SharedEmptyState, ComingSoonState, ContentUnavailableState, StaleTreeBanner } from "./ui-primitives";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
 import { useArticleHighlighter } from "@/hooks/use-article-highlighter";
@@ -123,7 +124,7 @@ import type { TicketContext } from "@/lib/osler/support";
 
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
 import { ctxLinkAttrs, absoluteDeepLink, syncUrlParam } from "@/lib/osler/deep-link";
-import { findNodeByUid } from "@/lib/osler/content";
+import { findNodeByUid, getCategoryTreeFallback } from "@/lib/osler/content";
 import { FolderGlyph } from "@/components/osler/folder-glyph";
 import { textArticles, withoutPdfFiles } from "@/lib/osler/pdfs";
 import { isPdfPath } from "@/lib/osler/pdf-file";
@@ -160,6 +161,10 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
   // True when the last tree/metadata fetch failed — the hub must read as
   // "load failed" (toast + retry) rather than "no content".
   const [treeError, setTreeError] = React.useState(false);
+  // The article list on screen is the device's local copy because refreshing
+  // it from the server failed — named by the banner, never passed as fresh.
+  const [staleTree, setStaleTree] = React.useState(() => getCategoryTreeFallback("library") !== null);
+  const [retryingTree, setRetryingTree] = React.useState(false);
   // Mirrors whether the hub has any tree to show. Background refreshes
   // (an admin publish fires osler-content-invalidated → loadLibraryData)
   // must stay silent when the hub is already populated — a failed refresh
@@ -293,30 +298,47 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
 
   // Paint the folder tree from the manifest immediately; article metadata
   // (titles, read times) enriches the file list in the background.
-  const loadLibraryData = React.useCallback(() => {
+  const loadLibraryData = React.useCallback((forceRefresh = false) => {
     setTreeError(false);
-    loadArticleTree()
+    if (forceRefresh) setRetryingTree(true);
+    // With a catalogue already on screen, a failed refresh is a stale notice
+    // over usable content — and still no error toast over the article being
+    // read. Only a cold failure earns the error surface.
+    const onFailure = (e: unknown, what: string) => {
+      console.error(what, e);
+      if (treeEmptyRef.current) {
+        setTreeError(true);
+        toast({ title: t("library.loadFailed"), variant: "destructive" });
+      } else {
+        setStaleTree(true);
+      }
+    };
+    loadArticleTree({ force: forceRefresh })
       .then((treeData) => {
         setTree(treeData);
         treeEmptyRef.current = treeData.length === 0;
         setAllArticles(articlesFromManifestTree(treeData));
+        // Resolved is not the same as fresh: the loader may have served the
+        // bundled manifest after the remote one failed. Say so.
+        const stale = getCategoryTreeFallback("library") !== null;
+        setStaleTree(stale);
+        if (forceRefresh && !stale) {
+          // The server answered again: drop the article metadata walked from
+          // the local tree and rebuild it from the fresh one. The manifest
+          // itself is in the loader's sync cache, so this costs no refetch.
+          clearArticlesCache();
+          listAllArticles()
+            .then(setAllArticles)
+            .catch((e) => onFailure(e, "Failed to load article metadata:"));
+        }
       })
-      .catch((e) => {
-        console.error("Failed to load article tree:", e);
-        setTreeError(true);
-        if (treeEmptyRef.current) {
-          toast({ title: t("library.loadFailed"), variant: "destructive" });
-        }
-      });
-    listAllArticles()
-      .then(setAllArticles)
-      .catch((e) => {
-        console.error("Failed to load article metadata:", e);
-        setTreeError(true);
-        if (treeEmptyRef.current) {
-          toast({ title: t("library.loadFailed"), variant: "destructive" });
-        }
-      });
+      .catch((e) => onFailure(e, "Failed to load article tree:"))
+      .finally(() => setRetryingTree(false));
+    if (!forceRefresh) {
+      listAllArticles()
+        .then(setAllArticles)
+        .catch((e) => onFailure(e, "Failed to load article metadata:"));
+    }
   }, [toast, t]);
 
   React.useEffect(() => {
@@ -722,6 +744,14 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
     <NotesPanel open={notesOpen} boundaryOpen={notesOpen} onClose={() => setNotesOpen(false)} variant="sidebar" />
   );
 
+  const staleBanner = staleTree ? (
+    <StaleTreeBanner
+      testId="library-stale-banner"
+      retrying={retryingTree}
+      onRetry={() => loadLibraryData(true)}
+    />
+  ) : null;
+
   // Mobile: NavigationStack with MobileHub underneath and MobileReader
   // sliding in on top when an article is open. Drag the reader back
   // (iOS-style) to close the article and return to the hub — the exact
@@ -742,10 +772,11 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
           bookmarkedArticles={bookmarkedArticles}
           activeFile={activeFile}
           treeError={treeError}
-          onRetry={loadLibraryData}
+          onRetry={() => loadLibraryData()}
           onOpenArticle={openArticleByFile}
           onToggleBookmark={toggleBookmark}
           resumeStrip={resumeStrip}
+          staleBanner={staleBanner}
         />
       }
       subpage={
@@ -876,7 +907,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
                 fullScreen={!activeFile}
                 onClose={activeFile ? () => setSidebarOpen(false) : undefined}
                 treeError={treeError}
-                onRetry={loadLibraryData}
+                onRetry={() => loadLibraryData()}
               />
             </Motion.div>
           </Motion.div>
@@ -896,11 +927,16 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
           onTabChange={setSidebarTab}
           bookmarkedArticles={bookmarkedArticles}
           treeError={treeError}
-          onRetry={loadLibraryData}
+          onRetry={() => loadLibraryData()}
         />
       </aside>
 
       <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+        {staleBanner ? (
+          <div className="shrink-0 px-4 pt-3 md:px-6">
+            <div className="mx-auto w-full max-w-3xl">{staleBanner}</div>
+          </div>
+        ) : null}
         {activeArticle ? (
           <>
             <ArticleHeader
@@ -1070,6 +1106,7 @@ function MobileHub({
   onOpenArticle,
   onToggleBookmark,
   resumeStrip,
+  staleBanner,
 }: {
   tree: ContentTreeNode[];
   allArticles: ArticleMeta[];
@@ -1083,6 +1120,8 @@ function MobileHub({
   /** Next-action strip for the last-read book, built by the host (it owns
    *  the positions join); rendered last, under the catalogue, on All. */
   resumeStrip?: React.ReactNode;
+  /** Stale-list notice built by the host, rendered above the catalogue. */
+  staleBanner?: React.ReactNode;
 }) {
   const { t } = useI18n();
   const [filter, setFilter] = React.useState<"all" | "bookmarked">("all");
@@ -1145,6 +1184,7 @@ function MobileHub({
       </div>
 
       <div className="px-4 pt-3 pb-4" data-walkthrough="library-tree">
+        {staleBanner ? <div className="mb-3">{staleBanner}</div> : null}
         {filter === "bookmarked" ? (
           bookmarkedArticles.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 text-center">

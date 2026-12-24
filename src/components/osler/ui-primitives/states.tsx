@@ -18,6 +18,7 @@ import {
   Construction,
   Info,
   Loader2,
+  RefreshCw,
   type LucideIcon,
 } from "lucide-react";
 import { m as Motion } from "framer-motion";
@@ -119,6 +120,60 @@ export function ContentUnavailableState({
         ) : undefined
       }
     />
+  );
+}
+
+/**
+ * The list on screen is this device's local copy because refreshing it from
+ * the server failed (the loader recorded the substitution — see
+ * `getCategoryTreeFallback`). Non-blocking by design: studying continues
+ * offline-first, but the local list must never pass as fresh, so every hub
+ * names it the same way and offers a retry that forces a real refresh.
+ * A remote 404 never reaches here: "not published here" is an answer, and
+ * the bundled list is then the content by design.
+ */
+export function StaleTreeBanner({
+  testId,
+  onRetry,
+  retrying = false,
+  className,
+}: {
+  /** Per-hub test id, e.g. "flashcards-stale-banner". */
+  testId: string;
+  /** Forces a real manifest refresh past the session cache. */
+  onRetry: () => void;
+  retrying?: boolean;
+  className?: string;
+}) {
+  const { t } = useI18n();
+  return (
+    <div
+      role="status"
+      data-testid={testId}
+      className={cn(
+        "flex items-start gap-3 rounded-xl border border-warning/30 bg-warning-soft p-3",
+        className,
+      )}
+    >
+      <CloudOff className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-medium text-foreground">{t("content.staleTitle")}</p>
+        <p className="text-xs text-foreground/80">{t("content.staleBody")}</p>
+      </div>
+      <Button
+        size="sm"
+        variant="outline"
+        className="shrink-0 gap-1.5"
+        loading={retrying}
+        onClick={() => {
+          haptic("light");
+          onRetry();
+        }}
+      >
+        {!retrying && <RefreshCw className="size-3.5" aria-hidden="true" />}
+        {t("common.retry")}
+      </Button>
+    </div>
   );
 }
 

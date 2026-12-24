@@ -505,10 +505,18 @@ function extOf(file: string): string {
   return file.split(".").pop()?.toLowerCase() ?? "";
 }
 
-/** Load the library content tree. Cached after first call. */
-export async function loadArticleTree(): Promise<ContentTreeNode[]> {
-  if (treeCache) return treeCache;
-  treeCache = await loadCategoryTree("library");
+/**
+ * Load the library content tree. Cached after first call.
+ *
+ * `force` is the stale-banner retry: it re-fetches the manifest past every
+ * cache. A failed forced refresh keeps the tree already on screen (the
+ * assignment below only runs on success). The caller clears the article
+ * metadata caches after a forced refresh lands fresh, so the rebuilt list
+ * walks the new tree instead of the local one.
+ */
+export async function loadArticleTree(options?: { force?: boolean }): Promise<ContentTreeNode[]> {
+  if (treeCache && !options?.force) return treeCache;
+  treeCache = await loadCategoryTree("library", options);
   return treeCache;
 }
 

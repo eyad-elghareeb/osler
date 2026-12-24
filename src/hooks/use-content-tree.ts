@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { loadCategoryTree, loadContentByUid, flattenTree, collectLeafUids } from "@/lib/osler/content";
+import { loadCategoryTree, loadContentByUid, flattenTree, collectLeafUids, getCategoryTreeFallback } from "@/lib/osler/content";
 import { loadConfig, enabledEngines } from "@/lib/osler/config";
 import type {
   ContentTreeNode,
@@ -28,6 +28,16 @@ interface UseContentTreeResult {
   loading: boolean;
   /** True when the manifest fetch FAILED — render an error surface, not an empty state. */
   loadError: boolean;
+  /**
+   * True when a tree on screen is the device's local copy because refreshing
+   * it from the server failed — render the stale notice over the usable
+   * list, never present the local catalogue as fresh.
+   */
+  stale: boolean;
+  /** True while a stale-banner retry is re-fetching the manifests. */
+  retryingStale: boolean;
+  /** Force a real manifest refresh past the session cache. */
+  retryStale(): void;
 
   /**
    * Ensure all leaf content under a node is loaded (fetches on demand when
@@ -57,6 +67,11 @@ export function useContentTree(options?: UseContentTreeOptions): UseContentTreeR
   // <ContentUnavailableState> on this instead of the "no decks yet" empty
   // state, which is what made a failed load look like a blank hub.
   const [loadError, setLoadError] = React.useState(false);
+  const [stale, setStale] = React.useState(false);
+  const [retryingStale, setRetryingStale] = React.useState(false);
+  // Mirrors whether any tree is already on screen, so a failed refresh over
+  // a shown catalogue reads as stale instead of a dead hub.
+  const treesRef = React.useRef<Record<string, ContentTreeNode[]>>({});
 
   const typesKey = options?.types?.join(",") ?? "all";
   const types = React.useMemo(
@@ -65,6 +80,14 @@ export function useContentTree(options?: UseContentTreeOptions): UseContentTreeR
   );
 
   const [versionTick, setVersionTick] = React.useState(0);
+  // Set by retryStale for exactly one effect run: that run re-fetches past
+  // the session cache instead of re-serving the local tree it is retrying.
+  const forceNextRef = React.useRef(false);
+  const retryStale = React.useCallback(() => {
+    forceNextRef.current = true;
+    setRetryingStale(true);
+    setVersionTick((v) => v + 1);
+  }, []);
   React.useEffect(() => {
     const handler = () => setVersionTick((v) => v + 1);
     window.addEventListener("osler-content-invalidated", handler);
@@ -78,11 +101,13 @@ export function useContentTree(options?: UseContentTreeOptions): UseContentTreeR
     // rather than the error surface until the manifest lands.
     setLoadError(false);
 
+    const force = forceNextRef.current;
+    forceNextRef.current = false;
     const run = async () => {
       await loadConfig();
       const engineTypes = types ?? enabledEngines().filter((t) => t !== "library");
       const loaded = await Promise.all(
-        engineTypes.map((type) => loadCategoryTree(type))
+        engineTypes.map((type) => loadCategoryTree(type, { force }))
       );
       if (cancelled) return;
 
@@ -90,7 +115,12 @@ export function useContentTree(options?: UseContentTreeOptions): UseContentTreeR
       engineTypes.forEach((type, i) => {
         nextTrees[type] = loaded[i];
       });
+      treesRef.current = nextTrees;
       setTrees(nextTrees);
+      // Resolved is not the same as fresh: the loader may have served the
+      // bundled manifest after the remote one failed. Say so.
+      setStale(engineTypes.some((type) => getCategoryTreeFallback(type) !== null));
+      setRetryingStale(false);
       // Manifest-first: the hub paints from the manifest immediately; leaf
       // bodies resolve in ONE batched state update rather than one setState
       // per leaf, so N packs cost one re-render (and one items-memo rebuild)
@@ -127,6 +157,10 @@ export function useContentTree(options?: UseContentTreeOptions): UseContentTreeR
       if (cancelled) return;
       setLoadError(true);
       setLoading(false);
+      setRetryingStale(false);
+      // With a catalogue already on screen, a failed refresh is a stale
+      // notice over usable content, not a dead hub.
+      if (Object.values(treesRef.current).some((nodes) => nodes.length > 0)) setStale(true);
     });
 
     return () => {
@@ -192,10 +226,13 @@ export function useContentTree(options?: UseContentTreeOptions): UseContentTreeR
     leafContent,
     loading,
     loadError,
+    stale,
+    retryingStale,
+    retryStale,
     ensureLoaded,
     collectLeafUids,
     mergeCards,
     nodeCardCount,
     flattenTree,
-  }), [trees, items, leafContent, loading, loadError, ensureLoaded, mergeCards, nodeCardCount]);
+  }), [trees, items, leafContent, loading, loadError, stale, retryingStale, retryStale, ensureLoaded, mergeCards, nodeCardCount]);
 }
