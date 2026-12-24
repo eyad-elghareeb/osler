@@ -201,8 +201,12 @@ export async function ensureSearchSchema(db: D1Database): Promise<void> {
       )`,
     )
     .run();
-  await db.prepare(`CREATE INDEX IF NOT EXISTS search_docs_pack ON search_docs(category, pack_uid)`).run();
-  await db.prepare(`CREATE INDEX IF NOT EXISTS search_docs_cohort_pack ON search_docs(cohort_id, category, pack_uid)`).run();
+  // One secondary index: every query filters (cohort, semester, category)
+  // and most add pack_uid, so this composite answers all of them. The
+  // migrated chain once carried three more (pack, cohort_pack, kind) that
+  // no query used; each billed a row on every document write until
+  // migration 0056 dropped them. Keep this seam identical to that shape.
+  await db.prepare(`CREATE INDEX IF NOT EXISTS search_docs_cohort_semester_pack ON search_docs(cohort_id, semester_id, category, pack_uid)`).run();
   await db
     .prepare(
       `CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(title, body, tokenize = 'unicode61 remove_diacritics 2')`,

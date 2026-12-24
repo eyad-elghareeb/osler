@@ -304,9 +304,14 @@ export function questionTableStatements(tableName: string): string[] {
       updated_at INTEGER NOT NULL,
       updated_by TEXT
     )`,
+    // One secondary index: the student list and the editor filter on
+    // status and order by updated_at. The former _source and _parent
+    // indexes answered no query (dedupe reads the whole table for
+    // fingerprints; nothing groups by parent yet) and billed ~2 extra
+    // rows on every imported question — a question insert measured 5
+    // billed rows with them, 3 without. Existing banks keep theirs:
+    // table names are per-bank, so no migration can enumerate them.
     `CREATE INDEX IF NOT EXISTS ${tableName}_status ON ${tableName}(status, updated_at DESC)`,
-    `CREATE INDEX IF NOT EXISTS ${tableName}_source ON ${tableName}(source_bank, source_id)`,
-    `CREATE INDEX IF NOT EXISTS ${tableName}_parent ON ${tableName}(parent_q_id, item_index)`,
   ];
 }
 
