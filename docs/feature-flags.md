@@ -131,7 +131,7 @@ flip lands within a minute without a redeploy. The only projected part is
 
 | Key | Values | Default | Effect |
 | --- | --- | --- | --- |
-| `worker.paidPlan` | boolean | `false` | Sizes the bulk-operation subrequest ledger (900 paid vs 40 free-safe). An explicit `BULK_OP_BUDGET` var still wins, clamped to 900. |
+| `worker.paidPlan` | boolean | `false` | Sizes the bulk-operation subrequest ledger (900 paid vs 40 free-safe) and every plan limit in [plan-limits.md](./plan-limits.md). An explicit `BULK_OP_BUDGET` var still wins, clamped to 900. Also the admin panel's auto-load default: deferred admin sections fetch on arrival on a paid instance (unless the admin explicitly turned auto-load off), and keep the click-to-load bar on a free one. The flag itself is never projected; signed-in staff receive the single boolean `instance.paidPlan` on `GET /v1/admin/me`. |
 | `worker.guestEpoch` | number | `0` | Bumping it revokes every outstanding guest credential. |
 | `worker.origins` | origin list | primary origin only | Extra origins the deployment answers to (cohort hosts), exact-match. |
 | `worker.access.mode` | `"open"` \| `"invite"` | `"open"` | Invite-only registration. Only the literal `"invite"` turns it on; a typo stays open. |

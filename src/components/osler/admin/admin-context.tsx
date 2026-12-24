@@ -17,6 +17,13 @@ export function AdminProvider({
   );
 }
 
+/** The identity when inside AdminShell, null outside it — for surfaces
+ *  (the deferred-section gate) that must degrade to their default behaviour
+ *  rather than throw when mounted without the shell. */
+export function useAdminIdentityOptional(): AdminIdentity | null {
+  return useContext(AdminContext);
+}
+
 export function useAdminIdentity(): AdminIdentity {
   const ctx = useContext(AdminContext);
   if (!ctx) {

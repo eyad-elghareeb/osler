@@ -137,6 +137,16 @@ export interface AdminCapabilities {
 export interface AdminIdentity {
   user: AdminUser;
   capabilities: AdminCapabilities;
+  /**
+   * Staff-only instance facts from `GET /v1/admin/me`. `paidPlan` is the
+   * one boolean the panel needs from the admin-only `worker.*` config
+   * section (`worker.paidPlan`): the Worker projects just this flag to
+   * signed-in staff (admin + content_admin) so deferred admin sections can
+   * auto-load on a paid instance; the section itself is never sent to the
+   * client, and the public config projection still drops it whole.
+   * Absent when talking to an older Worker — treat as free.
+   */
+  instance?: { paidPlan?: boolean };
 }
 
 export interface AdminStats {

@@ -14,7 +14,9 @@
  *  - autoSaveDrafts: boolean — auto-save content drafts every N seconds
  *  - autoLoadSections: optional boolean — deferred admin data gates
  *    (OptInBlock) auto-open and fetch on arrival when true; absent means
- *    "not chosen yet" and false restores the per-page click-to-load bar.
+ *    "not chosen yet" (a paid instance then auto-loads by default, a free
+ *    one waits for a click — see opt-in-policy.ts) and false restores the
+ *    per-page click-to-load bar on any plan.
  *    A one-off "Load data" click never writes this — it opens the route
  *    for the current browser session via sessionStorage (opt-in-data.ts)
  *  - showAdvancedFields: boolean — show "advanced" metadata in editors
@@ -117,6 +119,10 @@ function saveSettings(s: AdminSettings) {
 
 interface AdminSettingsContextValue {
   settings: AdminSettings;
+  /** False until the persisted settings have been read from storage; the
+   *  boot value is the built-in default, so a decision that depends on a
+   *  stored choice (the paid-instance auto-load default) must wait for it. */
+  hydrated: boolean;
   /** Read-only: current UI language (delegated to main i18n provider). */
   language: "en" | "ar";
   /** Read-only: current theme (delegated to main theme provider). */
@@ -187,6 +193,7 @@ export function AdminSettingsProvider({ children }: { children: React.ReactNode 
   const value = React.useMemo(
     () => ({
       settings,
+      hydrated,
       language: lang,
       theme: (isDark ? "dark" : "light") as "dark" | "light",
       setLanguage,
@@ -194,7 +201,7 @@ export function AdminSettingsProvider({ children }: { children: React.ReactNode 
       update,
       reset,
     }),
-    [settings, lang, isDark, setLanguage, mainToggleTheme, update, reset],
+    [settings, hydrated, lang, isDark, setLanguage, mainToggleTheme, update, reset],
   );
 
   return (
@@ -210,6 +217,7 @@ export function useAdminSettings() {
     // Fallback for components rendered outside the provider.
     return {
       settings: DEFAULT_SETTINGS,
+      hydrated: true,
       language: "en" as const,
       theme: "dark" as const,
       setLanguage: () => {},

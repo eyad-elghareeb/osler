@@ -6,17 +6,22 @@ import { Loader2 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useAdminSettings } from "@/components/osler/admin/admin-settings-context";
+import { useAdminIdentityOptional } from "@/components/osler/admin/admin-context";
+import { shouldAutoPrime } from "@/components/osler/admin/opt-in-policy";
 import { EmptyState } from "@/components/osler/ui-primitives";
 import { Button } from "@/components/ui/button";
 import { haptic } from "@/lib/osler/native";
 
 /**
  * OptInBlock — the "click to load" prompt used by every deferred admin
- * section. Admin pages fetch nothing on open; each section renders one of
- * these until an admin asks for its data, at which point the section's own
- * (unchanged) fetch + skeleton/error states take over. A failed first load
- * comes back as a retry prompt instead of an empty list, because an empty
- * table would claim a falsehood.
+ * section. On a free instance admin pages fetch nothing on open; each
+ * section renders one of these until an admin asks for its data, at which
+ * point the section's own (unchanged) fetch + skeleton/error states take
+ * over. On a paid instance (`worker.paidPlan`, projected staff-only onto
+ * the admin identity) the gates open on arrival instead — see
+ * opt-in-policy.ts for the full decision, including the explicit-off
+ * override. A failed first load comes back as a retry prompt instead of
+ * an empty list, because an empty table would claim a falsehood.
  */
 export interface OptInBlockProps {
   icon: LucideIcon;
@@ -95,8 +100,12 @@ export function OptInBlock({ icon, title, description, busy = false, failed = fa
  * Auto-open hook for deferred gates. Each gated surface calls
  * `useAutoPrime(() => setPrimed(true))` right before its gate render; the
  * gate opens on arrival when the admin turned auto-load on in Admin →
- * Settings → Behavior (persisted), or when they already clicked a "Load
- * data" prompt on this route earlier in the current browser session.
+ * Settings → Behavior (persisted), when they already clicked a "Load
+ * data" prompt on this route earlier in the current browser session, or —
+ * with no persisted choice made — when the instance is on a paid
+ * Cloudflare plan. An explicit persisted "off" keeps the click-to-load
+ * bar on any plan; a free instance with no choice keeps it too. The
+ * decision itself is `shouldAutoPrime` in opt-in-policy.ts.
  *
  * The effect re-fires on re-renders (the inline `prime` callback gets a
  * fresh identity each render), and the provider boots at the built-in
@@ -109,13 +118,22 @@ export function OptInBlock({ icon, title, description, busy = false, failed = fa
  * the load had cleared it, pinning the tab's loading overlay for good.
  */
 export function useAutoPrime(prime: () => void) {
-  const { settings } = useAdminSettings();
+  const { settings, hydrated } = useAdminSettings();
+  const identity = useAdminIdentityOptional();
+  const paidPlan = identity?.instance?.paidPlan;
   const firedRef = React.useRef(false);
   React.useEffect(() => {
     if (firedRef.current) return;
-    if (settings.autoLoadSections || readSessionRoutes().has(currentRouteKey())) {
+    if (
+      shouldAutoPrime({
+        autoLoadSections: settings.autoLoadSections,
+        sessionRoute: readSessionRoutes().has(currentRouteKey()),
+        paidPlan,
+        settingsHydrated: hydrated,
+      })
+    ) {
       firedRef.current = true;
       prime();
     }
-  }, [settings.autoLoadSections, prime]);
+  }, [settings.autoLoadSections, hydrated, paidPlan, prime]);
 }

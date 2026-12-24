@@ -56,7 +56,7 @@ import { getAllDocuments, type SyncUser } from "./sync-store";
 import { DEFAULT_COHORT, cohortOf } from "./tenant";
 import { MAX_UPLOAD_BYTES, MULTIPART_DEFAULT_PART_BYTES, MULTIPART_MAX_PARTS, MULTIPART_MAX_PART_BYTES, MULTIPART_MIN_PART_BYTES, completePartsError, contentWriteKeyError, planParts, readBinaryBody } from "./upload-multipart";
 import { claimUploadSlot, findUploadForAdmin } from "./upload-slots";
-import { billingSettings, cohortSettings, invalidateWorkerPlan } from "./worker-plan";
+import { billingSettings, cohortSettings, invalidateWorkerPlan, isPaidPlan } from "./worker-plan";
 import { loadAccessSettings } from "./request-scope";
 // ─── Admin helpers ───────────────────────────────────────────────────────────
 
@@ -307,7 +307,16 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       // `bulkStorage` exists: a gate that names the thing it needs does not
       // read as a coincidence, and the nav stops caring what a role is called.
       manageInstance: isAdmin(session),
-    }}, 200, origin, log);
+    },
+    // The one `worker.*` fact the panel itself needs, projected as a single
+    // boolean to signed-in staff only (this whole namespace is gated by
+    // isAdminOrContent in index.ts; students and anonymous callers never
+    // reach here, and /v1/config still drops `worker` whole). Deferred
+    // admin sections auto-load on arrival when this is true and the admin
+    // has not explicitly turned auto-load off — a paid account's quota
+    // carries idle admin visits, a free one keeps the click-to-load bar.
+    instance: { paidPlan: isPaidPlan() },
+    }, 200, origin, log);
   }
 
   /* ── Instance version (admin only) ──
