@@ -887,6 +887,65 @@ async function mergeBatchWideObjects(
   return true;
 }
 
+/**
+ * Resolve folder review weights over an assembled manifest tree.
+ *
+ * A folder's weight lives in a `folder.json` beside its packs (written by
+ * the admin studio's review-weight control). That file is not a pack: it
+ * must not appear in `files`, and its number is the folder's own
+ * (`folderWeight`, for the admin UI) — while every pack under it that
+ * carries no weight of its own inherits it as its effective
+ * `reviewWeight`, which is the only field the student's review list reads.
+ * Without this pass the weight landed on the folder node alone and no
+ * question ever entered the weighted tier.
+ *
+ * Idempotent and removal-safe: a pack's own weight is re-derived from its
+ * per-file metadata on every pass, so clearing a folder weight (an empty
+ * `folder.json`, or deleting it) also clears the inherited copies instead
+ * of leaving them pinned in the manifest.
+ */
+export function applyFolderWeights(roots: any[]): void {
+  const ownWeight = (node: any): number => {
+    let weight = 0;
+    const metas = node?.fileMeta && typeof node.fileMeta === "object" ? node.fileMeta : {};
+    for (const [name, entry] of Object.entries<any>(metas)) {
+      if (name === "folder.json") continue;
+      const w = entry?.meta?.reviewWeight;
+      if (typeof w === "number" && Number.isFinite(w) && w > weight) weight = w;
+    }
+    return weight;
+  };
+  const walk = (node: any, inherited: number) => {
+    if (!node || typeof node !== "object") return;
+    const metas = node.fileMeta && typeof node.fileMeta === "object" ? node.fileMeta : {};
+    const fromFile = metas["folder.json"]?.meta?.reviewWeight;
+    const folderWeight =
+      typeof fromFile === "number" && Number.isFinite(fromFile) && fromFile > 0
+        ? Math.min(100, Math.round(fromFile))
+        : typeof node.folderWeight === "number" && node.folderWeight > 0 && !("folder.json" in metas)
+          ? Math.min(100, Math.round(node.folderWeight))
+          : 0;
+    if (folderWeight > 0) node.folderWeight = folderWeight;
+    else delete node.folderWeight;
+    if (Array.isArray(node.files)) node.files = node.files.filter((f: string) => f !== "folder.json");
+    const effective = folderWeight > 0 ? folderWeight : inherited;
+    const children = Array.isArray(node.items) ? node.items : [];
+    const isPack = children.length === 0 && Array.isArray(node.files) && node.files.length > 0;
+    if (isPack) {
+      const own = ownWeight(node);
+      const resolved = own > 0 ? own : effective;
+      if (resolved > 0) node.reviewWeight = resolved;
+      else delete node.reviewWeight;
+    } else if (ownWeight(node) === 0) {
+      // A branch node is not a pack; a reviewWeight here could only be the
+      // folder.json aggregate leaking through mergeFileMetas.
+      delete node.reviewWeight;
+    }
+    for (const child of children) walk(child, effective);
+  };
+  for (const root of roots) walk(root, 0);
+}
+
 export async function regenerateManifestForCategory(env: Env, category: string, ledger?: OpLedger): Promise<any> {
   const log = ledger ?? ledgerFrom(env);
   const reserve = opReserve(log.cap);
@@ -1173,6 +1232,7 @@ export async function regenerateManifestForCategory(env: Env, category: string, 
     }
     return summary;
   };
+  applyFolderWeights(roots);
   for (const root of roots) summarizeNode(root);
   const manifest = {
     type: parentType || (roots.length > 0 ? roots[0].type : "quiz"),
@@ -1272,7 +1332,10 @@ export async function manifestEscalationFolder(
   existsInR2: (key: string) => Promise<boolean>,
 ): Promise<ManifestEscalation> {
   const name = manifestFileNameFor(raw);
-  if (!name || isArticleMetaFileName(name)) return { escalate: false };
+  // folder.json carries the folder's review weight, not pack content:
+  // applyFolderWeights folds it into `folderWeight` and keeps it out of
+  // `files`, so its absence there is represented, not missing.
+  if (!name || name === "folder.json" || isArticleMetaFileName(name)) return { escalate: false };
   const folder = manifestFolderFor(category, raw);
   const node = nodes.get(folder);
   // Represented: correct, and the happy path pays no R2 subrequest.
@@ -1739,6 +1802,7 @@ export async function persistManifestTree(env: Env, category: string, flatNodes:
     return summary;
   };
 
+  applyFolderWeights(roots);
   for (const root of roots) summarizeNode(root);
   const updatedManifest = {
     type: parentType || (roots.length > 0 ? roots[0].type : "quiz"),

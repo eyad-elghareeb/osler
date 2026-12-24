@@ -383,3 +383,39 @@ describe("folder icons ride the manifest", () => {
     expect(findNode(touched, "notes")?.icon).toBe("notebook");
   });
 });
+
+describe("folder review weights", () => {
+  const weightedTree = () => ({
+    "content-files/qbank/ENT/Past Exams/folder.json": JSON.stringify({ reviewWeight: 80 }),
+    "content-files/qbank/ENT/Past Exams/Final 60th/questions.json": PACK,
+    "content-files/qbank/ENT/Past Exams/Final 61st/questions.json": JSON.stringify({
+      reviewWeight: 10,
+      questions: [{ id: "q1", stem: "Own weight?", options: ["A", "B"], answer: "A" }],
+    }),
+    "content-files/qbank/ENT/Per Lecture/01/questions.json": PACK,
+  });
+
+  it("inherits the folder weight onto packs without their own, on a full rebuild", async () => {
+    const manifest = await fullRebuild(fakeBucket(weightedTree()), "qbank");
+    const folder = findNode(manifest, "ENT/Past Exams");
+    expect(folder?.folderWeight).toBe(80);
+    expect(folder?.files).not.toContain("folder.json");
+    expect(folder?.reviewWeight).toBeUndefined();
+    expect(findNode(manifest, "ENT/Past Exams/Final 60th")?.reviewWeight).toBe(80);
+    // A pack's own number is a deliberate exception and wins over the folder.
+    expect(findNode(manifest, "ENT/Past Exams/Final 61st")?.reviewWeight).toBe(10);
+    expect(findNode(manifest, "ENT/Per Lecture/01")?.reviewWeight).toBeUndefined();
+  });
+
+  it("applies and clears the weight through the incremental writer too", async () => {
+    const bucket = fakeBucket(weightedTree());
+    await fullRebuild(bucket, "qbank");
+    bucket.store.set("content-files/qbank/ENT/Past Exams/folder.json", JSON.stringify({}));
+    const cleared = await updateManifestIncremental(envFor(bucket), "qbank", [
+      "content-files/qbank/ENT/Past Exams/folder.json",
+    ]);
+    expect(findNode(cleared, "ENT/Past Exams")?.folderWeight).toBeUndefined();
+    expect(findNode(cleared, "ENT/Past Exams/Final 60th")?.reviewWeight).toBeUndefined();
+    expect(findNode(cleared, "ENT/Past Exams/Final 61st")?.reviewWeight).toBe(10);
+  });
+});
