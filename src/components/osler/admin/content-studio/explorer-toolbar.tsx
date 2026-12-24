@@ -348,32 +348,32 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
           R2 bucket, which the Worker gates behind isAdmin -- so all three
           are behind `canManage`. Upload used to sit outside that gate and
           handed a content_admin a button that 403'd on click. */}
-      <div className="flex items-center gap-1.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         {canManage && (
           <>
             <Button size="sm" variant="outline" onClick={onUpload} title={t("admin.studio.uploadTip")} className="h-8 shadow-2xs">
               <Upload className="size-3.5 text-muted-foreground" />
-              <span className="hidden sm:inline">{t("admin.studio.upload")}</span>
+              <span className="hidden lg:inline">{t("admin.studio.upload")}</span>
             </Button>
             {onImport && (
               <Button size="sm" variant="outline" onClick={onImport} title={t("admin.studio.importBundleTip")} className="h-8 shadow-2xs">
                 <ArchiveRestore className="size-3.5 text-muted-foreground" />
-                <span className="hidden sm:inline">{t("admin.studio.importBundle")}</span>
+                <span className="hidden lg:inline">{t("admin.studio.importBundle")}</span>
               </Button>
             )}
             {onPdfImport && (
               <Button size="sm" variant="outline" onClick={onPdfImport} title={t("admin.studio.pdfImportTip")} className="h-8 shadow-2xs">
                 <FileText className="size-3.5 text-muted-foreground" />
-                <span className="hidden sm:inline">{t("admin.studio.pdfImport")}</span>
+                <span className="hidden lg:inline">{t("admin.studio.pdfImport")}</span>
               </Button>
             )}
             <Button size="sm" variant="outline" onClick={onNewFolder} title={t("admin.studio.newFolderTip")} className="h-8 shadow-2xs">
               <FolderPlus className="size-3.5 text-muted-foreground" />
-              <span className="hidden sm:inline">{t("admin.studio.newFolder")}</span>
+              <span className="hidden lg:inline">{t("admin.studio.newFolder")}</span>
             </Button>
             <Button size="sm" onClick={onNewContent} title={t("admin.studio.newContentTip")} className="h-8 shadow-2xs font-medium">
               <Plus className="size-3.5" />
-              <span className="hidden sm:inline">{t("admin.studio.newContent")}</span>
+              <span className="hidden lg:inline">{t("admin.studio.newContent")}</span>
             </Button>
           </>
         )}
