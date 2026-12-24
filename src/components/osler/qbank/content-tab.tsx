@@ -139,12 +139,13 @@ function FolderCard({ node, stats, onOpen }: {
           <FolderGlyph name={node.icon} className="size-6" />
         </div>
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-sm font-semibold leading-snug text-foreground" title={node.title}>
+          <h2 dir="auto" className="truncate text-sm font-semibold leading-snug text-foreground" title={node.title}>
             <button
               type="button"
+              dir="auto"
               onClick={() => { haptic("light"); onOpen(); }}
               aria-label={`${node.title} — ${(stats.packs === 1 ? t("qbank.home.packsCountOne") : t("qbank.home.packsCount", { n: stats.packs }))}, ${(stats.questions === 1 ? t("qbank.home.questionsOne") : t("qbank.home.questions", { n: stats.questions }))}`}
-              className="truncate text-start after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary/40"
+              className="block max-w-full truncate text-start after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary/40"
             >
               {node.title}
             </button>
@@ -231,11 +232,12 @@ export const PackCard = React.memo(function PackCard({
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <h2 className="font-semibold text-sm truncate text-foreground leading-snug" title={node.title}>
+            <h2 dir="auto" className="min-w-0 font-semibold text-sm truncate text-foreground leading-snug" title={node.title}>
               <button
                 type="button"
+                dir="auto"
                 onClick={handleCardClick}
-                className="truncate text-start after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary/40"
+                className="block max-w-full truncate text-start after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary/40"
               >
                 {node.title}
               </button>
