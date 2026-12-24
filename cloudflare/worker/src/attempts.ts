@@ -284,7 +284,14 @@ export async function applyAttemptBatch(input: {
   const percent = typeof input.percent === "number" && Number.isFinite(input.percent)
     ? Math.max(0, Math.min(100, input.percent))
     : null;
-  const statements: D1PreparedStatement[] = [
+  // A partial replay (a subset landed first, the full session re-sent)
+  // inserts the remainder, and those items fold into the per-question
+  // counters below — but the SESSION was already counted by the first
+  // send. Counting it again here inflated pack_scores.attempts and the
+  // peer histogram by one per partial replay. The session-level rows
+  // move only on a send with no duplicates, which is the first send
+  // that lands anything for this session id.
+  const statements: D1PreparedStatement[] = result.duplicates > 0 ? [] : [
     db.prepare(
       `INSERT INTO pack_scores (user_id, cohort_id, semester_id, pack_uid, attempts, best_percent, last_percent, last_at)
        VALUES (?, ?, ?, ?, 1, ?, ?, ?)
@@ -295,7 +302,7 @@ export async function applyAttemptBatch(input: {
          last_at = excluded.last_at`,
     ).bind(userId, cohortId, semesterId, input.packUid, percent, percent, input.nowMs),
   ];
-  if (percent !== null) {
+  if (percent !== null && result.duplicates === 0) {
     // The histogram is the peer set. One row per bucket per pack per scope, so
     // a cohort of 200 costs ten rows rather than 200.
     statements.push(db.prepare(
@@ -304,7 +311,7 @@ export async function applyAttemptBatch(input: {
        ON CONFLICT(cohort_id, semester_id, source, item_key, bucket) DO UPDATE SET n = n + 1`,
     ).bind(cohortId, semesterId, input.packUid, bucketOf(percent)));
   }
-  await db.batch(statements);
+  if (statements.length) await db.batch(statements);
 
   // Per-question counters, folded in memory then written once per item. The
   // decile the option matrix is indexed by is the answering student's own, so

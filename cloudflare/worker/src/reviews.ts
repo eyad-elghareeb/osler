@@ -340,8 +340,11 @@ export async function applyReviewBatch(input: {
     ));
     // The in-memory copy moves with the write, so a second review of the same
     // card in this batch is ordered against the first rather than against the
-    // state the batch started with.
+    // state the batch started with — in state as well as in time, or the
+    // second review's history row claims it started from the batch's first
+    // state instead of the state the first review left the card in.
     card.lastReviewedAt = review.reviewedAt;
+    card.state = review.state.state;
   }
   statements.push(...cardUpdates.values());
   if (statements.length) await db.batch(statements);

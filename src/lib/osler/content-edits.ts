@@ -144,10 +144,12 @@ export async function fetchContentEditEvents(
     }
     if (res.status === 304) return { events: [], latestId: since };
     if (!res.ok) return null;
-    const etag = res.headers?.get("etag");
-    if (etag) editFeedValidator = { url, etag };
     const doc = (await res.json()) as Record<string, unknown>;
     if (!doc || !Array.isArray(doc.events)) return null;
+    // Only now: a validator stored before the body parsed would let the
+    // next poll 304 against events this client never actually received.
+    const etag = res.headers?.get("etag");
+    if (etag) editFeedValidator = { url, etag };
     return {
       events: doc.events.map(asEvent).filter((e): e is ContentEditEvent => !!e),
       latestId: Number(doc.latestId) || since,
