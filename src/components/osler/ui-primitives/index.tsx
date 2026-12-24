@@ -82,6 +82,7 @@ export { MetricBar, ChartCard } from "./charts";
 export {
   FormNotice,
   ContentUnavailableState,
+  StaleTreeBanner,
   EmptyState,
   ComingSoonState,
   LoadingState,

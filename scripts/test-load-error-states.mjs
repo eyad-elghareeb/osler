@@ -745,16 +745,44 @@ check(/isFolderNotPublished\(err\)/.test(hub), "the qbank hub must treat a 404 a
 check(/manifestFallbackByFolder/.test(content), "the loader must record a local-manifest substitution");
 check(/failure\.status !== 404/.test(content), "a remote 404 must not be recorded as a stale fallback");
 check(/getCategoryTreeFallback\("quiz"\)/.test(hub), "the qbank hub must ask whether its tree is the local copy");
-check(/data-testid="qbank-stale-banner"/.test(hub), "the qbank hub must render the stale-tree notice");
-check(/qbank\.home\.staleTitle/.test(hub), "the stale notice must be named from the dictionaries");
+check(/testId="qbank-stale-banner"/.test(hub), "the qbank hub must render the stale-tree notice");
 check(/loadTreeData\(true\)/.test(hub), "the stale notice retry must force a real refresh");
 check(/if \(dataRef\.current\) setStaleTree\(true\)/.test(hub), "a failed refresh over a shown tree is a notice, not a dead hub");
+
+// Round 6 generalised the notice: every hub sharing the silent-fallback
+// loader renders the one StaleTreeBanner, named from the shared dictionary
+// keys, and its retry forces a real refresh past the session cache.
+const banner = read("src/components/osler/ui-primitives/states.tsx");
+check(/export function StaleTreeBanner/.test(banner), "the stale notice is one shared component");
+check(/content\.staleTitle/.test(banner), "the stale notice must be named from the dictionaries");
+check(/content\.staleBody/.test(banner), "the stale notice must explain the local list");
+check(/role="status"/.test(banner), "the stale notice must be announced, not just painted");
 for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
   const text = read(dict);
-  for (const key of ["qbank.home.staleTitle", "qbank.home.staleBody"]) {
+  for (const key of ["content.staleTitle", "content.staleBody"]) {
     check(text.includes(`"${key}"`), `${dict} is missing ${key}`);
   }
 }
+for (const [file, testId, retry] of [
+  ["src/components/osler/flashcard-studio/index.tsx", "flashcards-stale-banner", "onRetry={retryStale}"],
+  ["src/components/osler/osce-studio/index.tsx", "osce-stale-banner", "loadOsceData(true)"],
+  ["src/components/osler/videos-studio/index.tsx", "videos-stale-banner", "loadTreeData(true)"],
+  ["src/components/osler/library.tsx", "library-stale-banner", "loadLibraryData(true)"],
+  ["src/components/osler/pdfs-studio.tsx", "pdfs-stale-banner", "load(true)"],
+  ["src/components/osler/learn.tsx", "learn-stale-banner", "loadCounts(true)"],
+]) {
+  const text = read(file);
+  check(text.includes(`testId="${testId}"`), `${file} must render the stale-tree notice`);
+  check(text.includes(retry), `${file}: the stale retry must force a real refresh`);
+  check(/getCategoryTreeFallback|getManifestFallbackByFolder|stale/.test(text), `${file} must ask whether its list is the local copy`);
+}
+const contentTreeHook = read("src/hooks/use-content-tree.ts");
+check(/getCategoryTreeFallback\(type\)/.test(contentTreeHook), "the flashcard hook must ask whether its tree is the local copy");
+check(/loadCategoryTree\(type, \{ force \}\)/.test(contentTreeHook), "the flashcard retry must bypass the session cache");
+const videosLib = read("src/lib/osler/videos.ts");
+check(/loadCategoryTree\("video", options\)/.test(videosLib), "the videos retry must bypass the tree cache");
+const articlesLib = read("src/lib/osler/articles.ts");
+check(/loadCategoryTree\("library", options\)/.test(articlesLib), "the library retry must bypass the tree cache");
 
 const history = read("src/components/osler/session-history.tsx");
 check(/isFolderNotPublished\(err\)/.test(history), "session history must treat a 404 as not published");

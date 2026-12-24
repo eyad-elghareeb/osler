@@ -24,7 +24,7 @@ import {
   type Article,
   type ArticleMeta,
 } from "@/lib/osler/articles";
-import { loadCategoryTreeByFolder } from "@/lib/osler/content";
+import { loadCategoryTreeByFolder, getManifestFallbackByFolder } from "@/lib/osler/content";
 import { buildPdfTree, countPdfFolders, countPdfs, isPdfPath, pdfShelfTree } from "@/lib/osler/pdfs";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { findNodeByUid } from "@/lib/osler/content";
@@ -40,7 +40,7 @@ import { ContentCacheButton } from "./content-cache-button";
 import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { contentFileUrl } from "@/lib/osler/content-url";
-import { ContentUnavailableState, EmptyState, HubSkeleton, PageHeader } from "./ui-primitives";
+import { ContentUnavailableState, EmptyState, HubSkeleton, PageHeader, StaleTreeBanner } from "./ui-primitives";
 
 interface PdfsStudioProps {
   /** A PDF's file path from `?article=` (relative to the pdf category root). */
@@ -67,6 +67,13 @@ export function PdfsStudio({ initialArticle, initialPackUid, initialPage }: Pdfs
   const [articles, setArticles] = React.useState<ArticleMeta[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [loadError, setLoadError] = React.useState(false);
+  // The shelf on screen is the device's local copy because refreshing it
+  // from the server failed — named by the banner, never passed as fresh.
+  const [staleTree, setStaleTree] = React.useState(
+    () => getManifestFallbackByFolder("pdf") !== null || getManifestFallbackByFolder("library") !== null,
+  );
+  const [retryingTree, setRetryingTree] = React.useState(false);
+  const treeRef = React.useRef<ContentTreeNode[]>([]);
 
   // The open folders, outermost first — one NavigationStack layer each.
   const [folderPath, setFolderPath] = React.useState<string[]>([]);
@@ -84,26 +91,46 @@ export function PdfsStudio({ initialArticle, initialPackUid, initialPage }: Pdfs
   // would otherwise open an empty shelf and look like the documents were lost.
   // The library manifest is memoised by the content layer, so an instance that
   // has already migrated pays nothing for the second read.
-  const load = React.useCallback(() => {
+  const load = React.useCallback((forceRefresh = false) => {
     setLoadError(false);
+    if (forceRefresh) setRetryingTree(true);
     const settle = (folder: string) =>
-      loadCategoryTreeByFolder(folder)
+      loadCategoryTreeByFolder(folder, { force: forceRefresh })
         .then((next) => ({ tree: next, error: null as unknown }))
         .catch((error: unknown) => ({ tree: [] as ContentTreeNode[], error }));
 
-    Promise.all([settle("pdf"), settle("library")]).then(([pdfSide, librarySide]) => {
-      const next = pdfShelfTree(pdfSide.tree, librarySide.tree);
-      setTree(next);
-      setArticles(articlesFromManifestTree(next));
-      setLoading(false);
-      // An instance that has never had a PDF has no pdf manifest yet. That is an
-      // empty shelf, not a broken one, so a missing manifest is never an error.
-      // Only both halves failing for a reason other than "not there" is a shelf
-      // that cannot be read at all.
-      const broken = (side: { error: unknown }) =>
-        !!side.error && !String(side.error instanceof Error ? side.error.message : side.error).includes("404");
-      setLoadError(broken(pdfSide) && broken(librarySide));
-    });
+    Promise.all([settle("pdf"), settle("library")])
+      .then(([pdfSide, librarySide]) => {
+        // An instance that has never had a PDF has no pdf manifest yet. That is an
+        // empty shelf, not a broken one, so a missing manifest is never an error.
+        // Only both halves failing for a reason other than "not there" is a shelf
+        // that cannot be read at all.
+        const broken = (side: { error: unknown }) =>
+          !!side.error && !String(side.error instanceof Error ? side.error.message : side.error).includes("404");
+        const next = pdfShelfTree(pdfSide.tree, librarySide.tree);
+        // A refresh that fails over a shown shelf keeps the shelf and names
+        // it stale; wiping it to an empty grid would claim the documents
+        // are gone. Only a cold failure earns the error surface.
+        if (next.length === 0 && treeRef.current.length > 0 && (broken(pdfSide) || broken(librarySide))) {
+          setStaleTree(true);
+        } else {
+          treeRef.current = next;
+          setTree(next);
+          setArticles(articlesFromManifestTree(next));
+          // Resolved is not the same as fresh: either half may be the
+          // bundled manifest served after the remote one failed — or one
+          // half may have failed outright, leaving a partial shelf.
+          setStaleTree(
+            getManifestFallbackByFolder("pdf") !== null ||
+              getManifestFallbackByFolder("library") !== null ||
+              broken(pdfSide) ||
+              broken(librarySide),
+          );
+          setLoadError(broken(pdfSide) && broken(librarySide) && next.length === 0);
+        }
+        setLoading(false);
+      })
+      .finally(() => setRetryingTree(false));
   }, []);
 
   React.useEffect(() => {
@@ -282,7 +309,7 @@ export function PdfsStudio({ initialArticle, initialPackUid, initialPage }: Pdfs
       return (
         <div className="osler-page">
           <div className="osler-page__inner">
-            <ContentUnavailableState onRetry={load} />
+            <ContentUnavailableState onRetry={() => load()} />
           </div>
         </div>
       );
@@ -300,6 +327,14 @@ export function PdfsStudio({ initialArticle, initialPackUid, initialPage }: Pdfs
             title={t("pdfs.title")}
             subtitle={t("pdfs.subtitle")}
           />
+          {staleTree ? (
+            <StaleTreeBanner
+              testId="pdfs-stale-banner"
+              className="mb-4"
+              retrying={retryingTree}
+              onRetry={() => load(true)}
+            />
+          ) : null}
           {shelf.length === 0 ? (
             <EmptyState
               icon={FileText}

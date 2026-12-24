@@ -44,10 +44,23 @@ export function clearVideosCache(): void {
 
 /* ── Tree loading ──────────────────────────────────────────────────── */
 
-/** Load the videos content tree. Cached after first call. */
-export async function loadVideoTree(): Promise<ContentTreeNode[]> {
-  if (treeCache) return treeCache;
-  treeCache = await loadCategoryTree("video");
+/**
+ * Load the videos content tree. Cached after first call.
+ *
+ * `force` is the stale-banner retry: it re-fetches the manifest past every
+ * cache and drops the per-leaf video lists, so a recovered server replaces
+ * the local catalogue instead of the retry re-serving it. A failed forced
+ * refresh keeps the tree already on screen (the assignment below only runs
+ * on success, and the manifest loader keeps its sync cache too).
+ */
+export async function loadVideoTree(options?: { force?: boolean }): Promise<ContentTreeNode[]> {
+  if (treeCache && !options?.force) return treeCache;
+  const tree = await loadCategoryTree("video", options);
+  treeCache = tree;
+  if (options?.force) {
+    leafVideoCache.clear();
+    leafVideoInflight.clear();
+  }
   return treeCache;
 }
 

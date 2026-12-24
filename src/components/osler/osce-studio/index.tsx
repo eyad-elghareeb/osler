@@ -5,14 +5,14 @@ import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import { m as Motion, AnimatePresence } from "framer-motion";
 import { Send, RotateCcw, Stethoscope, Clock, Check, X, ChevronLeft, ChevronRight, Home, Activity, Lightbulb, RefreshCw, Loader2, AlertCircle, AlignLeft, Tag, BarChart3, ArrowRight, ArrowLeft, Folder, Play, Phone, PhoneOff, Maximize2, FlaskConical, Flag } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { loadCategoryTree, loadContentByUid, loadPackByUid, flattenTree, collectPackUrls, getCachedCategoryTree } from "@/lib/osler/content";
+import { loadCategoryTree, loadContentByUid, loadPackByUid, flattenTree, collectPackUrls, getCachedCategoryTree, getCategoryTreeFallback } from "@/lib/osler/content";
 import { NavigationStack } from "@/components/osler/navigation-stack";
 import type { ContentTreeNode, OsceContent, OsceStation } from "@/lib/osler/types";
 import { cn } from "@/lib/utils";
 import { useIsMobile, useIsTablet } from "@/hooks/use-mobile";
 import { setImmersiveMode } from "@/components/osler/immersive-mode";
 import { useI18n } from "@/components/osler/i18n-provider";
-import { HubSkeleton, EmptyState, ComingSoonState, ContentUnavailableState } from "@/components/osler/ui-primitives";
+import { HubSkeleton, EmptyState, ComingSoonState, ContentUnavailableState, StaleTreeBanner } from "@/components/osler/ui-primitives";
 import { Button } from "@/components/ui/button";
 import { ContentCacheButton } from "@/components/osler/content-cache-button";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
@@ -113,6 +113,11 @@ function OsceStudioInner({
   // instantly instead of flashing the loading spinner.
   const [packsLoading, setPacksLoading] = React.useState(() => getCachedCategoryTree("osce") === null);
   const [packsError, setPacksError] = React.useState(false);
+  // The station list on screen is the device's local copy because refreshing
+  // it from the server failed — named by the banner, never passed as fresh.
+  const [staleTree, setStaleTree] = React.useState(() => getCategoryTreeFallback("osce") !== null);
+  const [retryingTree, setRetryingTree] = React.useState(false);
+  const allTreeRef = React.useRef<ContentTreeNode[]>([]);
   const [stations, setStations] = React.useState<OsceStation[]>([]);
   const [activeIdx, setActiveIdx] = React.useState(0);
   const [phase, setPhase] = React.useState<OscePhase>("select");
@@ -273,23 +278,32 @@ function OsceStudioInner({
    * subdirs (images/, assets/) and returns only nodes with no child items,
    * which is exactly the set of packs that can be loaded by uid.
    */
-  const loadOsceData = React.useCallback(() => {
+  const loadOsceData = React.useCallback((forceRefresh = false) => {
     setPacksError(false);
-    loadCategoryTree("osce")
+    if (forceRefresh) setRetryingTree(true);
+    loadCategoryTree("osce", { force: forceRefresh })
       .then((nodes) => {
+        allTreeRef.current = nodes;
         setAllTree(nodes);
         const leaves = flattenTree(nodes).filter((node) => node.type === "osce");
         setAllPacks(leaves.map((node) => ({ node, content: null })));
         setPacksLoading(false);
+        // Resolved is not the same as fresh: the loader may have served the
+        // bundled manifest after the remote one failed. Say so.
+        setStaleTree(getCategoryTreeFallback("osce") !== null);
       })
       .catch((err) => {
         // Was swallowed into `packsLoading: false`, so a failed manifest
         // rendered the empty station picker — indistinguishable from an
         // instance with no stations.
         console.error("Failed to load OSCE manifest:", err);
-        setPacksError(true);
         setPacksLoading(false);
-      });
+        // With a catalogue already on screen, a failed refresh is a stale
+        // notice over usable content, not a dead hub.
+        if (allTreeRef.current.length > 0) setStaleTree(true);
+        else setPacksError(true);
+      })
+      .finally(() => setRetryingTree(false));
   }, []);
 
   React.useEffect(() => {
@@ -1639,6 +1653,15 @@ function OsceStudioInner({
             </div>
           </div>
 
+          {staleTree && !packsLoading ? (
+            <StaleTreeBanner
+              testId="osce-stale-banner"
+              className="mb-3"
+              retrying={retryingTree}
+              onRetry={() => loadOsceData(true)}
+            />
+          ) : null}
+
           {/* Inline error banner — shown if a lazy pack fetch fails */}
           {error && phase === "select" && (
             <div className="mb-3 flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
@@ -1661,7 +1684,7 @@ function OsceStudioInner({
               <span className="text-sm">{t("osce.home.loading")}</span>
             </div>
           ) : packsError && allTree.length === 0 ? (
-            <ContentUnavailableState onRetry={loadOsceData} />
+            <ContentUnavailableState onRetry={() => loadOsceData()} />
           ) : allTree.length === 0 ? (
             <ComingSoonState icon={Stethoscope} />
           ) : filteredRootTree.length === 0 ? (
