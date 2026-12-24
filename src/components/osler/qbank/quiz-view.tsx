@@ -12,7 +12,6 @@ import { HIGHLIGHT_COLOR_KEYS, ERASER_TOOL } from "@/lib/osler/highlight-palette
 import { rubricText } from "@/lib/osler/qbank-pool";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { HighlighterToolbar } from "@/components/osler/highlighter-toolbar";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
@@ -44,9 +43,7 @@ import { dirForContent } from "@/lib/osler/i18n";
 import {
   TWO_COL_MIN_OPTIONS,
   TWO_COL_MIN_VIEWPORT,
-  articleLeaves,
   contentIsRtl,
-  findArticleFolder,
 } from "@/components/osler/qbank/quiz-view/geometry";
 import { hasArabic } from "@/lib/osler/text-script";
 import { PeerChoicePercent } from "./peer-choice-percent";
@@ -56,7 +53,8 @@ import { usePinnedBottomBar } from "@/hooks/use-pinned-bottom-bar";
 import { OsceEngineView } from "./osce-engine-view";
 import { ReportTicketDialog } from "@/components/osler/report-ticket-dialog";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
-import { FolderTreeNav } from "@/components/osler/folder-tree-nav";
+import { ArticlePickerDialog, RelatedArticlesStrip } from "./article-picker";
+import { relatedArticlesFor } from "@/lib/osler/related-articles";
 
 
 
@@ -346,9 +344,17 @@ export function QuizView({
   // screen and the next/previous buttons as the only way through it.
   const scrolling = quizSettingsState.scrolling ?? true;
   const [articlePickerOpen, setArticlePickerOpen] = React.useState(false);
-  const [articleFolderUid, setArticleFolderUid] = React.useState<string | null>(null);
-  const selectedArticleFolder = React.useMemo(() => findArticleFolder(articleTree, articleFolderUid), [articleTree, articleFolderUid]);
-  const selectedArticleLeaves = React.useMemo(() => articleLeaves(selectedArticleFolder), [selectedArticleFolder]);
+  // Articles linked to (or matched with) the question on screen: pinned at
+  // the top of the picker and offered under the explanation once answered.
+  const relatedArticles = React.useMemo(
+    () => (isExamMode ? [] : relatedArticlesFor(articleTree, {
+      relatedArticles: q?.relatedArticles,
+      tags: q?.tags,
+      chapter: (q as { chapter?: string } | undefined)?.chapter,
+      sourceTitle: q?.sourceTitle ?? activeItemProp?.title,
+    })),
+    [articleTree, isExamMode, q, activeItemProp],
+  );
   const [toolsOpen, setToolsOpen] = React.useState(false);
   const [reportOpen, setReportOpen] = React.useState(false);
   const [walkthroughOpen, setWalkthroughOpen] = React.useState(false);
@@ -2181,6 +2187,9 @@ export function QuizView({
                             ) : (
                               <ExplanationCard q={q} selected={selected} nonMcq={!isMCQ} highlights={currentHighlights} packUid={activeItem.uid} questionIdx={session.current} lang={activeItem.lang ?? "en"} item={activeItem} />
                             )}
+                            {!isExamMode && (
+                              <RelatedArticlesStrip related={relatedArticles} onOpenArticle={onOpenArticle} />
+                            )}
                           </div>
                         </div>
                       )}
@@ -2468,50 +2477,13 @@ export function QuizView({
                   </SwipeableSheetContent>
                 </Sheet>
 
-                <Dialog open={articlePickerOpen} onOpenChange={setArticlePickerOpen}>
-                  <DialogContent className="flex h-[min(32rem,80dvh)] max-w-3xl flex-col overflow-hidden p-0">
-                    <DialogHeader className="shrink-0 border-b border-border px-4 py-3 safe-pt">
-                      <DialogTitle>{t("qbank.session.openArticle")}</DialogTitle>
-                    </DialogHeader>
-                    <div className="flex min-h-0 flex-1">
-                      <div className="w-56 shrink-0 overflow-y-auto border-e border-border bg-muted/30 osler-scroll p-1">
-                        {articleTree.length === 0 ? (
-                          <p className="px-2 py-3 text-xs text-muted-foreground">{t("qbank.session.noArticles")}</p>
-                        ) : (
-                          <FolderTreeNav
-                            tree={articleTree}
-                            selected={selectedArticleFolder?.uid}
-                            onSelect={(node) => {
-                              haptic("selection");
-                              if (node.items?.length) setArticleFolderUid(node.uid);
-                              else { setArticlePickerOpen(false); onOpenArticle(node.uid); }
-                            }}
-                            className="p-0"
-                          />
-                        )}
-                      </div>
-                      <div className="min-w-0 flex-1 overflow-y-auto osler-scroll p-3">
-                        {selectedArticleLeaves.length === 0 ? (
-                          <p className="text-sm text-muted-foreground">{t("qbank.session.noArticles")}</p>
-                        ) : (
-                          <div className="grid gap-2 sm:grid-cols-2">
-                            {selectedArticleLeaves.map((node) => (
-                              <button
-                                key={node.uid}
-                                type="button"
-                                onClick={() => { haptic("light"); setArticlePickerOpen(false); onOpenArticle(node.uid); }}
-                                className="rounded-xl border border-border bg-card p-3 text-start transition-[border-color,box-shadow,transform] hover:border-primary/40 hover:shadow-e2 active:scale-[0.99]"
-                              >
-                                <span className="block truncate text-sm font-semibold">{node.title}</span>
-                                {node.description && <span className="mt-1 block line-clamp-2 text-xs text-muted-foreground">{node.description}</span>}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </DialogContent>
-                </Dialog>
+                <ArticlePickerDialog
+                  open={articlePickerOpen}
+                  onOpenChange={setArticlePickerOpen}
+                  tree={articleTree}
+                  related={relatedArticles}
+                  onOpenArticle={onOpenArticle}
+                />
               </>
             )}
 

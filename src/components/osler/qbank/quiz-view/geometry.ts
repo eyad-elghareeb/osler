@@ -1,14 +1,13 @@
 /**
  * The measurements and pure lookups behind the quiz view's layout.
  *
- * Lifted out of quiz-view.tsx unchanged: two thresholds and three functions
+ * Lifted out of quiz-view.tsx unchanged: two thresholds and one function
  * that read content and a tree, with no React, no state and no DOM. They live
  * here because the layout code that uses them is the part of that file most
  * likely to be split next, and these are the pieces a split can move without
  * changing when anything measures.
  */
 
-import type { ContentTreeNode } from "@/lib/osler/types";
 import type { SessionQuestion } from "../shared";
 import { dirForContent } from "@/lib/osler/i18n";
 import { hasArabic } from "@/lib/osler/text-script";
@@ -45,20 +44,4 @@ export function contentIsRtl(
     q.explanation,
   ];
   return texts.some((s) => typeof s === "string" && hasArabic(s));
-}
-
-export function findArticleFolder(nodes: ContentTreeNode[], uid: string | null): ContentTreeNode | null {
-  if (!uid) return nodes[0] ?? null;
-  for (const node of nodes) {
-    if (node.uid === uid) return node;
-    const found = findArticleFolder(node.items ?? [], uid);
-    if (found) return found;
-  }
-  return nodes[0] ?? null;
-}
-
-export function articleLeaves(node: ContentTreeNode | null): ContentTreeNode[] {
-  if (!node) return [];
-  if (!node.items?.length) return [node];
-  return node.items.flatMap(articleLeaves);
 }

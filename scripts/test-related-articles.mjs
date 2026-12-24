@@ -1,0 +1,81 @@
+#!/usr/bin/env node
+/**
+ * Quiz/QBank <-> library article linking: `npm run test:related-articles`.
+ */
+const CLAIM = "runs: related-article resolution and matching over a fixture library tree";
+import { createRequire } from "node:module";
+import { runNpx } from "./lib/npx.mjs";
+
+runNpx([
+  "esbuild", "src/lib/osler/related-articles.ts", "--bundle", "--platform=node",
+  "--format=cjs", "--alias:@=./src", "--outfile=out/.related-articles.cjs", "--log-level=error",
+]);
+
+const requireBundle = createRequire(import.meta.url);
+const { relatedArticlesFor, resolveArticleRef, articleLeavesOf, mergeRelatedArticles } =
+  requireBundle("../out/.related-articles.cjs");
+
+const failures = [];
+const eq = (actual, expected, label) => {
+  const a = JSON.stringify(actual);
+  const b = JSON.stringify(expected);
+  if (a !== b) failures.push(`${label}: expected ${b}, got ${a}`);
+};
+
+const leaf = (uid, title, extra = {}) => ({ uid, title, type: "library", path: "", items: [], ...extra });
+const folder = (uid, title, items) => ({ uid, title, type: "library", path: "", items });
+const tree = [
+  folder("cardiology", "Cardiology", [
+    leaf("cardiology/ischemic-syndrome/st-elevation-mi.md", "ST-Elevation MI"),
+    leaf("cardiology/ischemic-syndrome/acute-coronary-syndrome.md", "Acute Coronary Syndrome"),
+    leaf("cardiology/heart-failure/heart-failure-reduced-ef.md", "Heart Failure with Reduced EF"),
+  ]),
+  folder("neurology", "Neurology", [
+    leaf("neurology/cerebrovascular/ischemic-stroke.md", "Ischemic Stroke"),
+    leaf("other/ischemic-stroke.md", "Ischemic Stroke (other)"),
+  ]),
+];
+const leaves = articleLeavesOf(tree);
+eq(leaves.length, 5, "leaves flatten the tree");
+
+// Authored references: full path, no extension, suffix, basename.
+eq(resolveArticleRef(leaves, "cardiology/ischemic-syndrome/st-elevation-mi.md")?.uid,
+  "cardiology/ischemic-syndrome/st-elevation-mi.md", "exact path resolves");
+eq(resolveArticleRef(leaves, "cardiology/ischemic-syndrome/st-elevation-mi")?.uid,
+  "cardiology/ischemic-syndrome/st-elevation-mi.md", "extension may be omitted");
+eq(resolveArticleRef(leaves, "ischemic-syndrome/st-elevation-mi")?.uid,
+  "cardiology/ischemic-syndrome/st-elevation-mi.md", "unique suffix resolves");
+eq(resolveArticleRef(leaves, "st-elevation-mi")?.uid,
+  "cardiology/ischemic-syndrome/st-elevation-mi.md", "unique basename resolves");
+eq(resolveArticleRef(leaves, "ischemic-stroke"), null, "ambiguous basename resolves to nothing");
+eq(resolveArticleRef(leaves, "does/not-exist"), null, "missing article resolves to nothing");
+
+// Linked first, in authored order, then matched; no duplicates.
+const related = relatedArticlesFor(tree, {
+  relatedArticles: ["st-elevation-mi", "missing/one"],
+  tags: ["cardiology", "acute-coronary"],
+  sourceTitle: "Acute Coronary Questions",
+});
+eq(related[0]?.kind, "linked", "authored link comes first");
+eq(related[0]?.node.uid, "cardiology/ischemic-syndrome/st-elevation-mi.md", "authored link target");
+eq(related.filter((r) => r.node.uid === related[0].node.uid).length, 1, "no duplicate of the linked article");
+eq(related.some((r) => r.node.uid.endsWith("acute-coronary-syndrome.md") && r.kind === "matched"),
+  true, "tag/title match suggests the ACS article");
+eq(related.some((r) => r.node.uid.includes("neurology")), false, "unrelated specialty is not suggested");
+
+// A lone folder word is context, not a relation.
+eq(relatedArticlesFor(tree, { tags: ["cardiology"] }).length, 0,
+  "one shared folder token suggests nothing");
+eq(relatedArticlesFor(tree, {}).length, 0, "no signal, no suggestions");
+eq(relatedArticlesFor([], { tags: ["stemi"] }).length, 0, "empty library, no suggestions");
+
+// Merge order: question > passage/chapter > pack, deduped, junk dropped.
+eq(mergeRelatedArticles(["a"], ["b", "a"], undefined, ["c", ""]), ["a", "b", "c"], "merge dedupes in order");
+eq(mergeRelatedArticles(undefined, []), undefined, "empty merge is undefined");
+
+if (failures.length) {
+  console.error(`FAIL ${CLAIM}`);
+  for (const f of failures) console.error(` - ${f}`);
+  process.exit(1);
+}
+console.log(`ok ${CLAIM} (${leaves.length} leaves)`);

@@ -44,6 +44,7 @@ import type {
   ProgressResolution,
 } from "./types";
 import { storage } from "./storage";
+import { mergeRelatedArticles } from "./related-articles";
 
 /** Number of scored stems across a pack's EMQ sets (1 point per stem). */
 export function countEmqStems(emqs: EmqSet[] | undefined): number {
@@ -107,6 +108,8 @@ export interface PoolQuestion {
   exhibits?: Exhibit[];
   modelAnswer?: string;
   tags?: string[];
+  /** Library articles linked to this question (authored; see types.ts). */
+  relatedArticles?: string[];
   difficulty?: string;
   rubric?: RubricItem[];
   /** Declared full credit for a written item; defaults to summed rubric points. */
@@ -403,6 +406,9 @@ export function contentToQuestions(
 
   const chaptersProp: ContentChapter[] | undefined =
     (content as QuizContent | BankContent | MixedContent | WrittenContent).chapters;
+  const packRelated = (content as { meta?: { relatedArticles?: string[] } }).meta?.relatedArticles;
+  const chapterRelated = (chapterId: string | undefined) =>
+    chaptersProp?.find((c) => c.id === chapterId)?.relatedArticles;
 
   const addMcqQuestion = (
     q: QuizQuestion | BankQuestion | any,
@@ -446,6 +452,7 @@ export function contentToQuestions(
       explanationImages: normalizeContentImages(rawExplImages),
       exhibits: Array.isArray(q.exhibits) ? q.exhibits : undefined,
       tags: q.tags,
+      relatedArticles: mergeRelatedArticles(q.relatedArticles, passage?.relatedArticles, chapterRelated(chapterId), packRelated),
       difficulty: q.difficulty ? `${q.difficulty}/5` : undefined,
       chapter,
       chapterId,
@@ -498,6 +505,7 @@ export function contentToQuestions(
       rubric,
       maxScore: typeof p.maxScore === "number" ? p.maxScore : undefined,
       tags: p.tags,
+      relatedArticles: mergeRelatedArticles(p.relatedArticles, chapterRelated(chapterId), packRelated),
       difficulty: p.difficulty ? `${p.difficulty}/5` : undefined,
       children,
       chapter,
@@ -542,6 +550,7 @@ export function contentToQuestions(
         explanation: s.explanation ?? "",
         explanationImages: normalizeContentImages(s.explanationImages),
         tags: s.tags ?? set.tags,
+        relatedArticles: mergeRelatedArticles(s.relatedArticles, set.relatedArticles, chapterRelated(chapterId), packRelated),
         difficulty: diff ? `${diff}/5` : undefined,
         chapter,
         chapterId,
