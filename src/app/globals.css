@@ -3321,6 +3321,14 @@ html.osler-ar kbd {
   text-align: right;
 }
 
+/* Arabic content text inside a card whose chrome follows the UI direction:
+   Cairo only — direction/alignment come from dir="auto" on the text itself,
+   so an Arabic pack in an English grid keeps its reading direction without
+   flipping the card (icon, actions, chevron) against its neighbours. */
+.osler-ar-text {
+  font-family: var(--font-cairo), var(--font-geist-sans), system-ui, sans-serif;
+}
+
 /* Content bodies marked lang="ar" (via dirForContent + the lang attribute on
    qbank stems/choices/explanations, flashcard faces, library articles) get
    the same Arabic treatment as .osler-content-ar, regardless of UI language.

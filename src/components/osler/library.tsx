@@ -1254,9 +1254,9 @@ function MobileArticleRow({
         "w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-start transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
         "bg-card border border-border hover:border-primary/30 hover:bg-primary/[0.02] active:bg-muted/60 active:border-primary/40",
         a.file === activeFile && "border-primary/40 bg-primary/5",
-        a.lang === "ar" && "osler-content-ar",
       )}
-      dir={a.lang === "ar" ? "rtl" : undefined}
+      // Chrome follows the UI direction (see qbank PackCard); the title
+      // carries the article language below.
     >
       <div className={cn(
         "size-8 rounded-md flex items-center justify-center shrink-0",
@@ -1269,7 +1269,7 @@ function MobileArticleRow({
         {a.contentType === "pdf" ? <FileText className="size-4" /> : <BookOpen className="size-4" />}
       </div>
       <div className="flex-1 min-w-0">
-        <div className="truncate text-sm font-medium" title={a.title}>{a.title}</div>
+        <div dir="auto" lang={a.lang ?? undefined} className={cn("truncate text-sm font-medium text-start", a.lang === "ar" && "osler-ar-text")} title={a.title}>{a.title}</div>
         <div dir={dir} className="flex items-center gap-2 text-2xs text-muted-foreground mt-0.5">
           {a.readTimeMin && (
             <span className="flex items-center gap-1">

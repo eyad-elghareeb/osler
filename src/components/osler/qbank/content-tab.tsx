@@ -214,12 +214,12 @@ export const PackCard = React.memo(function PackCard({
       // export uid for "Export as PDF" (see content-context-menu.tsx).
       data-ctx-export={node.uid}
       {...ctxLinkAttrs(routeFor("qbank", { uid: node.uid }), node.title)}
-      className={cn(
-        "relative text-start bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow,background-color,transform] active:scale-[0.98] group flex flex-col gap-3",
-        isAr && "osler-content-ar",
-      )}
-      dir={isAr ? "rtl" : undefined}
-      lang={isAr ? "ar" : undefined}
+      // Chrome follows the UI direction; only the pack's own title and
+      // description carry its language (dir="auto" below). Flipping the
+      // whole card for an Arabic pack broke the grid: icon/actions swapped
+      // sides, the chevron pointed back into the card, and the English
+      // title truncated against the badge (QC round 5).
+      className="relative text-start bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow,background-color,transform] active:scale-[0.98] group flex flex-col gap-3"
       
     >
       {/* Top row: icon + title + cache button */}
@@ -232,7 +232,7 @@ export const PackCard = React.memo(function PackCard({
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <h2 dir="auto" className="min-w-0 font-semibold text-sm truncate text-foreground leading-snug" title={node.title}>
+            <h2 dir="auto" lang={isAr ? "ar" : undefined} className={cn("min-w-0 font-semibold text-sm truncate text-foreground leading-snug", isAr && "osler-ar-text")} title={node.title}>
               <button
                 type="button"
                 dir="auto"
@@ -266,8 +266,9 @@ export const PackCard = React.memo(function PackCard({
 
       {/* Description — always reserve two lines so late leaf-content
           hydration never grows the card and shifts the grid (CLS). */}
-      <p className={cn(
-        "text-xs leading-relaxed line-clamp-2 min-h-8",
+      <p dir="auto" lang={isAr ? "ar" : undefined} className={cn(
+        "text-xs leading-relaxed line-clamp-2 min-h-8 text-start",
+        isAr && "osler-ar-text",
         (content?.meta.description ?? node.description)
           ? "text-muted-foreground/80"
           : "invisible",
