@@ -34,15 +34,17 @@ export type EpubChaptersData = Pick<
 >;
 
 /** Cover + title + reading progress — the header of both containers. */
-function ChaptersHeader({ data, fallbackTitle }: { data: EpubChaptersData; fallbackTitle: string }) {
+function ChaptersHeader({ data, fallbackTitle, reserveClose = false }: { data: EpubChaptersData; fallbackTitle: string; reserveClose?: boolean }) {
   const { t } = useI18n();
   const percent = data.spineLength > 0 ? Math.min(100, Math.round(((data.index + 1) / data.spineLength) * 100)) : 0;
   const label = data.spineLength > 0 ? t("library.epub.chapter", { n: data.index + 1, total: data.spineLength }) : "";
   return (
-    // Padding-grown, so safe-pt only extends it below the notch when this
-    // header sits in a full-height side sheet (the popover usage is a
-    // no-op: env() is 0 away from the viewport edge).
-    <div className="flex items-start gap-3 px-3.5 py-3 border-b border-border safe-pt">
+    // Top padding is the design padding PLUS the top inset: `.safe-pt`
+    // alone would replace py-3's top with the raw inset (0 away from a
+    // notch), leaving the header flush against the sheet/popover edge.
+    // In the sheet the close button floats at the inline end, so reserve
+    // its column or a long book title runs underneath it.
+    <div className={cn("flex items-start gap-3 ps-3.5 pe-3.5 pb-3 pt-[calc(0.75rem+var(--osler-top-inset,0px))] border-b border-border", reserveClose && "pe-11")}>
       {data.coverUrl ? (
         <img
           src={data.coverUrl}
@@ -75,9 +77,9 @@ function ChaptersHeader({ data, fallbackTitle }: { data: EpubChaptersData; fallb
 }
 function ChapterListSkeleton() {
   return (
-    <div className="p-2 space-y-1.5" aria-hidden>
+    <div className="p-1.5 space-y-0.5" aria-hidden>
       {Array.from({ length: 7 }).map((_, i) => (
-        <div key={i} className="flex items-center gap-2.5 px-1 py-1">
+        <div key={i} className="flex items-center gap-2.5 px-2 py-2">
           <Skeleton className="size-5 rounded-md shrink-0" />
           <Skeleton className="h-4 rounded-md" style={{ width: `${58 + ((i * 13) % 34)}%` }} />
         </div>
@@ -122,7 +124,7 @@ export function EpubChapterList({
   }
 
   return (
-    <div ref={listRef} dir={data.dir} className={cn("overflow-y-auto osler-scroll p-1.5", className)}>
+    <div ref={listRef} dir={data.dir} className={cn("overflow-y-auto osler-scroll p-1.5 space-y-0.5", className)}>
       {chapters.map((entry, i) => {
         const active = i === activeIndex;
         return (
@@ -219,9 +221,11 @@ export function EpubChaptersSheet({
         <SheetHeader className="sr-only">
           <SheetTitle>{t("library.epub.chapters")}</SheetTitle>
         </SheetHeader>
-        <ChaptersHeader data={data} fallbackTitle={fallbackTitle} />
-        {/* Bottom clearance so the last chapter clears the home indicator. */}
-        <EpubChapterList data={data} onSelect={(href) => { onOpenChange(false); onSelect(href); }} className="flex-1 min-h-0 pb-[min(env(safe-area-inset-bottom,0px),2.5rem)]" />
+        <ChaptersHeader data={data} fallbackTitle={fallbackTitle} reserveClose />
+        {/* Bottom clearance so the last chapter clears the home indicator,
+            on top of the list's own padding (a bare pb-[env(...)] would
+            replace it and leave the last row flush with the sheet edge). */}
+        <EpubChapterList data={data} onSelect={(href) => { onOpenChange(false); onSelect(href); }} className="flex-1 min-h-0 pb-[calc(0.375rem+min(env(safe-area-inset-bottom,0px),2.5rem))]" />
       </SheetContent>
     </Sheet>
   );

@@ -46,8 +46,9 @@ function ArticleCard({
     <button
       type="button"
       onClick={() => { haptic("light"); onOpen(node.uid); }}
+      title={node.title}
       className={cn(
-        "group flex w-full items-start gap-3 rounded-xl border bg-card p-3 text-start",
+        "group flex w-full min-w-0 items-start gap-3 rounded-xl border bg-card p-3 text-start",
         "transition-[border-color,box-shadow,transform] hover:border-primary/40 hover:shadow-e2 active:scale-[0.99]",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
         kind === "linked" ? "border-primary/30" : "border-border",
@@ -58,7 +59,11 @@ function ArticleCard({
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-2">
-          <span className="truncate text-sm font-semibold">{node.title}</span>
+          {/* min-w-0 + flex-1 or the flex row refuses to shrink the title
+              below its full text width and the shrink-0 badge (and the
+              whole card, in the two-column grid) overflows instead of
+              the title ellipsising. */}
+          <span className="min-w-0 flex-1 truncate text-sm font-semibold">{node.title}</span>
           {kind && (
             <span className={cn(
               "inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-2xs font-medium",
@@ -69,8 +74,10 @@ function ArticleCard({
             </span>
           )}
         </span>
+        {/* No `block` beside line-clamp-2: it overrides line-clamp's
+            -webkit-box display and the clamp silently stops clamping. */}
         {node.description && (
-          <span className="mt-0.5 line-clamp-2 block text-xs text-muted-foreground">{node.description}</span>
+          <span className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{node.description}</span>
         )}
         {trail && <span className="mt-1 block truncate text-2xs text-muted-foreground">{trail}</span>}
       </span>
@@ -112,15 +119,22 @@ export function ArticlePickerDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex h-[min(38rem,88dvh)] max-w-3xl flex-col overflow-hidden p-0">
-        <DialogHeader className="shrink-0 border-b border-border px-4 py-3 safe-pt">
+      {/* sm:max-w-3xl, not max-w-3xl: the Dialog primitive's own
+          sm:max-w-lg wins over an unprefixed max-w at desktop widths,
+          which squeezed the two-column card grid into ~235px cards and
+          truncated every title to a few characters. */}
+      <DialogContent className="flex h-[min(38rem,88dvh)] flex-col overflow-hidden p-0 sm:max-w-3xl">
+        {/* Top padding is the design padding plus the top inset (`.safe-pt`
+            alone replaces it with the raw inset, 0 on most screens), and
+            pe-12 reserves the floating close button's column. */}
+        <DialogHeader className="shrink-0 border-b border-border ps-4 pe-12 pb-3 pt-[calc(0.75rem+var(--osler-top-inset,0px))]">
           <DialogTitle className="flex items-center gap-3 text-start">
             <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-primary/20 bg-primary/10 text-primary">
               <BookOpen className="size-4" />
             </span>
-            <span className="min-w-0">
+            <span className="min-w-0 flex-1">
               <span className="block truncate">{t("qbank.session.openArticle")}</span>
-              <span className="block text-xs font-normal text-muted-foreground">
+              <span className="block text-xs font-normal leading-snug text-muted-foreground">
                 {t("qbank.session.articlePickerSubtitle")}
               </span>
             </span>
@@ -177,7 +191,8 @@ export function ArticlePickerDialog({
                         key={folder.uid}
                         type="button"
                         onClick={() => { haptic("selection"); setStack([...stack, folder]); }}
-                        className="flex w-full items-center gap-3 rounded-xl border border-border bg-muted/30 p-3 text-start transition-[border-color,box-shadow,transform] hover:border-primary/40 hover:shadow-e2 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                        title={folder.title}
+                        className="flex w-full min-w-0 items-center gap-3 rounded-xl border border-border bg-muted/30 p-3 text-start transition-[border-color,box-shadow,transform] hover:border-primary/40 hover:shadow-e2 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                       >
                         <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
                           <Folder className="size-4" />
@@ -241,7 +256,7 @@ export function RelatedArticlesStrip({
             className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium transition-[border-color,box-shadow,transform] hover:border-primary/40 hover:shadow-e2 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >
             {entry.kind === "linked" ? <Link2 className="size-3.5 shrink-0 text-primary" /> : <Sparkles className="size-3.5 shrink-0 text-muted-foreground" />}
-            <span className="truncate">{entry.node.title}</span>
+            <span className="min-w-0 truncate">{entry.node.title}</span>
           </button>
         ))}
       </div>
