@@ -42,7 +42,9 @@ describe("appeal wiring", () => {
 
   it("routes the AI budget through the appeal too", () => {
     expect(indexSource + analyticsSource).toContain('allowWithAppeal(env, session.user.id, "sync_user", { user: true })');
-    expect(indexSource + analyticsSource).toContain("rateLimitUser: (userId: string, bucket: any) => allowWithAppeal(env, userId, bucket, { user: true })");
+    // Typed bucket, not `any`: an undeclared bucket name must not compile
+    // (that is how "ai:voice" shipped undeclared and refused every session).
+    expect(indexSource + analyticsSource).toContain("rateLimitUser: (userId: string, bucket) => allowWithAppeal(env, userId, bucket, { user: true })");
     // The AI route context may now answer a promise, so its checks are awaited.
     expect(aiSource).toContain('if (!(await ctx.rateLimitUser(userId, "ai:chat"))');
     expect(aiSource).toContain('if (!(await ctx.rateLimitUser(userId, "ai:key")))');
@@ -90,6 +92,13 @@ describe("authenticated ingest metering", () => {
     expect(indexSource.match(/dailyWriteCountOk\(env, "ingest", planLimits\(\)\.ingestDailyWriteCap\)/g)).toHaveLength(2);
     expect(indexSource).toContain('bumpDailyCounter(env, "ingest", applied.inserted)');
     expect(indexSource).toContain('bumpDailyCounter(env, "ingest", applied.accepted)');
+  });
+
+  it("meters bank answers, export polling and student reads per user", () => {
+    expect(indexSource).toContain('rateLimitUser(session.user.id, "exports_read_user")');
+    expect(indexSource).toContain('rateLimitUser(session.user.id, "student_read_user")');
+    expect(aiSource).toContain('ctx.rateLimitUser(userId, "student_read_user")');
+    expect(aiSource).toContain('"ai:assistant"');
   });
 
   it("meters export queueing and announcement posting per user", () => {

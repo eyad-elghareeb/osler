@@ -38,7 +38,7 @@ the single table; nothing else in the worker hardcodes a plan-dependent limit.
 | `analyticsPresenceDailyWriteCap` | Analytics presence (`ping`) rows | 10,000/day | 100,000/day |
 | `analyticsJsErrorDailyWriteCap` | Analytics `js_error` rows | 2,000/day | 20,000/day |
 | `questionStatsDailyWriteCap` | Per-item question-quality counter rows | 20,000/day | 200,000/day |
-| `ingestDailyWriteCap` | Attempt items + accepted reviews ingested (`POST /v1/attempts`, `POST /v1/reviews`) | 30,000/day | 300,000/day |
+| `ingestDailyWriteCap` | Attempt items + accepted reviews + D1 question-bank answers ingested (`POST /v1/attempts`, `POST /v1/reviews`, `POST /v1/question-banks/:id/answer`) | 30,000/day | 300,000/day |
 | `opBudget` | Subrequests per bulk run and per publish asset copy | 40 | 900 |
 | `rateMultiplier` | Multiplier on the capacity rate-limit buckets (see below) | 1× | 2× |
 | `staleUploadAbortLimit` | Abandoned multipart uploads aborted per cron run | 100 | 400 |
@@ -72,7 +72,9 @@ notice (login, sync, content):
 
   It deliberately does NOT touch the security-shaped buckets: every `auth:*`
   bucket, `guest`, `guest:token`, `media:token`, `exam_user`, `pdf:text` (a
-  parse is CPU, not capacity), the `gemini:*` proxy/live buckets (they spend
+  parse is CPU, not capacity), the `ai:*` buckets (chat, key attach, voice
+  session mint, admin-assistant turn — they spend provider quota or the
+  instance AI allowance), the `gemini:*` proxy/live buckets (they spend
   the caller's upstream quota), the MCP OAuth and token-mint buckets
   (`mcp:register`, `mcp:authorize`, `mcp:token`, `mcp_token_mint` — credential
   surfaces), and the support-filing buckets (`ticket`, `ticket_user`,

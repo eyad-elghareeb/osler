@@ -401,6 +401,46 @@ export function overAllowance(
   return { over: false };
 }
 
+/**
+ * A deliberately rough token estimate for one request's messages.
+ *
+ * The allowance check used to price only PAST usage, so a single
+ * instance-funded call carrying ~1 MB of messages (the body cap) passed a
+ * 60k-token daily allowance untouched and the provider billed the real
+ * ~250k. This estimate is what lets the check price the request being
+ * made: chars/2 over-counts ordinary English (~4 chars/token) and is
+ * closer for Arabic, which is the safe direction for a ceiling - it can
+ * refuse a call near the line that would have fit, and it cannot wave
+ * through one that blows the day. Nested content parts are walked, so
+ * moving the text into a part does not dodge it. It is an estimate for a
+ * pre-flight refusal only; the ledger still records the provider's real
+ * usage, and parallel calls can still each pass against the same
+ * remaining allowance (the per-minute bucket bounds that burst).
+ */
+export function estimateMessageTokens(messages: unknown): number {
+  let chars = 0;
+  const walk = (value: unknown, depth: number): void => {
+    if (depth > 6 || value === null || value === undefined) return;
+    if (typeof value === "string") {
+      chars += value.length;
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const entry of value) walk(entry, depth + 1);
+      return;
+    }
+    if (typeof value === "object") {
+      for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+        // Roles and part types are a handful of tokens each; counting the
+        // text-bearing fields is what prices the payload.
+        if (key === "content" || key === "text" || key === "name") walk(entry, depth + 1);
+      }
+    }
+  };
+  walk(messages, 0);
+  return Math.ceil(chars / 2);
+}
+
 /** Cache policy handed to the AI worker. Only an instance-funded call can be
  *  cached, and only when the feature opted in. */
 export function cachePolicyFor(

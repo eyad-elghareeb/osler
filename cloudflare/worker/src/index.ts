@@ -3553,8 +3553,8 @@ export default {
           isAdminOrContent: isAdminOrContent(session),
           ip,
           json, readJson,
-          rateLimit: (callerIp: string, bucket: any) => allowWithAppeal(env, callerIp, bucket),
-          rateLimitUser: (userId: string, bucket: any) => allowWithAppeal(env, userId, bucket, { user: true }),
+          rateLimit: (callerIp: string, bucket) => allowWithAppeal(env, callerIp, bucket),
+          rateLimitUser: (userId: string, bucket) => allowWithAppeal(env, userId, bucket, { user: true }),
           readDailyCounter, bumpDailyCounter, sumDailyCounters, auditLog,
           waitUntil: (p) => ctx.waitUntil(p),
           readConfig: () => readConfigForRequest<Record<string, unknown>>(env),
@@ -4047,6 +4047,7 @@ export default {
       if (request.method === "GET" && url.pathname === "/v1/announcements") {
         const resolution = scope.ok && scope.kind === "scoped" ? scope.resolution : null;
         if (!resolution) return json({ error: "Authentication required" }, 401, origin, log);
+        if (!rateLimitUser(session.user.id, "student_read_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const clause = announcementVisibilityClause({
           cohortId: resolution.cohortId,
           semesterId: resolution.semesterId,
@@ -4110,6 +4111,18 @@ export default {
         if (!resolution) return json({ error: "Authentication required" }, 401, origin, log);
         const parsed = parseExportRequest(await readJson(request).catch(() => null));
         if (!parsed.ok) return json({ error: parsed.code, code: parsed.code }, 400, origin, log);
+        // Bound the queue this route feeds. There is no builder consuming
+        // it yet (see docs/paid-access.md, export builder design), so an
+        // unbounded queue is unbounded D1 growth at 6 rows/min/account.
+        // An identical pending export is the same job asked twice: answer
+        // with the row that already exists instead of queueing a twin.
+        const pending = await env.DB.prepare(
+          "SELECT id, scope, scope_ref FROM apkg_exports WHERE user_id = ? AND status IN ('queued', 'building') ORDER BY created_at ASC LIMIT 6",
+        ).bind(session.user.id).all<{ id: string; scope: string; scope_ref: string | null }>();
+        const pendingRows = pending.results ?? [];
+        const twin = pendingRows.find((r) => r.scope === parsed.request.scope && (r.scope_ref ?? null) === parsed.request.scopeRef);
+        if (twin) return json({ ok: true, id: twin.id, status: "queued", scope: parsed.request.scope, scopeRef: parsed.request.scopeRef, deduplicated: true }, 202, origin, log);
+        if (pendingRows.length >= 5) return json({ error: "Too many exports already queued", code: "export_queue_full" }, 429, origin, log);
         const id = crypto.randomUUID();
         const at = now();
         await env.DB.prepare(
@@ -4123,6 +4136,7 @@ export default {
       if (request.method === "GET" && url.pathname.startsWith("/v1/exports/")) {
         const session = await requireUser(request, env, ctx);
         if (!session) return json({ error: "Authentication required" }, 401, origin, log);
+        if (!rateLimitUser(session.user.id, "exports_read_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const id = url.pathname.slice("/v1/exports/".length);
         if (!id) return json({ error: "Not found" }, 404, origin, log);
         const row = await env.DB.prepare(
@@ -4208,6 +4222,7 @@ export default {
       if (request.method === "GET" && url.pathname === "/v1/stats/percentile") {
         const session = await requireUser(request, env, ctx);
         if (!session) return json({ error: "Authentication required" }, 401, origin, log);
+        if (!rateLimitUser(session.user.id, "student_read_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const resolution = scope.ok && scope.kind === "scoped" ? scope.resolution : null;
         const cohortId = resolution?.cohortId ?? null;
         const semesterId = resolution?.semesterId ?? null;
@@ -4374,6 +4389,7 @@ export default {
       }
 
       if (request.method === "GET" && url.pathname === "/v1/me/plan") {
+        if (!rateLimitUser(session.user.id, "student_read_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const billing = billingSettings();
         if (!billing.plans.length) return json({ plan: null, ai: null, storage: null, packs: [] }, 200, origin, log);
         const rows = await readEntitlementsForUser(env.DB, session.user.id, session.user.cohort_id ?? null);

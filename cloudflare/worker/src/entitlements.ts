@@ -301,12 +301,15 @@ export function resolveAccess(rows: EntitlementRow[], billing: BillingSettings, 
     // A grant that names a plan the operator has since deleted grants nothing:
     // the config is the only source of terms, so a row cannot outlive them.
     if (!plan) continue;
+    // Every live plan's bundled packs count, not only the chosen one's:
+    // a cohort AI plan plus a personal content plan is two purchases, and
+    // picking the larger allowance must not silently un-buy the other's
+    // packs. The allowance still comes from one plan (below), because two
+    // token budgets do not add up to a promise anybody sold.
+    for (const packId of plan.packIds ?? []) packs.add(packId);
     const tokens = plan.aiAllowance?.tokensPerDay ?? 0;
     const best = chosen ? chosen.plan.aiAllowance?.tokensPerDay ?? 0 : -1;
     if (!chosen || tokens > best || (tokens === best && row.granted_at > chosen.row.granted_at)) chosen = { plan, row };
-  }
-  if (chosen) {
-    for (const packId of chosen.plan.packIds ?? []) packs.add(packId);
   }
   return { plan: chosen?.plan ?? null, packs, planExpiresAt: chosen?.row.expires_at ?? null };
 }
