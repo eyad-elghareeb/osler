@@ -66,7 +66,7 @@ export function ContentMetaDialog({
                 </div>
                 <div className="min-w-0">
                   <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.col.author")}</dt>
-                  <dd className="mt-0.5 truncate">@{obj.creator_username ?? obj.created_by.slice(0, 8)}</dd>
+                  <dd className="mt-0.5 truncate"><bdi>@{obj.creator_username ?? obj.created_by.slice(0, 8)}</bdi></dd>
                 </div>
                 <div className="min-w-0">
                   <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.col.updated")}</dt>

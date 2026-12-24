@@ -296,7 +296,7 @@ export function AdminCommandPalette({
                             </span>
                             <span className="flex-1 min-w-0">
                               <span className="block text-sm font-medium truncate">{u.displayName || `@${u.username}`}</span>
-                              <span className="block text-xs text-muted-foreground truncate">@{u.username}</span>
+                              <span className="block text-xs text-muted-foreground truncate"><bdi>@{u.username}</bdi></span>
                             </span>
                             {isActive && <CornerDownLeft className={cn("size-3.5 text-muted-foreground shrink-0", rtl && "rtl-flip-x")} />}
                           </button>

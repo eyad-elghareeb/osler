@@ -372,7 +372,7 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
       <div className="flex items-center gap-3">
         <div className="min-w-0">
           <h2 className="text-lg font-semibold truncate">{user.displayName}</h2>
-          <p className="text-sm text-muted-foreground truncate">@{user.username}</p>
+          <p className="text-sm text-muted-foreground truncate"><bdi>@{user.username}</bdi></p>
         </div>
         <Badge className={cn("ms-auto shrink-0", roles[user.role] ?? roles.student)}>
           {t(`admin.users.roles.${user.role}` as any)}

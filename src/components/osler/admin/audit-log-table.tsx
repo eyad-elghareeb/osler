@@ -318,7 +318,7 @@ export function AuditLogTable() {
             label: t("admin.audit.col.when"),
             render: (entry) => (
               <span className="text-muted-foreground whitespace-nowrap text-xs">
-                {new Date(entry.createdAt).toLocaleString(dateLocale(lang))}
+                <bdi>{new Date(entry.createdAt).toLocaleString(dateLocale(lang))}</bdi>
               </span>
             ),
           },
@@ -330,7 +330,7 @@ export function AuditLogTable() {
                 <div>
                   <div className="font-medium text-sm">{entry.actorDisplayName}</div>
                   {entry.actorUsername && (
-                    <div className="text-xs text-muted-foreground">@{entry.actorUsername}</div>
+                    <div className="text-xs text-muted-foreground"><bdi>@{entry.actorUsername}</bdi></div>
                   )}
                 </div>
               ) : (
