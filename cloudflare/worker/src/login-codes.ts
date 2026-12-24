@@ -229,14 +229,22 @@ export type SpendResult =
 /**
  * Spend a code, once.
  *
- * Order matters: the row is read, the guess is compared, and only then is the
- * row consumed — with the `consumed_at IS NULL` guard on the UPDATE, so two
- * requests holding the same correct code cannot both get a session.
+ * The attempt is CLAIMED before the guess is compared, in one atomic
+ * increment guarded by the cap: `attempts = attempts + 1 … AND attempts < MAX`.
+ * That ordering is the whole bound. The counter used to be read, compared
+ * against, then written back as an absolute `attempts + 1` — so guesses fired
+ * in parallel all read the same count, all compared, and all wrote the same
+ * next count. Twenty parallel guesses were twenty comparisons against a
+ * five-guess cap, and the per-IP verify bucket does not close that shape:
+ * rotating addresses is exactly the distributed case the D1 login lockout
+ * exists for. Claiming first means at most MAX guesses are ever compared,
+ * however they arrive; a guess that cannot claim is refused uncompared.
  *
- * A wrong guess costs one attempt and, on the last one, kills the code. That is
- * the only thing standing between a six-digit code and a script, so it is not
- * best-effort: if the counter cannot be written, the guess is refused rather
- * than silently allowed to try again.
+ * A correct guess on the last claimed attempt still spends the code: the
+ * claim only counts, and consumption is the separate CAS below, so two
+ * requests holding the same correct code cannot both get a session. A wrong
+ * guess on the last attempt kills the code (`consumed_at` stamped), so the
+ * right code is refused after it, exactly as after five sequential misses.
  */
 export async function spendLoginCode(
   db: D1Database,
@@ -253,14 +261,37 @@ export async function spendLoginCode(
   if (!verdict.usable) return { ok: false, reason: verdict.reason };
   const live = row as LoginCodeRow;
 
+  // Claim this guess. The guards repeat the verdict's conditions because the
+  // row may have been spent, exhausted or expired since the read — the claim
+  // is the authoritative check, the read only names the refusal.
+  const claimed = await db
+    .prepare(
+      "UPDATE login_codes SET attempts = attempts + 1 WHERE id = ? AND consumed_at IS NULL AND attempts < ? AND expires_at > ? RETURNING attempts",
+    )
+    .bind(live.id, LOGIN_CODE_MAX_ATTEMPTS, nowMs)
+    .first<{ attempts: number }>();
+  if (!claimed) {
+    const fresh = await db
+      .prepare(
+        "SELECT * FROM login_codes WHERE user_id = ? AND purpose = ? AND consumed_at IS NULL ORDER BY created_at DESC LIMIT 1",
+      )
+      .bind(userId, purpose)
+      .first<LoginCodeRow>();
+    const freshVerdict = codeVerdict(fresh, nowMs);
+    return { ok: false, reason: freshVerdict.usable ? "exhausted" : freshVerdict.reason };
+  }
+  // The claimed count, from the UPDATE itself — the read above is stale the
+  // moment a parallel guess claims first.
+  const attempt = claimed.attempts;
+
   if (!constantTimeEqual(live.code_hash, await loginCodeHash(userId, purpose, code))) {
-    const next = live.attempts + 1;
-    const spent = next >= LOGIN_CODE_MAX_ATTEMPTS ? nowMs : null;
-    const bumped = await db
-      .prepare("UPDATE login_codes SET attempts = ?, consumed_at = COALESCE(consumed_at, ?) WHERE id = ? AND consumed_at IS NULL")
-      .bind(next, spent, live.id)
-      .run();
-    if ((bumped.meta?.rows_written ?? 0) < 1) return { ok: false, reason: "consumed" };
+    if (attempt >= LOGIN_CODE_MAX_ATTEMPTS) {
+      await db
+        .prepare("UPDATE login_codes SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND attempts >= ?")
+        .bind(nowMs, live.id, LOGIN_CODE_MAX_ATTEMPTS)
+        .run()
+        .catch(() => {});
+    }
     return { ok: false, reason: "mismatch" };
   }
 
