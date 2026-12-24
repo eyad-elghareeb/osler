@@ -277,6 +277,24 @@ export async function guardedProposalPreview(
 }
 
 /**
+ * Reads one turn may execute, across every step. maxSteps bounds model
+ * turns, not the calls inside one turn: a single reply can carry as many
+ * tool calls as the provider will emit, and the read list includes
+ * expensive tools (download_folder is 200 files / 15 MB a call,
+ * export_content_packs 8 MB, parse_pdf a 20 MB decode) whose results are
+ * truncated to MAX_TOOL_RESULT_CHARS for the model anyway — so an
+ * unbounded fan-out is pure instance cost, and a prompt-injected model
+ * could spend it without the admin confirming anything. The number is
+ * not new: it is the 20 the conversation store already keeps per message
+ * (ai.ts), so a turn the transcript can show whole is a turn that ran
+ * whole. Calls past the budget are refused as tool results, never run;
+ * the proposal preview's own reads are not counted here, because the
+ * preview builder issues at most a couple of fixed reads for the one
+ * write being proposed, not a model-chosen fan-out.
+ */
+export const MAX_TOOL_CALLS_PER_TURN = 20;
+
+/**
  * One assistant turn, with reads executed and writes stopped at the gate.
  *
  * The loop is bounded: a model that keeps calling tools instead of answering
@@ -285,6 +303,7 @@ export async function guardedProposalPreview(
  */
 export async function runAssistant(options: RunAssistantOptions): Promise<AssistantResult> {
   const maxSteps = options.maxSteps ?? 4;
+  let readsRun = 0;
   const messages = [...options.messages];
   const tools = assistantTools(options.scope);
   const used: Array<{ name: string; kind: ToolKind; ok: boolean }> = [];
@@ -340,6 +359,18 @@ export async function runAssistant(options: RunAssistantOptions): Promise<Assist
     })) });
 
     for (const call of calls) {
+      // The turn's read budget, checked before the tool is even looked up:
+      // past it, every further call is answered with a refusal the model
+      // can read, and nothing executes. Every call still gets a tool
+      // result, so the conversation the provider sees stays well-formed.
+      if (readsRun >= MAX_TOOL_CALLS_PER_TURN) {
+        used.push({ name: call.name, kind: "read", ok: false });
+        messages.push(toolResultMessage(call.id, call.name, {
+          error: `Tool call limit for this turn reached (${MAX_TOOL_CALLS_PER_TURN} reads). Answer with what you have, or ask the administrator to narrow the request.`,
+        }));
+        continue;
+      }
+      readsRun += 1;
       const tool = findTool(call.name);
       if (!tool || !toolAllowedForScope(call.name, options.scope)) {
         used.push({ name: call.name, kind: toolKind(call.name), ok: false });

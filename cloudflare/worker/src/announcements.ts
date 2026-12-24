@@ -34,13 +34,24 @@ export interface AnnouncementInput {
   publish: boolean;
 }
 
+/**
+ * The longest announcement body the parser stores. The title was capped
+ * and the body was not, so the route's 1 MB JSON ceiling was the only
+ * bound: the row stored it verbatim and the student read returns up to 50
+ * announcements, so one staff post could make every cohort read tens of
+ * megabytes. The number is not new — it is the 8,000-char ceiling the
+ * worker already applies to stored assistant messages (ai.ts). Raising it
+ * for longer markdown notices is a product decision, not a parser detail.
+ */
+export const MAX_ANNOUNCEMENT_BODY_CHARS = 8_000;
+
 export function parseAnnouncementInput(raw: unknown): { ok: true; item: AnnouncementInput } | { ok: false; code: string } {
   if (!raw || typeof raw !== "object") return { ok: false, code: "invalid_body" };
   const r = raw as Record<string, unknown>;
   const title = typeof r.title === "string" ? r.title.trim() : "";
   const bodyMd = typeof r.bodyMd === "string" ? r.bodyMd : "";
   if (title.length < 1 || title.length > 200) return { ok: false, code: "invalid_title" };
-  if (!bodyMd.trim()) return { ok: false, code: "invalid_body_md" };
+  if (!bodyMd.trim() || bodyMd.length > MAX_ANNOUNCEMENT_BODY_CHARS) return { ok: false, code: "invalid_body_md" };
   const level: AnnouncementLevel = r.level === "important" || r.level === "exam" ? r.level : "info";
   const at = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : null);
   const publishAt = at(r.publishAt);

@@ -85,6 +85,24 @@ describe("parseAnnouncementInput", () => {
     expect(parseAnnouncementInput({ ...valid, publishAt: 500, expiresAt: 400 })).toEqual({ ok: false, code: "invalid_window" });
   });
 
+  it("refuses a body past the stored-message ceiling, so one post cannot bloat every read", () => {
+    // The title was capped at 200 and the body was not capped at all: the
+    // route's 1 MB JSON ceiling was the only bound, the row stored it
+    // verbatim, and the student read returns up to 50 announcements — one
+    // staff post could make every cohort read tens of megabytes. The bound
+    // reuses the 8,000-char ceiling the worker already applies to stored
+    // assistant messages.
+    expect(parseAnnouncementInput({ ...valid, bodyMd: "x".repeat(8_000) })).toMatchObject({ ok: true });
+    expect(parseAnnouncementInput({ ...valid, bodyMd: "x".repeat(8_001) })).toEqual({
+      ok: false,
+      code: "invalid_body_md",
+    });
+    expect(parseAnnouncementInput({ ...valid, bodyMd: "x".repeat(1_000_000) })).toEqual({
+      ok: false,
+      code: "invalid_body_md",
+    });
+  });
+
   it("defaults an unknown level to info rather than storing it", () => {
     expect(parseAnnouncementInput({ ...valid, level: "urgent" })).toMatchObject({ ok: true, item: { level: "info" } });
   });

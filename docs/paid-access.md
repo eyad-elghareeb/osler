@@ -318,3 +318,47 @@ Left as operator/product decisions, with no numbers changed here:
   own prompt travels that way today), so a student can add instructions
   of their own on top of a feature prompt. Moving the tutor prompt
   server-side is a product change, not done here.
+
+## Round-5 hardening notes (2026-12-24)
+
+Local code audit only — nothing here was deployed or run against a live
+instance. What changed in code, at numbers the codebase already used, and
+what is deliberately left as an operator decision:
+
+- **One assistant turn has a read budget.** `maxSteps` (4) bounded model
+  turns, not the tool calls inside one turn: a single reply could fan out
+  to as many reads as the provider would emit, and the read list includes
+  expensive tools (`download_folder` 200 files / 15 MB a call,
+  `export_content_packs` 8 MB, `parse_pdf` a 20 MB decode) whose results
+  are truncated to 6,000 chars for the model anyway — unbounded instance
+  cost a prompt-injected model could spend with no confirmation. A turn
+  now executes at most 20 model-requested reads across all steps
+  (`MAX_TOOL_CALLS_PER_TURN`, the same 20 the conversation store keeps per
+  message); calls past the budget are refused as tool results and never
+  run. Expensive reads stay reads — reclassifying them as
+  confirmation-gated writes would dump multi-megabyte results into the
+  panel on confirm, which is a product/UX change, not done here.
+- **Announcement bodies are bounded in the parser.** The title was capped
+  at 200 chars and `bodyMd` was not capped at all, so the route's 1 MB
+  JSON ceiling was the only bound, the row stored it verbatim, and the
+  student read returns up to 50 announcements — one staff post could make
+  every cohort read tens of megabytes. `parseAnnouncementInput` now
+  refuses a body past 8,000 chars (`MAX_ANNOUNCEMENT_BODY_CHARS`, the
+  ceiling already applied to stored assistant messages) with the existing
+  `invalid_body_md` code. Longer markdown notices would be a product
+  decision to raise it.
+
+Left as an operator/product decision, with no numbers changed here:
+
+- **MCP staged uploads have no total quota and no expiry.** Each staged
+  file is capped at 10 MB (`MAX_UPLOAD_BYTES`), staging is owner-bound
+  under `mcp-uploads/<userId>/` outside every published keyspace, and the
+  route spends the `admin` (600/min per IP) and `mcp_token` (240/min per
+  token) buckets — but nothing bounds how many files or bytes one owner
+  accumulates, and nothing ever prunes them: there is no cron sweep of
+  `mcp-uploads/`, so staged bytes live until the owner calls
+  `delete_upload`. At the bucket ceiling that is a theoretical
+  240 × 10 MB a minute of new staging per token. The fix needs product
+  numbers first — a per-owner file/byte quota, a retention window, and
+  what happens to a staged file a draft still references — so this round
+  documents it and changes nothing.
