@@ -344,6 +344,7 @@ export const enAdmin = {
     "admin.email.modeBinding": "Gmail relay (service binding)",
     "admin.email.modeRelay": "Gmail relay (worker URL)",
     "admin.email.modeResend": "Resend",
+    "admin.email.modeNone": "No provider configured",
     "admin.email.relayHealth": "Relay health",
     "admin.email.healthy": "Healthy",
     "admin.email.unreachable": "Unreachable (HTTP {status})",

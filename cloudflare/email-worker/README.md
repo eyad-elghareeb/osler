@@ -56,7 +56,7 @@ npx wrangler deploy
 
 ```bash
 curl https://osler-email.<account>.workers.dev/health
-# → {"ok":true,"from":"you@gmail.com"}
+# → {"ok":true}   (503 {"ok":false} until GMAIL_USER, GMAIL_APP_PASSWORD and a 16+ char EMAIL_TOKEN are set)
 ```
 
 ---
@@ -92,11 +92,16 @@ npx wrangler secret put EMAIL_WORKER_TOKEN   # same value as EMAIL_TOKEN above
 npx wrangler deploy
 ```
 
-Precedence in the main Worker: `EMAIL` service binding → `EMAIL_WORKER_URL` + `EMAIL_WORKER_TOKEN` (Gmail relay over HTTPS) → `RESEND_API_KEY` + `EMAIL_FROM` (Resend) → email disabled. Set one, not all. Osler's own `EMAIL_FROM` is not used on the Gmail path — mail is sent from the Gmail address (optionally with a display name via this worker's `FROM_NAME` secret).
+Precedence in the main Worker: native Cloudflare Email Sending (`EMAIL_SEND` + `EMAIL_FROM`) → `EMAIL` service binding + `EMAIL_WORKER_TOKEN` → `EMAIL_WORKER_URL` + `EMAIL_WORKER_TOKEN` (Gmail relay over HTTPS) → `RESEND_API_KEY` + `EMAIL_FROM` (Resend) → email disabled. The binding needs the shared token too — this relay checks it on every path, so a binding without one is not a configured provider. With no provider explicitly selected in the instance config (`worker.email.provider`), configuring two providers is real redundancy: a transient failure (timeout, 429, 5xx, rejected credential) falls through to the next one. An explicit selection is honoured alone. Osler's own `EMAIL_FROM` is not used on the Gmail path — mail is sent from the Gmail address (optionally with a display name via this worker's `FROM_NAME` secret).
 
 **Abuse guards.** The relay enforces in-isolate rate limits — 30 sends/minute
-globally, 3 sends/10-minutes per recipient — so a leaked token cannot burn
-through Gmail's ~500/day budget in one burst. Every send attempt is also
+globally for single sends, 3 sends/10-minutes per recipient (case-insensitive),
+and a 600/hour ceiling on batch fan-out — so a leaked token cannot burn
+through Gmail's ~500/day budget in one burst. `EMAIL_TOKEN` must be at least
+16 characters; the relay refuses to send with a shorter one. Sends carry an
+idempotency key from the main Worker: a retry of a message that already
+delivered is answered from a 10-minute in-isolate cache instead of mailing
+twice. Every send attempt is also
 recorded by the main Worker in its `email_log` D1 table (recipient, subject,
 provider, outcome — never bodies or links) and visible in the admin panel at
 **Admin → Email**, alongside provider status, relay health, delivery stats,
@@ -128,7 +133,7 @@ Then in the app: request a password reset for an existing account — the brande
 
 | Route | Auth | Purpose |
 | --- | --- | --- |
-| `GET /health` | none | Liveness + sender address (no secrets) |
+| `GET /health` | none | Liveness + configured check (`{"ok":true}`, or 503 until Gmail credentials and a 16+ char token are set). Never returns the sender address. |
 | `POST /send` | `Bearer EMAIL_TOKEN` | `{ to, subject, text, html? }` → `{ sent: true }` |
 | `POST /batch` | `Bearer EMAIL_TOKEN` | `{ messages: [{to, subject, text, html?}] }` (max 50) → `{ sent, total, results: [{to, sent, error?}] }` — up to 50 messages over ONE SMTP session (one socket, one AUTH). Built for the main worker's exam-release fan-out: one batch call = one subrequest instead of 50. A message that fails mid-session is RSET; if the session is wedged it is transparently replaced before the next message. Per-recipient rate limits still apply; the per-minute global cap does not (a release is a legitimate burst — the per-recipient guard is what bounds a leaked token's blast radius). |
 

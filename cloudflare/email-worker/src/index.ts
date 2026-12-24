@@ -23,6 +23,7 @@
 
 import { connect } from "cloudflare:sockets";
 import { relayAuthFailure } from "./auth";
+import { alreadyDelivered, rememberDelivered } from "./idempotency";
 
 export interface Env {
   /** Gmail address to send from (e.g. you@gmail.com). */
@@ -49,26 +50,31 @@ const MAX_BODY_BYTES = 1_000_000;
 // the blast radius of every failure mode.
 const GLOBAL_LIMIT_PER_MIN = 30;
 const PER_RECIPIENT_LIMIT_PER_10MIN = 3;
+/** Finite ceiling for batch fan-out: one exam release is at most ~500
+ *  messages, so 600/hour leaves a legitimate release untouched while a
+ *  leaked token can no longer burn Gmail's whole ~500/day budget in ten
+ *  /batch calls inside a minute. Isolate-scoped like the rest. */
+const BATCH_LIMIT_PER_HOUR = 600;
 const rateState = {
   windowStart: 0,
   globalCount: 0,
   perTo: new Map<string, number[]>(),
+  batchWindowStart: 0,
+  batchCount: 0,
 };
 
-function rateLimited(to: string): boolean {
-  const nowMs = Date.now();
-  if (nowMs - rateState.windowStart >= 60_000) {
-    rateState.windowStart = nowMs;
-    rateState.globalCount = 0;
+/** Per-recipient guard, keyed on the lowercased address — "Student@x" and
+ *  "student@x" are one inbox and must share one budget. Records the attempt
+ *  only when it is allowed. */
+function recipientLimited(to: string, nowMs: number): boolean {
+  const key = to.toLowerCase();
+  const list = (rateState.perTo.get(key) ?? []).filter((t) => nowMs - t < 600_000);
+  if (list.length >= PER_RECIPIENT_LIMIT_PER_10MIN) {
+    rateState.perTo.set(key, list);
+    return true;
   }
-  if (rateState.globalCount >= GLOBAL_LIMIT_PER_MIN) return true;
-
-  const list = (rateState.perTo.get(to) ?? []).filter((t) => nowMs - t < 600_000);
-  if (list.length >= PER_RECIPIENT_LIMIT_PER_10MIN) return true;
-
-  rateState.globalCount += 1;
   list.push(nowMs);
-  rateState.perTo.set(to, list);
+  rateState.perTo.set(key, list);
   if (rateState.perTo.size > 1000) {
     for (const [addr, ts] of rateState.perTo) {
       if (ts.every((t) => nowMs - t >= 600_000)) rateState.perTo.delete(addr);
@@ -77,28 +83,38 @@ function rateLimited(to: string): boolean {
   return false;
 }
 
+function rateLimited(to: string): boolean {
+  const nowMs = Date.now();
+  if (nowMs - rateState.windowStart >= 60_000) {
+    rateState.windowStart = nowMs;
+    rateState.globalCount = 0;
+  }
+  if (rateState.globalCount >= GLOBAL_LIMIT_PER_MIN) return true;
+  if (recipientLimited(to, nowMs)) return true;
+  rateState.globalCount += 1;
+  return false;
+}
+
 /** Batch variant of the rate limiter: a release fan-out is a LEGITIMATE
  *  burst (an admin released grades), so the per-minute global cap must not
  *  throttle message 31 of a 50-student batch — but the per-recipient guard
- *  stays, which is what actually bounds a leaked token's blast radius per
- *  address. Global counts still accumulate, so single sends after a batch
- *  respect the remaining per-minute budget. */
+ *  stays, and a finite hourly ceiling bounds what a leaked token can burn
+ *  through /batch. Global counts still accumulate, so single sends after a
+ *  batch respect the remaining per-minute budget. */
 function rateLimitedBatch(to: string): boolean {
   const nowMs = Date.now();
   if (nowMs - rateState.windowStart >= 60_000) {
     rateState.windowStart = nowMs;
     rateState.globalCount = 0;
   }
-  const list = (rateState.perTo.get(to) ?? []).filter((t) => nowMs - t < 600_000);
-  if (list.length >= PER_RECIPIENT_LIMIT_PER_10MIN) return true;
-  rateState.globalCount += 1;
-  list.push(nowMs);
-  rateState.perTo.set(to, list);
-  if (rateState.perTo.size > 1000) {
-    for (const [addr, ts] of rateState.perTo) {
-      if (ts.every((t) => nowMs - t >= 600_000)) rateState.perTo.delete(addr);
-    }
+  if (nowMs - rateState.batchWindowStart >= 3_600_000) {
+    rateState.batchWindowStart = nowMs;
+    rateState.batchCount = 0;
   }
+  if (rateState.batchCount >= BATCH_LIMIT_PER_HOUR) return true;
+  if (recipientLimited(to, nowMs)) return true;
+  rateState.globalCount += 1;
+  rateState.batchCount += 1;
   return false;
 }
 
@@ -122,6 +138,11 @@ function makeConn(socket: SmtpSocket): SmtpConn {
 /** Read one complete SMTP reply. Keeps a text buffer across chunks and only
  *  returns once the last complete line is a terminator (`250 OK`), not a
  *  continuation (`250-PIPELINING`). */
+/** A stalled Gmail reply must not hang the request (and the auth flow
+ *  waiting on it) forever: every reply read is bounded, and a timeout
+ *  surfaces as a 502 the caller can retry/fall back from. */
+const SMTP_REPLY_TIMEOUT_MS = 20_000;
+
 function makeReplyReader(conn: SmtpConn) {
   let buf = "";
   return async function readReply(): Promise<string> {
@@ -135,7 +156,13 @@ function makeReplyReader(conn: SmtpConn) {
           return complete;
         }
       }
-      const { value, done } = await conn.reader.read();
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const { value, done } = await Promise.race([
+        conn.reader.read(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("SMTP reply timed out")), SMTP_REPLY_TIMEOUT_MS);
+        }),
+      ]).finally(() => clearTimeout(timer));
       if (done) throw new Error(`SMTP connection closed mid-reply (got: ${buf.slice(0, 200)})`);
       buf += decoder.decode(value, { stream: true });
     }
@@ -231,20 +258,26 @@ async function handleSend(request: Request, env: Env): Promise<Response> {
   }
 
   const to = cleanAddress(payload.to);
-  const subject = typeof payload.subject === "string" ? payload.subject.slice(0, 500) : "";
+  const subject = typeof payload.subject === "string" ? payload.subject.replace(/[\r\n]+/g, " ").slice(0, 500) : "";
   const text = typeof payload.text === "string" ? payload.text.slice(0, MAX_BODY_BYTES) : "";
   const html = typeof payload.html === "string" ? payload.html.slice(0, MAX_BODY_BYTES) : undefined;
   if (!to || !subject || (!text && !html)) {
     return Response.json({ error: "Missing or invalid fields: to, subject, text/html" }, { status: 400 });
   }
-  if (rateLimited(to)) {
-    return Response.json({ error: "Rate limit exceeded — retry later" }, { status: 429 });
+  // A retry of a message that already delivered answers from the
+  // idempotency cache — before the rate limiter, so a retry never spends
+  // the recipient's budget twice for one mail.
+  const idempotencyKey = request.headers.get("idempotency-key");
+  if (alreadyDelivered(idempotencyKey)) {
+    return Response.json({ sent: true, deduped: true });
   }
-
   const message = buildMessage(env, to, subject, text || html!.replace(/<[^>]+>/g, " "), html);
   const messageBytes = encoder.encode(message);
   if (messageBytes.length > 25_000_000) {
     return Response.json({ error: "Message too large" }, { status: 413 });
+  }
+  if (rateLimited(to)) {
+    return Response.json({ error: "Rate limit exceeded — retry later" }, { status: 429 });
   }
 
   let conn: SmtpConn | null = null;
@@ -252,6 +285,7 @@ async function handleSend(request: Request, env: Env): Promise<Response> {
     const session = await openSession(env);
     conn = session.conn;
     await sendOneMessage(session, env, to, message);
+    rememberDelivered(idempotencyKey);
     await closeSession(session);
     return Response.json({ sent: true });
   } catch (error) {
@@ -365,29 +399,41 @@ async function handleBatch(request: Request, env: Env): Promise<Response> {
     to: string | null;
     message: string | null;
     error: string | null;
+    idempotencyKey: string | null;
+    deduped?: boolean;
   }
   const planned: Planned[] = list.map((raw, index) => {
-    const m = (raw ?? {}) as { to?: unknown; subject?: unknown; text?: unknown; html?: unknown };
+    const m = (raw ?? {}) as { to?: unknown; subject?: unknown; text?: unknown; html?: unknown; idempotencyKey?: unknown };
+    const idempotencyKey = typeof m.idempotencyKey === "string" && m.idempotencyKey ? m.idempotencyKey : null;
     const to = cleanAddress(m.to);
-    const subject = typeof m.subject === "string" ? m.subject.slice(0, 500) : "";
+    const subject = typeof m.subject === "string" ? m.subject.replace(/[\r\n]+/g, " ").slice(0, 500) : "";
     const text = typeof m.text === "string" ? m.text.slice(0, MAX_BODY_BYTES) : "";
     const html = typeof m.html === "string" ? m.html.slice(0, MAX_BODY_BYTES) : undefined;
     if (!to || !subject || (!text && !html)) {
-      return { index, to: null, message: null, error: "invalid fields" };
+      return { index, to: null, message: null, error: "invalid fields", idempotencyKey };
     }
-    if (rateLimitedBatch(to)) {
-      return { index, to: null, message: null, error: "rate limited" };
+    // Already delivered under this key (a queue retry): report sent without
+    // sending again or spending rate-limit budget.
+    if (alreadyDelivered(idempotencyKey)) {
+      return { index, to, message: null, error: null, idempotencyKey, deduped: true };
     }
     const message = buildMessage(env, to, subject, text || html!.replace(/<[^>]+>/g, " "), html);
     if (encoder.encode(message).length > 25_000_000) {
-      return { index, to: null, message: null, error: "message too large" };
+      return { index, to: null, message: null, error: "message too large", idempotencyKey };
     }
-    return { index, to, message, error: null };
+    if (rateLimitedBatch(to)) {
+      return { index, to: null, message: null, error: "rate limited", idempotencyKey };
+    }
+    return { index, to, message, error: null, idempotencyKey };
   });
 
   const results: Array<{ to: string | null; sent: boolean; error?: string }> = list.map(() => ({ to: null, sent: false, error: "not attempted" }));
   let session: Session | null = null;
   for (const p of planned) {
+    if (p.deduped) {
+      results[p.index] = { to: p.to, sent: true };
+      continue;
+    }
     if (!p.to || !p.message) {
       results[p.index] = { to: p.to, sent: false, error: p.error ?? "invalid" };
       continue;
@@ -395,6 +441,7 @@ async function handleBatch(request: Request, env: Env): Promise<Response> {
     try {
       if (!session) session = await openSession(env);
       await sendOneMessage(session, env, p.to, p.message);
+      rememberDelivered(p.idempotencyKey);
       results[p.index] = { to: p.to, sent: true };
     } catch (error) {
       results[p.index] = { to: p.to, sent: false, error: String(error).slice(0, 300) };
@@ -421,7 +468,11 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") {
-      return Response.json({ ok: true, from: env.GMAIL_USER ?? null });
+      // Unauthenticated, so it must not leak the Gmail address (a phishing
+      // and spam target) — and "ok" must mean the relay can actually send,
+      // not merely that the worker is up.
+      const configured = Boolean(env.GMAIL_USER && env.GMAIL_APP_PASSWORD && (env.EMAIL_TOKEN ?? "").trim().length >= 16);
+      return Response.json({ ok: configured }, { status: configured ? 200 : 503 });
     }
     if (request.method === "POST" && url.pathname === "/send") {
       return handleSend(request, env);

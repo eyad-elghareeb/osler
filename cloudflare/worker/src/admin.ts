@@ -541,7 +541,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     // an arbitrary recipient is acceptable — but the format is still
     // validated to keep junk payloads out of the delivery log.
     if (request.method === "POST" && path === "/v1/admin/email/test") {
-      if (!emailProviderReady(env) || !env.APP_ORIGIN) return json({ error: "Email is not configured" }, 400, origin, log);
+      if (!emailProviderReady(emailEnv(env)) || !env.APP_ORIGIN) return json({ error: "Email is not configured" }, 400, origin, log);
       let to: string | null = session.user.email;
       try {
         const body = (await readBodyOrNull(request)) as { to?: unknown } | null;
@@ -576,11 +576,11 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
         (async () => {
           try {
             if (env.EMAIL) {
-              const r = await env.EMAIL.fetch("https://osler-email/health");
+              const r = await env.EMAIL.fetch("https://osler-email/health", { signal: AbortSignal.timeout(5000) });
               return { ok: r.ok, status: r.status };
             }
             if (env.EMAIL_WORKER_URL) {
-              const r = await fetch(`${env.EMAIL_WORKER_URL.replace(/\/$/, "")}/health`, { signal: AbortSignal.timeout(5000) });
+              const r = await fetch(`${env.EMAIL_WORKER_URL.trim().replace(/\/+$/, "")}/health`, { signal: AbortSignal.timeout(5000), redirect: "manual" });
               return { ok: r.ok, status: r.status };
             }
           } catch {
@@ -591,11 +591,11 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       ]);
       return json({
         provider: {
-          mode: emailProviderName(env),
+          mode: emailProviderName(emailEnv(env)),
           binding: !!env.EMAIL,
           relayUrl: env.EMAIL_WORKER_URL ?? null,
           resendConfigured: !!(env.RESEND_API_KEY && env.EMAIL_FROM),
-          ready: emailProviderReady(env),
+          ready: emailProviderReady(emailEnv(env)),
         },
         relayHealth,
         stats: {
@@ -3647,6 +3647,24 @@ function parseAuditDetail(raw: unknown): unknown {
         if (!CONFIG_KEYS.has(key)) return json({ error: `Unknown config section: ${key}` }, 400, origin, log);
       }
       if (jsonDepth(text) > 16) return json({ error: "Config is too deeply nested" }, 400, origin, log);
+      // worker.email.provider selects the delivery provider. A typo used to
+      // be silently read as "unset", so mail went out through a different
+      // provider (and From address) than the operator picked, with no error
+      // anywhere. Reject unknown values at the write; the read side stays
+      // lenient for configs stored before this check existed.
+      const emailSection = (body as Record<string, unknown>).worker;
+      if (emailSection && typeof emailSection === "object" && !Array.isArray(emailSection)) {
+        const email = (emailSection as Record<string, unknown>).email;
+        if (email !== undefined) {
+          const provider = email && typeof email === "object" && !Array.isArray(email)
+            ? (email as Record<string, unknown>).provider
+            : email;
+          if (provider !== undefined && provider !== null && provider !== "" &&
+              !(typeof provider === "string" && ["cloudflare", "binding", "relay", "resend"].includes(provider.trim().toLowerCase()))) {
+            return json({ error: "Invalid worker.email.provider: use cloudflare, binding, relay or resend" }, 400, origin, log);
+          }
+        }
+      }
       // contentOrder is written by the Studio with plain integer ranks, but a
       // raw admin PUT can send anything. Bound it here as well as in the
       // client's mergeConfig so a hostile map cannot bloat the shared config.

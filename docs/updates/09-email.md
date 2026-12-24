@@ -49,3 +49,50 @@ No mail has been sent through a real domain from this code. The provider selecti
 the precedence and the refusal paths are tested (`test:email-provider`); the
 Cloudflare `send_email` binding has never carried a real message, and Resend has not
 been exercised in this range.
+
+## Provider optimisation pass
+
+Timeouts, retry, fallback and honest readiness, across all four providers:
+
+- **Every provider fetch has a timeout** (10s single, 30s Resend batch, 120s
+  relay batch — 50 sequential SMTP transactions), and every SMTP reply read
+  in the relay is bounded at 20s. A hung provider no longer hangs the auth
+  request that triggered the mail.
+- **One idempotent retry** on transient failures: Resend via its
+  `Idempotency-Key`, the relay via a 10-minute in-isolate dedupe cache keyed
+  by the caller's `Idempotency-Key` (per message in `/batch`, so queue
+  retries dedupe too). Relay 429 is not retried — it is the relay's own
+  limiter. The native Cloudflare binding is not retried (no idempotency).
+- **Fallback in auto mode only.** With no `worker.email.provider` selection,
+  every fully configured provider is a candidate in precedence order; a
+  transient failure tries the next, and batch sends retry only the failed
+  messages through it. An explicit selection is still honoured alone, and a
+  definitive rejection (400/422) never falls through.
+- **Readiness means sendable.** The service binding now requires
+  `EMAIL_WORKER_TOKEN` (the relay always checked it, so a tokenless binding
+  counted as ready and failed every send, shadowing working providers).
+  `EMAIL_FROM` must parse (display-name form accepted, bare address used for
+  the native binding), the relay URL must be a clean https origin (loopback
+  http allowed for local dev; no userinfo/query/fragment, redirects never
+  followed with the bearer token), and whitespace-only secrets are unset.
+  Nothing configured reports mode `none`, not `resend`.
+- **Selection is honoured everywhere**: exam-release mail and the queue
+  consumer resolve `worker.email.provider` (the consumer refreshes the
+  cached config first), admin/index readiness is selection-aware, and the
+  config PUT rejects an unknown provider value instead of silently reading
+  a typo as "unset".
+- **Queue**: enqueueing chunks at the 100-message `sendBatch` limit and
+  reports a partial count (only the remainder goes inline, nobody is mailed
+  twice); the consumer retries exactly the failed jobs and acks the rest,
+  instead of acking everything. A batch with no usable provider logs every
+  message as failed instead of dropping it silently. Identical copies in
+  one batch are sent once.
+- **Per-account resend cooldown** (60s) on password-reset and verification
+  mail, enforced in the token INSERT like login codes: a mail-bomb no longer
+  invalidates the link already in the inbox or spends provider quota. The
+  previous reset link is revoked only after the new one is delivered.
+- **Relay hardening**: `/health` no longer returns the Gmail address and
+  reports `ok:false`/503 until actually configured; `EMAIL_TOKEN` under 16
+  characters refuses to send; batch fan-out has a 600/hour ceiling;
+  per-recipient limits key on the lowercased address; provider error bodies
+  (secret-scrubbed, truncated) land in `email_log` instead of a bare status.

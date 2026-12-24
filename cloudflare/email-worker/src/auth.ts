@@ -39,8 +39,12 @@ export function relayAuthFailure(
   log: (message: string) => void = (message) => console.error(message),
 ): Response | null {
   const secret = (env.EMAIL_TOKEN ?? "").trim();
-  if (!secret) {
-    log("email relay: EMAIL_TOKEN is not configured — refusing to send");
+  // A short token is a guessable token: this bearer is the only thing
+  // between the public internet and the operator's Gmail account, and the
+  // documented setup generates 32 random bytes. Refuse to run with less
+  // than 16 characters rather than relay on a password someone chose.
+  if (secret.length < 16) {
+    log("email relay: EMAIL_TOKEN is not configured (or shorter than 16 characters) — refusing to send");
     return Response.json({ error: "Relay is not configured" }, { status: 500 });
   }
   const auth = request.headers.get("authorization") ?? "";

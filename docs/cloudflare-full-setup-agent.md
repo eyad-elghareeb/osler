@@ -814,7 +814,7 @@ Full walkthrough: [`cloudflare/email-worker/README.md`](../cloudflare/email-work
 
 **Expect:** relay health answers
 `curl https://osler-email.<account>.workers.dev/health` →
-`{"ok":true,"from":"<their gmail>"}` (the relay ships without
+`{"ok":true}` (503 `{"ok":false}` until the Gmail credentials and a 16+ character token are set; the address is never returned) (the relay ships without
 `workers_dev = false`, so it has a public hostname; with the service
 binding it does not need one for the main Worker to reach it).
 **Verify:** Admin → Email shows the provider configured; "Send test

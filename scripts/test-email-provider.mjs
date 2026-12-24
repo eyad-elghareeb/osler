@@ -16,7 +16,8 @@
  *    cohort map follow: a value nobody meant must not change delivery.
  * 3. **A selection is honoured, and only that provider.** Selecting Cloudflare
  *    with only Resend configured is a misconfiguration to report, not a reason
- *    to send from a different address.
+ *    to send from a different address. With NO selection, every configured
+ *    provider is a candidate and a transient failure falls through.
  * 4. **The binding call is the documented shape.** to, from, subject, text,
  *    html — and the same confirmation template the relay sends, byte for byte.
  * 5. **A provider error keeps its code.** E_RECIPIENT_PLAN_RESTRICTED and
@@ -52,7 +53,7 @@ function equal(name, actual, expected) {
 }
 
 const CF = { EMAIL_SEND: { send: async () => ({ messageId: "cf-1" }) }, EMAIL_FROM: "no-reply@school.edu" };
-const BINDING = { EMAIL: { fetch: async () => new Response("{}", { status: 200 }) }, EMAIL_FROM: "no-reply@school.edu" };
+const BINDING = { EMAIL: { fetch: async () => new Response("{}", { status: 200 }) }, EMAIL_WORKER_TOKEN: "tok", EMAIL_FROM: "no-reply@school.edu" };
 const RELAY = { EMAIL_WORKER_URL: "https://relay.example.workers.dev", EMAIL_WORKER_TOKEN: "t" };
 const RESEND = { RESEND_API_KEY: "rk", EMAIL_FROM: "no-reply@school.edu" };
 
@@ -154,13 +155,33 @@ try {
   globalThis.fetch = realFetch;
 }
 
+/* ── 5b. Auto mode: fallback candidates, honest readiness ───────────────── */
+
+equal("auto mode lists every configured provider in precedence order",
+  email.resolveEmailProviders({ ...CF, ...RELAY, ...RESEND }), ["cloudflare", "relay", "resend"]);
+equal("a selection lists only itself",
+  email.resolveEmailProviders({ ...CF, ...RELAY, EMAIL_PROVIDER: "relay" }), ["relay"]);
+equal("a binding without the shared token is not a provider",
+  email.resolveEmailProvider({ EMAIL: { fetch: async () => new Response("{}") }, ...RESEND }), "resend");
+equal("nothing configured reports none, not resend", email.emailProviderName({}), "none");
+equal("a malformed From is not configured",
+  email.resolveEmailProvider({ RESEND_API_KEY: "k", EMAIL_FROM: "not an address" }), null);
+equal("a display-name From parses for the native binding",
+  email.resolveEmailProvider({ ...CF, EMAIL_FROM: "Osler <no-reply@school.edu>" }), "cloudflare");
+equal("a non-https relay URL is not configured",
+  email.resolveEmailProvider({ EMAIL_WORKER_URL: "http://relay.example.com", EMAIL_WORKER_TOKEN: "t" }), null);
+equal("a relay URL with userinfo is not configured",
+  email.resolveEmailProvider({ EMAIL_WORKER_URL: "https://user:pass@relay.example.com", EMAIL_WORKER_TOKEN: "t" }), null);
+
 /* ── 6. Every send in the Worker goes through the resolved choice ───────── */
 
 const worker = readWorkerSources();
 const sendSites = worker.match(/sendEmail\(env,/g) ?? [];
 equal("no send bypasses the resolved provider", sendSites.length, 0);
 check("the worker resolves the selection from the cached config", worker.includes("EMAIL_PROVIDER: emailProviderChoice()"));
-check("the queue consumer resolves it too", worker.includes("sendEmailBatch({ ...emailEnv(env), EMAIL_QUEUE_BYPASS: true }"));
+check("the queue consumer resolves it too", worker.includes("{ ...emailEnv(env), EMAIL_QUEUE_BYPASS: true }"));
+check("the queue consumer refreshes the selection first", worker.includes("await refreshWorkerPlan(env);\n    try {\n      const result = await sendEmailBatch("));
+check("exam release mail resolves the selection too", worker.includes("emailEnv(ctx.env)"));
 
 const plan = readFileSync("cloudflare/worker/src/worker-plan.ts", "utf8");
 check("the selection is parsed from worker.email", plan.includes("parseEmailProvider(cfg?.worker?.email)"));

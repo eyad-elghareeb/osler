@@ -20,14 +20,14 @@ describe("native Cloudflare Email Sending provider", () => {
     expect(emailProviderName({ EMAIL_SEND: base.EMAIL_SEND })).not.toBe("cloudflare");
   });
 
-  it("sends each message via the binding and logs one D1 batch per chunk", async () => {
+  it("sends each message via the binding and logs in D1 batches of 50", async () => {
     const send = vi.fn(async () => ({ messageId: "m-1" }));
     const database = db();
     const messages = Array.from({ length: 26 }, (_, i) => ({ to: `u${i}@example.com`, subject: "s", text: "t", html: "h" }));
     await sendEmailBatch({ EMAIL_SEND: { send }, EMAIL_FROM: "no-reply@example.com" }, database, messages);
     expect(send).toHaveBeenCalledTimes(26);
     expect(send.mock.calls[0][0]).toMatchObject({ from: "no-reply@example.com", to: "u0@example.com" });
-    expect(database.batch).toHaveBeenCalledTimes(2);
+    expect(database.batch).toHaveBeenCalledTimes(1);
   });
 
   it("a provider failure is logged per message and does not throw", async () => {
@@ -35,7 +35,9 @@ describe("native Cloudflare Email Sending provider", () => {
     const database = db();
     const rendered = passwordResetEmail("https://example.com/reset");
     const msg = { to: "u@example.com", subject: "Reset your password", text: rendered.text, html: rendered.html };
-    await expect(sendEmailBatch({ EMAIL_SEND: { send }, EMAIL_FROM: "no-reply@example.com" }, database, [msg])).resolves.toBeUndefined();
+    const result = await sendEmailBatch({ EMAIL_SEND: { send }, EMAIL_FROM: "no-reply@example.com" }, database, [msg]);
+    expect(result.sent).toBe(0);
+    expect(result.failed).toEqual([msg]);
     expect(send).toHaveBeenCalledOnce();
     expect(send.mock.calls[0][0]).toMatchObject({ to: "u@example.com", subject: "Reset your password", from: "no-reply@example.com" });
     expect(database.batch).toHaveBeenCalledOnce();

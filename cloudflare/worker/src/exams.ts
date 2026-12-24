@@ -78,6 +78,7 @@ import { adminCohortScope } from "./admin-cohort";
 
 import { gzipString, gunzipString } from "./sync-docs";
 import { sendEmailBatch, emailProviderReady, examResultsReleasedEmail, type EmailEnv } from "./email";
+import { emailEnv } from "./request-helpers";
 import { MAX_REALTIME_POKE_FANOUT, type UserSyncHub } from "./realtime-hub";
 import type { RateLimitBucket } from "./rate-buckets";
 import { recastCacheScope, requestBodyText } from "./http";
@@ -1252,7 +1253,7 @@ function appOriginOf(ctx: ExamRouteCtx): string {
  *  when no provider is configured or the exam opted out. */
 async function sendReleaseEmails(ctx: ExamRouteCtx, exam: any): Promise<void> {
   if (Number(exam.notify_email ?? 1) !== 1) return;
-  if (!emailProviderReady(ctx.env)) return;
+  if (!emailProviderReady(emailEnv(ctx.env))) return;
   const origin = appOriginOf(ctx);
   if (!origin) return;
   let userIds: string[] = [];
@@ -1272,7 +1273,7 @@ async function sendReleaseEmails(ctx: ExamRouteCtx, exam: any): Promise<void> {
   const subject = exam.title ? `Your Osler exam results are out: ${exam.title}` : "Your Osler exam results are out";
   try {
     await sendEmailBatch(
-      ctx.env,
+      emailEnv(ctx.env),
       ctx.env.DB,
       emails.map((to) => ({ to, subject, text, html })),
     );
