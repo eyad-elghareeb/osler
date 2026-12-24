@@ -192,7 +192,10 @@ export function EpubChaptersPopover({
           <span className="truncate">{label}</span>
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" sideOffset={6} className="w-[min(24rem,calc(100vw-1.5rem))] p-0 overflow-hidden">
+      {/* z-[70]: the article modal that can host this reader sits at
+          z-[60] with a blurred backdrop, and the popover primitive's
+          z-50 left the chapters list behind that blur. */}
+      <PopoverContent align="end" sideOffset={6} className="z-[70] w-[min(24rem,calc(100vw-1.5rem))] p-0 overflow-hidden">
         <ChaptersHeader data={data} fallbackTitle={fallbackTitle} />
         <EpubChapterList data={data} onSelect={(href) => { setOpen(false); onSelect(href); }} className="max-h-[60dvh]" />
       </PopoverContent>

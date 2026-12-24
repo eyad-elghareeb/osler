@@ -999,14 +999,18 @@ export function QBankStudio({
   const [exitConfirmOpen, setExitConfirmOpen] = React.useState(false);
   const [finishConfirmOpen, setFinishConfirmOpen] = React.useState(false);
   const [navOpenMobile, setNavOpenMobile] = React.useState(false);
-  const [articleTree, setArticleTree] = React.useState<ContentTreeNode[]>([]);
+  // null = still loading. The picker must not read the initial empty
+  // tree as "no articles available" while the library fetch is in flight.
+  const [articleTree, setArticleTree] = React.useState<ContentTreeNode[] | null>(null);
 
   React.useEffect(() => {
     (async () => {
       try {
         const [tree, all] = await Promise.all([loadArticleTree(), listAllArticles()]);
         setArticleTree(buildArticleDisplayTree(tree, all));
-      } catch {}
+      } catch {
+        setArticleTree([]);
+      }
     })();
   }, []);
 
@@ -1825,7 +1829,8 @@ export function QBankStudio({
           quizSettingsOpen={quizSettingsOpen}
           notesOpen={notesOpen}
           navOpenMobile={navOpenMobile}
-          articleTree={articleTree}
+          articleTree={articleTree ?? []}
+          articlesLoading={articleTree === null}
           onToggleCalculator={() => setCalculatorOpen((o) => !o)}
           onToggleLabValues={() => setLabValuesOpen((o) => !o)}
           onToggleAiAssistant={() => setAiAssistantOpen((o) => !o)}

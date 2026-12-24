@@ -914,6 +914,7 @@ export const ar = {
     "qbank.session.openArticle": "فتح مقال",
     "qbank.session.articles": "المقالات",
     "qbank.session.noArticles": "لا توجد مقالات متاحة",
+    "qbank.session.loadingArticles": "جارٍ تحميل المقالات…",
     "qbank.session.articlePickerSubtitle": "قراءة مرتبطة بهذا السؤال، ثم المكتبة كلها.",
     "qbank.session.relatedToQuestion": "مرتبط بهذا السؤال",
     "qbank.session.linkedArticle": "مرتبط",

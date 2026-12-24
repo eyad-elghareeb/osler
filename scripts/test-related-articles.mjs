@@ -73,6 +73,22 @@ eq(relatedArticlesFor([], { tags: ["stemi"] }).length, 0, "empty library, no sug
 eq(mergeRelatedArticles(["a"], ["b", "a"], undefined, ["c", ""]), ["a", "b", "c"], "merge dedupes in order");
 eq(mergeRelatedArticles(undefined, []), undefined, "empty merge is undefined");
 
+// The picker distinguishes "library still loading" from "no articles":
+// the tree starts empty and fills in async, so an empty tree alone must
+// not render the empty message (it flashed "No articles available" on
+// the trial before the articles arrived).
+import { readFileSync } from "node:fs";
+const picker = readFileSync("src/components/osler/qbank/article-picker.tsx", "utf8");
+eq(picker.includes("loading && tree.length === 0"), true, "picker shows loading state while tree loads");
+eq(picker.includes('t("qbank.session.loadingArticles")'), true, "picker loading label is i18n");
+const studio = readFileSync("src/components/osler/qbank-studio/index.tsx", "utf8");
+eq(studio.includes("useState<ContentTreeNode[] | null>(null)"), true, "article tree starts in loading state");
+eq(studio.includes("articlesLoading={articleTree === null}"), true, "loading flag reaches the session");
+// The chapters popover must paint above the article modal (z-[60],
+// blurred backdrop) that can host the EPUB reader.
+const chapters = readFileSync("src/components/osler/epub-chapters.tsx", "utf8");
+eq(chapters.includes('className="z-[70] w-[min(24rem'), true, "chapters popover sits above the article modal");
+
 if (failures.length) {
   console.error(`FAIL ${CLAIM}`);
   for (const f of failures) console.error(` - ${f}`);

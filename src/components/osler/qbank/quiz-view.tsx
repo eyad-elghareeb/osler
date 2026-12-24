@@ -178,6 +178,7 @@ export function QuizView({
   notesOpen,
   navOpenMobile,
   articleTree,
+  articlesLoading = false,
   onToggleCalculator,
   onToggleLabValues,
   onToggleAiAssistant,
@@ -222,6 +223,8 @@ export function QuizView({
   notesOpen: boolean;
   navOpenMobile: boolean;
   articleTree: ContentTreeNode[];
+  /** True while the library tree is still loading (it starts empty). */
+  articlesLoading?: boolean;
   onToggleCalculator: () => void;
   onToggleLabValues: () => void;
   onToggleAiAssistant: () => void;
@@ -2455,7 +2458,7 @@ export function QuizView({
                             {t("qbank.session.openArticle")}
                           </div>
                           <div className="max-h-56 overflow-y-auto osler-scroll">
-                            {articleTree.length === 0 ? (
+                            {!articlesLoading && articleTree.length === 0 ? (
                               <p className="px-2 py-2 text-sm text-muted-foreground">
                                 {t("qbank.session.noArticles")}
                               </p>
@@ -2481,6 +2484,7 @@ export function QuizView({
                   open={articlePickerOpen}
                   onOpenChange={setArticlePickerOpen}
                   tree={articleTree}
+                  loading={articlesLoading}
                   related={relatedArticles}
                   onOpenArticle={onOpenArticle}
                 />
