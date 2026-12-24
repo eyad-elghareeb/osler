@@ -26,7 +26,7 @@
 
 import { foldAligned, foldText, closestTerms, fuzzyAnchor, indexText, parseQuery } from "./search-normalise";
 import { buildQidIndex, collectQuestionRefs, qidIndexKey, type QuestionRef } from "./qid-index";
-import { ledgerFrom, opReserve, type OpLedger } from "./backfill-scope";
+import { chargeRowsWritten, ensureWriteLedger, ledgerFrom, opReserve, type OpLedger } from "./backfill-scope";
 import { DEFAULT_COHORT } from "./tenant";
 import { packIdFromContentPath } from "./entitlements";
 
@@ -725,8 +725,13 @@ export interface RefreshResult {
   packs: number;
   documents: number;
   deletedPacks: number;
-  /** False when the op budget ran out; the category stays dirty. */
+  /** False when the op budget or the D1 write cap ran out; the category
+   *  stays dirty and the next pass resumes from the remaining delta. */
   complete: boolean;
+  /** Billed D1 rows this pass wrote, charged to the ledger at the real
+   *  `meta.rows_written`. Bounded by the ledger's write cap: a refresh that
+   *  cannot finish inside it stops partial instead of billing past it. */
+  rowsWritten: number;
   /** Packs that declared more items than the per-pack cap and were indexed
    *  partially. Non-zero means part of those packs is not searchable, and the
    *  state row records it rather than reporting a clean sweep. */
@@ -762,61 +767,138 @@ async function readObject(env: any, key: string): Promise<ObjectRead> {
   }
 }
 
-async function deletePackDocs(db: D1Database, cohort: string, semester: string, category: string, packUid: string): Promise<void> {
-  const semesterSql = semester ? "semester_id = ?" : "semester_id IS NULL";
-  const semesterBinds = semester ? [semester] : [];
-  const ids = await db
-    .prepare(`SELECT id FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ? AND pack_uid = ?`)
-    .bind(cohort, ...semesterBinds, category, packUid)
-    .all<{ id: number }>();
-  const rows = ids.results ?? [];
-  if (!rows.length) return;
-  // FTS rows first, the documents last, once: deleting the documents in the
-  // first chunk (as before, repeated in every chunk) meant a mid-delete
-  // failure left orphan FTS rows that a retry could no longer find, because
-  // the retry's id lookup reads search_docs. This order keeps a failed
-  // delete retryable and drops the redundant per-chunk statement.
-  for (let i = 0; i < rows.length; i += BATCH_SIZE) {
-    const chunk = rows.slice(i, i + BATCH_SIZE);
-    await db.batch(chunk.map((r) => db.prepare(`DELETE FROM search_fts WHERE rowid = ?`).bind(r.id)));
-  }
-  await db
-    .prepare(`DELETE FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ? AND pack_uid = ?`)
-    .bind(cohort, ...semesterBinds, category, packUid)
-    .run();
+/**
+ * Estimated billed rows per document mutation, for checking the write cap
+ * BEFORE a chunk runs. Measured against a real D1: inserting a document
+ * (search_docs row + its indexes + the FTS row) bills ~5 rows, deleting one
+ * ~2. The estimates sit above the measurements so the pre-check errs toward
+ * stopping early; the ledger is then charged the real `meta.rows_written`,
+ * so the accounting itself never relies on the estimate.
+ */
+const DOC_INSERT_ESTIMATE = 6;
+const DOC_UPDATE_ESTIMATE = 6;
+const DOC_DELETE_ESTIMATE = 3;
+
+/** True when one more chunk estimated at `estimate` billed rows fits under
+ *  `writeWall`. A pass that has written nothing yet always runs one chunk:
+ *  a cap smaller than one chunk must still make progress, or the index
+ *  would stay dirty forever without ever moving. */
+function writeChunkFits(ledger: OpLedger, writeWall: number, estimate: number): boolean {
+  const written = ledger.rowsWritten ?? 0;
+  return written === 0 || written + estimate <= writeWall;
 }
 
 /**
- * Replace one pack's documents.
+ * Delete a pack's documents, optionally only the first `maxDocs` of them.
  *
- * Delete-then-insert rather than diff: a pack is small, and a diff would need
- * to prove it handled every field that feeds the index. Ids come back from
- * `last_row_id` so each FTS row is written against its document's rowid.
+ * The bounded form is what the refresh uses for orphan/withdrawn packs: the
+ * remainder stays for the next pass, which finds it again by the same query.
+ * The unbounded form is withdrawal at publish time (`syncPublishedState`),
+ * where leaving a withdrawn stem searchable to save rows is not a trade
+ * this code makes. Returns how many documents were deleted and how many
+ * remain.
  */
-async function replacePackDocs(
+async function deletePackDocs(
   db: D1Database,
   cohort: string,
   semester: string,
   category: string,
   packUid: string,
-  docs: SearchDocInput[],
-  nowMs: number,
-): Promise<number> {
-  await deletePackDocs(db, cohort, semester, category, packUid);
-  if (!docs.length) return 0;
-  try {
-    return await insertPackDocs(db, cohort, semester, category, packUid, docs, nowMs);
-  } catch (error) {
-    // Half a pack is worse than none: a pack that failed to index would
-    // otherwise leave the rows that landed and lose the ones that did not,
-    // and nothing would ever notice. Drop what landed; the next refresh
-    // re-indexes the pack whole.
-    await deletePackDocs(db, cohort, semester, category, packUid).catch(() => {});
-    throw error;
+  opts?: { ledger?: OpLedger; maxDocs?: number },
+): Promise<{ deleted: number; remaining: number }> {
+  const semesterSql = semester ? "semester_id = ?" : "semester_id IS NULL";
+  const semesterBinds = semester ? [semester] : [];
+  const ids = await db
+    .prepare(`SELECT id FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ? AND pack_uid = ? ORDER BY id`)
+    .bind(cohort, ...semesterBinds, category, packUid)
+    .all<{ id: number }>();
+  const rows = ids.results ?? [];
+  const target = opts?.maxDocs == null ? rows : rows.slice(0, Math.max(0, opts.maxDocs));
+  if (!target.length) return { deleted: 0, remaining: rows.length };
+  // FTS rows first, the documents last: deleting the documents first meant a
+  // mid-delete failure left orphan FTS rows that a retry could no longer
+  // find, because the retry's id lookup reads search_docs. This order keeps
+  // a failed delete retryable.
+  for (let i = 0; i < target.length; i += BATCH_SIZE) {
+    const chunk = target.slice(i, i + BATCH_SIZE);
+    const ftsResults = await db.batch(chunk.map((r) => db.prepare(`DELETE FROM search_fts WHERE rowid = ?`).bind(r.id)));
+    if (opts?.ledger) chargeRowsWritten(opts.ledger, ftsResults as any, DOC_DELETE_ESTIMATE);
+    const docResults = await db.batch(chunk.map((r) => db.prepare(`DELETE FROM search_docs WHERE id = ?`).bind(r.id)));
+    if (opts?.ledger) chargeRowsWritten(opts.ledger, docResults as any, DOC_DELETE_ESTIMATE);
   }
+  return { deleted: target.length, remaining: rows.length - target.length };
 }
 
-async function insertPackDocs(
+interface ExistingDoc {
+  id: number;
+  doc_key: string;
+  kind: string;
+  pack_title: string;
+  item_id: string | null;
+  item_index: number | null;
+  lang: string | null;
+  title: string;
+  title_fold: string;
+  snippet: string;
+  fts_title: string | null;
+  fts_body: string | null;
+}
+
+/** One document prepared for comparison and writing: every stored field,
+ *  computed once. The FTS body is part of the comparison — it is the only
+ *  place the indexed body text lives, and skipping it would leave an edited
+ *  explanation searchable under its old words forever. */
+interface PreparedDoc {
+  doc: SearchDocInput;
+  scopedKey: string;
+  titleFold: string;
+  ftsBody: string;
+}
+
+function prepareDoc(cohort: string, semester: string, doc: SearchDocInput): PreparedDoc {
+  return {
+    doc,
+    scopedKey: scopedDocKey(cohort, semester, doc.docKey),
+    titleFold: foldText(doc.title),
+    ftsBody: indexText(`${doc.title} ${doc.body}`),
+  };
+}
+
+function docUnchanged(existing: ExistingDoc, prepared: PreparedDoc): boolean {
+  const { doc } = prepared;
+  return (
+    existing.kind === doc.kind &&
+    existing.pack_title === doc.packTitle &&
+    existing.item_id === doc.itemId &&
+    existing.item_index === doc.itemIndex &&
+    existing.lang === doc.lang &&
+    existing.title === doc.title &&
+    existing.title_fold === prepared.titleFold &&
+    existing.snippet === doc.snippet &&
+    existing.fts_title === prepared.titleFold &&
+    existing.fts_body === prepared.ftsBody
+  );
+}
+
+/**
+ * Bring one pack's documents in step with the pack file, writing only the
+ * delta.
+ *
+ * This used to delete the pack's documents and re-insert them whole, on the
+ * reasoning that a pack is small. A category is not: ~7,800 documents meant
+ * every hourly pass billed ~50K D1 rows written (documents, indexes and FTS
+ * rows, deleted and re-inserted), threw part-way through, never wrote its
+ * state row, and repeated the identical rebuild the next hour. Now an
+ * unchanged document is not touched at all — a steady-state refresh writes
+ * the state row and nothing else — a changed one is updated in place, and
+ * only genuinely new or removed documents are inserted or deleted.
+ *
+ * Mutations run in chunks checked against the ledger's write cap before
+ * each chunk. Stopping mid-pack is safe and resumable: what landed compares
+ * unchanged next pass, so the next pass writes only what is still missing.
+ * `complete` is false when the cap stopped the pack short.
+ */
+async function syncPackDocs(
   db: D1Database,
   cohort: string,
   semester: string,
@@ -824,24 +906,129 @@ async function insertPackDocs(
   packUid: string,
   docs: SearchDocInput[],
   nowMs: number,
-): Promise<number> {
-  void category;
-  void packUid;
-  for (let i = 0; i < docs.length; i += BATCH_SIZE) {
-    const chunk = docs.slice(i, i + BATCH_SIZE);
-    // foldText is pure; the title fold feeds both search_docs.title_fold and
-    // the FTS title column, so compute it once per document, not twice.
-    const titleFolds = chunk.map((doc) => foldText(doc.title));
-    const insert = db
-      .prepare(
-        `INSERT INTO search_docs
-          (doc_key, kind, category, cohort_id, semester_id, pack_uid, pack_title, item_id, item_index, lang, title, title_fold, snippet, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      );
+  ledger: OpLedger,
+  writeWall: number,
+): Promise<{ documents: number; complete: boolean }> {
+  const semesterSql = semester ? "semester_id = ?" : "semester_id IS NULL";
+  const semesterBinds = semester ? [semester] : [];
+  const existingRows = await db
+    .prepare(
+      `SELECT d.id, d.doc_key, d.kind, d.pack_title, d.item_id, d.item_index, d.lang, d.title, d.title_fold, d.snippet,
+              f.title AS fts_title, f.body AS fts_body
+       FROM search_docs d LEFT JOIN search_fts f ON f.rowid = d.id
+       WHERE d.cohort_id = ? AND d.${semesterSql} AND d.category = ? AND d.pack_uid = ?`,
+    )
+    .bind(cohort, ...semesterBinds, category, packUid)
+    .all<ExistingDoc>();
+  const existing = new Map<string, ExistingDoc>();
+  for (const row of existingRows.results ?? []) existing.set(row.doc_key, row);
+
+  // A pack file that repeats an item id produced duplicate doc_keys, which
+  // the old delete-then-insert turned into a UNIQUE failure that emptied the
+  // pack. Last occurrence wins, deterministically.
+  const wanted = new Map<string, PreparedDoc>();
+  for (const doc of docs) {
+    const prepared = prepareDoc(cohort, semester, doc);
+    wanted.set(prepared.scopedKey, prepared);
+  }
+
+  const inserts: PreparedDoc[] = [];
+  const updates: Array<{ id: number; prepared: PreparedDoc }> = [];
+  let unchanged = 0;
+  for (const prepared of wanted.values()) {
+    const row = existing.get(prepared.scopedKey);
+    if (!row) inserts.push(prepared);
+    else if (docUnchanged(row, prepared)) unchanged += 1;
+    else updates.push({ id: row.id, prepared });
+  }
+  const deletes: number[] = [];
+  for (const [key, row] of existing) {
+    if (!wanted.has(key)) deletes.push(row.id);
+  }
+
+  let applied = unchanged;
+  const runChunks = async <T,>(
+    items: T[],
+    estimatePerItem: number,
+    countAsDocuments: boolean,
+    run: (chunk: T[]) => Promise<void>,
+  ): Promise<boolean> => {
+    let i = 0;
+    while (i < items.length) {
+      // Size the chunk to the write budget that is left, so the tail of a
+      // pass spends the cap instead of stopping a whole chunk short of it —
+      // and so a small share still moves at least one document.
+      const remaining = writeWall - (ledger.rowsWritten ?? 0);
+      const affordable = Math.floor(remaining / estimatePerItem);
+      if (affordable <= 0 && (ledger.rowsWritten ?? 0) > 0) return false;
+      const size = Math.min(BATCH_SIZE, Math.max(1, affordable));
+      const chunk = items.slice(i, i + size);
+      if (!writeChunkFits(ledger, writeWall, chunk.length * estimatePerItem)) return false;
+      await run(chunk);
+      if (countAsDocuments) applied += chunk.length;
+      i += chunk.length;
+    }
+    return true;
+  };
+
+  // Deletes first: a removed question stops being searchable even if the
+  // cap then stops the inserts behind it.
+  const deletesDone = await runChunks(deletes, DOC_DELETE_ESTIMATE, false, async (chunk) => {
+    const ftsResults = await db.batch(chunk.map((id) => db.prepare(`DELETE FROM search_fts WHERE rowid = ?`).bind(id)));
+    chargeRowsWritten(ledger, ftsResults as any, DOC_DELETE_ESTIMATE);
+    const docResults = await db.batch(chunk.map((id) => db.prepare(`DELETE FROM search_docs WHERE id = ?`).bind(id)));
+    chargeRowsWritten(ledger, docResults as any, DOC_DELETE_ESTIMATE);
+  });
+  if (!deletesDone) return { documents: applied, complete: false };
+
+  const updatesDone = await runChunks(updates, DOC_UPDATE_ESTIMATE, true, async (chunk) => {
+    const update = db.prepare(
+      `UPDATE search_docs SET kind = ?, pack_title = ?, item_id = ?, item_index = ?, lang = ?, title = ?, title_fold = ?, snippet = ?, updated_at = ?
+       WHERE id = ?`,
+    );
+    const docResults = await db.batch(
+      chunk.map(({ id, prepared }) =>
+        update.bind(
+          prepared.doc.kind,
+          prepared.doc.packTitle,
+          prepared.doc.itemId,
+          prepared.doc.itemIndex,
+          prepared.doc.lang,
+          prepared.doc.title,
+          prepared.titleFold,
+          prepared.doc.snippet,
+          nowMs,
+          id,
+        ),
+      ),
+    );
+    chargeRowsWritten(ledger, docResults as any, DOC_UPDATE_ESTIMATE);
+    // The FTS row is replaced, not updated in place: an UPDATE on an FTS5
+    // table is a delete plus an insert internally, and writing it as one
+    // statement keeps the rowid — and therefore the document — the same.
+    // A document whose FTS row was missing (fts_title null in the diff) is
+    // repaired by the same path.
+    const ftsResults = await db.batch(
+      chunk.map(({ id, prepared }) =>
+        db.prepare(`INSERT OR REPLACE INTO search_fts (rowid, title, body) VALUES (?, ?, ?)`).bind(id, prepared.titleFold, prepared.ftsBody),
+      ),
+    );
+    chargeRowsWritten(ledger, ftsResults as any, DOC_UPDATE_ESTIMATE);
+    const failed = [...(docResults as any[]), ...(ftsResults as any[])].find((r) => r && r.success === false);
+    if (failed) throw new Error(`search index write failed: ${failed.error ?? "unknown"}`);
+  });
+  if (!updatesDone) return { documents: applied, complete: false };
+
+  const insertsDone = await runChunks(inserts, DOC_INSERT_ESTIMATE, true, async (chunk) => {
+    const insert = db.prepare(
+      `INSERT INTO search_docs
+        (doc_key, kind, category, cohort_id, semester_id, pack_uid, pack_title, item_id, item_index, lang, title, title_fold, snippet, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
     const results = await db.batch(
-      chunk.map((doc, index) =>
+      chunk.map(({ doc, scopedKey, titleFold }) =>
         insert.bind(
-          scopedDocKey(cohort, semester, doc.docKey),
+          scopedKey,
           doc.kind,
           doc.category,
           cohort,
@@ -852,26 +1039,29 @@ async function insertPackDocs(
           doc.itemIndex,
           doc.lang,
           doc.title,
-          titleFolds[index],
+          titleFold,
           doc.snippet,
           nowMs,
         ),
       ),
     );
-    const ids = results.map((r) => Number((r.meta as { last_row_id?: number } | undefined)?.last_row_id ?? 0));
+    chargeRowsWritten(ledger, results as any, DOC_INSERT_ESTIMATE);
+    const ids = (results as any[]).map((r) => Number(r?.meta?.last_row_id ?? 0));
     if (ids.some((id) => !id)) throw new Error("search index write returned no row id");
-    const fts = db.prepare(`INSERT INTO search_fts (rowid, title, body) VALUES (?, ?, ?)`);
     const ftsResults = await db.batch(
-      chunk.map((doc, index) =>
-        fts.bind(ids[index] || null, titleFolds[index], indexText(`${doc.title} ${doc.body}`)),
+      chunk.map((prepared, index) =>
+        db.prepare(`INSERT INTO search_fts (rowid, title, body) VALUES (?, ?, ?)`).bind(ids[index], prepared.titleFold, prepared.ftsBody),
       ),
     );
+    chargeRowsWritten(ledger, ftsResults as any, DOC_INSERT_ESTIMATE);
     // A statement that silently did nothing would leave a document with no
     // index row: searchable never, invisible forever. Fail loudly instead.
-    const failed = ftsResults.find((r) => !r.success) ?? results.find((r) => !r.success);
-    if (failed) throw new Error(`search index write failed: ${(failed as { error?: string }).error ?? "unknown"}`);
-  }
-  return docs.length;
+    // The documents that did land stay: the next pass diffs against them
+    // and writes only the rest, which is the resume this design is for.
+    const failed = [...(results as any[]), ...(ftsResults as any[])].find((r) => r && r.success === false);
+    if (failed) throw new Error(`search index write failed: ${failed.error ?? "unknown"}`);
+  });
+  return { documents: applied, complete: insertsDone };
 }
 
 /**
@@ -885,30 +1075,39 @@ async function insertPackDocs(
  *
  * Three endings, kept apart on purpose:
  *   - complete:    every pack indexed, orphans deleted, state clean;
- *   - partial:     the op budget ran out. What landed is real, the category
- *                  stays dirty, and `indexed_at` is NOT moved forward — saying
- *                  "indexed just now" when half the category was skipped is a
- *                  lie the admin panel would repeat;
- *   - failed:      an exception. The previous `indexed_at` and doc count are
- *                  preserved (the rows are still there), the error is recorded,
- *                  and the category stays dirty.
+ *   - partial:     the op budget or the D1 write cap ran out. What landed is
+ *                  real, the category stays dirty, `doc_count` is what
+ *                  actually landed, and `indexed_at` is NOT moved forward —
+ *                  saying "indexed just now" when half the category was
+ *                  skipped is a lie the admin panel would repeat. The next
+ *                  pass diffs against what landed and writes only the rest,
+ *                  so a category too large for one pass completes over
+ *                  several instead of restarting (and re-billing) each time;
+ *   - failed:      an exception. The previous `indexed_at` is preserved, the
+ *                  doc count is recounted from the rows that are actually
+ *                  there, the error is recorded, and the category stays dirty.
  */
 export async function refreshCategory(
   env: any,
   category: string,
-  opts?: { nowMs?: number; ledger?: OpLedger; wall?: number; semester?: string },
+  opts?: { nowMs?: number; ledger?: OpLedger; wall?: number; writeWall?: number; semester?: string },
 ): Promise<RefreshResult> {
   const db = env?.DB as D1Database | undefined;
-  const result: RefreshResult = { category, packs: 0, documents: 0, deletedPacks: 0, complete: true, cappedPacks: 0 };
+  const result: RefreshResult = { category, packs: 0, documents: 0, deletedPacks: 0, complete: true, cappedPacks: 0, rowsWritten: 0 };
   if (!db) return { ...result, complete: false, error: "no_database" };
   if (!env?.CONTENT) return { ...result, complete: false, error: "no_content_storage" };
   const nowMs = opts?.nowMs ?? Date.now();
-  const ledger = opts?.ledger ?? ledgerFrom(env);
+  const ledger = ensureWriteLedger(opts?.ledger ?? ledgerFrom(env), env);
+  const writtenAtStart = ledger.rowsWritten ?? 0;
   const reserve = opReserve(ledger.cap);
   // How far this pass may spend. The default is the ledger's own wall; a
   // caller sweeping several categories passes a smaller one so a single large
   // category cannot eat the whole sweep (see refreshDirtyCategories).
   const wall = opts?.wall ?? ledger.cap - reserve;
+  // The same share, in billed D1 rows written. This is the bound that was
+  // missing: the op ledger counted pack reads, and one pack read could fan
+  // out into thousands of document writes.
+  const writeWall = Math.min(opts?.writeWall ?? Number.POSITIVE_INFINITY, ledger.rowsWriteCap ?? Number.POSITIVE_INFINITY);
   const cohort = cohortOf(env);
   // The slice this pass rebuilds. "" is the batch-wide slice, which a semester
   // publish never marks dirty — if it did, every semester publish would rebuild
@@ -931,22 +1130,47 @@ export async function refreshCategory(
       // nobody publishes, so they go. Leaving them behind a zero count is how a
       // withdrawn pack stayed searchable while the state claimed otherwise.
       const indexed = await db
-        .prepare(`SELECT DISTINCT pack_uid FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ?`)
+        .prepare(`SELECT pack_uid, COUNT(*) AS n FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ? GROUP BY pack_uid`)
         .bind(cohort, ...semesterBinds, category)
-        .all<{ pack_uid: string }>();
+        .all<{ pack_uid: string; n: number }>();
+      // Bounded like every other write in the pass: deleting a whole
+      // category's documents in one hourly run is the same quota burn as
+      // rebuilding it. What the cap defers stays dirty and the next pass
+      // deletes the rest; the query-time publication check keeps withdrawn
+      // packs unsearchable in the meantime.
+      let remainingDocs = 0;
       for (const row of indexed.results ?? []) {
-        await deletePackDocs(db, cohort, semester, category, row.pack_uid);
-        result.deletedPacks += 1;
+        const budgetDocs = Math.floor(Math.max(0, writeWall - (ledger.rowsWritten ?? 0)) / DOC_DELETE_ESTIMATE);
+        if (budgetDocs <= 0 && (ledger.rowsWritten ?? 0) > writtenAtStart) {
+          remainingDocs += Number(row.n ?? 0);
+          continue;
+        }
+        const deleted = await deletePackDocs(db, cohort, semester, category, row.pack_uid, {
+          ledger,
+          maxDocs: budgetDocs > 0 ? budgetDocs : BATCH_SIZE,
+        });
+        if (deleted.deleted > 0) result.deletedPacks += 1;
+        remainingDocs += deleted.remaining;
       }
       // The reference index goes with the documents: left behind, it would
       // keep resolving numbers into packs nobody publishes, and no later
-      // pass would rewrite it while the manifest stays missing. The put
-      // runs before the state write, as on the complete path, so a failure
-      // here leaves the category dirty and the next sweep retries.
+      // pass would rewrite it while the manifest stays missing. It is
+      // cleared even on a partial delete — it names withdrawn packs, which
+      // is a leak, not a freshness lag. The put runs before the state
+      // write, as on the complete path, so a failure here leaves the
+      // category dirty and the next sweep retries.
       ledger.used += 1;
       await clearQidIndex(env, category);
       result.refs = 0;
-      await writeState(db, cohort, semester, category, nowMs, 0, null, false, null, 0);
+      result.rowsWritten = (ledger.rowsWritten ?? 0) - writtenAtStart;
+      if (remainingDocs > 0) {
+        result.complete = false;
+        await writeState(db, cohort, semester, category, previous?.indexed_at ?? null, remainingDocs, "partial", true, null, 0, ledger);
+        result.rowsWritten = (ledger.rowsWritten ?? 0) - writtenAtStart;
+        return result;
+      }
+      await writeState(db, cohort, semester, category, nowMs, 0, null, false, null, 0, ledger);
+      result.rowsWritten = (ledger.rowsWritten ?? 0) - writtenAtStart;
       return result;
     }
     let manifest: any;
@@ -1001,9 +1225,18 @@ export async function refreshCategory(
       });
       if (extracted.capped) result.cappedPacks += 1;
       result.packs += 1;
-      result.documents += await replacePackDocs(db, cohort, semester, category, pack.uid, extracted.docs, nowMs);
+      const synced = await syncPackDocs(db, cohort, semester, category, pack.uid, extracted.docs, nowMs, ledger, writeWall);
+      result.documents += synced.documents;
       refs.push(...collectQuestionRefs(data, pack.path));
       seen.add(pack.uid);
+      if (!synced.complete) {
+        // The write cap stopped this pack short. Stop the pass here rather
+        // than reading further packs whose writes would also be refused:
+        // the category stays dirty, and the next pass diffs against what
+        // landed and writes only the remainder.
+        result.complete = false;
+        break;
+      }
     }
 
     const version = typeof manifest?.version === "number" || typeof manifest?.version === "string" ? String(manifest.version) : null;
@@ -1013,19 +1246,34 @@ export async function refreshCategory(
       .first<{ n: number }>();
 
     if (result.complete) {
-      // Reconcile: documents whose pack is no longer published go.
+      // Reconcile: documents whose pack is no longer published go — bounded
+      // by the same write cap, because an orphan backlog is still billed
+      // rows. A deferred orphan keeps the category dirty (partial below),
+      // and the next pass reaches it after diffing the published packs to
+      // zero writes.
       const indexed = await db
-        .prepare(`SELECT DISTINCT pack_uid FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ?`)
+        .prepare(`SELECT pack_uid, COUNT(*) AS n FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ? GROUP BY pack_uid`)
         .bind(cohort, ...semesterBinds, category)
-        .all<{ pack_uid: string }>();
+        .all<{ pack_uid: string; n: number }>();
       for (const row of indexed.results ?? []) {
         if (seen.has(row.pack_uid)) continue;
-        await deletePackDocs(db, cohort, semester, category, row.pack_uid);
-        result.deletedPacks += 1;
+        const budgetDocs = Math.floor(Math.max(0, writeWall - (ledger.rowsWritten ?? 0)) / DOC_DELETE_ESTIMATE);
+        if (budgetDocs <= 0 && (ledger.rowsWritten ?? 0) > writtenAtStart) {
+          result.complete = false;
+          continue;
+        }
+        const deleted = await deletePackDocs(db, cohort, semester, category, row.pack_uid, {
+          ledger,
+          maxDocs: budgetDocs > 0 ? budgetDocs : BATCH_SIZE,
+        });
+        if (deleted.deleted > 0) result.deletedPacks += 1;
+        if (deleted.remaining > 0) result.complete = false;
       }
+    }
+    if (result.complete) {
       const finalCount = await db
         .prepare(`SELECT COUNT(*) AS n FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ?`)
-        .bind(cohort, category)
+        .bind(cohort, ...semesterBinds, category)
         .first<{ n: number }>();
       // The question-reference index, written only on a pass that reached
       // every pack. A partial index is worse than a stale one: it answers
@@ -1039,19 +1287,34 @@ export async function refreshCategory(
         httpMetadata: { contentType: "application/json" },
       });
       result.refs = Object.keys(index.entries).length;
-      await writeState(db, cohort, semester, category, nowMs, Number(finalCount?.n ?? 0), null, false, version, result.cappedPacks);
+      await writeState(db, cohort, semester, category, nowMs, Number(finalCount?.n ?? 0), null, false, version, result.cappedPacks, ledger);
     } else {
       // Partial: what landed is real, but the category is still stale and the
-      // last complete index time is the honest one to report.
-      await writeState(db, cohort, semester, category, previous?.indexed_at ?? null, Number(count?.n ?? 0), "partial", true, previous?.content_version ?? version, result.cappedPacks);
+      // last complete index time is the honest one to report. The count is
+      // recounted after the writes, so it is what actually landed — the
+      // stuck-at-zero count was how the unbounded rebuild hid its progress.
+      const landed = await db
+        .prepare(`SELECT COUNT(*) AS n FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ?`)
+        .bind(cohort, ...semesterBinds, category)
+        .first<{ n: number }>()
+        .catch(() => count);
+      await writeState(db, cohort, semester, category, previous?.indexed_at ?? null, Number(landed?.n ?? count?.n ?? 0), "partial", true, previous?.content_version ?? version, result.cappedPacks, ledger);
     }
+    result.rowsWritten = (ledger.rowsWritten ?? 0) - writtenAtStart;
     return result;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    // The rows that were there are still there: keep the count and the time the
-    // last complete pass finished, and record why this one did not.
-    await writeState(db, cohort, semester, category, previous?.indexed_at ?? null, previous?.doc_count ?? 0, message, true, previous?.content_version ?? null, Number(previous?.capped_packs ?? 0)).catch(() => {});
-    return { ...result, complete: false, error: message };
+    // The rows that landed are still there, and the next pass diffs against
+    // them. Keep the last complete time, recount what is actually indexed
+    // (falling back to the previous count only if even the recount fails),
+    // record why this pass did not finish, and stay dirty.
+    const landed = await db
+      .prepare(`SELECT COUNT(*) AS n FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ?`)
+      .bind(cohort, ...semesterBinds, category)
+      .first<{ n: number }>()
+      .catch(() => null);
+    await writeState(db, cohort, semester, category, previous?.indexed_at ?? null, Number(landed?.n ?? previous?.doc_count ?? 0), message, true, previous?.content_version ?? null, Number(previous?.capped_packs ?? 0), ledger).catch(() => {});
+    return { ...result, complete: false, error: message, rowsWritten: (ledger.rowsWritten ?? 0) - writtenAtStart };
   }
 }
 
@@ -1115,10 +1378,11 @@ async function writeState(
   dirty: boolean,
   contentVersion: string | null,
   cappedPacks: number = 0,
+  ledger?: OpLedger,
 ): Promise<void> {
   const base = [cohort, semester, category, indexedAt, docCount, dirty ? 1 : 0, lastError, contentVersion];
   if (await searchStateHasCappedPacks(db)) {
-    await db
+    const written = await db
       .prepare(
         `INSERT INTO search_state (cohort_id, semester_id, category, indexed_at, doc_count, dirty, last_error, content_version, capped_packs)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1132,13 +1396,14 @@ async function writeState(
       )
       .bind(...base, cappedPacks)
       .run();
+    if (ledger) chargeRowsWritten(ledger, [written as any]);
     return;
   }
   // An instance that has not applied migration 0036 has no capped_packs
   // column. Reading tolerates that, so writing does too: a Worker deployed
   // before the migration lands must not fail every refresh. The count is
   // simply not recorded until the column exists.
-  await db
+  const written = await db
     .prepare(
       `INSERT INTO search_state (cohort_id, semester_id, category, indexed_at, doc_count, dirty, last_error, content_version)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -1160,7 +1425,7 @@ export async function refreshDirtyCategories(
 ): Promise<RefreshResult[]> {
   const db = env?.DB as D1Database | undefined;
   if (!db) return [];
-  const ledger = opts?.ledger ?? ledgerFrom(env);
+  const ledger = ensureWriteLedger(opts?.ledger ?? ledgerFrom(env), env);
   const reserve = opReserve(ledger.cap);
   const cohort = cohortOf(env);
   let rows: Array<{ semester_id: string; category: string; dirty: number }> = [];
@@ -1185,15 +1450,29 @@ export async function refreshDirtyCategories(
   // share of what is left, so all of them make progress on every run and the
   // per-category rotation in refreshCategory carries each one to the end.
   const share = Math.max(1, Math.floor(Math.max(0, ledger.cap - reserve - ledger.used) / Math.max(1, rows.length)));
+  let remainingRows = rows.length;
   for (const row of rows) {
+    remainingRows -= 1;
     if (!(SEARCH_CATEGORIES as readonly string[]).includes(row.category)) continue;
     if (opts?.categories?.length && !row.dirty) continue;
-    if (ledger.used >= ledger.cap - reserve) {
-      results.push({ category: row.category, packs: 0, documents: 0, deletedPacks: 0, complete: false, cappedPacks: 0, error: "budget" });
+    if (ledger.used >= ledger.cap - reserve || (ledger.rowsWritten ?? 0) >= (ledger.rowsWriteCap ?? Number.POSITIVE_INFINITY)) {
+      // Out of ops or out of write budget: the category stays dirty,
+      // untouched, for the next sweep. Spending a manifest read and a state
+      // write to record that would bill rows to say nothing happened.
+      results.push({ category: row.category, packs: 0, documents: 0, deletedPacks: 0, complete: false, cappedPacks: 0, rowsWritten: 0, error: "budget" });
       continue;
     }
     const wall = Math.min(ledger.used + share, ledger.cap - reserve);
-    results.push(await refreshCategory(env, row.category, { nowMs: opts?.nowMs, ledger, wall, semester: row.semester_id ?? "" }));
+    // The write cap is shared the same way, recomputed from what is left so
+    // a category that needed less than its share hands the rest on, and one
+    // large category cannot spend the whole sweep's rows and starve the
+    // categories behind it every hour.
+    const writeShare = Math.max(
+      1,
+      Math.floor(Math.max(0, (ledger.rowsWriteCap ?? 0) - (ledger.rowsWritten ?? 0)) / (remainingRows + 1)),
+    );
+    const writeWall = (ledger.rowsWritten ?? 0) + writeShare;
+    results.push(await refreshCategory(env, row.category, { nowMs: opts?.nowMs, ledger, wall, writeWall, semester: row.semester_id ?? "" }));
   }
   return results;
 }

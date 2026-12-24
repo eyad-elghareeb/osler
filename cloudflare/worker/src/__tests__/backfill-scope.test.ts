@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { parseBackfillScope, parseCopyPrefix, opBudget, opReserve, ledgerFrom, listingPageCap, copyPageSize, COPY_PAGE_MIN_COST, isBackfillCategory, escapeLike, FREE_SAFE_BUDGET, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS } from "../backfill-scope";
+import { parseBackfillScope, parseCopyPrefix, opBudget, opReserve, ledgerFrom, listingPageCap, copyPageSize, COPY_PAGE_MIN_COST, isBackfillCategory, escapeLike, FREE_SAFE_BUDGET, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, chargeRowsWritten, ensureWriteLedger, searchRowsWriteCap } from "../backfill-scope";
 
 describe("isBackfillCategory", () => {
   // This is the single membership test behind nine route and MCP checks, which
@@ -158,7 +158,9 @@ describe("opBudget / ledgerFrom", () => {
     expect(opBudget({})).toBe(FREE_SAFE_BUDGET);
     expect(opBudget(null)).toBe(FREE_SAFE_BUDGET);
     expect(opBudget(undefined)).toBe(FREE_SAFE_BUDGET);
-    expect(ledgerFrom({})).toEqual({ used: 0, cap: FREE_SAFE_BUDGET });
+    // The ledger carries the D1 write dimension from birth: a ledger without
+    // it is how the search refresh billed ~50K rows an hour unbounded.
+    expect(ledgerFrom({})).toEqual({ used: 0, cap: FREE_SAFE_BUDGET, rowsWritten: 0, rowsWriteCap: 3_000 });
   });
 
   it("reads BULK_OP_BUDGET for paid instances, clamped to sanity", () => {
@@ -316,5 +318,34 @@ describe("backfill registry matching rule", () => {
     expect(existingByPub.get(candidate)).toBeUndefined();
     // …while the file that WAS adopted still matches exactly.
     expect(existingByPub.get("content-files/qbank/chapter-1/pack.json")?.id).toBe("obj-1");
+  });
+});
+
+
+describe("the ledger's D1 write dimension", () => {
+  it("charges the billed rows_written, not the statement count", () => {
+    const ledger = ledgerFrom({});
+    chargeRowsWritten(ledger, [{ meta: { rows_written: 41 } }, { meta: { rows_written: 7 } }]);
+    expect(ledger.rowsWritten).toBe(48);
+  });
+
+  it("charges a fallback for a result with no rows_written instead of zero", () => {
+    const ledger = ledgerFrom({});
+    chargeRowsWritten(ledger, [{}, null, undefined], 6);
+    expect(ledger.rowsWritten).toBe(18);
+  });
+
+  it("fills the write bound in on a caller-built ledger", () => {
+    const ledger = ensureWriteLedger({ used: 0, cap: 40 }, {});
+    expect(ledger.rowsWritten).toBe(0);
+    expect(ledger.rowsWriteCap).toBe(3_000);
+  });
+
+  it("reads SEARCH_ROWS_WRITTEN_PER_PASS, clamped so it cannot reopen the unbounded rebuild", () => {
+    expect(searchRowsWriteCap({ SEARCH_ROWS_WRITTEN_PER_PASS: "5000" })).toBe(5_000);
+    expect(searchRowsWriteCap({ SEARCH_ROWS_WRITTEN_PER_PASS: "999999999" })).toBe(100_000);
+    expect(searchRowsWriteCap({ SEARCH_ROWS_WRITTEN_PER_PASS: "0" })).toBe(100);
+    expect(searchRowsWriteCap({ SEARCH_ROWS_WRITTEN_PER_PASS: "nope" })).toBe(3_000);
+    expect(searchRowsWriteCap(null)).toBe(3_000);
   });
 });
