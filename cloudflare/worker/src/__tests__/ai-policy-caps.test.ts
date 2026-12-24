@@ -152,6 +152,6 @@ describe("AI settings: the document shape", () => {
   it("yields the defaults for a document with no ai section", () => {
     const settings = readAiSettings({ siteName: "Osler" });
     expect(settings.caps).toEqual(DEFAULT_CAPS);
-    expect(settings.providers).toEqual(["deepseek"]);
+    expect(settings.providers).toEqual(["google"]);
   });
 });

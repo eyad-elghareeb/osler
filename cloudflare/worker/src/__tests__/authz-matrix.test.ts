@@ -1514,7 +1514,7 @@ describe("AI routes", () => {
         fetch: async (input: any) => {
           const u = typeof input === "string" ? input : String(input?.url ?? "");
           calls.push(u);
-          if (u.includes("/keys/instance")) return new Response(JSON.stringify({ providers: ["deepseek"] }), { status: 200 });
+          if (u.includes("/keys/instance")) return new Response(JSON.stringify({ providers: ["google"] }), { status: 200 });
           return new Response(JSON.stringify({ ok: true, text: "model answer" }), { status: 200 });
         },
       },

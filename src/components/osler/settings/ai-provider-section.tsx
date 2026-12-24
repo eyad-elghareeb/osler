@@ -39,16 +39,16 @@ import { resetInstanceAiAvailability } from "@/lib/osler/ai-instance";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
-export const AI_PROVIDERS = ["deepseek", "openai", "google", "workers-ai"] as const;
+export const AI_PROVIDERS = ["google", "deepseek", "openai", "workers-ai"] as const;
 
 /** The models the AI worker's catalog ships. Kept in step with
  *  cloudflare/ai-worker/src/catalog.ts: a model that is not there cannot be
  *  called, so offering it here would be a lie. */
 export const AI_MODELS = [
+  "google/gemini-3.5-flash-lite",
   "deepseek/deepseek-flash",
   "deepseek/deepseek-v4-pro",
   "openai/gpt-6-luna",
-  "google/gemini-3.5-flash-lite",
   "workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1214",
 ] as const;
 
@@ -129,7 +129,7 @@ export function AiProviderSettingsSection() {
   const [instanceKeysFailed, setInstanceKeysFailed] = React.useState(false);
   const [usageFailed, setUsageFailed] = React.useState(false);
   const [reloadKey, setReloadKey] = React.useState(0);
-  const [keyProvider, setKeyProvider] = React.useState<string>("deepseek");
+  const [keyProvider, setKeyProvider] = React.useState<string>("google");
   const [keyDraft, setKeyDraft] = React.useState("");
   const [keyBusy, setKeyBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -183,7 +183,7 @@ export function AiProviderSettingsSection() {
     return () => { cancelled = true; };
   }, [reloadKey]);
 
-  const order = ai.providers?.length ? ai.providers : ["deepseek"];
+  const order = ai.providers?.length ? ai.providers : ["google"];
   /** True when the screen holds something the server has not confirmed. */
   const dirty = baseline !== "" && stableJson(ai) !== baseline;
 
@@ -270,7 +270,7 @@ export function AiProviderSettingsSection() {
                     const next = event.target.checked
                       ? [...order, provider]
                       : order.filter((entry) => entry !== provider);
-                    setAi((prev) => ({ ...prev, providers: next.length ? next : ["deepseek"] }));
+                    setAi((prev) => ({ ...prev, providers: next.length ? next : ["google"] }));
                   }}
                 />
               </label>
@@ -290,7 +290,7 @@ export function AiProviderSettingsSection() {
               <div>
                 <Select
                   aria-label={t(`admin.ai.feature.${feature}`)}
-                  value={current.model ?? "deepseek/deepseek-flash"}
+                  value={current.model ?? "google/gemini-3.5-flash-lite"}
                   onValueChange={(value) => setFeature(feature, { model: value })}
                 >
                   <SelectTrigger><SelectValue /></SelectTrigger>
@@ -740,7 +740,7 @@ export function AiKeySettingsSection() {
     spend: { studentUsdToday: number; instanceUsdToday: number; instanceUsdThisMonth: number };
     resetsAt: string;
   } | null>(null);
-  const [provider, setProvider] = React.useState<string>("deepseek");
+  const [provider, setProvider] = React.useState<string>("google");
   const [draft, setDraft] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
