@@ -314,6 +314,24 @@ interface CreateBody {
 /** A bank's paid flag: absent/null/empty is an open bank; anything else must
  *  be a well-formed pack id, the same shape `paidPacks` and plan `packIds`
  *  use, so one grant unlocks the pack and the bank built from it. */
+/**
+ * Run a registry write that names `paid_pack_id`, healing a database that
+ * has not met migration 0049 yet. A Worker deployed ahead of its migrations
+ * must not 500 every bank create/update until an operator runs them; the
+ * column is additive and nullable, so adding it here is the same change the
+ * migration makes. Only the missing-column failure retries — anything else
+ * is the caller's error to surface.
+ */
+async function runBankRegistryWrite(db: D1Database, write: () => Promise<unknown>): Promise<void> {
+  try {
+    await write();
+  } catch (err) {
+    if (!/paid_pack_id/.test(err instanceof Error ? err.message : String(err))) throw err;
+    await db.prepare("ALTER TABLE question_banks ADD COLUMN paid_pack_id TEXT").run().catch(() => {});
+    await write();
+  }
+}
+
 export function parsePaidPackId(value: unknown): { ok: true; value: string | null } | { ok: false } {
   if (value == null || (typeof value === "string" && !value.trim())) return { ok: true, value: null };
   const id = normalizePackId(value);
@@ -399,13 +417,15 @@ async function createBank(ctx: QuestionBankCtx): Promise<Response> {
     cohort_id: scope.cohort,
     paid_pack_id: paid.value,
   };
-  await db
-    .prepare(
-      `INSERT INTO question_banks (id, slug, name, db_binding, table_name, media_prefix, status, created_at, updated_at, created_by, cohort_id, paid_pack_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .bind(row.id, row.slug, row.name, row.db_binding, row.table_name, row.media_prefix, row.status, row.created_at, row.updated_at, row.created_by, row.cohort_id, row.paid_pack_id)
-    .run();
+  await runBankRegistryWrite(db, () =>
+    db
+      .prepare(
+        `INSERT INTO question_banks (id, slug, name, db_binding, table_name, media_prefix, status, created_at, updated_at, created_by, cohort_id, paid_pack_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(row.id, row.slug, row.name, row.db_binding, row.table_name, row.media_prefix, row.status, row.created_at, row.updated_at, row.created_by, row.cohort_id, row.paid_pack_id)
+      .run(),
+  );
   // The table is created with the row, in this order, and the row is removed if
   // the table cannot be made: a registry row that points at no table is worse
   // than a refused create, because it looks like a working empty bank.
@@ -469,10 +489,12 @@ async function updateBank(ctx: QuestionBankCtx, id: string): Promise<Response> {
   // Absent keeps the flag; an explicit null/empty clears it back to open.
   const paid = "paidPackId" in body ? parsePaidPackId(body.paidPackId) : { ok: true as const, value: row.paid_pack_id ?? null };
   if (!paid.ok) return ctx.json({ error: "Paid pack must be a pack id like qbank/cardio", code: "invalid_paid_pack" }, 400, ctx.origin, ctx.log);
-  await db
-    .prepare("UPDATE question_banks SET status = ?, name = ?, paid_pack_id = ?, updated_at = ? WHERE id = ?")
-    .bind(nextStatus, nextName, paid.value, ctx.now(), id)
-    .run();
+  await runBankRegistryWrite(db, () =>
+    db
+      .prepare("UPDATE question_banks SET status = ?, name = ?, paid_pack_id = ?, updated_at = ? WHERE id = ?")
+      .bind(nextStatus, nextName, paid.value, ctx.now(), id)
+      .run(),
+  );
   await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_update", id, { status: nextStatus, paidPackId: paid.value }, ctx.log);
   return ctx.json({ bank: publicBank({ ...row, status: nextStatus, name: nextName, paid_pack_id: paid.value, updated_at: ctx.now() }) }, 200, ctx.origin, ctx.log);
 }
