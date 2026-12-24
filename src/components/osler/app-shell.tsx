@@ -1145,7 +1145,13 @@ function MobileScrollAwayBar({
         // keeps the first row below it), which is what makes the top scroll
         // edge fade mean something. Absolute rather than fixed so it stays
         // inside the shell and cannot escape the view-transition snapshot.
-        "osler-vt-mobile-topbar osler-chrome-surface md:hidden absolute inset-x-0 top-0 z-40 overflow-hidden",
+        // A detached capsule like the bottom tab bar — .osler-mobile-topbar
+        // owns the geometry (top offset folding --osler-top-inset, side
+        // inset, stadium radius, hairline, shadow); inset-x-0 here is the
+        // no-CSS floor. .osler-wco-bar keeps the strip draggable and the
+        // caption controls clear in a narrow Window Controls Overlay window,
+        // where this bar — not the hidden desktop header — owns the top.
+        "osler-vt-mobile-topbar osler-mobile-topbar osler-wco-bar osler-chrome-surface md:hidden absolute inset-x-0 z-40 overflow-hidden",
         // contain scopes the per-frame layout invalidation of the height
         // tween to this subtree; pointer-events-none keeps the collapsed
         // (invisible) content out of hit-testing.
@@ -1153,7 +1159,11 @@ function MobileScrollAwayBar({
         (hidden || immersive) && "pointer-events-none",
       )}
     >
-      <div className="h-13 flex items-center gap-2 px-3 sm:px-4">
+      {/* .osler-titlebar-safe-x reserves the WCO caption-controls column on
+          this row (physical padding-right, only under data-wco) so the user
+          menu never sits under the native buttons. px-4 keeps the logo and
+          avatar clear of the capsule's stadium ends. */}
+      <div className="osler-titlebar-safe-x h-13 flex items-center gap-2 px-4">
         {/* Logo + brand name (name hidden on very narrow screens) */}
         <button
           onClick={() => navigate("dashboard")}
@@ -1174,7 +1184,10 @@ function MobileScrollAwayBar({
         <button
           data-osler-mobile-search=""
           onClick={onSearchOpen}
-          className="flex items-center gap-2 h-9 px-3 flex-1 min-w-0 rounded-md border border-border bg-muted/40 hover:bg-muted/60 transition-colors text-sm text-muted-foreground"
+          // Stadium inside a stadium: the search pill's radius is the
+          // capsule's minus its vertical inset, so the two curves stay
+          // concentric instead of a rounded rect rattling in a pill.
+          className="flex items-center gap-2 h-9 px-3.5 flex-1 min-w-0 rounded-full border border-border bg-muted/40 hover:bg-muted/60 transition-colors text-sm text-muted-foreground"
         >
           <Search className="size-3.5 shrink-0" />
           <span className="flex-1 text-start truncate">{t("common.search")}…</span>
@@ -1186,7 +1199,7 @@ function MobileScrollAwayBar({
             onClick={() => navigate("settings", { section: "account" })}
             aria-label={t("settings.account.syncTitle")}
             title={syncStatus === "synced" ? t("settings.account.syncSynced") : syncStatus === "syncing" ? t("settings.account.syncSyncing") : syncStatus === "error" ? t("settings.account.syncError") : syncStatus === "off" ? t("settings.account.syncOff") : t("settings.account.syncOffline")}
-            className="hidden sm:flex items-center gap-1.5 h-8 px-2 rounded-md border border-border bg-muted/40 hover:bg-muted/60 transition-colors shrink-0"
+            className="hidden sm:flex items-center gap-1.5 h-8 px-2.5 rounded-full border border-border bg-muted/40 hover:bg-muted/60 transition-colors shrink-0"
           >
             <span className={cn("size-2 rounded-full shrink-0", syncStatus === "synced" ? "bg-success" : syncStatus === "syncing" ? "bg-warning animate-pulse" : syncStatus === "error" ? "bg-destructive" : "bg-muted")} />
             <Cloud className="size-3.5 text-muted-foreground" />
@@ -1203,7 +1216,7 @@ function MobileScrollAwayBar({
             onClick={() => haptic("selection")}
             aria-label={t("nav.adminPanel")}
             title={t("nav.adminPanel")}
-            className="osler-touch-target flex items-center justify-center size-8 rounded-lg border border-border bg-muted/40 hover:bg-muted/60 active:bg-muted/80 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
+            className="osler-touch-target flex items-center justify-center size-8 rounded-full border border-border bg-muted/40 hover:bg-muted/60 active:bg-muted/80 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
           >
             <ShieldCheck className="size-3.5 text-primary" />
           </Link>
