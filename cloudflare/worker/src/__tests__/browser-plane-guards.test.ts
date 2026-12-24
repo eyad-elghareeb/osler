@@ -1,7 +1,7 @@
 // Two browser-plane holes, each pinned by the property that closes it.
 //
 // 1. The webhook dispatcher followed redirects. The destination host is vetted
-//    when the hook is SAVED (`isSafeWebhookUrl` refuses localhost, private
+//    when the hook is SAVED (`validWebhookUrl` refuses localhost, private
 //    ranges and numeric IP encodings), and a followed 302 re-targets the
 //    request after that check — a public host can answer `Location:
 //    http://169.254.169.254/` and the Worker would fetch it.
