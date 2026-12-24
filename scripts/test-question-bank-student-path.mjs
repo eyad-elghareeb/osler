@@ -42,7 +42,9 @@ check(/if \(!path\.startsWith\("\/v1\/question-banks"\)\) return null;/.test(stu
 check(!/if \(!ctx\.isAdmin\) return ctx\.json\(\{ error: "Forbidden" \}/.test(studentRoutes), "the student path must not be gated on admin");
 
 // ── what a student may see of a bank ───────────────────────────────────────
-check(/return \{ id: row\.id, slug: row\.slug, name: row\.name, questions: count, available \};/.test(src), "the bank list exposes no binding or table name");
+check(/return \{ id: row\.id, slug: row\.slug, name: row\.name, questions: count, available, paid: !!row\.paid_pack_id \};/.test(src), "the bank list exposes no binding or table name");
+check(/allowedPaidPacks\(ctx, db/.test(src) && /const visible =/.test(src), "a paid bank the caller cannot open is omitted from the list");
+check(/bankPaidRefusal/.test(src) && /pack_requires_purchase/.test(src) && /pack_needs_account/.test(src), "paid questions and answers refuse with the pack codes");
 
 // ── a read that failed is not a bank that is empty ─────────────────────────
 // The class of bug this catches: a failed count rendered as "0 questions", and
