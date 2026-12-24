@@ -239,9 +239,9 @@ ok(/const published = await publishedSets\(env, relevant\);/.test(workerSearch),
 ok(/if \(!published\) \{[\s\S]{0,400}return \{ ok: false/.test(workerSearch), "an unreadable publication state fails the search instead of serving it");
 ok(/const sets = visibleSets\(published, access\.blockedPacks/.test(workerSearch), "the packs this caller cannot open are taken out of the published set before the query runs");
 ok((workerSearch.match(/\$\{filter\.sql\}/g) || []).length >= 2, "the published-pack filter is applied to the count AND the page, so a total cannot count withdrawn rows");
-ok(/raw\.status === "missing"[\s\S]{0,900}deletePackDocs/.test(workerSearch), "a missing manifest clears its rows instead of leaving them behind a zero count");
-ok(/previous\?\.indexed_at \?\? null, Number\(count\?\.n \?\? 0\), "partial"/.test(workerSearch), "a partial refresh keeps the last complete index time and says it was partial");
-ok(/catch \(error\) \{[\s\S]{0,400}deletePackDocs\(db, cohort, semester, category, packUid\)/.test(workerSearch), "a pack that fails halfway is removed, not left half-indexed");
+ok(/raw\.status === "missing"[\s\S]{0,2600}deletePackDocs\(db, cohort, semester, category, row\.pack_uid/.test(workerSearch), "a missing manifest clears its rows instead of leaving them behind a zero count");
+ok(/previous\?\.indexed_at \?\? null, Number\(landed\?\.n \?\? previous\?\.doc_count \?\? 0\), "partial"/.test(workerSearch), "a partial refresh keeps the last complete index time and says it was partial");
+ok(/if \(!synced\.complete\) \{[\s\S]{0,600}result\.complete = false/.test(workerSearch), "a pack stopped halfway stays dirty and resumes from the delta, not half-indexed as complete");
 
 // A manifest written as raw bytes never passes through the publish flow, so it
 // has its own hook. Without it, an operator withdrawal would be invisible to the

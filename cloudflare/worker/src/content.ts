@@ -230,10 +230,15 @@ export async function hybridPublish(env: Env, obj: any, body: string, targetPath
       }
     } catch {}
     const toStore = obj.content_type === "library" ? fileSegment : fileSegment.split("/").slice(0, -1).join("/");
-    try {
-      await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(toStore, obj.id).run();
-      (obj as any).target_path = toStore;
-    } catch {}
+    // Skip the write when the stored target already is this value: a
+    // re-publish of a derived pack rewrote the same row (and its index
+    // entries) on every publish for no state change.
+    if ((obj as any).target_path !== toStore) {
+      try {
+        await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(toStore, obj.id).run();
+        (obj as any).target_path = toStore;
+      } catch {}
+    }
   }
   if (!env.CONTENT) return { hybridKeys: [], moved: false, previousKey: obj.published_r2_key ?? null, publishedKey: obj.published_r2_key ?? "", assets: { written: [], failed: [], scanned: 0, truncated: false, skipped: [] } };
   // Move guard: publishing follows the target path, so a stale stored target
@@ -422,7 +427,7 @@ export async function publishContentObject(env: Env, objectId: string, reviewerI
   if (!obj) throw new Error("Content object not found");
   const draft = (await r2Get(env, r2Draft(obj.r2_key_base))) ?? (await r2Get(env, r2Pending(obj.r2_key_base)));
   if (!draft) throw new Error("Draft content is empty");
-  if (targetPath) {
+  if (targetPath && obj.target_path !== targetPath) {
     try {
       await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(targetPath, objectId).run();
       obj.target_path = targetPath;

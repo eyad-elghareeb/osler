@@ -189,8 +189,9 @@ describe("question-bank registry", () => {
   it("refuses to build SQL for a table name that did not pass validation", () => {
     expect(() => questionTableStatements("questions")).toThrow(/invalid table name/i);
     expect(() => questionTableStatements("bank_ok; DROP TABLE x")).toThrow(/invalid table name/i);
-    // Table, plus an index for status, for source identity and for set parents.
-    expect(questionTableStatements("bank_ok")).toHaveLength(4);
+    // Table plus the one status index every query uses; the former source
+    // and parent indexes answered no query and billed every import.
+    expect(questionTableStatements("bank_ok")).toHaveLength(2);
   });
 
   it("stores a question through the same rules the backfill uses", async () => {

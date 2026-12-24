@@ -78,13 +78,27 @@ describe("drillmed_General, end to end", () => {
     expect(preview.failed).toBe(0);
     expect((await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${bank.tableName}`).first<any>()).n).toBe(0);
 
-    // Apply: exactly what the preview described.
+    // Apply: exactly what the preview described, over bounded passes —
+    // one pass may write 3,000 billed rows on the free plan, so a
+    // 1,281-question bundle lands in two preview/apply rounds and the
+    // second preview is exactly the remaining delta.
     const startedAt = Date.now();
-    const applyRes = await call(handleQuestionBankRoutes, "POST", `/v1/admin/question-banks/${bank.id}/backfill/apply`, { source, signature: preview.signature });
-    expect(applyRes?.status).toBe(200);
-    const { applied } = await applyRes!.json<any>();
+    let signature = preview.signature;
+    let totalInserted = 0;
+    for (let pass = 0; ; pass++) {
+      expect(pass).toBeLessThan(5);
+      const applyRes = await call(handleQuestionBankRoutes, "POST", `/v1/admin/question-banks/${bank.id}/backfill/apply`, { source, signature });
+      expect(applyRes?.status).toBe(200);
+      const { applied } = await applyRes!.json<any>();
+      expect(applied.rowsWritten).toBeLessThanOrEqual(3000);
+      totalInserted += applied.inserted;
+      if (applied.complete) break;
+      const again = await (await call(handleQuestionBankRoutes, "POST", `/v1/admin/question-banks/${bank.id}/backfill/preview`, { source }))!.json<any>();
+      expect(again.preview.insert).toBe(applied.remaining);
+      signature = again.preview.signature;
+    }
     const applyMs = Date.now() - startedAt;
-    expect(applied.inserted).toBe(1281);
+    expect(totalInserted).toBe(1281);
     console.log(`[e2e] apply of 1,281 questions took ${applyMs}ms`);
 
     // The rows are there, with their source identity and no invented numbers.
