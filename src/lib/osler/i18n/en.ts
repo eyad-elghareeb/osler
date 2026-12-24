@@ -745,6 +745,7 @@ export const en = {
     "qbank.banks.title": "Question banks",
     "qbank.banks.loading": "Loading banks",
     "qbank.banks.loadFailed": "Could not load the question banks",
+    "qbank.banks.loadFailedBody": "The banks on this instance could not be reached. Your downloaded packs below still work.",
     "qbank.banks.retry": "Try again",
     "qbank.banks.questionOne": "1 question",
     "qbank.banks.questionMany": "{n} questions",

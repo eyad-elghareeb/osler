@@ -745,6 +745,7 @@ export const ar = {
     "qbank.banks.title": "بنوك الأسئلة",
     "qbank.banks.loading": "جارٍ تحميل البنوك",
     "qbank.banks.loadFailed": "تعذّر تحميل بنوك الأسئلة",
+    "qbank.banks.loadFailedBody": "تعذّر الوصول إلى بنوك هذه النسخة. الحزم المنزّلة بالأسفل ما زالت تعمل.",
     "qbank.banks.retry": "إعادة المحاولة",
     "qbank.banks.questionOne": "سؤال واحد",
     "qbank.banks.questionMany": "{n} سؤالًا",

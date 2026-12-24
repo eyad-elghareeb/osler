@@ -46,10 +46,23 @@ check(/<D1BanksSection \/>/.test(home), "the section must be mounted in the qban
 check(/listD1Banks\(\)/.test(section) && /listD1Questions\(/.test(section), "the screen reads through the client module");
 check(/export async function listD1Banks/.test(cloud) && /export async function answerD1Question/.test(cloud), "the client calls must exist");
 
+// ── a guest reaches the banks, and never reads seam jargon ─────────────────
+// Bank routes sit behind the scope seam (session OR guest credential). A
+// local-profile student has no session, so the client must mint and present
+// the guest credential or every call 401s `no_identity` and the hub paints a
+// permanent failure banner over good packs (trial instance, 2026-12-24).
+check(/async function requestBank/.test(cloud), "bank calls go through the session-or-guest helper");
+check(/ensureGuestCredential\(\)/.test(cloud.slice(cloud.indexOf("async function requestBank"))), "a guest mints a credential before asking for banks");
+check(!/requestWithAuthRetry[^\n]*question-banks/.test(cloud), "no bank call bypasses the guest credential");
+check(!/\{state\.message\}/.test(section), "the raw server message is never painted for a student");
+check(/qbank\.banks\.loadFailedBody/.test(section), "the failure body is translated copy");
+check(/max-w-5xl mx-auto[^"]*">\s*<D1BanksSection/.test(home), "the banks section aligns with the content column, never full-bleed");
+
 const DICTS = ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"].map(read);
 for (const key of [
   "qbank.banks.title",
   "qbank.banks.loadFailed",
+  "qbank.banks.loadFailedBody",
   "qbank.banks.empty",
   "qbank.banks.correct",
   "qbank.banks.incorrect",
