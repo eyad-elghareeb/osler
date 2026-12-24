@@ -3383,7 +3383,7 @@ function parseAuditDetail(raw: unknown): unknown {
         if (!draft) return json({ error: "Draft is empty" }, 400, origin, log);
         let targetPath: string | null = null; let doHybrid = true; let allowMove = false; let force = false; let silent = false;
         try { const b: any = await readJson(request.clone()); if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, ""); if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log); if (b.hybrid === false) doHybrid = false; if (b.allowMove === true) allowMove = true; if (b.force === true) force = true; if (b.silent === true) silent = true; } catch {}
-        if (targetPath) { try { await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(targetPath, objectId).run(); (obj as any).target_path = targetPath; } catch {} }
+        if (targetPath && (obj as any).target_path !== targetPath) { try { await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(targetPath, objectId).run(); (obj as any).target_path = targetPath; } catch {} }
         let pub = { hybridKeys: [] as string[], moved: false, previousKey: obj.published_r2_key ?? null, publishedKey: obj.published_r2_key ?? "" };
         if (doHybrid) {
           try {
@@ -3421,7 +3421,7 @@ function parseAuditDetail(raw: unknown): unknown {
         if (!pending) return json({ error: "No pending snapshot found" }, 400, origin, log);
         let targetPath: string | null = null; let allowMove = false; let force = false; let silent = false;
         try { const b: any = await readJson(request.clone()); if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, ""); if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log); if (b.allowMove === true) allowMove = true; if (b.force === true) force = true; if (b.silent === true) silent = true; } catch {}
-        if (targetPath) { try { await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(targetPath, objectId).run(); (obj as any).target_path = targetPath; } catch {} }
+        if (targetPath && (obj as any).target_path !== targetPath) { try { await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(targetPath, objectId).run(); (obj as any).target_path = targetPath; } catch {} }
         let hybridKeys: string[] = []; let moved = false; let previousKey: string | null = obj.published_r2_key ?? null; let publishedKey = obj.published_r2_key ?? "";
         try {
           const pub = await hybridPublish(env, obj, pending, targetPath, { allowMove, force, silent });
