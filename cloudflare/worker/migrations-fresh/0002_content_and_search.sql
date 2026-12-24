@@ -175,6 +175,7 @@ CREATE TABLE question_banks (
   created_at   INTEGER NOT NULL,
   updated_at   INTEGER NOT NULL,
   created_by   TEXT REFERENCES users(id) ON DELETE SET NULL,
+  paid_pack_id TEXT,
   FOREIGN KEY (cohort_id, semester_id) REFERENCES semesters(cohort_id, id) ON DELETE RESTRICT
 );
 CREATE UNIQUE INDEX question_banks_cohort_slug

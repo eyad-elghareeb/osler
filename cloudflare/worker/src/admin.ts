@@ -187,6 +187,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       // (isAdmin, inside the handler) is what keeps that narrow.
       cohort: env.COHORT ?? DEFAULT_COHORT,
       cohortDefault: env.COHORT_DEFAULT ?? DEFAULT_COHORT,
+      semester: env.SEMESTER ?? null,
     };
     const bankResponse = await handleQuestionBankRoutes(bankCtx);
     if (bankResponse) return bankResponse;
@@ -2753,7 +2754,7 @@ function parseAuditDetail(raw: unknown): unknown {
       const seedContent = body.content || JSON.stringify({ title: title || "Untitled", ...(SKELETONS[body.contentType] as Record<string, unknown> | undefined) }, null, 2);
       await r2Put(env, r2Draft(r2Base), seedContent);
       try {
-        await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)").bind(objectId, r2Base, body.contentType, title, body.language || "en", targetPathVal, session.user.id, now(), now(), cohortOf(env)).run();
+        await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at, cohort_id, semester_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)").bind(objectId, r2Base, body.contentType, title, body.language || "en", targetPathVal, session.user.id, now(), now(), cohortOf(env), env.SEMESTER ?? null).run();
       } catch {
         // Pre-migration DB without target_path column — fall back to the old shape.
         await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)").bind(objectId, r2Base, body.contentType, title, body.language || "en", session.user.id, now(), now(), cohortOf(env)).run();

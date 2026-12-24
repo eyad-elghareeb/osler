@@ -415,3 +415,36 @@ an existing account never spends one. Migration
 `0051_invite_semester_and_cohort_repair.sql` adds `invites.semester_id`
 and repairs `content_objects` rows whose `cohort_id` was written as the
 published key by the adopt path's off-by-one bind.
+
+## Semester isolation, proven on the TEST shape
+
+The trial instance's model — `test-batch-61` with `test61-s9` /
+`test61-s10` — is rebuilt through the real routes in
+`cloudflare/worker/src/__tests__/semester-isolation-e2e.test.ts`: admin
+creates the batch and semesters, invites enrol into each semester, a bad
+code is refused at open registration, content published under
+`/c/<batch>/s/<semester>` serves only that semester, and the guest picker
+lists both. Two gaps that proof exposed are closed:
+
+- **D1 banks stopped at the batch.** A semester-10 bank was listed, read
+  and answered by semester-9 students. Migration
+  `0052_question_banks_semester.sql` adds `question_banks.semester_id`
+  (NULL = batch-wide, every existing bank unchanged), slug uniqueness
+  moves to (cohort, semester, slug), the admin create/patch validates the
+  semester against the registry, student list/questions/answer narrow to
+  batch-wide plus the reader's semester, and Admin → Question banks
+  picks the semester on create and per bank. The fresh chain already
+  modelled the column; it also gains the `paid_pack_id` it was missing.
+- **The content registry stopped at the batch.** Semester packs at the
+  same logical path collided in the publish ownership guard and the
+  unique index, so the second semester's publish was refused. Migration
+  `0053_content_objects_semester.sql` adds `content_objects.semester_id`
+  (NULL = batch-wide), the unique index becomes
+  (cohort, semester, published key) as the fresh chain already had it,
+  creates stamp the request's semester, and the clash/ownership guards
+  compare inside one semester.
+
+Deploy order on an existing instance: apply migrations 0051–0053 before
+or with the Worker that carries them. The bank and content writes heal a
+missing column where they can, but the guards only narrow once the
+columns exist.

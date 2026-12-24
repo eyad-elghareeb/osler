@@ -118,7 +118,7 @@ for (const { rel, cols: list, tail } of inserts) {
   if (!names.includes("cohort_id")) {
     fail(`${rel}: INSERT does not name cohort_id — the row would register in the 'default' cohort whatever batch its bytes belong to`);
   }
-  if (names.includes("published_r2_key") && !/WHERE NOT EXISTS \(SELECT 1 FROM content_objects WHERE published_r2_key = \?(?: AND cohort_id = \?)?\)/.test(tail)) {
+  if (names.includes("published_r2_key") && !/WHERE NOT EXISTS \(SELECT 1 FROM content_objects WHERE published_r2_key = \?(?: AND cohort_id = \?)?(?: AND COALESCE\(semester_id, ''\) = '')?\)/.test(tail)) {
     fail(`${rel}: registry-writing INSERT is not guarded by NOT EXISTS on published_r2_key — two concurrent runs can adopt one pack twice`);
   }
   // Placeholder count must match the number of bound columns. Inline literals

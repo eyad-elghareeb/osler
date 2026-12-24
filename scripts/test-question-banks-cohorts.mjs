@@ -25,7 +25,10 @@
  *    backfill — rather than forbidden, which would confirm the id exists.
  * 6. **A malformed cohort name narrows, never widens.** The fallback is the
  *    request's own cohort.
- * 7. **A fresh instance and a migrated one agree.** `ensureQuestionBankSchema`
+ * 7. **A bank can belong to one semester.** Semester 9 and 10 of one batch
+ *    each hold an `ent` bank; a student lists, reads and answers only
+ *    their semester's plus the batch-wide banks (migration 0052).
+ * 8. **A fresh instance and a migrated one agree.** `ensureQuestionBankSchema`
  *    builds the same shape the migration does.
  */
 const CLAIM = "runs: the real question-bank routes against migrated SQLite, over cohort-scoped slugs, reads, patches, backfill, and staff views";
@@ -88,7 +91,7 @@ function makeDb() {
 let clock = 1_700_000_000_000;
 let counter = 0;
 
-function makeCtx(db, { cohort = "default", cohortDefault = "default", path = "/v1/admin/question-banks", method = "GET", body } = {}) {
+function makeCtx(db, { cohort = "default", cohortDefault = "default", semester = null, isAdmin = true, path = "/v1/admin/question-banks", method = "GET", body } = {}) {
   const request = new Request(`https://worker.test${path}`, {
     method,
     headers: body ? { "content-type": "application/json" } : undefined,
@@ -101,8 +104,8 @@ function makeCtx(db, { cohort = "default", cohortDefault = "default", path = "/v
     url,
     origin: "https://worker.test",
     log: {},
-    isAdmin: true,
-    userId: "admin-1",
+    isAdmin,
+    userId: isAdmin ? "admin-1" : "student-1",
     json: (payload, status = 200) => Response.json(payload, { status }),
     readJson: (req) => req.json(),
     auditLog: async () => {},
@@ -110,6 +113,7 @@ function makeCtx(db, { cohort = "default", cohortDefault = "default", path = "/v
     newId: () => `qb-${++counter}`,
     cohort,
     cohortDefault,
+    semester,
   };
 }
 
@@ -123,6 +127,7 @@ migrated.raw.exec(`INSERT INTO question_banks (id, slug, name, db_binding, table
                    VALUES ('legacy-1', 'cardiology', 'Cardiology', 'DB', 'bank_cardiology', 'open', 1, 1)`);
 migrated.raw.exec(readFileSync("cloudflare/worker/migrations/0038_question_banks_cohort.sql", "utf8"));
 migrated.raw.exec(readFileSync("cloudflare/worker/migrations/0050_question_banks_paid.sql", "utf8"));
+migrated.raw.exec(readFileSync("cloudflare/worker/migrations/0052_question_banks_semester.sql", "utf8"));
 const legacy = migrated.raw.prepare("SELECT slug, cohort_id FROM question_banks WHERE id = 'legacy-1'").get();
 equal("a row that predates cohorts is in the default cohort", legacy, { slug: "cardiology", cohort_id: "default" });
 check("the legacy row still exists after the rebuild", legacy != null);
@@ -273,6 +278,58 @@ const bankMount = workerSrc.slice(workerSrc.indexOf("path.startsWith(\"/v1/admin
 check("the bank routes are given the request's cohort", bankMount.includes("cohort: env.COHORT ?? DEFAULT_COHORT"));
 const analysisMount = workerSrc.slice(workerSrc.indexOf("path.startsWith(\"/v1/admin/qbank-analysis\")"), workerSrc.indexOf("path.startsWith(\"/v1/admin/exams\")"));
 check("the analysis routes are given the request's cohort", analysisMount.includes("cohort: env.COHORT ?? DEFAULT_COHORT"));
+
+/* ── 10. Semester 9 and semester 10 of one batch ────────────────────────── */
+
+const sdb = makeDb();
+for (const file of ["0031_question_banks.sql", "0038_question_banks_cohort.sql", "0050_question_banks_paid.sql", "0052_question_banks_semester.sql"]) {
+  sdb.raw.exec(readFileSync(`cloudflare/worker/migrations/${file}`, "utf8"));
+}
+sdb.raw.exec(`CREATE TABLE semesters (id TEXT PRIMARY KEY, cohort_id TEXT NOT NULL, slug TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active');
+  INSERT INTO semesters (id, cohort_id, slug) VALUES
+    ('test61-s9', 'test-batch-61', 's9'), ('test61-s10', 'test-batch-61', 's10'), ('test62-s9', 'test-batch-62', 's9');
+  CREATE TABLE question_bank_attempts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, bank_id TEXT NOT NULL, question_id TEXT NOT NULL, chosen TEXT NOT NULL, correct INTEGER NOT NULL, answered_at INTEGER NOT NULL);`);
+const scall = (opts) => call(sdb, { cohort: "test-batch-61", ...opts });
+const student = (semester, opts) => banks.handleQuestionBankStudentRoutes(makeCtx(sdb, { cohort: "test-batch-61", semester, isAdmin: false, ...opts }));
+
+const ent9 = await scall({ method: "POST", body: { slug: "ent", name: "ENT S9", tableName: "bank_ent_s9", semesterId: "test61-s9" } });
+const ent9Body = await ent9.json();
+equal("an admin creates a semester-9 bank", ent9.status, 201);
+equal("the row carries its semester", ent9Body.bank.semesterId, "test61-s9");
+const ent10 = await scall({ method: "POST", body: { slug: "ent", name: "ENT S10", tableName: "bank_ent_s10", semesterId: "test61-s10" } });
+const ent10Body = await ent10.json();
+equal("the same slug is free in semester 10", ent10.status, 201);
+const entDup = await scall({ method: "POST", body: { slug: "ent", name: "ENT again", tableName: "bank_ent_again", semesterId: "test61-s9" } });
+equal("the same slug twice in one semester is refused", entDup.status, 409);
+const entWrongBatch = await scall({ method: "POST", body: { slug: "wrong", name: "Wrong", tableName: "bank_wrong", semesterId: "test62-s9" } });
+equal("a semester from another batch is refused", entWrongBatch.status, 400);
+equal("with a code the panel can explain", (await entWrongBatch.json()).code, "invalid_semester");
+const wide = await scall({ method: "POST", body: { slug: "shared-bank", name: "Batch wide", tableName: "bank_wide" } });
+const wideBody = await wide.json();
+equal("a bank with no semester is batch-wide", wideBody.bank.semesterId, null);
+for (const bank of [ent9Body.bank, ent10Body.bank, wideBody.bank]) {
+  await scall({ method: "PATCH", path: `/v1/admin/question-banks/${bank.id}`, body: { status: "open" } });
+  sdb.raw.exec(`INSERT INTO ${bank.tableName} (id, stem, options, correct, status, created_at, updated_at)
+                VALUES ('q1', 'Stem ${bank.slug}', '["a","b"]', '[0]', 'published', 1, 1)`);
+}
+const s9List = await (await student("test61-s9", { path: "/v1/question-banks" })).json();
+equal("semester 9 lists its bank plus the batch-wide one", s9List.banks.map((b) => b.name).sort(), ["Batch wide", "ENT S9"]);
+const s10List = await (await student("test61-s10", { path: "/v1/question-banks" })).json();
+equal("semester 10 lists its bank plus the batch-wide one", s10List.banks.map((b) => b.name).sort(), ["Batch wide", "ENT S10"]);
+const noSemList = await (await student(null, { path: "/v1/question-banks" })).json();
+equal("no semester yet sees batch-wide only", noSemList.banks.map((b) => b.name), ["Batch wide"]);
+equal("semester 9 cannot read semester 10 questions", (await student("test61-s9", { path: `/v1/question-banks/${ent10Body.bank.id}/questions` })).status, 404);
+equal("semester 9 cannot answer in semester 10", (await student("test61-s9", { method: "POST", path: `/v1/question-banks/${ent10Body.bank.id}/answer`, body: { questionId: "q1", chosen: [0] } })).status, 404);
+equal("semester 9 reads its own questions", (await student("test61-s9", { path: `/v1/question-banks/${ent9Body.bank.id}/questions` })).status, 200);
+equal("semester 9 answers in its own bank", (await student("test61-s9", { method: "POST", path: `/v1/question-banks/${ent9Body.bank.id}/answer`, body: { questionId: "q1", chosen: [0] } })).status, 200);
+// Narrowing and clearing through PATCH, the way the panel does it.
+const narrowed = await scall({ method: "PATCH", path: `/v1/admin/question-banks/${wideBody.bank.id}`, body: { semesterId: "test61-s10" } });
+equal("patching a batch-wide bank into semester 10", (await narrowed.json()).bank.semesterId, "test61-s10");
+const s9After = await (await student("test61-s9", { path: "/v1/question-banks" })).json();
+equal("semester 9 no longer lists it", s9After.banks.map((b) => b.name), ["ENT S9"]);
+const cleared = await scall({ method: "PATCH", path: `/v1/admin/question-banks/${wideBody.bank.id}`, body: { semesterId: null } });
+equal("clearing reopens it to the batch", (await cleared.json()).bank.semesterId, null);
+
 
 if (failures) {
   console.error(`\n${failures} check(s) failed`);
