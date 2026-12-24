@@ -16,7 +16,7 @@ import { RetakeResolutionDialog } from "@/components/osler/qbank/retake-resoluti
 import { storage, sessions, quizSettings as quizSettingsStore, type SavedSession, type WrittenDraft, type HighlightItem } from "@/lib/osler/storage";
 import { decideResume, hasExplicitQbankDestination } from "@/lib/osler/qbank/resume";
 import { useToast } from "@/hooks/use-toast";
-import { buildArticleDisplayTree, listAllArticles, loadArticleTree } from "@/lib/osler/articles";
+import { articlesFromManifestTree, buildArticleDisplayTree, listAllArticles, loadArticleTree } from "@/lib/osler/articles";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import {
@@ -1004,14 +1004,26 @@ export function QBankStudio({
   const [articleTree, setArticleTree] = React.useState<ContentTreeNode[] | null>(null);
 
   React.useEffect(() => {
+    let cancelled = false;
     (async () => {
       try {
-        const [tree, all] = await Promise.all([loadArticleTree(), listAllArticles()]);
-        setArticleTree(buildArticleDisplayTree(tree, all));
+        const tree = await loadArticleTree();
+        if (cancelled) return;
+        // Paint from the manifest first, like the Library hub does.
+        // listAllArticles() fetches every article body leaf by leaf to
+        // read frontmatter titles, so awaiting it before showing
+        // anything left the picker on its loading state long after the
+        // manifest (folders + file names) had already arrived. The
+        // enriched tree replaces the manifest one when it lands; a
+        // failed enrichment keeps the usable manifest tree on screen.
+        setArticleTree(buildArticleDisplayTree(tree, articlesFromManifestTree(tree)));
+        const all = await listAllArticles();
+        if (!cancelled) setArticleTree(buildArticleDisplayTree(tree, all));
       } catch {
-        setArticleTree([]);
+        if (!cancelled) setArticleTree((prev) => prev ?? []);
       }
     })();
+    return () => { cancelled = true; };
   }, []);
 
   const startSession = React.useCallback(

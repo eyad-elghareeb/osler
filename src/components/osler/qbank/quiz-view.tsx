@@ -2341,7 +2341,7 @@ export function QuizView({
 
           {/* Bottom action bar — touch (phones + tablets, full tool parity
               via the tools sheet).
-              Extra bottom padding (pb-[env+0.5rem]) ensures the action buttons
+              Extra bottom padding (env inset + 0.5rem) ensures the action buttons
               clear the iOS home indicator with breathing room. */}
           <footer ref={actionBarRef} className="lg:hidden border-t border-border bg-card px-3 pt-2 pb-[min(max(env(safe-area-inset-bottom,0px),0.75rem),2.5rem)] flex items-center gap-1.5 shrink-0 osler-tap-none">
             <Button
@@ -2452,7 +2452,11 @@ export function QuizView({
                             {t("qbank.session.openArticle")}
                           </div>
                           <div className="max-h-56 overflow-y-auto osler-scroll">
-                            {!articlesLoading && articleTree.length === 0 ? (
+                            {articlesLoading && articleTree.length === 0 ? (
+                              <p role="status" className="px-2 py-2 text-sm text-muted-foreground">
+                                {t("qbank.session.loadingArticles")}
+                              </p>
+                            ) : articleTree.length === 0 ? (
                               <p className="px-2 py-2 text-sm text-muted-foreground">
                                 {t("qbank.session.noArticles")}
                               </p>

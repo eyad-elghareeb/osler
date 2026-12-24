@@ -84,10 +84,28 @@ eq(picker.includes('t("qbank.session.loadingArticles")'), true, "picker loading 
 const studio = readFileSync("src/components/osler/qbank-studio/index.tsx", "utf8");
 eq(studio.includes("useState<ContentTreeNode[] | null>(null)"), true, "article tree starts in loading state");
 eq(studio.includes("articlesLoading={articleTree === null}"), true, "loading flag reaches the session");
+// The picker paints from the manifest instead of awaiting every article
+// body: listAllArticles() walks the leaves fetching frontmatter, so the
+// old Promise.all left the picker loading long after the manifest landed.
+eq(studio.includes("buildArticleDisplayTree(tree, articlesFromManifestTree(tree))"), true, "picker tree paints from the manifest first");
+eq(studio.includes("Promise.all([loadArticleTree(), listAllArticles()])"), false, "picker no longer waits for every article body");
+// The tools menu shows the loading label too, not a blank list, while
+// the tree is still in flight.
+const quizView = readFileSync("src/components/osler/qbank/quiz-view.tsx", "utf8");
+eq(quizView.includes("articlesLoading && articleTree.length === 0"), true, "tools menu shows loading state while tree loads");
 // The chapters popover must paint above the article modal (z-[60],
 // blurred backdrop) that can host the EPUB reader.
 const chapters = readFileSync("src/components/osler/epub-chapters.tsx", "utf8");
 eq(chapters.includes('className="z-[70] w-[min(24rem'), true, "chapters popover sits above the article modal");
+// So must the mobile chapters sheet — scrim and sheet alike, or the
+// list paints in the modal's blurred background on phones.
+eq(chapters.includes('overlayClassName="z-[70]"'), true, "chapters sheet scrim sits above the article modal");
+eq(chapters.includes('className="z-[70] w-[88vw]'), true, "chapters sheet sits above the article modal");
+// Tailwind scans comments for class candidates: a literal arbitrary
+// value with an ellipsis in a comment generated invalid CSS and 500'd
+// every route in dev. Keep such literals out of these files' comments.
+eq(chapters.includes("[env("), false, "no env() class literal in chapters comments");
+eq(quizView.includes("[env"), false, "no env class literal in quiz-view comments");
 
 if (failures.length) {
   console.error(`FAIL ${CLAIM}`);

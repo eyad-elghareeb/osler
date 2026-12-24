@@ -220,7 +220,11 @@ export function EpubChaptersSheet({
   const { t, rtl } = useI18n();
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side={rtl ? "right" : "left"} className="w-[88vw] max-w-sm p-0 flex flex-col">
+      {/* z-[70] on scrim and sheet alike, matching the popover above:
+          the article modal that can host this reader sits at z-[60]
+          with a blurred backdrop, and the sheet primitive's z-50 left
+          the chapters list painting in that blurred background. */}
+      <SheetContent side={rtl ? "right" : "left"} overlayClassName="z-[70]" className="z-[70] w-[88vw] max-w-sm p-0 flex flex-col">
         <SheetHeader className="sr-only">
           <SheetTitle>{t("library.epub.chapters")}</SheetTitle>
         </SheetHeader>
