@@ -44,6 +44,30 @@ An agent's loop for any job below: read the entry, run the dry-run, read the
 plan, add `--live` (and `--confirm` where asked), then run the verification
 step and report its output — not just "done".
 
+## QC and inspection (standing rule)
+
+Owner instruction, 2026-12-24: the QC track always inspects and does not
+stop at the first obstacle. Inspection means looking at the real thing —
+the running app in a browser, screenshots, and edge cases (empty, stale,
+partial, and failure states) — not only reading code. When something
+blocks one path, QC works around it or reports exactly what blocked it
+and keeps inspecting everything else it can reach; an obstacle is a
+finding to report, not a reason to end the round.
+
+Boundaries that still hold:
+
+- The live `osler-mu61` instance, which holds real student data, is
+  always off limits. QC never inspects, probes, or points a command at
+  it.
+- A disposable test instance is inspected only after stress testing on
+  it has finished, so QC traffic cannot distort the stress results.
+  Until then, QC inspects local clones and local builds.
+- System execution-risk stops are obeyed and reported, never bypassed.
+  The owner's approval on record (2026-12-24) is to continue inspecting
+  local clones; if a system stop blocks a clone, QC reports the stop,
+  switches to another route (for example the GitHub connector API for
+  reads and docs changes), and continues the rest of the round.
+
 ## Operations index
 
 | Operation | CLI | Safety default | Deep doc |
