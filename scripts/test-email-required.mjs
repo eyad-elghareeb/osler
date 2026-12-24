@@ -140,7 +140,7 @@ function between(startMarker, endMarker, label) {
 
 const register = between('url.pathname === "/v1/auth/register"', "// ── Login ──", "register handler");
 check("register: the requirement is consulted", register.includes("emailRequirementRefusal("));
-check("register: it is consulted with the submitted address", register.includes("emailRequirementRefusal(accessSettings(), email)"));
+check("register: it is consulted with the submitted address", register.includes("emailRequirementRefusal(await loadAccessSettings(env), email)"));
 {
   const refusalAt = register.indexOf("emailRequirementRefusal(");
   const turnstileAt = register.indexOf('verifyTurnstile(body.turnstileToken, env, "osler-auth")');
