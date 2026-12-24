@@ -120,9 +120,6 @@ export function findModel(id: string): ModelEntry | null {
   return MODEL_CATALOG.find((entry) => entry.id === id) ?? null;
 }
 
-export function modelsForProvider(provider: string): ModelEntry[] {
-  return MODEL_CATALOG.filter((entry) => entry.provider === provider);
-}
 
 /** Providers this worker can actually reach. Anthropic is deliberately absent:
  *  its Messages shape is a second request format, not a config row, and phase 1

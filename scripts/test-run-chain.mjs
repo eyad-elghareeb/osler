@@ -86,6 +86,30 @@ check(
 result = run("chain:missing");
 check("unknown chain exits 2", result.status === 2, `status ${result.status}`);
 
+// The real chains: `npm run build` runs prebuild first, so a step listed
+// in both chains runs twice in every build - frontend, UI and sweep jobs
+// each - for no second opinion. Seven steps had drifted into both (one
+// spelled as an alias, the other as the node command it resolves to, so
+// the duplication was invisible to a text search). The one deliberate
+// repeat is audit:claim-text: first in prebuild so a missing CLAIM fails
+// before the expensive steps, and again after `next build` in build.
+{
+  const scripts = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).scripts;
+  const resolveStep = (step) => {
+    const alias = step.match(/^npm run (?:--silent )?([\w:-]+)(?: --prefix (\S+))?/);
+    return alias ? `${alias[2] ?? ""}:${scripts[alias[1]] ?? step}` : step;
+  };
+  const prebuild = new Set(scripts["prebuild:chain"].split(" && ").map(resolveStep));
+  const repeated = scripts.build
+    .split(" && ")
+    .filter((step) => step !== "npm run audit:claim-text" && prebuild.has(resolveStep(step)));
+  check(
+    "no gate runs in both prebuild and build",
+    repeated.length === 0,
+    repeated.join(", "),
+  );
+}
+
 if (failures.length) {
   console.error("test:run-chain - FAILED");
   for (const failure of failures) console.error(`  ${failure}`);

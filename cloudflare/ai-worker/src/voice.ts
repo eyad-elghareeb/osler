@@ -128,9 +128,6 @@ export function findVoiceModel(id: string): VoiceModelEntry | null {
   return VOICE_CATALOG.find((entry) => entry.id === id) ?? null;
 }
 
-export function isSupportedVoiceModel(id: string): boolean {
-  return findVoiceModel(id) !== null;
-}
 
 /* ── The session a client is handed ─────────────────────────────────────── */
 

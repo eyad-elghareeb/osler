@@ -318,8 +318,72 @@ test("waitForPaint keeps the settle floor on a fast route", async () => {
   const result = await waitForPaint(null, { ...clock, read: scriptedRead([content]) });
   assert.equal(result.settled, true);
   // DOM text at 0ms is not pixels presented; entrance animations get their
-  // old 900ms before the photograph.
-  assert.ok(result.waitedMs >= 900, `waited ${result.waitedMs}ms`);
+  // old 900ms before the photograph - exactly 900ms, not an interval past
+  // it, and in two reads (one interval before the floor, one on it), not
+  // the six polls spacing alone used to spend inside the floor.
+  assert.equal(result.waitedMs, 900);
+  assert.equal(result.polls, 2);
+});
+
+test("content landing inside the settle floor settles one interval after it", async () => {
+  const clock = fakeClock();
+  const spinner = paint({ chars: 800, loading: 1 });
+  const content = paint({ chars: 811, mainChars: 600, blocks: 5 });
+  // The screen arrives at 800ms: the 700ms read sees the spinner, the
+  // 900ms read the content, and stability is proven at 1100ms - the old
+  // spacing read at 800/1000/1200 and settled 100ms later for the same
+  // two agreeing reads a full interval apart.
+  const result = await waitForPaint(null, {
+    ...clock,
+    read: async () => (clock.now() < 800 ? spinner : content),
+  });
+  assert.equal(result.settled, true);
+  assert.equal(result.waitedMs, 1_100);
+});
+
+test("the post-walk settle is spent proving stability, not slept then polled", async () => {
+  const clock = fakeClock();
+  const content = paint({ chars: 811, mainChars: 600, blocks: 5 });
+  // The sweep's second wait: 120ms back-at-the-top settle, reads at its
+  // start and its end. Sleeping the 120ms and then polling at settle 0
+  // cost 320ms a shot for the same two agreeing reads.
+  const result = await waitForPaint(null, {
+    ...clock,
+    timeout: 5_000,
+    settleMs: 120,
+    intervalMs: 120,
+    read: scriptedRead([content]),
+  });
+  assert.equal(result.settled, true);
+  assert.equal(result.waitedMs, 120);
+  assert.equal(result.polls, 2);
+});
+
+test("a cap sooner than the settle floor is honoured exactly, unsettled", async () => {
+  const clock = fakeClock();
+  const content = paint({ chars: 811, mainChars: 600, blocks: 5 });
+  const result = await waitForPaint(null, {
+    ...clock,
+    timeout: 500,
+    read: scriptedRead([content]),
+  });
+  // Stability cannot be proven inside a cap the settle floor outlasts, so
+  // the shot is taken at the cap and reported unsettled, never early.
+  assert.equal(result.settled, false);
+  assert.equal(result.waitedMs, 500);
+});
+
+test("a zero interval cannot spin the poll forever", async () => {
+  const clock = fakeClock();
+  const result = await waitForPaint(null, {
+    ...clock,
+    timeout: 300,
+    settleMs: 0,
+    intervalMs: 0,
+    read: scriptedRead([paint({ chars: 800, loading: 1 })]),
+  });
+  assert.equal(result.settled, false);
+  assert.equal(result.waitedMs, 300);
 });
 
 test("a page that never paints times out unsettled, it does not throw or hang", async () => {

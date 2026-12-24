@@ -2,9 +2,12 @@
 /**
  * Everything `npm run build` does before it hands over to `next build`.
  *
- * `npm run build` is two chains: npm runs `prebuild` first (205 steps),
+ * `npm run build` is two chains: npm runs `prebuild` first (206 steps),
  * then build's own list, and the second list carries audits that prebuild
- * does not have at all - `audit:local-storage` is step 15 of it. Running
+ * does not have at all - `audit:local-storage` is one of them. A step
+ * prebuild already runs is not repeated in build's list (`test:run-chain`
+ * fails if one drifts back into both), so this script alone is the
+ * build-only half; `merge:dev` runs prebuild before it. Running
  * prebuild alone therefore looks like the whole gate and is not: a card
  * that read `localStorage` from module scope passed a local prebuild and
  * took the e2e build down, because the audit that catches it lives in
