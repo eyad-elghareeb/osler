@@ -36,9 +36,14 @@ and this trial exists for the layer those cannot reach.
    student with its manifest; the hourly cron trigger fired through
    wrangler's local scheduled endpoint, after which the pack's qid resolves
    through search; an exam pack authored, scheduled, listed, started (with
-   no answer key in the payload) and submitted; question-bank listing; and
-   a cohort reassignment to a named batch, the cross-cohort read refused,
-   then moved back.
+   no answer key in the payload) and submitted; question-bank listing; a
+   second cohort (`2027`) with its own student and its own pack published
+   at the same target path as the default cohort's — same relative keys,
+   different bytes — each student reading only their own pack, the
+   cross-cohort read refused, and qid search resolving each cohort's qid
+   only for its own student after a second cron pass; and a cohort
+   reassignment to a named batch, the cross-cohort read refused, then
+   moved back.
 3. **Restart persistence.** The dev server stops and starts again on the
    same `--persist-to` directory; the account and the published pack are
    still there.
@@ -67,33 +72,46 @@ and this trial exists for the layer those cannot reach.
    cargo on the machine that one check is an explicit skip, printed as
    such, never counted as a pass.
 6. **Backup and restore.** The populated fresh instance first takes a
-   content backup through the shipped admin route
-   (`POST /v1/admin/instance/content-backup`), with the documented
-   `CONTENT_BACKUP` binding appended to the shipped config: a student is
-   refused the route, the run is chunked at a page size of two, verified
-   by read-back with nothing missing or mismatched, and listed as
-   complete. Then the instance is backed up with the shipped
+   content backup run per cohort through the shipped admin route
+   (`POST /c/<cohort>/v1/admin/instance/content-backup`), with the
+   documented `CONTENT_BACKUP` binding appended to the shipped config: a
+   student is refused the route, each run is chunked at a page size of
+   two, and both runs are taken before either is verified by read-back —
+   verifying the default run only after the 2027 run has copied the same
+   manifest and qid-index keys is what proves the runs did not overwrite
+   each other in the one backup bucket. Verifying one cohort's run on the
+   other cohort is refused (`cohort_mismatch`), and both runs list as
+   complete, each naming its cohort. Then the instance is backed up with
+   the shipped
    logical-backup script
    (`scripts/d1-logical-backup.mjs backup --local --persist-to <dir>`),
    restored into a new local state directory, and served: the student
    logs in, the sync record and the exam are back, and the AI instance key
    survives — its tables are created at runtime by the AI worker, not by
    migrations, and restore recreates them from the backup manifest. The
-   instance config, the pack body and qid search are absent, and the
-   trial asserts that absence: a D1 backup carries no R2 objects, and
-   the config document, content bodies and the search index built from
-   them all live in the CONTENT bucket.
+   instance config, both cohorts' pack bodies and both qid searches are
+   absent, and the trial asserts that absence: a D1 backup carries no R2
+   objects, and the config document, content bodies and the search index
+   built from them all live in the CONTENT bucket. The 2027 student's
+   membership does come back — that half is D1.
 7. **Content restore.** The backup bucket is the half that survives a
-   real loss, so the trial carries its objects — the manifest and every
-   entry it names, byte for byte through `wrangler r2 object get/put` —
-   into the restored state directory, and no `CONTENT` object with them:
-   the pack is asserted still absent with only the backup bucket
-   present. A chunked restore dry run names every object and writes
-   nothing (asserted), the chunked restore writes every object with
-   none corrupted or skipped, and afterwards the instance config
-   (`Osler Local Trial`), the pack body, the qbank manifest and qid
-   search (`1042`) all answer again on the restored instance, with the
-   exam still listed. The manifest is also asserted to name the config
+   real loss, so the trial carries both runs' objects — each manifest
+   and every entry it names, under the run's own
+   `content-backup-objects/<runId>/` prefix, byte for byte through
+   `wrangler r2 object get/put` — into the restored state directory, and
+   no `CONTENT` object with them: both packs are asserted still absent
+   with only the backup bucket present, and restoring the 2027 run on
+   the default cohort is refused. The default cohort's chunked restore
+   dry run names every object and writes nothing (asserted), the chunked
+   restore writes every object with none corrupted or skipped, and
+   afterwards the instance config (`Osler Local Trial`), the default
+   pack body, the qbank manifest and qid search (`1042`) answer again —
+   while the 2027 pack and its qid (`2042`) are asserted still absent:
+   restoring one cohort is not restoring the instance. The 2027 run is
+   then dry-run and restored on its own cohort path, its pack and qid
+   answer for its own student, the default pack at the same path is
+   unchanged, the cross-cohort read is still refused, and the exam is
+   still listed. Each manifest is also asserted to name the config
    document itself: `_osler.config.json` lives at the bucket root,
    outside the cohort prefix the backup listing walks, and a backup
    that only walked the listing used to copy every pack while silently
@@ -102,8 +120,9 @@ and this trial exists for the layer those cannot reach.
 
 The only files touched in the tree are the three workers' `.dev.vars`
 (gitignored), restored byte-for-byte afterwards. Sample data is synthetic
-(`trial_admin`, `trial_student`, `legacy_student`, one cardiology pack, one
-exam, one fake provider key) and dies with the temp directory.
+(`trial_admin`, `trial_student`, `trial_student_2027`, `legacy_student`, a
+cardiology pack in each of two cohorts at the same path, one exam, one fake
+provider key) and dies with the temp directory.
 
 ## What it cannot prove
 
@@ -133,12 +152,19 @@ Local workerd is not Cloudflare's edge. Still unproven until a real
 - R2 objects in backup/restore, beyond the local proof above: the trial
   proves the shipped content-backup route copies, verifies and restores
   the config document, pack bodies, manifest and qid index between two
-  local buckets, and that a D1-only restore leaves all three absent. It
-  does not prove the same run against real R2 (object sizes, listing
-  pagination at bucket scale, a backup bucket in another account), nor
-  a multi-cohort instance: a content backup is one cohort's tree plus
-  the instance config, so every cohort needs its own run, and only the
-  default cohort's run is exercised here. The local stand-in for "the
+  local buckets for two cohorts sharing one backup bucket — a run each,
+  verified after both were taken, restored one at a time — and that a
+  D1-only restore leaves all of it absent. It does not prove the same
+  runs against real R2 (object sizes, listing pagination at bucket
+  scale, a backup bucket in another account), nor the shared
+  instance-wide tree's run, nor more cohorts than two. The procedure's
+  own limits stand whether or not the trial passes: there is no
+  all-cohorts action and nothing warns about a cohort nobody ran (a
+  mistyped cohort yields a config-only run that lists as complete);
+  every run is a full copy with no deduplication and no retention
+  pruning; the config a restore lands is the config as of that run, so
+  the last cohort restored wins; and a restore deletes nothing, so
+  objects its manifest does not name stay. The local stand-in for "the
   backup bucket survived" also drops the sha256 recorded in each
   object's custom metadata, so verification is proven against the
   original bucket, not the carried copy. D1 restore is local-only by
