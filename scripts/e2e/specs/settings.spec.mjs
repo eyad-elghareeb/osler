@@ -17,8 +17,6 @@ const SECTIONS = [
   "appearance",
   "language",
   "ai",
-  "aiKeys",
-  "agents",
   "flashcards",
   "shortcuts",
   "downloads",
@@ -578,6 +576,31 @@ export const settingsSpec = {
     voiceSaveFlow,
     adminSectionUrlFlow,
     aiSavePlacementFlow,
+    {
+      name: "the retired AI section links open the AI section on the matching tab",
+      covers: ["/settings"],
+      route: "/settings",
+      async run({ page }) {
+        // aiKeys/agents used to be rail sections; they are tabs inside the
+        // one AI section now. A bookmark, a global-search pick or the MCP
+        // consent exit still names them, so each link must land on the AI
+        // section with its tab selected - not bounce to Account.
+        const landed = [];
+        for (const [section, tab] of [["aiKeys", /providers|المزوّدون/i], ["agents", /agents|الوكلاء/i]]) {
+          await openSection(page, section);
+          const selected = page.getByRole("tab", { name: tab, selected: true }).first();
+          const shown = await selected.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
+          if (!shown) {
+            const tabs = await page.evaluate(() =>
+              [...document.querySelectorAll('[role="tab"]')].map((el) => `${el.textContent.trim()}:${el.getAttribute("aria-selected")}`),
+            );
+            throw new Error(`?section=${section} did not open its AI tab; tabs read ${tabs.join(" | ") || "(none)"}`);
+          }
+          landed.push(section);
+        }
+        return `${landed.join(" and ")} opened their AI tabs`;
+      },
+    },
     {
       name: "the dark theme is applied and survives a reload",
       covers: ["/settings"],

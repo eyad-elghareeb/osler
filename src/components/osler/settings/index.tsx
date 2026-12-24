@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { m as Motion } from "framer-motion";
-import { Settings as SettingsIcon, Sparkles, AlertTriangle, Keyboard, Languages, Download, Smartphone, FileArchive, Vibrate, ArrowLeft, ChevronRight, Info, Palette, User, Loader2, LifeBuoy, MonitorSmartphone, Layers, Bot, ShieldCheck, KeyRound } from "lucide-react";
+import { Settings as SettingsIcon, Sparkles, AlertTriangle, Keyboard, Languages, Download, Smartphone, FileArchive, Vibrate, ArrowLeft, ChevronRight, Info, Palette, User, Loader2, LifeBuoy, MonitorSmartphone, Layers, ShieldCheck } from "lucide-react";
 
 import { useI18n } from "@/components/osler/i18n-provider";
 import { type StringKey } from "@/lib/osler/i18n";
@@ -14,11 +14,12 @@ import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { resilientImport } from "@/lib/osler/dynamic-import";
 import { withChunkBoundary } from "@/components/osler/lazy-tools";
 import dynamic from "next/dynamic";
+import { type AiSettingsTab } from "@/components/osler/settings/ai-hub-section";
 
 
 /* ─── Section catalog ─────────────────────────────────────────────── */
 
-export type SettingsSection = "account" | "sessions" | "appearance" | "language" | "ai" | "aiKeys" | "agents" | "flashcards" | "shortcuts" | "downloads" | "sync" | "backup" | "native" | "privacy" | "support" | "about" | "danger";
+export type SettingsSection = "account" | "sessions" | "appearance" | "language" | "ai" | "flashcards" | "shortcuts" | "downloads" | "sync" | "backup" | "native" | "privacy" | "support" | "about" | "danger";
 
 interface SectionMeta {
   id: SettingsSection;
@@ -35,9 +36,7 @@ const SECTIONS: SectionMeta[] = [
   { id: "sessions",   labelKey: "settings.section.sessions",  descriptionKey: "settings.section.sessions.desc",  icon: MonitorSmartphone, keywords: "sessions devices sign out logout security active login revoke" },
   { id: "appearance", labelKey: "settings.theme.title", descriptionKey: "settings.section.appearance.desc", icon: Palette, keywords: "theme appearance dark light color palette custom" },
   { id: "language",  labelKey: "settings.section.language",  descriptionKey: "settings.section.language.desc",   icon: Languages,    keywords: "language arabic english rtl ui direction locale" },
-  { id: "ai",        labelKey: "settings.section.ai",        descriptionKey: "settings.section.ai.desc",         icon: Sparkles,     keywords: "ai assistant gemini api key model osce voice google direct tts live" },
-  { id: "aiKeys",    labelKey: "settings.section.aiKeys",   descriptionKey: "settings.section.aiKeys.desc",    icon: KeyRound,     keywords: "ai provider key deepseek openai google usage tokens allowance bring your own" },
-  { id: "agents",    labelKey: "settings.section.agents",    descriptionKey: "settings.section.agents.desc",     icon: Bot,          keywords: "ai agents mcp token connect claude cursor api assistant study planner notes attempts" },
+  { id: "ai",        labelKey: "settings.section.ai",        descriptionKey: "settings.section.ai.desc",         icon: Sparkles,     keywords: "ai assistant gemini api key model osce voice google direct tts live provider deepseek openai usage tokens allowance agents mcp connect claude cursor" },
   { id: "flashcards", labelKey: "flash.settings.title",       descriptionKey: "flash.settings.subtitle",           icon: Layers,       keywords: "flashcard card typography font size spacing algorithm sm2 scheduler interval align width study" },
   { id: "shortcuts", labelKey: "settings.section.shortcuts", descriptionKey: "settings.section.shortcuts.desc",  icon: Keyboard,     keywords: "keyboard shortcuts hotkeys bindings" },
   { id: "downloads", labelKey: "settings.section.downloads", descriptionKey: "settings.section.downloads.desc",  icon: Download,     keywords: "downloads offline cache storage service worker" },
@@ -52,13 +51,33 @@ const SECTIONS: SectionMeta[] = [
 
 /** Every section id, derived from the catalog above. The settings route's
  *  deep-link allowlist reads this instead of keeping its own copy, which had
- *  drifted: `?section=sessions` (and aiKeys, agents, flashcards) bounced the
- *  user back to Account. */
+ *  drifted: `?section=sessions` (and flashcards) bounced the user back to
+ *  Account. */
 export const SETTINGS_SECTION_IDS: readonly SettingsSection[] = SECTIONS.map((s) => s.id);
 
 /** True when `value` names a settings section that actually exists. */
 export function isSettingsSection(value: string): value is SettingsSection {
   return (SETTINGS_SECTION_IDS as readonly string[]).includes(value);
+}
+
+/**
+ * Section ids that used to be their own rail entries and are now tabs
+ * inside the AI section. Links, bookmarks, global-search picks and the MCP
+ * consent exit still name them, so they resolve to the AI section with the
+ * matching tab open instead of bouncing to Account.
+ */
+export const SETTINGS_SECTION_ALIASES: Record<string, { section: SettingsSection; aiTab: AiSettingsTab }> = {
+  aiKeys: { section: "ai", aiTab: "providers" },
+  agents: { section: "ai", aiTab: "agents" },
+};
+
+/** Resolve a `?section=` value to a section (and AI tab, for the aliases
+ *  above), or null when it names nothing that exists. */
+export function resolveSettingsSection(
+  value: string,
+): { section: SettingsSection; aiTab?: AiSettingsTab } | null {
+  if (isSettingsSection(value)) return { section: value };
+  return SETTINGS_SECTION_ALIASES[value] ?? null;
 }
 
 
@@ -82,9 +101,7 @@ const mkSection = (
 
 const ThemeSettingsSection = mkSection(() => import("@/components/osler/settings/theme-section").then((m) => ({ default: m.ThemeSettingsSection })));
 const LanguageSettingsSection = mkSection(() => import("@/components/osler/settings/language-section").then((m) => ({ default: m.LanguageSettingsSection })));
-const AiSettingsSection = mkSection(() => import("@/components/osler/settings/ai-section").then((m) => ({ default: m.AiSettingsSection })));
-const AiKeySettingsSection = mkSection(() => import("@/components/osler/settings/ai-provider-section").then((m) => ({ default: m.AiKeySettingsSection })));
-const AgentsSettingsSection = mkSection(() => import("@/components/osler/settings/self-api-tokens-section").then((m) => ({ default: m.SelfApiTokensSection })));
+const AiHubSettingsSection = mkSection(() => import("@/components/osler/settings/ai-hub-section").then((m) => ({ default: m.AiHubSettingsSection })));
 const FlashcardsSettingsSection = mkSection(() => import("@/components/osler/settings/flashcards-section").then((m) => ({ default: m.FlashcardsSettingsSection })));
 const ShortcutsSettingsSection = mkSection(() => import("@/components/osler/settings/shortcuts-section").then((m) => ({ default: m.ShortcutsSettingsSection })));
 const DownloadsSettingsSection = mkSection(() => import("@/components/osler/settings/downloads-section").then((m) => ({ default: m.DownloadsSettingsSection })));
@@ -104,9 +121,7 @@ const SECTION_PRELOAD: Record<SettingsSection, () => void> = {
   sessions: () => SessionsSettingsSection.preloadSection(),
   appearance: () => ThemeSettingsSection.preloadSection(),
   language: () => LanguageSettingsSection.preloadSection(),
-  ai: () => AiSettingsSection.preloadSection(),
-  aiKeys: () => AiKeySettingsSection.preloadSection(),
-  agents: () => AgentsSettingsSection.preloadSection(),
+  ai: () => AiHubSettingsSection.preloadSection(),
   flashcards: () => FlashcardsSettingsSection.preloadSection(),
   shortcuts: () => ShortcutsSettingsSection.preloadSection(),
   downloads: () => DownloadsSettingsSection.preloadSection(),
@@ -119,15 +134,13 @@ const SECTION_PRELOAD: Record<SettingsSection, () => void> = {
   danger: () => DangerZoneSection.preloadSection(),
 };
 
-function renderSection(id: SettingsSection) {
+function renderSection(id: SettingsSection, aiTab: AiSettingsTab) {
   switch (id) {
     case "account":   return <AccountSettingsSection />;
     case "sessions":  return <SessionsSettingsSection />;
     case "appearance": return <ThemeSettingsSection />;
     case "language":  return <LanguageSettingsSection />;
-    case "ai":        return <AiSettingsSection />;
-    case "aiKeys":    return <AiKeySettingsSection />;
-    case "agents":    return <AgentsSettingsSection />;
+    case "ai":        return <AiHubSettingsSection initialTab={aiTab} />;
     case "flashcards": return <FlashcardsSettingsSection />;
     case "shortcuts": return <ShortcutsSettingsSection />;
     case "downloads": return <DownloadsSettingsSection />;
@@ -154,8 +167,11 @@ function renderSection(id: SettingsSection) {
  */
 export function Settings({
   initialSection = "account",
+  initialAiTab = "voice",
 }: {
   initialSection?: SettingsSection;
+  /** Which AI tab a deep link named; only read when the section is "ai". */
+  initialAiTab?: AiSettingsTab;
 }) {
   const { t, rtl } = useI18n();
   const isMobile = useIsMobile();
@@ -163,6 +179,7 @@ export function Settings({
   // also track whether we're on the home list (`mobileHome`) — when true
   // the home list is shown and `section` is the *next* section to open.
   const [section, setSection] = React.useState<SettingsSection>(initialSection);
+  const [aiTab, setAiTab] = React.useState<AiSettingsTab>(initialAiTab);
   // +1 = new section is below the previous one in SECTIONS order (content
   // slides up-in from below), -1 = above (slides down-in from above).
   const [sectionDirection, setSectionDirection] = React.useState<1 | -1>(1);
@@ -203,12 +220,15 @@ export function Settings({
   // the global search). On mobile this also pushes onto the page stack.
   // Skip the initial mount — useState already handles the correct initial state.
   const prevInitialRef = React.useRef(initialSection);
+  const prevInitialAiTabRef = React.useRef(initialAiTab);
   React.useEffect(() => {
-    if (prevInitialRef.current === initialSection) return;
+    if (prevInitialRef.current === initialSection && prevInitialAiTabRef.current === initialAiTab) return;
     prevInitialRef.current = initialSection;
+    prevInitialAiTabRef.current = initialAiTab;
     setSection(initialSection);
+    setAiTab(initialAiTab);
     setMobileHome(false);
-  }, [initialSection]);
+  }, [initialSection, initialAiTab]);
 
   const pickSection = (id: SettingsSection) => {
     haptic("selection");
@@ -308,7 +328,7 @@ export function Settings({
                   })()}
                   {activeMeta ? t(activeMeta.labelKey) : t("settings.title")}
                 </h1>
-                {renderSection(section)}
+                {renderSection(section, aiTab)}
               </div>
             )
           }
@@ -393,7 +413,7 @@ export function Settings({
                 animate="center"
                 transition={MOTION_TRANSITION.quick}
               >
-                {renderSection(section)}
+                {renderSection(section, aiTab)}
               </Motion.div>
             </div>
           </div>

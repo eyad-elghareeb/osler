@@ -3,7 +3,7 @@
 import * as React from "react";
 import { Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Settings, isSettingsSection, type SettingsSection } from "@/components/osler/settings";
+import { Settings, resolveSettingsSection } from "@/components/osler/settings";
 import { LoadingState } from "@/components/osler/ui-primitives";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { RouteReady } from "@/components/osler/route-ready";
@@ -34,14 +34,15 @@ function SettingsView() {
 function SettingsSectionView({ section }: { section: string }) {
   const router = useRouter();
   const { t } = useI18n();
-  const [isValid, setIsValid] = React.useState<boolean>(() => isSettingsSection(section));
+  const resolved = resolveSettingsSection(section);
+  const [isValid, setIsValid] = React.useState<boolean>(() => resolved !== null);
 
   // Redirect invalid sections to /settings. Done in an effect (not during
   // render) to avoid the React warning "Cannot update a component while
   // rendering a different component" and to ensure the redirect actually
   // fires after the page has mounted.
   React.useEffect(() => {
-    if (!isSettingsSection(section)) {
+    if (!resolveSettingsSection(section)) {
       setIsValid(false);
       router.replace("/settings");
     } else {
@@ -49,9 +50,9 @@ function SettingsSectionView({ section }: { section: string }) {
     }
   }, [section, router]);
 
-  if (!isValid) {
+  if (!isValid || !resolved) {
     return <LoadingState label={t("loading.redirecting")} />;
   }
 
-  return <Settings initialSection={section as SettingsSection} />;
+  return <Settings initialSection={resolved.section} initialAiTab={resolved.aiTab} />;
 }

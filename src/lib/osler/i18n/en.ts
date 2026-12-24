@@ -2201,7 +2201,7 @@ export const en = {
     "settings.subtitle":
       "Configure language, AI assistant, keyboard shortcuts, and manage data",
     "settings.section.language": "Language",
-    "settings.section.ai": "Voice and OSCE (Google, direct)",
+    "settings.section.ai": "AI",
     "settings.section.shortcuts": "Keyboard",
     "settings.section.danger": "Data & Reset",
     "settings.section.backup": "Backup & Restore",
@@ -2276,7 +2276,7 @@ export const en = {
 
     "settings.ai.title": "Voice and OSCE (Google, direct)",
     "settings.ai.subtitle":
-      "A Gemini key kept on this device and used straight from it for OSCE voice and live transcripts. This is separate from Settings → AI providers, which is where the instance's tutor, grading and OSCE text models are served; a key here is not sent to the instance. Changes are saved when you click Save.",
+      "A Gemini key kept on this device and used straight from it for OSCE voice and live transcripts. This is separate from Settings → AI → Providers, which is where the instance's tutor, grading and OSCE text models are served; a key here is not sent to the instance. Changes are saved when you click Save.",
     "settings.ai.apiKey": "Gemini API Key",
     "settings.ai.apiKeyPlaceholder": "Enter your Gemini API key",
     "settings.ai.unsaved": "Unsaved changes",
@@ -3039,7 +3039,10 @@ export const en = {
     "settings.section.sessions.desc": "Devices currently signed in to your account",
     "settings.section.appearance.desc": "Dark and light themes, custom colors, and display",
     "settings.section.language.desc": "Interface language and content language filter",
-    "settings.section.ai.desc": "Your own Gemini key for voice and OSCE, separate from the AI provider settings",
+    "settings.section.ai.desc": "Voice and OSCE, provider keys and usage, and connected agents",
+    "settings.ai.tab.voice": "Voice & OSCE",
+    "settings.ai.tab.providers": "Providers",
+    "settings.ai.tab.agents": "Agents",
     "settings.section.shortcuts.desc": "View and customize keyboard shortcuts",
     "settings.section.downloads.desc": "Offline content cache and storage management",
     "settings.section.sync.desc": "Cross-device sync over WebRTC or backup file",
@@ -3780,8 +3783,8 @@ export const en = {
     "settings.aiKeys.capLine": "You have used {used} of your {cap} daily limit on this instance's key. It resets at 00:00 UTC.",
 
     // ── Instance AI (the /v1/ai/chat route) ──
-    "ai.instance.capDay": "The instance has reached its daily AI spending cap. It resets at {time}. You can attach your own provider key in Settings → AI providers to keep using AI.",
-    "ai.instance.capMonth": "The instance has reached its monthly AI spending cap. It resets at {time}. You can attach your own provider key in Settings → AI providers to keep using AI.",
+    "ai.instance.capDay": "The instance has reached its daily AI spending cap. It resets at {time}. You can attach your own provider key in Settings → AI → Providers to keep using AI.",
+    "ai.instance.capMonth": "The instance has reached its monthly AI spending cap. It resets at {time}. You can attach your own provider key in Settings → AI → Providers to keep using AI.",
     "ai.instance.capStudentDay": "You have reached your daily AI limit on this instance's key. It resets at {time}. Your own key is not limited by it.",
     "ai.instance.allowanceTokens": "You have used today's allowance of {tokens} tokens. It resets at {time}.",
     "ai.instance.allowanceSpend": "You have used today's allowance of ${usd}. It resets at {time}.",
@@ -3794,13 +3797,13 @@ export const en = {
     "settings.plan.free": "Free tier",
     "settings.plan.freeNote": "You have no paid plan right now. The allowance above is the free one, and anything you bought outright stays yours.",
     "settings.plan.packsOwned": "Packs you own: {packs}",
-    "settings.plan.atLimit": "At the limit, AI answers stop until the next day starts. Your admin can raise the limit, or you can attach your own provider key in Settings → AI providers.",
-    "ai.instance.allowancePlan": "You have used the {answers} answers a day that {plan} includes. It resets at {time}. Your admin can raise the limit, or you can attach your own provider key in Settings → AI providers.",
+    "settings.plan.atLimit": "At the limit, AI answers stop until the next day starts. Your admin can raise the limit, or you can attach your own provider key in Settings → AI → Providers.",
+    "ai.instance.allowancePlan": "You have used the {answers} answers a day that {plan} includes. It resets at {time}. Your admin can raise the limit, or you can attach your own provider key in Settings → AI → Providers.",
     "ai.instance.allowancePlanEnded": "Your {plan} plan ended on {date}, so you are on the free tier now. You have used today's free allowance; it resets at {time}.",
     "ai.instance.off": "AI is not available on this account yet. Ask your administrator, or attach your own provider key.",
-    "ai.instance.noKey": "There is no provider key for this request. Attach one in Settings → AI providers.",
+    "ai.instance.noKey": "There is no provider key for this request. Attach one in Settings → AI → Providers.",
     "ai.instance.outOfCredit": "The provider account for your key is out of credit. Top it up, or attach a different key.",
     "ai.instance.rateLimited": "Your provider is rate-limiting this key. Try again in a moment.",
-    "ai.instance.invalidKey": "Your provider rejected this key. Replace it in Settings → AI providers.",
+    "ai.instance.invalidKey": "Your provider rejected this key. Replace it in Settings → AI → Providers.",
     "ai.instance.failed": "The AI request failed. Try again.",
 } as const;
