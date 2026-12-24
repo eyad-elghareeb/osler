@@ -332,6 +332,22 @@ export function InstanceSettingsSection() {
                 <span className="ms-1">{t("admin.instance.backup.verify")}</span>
               </Button>
             </div>
+            {backup?.warnings?.length ? (
+              <div className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 space-y-1">
+                {backup.warnings.map((warning) => (
+                  <p key={`${warning.code}:${warning.cohort}:${warning.runId ?? ""}`} className="flex items-start gap-2 text-xs font-medium text-amber-700 dark:text-amber-300">
+                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                    <span>
+                      {warning.code === "unknown_cohort_run"
+                        ? t("admin.instance.backup.warningUnknownRun", { cohort: warning.cohort })
+                        : warning.cohort === "shared"
+                          ? t("admin.instance.backup.warningSharedNoRun")
+                          : t("admin.instance.backup.warningNoRun", { cohort: warning.cohort })}
+                    </span>
+                  </p>
+                ))}
+              </div>
+            ) : null}
             {backup?.runs?.length ? (
               <div className="space-y-1">
                 {backup.runs.slice(0, 5).map((run) => (
@@ -342,6 +358,7 @@ export function InstanceSettingsSection() {
                       <AlertTriangle className="size-3 text-amber-600" />
                     )}
                     <Latin>{when(run.startedAt)}</Latin>
+                    {run.cohort ? <span>{t("admin.instance.backup.runCohort", { cohort: run.cohort })}</span> : null}
                     <span>{t("admin.instance.backup.runLine", { objects: String(run.objects), bytes: bytes(run.bytes) })}</span>
                     {/* The tail, not the head: every run id starts the same way,
                         so the first eight characters identify nothing. */}

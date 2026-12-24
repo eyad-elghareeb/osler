@@ -12,6 +12,7 @@
 import { describe, expect, it } from "vitest";
 import {
   backupChunk,
+  contentBackupWarnings,
   listContentBackups,
   restoreContentBackup,
   startContentBackup,
@@ -366,6 +367,84 @@ describe("a content backup through the cohort-scoped bucket", () => {
     expect(manifest.complete).toBe(true);
     expect(manifest.entries.map((entry) => entry.key)).toEqual([
       "content-files/qbank/cardiology/questions.json",
+    ]);
+  });
+});
+
+/**
+ * The listing's blind spots, named: a cohort nobody ran, and a run that
+ * names a cohort nobody knows. Both used to look like coverage — the
+ * first by absence, the second by listing as complete with only the
+ * instance config in it.
+ */
+describe("content backup coverage warnings", () => {
+  const run = (cohort: string, complete = true, objects = 5) => ({
+    runId: `run-${cohort}`,
+    cohort,
+    startedAt: 1,
+    finishedAt: complete ? 2 : null,
+    complete,
+    objects,
+    bytes: 10,
+  });
+
+  it("warns for every known cohort with no complete run", () => {
+    const warnings = contentBackupWarnings({
+      knownCohorts: ["default", "2027", "shared"],
+      sharedHasContent: true,
+      runs: [run("default")],
+    });
+    expect(warnings.map((w) => [w.code, w.cohort])).toEqual([
+      ["cohort_without_complete_run", "2027"],
+      ["cohort_without_complete_run", "shared"],
+    ]);
+  });
+
+  it("does not warn for an empty shared tree, and does once it holds content", () => {
+    const empty = contentBackupWarnings({
+      knownCohorts: ["default", "shared"],
+      sharedHasContent: false,
+      runs: [run("default")],
+    });
+    expect(empty).toEqual([]);
+    const holding = contentBackupWarnings({
+      knownCohorts: ["default", "shared"],
+      sharedHasContent: true,
+      runs: [run("default")],
+    });
+    expect(holding.map((w) => w.cohort)).toEqual(["shared"]);
+    expect(holding[0].message).toContain("/c/shared/");
+  });
+
+  it("an incomplete run is not coverage", () => {
+    const warnings = contentBackupWarnings({
+      knownCohorts: ["default", "2027"],
+      runs: [run("default"), run("2027", false)],
+    });
+    expect(warnings.map((w) => w.cohort)).toEqual(["2027"]);
+  });
+
+  it("names a run for an unknown cohort as the typo it probably is", () => {
+    const warnings = contentBackupWarnings({
+      knownCohorts: ["default", "2027"],
+      runs: [run("default"), run("2027"), run("2029", true, 1)],
+    });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0].code).toBe("unknown_cohort_run");
+    expect(warnings[0].cohort).toBe("2029");
+    expect(warnings[0].runId).toBe("run-2029");
+    expect(warnings[0].message).toContain("mistyped");
+    expect(warnings[0].message).toContain("1 object");
+  });
+
+  it("a typo run does not cover the cohort it missed", () => {
+    const warnings = contentBackupWarnings({
+      knownCohorts: ["default", "2027"],
+      runs: [run("default"), run("2029", true, 1)],
+    });
+    expect(warnings.map((w) => [w.code, w.cohort])).toEqual([
+      ["cohort_without_complete_run", "2027"],
+      ["unknown_cohort_run", "2029"],
     ]);
   });
 });

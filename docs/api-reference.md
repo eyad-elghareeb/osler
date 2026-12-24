@@ -3366,7 +3366,7 @@ A backup runs in chunks: one request cannot walk a bucket. Every action is audit
 | `cursor` | string | `chunk`, `verify` and `restore`: continue where the last call stopped; pass `null` explicitly to start paged verification |
 | `limit` | number | `chunk`, `verify` and `restore`: objects this call may process (verification max 128) |
 
-- `start` → `{ "ok": true, "runId": "…", "cursor": null, "done": false, "objects": 0, "bytes": 0 }`
+- `start` → `{ "ok": true, "runId": "…", "cohort": "…", "cursor": null, "done": false, "objects": 0, "bytes": 0 }`, plus a `warning` (`code: "unknown_cohort_run"`) when the cohort in the path is not one this instance knows — a mistyped name is warned about, not refused, and its run completes with only the instance config copied
 - `chunk` → `{ "ok": true, "runId", "processed", "bytes", "cursor", "done", "objects", "totalBytes" }`
 - `verify` → `ok`, `checked`, `missing`, `mismatched`, `complete` (whether the backup finished), `done` (whether this is the last verification page), and `nextCursor`. Request each page until `done`; do not report success unless `complete` is true and all pages match. Older clients omitting `cursor` are refused rather than given a partial answer if the manifest exceeds 128 objects.
 - `restore` / `restore-dry-run` → `{ "runId", ...restored }`: what was restored, what was corrupt, what was skipped. The dry run writes nothing and is not audited as a change.
@@ -3379,7 +3379,12 @@ several cohorts needs a run per cohort — there is no all-cohorts action, so
 the operator enumerates the cohorts (the shared instance-wide tree, if the
 instance uses one, is a run of its own). Name the cohort in the path
 (`/c/<cohort>/v1/admin/instance/content-backup`) rather than relying on the
-admin session's own cohort.
+admin session's own cohort. The `GET` listing returns `warnings` beside
+`runs`: `cohort_without_complete_run` for every known cohort (the registry
+unioned with the config host map and the cohorts the content registry
+names; the shared tree only when that registry says it holds content) with
+no complete run, and `unknown_cohort_run` for a run naming a cohort the
+instance does not know. A warning says nothing about freshness.
 
 Each run's objects sit in the backup bucket under
 `content-backup-objects/<runId>/` (recorded as `objectsPrefix` in the

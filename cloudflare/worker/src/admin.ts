@@ -21,7 +21,7 @@ import { BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, copyPageSize, escapeLike, ledger
 import { WORKER_CONFIG_KEY, invalidateWorkerConfigCache, readConfigForRequest, resetCacheFlags } from "./caching";
 import { planCohortMove, type CohortMoveEntitlements } from "./cohort-move";
 import { CATEGORY_TYPE_TO_TYPE, COPY_MARKER_FILE, PACK_ASSET_FOLDERS, adoptInsertStmt, countInserted, deleteManagedBase, lastAssetCopyReports, hybridPublish, propagateContentWrite, publishContentObject, r2Draft, r2Pending, r2Published, r2Put, regenerateManifestForCategory, regenerateManifestForScope, repointPublishedKeys, staleManifestFolders, updateManifestIncremental, writeImportAssetsHttp } from "./content";
-import { abandonContentRestore, backupChunk, listContentBackups, restoreContentBackup, startContentBackup, verifyContentBackup } from "./content-backup";
+import { abandonContentRestore, backupChunk, contentBackupWarnings, listContentBackups, restoreContentBackup, startContentBackup, verifyContentBackup } from "./content-backup";
 import { batchBackupKey, planUndo, type BatchItemFacts, undoCategories } from "./content-batch-undo";
 import { DRY_RUN_ITEM_LIMIT, dryRunContent, dryRunVerdict, stagedRelative, type StagedFacts } from "./content-pipeline";
 import { contentServeDecision } from "./content-serve";
@@ -129,6 +129,43 @@ function adminPublicUser(user: UserRow & { _scopes?: unknown }) {
   const role = effectiveRole(user.role, parseScopes(user._scopes));
   return { id: user.id, username: user.username, displayName: user.display_name, role, email: user.email ?? null, cohortId: user.cohort_id ?? null, createdAt: user.created_at, updatedAt: user.updated_at ?? user.created_at };
 }
+/**
+ * Which cohorts a content backup has to cover, and whether the shared
+ * tree holds anything. The registry (`cohorts`, active rows) is the
+ * authority, unioned with the config's host map and the cohorts the
+ * content registry names — a batch created in the panel, a cohort that
+ * only exists as a host mapping, and a tree that only exists as
+ * published rows are all real trees a run has to cover. Each read
+ * fails soft on its own: a database that predates the cohort tables
+ * still gets the config set, never an error where a warning belongs.
+ * `sharedHasContent` comes from the content registry because the
+ * handler only ever holds a cohort-scoped bucket and cannot list the
+ * shared tree; content that reached that tree without a registry row
+ * does not raise the warning (the documented limit).
+ */
+async function backupCohortCoverage(env: Env): Promise<{ knownCohorts: string[]; sharedHasContent: boolean }> {
+  const settings = cohortSettings();
+  const known = new Set<string>([settings.defaultCohort, ...settings.ids, "shared"]);
+  let sharedHasContent = false;
+  try {
+    const rows = await env.DB.prepare(
+      "SELECT id FROM cohorts WHERE status = 'active'",
+    ).all<{ id: string }>();
+    for (const row of rows.results ?? []) if (row.id) known.add(row.id);
+  } catch { /* pre-0044: no registry table */ }
+  try {
+    const rows = await env.DB.prepare(
+      "SELECT cohort_id, COUNT(*) AS n FROM content_objects WHERE cohort_id IS NOT NULL GROUP BY cohort_id",
+    ).all<{ cohort_id: string; n: number }>();
+    for (const row of rows.results ?? []) {
+      if (!row.cohort_id) continue;
+      known.add(row.cohort_id);
+      if (row.cohort_id === "shared" && Number(row.n) > 0) sharedHasContent = true;
+    }
+  } catch { /* no cohort column yet: registry and config still answer */ }
+  return { knownCohorts: [...known], sharedHasContent };
+}
+
 export async function handleAdmin(request: Request, env: Env, session: Session, url: URL, origin: string, log: Logger, ctx: ExecutionContext): Promise<Response | null> {
   const path = url.pathname;
 
@@ -378,6 +415,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
    * rather than trusted. A chunk returns a cursor and the caller repeats it;
    * one request cannot walk a bucket.
    */
+
   if (path === "/v1/admin/instance/content-backup" && request.method === "GET") {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     // Whether the binding exists is the first thing an admin needs to know: the
@@ -388,6 +426,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
         ok: true,
         binding: false,
         runs: [],
+        warnings: [],
         setup: {
           command: "npx wrangler r2 bucket create osler-content-backup",
           config: "[[r2_buckets]]\nbinding = \"CONTENT_BACKUP\"\nbucket_name = \"osler-content-backup\"",
@@ -397,7 +436,12 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     }
     const listed = await listContentBackups(env);
     if (!listed.ok) return json({ error: listed.message, reason: listed.reason }, 409, origin, log);
-    return json({ ok: true, binding: true, runs: listed.runs }, 200, origin, log);
+    // The listing alone cannot say a cohort was never run, or that a run
+    // names a cohort nobody knows (a typo, listing as complete). The
+    // warnings say both, beside the runs they qualify.
+    const coverage = await backupCohortCoverage(env);
+    const warnings = contentBackupWarnings({ ...coverage, runs: listed.runs });
+    return json({ ok: true, binding: true, runs: listed.runs, warnings }, 200, origin, log);
   }
 
   if (path === "/v1/admin/instance/content-backup" && request.method === "POST") {
@@ -408,8 +452,22 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       const runId = id();
       const started = await startContentBackup(env, { runId, now: now() });
       if (!started.ok) return json({ error: started.message, reason: started.reason }, 409, origin, log);
-      await auditLog(env, String(session.user.id), "content_backup_started", null, { runId }, log);
-      return json({ ok: true, runId, cursor: null, done: false, objects: 0, bytes: 0 }, 200, origin, log);
+      // A mistyped cohort in the path starts happily and finishes as a
+      // config-only run that lists as complete. It is not refused — the
+      // registry may lag a real tree, and a copy beats no copy — but it
+      // is named at the moment it starts, not discovered at restore.
+      const cohort = cohortOf(env);
+      const coverage = await backupCohortCoverage(env);
+      const warning = coverage.knownCohorts.includes(cohort)
+        ? null
+        : {
+            code: "unknown_cohort_run" as const,
+            cohort,
+            runId,
+            message: `Cohort ${cohort} is not one this instance knows. If that name is a typo, this run will copy only the instance config and still list as complete, covering no real tree.`,
+          };
+      await auditLog(env, String(session.user.id), "content_backup_started", null, { runId, cohort, unknownCohort: Boolean(warning) }, log);
+      return json({ ok: true, runId, cohort, cursor: null, done: false, objects: 0, bytes: 0, ...(warning ? { warning } : {}) }, 200, origin, log);
     }
     if (action === "chunk") {
       const runId = typeof body?.runId === "string" ? body.runId : "";

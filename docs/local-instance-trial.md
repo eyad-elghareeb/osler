@@ -41,9 +41,11 @@ and this trial exists for the layer those cannot reach.
    at the same target path as the default cohort's — same relative keys,
    different bytes — each student reading only their own pack, the
    cross-cohort read refused, and qid search resolving each cohort's qid
-   only for its own student after a second cron pass; and a cohort
-   reassignment to a named batch, the cross-cohort read refused, then
-   moved back.
+   only for its own student after a second cron pass; a third pack in
+   the shared instance-wide tree at that same target path, read back on
+   the shared path as admin with the default pack unchanged; and a
+   cohort reassignment to a named batch, the cross-cohort read refused,
+   then moved back.
 3. **Restart persistence.** The dev server stops and starts again on the
    same `--persist-to` directory; the account and the published pack are
    still there.
@@ -99,19 +101,19 @@ and this trial exists for the layer those cannot reach.
    logs in, the sync record and the exam are back, and the AI instance key
    survives — its tables are created at runtime by the AI worker, not by
    migrations, and restore recreates them from the backup manifest. The
-   instance config, both cohorts' pack bodies and both qid searches are
-   absent, and the trial asserts that absence: a D1 backup carries no R2
-   objects, and the config document, content bodies and the search index
-   built from them all live in the CONTENT bucket. The 2027 student's
-   membership does come back — that half is D1.
+   instance config, all three trees' pack bodies and both batch qid
+   searches are absent, and the trial asserts that absence: a D1 backup
+   carries no R2 objects, and the config document, content bodies and
+   the search index built from them all live in the CONTENT bucket. The
+   2027 student's membership does come back — that half is D1.
 7. **Content restore.** The backup bucket is the half that survives a
-   real loss, so the trial carries both runs' objects — each manifest
+   real loss, so the trial carries all three runs' objects — each manifest
    and every entry it names, under the run's own
    `content-backup-objects/<runId>/` prefix, byte for byte through
    `wrangler r2 object get/put` — into the restored state directory, and
-   no `CONTENT` object with them: both packs are asserted still absent
-   with only the backup bucket present, and restoring the 2027 run on
-   the default cohort is refused. The default cohort's chunked restore
+   no `CONTENT` object with them: all three packs are asserted still
+   absent with only the backup bucket present, and restoring the 2027
+   run on the default cohort is refused. The default cohort's chunked restore
    dry run names every object and writes nothing (asserted), the chunked
    restore writes every object with none corrupted or skipped, and
    afterwards the instance config (`Osler Local Trial`), the default
@@ -120,8 +122,14 @@ and this trial exists for the layer those cannot reach.
    restoring one cohort is not restoring the instance. The 2027 run is
    then dry-run and restored on its own cohort path, its pack and qid
    answer for its own student, the default pack at the same path is
-   unchanged, the cross-cohort read is still refused, and the exam is
-   still listed. Each manifest is also asserted to name the config
+   unchanged, and the cross-cohort read is still refused — and the
+   shared pack is asserted still absent after both batches, because
+   restoring every batch is still not restoring the instance. The
+   shared run is refused on the default cohort, dry-run and restored
+   on the shared path, its pack answers there with neither batch's
+   bytes, the default pack at the same path is unchanged, the restored
+   listing shows all three runs with no cohort-without-a-run warning,
+   and the exam is still listed. Each manifest is also asserted to name the config
    document itself: `_osler.config.json` lives at the bucket root,
    outside the cohort prefix the backup listing walks, and a backup
    that only walked the listing used to copy every pack while silently
@@ -131,8 +139,9 @@ and this trial exists for the layer those cannot reach.
 The only files touched in the tree are the three workers' `.dev.vars`
 (gitignored), restored byte-for-byte afterwards. Sample data is synthetic
 (`trial_admin`, `trial_student`, `trial_student_2027`, `legacy_student`,
-`main_student`, a cardiology pack in each of two cohorts at the same path,
-two exams, one fake provider key) and dies with the temp directory.
+`main_student`, a cardiology pack in each of two cohorts and in the shared
+tree at the same path, two exams, one fake provider key) and dies with the
+temp directory.
 
 ## What it cannot prove
 
@@ -162,23 +171,39 @@ Local workerd is not Cloudflare's edge. Still unproven until a real
 - R2 objects in backup/restore, beyond the local proof above: the trial
   proves the shipped content-backup route copies, verifies and restores
   the config document, pack bodies, manifest and qid index between two
-  local buckets for two cohorts sharing one backup bucket — a run each,
-  verified after both were taken, restored one at a time — and that a
-  D1-only restore leaves all of it absent. It does not prove the same
-  runs against real R2 (object sizes, listing pagination at bucket
-  scale, a backup bucket in another account), nor the shared
-  instance-wide tree's run, nor more cohorts than two. The procedure's
-  own limits stand whether or not the trial passes: there is no
-  all-cohorts action and nothing warns about a cohort nobody ran (a
-  mistyped cohort yields a config-only run that lists as complete);
-  every run is a full copy with no deduplication and no retention
-  pruning; the config a restore lands is the config as of that run, so
-  the last cohort restored wins; and a restore deletes nothing, so
-  objects its manifest does not name stay. The local stand-in for "the
-  backup bucket survived" also drops the sha256 recorded in each
-  object's custom metadata, so verification is proven against the
-  original bucket, not the carried copy. D1 restore is local-only by
-  design; production recovery is the Time Travel runbook.
+  local buckets for two batches and the shared instance-wide tree
+  sharing one backup bucket — a run each, verified after all were
+  taken, restored one at a time — and that a D1-only restore leaves all
+  of it absent. It does not prove the same runs against real R2 (object
+  sizes, listing pagination at bucket scale, a backup bucket in another
+  account), nor more cohorts than two batches plus shared. The
+  procedure's own limits stand whether or not the trial passes, now
+  with the warnings' limits stated beside them: there is still no
+  all-cohorts action, so an operator runs each cohort by name; the
+  listing warns for a known cohort with no complete run and names a
+  run whose cohort the instance does not know (the mistyped-name run,
+  which still completes config-only and stays listed until deleted by
+  hand — a warning, not a refusal, because the registry may lag a real
+  tree and a copy beats no copy). "Known" is the cohort registry
+  unioned with the config host map and the cohorts the content
+  registry names, and the shared tree warns only when the content
+  registry says it holds content, because the handler holds only a
+  cohort-scoped bucket and cannot list that tree — content that
+  reached the shared tree without a registry row does not raise the
+  warning. A warning also says nothing about freshness: a complete run
+  from before the last publish clears it. Every run is a full copy
+  with no deduplication and no retention pruning; the config a restore
+  lands is the config as of that run, so the last cohort restored
+  wins; and a restore deletes nothing, so objects its manifest does
+  not name stay. The shared tree's qid index and search are not proven
+  either: the cron sweep indexes batches, so the shared run's floor is
+  config, pack and manifest, and what a batch student can read of the
+  shared tree is the cohort launch's question, not claimed here. The
+  local stand-in for "the backup bucket survived" also drops the
+  sha256 recorded in each object's custom metadata, so verification is
+  proven against the original bucket, not the carried copy. D1 restore
+  is local-only by design; production recovery is the Time Travel
+  runbook.
 - `migrations-fresh` as a running instance: the trial proves the chain
   applies, but the Worker still serves the legacy chain's schema; the
   fresh baseline is not wired to a live instance shape yet.
