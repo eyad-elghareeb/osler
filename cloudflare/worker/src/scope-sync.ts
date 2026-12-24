@@ -23,7 +23,7 @@ import { normalizeCohortId } from "./cohort-context";
 
 function isMissingScopeTables(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error ?? "");
-  return /no such table:\s*(cohorts|user_cohorts|staff_grants)\b/i.test(message);
+  return /no such table:\s*(cohorts|user_cohorts|staff_grants|semesters|user_semesters)\b/i.test(message);
 }
 
 async function bestEffortOnMissingTables(run: () => Promise<void>): Promise<void> {
@@ -115,4 +115,38 @@ export async function syncStaffGrant(
       .bind(`sync-${input.userId}-${wanted}-${input.nowMs}`, input.userId, wanted, input.grantedBy ?? null, input.nowMs, input.userId, wanted)
       .run();
   });
+}
+
+/**
+ * Put a student in a semester: the pointer the seam reads
+ * (`users.semester_id`) plus the history row that keeps the semester's
+ * content reachable after the pointer later moves. Only a semester that
+ * belongs to the student's own batch is written — the check is in the
+ * UPDATE itself, so an invite naming another batch's semester enrols the
+ * student in the batch and no semester, never across the wall.
+ */
+export async function syncSemester(
+  db: D1Database,
+  input: { userId: string; cohortId: string; semesterId: string | null | undefined; nowMs: number },
+): Promise<boolean> {
+  if (!input.semesterId) return false;
+  let applied = false;
+  await bestEffortOnMissingTables(async () => {
+    const semester = await db
+      .prepare("SELECT id FROM semesters WHERE id = ? AND cohort_id = ? AND status = 'active'")
+      .bind(input.semesterId, membershipCohort(input.cohortId))
+      .first<{ id: string }>()
+      .catch(() => null);
+    if (!semester) return;
+    await db.batch([
+      db.prepare("UPDATE users SET semester_id = ?, updated_at = ? WHERE id = ?").bind(semester.id, input.nowMs, input.userId),
+      db
+        .prepare(
+          "INSERT INTO user_semesters (user_id, semester_id, joined_at) VALUES (?, ?, ?) ON CONFLICT(user_id, semester_id) DO UPDATE SET left_at = NULL",
+        )
+        .bind(input.userId, semester.id, input.nowMs),
+    ]);
+    applied = true;
+  });
+  return applied;
 }

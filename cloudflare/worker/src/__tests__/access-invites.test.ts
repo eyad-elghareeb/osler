@@ -179,12 +179,12 @@ describe("mint and request input", () => {
   const now = 1_700_000_000_000;
 
   it("defaults a mint to one use in the default cohort", () => {
-    expect(parseMintInvite({}, now)).toEqual({ ok: true, value: { cohortId: "default", note: null, maxUses: 1, expiresAt: null } });
+    expect(parseMintInvite({}, now)).toEqual({ ok: true, value: { cohortId: "default", semesterId: null, note: null, maxUses: 1, expiresAt: null } });
   });
 
   it("carries the cohort and the expiry", () => {
-    const parsed = parseMintInvite({ cohortId: " year-2 ", maxUses: "5", expiresInDays: 2, note: "  hello  " }, now);
-    expect(parsed.ok && parsed.value).toEqual({ cohortId: "year-2", note: "hello", maxUses: 5, expiresAt: now + 2 * 86_400_000 });
+    const parsed = parseMintInvite({ cohortId: " year-2 ", semesterId: " year-2-s9 ", maxUses: "5", expiresInDays: 2, note: "  hello  " }, now);
+    expect(parsed.ok && parsed.value).toEqual({ cohortId: "year-2", semesterId: "year-2-s9", note: "hello", maxUses: 5, expiresAt: now + 2 * 86_400_000 });
   });
 
   it("refuses values an admin can fix", () => {
@@ -224,6 +224,17 @@ describe("the Google path", () => {
   it("separates a link with no code from a code that stopped working", () => {
     const parked = row({ uses: 1 });
     expect(googleSignInGate({ settings: inviteMode, accountExists: false, parkedInvite: parked, nowMs: now })).toEqual({ action: "refuse", reason: "invite_unusable" });
+  });
+
+  it("honours a parked invite in open mode instead of enrolling in default", () => {
+    const parked = row({ cohort_id: "test-batch-61", semester_id: "test61-s10" });
+    expect(googleSignInGate({ settings: ACCESS_OPEN, accountExists: false, parkedInvite: parked, nowMs: now })).toEqual({ action: "proceed", invite: parked });
+    // A supplied code that stopped working refuses; it never falls back to
+    // a default-batch account the person was not invited into.
+    const spent = row({ uses: 1 });
+    expect(googleSignInGate({ settings: ACCESS_OPEN, accountExists: false, parkedInvite: spent, nowMs: now })).toEqual({ action: "refuse", reason: "invite_unusable" });
+    // An existing account never spends the parked invite.
+    expect(googleSignInGate({ settings: ACCESS_OPEN, accountExists: true, parkedInvite: parked, nowMs: now })).toEqual({ action: "proceed", invite: null });
   });
 
   it("hands back the invite to spend when it is still good", () => {

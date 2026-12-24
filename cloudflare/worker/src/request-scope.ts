@@ -49,6 +49,10 @@ import {
  *  one, and every path outside `/v1/` is the app shell or a static asset. */
 const PUBLIC_API: RegExp[] = [
   /^\/v1\/health$/,
+  // The guest picker's list: batches/semesters a guest may enter. It names
+  // only listed, guest-open, active rows and grants nothing by itself —
+  // minting still re-checks the claim in resolveGuestClaim.
+  /^\/v1\/cohorts$/,
   /^\/v1\/config$/,
   /^\/v1\/instance\/modules$/,
   /^\/v1\/content-version$/,
