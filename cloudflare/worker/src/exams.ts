@@ -82,6 +82,7 @@ import { emailEnv } from "./request-helpers";
 import { MAX_REALTIME_POKE_FANOUT, type UserSyncHub } from "./realtime-hub";
 import type { RateLimitBucket } from "./rate-buckets";
 import { recastCacheScope, requestBodyText } from "./http";
+import { etagMatches, notModifiedIfMatches, quotedEtag } from "./caching";
 import { contentServeDecision } from "./content-serve";
 import { parseHttpRange } from "./http-range";
 import { mintExamAssetTicket, verifyExamAssetTicket } from "./exam-asset-ticket";
@@ -3445,6 +3446,14 @@ export async function handleExamAssetRequest(
         // below); a caller gets the browser-facing instruction back, and the
         // CORS origin of THIS request, because the entry was keyed on the path.
         const hit = recastCacheScope(new Response(cached.body, cached), "private");
+        // A revalidating browser already holds these bytes: 304 from the
+        // cached headers, no body transfer. Authorization already ran above,
+        // so this is never a way around the ticket check.
+        const notModified = notModifiedIfMatches(request.headers.get("if-none-match"), hit);
+        if (notModified) {
+          notModified.headers.set("access-control-allow-origin", origin || "*");
+          return notModified;
+        }
         hit.headers.set("access-control-allow-origin", origin || "*");
         return hit;
       }
@@ -3532,6 +3541,10 @@ export async function handleExamAssetRequest(
   if (serve.contentSecurityPolicy) headers.set("content-security-policy", serve.contentSecurityPolicy);
   else headers.delete("content-security-policy");
   headers.set("accept-ranges", "bytes");
+  // The validator for the next revalidation. writeHttpMetadata does not set
+  // it, so without this the edge entry above could never answer a 304.
+  const assetEtag = quotedEtag((obj as unknown as { etag?: unknown }).etag);
+  if (assetEtag) headers.set("etag", assetEtag);
   if (range && objectSize != null) {
     headers.set("content-range", `bytes ${range.start}-${range.end}/${objectSize}`);
     headers.set("content-length", String(range.end - range.start + 1));
@@ -3565,6 +3578,15 @@ export async function handleExamAssetRequest(
       else await put;
     } catch {
       // Storing is best-effort; the response is already correct.
+    }
+  }
+  // Edge miss, but the client already holds this exact object: the entry is
+  // stored above for the next student, and this one gets a 304.
+  if (etagMatches(request.headers.get("if-none-match"), assetEtag)) {
+    const notModified = notModifiedIfMatches(request.headers.get("if-none-match"), response);
+    if (notModified) {
+      notModified.headers.set("access-control-allow-origin", origin || "*");
+      return notModified;
     }
   }
   return response;

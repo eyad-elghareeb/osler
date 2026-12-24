@@ -81,3 +81,19 @@ describe("plan-aware budgets", () => {
     expect(isPaidPlan()).toBe(false);
   });
 });
+
+describe("plan refresh coalescing", () => {
+  it("a cold-isolate burst pays one config read, not one per request", async () => {
+    const e = env({ worker: { paidPlan: true } });
+    const slow = e.CONTENT.get;
+    e.CONTENT.get = vi.fn(async (...args: unknown[]) => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return slow(...args);
+    });
+    await Promise.all(Array.from({ length: 5 }, () => refreshWorkerPlan(e)));
+    expect(isPaidPlan()).toBe(true);
+    // Flags lookup + plan read share the parsed-config memo slot: one R2
+    // read total for the whole burst.
+    expect(e.CONTENT.get).toHaveBeenCalledTimes(1);
+  });
+});

@@ -18,6 +18,8 @@
  * error, so the picker just renders an empty plan.
  */
 
+import { coalesceScoped, memoScopeId } from "./caching";
+
 export const CURRICULUM_KEY = "_osler.curriculum.json";
 export const CONFIG_KEY = "_osler.config.json";
 
@@ -32,6 +34,11 @@ export interface CurriculumDoc {
 
 export interface MinimalEnv {
   CONTENT?: R2Bucket;
+  /** Request scope, when bound: the doc lives under the cohort/semester
+   *  prefix, so the memo is keyed by scope, not by bucket identity (the
+   *  scoped bucket is a fresh Proxy per request). */
+  COHORT?: string;
+  SEMESTER?: string | null;
 }
 
 export const EMPTY_CURRICULUM: CurriculumDoc = {
@@ -138,7 +145,13 @@ export function coursesToTree(courses: unknown[]): Array<Record<string, unknown>
 }
 
 const CURRICULUM_TTL_MS = 60_000;
-let curriculumCache: { bucket?: R2Bucket; doc: CurriculumDoc; expires: number } | null = null;
+/** Per-scope memo. Keyed by memoScopeId: cohort/semester for scoped
+ *  requests (whose bucket Proxy identity changes every request, so the old
+ *  bucket-identity check never hit there), bucket identity otherwise. */
+const curriculumCache = new Map<string, { doc: CurriculumDoc; expires: number }>();
+/** Bumped on write so a read that started before it cannot repopulate the
+ *  memo with the pre-write doc, and post-write readers do not join it. */
+let curriculumGeneration = 0;
 
 /** Normalize loose shapes into a doc — array coercion + courses derivation
  *  when the stored mirror is missing (config seeds carry only a tree). */
@@ -166,11 +179,23 @@ function normalizeDoc(raw: unknown, updatedAt: number | null, updatedBy: string 
 export async function readCurriculumDoc(env: MinimalEnv): Promise<CurriculumDoc> {
   // Four callers (MCP read, admin GET, /v1/config on every app boot, public
   // GET) used to each hit R2. One short-lived per-isolate cache removes that
-  // repeated read without introducing cross-isolate staleness beyond 60s.
-  if (curriculumCache && curriculumCache.bucket === env.CONTENT && Date.now() < curriculumCache.expires) return curriculumCache.doc;
-  const doc = await readCurriculumDocUncached(env);
-  curriculumCache = { bucket: env.CONTENT, doc, expires: Date.now() + CURRICULUM_TTL_MS };
-  return doc;
+  // repeated read without introducing cross-isolate staleness beyond 60s,
+  // and coalescing removes the cold-isolate burst: concurrent readers share
+  // the one in-flight R2 read instead of each starting their own.
+  const scope = memoScopeId(env);
+  const hit = curriculumCache.get(scope);
+  if (hit && Date.now() < hit.expires) return hit.doc;
+  const generation = curriculumGeneration;
+  return coalesceScoped(env, `curriculum|g${generation}`, async () => {
+    const filled = curriculumCache.get(scope);
+    if (filled && Date.now() < filled.expires) return filled.doc;
+    const doc = await readCurriculumDocUncached(env);
+    if (generation === curriculumGeneration) {
+      if (curriculumCache.size > 64) curriculumCache.clear();
+      curriculumCache.set(scope, { doc, expires: Date.now() + CURRICULUM_TTL_MS });
+    }
+    return doc;
+  });
 }
 
 async function readCurriculumDocUncached(env: MinimalEnv): Promise<CurriculumDoc> {
@@ -209,7 +234,8 @@ export async function writeCurriculumDoc(env: MinimalEnv, curriculum: unknown, u
   await env.CONTENT.put(CURRICULUM_KEY, serialized, { httpMetadata: { contentType: "application/json" } });
   // The next read (MCP or config overlay) must see the new document, not the
   // cached copy from before this write.
-  curriculumCache = { bucket: env.CONTENT, doc, expires: Date.now() + CURRICULUM_TTL_MS };
+  curriculumGeneration += 1;
+  curriculumCache.set(memoScopeId(env), { doc, expires: Date.now() + CURRICULUM_TTL_MS });
   return doc;
 }
 

@@ -30,10 +30,77 @@ export const KV_CONFIG_CACHE_KEY = "worker-config-v1";
 /** Safety TTL so a missed invalidation can never pin config forever. Admin
  *  config writes delete the key explicitly. */
 export const CONFIG_CACHE_TTL_S = 60;
+/** In-isolate parsed-config memo. Shorter than the KV TTL: it exists to stop
+ *  every route in one request (flags, plan, the route itself) re-reading and
+ *  re-parsing the same document, not to extend how stale config may be. */
+export const CONFIG_MEMO_TTL_MS = 30_000;
 
 export interface CacheEnv {
   CONTENT?: R2Bucket;
   CONFIG_CACHE?: KVNamespace;
+  /** Bound by the request scope (request-scope.ts). When present the memo is
+   *  keyed by cohort/semester, because the scoped bucket is a fresh Proxy per
+   *  request and its identity cannot key anything. */
+  COHORT?: string;
+  SEMESTER?: string | null;
+}
+
+/* ── Request coalescing ───────────────────────────────────────────────────
+ * A cold isolate answering a burst (exam start, dashboard poll) used to run
+ * the same config/flags/plan/curriculum read once per concurrent request:
+ * the TTL memos only help AFTER the first read lands. `coalesce` shares one
+ * in-flight promise per key, so N concurrent callers pay one compute.
+ *
+ * A rejection is never cached: the entry is dropped as soon as the promise
+ * settles, every waiter sees the same rejection, and the next caller retries
+ * the compute instead of inheriting a pinned failure. */
+const inFlight = new Map<string, Promise<unknown>>();
+
+export function coalesce<T>(key: string, compute: () => Promise<T>): Promise<T> {
+  const existing = inFlight.get(key);
+  if (existing) return existing as Promise<T>;
+  const promise = (async () => compute())();
+  inFlight.set(key, promise);
+  const drop = () => {
+    if (inFlight.get(key) === promise) inFlight.delete(key);
+  };
+  // Registered before any caller's await, so a caller that retries from its
+  // own catch/then already sees the entry gone.
+  promise.then(drop, drop);
+  return promise;
+}
+
+const objectScopeIds = new WeakMap<object, number>();
+let nextObjectScopeId = 1;
+
+/** The identity a per-isolate memo is keyed under for this env.
+ *
+ *  Scoped requests carry COHORT/SEMESTER and a per-request bucket Proxy, so
+ *  the scope names the entry. Unscoped callers (cron, tests, admin tools)
+ *  hold the raw binding, whose identity is stable — and distinct fake
+ *  buckets in tests stay isolated from each other. */
+export function memoScopeId(env: CacheEnv, includeSemester = true): string {
+  if (typeof env.COHORT === "string") {
+    return `c:${env.COHORT}${includeSemester ? `|s:${env.SEMESTER ?? ""}` : ""}`;
+  }
+  const identity = (env.CONTENT ?? env.CONFIG_CACHE ?? env) as object;
+  let id = objectScopeIds.get(identity);
+  if (id === undefined) {
+    id = nextObjectScopeId++;
+    objectScopeIds.set(identity, id);
+  }
+  return `o:${id}`;
+}
+
+/** `coalesce` under this env's memo scope, so two cohorts (or two buckets)
+ *  never share an in-flight read of different underlying objects. */
+export function coalesceScoped<T>(
+  env: CacheEnv,
+  key: string,
+  compute: () => Promise<T>,
+  includeSemester = true,
+): Promise<T> {
+  return coalesce(`${memoScopeId(env, includeSemester)}|${key}`, compute);
 }
 
 export interface CacheFlags {
@@ -66,9 +133,33 @@ export function canonicalCacheKey(pathAndQuery: string, cohort?: string, default
   return new Request(`${CACHE_KEY_ORIGIN}${cohortCacheKeyPath(pathAndQuery, cohort ?? DEFAULT_COHORT, defaultCohort ?? DEFAULT_COHORT, semester)}`, { method: "GET" });
 }
 
+/* The parsed config, memoised per isolate for CONFIG_MEMO_TTL_MS.
+ *
+ * Two slots, because the two sources have different freshness contracts: the
+ * flag lookup reads R2 directly so a stale KV snapshot can never revert a
+ * flag that was just toggled, and it must not be answered from the KV slot.
+ * A read that falls back to R2 (no KV bound, or KV miss/outage) lands in the
+ * R2 slot, so flags + plan + route share that one read.
+ *
+ * Only a parsed document is memoised. Null means missing OR unreadable, and
+ * pinning that for 30s would turn a transient R2 failure into a config
+ * outage (the plan refresh's 5s failure retry depends on re-reading).
+ * Callers share the memoised object: treat it as read-only. */
+const configMemo = new Map<string, { value: unknown; at: number }>();
+/** Bumped on every invalidation. A read that started before a config write
+ *  neither repopulates the memo nor accepts post-write joiners. */
+let configGeneration = 0;
+
+/** Drop the parsed-config memo after a config write. */
+export function clearWorkerConfigMemo(): void {
+  configGeneration += 1;
+  configMemo.clear();
+}
+
 /** Read the admin config through KV when available, falling back to R2.
  *  Returns null when the object is missing or unreadable — callers keep their
- *  existing defaults on that path. */
+ *  existing defaults on that path. Concurrent reads coalesce into one, and a
+ *  parsed document is memoised in-isolate (see above). */
 export async function readWorkerConfig<T = Record<string, unknown>>(
   env: CacheEnv,
   opts: { useKv?: boolean } = {},
@@ -76,27 +167,57 @@ export async function readWorkerConfig<T = Record<string, unknown>>(
   // `useKv` is read directly from the fetched document by getCacheFlags (which
   // calls this with useKv:false) to avoid a self-referential flag lookup.
   const kv = opts.useKv === false ? undefined : env.CONFIG_CACHE;
-  if (kv) {
-    try {
-      const hit = await kv.get(KV_CONFIG_CACHE_KEY, "json");
-      if (hit && typeof hit === "object" && !Array.isArray(hit)) return hit as T;
-    } catch {
-      // KV outage must never take config reads down — fall through to R2.
-    }
-  }
-  if (!env.CONTENT) return null;
-  try {
-    const obj = await env.CONTENT.get(WORKER_CONFIG_KEY);
-    if (!obj) return null;
-    const cfg = JSON.parse(await obj.text()) as T;
+  const generation = configGeneration;
+  // Config is instance-wide (`_osler.config.json` is prefix-exempt), so the
+  // semester is not part of the key; the cohort still is, which only
+  // fragments the memo, never mixes documents.
+  const scope = memoScopeId(env, false);
+  const memoKey = (slot: "kv" | "r2") => `${scope}|config:${slot}`;
+  const memoised = (slot: "kv" | "r2"): T | null | undefined => {
+    const entry = configMemo.get(memoKey(slot));
+    return entry && Date.now() - entry.at < CONFIG_MEMO_TTL_MS ? (entry.value as T) : undefined;
+  };
+  const fromMemo = memoised(kv ? "kv" : "r2");
+  if (fromMemo !== undefined) return fromMemo;
+  return coalesce(`${memoKey(kv ? "kv" : "r2")}|g${generation}`, async (): Promise<T | null> => {
+    // A coalesced twin may have filled the memo while this call queued.
+    const filled = memoised(kv ? "kv" : "r2");
+    if (filled !== undefined) return filled;
+    const remember = (slot: "kv" | "r2", cfg: unknown) => {
+      if (generation === configGeneration && cfg && typeof cfg === "object") {
+        if (configMemo.size > 64) configMemo.clear();
+        configMemo.set(memoKey(slot), { value: cfg, at: Date.now() });
+      }
+    };
     if (kv) {
-      // Best-effort: a failure here only means the next read goes to R2 again.
-      await kv.put(KV_CONFIG_CACHE_KEY, JSON.stringify(cfg), { expirationTtl: CONFIG_CACHE_TTL_S }).catch(() => {});
+      try {
+        const hit = await kv.get(KV_CONFIG_CACHE_KEY, "json");
+        if (hit && typeof hit === "object" && !Array.isArray(hit)) {
+          remember("kv", hit);
+          return hit as T;
+        }
+      } catch {
+        // KV outage must never take config reads down — fall through to R2.
+      }
     }
-    return cfg;
-  } catch {
-    return null;
-  }
+    if (!env.CONTENT) return null;
+    try {
+      const obj = await env.CONTENT.get(WORKER_CONFIG_KEY);
+      if (!obj) return null;
+      const cfg = JSON.parse(await obj.text()) as T;
+      remember("r2", cfg);
+      if (kv) {
+        // The KV snapshot written below is this same document, so the KV
+        // slot can serve it without a KV get on the next request.
+        remember("kv", cfg);
+        // Best-effort: a failure here only means the next read goes to R2 again.
+        await kv.put(KV_CONFIG_CACHE_KEY, JSON.stringify(cfg), { expirationTtl: CONFIG_CACHE_TTL_S }).catch(() => {});
+      }
+      return cfg;
+    } catch {
+      return null;
+    }
+  });
 }
 
 /**
@@ -109,8 +230,11 @@ export async function readWorkerConfigForFlags(env: CacheEnv): Promise<Record<st
   return cfg ?? null;
 }
 
-/** Drop the KV config snapshot after an admin write. R2 stays authoritative. */
+/** Drop the KV config snapshot after an admin write. R2 stays authoritative.
+ *  The in-isolate memo goes too, or the write would be invisible here for
+ *  up to CONFIG_MEMO_TTL_MS despite the explicit invalidation. */
 export async function invalidateWorkerConfigCache(env: CacheEnv): Promise<void> {
+  clearWorkerConfigMemo();
   const kv = env.CONFIG_CACHE;
   if (!kv) return;
   try {
@@ -121,27 +245,37 @@ export async function invalidateWorkerConfigCache(env: CacheEnv): Promise<void> 
 }
 
 let flagsMemory: { flags: CacheFlags; at: number } | null = null;
+let flagsGeneration = 0;
 
 /** Cache behaviour flags from `worker.cache` in the admin config. Defaults are
- *  all-on so an instance that never configures this section is unchanged. */
+ *  all-on so an instance that never configures this section is unchanged.
+ *  Concurrent cold reads coalesce: a burst on a fresh isolate pays one R2
+ *  read for the flags, not one per request. */
 export async function getCacheFlags(env: CacheEnv): Promise<CacheFlags> {
-  const now = Date.now();
-  if (flagsMemory && now - flagsMemory.at < CONFIG_CACHE_TTL_S * 1000) return flagsMemory.flags;
-  const cfg = await readWorkerConfigForFlags(env);
-  const raw = (cfg?.worker as { cache?: Partial<CacheFlags> } | undefined)?.cache ?? {};
-  const flags: CacheFlags = {
-    enabled: raw.enabled !== false,
-    kvConfig: raw.kvConfig !== false,
-    purgeOnPublish: raw.purgeOnPublish !== false,
-    realtimePoke: raw.realtimePoke !== false,
-  };
-  flagsMemory = { flags, at: now };
-  return flags;
+  if (flagsMemory && Date.now() - flagsMemory.at < CONFIG_CACHE_TTL_S * 1000) return flagsMemory.flags;
+  const generation = flagsGeneration;
+  return coalesce(`cache-flags|g${generation}`, async () => {
+    if (flagsMemory && Date.now() - flagsMemory.at < CONFIG_CACHE_TTL_S * 1000) return flagsMemory.flags;
+    const cfg = await readWorkerConfigForFlags(env);
+    const raw = (cfg?.worker as { cache?: Partial<CacheFlags> } | undefined)?.cache ?? {};
+    const flags: CacheFlags = {
+      enabled: raw.enabled !== false,
+      kvConfig: raw.kvConfig !== false,
+      purgeOnPublish: raw.purgeOnPublish !== false,
+      realtimePoke: raw.realtimePoke !== false,
+    };
+    // A reset during the read (config write) must not be overwritten by the
+    // pre-write flags with a fresh timestamp.
+    if (generation === flagsGeneration) flagsMemory = { flags, at: Date.now() };
+    return flags;
+  });
 }
 
 /** After a config write, recompute flags on the next read. */
 export function resetCacheFlags(): void {
+  flagsGeneration += 1;
   flagsMemory = null;
+  clearWorkerConfigMemo();
 }
 
 /** Read the admin config for a normal request, honouring the `kvConfig` flag.
@@ -161,6 +295,70 @@ export async function readConfigForRequest<T = Record<string, unknown>>(env: Cac
 export async function purgePublishedCache(categories: readonly string[], cohort?: string, defaultCohort?: string, semester?: string | null): Promise<void> {
   const paths = ["/v1/content-version", ...categories.map((c) => `/v1/content-manifests/${c}/manifest.json`)];
   await Promise.all(paths.map((p) => caches.default.delete(canonicalCacheKey(p, cohort, defaultCohort, semester)).catch(() => {})));
+}
+
+/* ── Conditional requests ─────────────────────────────────────────────────
+ * An edge-cache HIT used to transfer the whole body even when the client
+ * sent If-None-Match with the very ETag the cached entry carries: the 304
+ * logic only ran on the R2 miss path, so the cheapest answer (no body) was
+ * unreachable exactly when the entry was warm. These helpers let every hit
+ * path answer 304 from the cached headers alone. */
+
+/** Quote an R2 etag for the wire, or null when R2 exposed none. */
+export function quotedEtag(raw: unknown): string | null {
+  return typeof raw === "string" && raw ? (raw.startsWith('"') ? raw : `"${raw}"`) : null;
+}
+
+/** A weak ETag over a body we generated (admin aggregates, per-reader
+ *  announcements), where no R2 etag exists. Two cyrb53 seeds keep accidental
+ *  collisions negligible for a cache validator; `salt` scopes the tag to a
+ *  reader so two readers never share one. Weak because the same aggregate
+ *  may be re-serialised byte-differently across deploys. */
+export function weakEtagFor(text: string, salt = ""): string {
+  const input = salt ? `${salt}\0${text}` : text;
+  const hash = (seed: number): string => {
+    let h1 = 0xdeadbeef ^ seed;
+    let h2 = 0x41c6ce57 ^ seed;
+    for (let i = 0; i < input.length; i++) {
+      const ch = input.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (h2 >>> 0).toString(36) + (h1 >>> 0).toString(36);
+  };
+  return `W/"${input.length.toString(36)}-${hash(0)}-${hash(0x9e3779b9)}"`;
+}
+
+/** If-None-Match evaluation with weak comparison (RFC 9110 §13.1.2): a list
+ *  of tags, `W/` prefixes ignored on both sides, `*` matches any current
+ *  representation. No ETag on the representation means no match — a 304
+ *  against a tag we never issued would tell the client to reuse bytes we
+ *  cannot vouch for. */
+export function etagMatches(ifNoneMatch: string | null | undefined, etag: string | null | undefined): boolean {
+  if (!ifNoneMatch || !etag) return false;
+  const bare = (tag: string) => tag.trim().replace(/^W\//, "");
+  const current = bare(etag);
+  return ifNoneMatch.split(",").some((candidate) => {
+    const tag = candidate.trim();
+    return tag === "*" || bare(tag) === current;
+  });
+}
+
+/** The 304 for a cached response whose ETag the client already holds, or
+ *  null when the client needs the body. Carries the validators and cache
+ *  directives of the stored response (the headers a 304 must repeat) and
+ *  no body; the caller re-stamps CORS/Server-Timing for this request. */
+export function notModifiedIfMatches(ifNoneMatch: string | null | undefined, cached: Response): Response | null {
+  const etag = cached.headers.get("etag");
+  if (!etagMatches(ifNoneMatch, etag)) return null;
+  const headers = new Headers();
+  for (const name of ["etag", "cache-control", "vary", "cross-origin-resource-policy", "content-security-policy", "x-content-type-options"]) {
+    const value = cached.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  return new Response(null, { status: 304, headers });
 }
 
 /** Cache only the final, public representation. The caller builds the key

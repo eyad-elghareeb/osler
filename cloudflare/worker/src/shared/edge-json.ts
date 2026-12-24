@@ -9,6 +9,7 @@
  */
 import type { Logger } from "../env";
 import { json, stampServerTiming } from "../http";
+import { etagMatches, notModifiedIfMatches, weakEtagFor } from "../caching";
 
 /* ── Shared edge cache for admin aggregate JSON ─────────────────────────
  * The admin analytics endpoints (content snapshot, quota panel, vitals,
@@ -34,7 +35,13 @@ export const ADMIN_ANALYTICS_EDGE_TTL_S = 60;
 export async function matchCachedAdminJson(request: Request, origin: string, log: Logger): Promise<Response | null> {
   try {
     const hit = await caches.default.match(new Request(request.url, { method: "GET" }));
-    if (hit) return stampServerTiming(hit, log.startedAt, "HIT", origin);
+    if (hit) {
+      // A dashboard poll that already holds this aggregate revalidates with
+      // If-None-Match: answer 304 from the cached headers instead of
+      // transferring the whole body again on every poll.
+      const notModified = notModifiedIfMatches(request.headers.get("if-none-match"), hit);
+      return stampServerTiming(notModified ?? hit, log.startedAt, "HIT", origin);
+    }
   } catch {}
   return null;
 }
@@ -50,13 +57,23 @@ export function putCachedAdminJson(
 ): Response {
   const fresh = json(data, 200, origin, log);
   try {
+    // The validator the next poll revalidates against. Hashed from the
+    // payload, so an unchanged aggregate keeps its tag across edge entries
+    // and isolates, and a changed one never matches a stale tag.
+    const etag = weakEtagFor(JSON.stringify(data) ?? "null");
     const storable = new Response(fresh.body, {
       status: 200,
-      headers: { ...Object.fromEntries(fresh.headers.entries()), "cache-control": `public, max-age=${ttlSeconds}` } as any,
+      headers: { ...Object.fromEntries(fresh.headers.entries()), "cache-control": `public, max-age=${ttlSeconds}`, etag } as any,
     });
     // Clone synchronously: the cached entry must never carry this request's
     // Server-Timing duration (same discipline as the content path).
     ctx.waitUntil(caches.default.put(new Request(request.url, { method: "GET" }), storable.clone()).catch(() => {}));
+    // The edge entry had expired but the aggregate did not change: the
+    // client's tag still matches, so this MISS also answers 304.
+    if (etagMatches(request.headers.get("if-none-match"), etag)) {
+      const notModified = notModifiedIfMatches(request.headers.get("if-none-match"), storable);
+      if (notModified) return stampServerTiming(notModified, log.startedAt, "MISS", origin);
+    }
     return stampServerTiming(storable, log.startedAt, "MISS", origin);
   } catch {
     return fresh;
