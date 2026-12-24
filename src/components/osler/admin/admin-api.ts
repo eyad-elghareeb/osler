@@ -644,7 +644,11 @@ export const adminApi = {
 
   /** Cohorts this instance knows, and the one this request resolved to.
    *  `current` is the host's cohort - the default the control must start on. */
-  cohorts:         ()                            => req<{ current: string; default: string; cohorts: string[] }>("/v1/admin/cohorts"),
+  cohorts:         ()                            => req<AdminCohortsAnswer>("/v1/admin/cohorts"),
+  createCohort:    (input: AdminCohortInput)     => req<{ ok: boolean; cohort: AdminCohort | null }>("/v1/admin/cohorts", "POST", input),
+  updateCohort:    (id: string, patch: AdminCohortPatch) => req<{ ok: boolean; cohort: AdminCohort | null }>(`/v1/admin/cohorts/${encodeURIComponent(id)}`, "PATCH", patch),
+  createSemester:  (cohortId: string, input: AdminSemesterInput) => req<{ ok: boolean; semester: AdminSemester | null }>(`/v1/admin/cohorts/${encodeURIComponent(cohortId)}/semesters`, "POST", input),
+  updateSemester:  (id: string, patch: AdminCohortPatch) => req<{ ok: boolean; semester: AdminSemester | null }>(`/v1/admin/semesters/${encodeURIComponent(id)}`, "PATCH", patch),
 
   // Stats (admin only)
   stats:           ()                            => req<AdminStats>("/v1/admin/stats"),
@@ -696,7 +700,7 @@ export const adminApi = {
   instanceHealth:  ()                            => req<AdminInstanceHealth>("/v1/admin/health"),
   accessPreview:   ()                            => req<AdminAccessPreview>("/v1/admin/access/preview"),
   listInvites:     ()                            => req<{ invites: AdminInvite[] }>("/v1/admin/invites"),
-  createInvite:    (input: { cohortId?: string; note?: string | null; maxUses?: number; expiresInDays?: number }) => req<AdminInviteMinted>("/v1/admin/invites", "POST", input),
+  createInvite:    (input: { cohortId?: string; semesterId?: string | null; note?: string | null; maxUses?: number; expiresInDays?: number }) => req<AdminInviteMinted>("/v1/admin/invites", "POST", input),
   revokeInvite:    (id: string)                  => req<{ ok: boolean }>("/v1/admin/invites/revoke", "POST", { id }),
 
   // Paid access (admin only). The plans are what the instance sells; the grants
@@ -714,7 +718,7 @@ export const adminApi = {
     req<{ ok: boolean; id: string; extended: boolean }>("/v1/admin/entitlements", "POST", input),
   revokeEntitlement: (id: string) => req<{ ok: boolean }>(`/v1/admin/entitlements/${encodeURIComponent(id)}`, "DELETE"),
   listAccessRequests: (all?: boolean)            => req<{ requests: AdminAccessRequest[] }>(`/v1/admin/access/requests${all ? "?status=all" : ""}`),
-  decideAccessRequest: (id: string, decision: "approve" | "deny") => req<AdminAccessDecision>("/v1/admin/access/requests/decide", "POST", { id, decision }),
+  decideAccessRequest: (id: string, decision: "approve" | "deny", target?: { cohortId?: string; semesterId?: string | null }) => req<AdminAccessDecision>("/v1/admin/access/requests/decide", "POST", { id, decision, ...target }),
 
   // Site config (admin only) — full-envelope reads and writes of
   // `_osler.config.json` in R2. The Worker validates top-level keys and
@@ -1886,6 +1890,67 @@ export const mcpOAuth = {
 };
 
 
+/** A batch and the semesters inside it, as GET /v1/admin/cohorts answers. */
+export interface AdminSemester {
+  id: string;
+  cohortId: string;
+  slug: string;
+  label: string;
+  status: "active" | "archived";
+  listed: boolean;
+  guestOpen: boolean;
+  startsOn: string | null;
+  endsOn: string | null;
+  sortOrder: number;
+}
+
+export interface AdminCohort {
+  id: string;
+  label: string;
+  kind: string;
+  parentId: string | null;
+  status: "active" | "archived";
+  listed: boolean;
+  guestOpen: boolean;
+  startsOn: string | null;
+  endsOn: string | null;
+  sortOrder: number;
+  memberCount: number;
+  semesters: AdminSemester[];
+}
+
+export interface AdminCohortsAnswer {
+  current: string;
+  default: string;
+  cohorts: string[];
+  registry?: AdminCohort[];
+}
+
+export interface AdminCohortInput {
+  id: string;
+  label?: string;
+  kind?: "batch" | "group";
+  listed?: boolean;
+  guestOpen?: boolean;
+  sortOrder?: number;
+}
+
+export interface AdminSemesterInput {
+  slug: string;
+  label?: string;
+  listed?: boolean;
+  guestOpen?: boolean;
+  sortOrder?: number;
+}
+
+export interface AdminCohortPatch {
+  label?: string;
+  status?: "active" | "archived";
+  listed?: boolean;
+  guestOpen?: boolean;
+  sortOrder?: number;
+}
+
 /** Invite-only mode, as the admin screens read it. */
 export interface AdminInvite {
   id: string;
@@ -1893,6 +1958,7 @@ export interface AdminInvite {
    *  admin sent, never enough to rebuild the code. */
   code_hint: string;
   cohort_id: string;
+  semester_id?: string | null;
   note: string | null;
   max_uses: number;
   uses: number;

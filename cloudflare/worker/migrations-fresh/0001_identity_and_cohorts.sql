@@ -194,6 +194,10 @@ CREATE INDEX users_email ON users(email);
 CREATE TABLE user_cohorts (
   user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   cohort_id  TEXT NOT NULL REFERENCES cohorts(id) ON DELETE RESTRICT,
+  -- The semester enrolment lands in, or NULL for the whole batch. The
+  -- composite check (this semester belongs to this cohort) is enforced at
+  -- mint and enrolment time in the Worker, like the legacy chain.
+  semester_id TEXT REFERENCES semesters(id) ON DELETE RESTRICT,
   -- What you are in this batch, not what you may administer: 'student' or
   -- 'teacher'. Privileges live in staff_grants, so a content admin who is not
   -- a student can exist, and a teacher can hold two different roles in two
@@ -563,6 +567,10 @@ CREATE TABLE invites (
   code_hash  TEXT NOT NULL UNIQUE,
   code_hint  TEXT NOT NULL,
   cohort_id  TEXT NOT NULL REFERENCES cohorts(id) ON DELETE RESTRICT,
+  -- The semester enrolment lands in, or NULL for the whole batch. The
+  -- composite check (this semester belongs to this cohort) is enforced at
+  -- mint and enrolment time in the Worker, like the legacy chain.
+  semester_id TEXT REFERENCES semesters(id) ON DELETE RESTRICT,
   -- What you are in this batch, not what you may administer: 'student' or
   -- 'teacher'. Privileges live in staff_grants, so a content admin who is not
   -- a student can exist, and a teacher can hold two different roles in two
@@ -580,6 +588,7 @@ CREATE TABLE invites (
 );
 CREATE INDEX invites_active ON invites(revoked_at, expires_at);
 CREATE INDEX invites_cohort ON invites(cohort_id);
+CREATE INDEX invites_semester ON invites(semester_id);
 
 -- One row per account an invite produced, with the cohort and role it granted
 -- snapshotted: the invite can be edited or revoked later, and the audit trail

@@ -197,6 +197,9 @@ export interface InviteRow {
    *  without the database ever holding the whole thing. */
   code_hint: string;
   cohort_id: string;
+  /** The semester enrolment lands in, or null for the whole batch. Added by
+   *  migration 0051; a row read before it simply has no such field. */
+  semester_id?: string | null;
   note: string | null;
   max_uses: number;
   uses: number;
@@ -267,11 +270,11 @@ export type GoogleGateDecision =
 /**
  * Whether a Google sign-in may create an account.
  *
- * Two cases never touch the gate: invite mode is off, and the sign-in lands on
- * an account that already exists. Everything else needs the use the start route
- * parked on the OAuth state row, which is why the refusal has two reasons — no
- * code at all is a person who followed a link without one, an unusable code is
- * a link that expired or was revoked while they were at Google.
+ * An existing account never touches the gate. A new account in invite mode
+ * needs the use the start route parked on the OAuth state row; in open mode
+ * a parked invite is still honoured (it decides the batch and semester),
+ * and a parked code that went unusable refuses instead of enrolling the
+ * person somewhere they were not invited to.
  */
 export function googleSignInGate(input: {
   settings: AccessSettings;
@@ -279,16 +282,26 @@ export function googleSignInGate(input: {
   parkedInvite: InviteRow | null;
   nowMs: number;
 }): GoogleGateDecision {
-  if (input.settings.mode !== "invite" || input.accountExists) return { action: "proceed", invite: null };
-  const verdict = inviteVerdict(input.parkedInvite, input.nowMs);
-  if (!verdict.usable) return { action: "refuse", reason: input.parkedInvite ? "invite_unusable" : "invite_required" };
-  return { action: "proceed", invite: verdict.invite };
+  // An existing account never spends an invite, in either mode.
+  if (input.accountExists) return { action: "proceed", invite: null };
+  // A parked invite is honoured in OPEN mode too: the code names the batch
+  // (and semester) the new account lands in, and silently ignoring a code
+  // someone was handed enrols them in the default batch instead. A parked
+  // code that has gone unusable refuses rather than enrolling elsewhere.
+  if (input.parkedInvite) {
+    const verdict = inviteVerdict(input.parkedInvite, input.nowMs);
+    if (!verdict.usable) return { action: "refuse", reason: "invite_unusable" };
+    return { action: "proceed", invite: verdict.invite };
+  }
+  if (input.settings.mode === "invite") return { action: "refuse", reason: "invite_required" };
+  return { action: "proceed", invite: null };
 }
 
 /* ───────────────────────────── input shapes ─────────────────────────────── */
 
 export interface MintInviteInput {
   cohortId: string;
+  semesterId: string | null;
   note: string | null;
   maxUses: number;
   expiresAt: number | null;
@@ -308,6 +321,13 @@ export function parseMintInvite(body: unknown, nowMs: number): { ok: true; value
   if (typeof cohortRaw !== "string") return { ok: false, error: "cohortId must be a string" };
   const cohortId = cohortRaw.trim();
   if (!cohortId || cohortId.length > 80) return { ok: false, error: "cohortId must contain 1-80 characters" };
+
+  let semesterId: string | null = null;
+  if (raw.semesterId !== undefined && raw.semesterId !== null && raw.semesterId !== "") {
+    if (typeof raw.semesterId !== "string") return { ok: false, error: "semesterId must be a string" };
+    semesterId = raw.semesterId.trim();
+    if (!semesterId || semesterId.length > 63) return { ok: false, error: "semesterId must contain 1-63 characters" };
+  }
 
   let note: string | null = null;
   if (raw.note !== undefined && raw.note !== null) {
@@ -329,7 +349,7 @@ export function parseMintInvite(body: unknown, nowMs: number): { ok: true; value
     expiresAt = nowMs + Math.floor(n * 86_400_000);
   }
 
-  return { ok: true, value: { cohortId, note, maxUses, expiresAt } };
+  return { ok: true, value: { cohortId, semesterId, note, maxUses, expiresAt } };
 }
 
 export interface AccessRequestInput {
