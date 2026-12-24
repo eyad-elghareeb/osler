@@ -173,6 +173,10 @@ return mismatch === 0;
 
 Tokens are stored in D1 as `sha256(token)` (not plaintext), so a D1 leak doesn't reveal valid reset links.
 
+### One-time sign-in codes
+
+`POST /v1/auth/code/request` mails a six-digit code (10-minute TTL, 60-second resend cooldown, one live code per account and purpose); `POST /v1/auth/code/verify` spends it. The same mechanism proves the address on a passwordless account before the address moves or a first password is set. At most **five guesses are ever compared** against one code: each guess first claims an attempt with a single atomic increment guarded by the cap (`attempts = attempts + 1 … AND attempts < 5`), so parallel guesses from rotating addresses cannot each read the same count and slip past the bound — a guess that cannot claim is refused without a comparison. A correct guess on the fifth claimed attempt still signs in; a wrong one kills the code. Codes are stored as SHA-256 of a domain-separated `purpose:user:code` string, never in plaintext.
+
 ---
 
 ## 4. Role-based access control
@@ -499,6 +503,7 @@ These are conscious trade-offs or items on the roadmap:
 - **An admin cannot move a student's address**: there is no route that changes another account's email. An account with no password (created through Google) proves its address with a code before the address moves, and an instance with no email provider therefore cannot move it at all — the app refuses and says so rather than promising a code it cannot send. The supported workaround is to set a password; the shape a route would need is in [`admin-guide.md`](./admin-guide.md#a-students-email-address-there-is-no-button-and-why).
 - **No per-content ACLs**: All `content_admin` users see all published content. For per-content ACLs, you'd need to extend the schema with a `content_acl` table.
 - **In-memory rate limiting**: Best-effort, not durable across isolate restarts. Front with Cloudflare Rate Limiting Rules for hard guarantees.
+- **Login lockout is per identifier+IP, and its rows do not decay**: eight consecutive failures lock that pair for 15 minutes, so a distributed attacker rotating addresses gets eight guesses per address against one account (the per-IP bucket and optional Turnstile are the other bounds; an account-wide lock would let anyone lock a victim out). Failure rows that never reach the lock are not pruned — pruning them would set a failure-decay window, which is an operator/product decision, not a cleanup. Identifiers longer than any account can have (254 chars) are never stored.
 - **No field-level encryption**: D1 columns are stored in plaintext (except password hashes). For sensitive data (e.g., student PII beyond email), encrypt at the application layer.
 - **CSP is static, not nonce-based**: the Cloudflare Pages deployment does ship a Content-Security-Policy, as a static header in [`public/_headers`](../public/_headers), so this is not an unprotected surface. It cannot carry a per-request nonce because the frontend is a static export with no runtime to generate one, and `script-src` therefore allows `'self' 'unsafe-inline' 'unsafe-eval'` alongside the Turnstile and YouTube hosts. Tightening that means serving pages from something that can mint a nonce per request. The self-hosted Caddyfile does not send a CSP at all, so an operator running the frontend behind Caddy should mirror the `public/_headers` policy in their own server config.
 - **Audit log is not tamper-evident**: A malicious DB admin could edit rows. Stream to an external append-only store if you need tamper evidence.

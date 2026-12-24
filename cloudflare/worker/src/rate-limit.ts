@@ -351,12 +351,23 @@ export function pruneRateLimitBuckets(t: number): void {
 }
 export const MAX_LOGIN_FAILURES = 8;
 export const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
+/** The longest identifier an account can have: a username caps at 32 chars
+ *  and an email at 254 (`validUsername` / `validEmail`), so anything longer
+ *  can never match an account. It is refused a lockout row rather than
+ *  stored verbatim — the row is permanent until it locks, and one invented
+ *  megabyte-long identifier per request was a way to grow the table (and
+ *  the D1 write bill) with rows that protect nothing. The login route still
+ *  answers it with the same generic refusal and dummy hash as any other
+ *  unknown identifier; only the storage is skipped. */
+export const MAX_LOGIN_IDENTIFIER_CHARS = 254;
 export async function loginLockoutCheck(env: Env, identifier: string, ip: string): Promise<boolean> {
+  if (identifier.length > MAX_LOGIN_IDENTIFIER_CHARS) return true;
   const row = await env.DB.prepare("SELECT locked_until FROM login_failures WHERE identifier = ? AND ip = ?")
     .bind(identifier.toLowerCase(), ip).first<{ locked_until: number | null }>();
   return !row?.locked_until || row.locked_until <= now();
 }
 export async function loginFailureRecord(env: Env, identifier: string, ip: string): Promise<void> {
+  if (identifier.length > MAX_LOGIN_IDENTIFIER_CHARS) return;
   const key = identifier.toLowerCase();
   const t = now();
   await env.DB.prepare(`
