@@ -35,15 +35,26 @@ export interface RecordedVersion {
   recordedAt: number;
 }
 
-export async function ensureInstanceTables(db: D1Database): Promise<void> {
-  await db
-    .prepare("CREATE TABLE IF NOT EXISTS instance_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)")
-    .run();
-  await db
-    .prepare(
+/** Per-isolate cache (see ensureAssistantTable): two CREATE TABLE
+ *  statements per call, for tables that already exist, is a standing
+ *  D1 tax on every version read/write. Failures are evicted; tests
+ *  that drop the tables call resetInstanceSchemaCache(). */
+let instanceSchemaReady = new WeakMap<D1Database, Promise<void>>();
+export function resetInstanceSchemaCache(): void {
+  instanceSchemaReady = new WeakMap();
+}
+export function ensureInstanceTables(db: D1Database): Promise<void> {
+  const cached = instanceSchemaReady.get(db);
+  if (cached) return cached;
+  const run = db.batch([
+    db.prepare("CREATE TABLE IF NOT EXISTS instance_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)"),
+    db.prepare(
       "CREATE TABLE IF NOT EXISTS instance_upgrades (id TEXT PRIMARY KEY, from_version TEXT, to_version TEXT NOT NULL, recorded_at INTEGER NOT NULL, actor TEXT, status TEXT NOT NULL, detail TEXT)",
-    )
-    .run();
+    ),
+  ]).then(() => undefined);
+  instanceSchemaReady.set(db, run);
+  run.catch(() => { instanceSchemaReady.delete(db); });
+  return run;
 }
 
 export async function readRecordedVersion(db: D1Database): Promise<RecordedVersion | null> {

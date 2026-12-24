@@ -764,12 +764,32 @@ export type AssistantToolRunner = (name: string, args: Record<string, unknown>, 
  *  fresh instance does not need a migration step before the assistant works.
  *  migrations/0025_ai_assistant_proposals.sql is the same schema for anyone who
  *  prefers to run it ahead of time. */
-export async function ensureProposalTable(db: D1Database): Promise<void> {
-  await db
-    .prepare(
-      "CREATE TABLE IF NOT EXISTS ai_assistant_proposals (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, tool TEXT NOT NULL, args_hash TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER)",
-    )
-    .run();
+/** Per-isolate DDL cache, keyed by the database binding object: the
+ *  CREATE TABLE ran on EVERY assistant request before this (a billed
+ *  D1 statement per message for a table that already exists). A failed
+ *  create is evicted so the next request retries. Tests that drop the
+ *  table call resetAssistantSchemaCache(). */
+let assistantSchemaReady = new WeakMap<D1Database, Map<string, Promise<void>>>();
+export function resetAssistantSchemaCache(): void {
+  assistantSchemaReady = new WeakMap();
+}
+function ensureAssistantTable(db: D1Database, name: string, sql: string): Promise<void> {
+  let perDb = assistantSchemaReady.get(db);
+  if (!perDb) { perDb = new Map(); assistantSchemaReady.set(db, perDb); }
+  const cached = perDb.get(name);
+  if (cached) return cached;
+  const run = db.prepare(sql).run().then(() => undefined);
+  perDb.set(name, run);
+  run.catch(() => { perDb.delete(name); });
+  return run;
+}
+
+export function ensureProposalTable(db: D1Database): Promise<void> {
+  return ensureAssistantTable(
+    db,
+    "ai_assistant_proposals",
+    "CREATE TABLE IF NOT EXISTS ai_assistant_proposals (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, tool TEXT NOT NULL, args_hash TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER)",
+  );
 }
 
 export async function saveProposal(
@@ -791,12 +811,12 @@ export const ASSISTANT_CONVERSATION_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** Every read, write and delete is scoped by user_id, so the primary key is
  *  the access rule: an admin can only ever reach their own rows. */
-export async function ensureConversationTable(db: D1Database): Promise<void> {
-  await db
-    .prepare(
-      "CREATE TABLE IF NOT EXISTS ai_assistant_conversations (user_id TEXT NOT NULL, conversation_id TEXT NOT NULL, messages TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (user_id, conversation_id))",
-    )
-    .run();
+export function ensureConversationTable(db: D1Database): Promise<void> {
+  return ensureAssistantTable(
+    db,
+    "ai_assistant_conversations",
+    "CREATE TABLE IF NOT EXISTS ai_assistant_conversations (user_id TEXT NOT NULL, conversation_id TEXT NOT NULL, messages TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (user_id, conversation_id))",
+  );
 }
 
 export async function loadConversation(

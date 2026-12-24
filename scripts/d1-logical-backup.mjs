@@ -535,10 +535,21 @@ async function restoreDatabase({ database, migrations, backup, context }) {
   }
 
   if (tableNames.has("content_objects")) {
-    await wrangler([
-      "d1", "execute", database, "--local", "--command",
-      "DELETE FROM content_fts; INSERT INTO content_fts (rowid, content_id, title, body) SELECT rowid, id, title, '' FROM content_objects;",
-    ], context, database, `rebuild content_fts in ${database}`);
+    // content_fts was dropped in migration 0047 (nothing read it; its
+    // triggers taxed every content write). Rebuild it only when the
+    // target schema still carries it — a pre-0047 database restoring an
+    // old backup — so a current-schema restore does not die on a table
+    // that no longer exists.
+    const fts = jsonRows(await wrangler([
+      "d1", "execute", database, "--local", "--json", "--command",
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'content_fts'",
+    ], context, database, `check content_fts in ${database}`));
+    if (fts.length) {
+      await wrangler([
+        "d1", "execute", database, "--local", "--command",
+        "DELETE FROM content_fts; INSERT INTO content_fts (rowid, content_id, title, body) SELECT rowid, id, title, '' FROM content_objects;",
+      ], context, database, `rebuild content_fts in ${database}`);
+    }
   }
   if (context.no_verify) {
     console.warn(`WARNING: restore verification was skipped (--no-verify); schema objects and per-table row counts were not compared for ${database}.`);
@@ -685,11 +696,19 @@ async function selfTest() {
     await restoreDatabase({ database: names[2], migrations: coreMigrations, backup: coreBackup, context });
     await restoreDatabase({ database: names[3], migrations: examsMigrations, backup: examsBackup, context });
 
+    // Migration 0047 dropped content_fts: the restored schema must not
+    // carry it, and the synthetic article is verified on the table that
+    // actually holds it.
     const searchRows = jsonRows(await wrangler([
       "d1", "execute", names[2], "--local", "--json", "--command",
-      "SELECT content_id FROM content_fts WHERE content_fts MATCH 'logicalbackupneedle'",
-    ], context, names[2], "verify restored FTS search"));
-    if (searchRows.length !== 1 || searchRows[0].content_id !== "backup-content") throw new Error("Restored content_fts search did not find the synthetic article.");
+      "SELECT id FROM content_objects WHERE title = 'logicalbackupneedle'",
+    ], context, names[2], "verify restored content"));
+    if (searchRows.length !== 1 || searchRows[0].id !== "backup-content") throw new Error("Restored content_objects did not find the synthetic article.");
+    const ftsRows = jsonRows(await wrangler([
+      "d1", "execute", names[2], "--local", "--json", "--command",
+      "SELECT name FROM sqlite_master WHERE name LIKE 'content_fts%'",
+    ], context, names[2], "verify content_fts dropped"));
+    if (ftsRows.length) throw new Error("Restored schema still carries content_fts after migration 0047.");
     const attempts = jsonRows(await wrangler([
       "d1", "execute", names[3], "--local", "--json", "--command",
       "SELECT status, deadline_at, CAST(answers AS TEXT) AS answers FROM exam_attempts WHERE id='backup-attempt'",
@@ -704,7 +723,7 @@ async function selfTest() {
     if (probe.length !== 1 || probe[0].note !== "created at runtime") {
       throw new Error("Restored runtime table did not retain its row.");
     }
-    console.log("PASS local logical backup self-test: both schemas rebuilt from migrations; authoritative table snapshots loaded; FTS search and in-progress attempt verified.");
+    console.log("PASS local logical backup self-test: both schemas rebuilt from migrations; authoritative table snapshots loaded; restored content and in-progress attempt verified.");
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }

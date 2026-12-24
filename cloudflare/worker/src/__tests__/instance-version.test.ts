@@ -8,6 +8,7 @@ import {
   readSchemaVersion,
   readUpgrades,
   recordVersion,
+  resetInstanceSchemaCache,
 } from "../instance-version";
 
 // What version an instance is on, and how it got there.
@@ -21,6 +22,7 @@ import {
 const db = () => (testEnv as any).DB as D1Database;
 
 beforeEach(async () => {
+  resetInstanceSchemaCache();
   await (testEnv as any).DB.prepare("DROP TABLE IF EXISTS instance_meta").run().catch(() => undefined);
   await (testEnv as any).DB.prepare("DROP TABLE IF EXISTS instance_upgrades").run().catch(() => undefined);
   await (testEnv as any).DB.prepare("DROP TABLE IF EXISTS d1_migrations").run().catch(() => undefined);

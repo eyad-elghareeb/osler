@@ -236,8 +236,10 @@ CREATE TABLE analytics_events (
 CREATE INDEX analytics_events_type_time ON analytics_events(event_type, created_at DESC);
 CREATE INDEX analytics_events_time ON analytics_events(created_at DESC);
 CREATE INDEX analytics_events_cohort_time ON analytics_events(cohort_id, created_at DESC);
-CREATE INDEX analytics_events_session ON analytics_events(session_id, created_at DESC);
-CREATE INDEX analytics_events_path ON analytics_events(path, created_at DESC);
+-- No session/path indexes: D1 bills index maintenance as rows written on
+-- the highest-insert table, and no query filters by either alone
+-- (session_id is only COUNT(DISTINCT)-ed over a time window). See
+-- migrations/0047, which dropped them from the legacy chain.
 
 CREATE TABLE analytics_presence (
   id         TEXT PRIMARY KEY,

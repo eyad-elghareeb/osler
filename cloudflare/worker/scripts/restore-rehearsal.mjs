@@ -4,14 +4,15 @@
  * end on two throwaway local databases and says plainly what that proves.
  *
  * Why it exists: `wrangler d1 export` refuses a database that has a virtual
- * table, and this schema has one - `content_fts`, an FTS5 index maintained by
- * triggers over `content_objects`. So the export the Instance Generator has
- * been offering cannot produce a file on a real instance, and its restore
- * refuses to run because the safety export in front of it fails first. The only
- * undo left is D1 Time Travel, which is 7 days on the free plan and 30 on paid.
+ * table, and this schema had one - `content_fts`, an FTS5 index maintained by
+ * triggers over `content_objects`, dropped in migration 0047 because nothing
+ * read it. A pre-0047 instance still carries it, so the export the Instance
+ * Generator offers cannot produce a file there, and its restore refuses to
+ * run because the safety export in front of it fails first. The only undo
+ * left is D1 Time Travel, which is 7 days on the free plan and 30 on paid.
  *
- * The way through is to export table by table, leave the virtual table out, and
- * let the schema's own triggers repopulate the index as the data lands:
+ * The way through is to export table by table and leave any virtual table
+ * out (on a pre-0047 schema the triggers repopulate the index as data lands):
  *
  *   wrangler d1 export  <db> --table <t> --no-schema --output <t>.sql
  *   wrangler d1 execute <scratch> --file <schema.sql>   (every migration, in order)
@@ -24,8 +25,8 @@
  *
  * What it proves: the export/restore procedure works against the schema this
  * repository ships today, every table it moves comes back with the same row
- * digest, `PRAGMA integrity_check` passes on the restored copy, representative
- * queries return identical values, and the search index finds the same content.
+ * digest, `PRAGMA integrity_check` passes on the restored copy, and
+ * representative queries return identical values.
  *
  * What it does not prove: that a particular instance's backup file is complete
  * or current, anything about the R2 content bucket, or how the procedure
@@ -202,12 +203,12 @@ for (const table of targets) {
 }
 console.log(`export: ${files.length} table(s) had rows to write`);
 
-// 5. Restore the data. The schema's triggers rebuild the search index as the
-//    rows land, which is why the virtual table itself is never exported.
+// 5. Restore the data. (Pre-0047 schemas rebuild content_fts from triggers
+//    as the rows land, which is why a virtual table itself is never exported.)
 for (const file of files) {
   wrangler(["d1", "execute", SCRATCH_DB, "--local", "--file", file.path], `restore ${file.table}`);
 }
-console.log("restore: data applied; content_fts repopulated by the schema's triggers");
+console.log("restore: data applied");
 
 // 6. Prove it, in four ways that fail differently.
 let failures = 0;
@@ -264,14 +265,14 @@ for (const sql of spotChecks) {
   if (!same) failures += 1;
 }
 
-// (d) The search index actually finds the restored content, which a row count
-//     over the index cannot show.
-const ftsSql = "SELECT content_id FROM content_fts WHERE content_fts MATCH 'renal' ORDER BY content_id";
-const ftsBefore = query(SOURCE_DB, ftsSql);
-const ftsAfter = query(SCRATCH_DB, ftsSql);
-const ftsSame = JSON.stringify(ftsBefore) === JSON.stringify(ftsAfter) && ftsAfter.length > 0;
+// (d) Migration 0047 dropped content_fts: neither side may carry it (or its
+//     shadow tables / triggers), and the restored content is findable on the
+//     table that actually holds it.
+const ftsRows = query(SCRATCH_DB, "SELECT name FROM sqlite_master WHERE name LIKE 'content_fts%'");
+const renal = query(SCRATCH_DB, "SELECT id FROM content_objects WHERE title LIKE '%renal%' ORDER BY id");
+const ftsSame = ftsRows.length === 0 && renal.length > 0;
 console.log(
-  `${ftsSame ? "ok  " : "FAIL"} ${"search: MATCH 'renal'".padEnd(28)} ${JSON.stringify(ftsAfter.map((r) => r.content_id))}`,
+  `${ftsSame ? "ok  " : "FAIL"} ${"content_fts dropped".padEnd(28)} ${JSON.stringify(renal.map((r) => r.id))}`,
 );
 if (!ftsSame) failures += 1;
 
@@ -282,7 +283,7 @@ if (failures > 0) {
 console.log(
   `\nrehearsal passed: ${targets.length} tables came back with identical row digests, the schema came back ` +
     `whole (${counts(schemaAfter).table} tables, ${counts(schemaAfter).index} indexes, ${counts(schemaAfter).trigger} triggers), ` +
-    `${spotChecks.length} spot reads matched, and the search index found the same content.`,
+    `${spotChecks.length} spot reads matched, and content_fts is gone.`,
 );
 console.log(
   "It proves this procedure against the schema in this repository. It says nothing about a particular " +

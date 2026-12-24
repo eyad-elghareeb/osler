@@ -555,6 +555,59 @@ function analyticsRangeLabel(url: URL): string {
   return ANALYTICS_RANGES[r] ? r : ANALYTICS_DEFAULT_RANGE;
 }
 
+export interface AnalyticsLiveRow {
+  total_events: number; total_sessions: number; page_views: number;
+  js_errors: number; web_vitals: number; api_calls: number;
+  route_changes: number; last_event_at: number | null;
+  events_24h: number; sessions_24h: number; js_errors_24h: number;
+  today_events: number;
+}
+
+/** Every live-edge aggregate the overview needs, from ONE scan of the
+ *  widest window (the last 24h in practice) with conditional aggregates
+ *  for the narrower ones. This replaces three overlapping scans of the
+ *  same rows — today/live, last-24h, and today-count-for-all-time —
+ *  which read ~22K rows per overview load at ~7.3K events/day; the
+ *  single scan reads the 24h window once (~7.3K). Semantics are the
+ *  three old queries exactly: `liveStart` bounds the range tail
+ *  (max(range start, today)), `since24h` the trailing day, `todayStart`
+ *  the all-time tail. Ping rows (legacy only; ingest upserts presence
+ *  instead) count toward distinct sessions but never toward volumes,
+ *  as before. Shared by the HTTP overview and both MCP/assistant
+ *  overview bindings in index.ts so the copies cannot drift apart. */
+export async function analyticsLiveRow(
+  db: D1Database,
+  liveStart: number,
+  since24h: number,
+  todayStart: number,
+): Promise<AnalyticsLiveRow> {
+  const scanStart = Math.min(liveStart, since24h, todayStart);
+  const row = await db.prepare(
+    `SELECT
+       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type != 'ping' THEN 1 ELSE 0 END), 0) AS total_events,
+       COUNT(DISTINCT CASE WHEN created_at >= ? THEN session_id END) AS total_sessions,
+       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type = 'page_view' THEN 1 ELSE 0 END), 0) AS page_views,
+       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type = 'js_error' THEN 1 ELSE 0 END), 0) AS js_errors,
+       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type = 'web_vital' THEN 1 ELSE 0 END), 0) AS web_vitals,
+       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type = 'api_call' THEN 1 ELSE 0 END), 0) AS api_calls,
+       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type = 'route_change' THEN 1 ELSE 0 END), 0) AS route_changes,
+       MAX(CASE WHEN created_at >= ? THEN created_at END) AS last_event_at,
+       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type != 'ping' THEN 1 ELSE 0 END), 0) AS events_24h,
+       COUNT(DISTINCT CASE WHEN created_at >= ? THEN session_id END) AS sessions_24h,
+       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type = 'js_error' THEN 1 ELSE 0 END), 0) AS js_errors_24h,
+       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type != 'ping' THEN 1 ELSE 0 END), 0) AS today_events
+     FROM analytics_events WHERE created_at >= ?`,
+  ).bind(
+    liveStart, liveStart, liveStart, liveStart, liveStart, liveStart, liveStart, liveStart,
+    since24h, since24h, since24h, todayStart, scanStart,
+  ).first<AnalyticsLiveRow>();
+  return row ?? {
+    total_events: 0, total_sessions: 0, page_views: 0, js_errors: 0,
+    web_vitals: 0, api_calls: 0, route_changes: 0, last_event_at: null,
+    events_24h: 0, sessions_24h: 0, js_errors_24h: 0, today_events: 0,
+  };
+}
+
 /** Compute p50/p75/p95 from a sorted ascending array. */
 
 
@@ -1067,18 +1120,20 @@ export async function backfillStoredSessionQuality(env: Env): Promise<void> {
 }
 
 export async function handleAnalytics(request: Request, env: Env, url: URL, origin: string, log: Logger, ctx: ExecutionContext): Promise<Response | null> {
-  // Every branch below reads the sync/telemetry shards (dashboards, choice
-  // stats, quota panel) — bootstrap the whole pool once per isolate first.
-  await Promise.all([
-    ...allSyncDbs(env).map((_db, i) => ensureShardSchema(env, "sync", i + 1)),
-    ensureShardSchema(env, "telemetry"),
-  ]);
+  // Lazy self-heal: each branch bootstraps only the shard it reads, after
+  // its edge-cache check, so a cache hit or a telemetry-only panel never
+  // pays for the sync pool. ensureShardSchema itself probes
+  // sqlite_master first, so a migrated instance costs one small read per
+  // shard per cold isolate instead of ~35 DDL statements. The content
+  // branch bootstraps sync inside contentAnalytics; cloudflare-limits is
+  // the one branch that reads both pools.
   const path = url.pathname;
 
   /* ── Overview ── */
   if (request.method === "GET" && path === "/v1/admin/analytics/overview") {
     const overviewHit = await matchCachedAdminJson(request, origin, log);
     if (overviewHit) return overviewHit;
+    await ensureShardSchema(env, "telemetry");
     // Optional AE read path: 90-day retention replaces the permanent D1 rollup
     // here (accepted trade-off). Any failure returns null → D1 fallback below.
     if (await aeAnalyticsEnabled(env)) {
@@ -1098,66 +1153,46 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
     // whole UTC days: the first day of the range is included whole (a few
     // events before `since` may enter the sum; sessions across the boundary
     // count once per day they appear).
-    const rollupRow = await telemetryDb(env).prepare(
-      `SELECT
-         COALESCE(SUM(events), 0) AS total_events,
-         COALESCE(SUM(CASE WHEN event_type = 'page_view'    THEN events ELSE 0 END), 0) AS page_views,
-         COALESCE(SUM(CASE WHEN event_type = 'js_error'     THEN events ELSE 0 END), 0) AS js_errors,
-         COALESCE(SUM(CASE WHEN event_type = 'web_vital'    THEN events ELSE 0 END), 0) AS web_vitals,
-         COALESCE(SUM(CASE WHEN event_type = 'api_call'     THEN events ELSE 0 END), 0) AS api_calls,
-         COALESCE(SUM(CASE WHEN event_type = 'route_change' THEN events ELSE 0 END), 0) AS route_changes
-       FROM analytics_daily WHERE day >= ? AND day < ? AND event_type != 'ping'`
-    ).bind(utcDateString(since), todayIso).first<any>().catch(() => null);
-    const dayStatsRow = await telemetryDb(env).prepare(
-      "SELECT COALESCE(SUM(sessions), 0) AS n FROM analytics_day_stats WHERE day >= ? AND day < ?"
-    ).bind(utcDateString(since), todayIso).first<{ n: number }>().catch(() => ({ n: 0 }));
-    // Live edge of the range: everything that happened today (or inside the
-    // last 24h if the range is shorter), scanned once over a bounded window.
-    const row = await telemetryDb(env).prepare(
-      `SELECT
-         SUM(CASE WHEN event_type != 'ping' THEN 1 ELSE 0 END) AS total_events,
-         COUNT(DISTINCT session_id) AS total_sessions,
-         SUM(CASE WHEN event_type = 'page_view' THEN 1 ELSE 0 END) AS page_views,
-         SUM(CASE WHEN event_type = 'js_error' THEN 1 ELSE 0 END) AS js_errors,
-         SUM(CASE WHEN event_type = 'web_vital' THEN 1 ELSE 0 END) AS web_vitals,
-         SUM(CASE WHEN event_type = 'api_call' THEN 1 ELSE 0 END) AS api_calls,
-         SUM(CASE WHEN event_type = 'route_change' THEN 1 ELSE 0 END) AS route_changes,
-         MAX(created_at) AS last_event_at
-       FROM analytics_events WHERE created_at >= ?`
-    ).bind(Math.max(since, Date.parse(todayIso))).first<any>();
-    const row24 = await telemetryDb(env).prepare(
-      `SELECT
-         SUM(CASE WHEN event_type != 'ping' THEN 1 ELSE 0 END) AS events_24h,
-         COUNT(DISTINCT session_id) AS sessions_24h,
-         SUM(CASE WHEN event_type = 'js_error' THEN 1 ELSE 0 END) AS js_errors_24h
-       FROM analytics_events WHERE created_at >= ?`
-    ).bind(since24h).first<any>();
-    // All-time aggregate: analytics_daily keeps every rolled-up day forever
-    // (raw events prune at 14 days; the cron rolls up before pruning), and
-    // today's raw events are counted live on top - no overlap, no double count.
-    // `ping` heartbeats are presence only: excluded from every volume and
-    // session count here (ping rows never reach analytics_events at all -
-    // they upsert the analytics_presence table, which is what the live
-    // "visitors now" tickers read instead).
-    const [allRollupRow, todayCountRow] = await Promise.all([
+    const [rollupRow, dayStatsRow, row, allRollupRow] = await Promise.all([
+      telemetryDb(env).prepare(
+        `SELECT
+           COALESCE(SUM(events), 0) AS total_events,
+           COALESCE(SUM(CASE WHEN event_type = 'page_view'    THEN events ELSE 0 END), 0) AS page_views,
+           COALESCE(SUM(CASE WHEN event_type = 'js_error'     THEN events ELSE 0 END), 0) AS js_errors,
+           COALESCE(SUM(CASE WHEN event_type = 'web_vital'    THEN events ELSE 0 END), 0) AS web_vitals,
+           COALESCE(SUM(CASE WHEN event_type = 'api_call'     THEN events ELSE 0 END), 0) AS api_calls,
+           COALESCE(SUM(CASE WHEN event_type = 'route_change' THEN events ELSE 0 END), 0) AS route_changes
+         FROM analytics_daily WHERE day >= ? AND day < ? AND event_type != 'ping'`
+      ).bind(utcDateString(since), todayIso).first<any>().catch(() => null),
+      telemetryDb(env).prepare(
+        "SELECT COALESCE(SUM(sessions), 0) AS n FROM analytics_day_stats WHERE day >= ? AND day < ?"
+      ).bind(utcDateString(since), todayIso).first<{ n: number }>().catch(() => ({ n: 0 })),
+      // Live edge, trailing 24h and today's all-time tail in ONE scan
+      // (analyticsLiveRow) — previously three overlapping scans of the
+      // same raw rows. All-time: analytics_daily keeps every rolled-up
+      // day forever and today's raw events (row.today_events) sit on top,
+      // no overlap, no double count. `ping` heartbeats are presence only:
+      // excluded from every volume here (ping rows never reach
+      // analytics_events — they upsert analytics_presence, which is what
+      // the live "visitors now" tickers read instead).
+      analyticsLiveRow(telemetryDb(env), Math.max(since, Date.parse(todayIso)), since24h, Date.parse(todayIso)),
       telemetryDb(env).prepare("SELECT COALESCE(SUM(events), 0) AS n FROM analytics_daily WHERE day < ? AND event_type != 'ping'").bind(todayIso).first<{ n: number }>().catch(() => ({ n: 0 })),
-      telemetryDb(env).prepare("SELECT SUM(CASE WHEN event_type != 'ping' THEN 1 ELSE 0 END) AS n FROM analytics_events WHERE created_at >= ?").bind(Date.parse(todayIso)).first<{ n: number }>().catch(() => ({ n: 0 })),
     ]);
-    const allTimeEvents = (Number(allRollupRow?.n) || 0) + (Number(todayCountRow?.n) || 0);
+    const allTimeEvents = (Number(allRollupRow?.n) || 0) + (Number(row.today_events) || 0);
     const payload = {
       range: analyticsRangeLabel(url),
-      totalEvents:          (Number(rollupRow?.total_events) || 0) + (Number(row?.total_events) || 0),
+      totalEvents:          (Number(rollupRow?.total_events) || 0) + (Number(row.total_events) || 0),
       allTimeEvents,
-      totalSessions:        (Number(dayStatsRow?.n) || 0) + (Number(row?.total_sessions) || 0),
-      pageViews:            (Number(rollupRow?.page_views) || 0) + (Number(row?.page_views) || 0),
-      jsErrors:             (Number(rollupRow?.js_errors) || 0) + (Number(row?.js_errors) || 0),
-      webVitals:            (Number(rollupRow?.web_vitals) || 0) + (Number(row?.web_vitals) || 0),
-      apiCalls:             (Number(rollupRow?.api_calls) || 0) + (Number(row?.api_calls) || 0),
-      routeChanges:         (Number(rollupRow?.route_changes) || 0) + (Number(row?.route_changes) || 0),
-      lastEventAt:          row?.last_event_at ?? null,
-      events24h:            row24?.events_24h ?? 0,
-      sessions24h:          row24?.sessions_24h ?? 0,
-      jsErrors24h:          row24?.js_errors_24h ?? 0,
+      totalSessions:        (Number(dayStatsRow?.n) || 0) + (Number(row.total_sessions) || 0),
+      pageViews:            (Number(rollupRow?.page_views) || 0) + (Number(row.page_views) || 0),
+      jsErrors:             (Number(rollupRow?.js_errors) || 0) + (Number(row.js_errors) || 0),
+      webVitals:            (Number(rollupRow?.web_vitals) || 0) + (Number(row.web_vitals) || 0),
+      apiCalls:             (Number(rollupRow?.api_calls) || 0) + (Number(row.api_calls) || 0),
+      routeChanges:         (Number(rollupRow?.route_changes) || 0) + (Number(row.route_changes) || 0),
+      lastEventAt:          row.last_event_at ?? null,
+      events24h:            row.events_24h ?? 0,
+      sessions24h:          row.sessions_24h ?? 0,
+      jsErrors24h:          row.js_errors_24h ?? 0,
     };
     return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, payload);
   }
@@ -1172,6 +1207,7 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
   if (request.method === "GET" && path === "/v1/admin/analytics/ai") {
     const aiHit = await matchCachedAdminJson(request, origin, log);
     if (aiHit) return aiHit;
+    await ensureShardSchema(env, "telemetry");
     const range = analyticsRangeLabel(url);
     const since = now() - analyticsRangeMs(url);
     // Optional AE read path for the event-derived half. Key/model presence
@@ -1284,6 +1320,7 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
     // tabs prove liveness via pings upserting analytics_presence, so the
     // count reads a couple hundred tiny rows instead of a raw-events scan.
     if (url.searchParams.get("live") === "1") {
+      await ensureShardSchema(env, "telemetry");
       if (await aeAnalyticsEnabled(env)) {
         const visitors = await aeVisitorsNow(env);
         if (visitors !== null) return json({ range, visitorsNow: visitors, at: t }, 200, origin, log);
@@ -1295,11 +1332,11 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
     }
       // The bucket scan below reads every row in range - share it per POP for
       // 60s. The ?live=1 ticker above stays uncached by design: it exists
-      // precisely for freshness ("visitors now"), and it is one tiny
-      // presence-table count (analytics_presence is cron-pruned to 24h, so
-      // the scanned table is a couple hundred rows).
+      // precisely for freshness ("visitors now"), and it is one indexed
+      // presence-table count over the 5-minute window.
     const timeseriesHit = await matchCachedAdminJson(request, origin, log);
     if (timeseriesHit) return timeseriesHit;
+    await ensureShardSchema(env, "telemetry");
     if (await aeAnalyticsEnabled(env)) {
       const rangeMsAe = analyticsRangeMs(url);
       const bucketMsAe = range === "24h" ? 3_600_000 : range === "7d" ? 21_600_000 : 86_400_000;
@@ -1363,6 +1400,7 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
   if (request.method === "GET" && path === "/v1/admin/analytics/web-vitals") {
     const vitalsHit = await matchCachedAdminJson(request, origin, log);
     if (vitalsHit) return vitalsHit;
+    await ensureShardSchema(env, "telemetry");
     if (await aeAnalyticsEnabled(env)) {
       const rowsAe = await aeWebVitals(env, now() - analyticsRangeMs(url));
       if (rowsAe) {
@@ -1405,6 +1443,7 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
   if (request.method === "GET" && path === "/v1/admin/analytics/top-pages") {
     const pagesHit = await matchCachedAdminJson(request, origin, log);
     if (pagesHit) return pagesHit;
+    await ensureShardSchema(env, "telemetry");
     if (await aeAnalyticsEnabled(env)) {
       const limitAe = clampInt(url.searchParams.get("limit"), 20, 100);
       const itemsAe = await aeTopPages(env, now() - analyticsRangeMs(url), limitAe);
@@ -1430,6 +1469,7 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
   if (request.method === "GET" && path === "/v1/admin/analytics/errors") {
     const errorsHit = await matchCachedAdminJson(request, origin, log);
     if (errorsHit) return errorsHit;
+    await ensureShardSchema(env, "telemetry");
     if (await aeAnalyticsEnabled(env)) {
       const limitAe = clampInt(url.searchParams.get("limit"), 20, 100);
       const rowsAe = await aeErrors(env, now() - analyticsRangeMs(url), limitAe);
@@ -1480,6 +1520,7 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
   if (request.method === "GET" && path === "/v1/admin/analytics/api-performance") {
     const apiPerfHit = await matchCachedAdminJson(request, origin, log);
     if (apiPerfHit) return apiPerfHit;
+    await ensureShardSchema(env, "telemetry");
     if (await aeAnalyticsEnabled(env)) {
       const rowsAe = await aeApiPerformance(env, now() - analyticsRangeMs(url));
       if (rowsAe) {
@@ -1534,6 +1575,7 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
   if (request.method === "GET" && path === "/v1/admin/analytics/question-stats") {
     const qstatsHit = await matchCachedAdminJson(request, origin, log);
     if (qstatsHit) return qstatsHit;
+    await ensureShardSchema(env, "telemetry");
     const uid = sanitizeStatsId(url.searchParams.get("uid"));
     if (!uid) {
       const packs = await telemetryDb(env).prepare(
@@ -1562,6 +1604,7 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
   if (request.method === "GET" && path === "/v1/admin/analytics/question-quality") {
     const qqHit = await matchCachedAdminJson(request, origin, log);
     if (qqHit) return qqHit;
+    await ensureShardSchema(env, "telemetry");
     const pack = sanitizeStatsId(url.searchParams.get("pack"));
     if (!pack) {
       const rows = await telemetryDb(env).prepare(
@@ -1638,6 +1681,10 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
     // 60s. "Today" counters stay fresh enough at that cadence.
     const limitsHit = await matchCachedAdminJson(request, origin, log);
     if (limitsHit) return limitsHit;
+    await Promise.all([
+      ...allSyncDbs(env).map((_db, i) => ensureShardSchema(env, "sync", i + 1)),
+      ensureShardSchema(env, "telemetry"),
+    ]);
     const t = now();
     const d = new Date(t);
     const startOfToday = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
