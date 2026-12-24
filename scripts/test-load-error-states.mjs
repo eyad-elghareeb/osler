@@ -738,6 +738,24 @@ check(/content\.sectionsFailed/.test(learnPage), "learn must show the same line"
 const hub = read("src/components/osler/qbank/home-view.tsx");
 check(/isFolderNotPublished\(err\)/.test(hub), "the qbank hub must treat a 404 as not published");
 
+// The local fallback is offline-first by design, but it used to be silent:
+// a remote manifest 500 rendered the bundled pack list as if it were fresh
+// (QC round 4/5). The loader must record the substitution, the hub must
+// name it with a retry, and a 404 must stay an answer, not a stale notice.
+check(/manifestFallbackByFolder/.test(content), "the loader must record a local-manifest substitution");
+check(/failure\.status !== 404/.test(content), "a remote 404 must not be recorded as a stale fallback");
+check(/getCategoryTreeFallback\("quiz"\)/.test(hub), "the qbank hub must ask whether its tree is the local copy");
+check(/data-testid="qbank-stale-banner"/.test(hub), "the qbank hub must render the stale-tree notice");
+check(/qbank\.home\.staleTitle/.test(hub), "the stale notice must be named from the dictionaries");
+check(/loadTreeData\(true\)/.test(hub), "the stale notice retry must force a real refresh");
+check(/if \(dataRef\.current\) setStaleTree\(true\)/.test(hub), "a failed refresh over a shown tree is a notice, not a dead hub");
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  const text = read(dict);
+  for (const key of ["qbank.home.staleTitle", "qbank.home.staleBody"]) {
+    check(text.includes(`"${key}"`), `${dict} is missing ${key}`);
+  }
+}
+
 const history = read("src/components/osler/session-history.tsx");
 check(/isFolderNotPublished\(err\)/.test(history), "session history must treat a 404 as not published");
 check(/qbank\.history\.treeFailed/.test(history), "session history must say the pack tree failed");

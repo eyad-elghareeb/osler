@@ -262,6 +262,19 @@ the admin studio, or agents over MCP) stage content; the pipeline validates
 and publishes it to R2; the site downloads packs on demand and caches them
 for offline use.
 
+When a cloud instance cannot refresh a category manifest from the Worker —
+a 5xx, an auth failure, no answer at all, or an unparseable body — the
+client falls back to the bundled local manifest so studying continues
+(offline-first). That substitution is recorded by the loader
+(`getCategoryTreeFallback` in `src/lib/osler/content.ts`) and named in the
+UI: the Q-Bank hub shows a non-blocking "couldn't refresh from the server"
+notice over the local pack list, with a retry that forces a real refresh
+and never evicts the local tree if it fails again. A remote 404 is not a
+stale fallback — it means the category is not published on that instance,
+and the bundled tree is then the content by design. A cold load where both
+the remote and local manifests fail still shows the full
+content-unavailable error state instead of an empty hub.
+
 Questions can carry a stable **qid** (those without one get a
 `path#item-id` alias). The qid index is a `qid-index.json` file in R2 next
 to each category's packs, rebuilt with the search index and refreshed by

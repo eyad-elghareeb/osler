@@ -96,7 +96,21 @@ function fetchWithStallBound(url: string, timeoutMs: number = CONTENT_FETCH_STAL
   });
 }
 
-async function fetchWithLocalFallback(primaryUrl: string, fallbackUrl: string): Promise<Response> {
+/** How a primary fetch failed before the local fallback served instead.
+ *  `status` is the HTTP status when the server answered, null when the
+ *  request never got an answer (offline, DNS, stall) or the answer could
+ *  not be parsed. */
+export interface PrimaryFailure {
+  status: number | null;
+}
+
+interface FallbackFetchResult {
+  response: Response;
+  /** Set when the primary failed and `response` came from the fallback. */
+  primaryFailure: PrimaryFailure | null;
+}
+
+async function fetchWithLocalFallbackDetailed(primaryUrl: string, fallbackUrl: string): Promise<FallbackFetchResult> {
   // First attempt primaryUrl. When offline or online, the Service Worker intercepts
   // and checks CONTENT_CACHE (explicit downloads) and CONTENT_RUNTIME_CACHE.
   // Both attempts are stall-bounded (see fetchWithStallBound) so a wedged
@@ -121,25 +135,35 @@ async function fetchWithLocalFallback(primaryUrl: string, fallbackUrl: string): 
       await ensureMediaToken(true);
       response = await fetchWithStallBound(withMediaToken(primaryUrl), CONTENT_FETCH_STALL_MS, contentRequestHeaders());
     }
-    if (response.ok) { notePaidResponse(response); return response; }
+    if (response.ok) { notePaidResponse(response); return { response, primaryFailure: null }; }
     // If primary returned a non-ok status (e.g. 404) and fallback is distinct, try fallback
     if (primaryUrl !== fallbackUrl) {
       const fallbackRes = await fetchWithStallBound(fallbackUrl, CONTENT_FETCH_STALL_MS, contentRequestHeaders());
-      if (fallbackRes.ok) { notePaidResponse(fallbackRes); return fallbackRes; }
+      if (fallbackRes.ok) {
+        notePaidResponse(fallbackRes);
+        return { response: fallbackRes, primaryFailure: { status: response.status } };
+      }
     }
-    return response;
+    return { response, primaryFailure: null };
   } catch (error) {
     // Network failure (offline, DNS, timeout, WebKit stall). If fallbackUrl is different, try it.
     if (primaryUrl !== fallbackUrl) {
       try {
         const fallbackRes = await fetchWithStallBound(fallbackUrl, CONTENT_FETCH_STALL_MS, contentRequestHeaders());
-        if (fallbackRes.ok) { notePaidResponse(fallbackRes); return fallbackRes; }
+        if (fallbackRes.ok) {
+          notePaidResponse(fallbackRes);
+          return { response: fallbackRes, primaryFailure: { status: null } };
+        }
       } catch {
         // Both failed
       }
     }
     throw error;
   }
+}
+
+async function fetchWithLocalFallback(primaryUrl: string, fallbackUrl: string): Promise<Response> {
+  return (await fetchWithLocalFallbackDetailed(primaryUrl, fallbackUrl)).response;
 }
 
 /* ── Category helpers ─────────────────────────────────────────────── */
@@ -248,23 +272,78 @@ export function isFolderNotPublished(error: unknown): boolean {
   return (error as ManifestLoadError | null | undefined)?.status === 404;
 }
 
-export async function loadManifestTree(folder: string): Promise<ContentTreeNode[]> {
-  await loadConfig();
-  const cachedSync = manifestTreeSyncCache.get(folder);
-  if (cachedSync) return cachedSync;
+/**
+ * Folders whose tree on screen came from the bundled local manifest because
+ * the remote one failed — a 500, an auth failure, no answer at all, or an
+ * unparseable body. The fallback itself is the offline-first design and
+ * stays; what was missing is that nobody could tell. A hub that renders the
+ * local tree as if it were fresh is making a claim it cannot back, so the
+ * loader records the substitution and the hub names it (with a retry).
+ *
+ * A remote 404 is deliberately NOT recorded: "not published here" is an
+ * answer (see isFolderNotPublished), and the bundled tree is then the
+ * instance's content by design, not a stale stand-in. A non-cloud instance
+ * never records either — its primary URL already is the local manifest.
+ */
+const manifestFallbackByFolder = new Map<string, PrimaryFailure>();
 
-  const cached = manifestTreeMemo.get(folder);
-  if (cached) return cached;
+function getManifestFallback(folder: string): PrimaryFailure | null {
+  return manifestFallbackByFolder.get(folder) ?? null;
+}
+
+export function getCategoryTreeFallback(type: EngineType): PrimaryFailure | null {
+  return getManifestFallback(categoryFolder(type));
+}
+
+export async function loadManifestTree(
+  folder: string,
+  options?: { force?: boolean },
+): Promise<ContentTreeNode[]> {
+  await loadConfig();
+  if (!options?.force) {
+    const cachedSync = manifestTreeSyncCache.get(folder);
+    if (cachedSync) return cachedSync;
+
+    const cached = manifestTreeMemo.get(folder);
+    if (cached) return cached;
+  }
+  const previousTree = manifestTreeSyncCache.get(folder);
 
   const promise = (async () => {
-    const res = await fetchWithLocalFallback(manifestUrl(folder), localManifestUrl(folder));
+    const primaryUrl = manifestUrl(folder);
+    const fallbackUrl = localManifestUrl(folder);
+    const isRemotePrimary = primaryUrl.includes("/v1/content-manifests/");
+    const { response: res, primaryFailure } = await fetchWithLocalFallbackDetailed(primaryUrl, fallbackUrl);
     if (!res.ok) {
       const error = new Error(`Failed to load ${folder}/manifest.json: ${res.status}`) as ManifestLoadError;
       error.status = res.status;
       throw error;
     }
-    const manifest = (await res.json()) as CategoryManifest;
-    const items = unwrapCategoryDuplicateRoots(manifest.items, folder);
+    let failure = primaryFailure;
+    let items: ContentTreeNode[];
+    try {
+      const manifest = (await res.json()) as CategoryManifest;
+      if (!Array.isArray(manifest?.items)) throw new Error(`Malformed ${folder}/manifest.json`);
+      items = unwrapCategoryDuplicateRoots(manifest.items, folder);
+    } catch (parseError) {
+      // A 200 with an unparseable body used to fail the whole hub even
+      // though a usable bundled manifest sat beside it — the one failure
+      // the fallback never got a chance at. Give it that chance; if the
+      // local copy is unusable too, the original error is the honest one.
+      if (failure || primaryUrl === fallbackUrl) throw parseError;
+      const fallbackRes = await fetchWithStallBound(fallbackUrl, CONTENT_FETCH_STALL_MS, contentRequestHeaders())
+        .catch(() => null);
+      if (!fallbackRes?.ok) throw parseError;
+      const manifest = (await fallbackRes.json().catch(() => null)) as CategoryManifest | null;
+      if (!Array.isArray(manifest?.items)) throw parseError;
+      items = unwrapCategoryDuplicateRoots(manifest.items, folder);
+      failure = { status: null };
+    }
+    if (isRemotePrimary && failure && failure.status !== 404) {
+      manifestFallbackByFolder.set(folder, failure);
+    } else {
+      manifestFallbackByFolder.delete(folder);
+    }
     manifestTreeSyncCache.set(folder, items);
     return items;
   })();
@@ -274,8 +353,11 @@ export async function loadManifestTree(folder: string): Promise<ContentTreeNode[
     manifestTreeSyncCache.set(folder, items);
     return items;
   } catch (error) {
-    manifestTreeMemo.delete(folder);
-    manifestTreeSyncCache.delete(folder);
+    if (manifestTreeMemo.get(folder) === promise) manifestTreeMemo.delete(folder);
+    // A forced refresh that fails must not evict the tree already on
+    // screen: offline-first means the local copy survives a bad retry.
+    // A cold load has no previous tree, so nothing is kept either way.
+    if (!previousTree) manifestTreeSyncCache.delete(folder);
     throw error;
   }
 }
@@ -285,8 +367,11 @@ export async function loadManifestTree(folder: string): Promise<ContentTreeNode[
  * resolved by cloud config. If the remote source is unavailable, the bundled
  * manifest keeps local study sessions usable.
  */
-export async function loadCategoryTree(type: EngineType): Promise<ContentTreeNode[]> {
-  return loadManifestTree(categoryFolder(type));
+export async function loadCategoryTree(
+  type: EngineType,
+  options?: { force?: boolean },
+): Promise<ContentTreeNode[]> {
+  return loadManifestTree(categoryFolder(type), options);
 }
 
 /**
@@ -749,6 +834,7 @@ export function clearContentCache(): void {
   nodeCacheMemo.clear();
   manifestTreeMemo.clear();
   manifestTreeSyncCache.clear();
+  manifestFallbackByFolder.clear();
   try {
     clearArticlesCache();
   } catch {}
