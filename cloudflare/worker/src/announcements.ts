@@ -127,6 +127,102 @@ export function announcementVisibilityClause(input: {
   return { sql: clauses.join(" AND "), params };
 }
 
+/* ──────────────────────── the memoised student read ────────────────────────
+ *
+ * `GET /v1/announcements` was deliberately left uncached in the cache audit
+ * (#555): the answer is a function of the clock, so a plain TTL memo would
+ * serve a scheduled announcement late and an expired one past its expiry.
+ * The fix is to bound the memo by the schedule itself. One batched read
+ * fetches the visible rows AND the next instant at which the visible set
+ * can change on its own — the earliest future `publish_at` or `expires_at`
+ * among published rows in the scope — and the memo lives until the earlier
+ * of that boundary and the plain TTL. At the boundary the next poll
+ * re-reads, so a scheduled publish appears and an expiry disappears at
+ * their exact instants, never up to a TTL late. A staff post invalidates
+ * its cohort's entries in the posting isolate; other isolates converge
+ * within the TTL, the same lag every other peer memo here accepts.
+ *
+ * The answer is identical for every reader in the scope (batch + semester
+ * decide it, not the account), so one entry serves the whole cohort.
+ */
+
+export const ANNOUNCEMENTS_ROUTE_MEMO_TTL_MS = 60_000;
+
+export interface AnnouncementListItem {
+  id: string;
+  cohort: string;
+  semester: string | null;
+  title: string;
+  body: string;
+  level: string;
+  pinned: boolean;
+  publishAt: number | null;
+  expiresAt: number | null;
+}
+
+const announcementsRouteMemo = new Map<string, { items: AnnouncementListItem[]; expires: number }>();
+
+/** Test seam + the staff-post invalidation: forget one cohort's entries
+ *  (every semester), or all of them when no cohort is named. */
+export function clearAnnouncementsRouteMemo(cohortId?: string): void {
+  if (cohortId === undefined) {
+    announcementsRouteMemo.clear();
+    return;
+  }
+  const prefix = `${cohortId}|`;
+  for (const key of announcementsRouteMemo.keys()) {
+    if (key.startsWith(prefix)) announcementsRouteMemo.delete(key);
+  }
+}
+
+export async function readAnnouncementsMemoised(input: {
+  db: D1Database;
+  cohortId: string;
+  semesterId: string | null;
+  nowMs: number;
+}): Promise<AnnouncementListItem[]> {
+  const { db, cohortId, semesterId, nowMs } = input;
+  const key = `${cohortId}|${semesterId ?? ""}`;
+  const hit = announcementsRouteMemo.get(key);
+  if (hit && nowMs < hit.expires) return hit.items;
+
+  const clause = announcementVisibilityClause({ cohortId, semesterId, nowMs });
+  // The boundary read deliberately drops the live-window clauses: it is
+  // looking for the rows the window is about to admit or drop. Scope and
+  // status still apply — another batch's schedule must not shorten (or
+  // lengthen) this batch's memo, and a draft never appears on its own.
+  const semesterSql = semesterId ? "(semester_id IS NULL OR semester_id = ?)" : "semester_id IS NULL";
+  const semesterBinds = semesterId ? [semesterId] : [];
+  const [rows, boundary] = await db.batch([
+    db.prepare(
+      `SELECT id, cohort_id, semester_id, title, body_md, level, pinned, publish_at, expires_at
+         FROM announcements WHERE ${clause.sql}
+        ORDER BY pinned DESC, COALESCE(publish_at, created_at) DESC LIMIT 50`,
+    ).bind(...clause.params),
+    db.prepare(
+      `SELECT MIN(boundary) AS next_boundary FROM (
+         SELECT publish_at AS boundary FROM announcements
+          WHERE cohort_id = ? AND ${semesterSql} AND status = 'published' AND publish_at > ?
+         UNION ALL
+         SELECT expires_at AS boundary FROM announcements
+          WHERE cohort_id = ? AND ${semesterSql} AND status = 'published' AND expires_at > ?
+       )`,
+    ).bind(cohortId, ...semesterBinds, nowMs, cohortId, ...semesterBinds, nowMs),
+  ]);
+  const items = ((rows.results ?? []) as Record<string, unknown>[]).map((r) => ({
+    id: String(r.id), cohort: String(r.cohort_id), semester: r.semester_id === null ? null : String(r.semester_id),
+    title: String(r.title), body: String(r.body_md), level: String(r.level), pinned: Number(r.pinned) === 1,
+    publishAt: r.publish_at === null ? null : Number(r.publish_at), expiresAt: r.expires_at === null ? null : Number(r.expires_at),
+  }));
+  const nextBoundary = Number((boundary.results?.[0] as { next_boundary?: unknown } | undefined)?.next_boundary ?? NaN);
+  const expires = Number.isFinite(nextBoundary) && nextBoundary > nowMs
+    ? Math.min(nowMs + ANNOUNCEMENTS_ROUTE_MEMO_TTL_MS, nextBoundary)
+    : nowMs + ANNOUNCEMENTS_ROUTE_MEMO_TTL_MS;
+  if (announcementsRouteMemo.size > 256) announcementsRouteMemo.clear();
+  announcementsRouteMemo.set(key, { items, expires });
+  return items;
+}
+
 /* ──────────────────────────── apkg exports ──────────────────────────── */
 
 export type ExportScope = "all" | "pack" | "deck" | "due";

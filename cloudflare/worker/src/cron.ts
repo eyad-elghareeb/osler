@@ -155,6 +155,14 @@ export async function cleanupStale(env: Env, scheduledTime: number, _log?: Logge
       // Email delivery log: 90 days of accountability, then drop.
       env.DB.prepare("DELETE FROM email_log WHERE id IN (SELECT id FROM email_log WHERE created_at < ? LIMIT ?)").bind(now() - 90 * 24 * 60 * 60 * 1000, pruneLimit),
     ]);
+    // Attempt session markers (migration 0057) only have to outlive the
+    // replay window; 180 days matches the attempt_items retention the
+    // schema documents. Its own statement, not the batch above: an
+    // instance that has not applied 0057 yet must not lose the whole
+    // retention sweep to one missing table.
+    await env.DB.prepare(
+      "DELETE FROM attempt_session_markers WHERE (user_id, cohort_id, semester_id, source, session_id, pack_uid) IN (SELECT user_id, cohort_id, semester_id, source, session_id, pack_uid FROM attempt_session_markers WHERE created_at < ? LIMIT ?)",
+    ).bind(now() - 180 * 24 * 60 * 60 * 1000, pruneLimit).run().catch(() => {});
     // Abandoned multipart uploads: a crashed tab never calls abort, and the
     // Workers R2 API exposes no listMultipartUploads, so D1-tracked
     // in-flight uploads are the only record of staged parts still billing.

@@ -122,4 +122,64 @@ describe("a partial replay", () => {
     // q1 was counted once, on the first pass — not again by the retry.
     expect((stats.results ?? []).map((r) => [r.item_id, Number(r.attempts)])).toEqual([["q1", 1], ["q2", 1]]);
   });
+
+  it("counts the session once in pack_scores and the histogram, however many partial replays land items", async () => {
+    const item = (itemId: string): AttemptItemInput => ({ ...ITEM, sessionId: "session-marker", itemId });
+    const runMarker = (items: AttemptItemInput[], percent: number) => applyAttemptBatch({
+      db: db(),
+      userId: "u1",
+      cohortId: "b1",
+      semesterId: "sem-7",
+      source: "session",
+      sessionId: "session-marker",
+      packUid: "pack-marker",
+      percent,
+      items,
+      nowMs: 4_000,
+    });
+    await runMarker([item("q1")], 50);
+    // Two partial replays, each landing a new item and reporting a
+    // different percent: neither may move the score or the peer set.
+    await runMarker([item("q1"), item("q2")], 90);
+    await runMarker([item("q2"), item("q3")], 10);
+
+    const score = await db().prepare(
+      "SELECT attempts, best_percent, last_percent FROM pack_scores WHERE user_id = 'u1' AND pack_uid = 'pack-marker'",
+    ).first<{ attempts: number; best_percent: number; last_percent: number }>();
+    expect(Number(score?.attempts)).toBe(1);
+    expect(Number(score?.best_percent)).toBe(50);
+    expect(Number(score?.last_percent)).toBe(50);
+
+    const buckets = await db().prepare(
+      "SELECT COALESCE(SUM(n), 0) AS n FROM score_buckets WHERE item_key = 'pack-marker'",
+    ).first<{ n: number }>();
+    expect(Number(buckets?.n)).toBe(1);
+
+    // The items themselves all landed and folded exactly once.
+    const stats = await db().prepare(
+      "SELECT item_id, attempts FROM question_item_stats WHERE pack_uid = 'pack-marker' ORDER BY item_id",
+    ).all<{ item_id: string; attempts: number }>();
+    expect((stats.results ?? []).map((r) => [r.item_id, Number(r.attempts)])).toEqual([["q1", 1], ["q2", 1], ["q3", 1]]);
+  });
+
+  it("a genuinely new session on the same pack still counts", async () => {
+    const item: AttemptItemInput = { ...ITEM, sessionId: "session-marker-2", itemId: "q1" };
+    await applyAttemptBatch({
+      db: db(),
+      userId: "u1",
+      cohortId: "b1",
+      semesterId: "sem-7",
+      source: "session",
+      sessionId: "session-marker-2",
+      packUid: "pack-marker",
+      percent: 70,
+      items: [item],
+      nowMs: 5_000,
+    });
+    const score = await db().prepare(
+      "SELECT attempts, last_percent FROM pack_scores WHERE user_id = 'u1' AND pack_uid = 'pack-marker'",
+    ).first<{ attempts: number; last_percent: number }>();
+    expect(Number(score?.attempts)).toBe(2);
+    expect(Number(score?.last_percent)).toBe(70);
+  });
 });

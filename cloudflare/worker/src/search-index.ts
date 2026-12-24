@@ -226,6 +226,7 @@ export async function ensureSearchSchema(db: D1Database): Promise<void> {
         last_error TEXT,
         content_version TEXT,
         capped_packs INTEGER NOT NULL DEFAULT 0,
+        published_uids TEXT,
         PRIMARY KEY (cohort_id, semester_id, category)
       )`,
     )
@@ -233,6 +234,7 @@ export async function ensureSearchSchema(db: D1Database): Promise<void> {
   // The table may have just been created with the column; anything cached
   // before that is now wrong.
   CAP_COLUMN.delete(db as unknown as object);
+  PUBLISHED_COLUMN.delete(db as unknown as object);
 }
 
 /* ─────────────────────── publication bookkeeping ───────────────────────── */
@@ -298,38 +300,94 @@ export async function syncPublishedState(
   // The slice this publish belongs to: a semester publish reconciles its own
   // slice and leaves the batch-wide documents alone.
   const semester = semesterOf(env);
+  const live = new Set(publishedPackUids.map(String));
   let deletedPacks = 0;
+  // The previous published set, as recorded by the last sync or refresh
+  // (migration 0058). Withdrawals are its difference from the new manifest,
+  // computed in memory: the old shape read `SELECT DISTINCT pack_uid` over
+  // the whole slice on EVERY manifest write, billing rows_read = the
+  // category's document count (~7,812 on the trial shape) per publish,
+  // however small the change. The stored set costs one row read and rides
+  // the state upsert below. Null means "never recorded" (pre-0058 rows, a
+  // corrupt value, or a delete that failed last time): only then does the
+  // DISTINCT scan run, once, to re-establish the truth from the index.
+  let previousJson: string | null = null;
+  let previous: Set<string> | null = null;
+  const hasPublishedColumn = await searchStateHasPublishedUids(db).catch(() => false);
+  if (hasPublishedColumn) {
+    try {
+      const row = await db
+        .prepare("SELECT published_uids FROM search_state WHERE cohort_id = ? AND semester_id = ? AND category = ?")
+        .bind(cohort, semester, category)
+        .first<{ published_uids: string | null }>();
+      previousJson = typeof row?.published_uids === "string" ? row.published_uids : null;
+      previous = parsePublishedUids(previousJson);
+    } catch {
+      previous = null;
+    }
+  }
+  let deleteFailed = false;
   try {
-    // Withdrawals: anything indexed that the new manifest does not list.
-    const live = new Set(publishedPackUids.map(String));
-    const semesterSql = semester ? "semester_id = ?" : "semester_id IS NULL";
-    const semesterBinds = semester ? [semester] : [];
-    const indexed = await db
-      .prepare(`SELECT DISTINCT pack_uid FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ?`)
-      .bind(cohort, ...semesterBinds, category)
-      .all<{ pack_uid: string }>();
-    for (const row of indexed.results ?? []) {
-      if (live.has(row.pack_uid)) continue;
-      await deletePackDocs(db, cohort, semester, category, row.pack_uid);
-      deletedPacks += 1;
+    let withdrawn: string[];
+    if (previous) {
+      withdrawn = [...previous].filter((uid) => !live.has(uid));
+    } else {
+      const semesterSql = semester ? "semester_id = ?" : "semester_id IS NULL";
+      const semesterBinds = semester ? [semester] : [];
+      const indexed = await db
+        .prepare(`SELECT DISTINCT pack_uid FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ?`)
+        .bind(cohort, ...semesterBinds, category)
+        .all<{ pack_uid: string }>();
+      withdrawn = (indexed.results ?? []).map((row) => row.pack_uid).filter((uid) => !live.has(uid));
+    }
+    for (const uid of withdrawn) {
+      const deleted = await deletePackDocs(db, cohort, semester, category, uid);
+      if (deleted.deleted > 0) deletedPacks += 1;
     }
   } catch {
-    // A failed delete is covered by the version check at query time.
+    // A failed delete is covered by the version check at query time, and
+    // the stored set below keeps the OLD value so the next manifest write
+    // retries the withdrawal instead of forgetting it.
+    deleteFailed = true;
   }
   try {
-    await db
-      .prepare(
-        `INSERT INTO search_state (cohort_id, semester_id, category, indexed_at, doc_count, dirty, content_version)
-         VALUES (?, ?, ?, NULL, 0, 1, ?)
-         ON CONFLICT(cohort_id, semester_id, category) DO UPDATE SET dirty = 1, content_version = excluded.content_version`,
-      )
-      .bind(cohort, semester, category, version)
-      .run();
+    if (hasPublishedColumn) {
+      const stored = deleteFailed ? previousJson : JSON.stringify([...live]);
+      await db
+        .prepare(
+          `INSERT INTO search_state (cohort_id, semester_id, category, indexed_at, doc_count, dirty, content_version, published_uids)
+           VALUES (?, ?, ?, NULL, 0, 1, ?, ?)
+           ON CONFLICT(cohort_id, semester_id, category) DO UPDATE SET dirty = 1, content_version = excluded.content_version, published_uids = excluded.published_uids`,
+        )
+        .bind(cohort, semester, category, version, stored)
+        .run();
+    } else {
+      await db
+        .prepare(
+          `INSERT INTO search_state (cohort_id, semester_id, category, indexed_at, doc_count, dirty, content_version)
+           VALUES (?, ?, ?, NULL, 0, 1, ?)
+           ON CONFLICT(cohort_id, semester_id, category) DO UPDATE SET dirty = 1, content_version = excluded.content_version`,
+        )
+        .bind(cohort, semester, category, version)
+        .run();
+    }
   } catch {
     // No migration yet, or a transient error: the cron sweeps on its own.
     void nowMs;
   }
   return { deletedPacks };
+}
+
+/** The stored published set, or null when it cannot be trusted as one. */
+function parsePublishedUids(json: string | null): Set<string> | null {
+  if (!json) return null;
+  try {
+    const parsed = JSON.parse(json) as unknown;
+    if (!Array.isArray(parsed) || !parsed.every((uid) => typeof uid === "string")) return null;
+    return new Set(parsed);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -1174,7 +1232,7 @@ export async function refreshCategory(
         result.rowsWritten = (ledger.rowsWritten ?? 0) - writtenAtStart;
         return result;
       }
-      await writeState(db, cohort, semester, category, nowMs, 0, null, false, null, 0, ledger);
+      await writeState(db, cohort, semester, category, nowMs, 0, null, false, null, 0, ledger, []);
       result.rowsWritten = (ledger.rowsWritten ?? 0) - writtenAtStart;
       return result;
     }
@@ -1303,7 +1361,7 @@ export async function refreshCategory(
         httpMetadata: { contentType: "application/json" },
       });
       result.refs = Object.keys(index.entries).length;
-      await writeState(db, cohort, semester, category, nowMs, Number(finalCount?.n ?? 0), null, false, version, result.cappedPacks, ledger);
+      await writeState(db, cohort, semester, category, nowMs, Number(finalCount?.n ?? 0), null, false, version, result.cappedPacks, ledger, packs.map((pack) => pack.uid));
     } else {
       // Partial: what landed is real, but the category is still stale and the
       // last complete index time is the honest one to report. The count is
@@ -1314,7 +1372,7 @@ export async function refreshCategory(
         .bind(cohort, ...semesterBinds, category)
         .first<{ n: number }>()
         .catch(() => null);
-      await writeState(db, cohort, semester, category, previous?.indexed_at ?? null, Number(landed?.n ?? previous?.doc_count ?? 0), "partial", true, previous?.content_version ?? version, result.cappedPacks, ledger);
+      await writeState(db, cohort, semester, category, previous?.indexed_at ?? null, Number(landed?.n ?? previous?.doc_count ?? 0), "partial", true, previous?.content_version ?? version, result.cappedPacks, ledger, packs.map((pack) => pack.uid));
     }
     result.rowsWritten = (ledger.rowsWritten ?? 0) - writtenAtStart;
     return result;
@@ -1383,6 +1441,29 @@ export async function searchStateHasCappedPacks(db: D1Database): Promise<boolean
   return probe;
 }
 
+/** Whether `search_state` has the `published_uids` column (migration 0058).
+ *  Same contract as the capped_packs probe: asked once per database
+ *  handle, and a failed probe assumes the current schema so the statement
+ *  itself reports the real problem. */
+const PUBLISHED_COLUMN = new WeakMap<object, Promise<boolean>>();
+
+export async function searchStateHasPublishedUids(db: D1Database): Promise<boolean> {
+  const key = db as unknown as object;
+  const hit = PUBLISHED_COLUMN.get(key);
+  if (hit) return hit;
+  const probe = (async () => {
+    try {
+      const rows = await db.prepare(`SELECT name FROM pragma_table_info('search_state')`).all<{ name: string }>();
+      const names = (rows?.results ?? []).map((r) => String(r?.name ?? ""));
+      return names.includes("published_uids");
+    } catch {
+      return true;
+    }
+  })();
+  PUBLISHED_COLUMN.set(key, probe);
+  return probe;
+}
+
 async function writeState(
   db: D1Database,
   cohort: string,
@@ -1395,8 +1476,34 @@ async function writeState(
   contentVersion: string | null,
   cappedPacks: number = 0,
   ledger?: OpLedger,
+  publishedUids?: string[],
 ): Promise<void> {
   const base = [cohort, semester, category, indexedAt, docCount, dirty ? 1 : 0, lastError, contentVersion];
+  // A refresh reads the manifest, so it knows the published set as surely
+  // as a publish does; recording it here means the next manifest write
+  // diffs in memory even when no publish sync ran since the last refresh.
+  // Undefined keeps whatever is stored (the error path never read a
+  // manifest it can vouch for).
+  const publishedJson = publishedUids ? JSON.stringify([...new Set(publishedUids.map(String))]) : null;
+  if (publishedJson !== null && (await searchStateHasPublishedUids(db).catch(() => false))) {
+    const written = await db
+      .prepare(
+        `INSERT INTO search_state (cohort_id, semester_id, category, indexed_at, doc_count, dirty, last_error, content_version, capped_packs, published_uids)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(cohort_id, semester_id, category) DO UPDATE SET
+           indexed_at = excluded.indexed_at,
+           doc_count = excluded.doc_count,
+           dirty = excluded.dirty,
+           last_error = excluded.last_error,
+           content_version = excluded.content_version,
+           capped_packs = excluded.capped_packs,
+           published_uids = excluded.published_uids`,
+      )
+      .bind(...base, cappedPacks, publishedJson)
+      .run();
+    if (ledger) chargeRowsWritten(ledger, [written as any]);
+    return;
+  }
   if (await searchStateHasCappedPacks(db)) {
     const written = await db
       .prepare(

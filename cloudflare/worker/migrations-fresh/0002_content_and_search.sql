@@ -253,6 +253,10 @@ CREATE TABLE search_state (
   capped_packs    INTEGER NOT NULL DEFAULT 0,
   last_error      TEXT,
   content_version TEXT,
+  -- JSON array of the published pack uids (migration 0058 on the old
+  -- chain): withdrawals are diffed against it in memory instead of a
+  -- DISTINCT scan of the whole slice on every manifest write.
+  published_uids  TEXT,
   PRIMARY KEY (cohort_id, semester_id, category)
 );
 
