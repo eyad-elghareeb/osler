@@ -59,6 +59,7 @@ import { MAX_UPLOAD_BYTES, MULTIPART_DEFAULT_PART_BYTES, MULTIPART_MAX_PARTS, MU
 import { claimUploadSlot, findUploadForAdmin } from "./upload-slots";
 import { billingSettings, cohortSettings, invalidateWorkerPlan, isPaidPlan } from "./worker-plan";
 import { loadAccessSettings } from "./request-scope";
+import { validWebhookUrl } from "./webhook-url";
 // ─── Admin helpers ───────────────────────────────────────────────────────────
 
 export function isAdmin(session: SessionRow | null): boolean { return isAdminRole(session?.user?.role); }
@@ -86,41 +87,6 @@ export async function verifyAuditChain(env: Env): Promise<{ valid: boolean; tota
 
 function isManagedOnly(env: Env): boolean {
   return env.CONTENT_ONLY_MANAGED === "true" || env.CONTENT_ONLY_MANAGED === "1" || env.CONTENT_ONLY_MANAGED === true;
-}
-function validWebhookUrl(raw: string): { ok: true } | { ok: false; reason: string } {
-  if (raw.length > 2048) return { ok: false, reason: "Webhook URL is too long" };
-  let url: URL;
-  try { url = new URL(raw); } catch { return { ok: false, reason: "Webhook URL is invalid" }; }
-  if (url.protocol !== "https:") return { ok: false, reason: "Webhook URL must use https" };
-  const host = url.hostname.toLowerCase();
-  if (host === "localhost" || host.endsWith(".localhost")) return { ok: false, reason: "Localhost webhooks are not allowed" };
-  for (const suffix of [".local", ".internal", ".lan", ".home", ".corp", ".intranet"]) {
-    if (host.endsWith(suffix)) return { ok: false, reason: "Internal webhook hostnames are not allowed" };
-  }
-  // Reject any hostname that is purely digits/hex/dots — decimal ("2130706433"),
-  // hex ("0x7f000001"), octal ("0177.0.0.1") and mixed-form IPv4 encodings all
-  // slip past a dotted-quad regex and resolve to attacker-chosen addresses.
-  // A legitimate webhook host always contains an alpha DNS label.
-  const isDottedQuad = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
-  if (!isDottedQuad && /^[0-9a-fx.:]+$/.test(host) && /\d/.test(host) && !host.includes(":")) {
-    return { ok: false, reason: "Numeric IP encodings are not allowed; use a DNS name" };
-  }
-  if (host.includes(":")) {
-    if (host === "::" || host === "::1" || host.startsWith("fe80") || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("::ffff:")) {
-      return { ok: false, reason: "Private or reserved webhook addresses are not allowed" };
-    }
-    return { ok: true };
-  }
-  const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (v4) {
-    const octets = [Number(v4[1]), Number(v4[2]), Number(v4[3]), Number(v4[4])];
-    if (octets.some((o) => o > 255)) return { ok: false, reason: "Invalid webhook address" };
-    const [a, b] = octets;
-    const privateOrReserved = a === 0 || a === 10 || a === 127 || a >= 224 ||
-      (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
-    if (privateOrReserved) return { ok: false, reason: "Private or reserved webhook addresses are not allowed" };
-  }
-  return { ok: true };
 }
 /** The public shape of an account. `role` is the EFFECTIVE role: a content
  *  admin's tier is a `user_scopes` row and the column underneath says

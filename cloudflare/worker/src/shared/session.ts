@@ -27,7 +27,36 @@ export function writeSessionHeartbeat(db: D1Database, sessionId: string, at: num
   ).bind(at, sessionId, at, at - SESSION_BEAT_INTERVAL_MS).run();
 }
 
-export async function requireUser(request: Request, env: Env, ctx?: ExecutionContext): Promise<SessionRow | null> {
+/**
+ * Memoized per Request, never across requests.
+ *
+ * One scoped request asks for its session at least three times — the reader,
+ * the scope resolution and the handler — and each ask was a D1 read of the
+ * same session+user+scopes rows. The Request object is the boundary: it
+ * lives exactly as long as the request, so a revoked session or scope still
+ * takes effect on the very next request, and nothing here can outlive the
+ * identity it resolved. Keyed by the database too, because `withScope`
+ * hands handlers a fresh env object over the same DB (that must hit), while
+ * a different DB behind the same Request (tests) must not.
+ *
+ * A rejection is evicted rather than cached: a transient D1 failure dressed
+ * as a cached answer would refuse every later caller in the request, where
+ * before a retry could succeed.
+ */
+const sessionCache = new WeakMap<Request, { db: D1Database; secret: string | undefined; resolved: Promise<SessionRow | null> }>();
+
+export function requireUser(request: Request, env: Env, ctx?: ExecutionContext): Promise<SessionRow | null> {
+  const cached = sessionCache.get(request);
+  if (cached && cached.db === env.DB && cached.secret === env.JWT_SECRET) return cached.resolved;
+  const resolved = resolveUser(request, env, ctx);
+  sessionCache.set(request, { db: env.DB, secret: env.JWT_SECRET, resolved });
+  resolved.catch(() => {
+    if (sessionCache.get(request)?.resolved === resolved) sessionCache.delete(request);
+  });
+  return resolved;
+}
+
+async function resolveUser(request: Request, env: Env, ctx?: ExecutionContext): Promise<SessionRow | null> {
   const token = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
   if (!token || !env.JWT_SECRET) return null;
   const [payload, signature] = token.split(".");

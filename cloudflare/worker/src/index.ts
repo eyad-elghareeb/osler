@@ -186,6 +186,7 @@ import {
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
 import { diffPublishedBodies, recordContentEditEvent, listContentEditEvents } from "./content-edit-events";
 import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
+import { validWebhookUrl } from "./webhook-url";
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex, syncDraftFromLive } from "./publish-guard";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
@@ -1124,16 +1125,16 @@ const WEBHOOK_EVENTS = {
 } as const;
 
 /** Webhook delivery URLs are fetched by the Worker, so a stored hook pointing
- *  at a loopback/private address becomes an SSRF primitive. Webhooks are
- *  admin-created, but defense-in-depth: require HTTPS and reject internal
- *  hostnames, RFC1918/link-local/reserved IP literals — in every textual
- *  encoding (decimal/hex/octal integer forms like 2130706433 or 0x7f000001,
- *  dotted variants, and IPv6-mapped IPv4). */
+ *  at a loopback/private address becomes an SSRF primitive. The vetting lives
+ *  in webhook-url.ts and runs twice: when an admin saves a hook, and again
+ *  here at fire time, so a row stored before a rule existed is never fetched
+ *  on trust. */
 
 async function dispatchWebhook(env: Env, event: string, payload: Record<string, unknown>, _log?: Logger): Promise<void> {
   try {
     const hooks = await env.DB.prepare("SELECT * FROM webhooks WHERE enabled = 1 AND events LIKE ?").bind(`%${event}%`).all<any>();
     for (const hook of (hooks.results || [])) {
+      if (!validWebhookUrl(String(hook.url ?? "")).ok) continue;
       const wBody = JSON.stringify({ event, payload, deliveredAt: now() });
       const signature = hook.secret ? await hmac(wBody, hook.secret) : "";
       const wHeaders: Record<string, string> = { "content-type": "application/json" };
@@ -1141,7 +1142,7 @@ async function dispatchWebhook(env: Env, event: string, payload: Record<string, 
       const doFire = async (attempt: number): Promise<void> => {
         try {
           // `redirect: "manual"` on purpose: the host was vetted when the hook was
-          // SAVED (isSafeWebhookUrl), and a followed redirect would re-target
+          // SAVED and re-vetted above (validWebhookUrl), and a followed redirect would re-target
           // the request after that check — a public host can 302 to
           // http://169.254.169.254/ or to a self-hosted box's loopback, which
           // is exactly the address class the save-time check refuses. A 3xx is
@@ -3588,10 +3589,14 @@ export default {
       // registry lives under /v1/admin/question-banks and is not reachable
       // from here.
       if (url.pathname.startsWith("/v1/question-banks")) {
+        // A guest's tally and rate limits key on its credential id, never on
+        // the empty string every guest would otherwise share — "your record
+        // in this bank" must not aggregate strangers.
+        const bankGuest = session ? null : await verifyGuestToken(env, guestTokenFromRequest(request, url));
         const bankStudentCtx: QuestionBankCtx = {
           request, env, url, origin, log,
           isAdmin: isAdmin(session),
-          userId: session?.user?.id ?? null,
+          userId: session?.user?.id ?? (bankGuest ? `guest:${bankGuest.aid}` : null),
           json, readJson, auditLog, now, r2Get,
           newId: () => id(),
           cohort: env.COHORT ?? DEFAULT_COHORT,
@@ -4151,7 +4156,7 @@ export default {
         if (!resolution) return json({ error: "Authentication required" }, 401, origin, log);
         const parsed = parseAnnouncementInput(await readJson(request).catch(() => null));
         if (!parsed.ok) return json({ error: parsed.code, code: parsed.code }, 400, origin, log);
-        const actorRows = await loadAccountScope(env, session.user.id, session.sessionId);
+        const actorRows = await loadAccountScope(env, session.user.id, session.sessionId, { request, known: { semesterId: session.user.semester_id ? session.user.semester_id : null, emailVerified: session.user.email_verified_at != null, activeCohortId: session.activeCohortId ?? null } });
         const actorScope = staffScope({ kind: "account", userId: session.user.id, memberships: actorRows.memberships, grants: actorRows.grants, emailVerified: true });
         const placement = planAnnouncementPlacement({
           scopeCohort: resolution.cohortId,
@@ -4394,7 +4399,7 @@ export default {
         const body = await readJson(request).catch(() => null);
         const requested = normalizeCohortId(body?.cohort);
         if (!requested) return json({ error: "Invalid batch", code: "cohort_unknown" }, 400, origin, log);
-        const rows = await loadAccountScope(env, session.user.id, session.sessionId);
+        const rows = await loadAccountScope(env, session.user.id, session.sessionId, { request, known: { semesterId: session.user.semester_id ? session.user.semester_id : null, emailVerified: session.user.email_verified_at != null, activeCohortId: session.activeCohortId ?? null } });
         const plan = planCohortSwitch({ memberships: rows.memberships, requested });
         if (!plan.ok) {
           // `single_membership` is the ordinary answer for a student: one live
@@ -4429,7 +4434,7 @@ export default {
         if (!targetUserId) return json({ error: "Name the student to move", code: "user_required" }, 400, origin, log);
         const requested = normalizeSemesterId(body?.semester);
         if (!requested) return json({ error: "Invalid semester", code: "semester_unknown" }, 400, origin, log);
-        const rows = await loadAccountScope(env, session.user.id, session.sessionId);
+        const rows = await loadAccountScope(env, session.user.id, session.sessionId, { request, known: { semesterId: session.user.semester_id ? session.user.semester_id : null, emailVerified: session.user.email_verified_at != null, activeCohortId: session.activeCohortId ?? null } });
         const actorScope = staffScope({ kind: "account", userId: session.user.id, memberships: rows.memberships, grants: rows.grants, emailVerified: true });
         const holdsPeople = actorScope.global || actorScope.batches.some((c) => actorScope.holds("batch_admin", c));
         // Nobody moves their own semester: the invite sets it at enrolment and
@@ -4439,7 +4444,7 @@ export default {
         // the enrolment record already knows the answer.
         const semesterRow = await env.DB.prepare("SELECT id, cohort_id, status FROM semesters WHERE id = ?")
           .bind(requested).first<{ id: string; cohort_id: string; status: string }>();
-        const targetRows = await loadAccountScope(env, targetUserId, null);
+        const targetRows = await loadAccountScope(env, targetUserId, null, { request });
         const plan = planSemesterSet({
           target: { memberships: targetRows.memberships },
           semester: semesterRow ? { id: semesterRow.id, cohortId: semesterRow.cohort_id, status: semesterRow.status } : null,

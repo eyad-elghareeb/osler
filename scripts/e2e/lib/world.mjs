@@ -436,6 +436,8 @@ export function answer(route, url, world, role, overrides = {}) {
 
   // ── Identity ──
   if (path.endsWith("/admin/me")) return jsonBody(route, 200, JSON.stringify(world.meFor(role)));
+  // GET /v1/admin/badges -> AdminBadges (admin-api.ts): nav badge counts.
+  if (path.endsWith("/admin/badges")) return jsonBody(route, 200, JSON.stringify({ pendingCount: 0, openTicketCount: 0 }));
   if (path.endsWith("/auth/login") || path.endsWith("/auth/register") || path.endsWith("/auth/refresh")) {
     return jsonBody(route, 200, JSON.stringify(world.sessionFor(role)));
   }

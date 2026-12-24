@@ -62,9 +62,12 @@ export function D1BanksSection() {
       <Card role="alert" className="mb-3 flex flex-row items-center justify-between gap-2 px-3 py-2">
         <div className="min-w-0">
           <p className="text-xs font-medium">{t("qbank.banks.loadFailed")}</p>
-          <p className="truncate text-2xs text-muted-foreground">{state.message}</p>
+          {/* Never the raw server message: "This route needs a session or a
+              guest credential" is seam jargon, untranslated, and tells a
+              student nothing they can act on. */}
+          <p className="text-2xs text-muted-foreground">{t("qbank.banks.loadFailedBody")}</p>
         </div>
-        <Button size="sm" variant="outline" className="h-7 gap-1.5 text-xs" onClick={() => void load()}>
+        <Button size="sm" variant="outline" className="h-7 shrink-0 gap-1.5 text-xs" onClick={() => { haptic("light"); void load(); }}>
           <RefreshCw className="size-3" /> {t("qbank.banks.retry")}
         </Button>
       </Card>
@@ -187,7 +190,7 @@ function D1BankRunner({ bank, onClose }: { bank: D1Bank | null; onClose: () => v
         {state.kind === "failed" && (
           <div role="alert" className="py-6 text-center">
             <p className="text-sm font-medium">{t("qbank.banks.runnerFailed")}</p>
-            <p className="mt-1 text-xs text-muted-foreground">{state.message}</p>
+            <p className="mt-1 text-xs text-muted-foreground">{t("qbank.banks.loadFailedBody")}</p>
           </div>
         )}
 

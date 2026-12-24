@@ -312,20 +312,24 @@ export function ensureShardSchema(env: Env, kind: "sync" | "telemetry", index = 
   return run;
 }
 
-export async function syncDbProgressTotals(env: Env): Promise<{ total: number; raw_bytes: number; compressed_bytes: number }> {
+export async function syncDbProgressTotals(env: Env): Promise<{ total: number; raw_bytes: number }> {
+  // raw_bytes is maintained on every write (the uncompressed size), so
+  // the quota panel sums that integer column instead of SUM(LENGTH(payload)),
+  // which forced SQLite to walk every payload page of every progress
+  // document just to measure it. The panel's byte figure is an estimate
+  // either way; raw_bytes is the conservative (pre-compression) side.
   const rows = await Promise.all(
     allSyncDbs(env).map((db) =>
-      db.prepare("SELECT COUNT(*) AS total, SUM(raw_bytes) AS raw_bytes, SUM(LENGTH(payload)) AS compressed_bytes FROM progress_documents")
-        .first<{ total: number; raw_bytes: number | null; compressed_bytes: number | null }>()
+      db.prepare("SELECT COUNT(*) AS total, SUM(raw_bytes) AS raw_bytes FROM progress_documents")
+        .first<{ total: number; raw_bytes: number | null }>()
         .catch(() => null),
     ),
   );
-  return rows.reduce<{ total: number; raw_bytes: number; compressed_bytes: number }>(
+  return rows.reduce<{ total: number; raw_bytes: number }>(
     (acc, r) => ({
       total: acc.total + (Number(r?.total) || 0),
       raw_bytes: acc.raw_bytes + (Number(r?.raw_bytes) || 0),
-      compressed_bytes: acc.compressed_bytes + (Number(r?.compressed_bytes) || 0),
     }),
-    { total: 0, raw_bytes: 0, compressed_bytes: 0 },
+    { total: 0, raw_bytes: 0 },
   );
 }

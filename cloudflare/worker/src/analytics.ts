@@ -20,7 +20,7 @@ import { cohortOf } from "./tenant";
 import { requireUser } from "./shared/session";
 import { contentAccessGranted, guestWriteCounter, unauthWriteDailyCapFor } from "./shared/access";
 import { bumpCachedDailyCounter, bumpDailyCounter, dailyCounterBumpStmt, dailyWriteCountOk, readDailyCounter, utcDateString } from "./shared/daily";
-import { ADMIN_ANALYTICS_EDGE_TTL_S, CONTENT_ANALYTICS_EDGE_TTL_S, matchCachedAdminJson, putCachedAdminJson, serveCachedAdminJson } from "./shared/edge-json";
+import { ADMIN_ANALYTICS_EDGE_TTL_S, ANALYTICS_SERIES_EDGE_TTL_S, CONTENT_ANALYTICS_EDGE_TTL_S, matchCachedAdminJson, putCachedAdminJson, serveCachedAdminJson } from "./shared/edge-json";
 import { percentile } from "./shared/stats";
 import { r2Get } from "./shared/r2";
 import { aeActiveSessions, aeAiUsage, aeAnalyticsEnabled, aeApiPerformance, aeErrors, aeOverview, aeTimeseries, aeTopPages, aeVisitorsNow, aeWebVitals } from "./ae-analytics";
@@ -1331,7 +1331,7 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
       return json({ range, visitorsNow: Number(nowRow?.n) ?? 0, at: t }, 200, origin, log);
     }
       // The bucket scan below reads every row in range - share it per POP for
-      // 60s. The ?live=1 ticker above stays uncached by design: it exists
+      // 300s. The ?live=1 ticker above stays uncached by design: it exists
       // precisely for freshness ("visitors now"), and it is one indexed
       // presence-table count over the 5-minute window.
     const timeseriesHit = await matchCachedAdminJson(request, origin, log);
@@ -1343,7 +1343,7 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
       const seriesAe = await aeTimeseries(env, t - rangeMsAe, bucketMsAe);
       if (seriesAe) {
         const visitorsNowAe = await aeVisitorsNow(env);
-        return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { range, bucketMs: bucketMsAe, visitorsNow: visitorsNowAe, series: seriesAe });
+        return putCachedAdminJson(request, ctx, origin, log, ANALYTICS_SERIES_EDGE_TTL_S, { range, bucketMs: bucketMsAe, visitorsNow: visitorsNowAe, series: seriesAe });
       }
     }
     const rangeMs = analyticsRangeMs(url);
@@ -1393,7 +1393,7 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
         visitors: bucketVisitors.get(b) ?? 0,
       });
     }
-    return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { range, bucketMs, visitorsNow: Number(nowRow?.n) ?? 0, series });
+    return putCachedAdminJson(request, ctx, origin, log, ANALYTICS_SERIES_EDGE_TTL_S, { range, bucketMs, visitorsNow: Number(nowRow?.n) ?? 0, series });
   }
 
   /* ── Web Vitals ── */
@@ -1405,7 +1405,7 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
       const rowsAe = await aeWebVitals(env, now() - analyticsRangeMs(url));
       if (rowsAe) {
         const vitals: VitalRow[] = rowsAe.map((r) => ({ metric_name: String(r.metric ?? ""), value: Number.isFinite(Number(r.value)) ? Number(r.value) : null, path: r.path == null ? null : String(r.path), detail: r.detail == null ? null : String(r.detail) }));
-        return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, {
+        return putCachedAdminJson(request, ctx, origin, log, ANALYTICS_SERIES_EDGE_TTL_S, {
           range: analyticsRangeLabel(url),
           metrics: aggregateMetrics(vitals),
           clsRoutes: aggregateClsRoutes(vitals),
@@ -1435,8 +1435,8 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
     };
     // Newest-N semantics: the 10k cap keeps this a fresh sample, so as volume
     // grows the window it covers shrinks — the panel shows recent behavior,
-    // not the whole range. The 60s edge share above only multiplies that.
-    return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, payload);
+    // not the whole range. The 300s edge share above only multiplies that.
+    return putCachedAdminJson(request, ctx, origin, log, ANALYTICS_SERIES_EDGE_TTL_S, payload);
   }
 
   /* ── Top pages ── */
@@ -1447,7 +1447,7 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
     if (await aeAnalyticsEnabled(env)) {
       const limitAe = clampInt(url.searchParams.get("limit"), 20, 100);
       const itemsAe = await aeTopPages(env, now() - analyticsRangeMs(url), limitAe);
-      if (itemsAe) return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { range: analyticsRangeLabel(url), items: itemsAe });
+      if (itemsAe) return putCachedAdminJson(request, ctx, origin, log, ANALYTICS_SERIES_EDGE_TTL_S, { range: analyticsRangeLabel(url), items: itemsAe });
     }
     const since = now() - analyticsRangeMs(url);
     const limit = clampInt(url.searchParams.get("limit"), 20, 100);
@@ -1462,7 +1462,7 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
     const items = (rows.results || []).map((r: any) => ({
       path: r.path, views: Number(r.views), uniqueSessions: Number(r.unique_sessions), lastSeen: Number(r.last_seen),
     }));
-    return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { range: analyticsRangeLabel(url), items });
+    return putCachedAdminJson(request, ctx, origin, log, ANALYTICS_SERIES_EDGE_TTL_S, { range: analyticsRangeLabel(url), items });
   }
 
   /* ── Errors ── */
@@ -1794,7 +1794,7 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
     // shards fall back to DB there, so the label is about logical ownership).
     const d1Tables = [
       { table: "analytics_events", shard: "telemetry", rowCount: (Number(dailyRollupRow?.last30) || 0) + analyticsToday, estimatedBytes: ((Number(dailyRollupRow?.last30) || 0) + analyticsToday) * 220, retention: "30 days" },
-      { table: "progress_documents", shard: "sync", rowCount: Number(progressRow?.total) || 0, estimatedBytes: Number(progressRow?.compressed_bytes) || (Number(progressRow?.total) || 0) * 1024, retention: "Active" },
+      { table: "progress_documents", shard: "sync", rowCount: Number(progressRow?.total) || 0, estimatedBytes: Number(progressRow?.raw_bytes) || (Number(progressRow?.total) || 0) * 1024, retention: "Active" },
       { table: "question_choice_stats", shard: "telemetry", rowCount: Number(qstatsRow?.total) || 0, estimatedBytes: (Number(qstatsRow?.total) || 0) * 128, retention: "90 days" },
       { table: "admin_audit", shard: "core", rowCount: Number(auditRow?.total) || 0, estimatedBytes: (Number(auditRow?.total) || 0) * 280, retention: "365 days" },
       { table: "sessions", shard: "core", rowCount: Number(sessionsRow?.total) || 0, estimatedBytes: (Number(sessionsRow?.total) || 0) * 160, retention: "Active (max 12/user)" },
