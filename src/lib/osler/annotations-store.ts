@@ -16,6 +16,7 @@
 import {
   idbGetAll,
   idbPut,
+  idbPutBatch,
   dispatchChange,
 } from "./idb-cache";
 import {
@@ -105,9 +106,14 @@ async function readAll(): Promise<Annotation[]> {
   }
   const identityTombstones: Annotation[] = [];
   if (moved.size) {
+    // One transaction for the whole migration, not one awaited
+    // transaction per record (round 10 write amplification). A wipe
+    // landing mid-batch still wins: it closes this connection and
+    // deletes the database after the transaction, and the generation
+    // check below keeps the pre-wipe result out of the cache.
+    const writes: Array<{ key: string; value: Annotation }> = [];
     for (const [oldId, next] of moved) {
-      if (!generationCurrent(generation)) return [];
-      await idbPut(STORE, next.id, next);
+      writes.push({ key: next.id, value: next });
       if (next.id !== oldId) {
         // Tombstone the old id, never hard-delete it: the server and every
         // other device still hold the record under the old name, and a
@@ -116,10 +122,12 @@ async function readAll(): Promise<Annotation[]> {
         const now = Math.max(Date.now(), (next.updatedAt ?? 0) + 1);
         const tombstone: Annotation = { ...next, id: oldId, note: "", updatedAt: now, deletedAt: now };
         identityTombstones.push(tombstone);
-        if (!generationCurrent(generation)) return [];
-        await idbPut(STORE, oldId, tombstone);
+        writes.push({ key: oldId, value: tombstone });
       }
     }
+    if (!generationCurrent(generation)) return [];
+    await idbPutBatch(STORE, writes);
+    if (!generationCurrent(generation)) return [];
     console.info(`annotations: moved ${moved.size} record(s) onto their file's path`);
   }
   const withIdentity = stored
@@ -140,14 +148,12 @@ async function readAll(): Promise<Annotation[]> {
     replaced.set(item.id, { ...item, note: "", updatedAt: now, deletedAt: now });
   }
   if (extra.length) {
-    for (const item of extra) {
-      if (!generationCurrent(generation)) return [];
-      await idbPut(STORE, item.id, item);
-    }
-    for (const [oldId, tombstone] of replaced) {
-      if (!generationCurrent(generation)) return [];
-      await idbPut(STORE, oldId, tombstone);
-    }
+    if (!generationCurrent(generation)) return [];
+    await idbPutBatch(STORE, [
+      ...extra.map((item) => ({ key: item.id, value: item })),
+      ...[...replaced].map(([oldId, tombstone]) => ({ key: oldId, value: tombstone })),
+    ]);
+    if (!generationCurrent(generation)) return [];
     console.info(`annotations: split ${replaced.size} page record(s) into ${extra.length} stroke record(s)`);
   }
   const migrated = withIdentity.map((item) => replaced.get(item.id) ?? item).concat(extra);
@@ -209,10 +215,9 @@ async function collapseDuplicateStrokes(items: Annotation[], generation: number)
     }
   }
   if (!dropped.size) return items;
-  for (const tombstone of dropped.values()) {
-    if (!generationCurrent(generation)) return items;
-    await idbPut(STORE, tombstone.id, tombstone);
-  }
+  if (!generationCurrent(generation)) return items;
+  await idbPutBatch(STORE, [...dropped.values()].map((t) => ({ key: t.id, value: t })));
+  if (!generationCurrent(generation)) return items;
   console.info(`annotations: collapsed ${dropped.size} duplicate stroke record(s)`);
   return items.map((item) => dropped.get(item.id) ?? item);
 }
@@ -340,11 +345,17 @@ export const annotationsStore = {
     const current = await load();
     if (!generationCurrent(generation)) return [];
     const merged = mergeAnnotations(current, items);
-    for (const item of merged) {
-      const before = current.find((existing) => existing.id === item.id);
-      if (before && (before.updatedAt ?? 0) >= (item.updatedAt ?? 0)) continue;
+    // Map lookup, not a find per merged record: the scan was O(n^2)
+    // (measured round 10: 5,000 records, 261ms of lookup alone), and
+    // each write was its own awaited transaction.
+    const currentById = new Map(current.map((existing) => [existing.id, existing]));
+    const writes = merged.filter((item) => {
+      const before = currentById.get(item.id);
+      return !before || (before.updatedAt ?? 0) < (item.updatedAt ?? 0);
+    });
+    if (writes.length) {
       if (!generationCurrent(generation)) return [];
-      await idbPut(STORE, item.id, item);
+      await idbPutBatch(STORE, writes.map((item) => ({ key: item.id, value: item })));
     }
     if (!generationCurrent(generation)) return [];
     cache = merged;
@@ -399,10 +410,8 @@ export const annotationsStore = {
       writes.push(incoming);
     }
     if (!writes.length) return false;
-    for (const item of writes) {
-      if (!generationCurrent(generation)) return false;
-      await idbPut(STORE, item.id, item);
-    }
+    if (!generationCurrent(generation)) return false;
+    await idbPutBatch(STORE, writes.map((item) => ({ key: item.id, value: item })));
     if (!generationCurrent(generation)) return false;
     cache = Array.from(byId.values());
     notify();

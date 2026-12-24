@@ -4,6 +4,32 @@ What landed on `dev` in the December 2026 polish rounds, where it lives in
 the code, and what is still unproven. Each section names its canonical
 deeper document where one exists; this page is the map, not a replacement.
 
+## Reviewer round 10: sync-merge write amplification
+
+Every sync pull rewrote the student's whole notes store. A pull hands back
+fresh objects for notes already held verbatim, the equal-timestamp tie-break
+in `mergeNotesWithConflicts` (`src/lib/osler/notes-merge.ts`) replaced every
+one, and both merge paths in `storage.ts` then wrote **all** merged notes,
+one awaited IndexedDB transaction each. Measured before the fix: 2,000
+identical notes in, 2,000 identity changes out, 2,000 sequential
+transactions; one edited note among 2,000 still rewrote all 2,001. The same
+shape sat in the article-highlights merge (tie replaced identical items,
+one transaction per article), the annotations store (one transaction per
+record in merge/import/migration, plus an O(n²) `find` scan in `importAll`
+— 5,000 records, ~260ms of lookup alone on an unloaded run), the note-folder
+import, and folder delete (one transaction and one subscriber notify per
+child folder and per member note; deleting before the notes cache warmed
+also left members pointing at the deleted folder).
+
+Now: an identical note arriving again keeps the local object (equal
+timestamp with any field different still goes to the incoming copy — the
+worker's tie-break), merges persist only changed records in one transaction
+(`persistMergedNotes`, `idbPutRawBatch` for the raw-record stores,
+`idbPutBatch` elsewhere), and folder delete re-homes children and members
+in two batched writes with one notify each. Dead-export audit re-run the
+same round: 3,035 exports, 0 dead. `scripts/test-notes-conflict.mjs` pins
+the identity contract and the no-per-record-transaction shape.
+
 ## Reviewer round 9: the tour-Escape flake and the four slowest UI flows
 
 PR #486's UI job went 119/120 on "Escape with a tour mounted closes the

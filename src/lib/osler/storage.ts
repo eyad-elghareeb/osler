@@ -644,7 +644,10 @@ function mergeItemArraysById<T>(current: T[], incoming: T[], version: (item: T) 
     const existing = byId.get((item as any).id);
     if (!existing) byId.set((item as any).id, item);
     else if (version(item) > version(existing)) byId.set((item as any).id, item);
-    else if (version(item) === version(existing)) byId.set((item as any).id, item);
+    // Tie goes to incoming only when it actually differs: a pull hands back
+    // fresh objects for highlights already held verbatim, and replacing
+    // them made every article look changed and rewrote it (round 10).
+    else if (version(item) === version(existing) && JSON.stringify(item) !== JSON.stringify(existing)) byId.set((item as any).id, item);
   }
   return Array.from(byId.values());
 }
@@ -1549,17 +1552,13 @@ export const storage = {
       // Newest body wins the note; the losing text is kept beside it as a
       // conflicted copy rather than discarded (see notes-merge.ts).
       const { merged } = mergeNotesWithConflicts(current, incoming);
-      if (merged.length !== current.length || merged.some((n, i) => n !== current[i])) {
-        for (const note of merged) await idbPutNote(note);
-        notesCache = merged;
-        notifyNotesChanged();
-      }
+      await persistMergedNotes(current, merged);
     }
 
     for (const kind of ["articleHighlights"] as const) {
       const docs = snapshot[kind]?.records;
       if (!docs || typeof docs !== "object") continue;
-      let changed = false;
+      const entries: Array<{ key: string; value: HighlightItem[] }> = [];
       for (const [key, incoming] of Object.entries(docs)) {
         if (!Array.isArray(incoming)) continue;
         const current = getCached<HighlightItem[]>(kind, key) ?? [];
@@ -1567,12 +1566,16 @@ export const storage = {
         // mirrors the worker's merge so old tombstones GC everywhere.
         const merged = pruneHighlightTombstones(mergeItemArraysById(current, incoming, (h) => itemVersion(h)));
         if (merged.length !== current.length || merged.some((it, i) => it !== current[i])) {
-          changed = true;
-          await idbPut(kind, key, merged);
-          setCached(kind, key, merged);
+          entries.push({ key, value: merged });
         }
       }
-      if (changed) dispatchChange("osler-article-highlights-changed");
+      if (entries.length) {
+        // One transaction for every changed article, not one awaited
+        // transaction per article (round 10 write amplification).
+        await idbPutBatch(kind, entries);
+        entries.forEach((e) => setCached(kind, e.key, e.value));
+        dispatchChange("osler-article-highlights-changed");
+      }
     }
 
     // annotations: newest updatedAt wins per record, tombstones included, so a
@@ -1819,15 +1822,17 @@ export const storage = {
         value: value as HighlightItem[],
       }))
       .filter((e) => isSafeImportKey(e.key) && Array.isArray(e.value));
+    const articleHlWrites: Array<{ key: string; value: HighlightItem[] }> = [];
     for (const e of articleHlEntries) {
       const current = getCached<HighlightItem[]>("articleHighlights", e.key) ?? [];
       const merged = pruneHighlightTombstones(mergeItemArraysById(current, e.value, (h) => itemVersion(h)));
       if (merged.length !== current.length || merged.some((it, i) => it !== current[i])) {
-        await idbPut("articleHighlights", e.key, merged);
-        setCached("articleHighlights", e.key, merged);
+        articleHlWrites.push({ key: e.key, value: merged });
       }
     }
-    if (articleHlEntries.length > 0) {
+    if (articleHlWrites.length > 0) {
+      await idbPutBatch("articleHighlights", articleHlWrites);
+      articleHlWrites.forEach((e) => setCached("articleHighlights", e.key, e.value));
       dispatchChange("osler-article-highlights-changed");
     }
 
@@ -1837,11 +1842,7 @@ export const storage = {
       const current = notesCache ?? await ensureNotesCache();
       const incoming = notesArr.filter((n): n is NoteRecord => !!n && typeof n === "object" && typeof n.id === "string");
       const { merged } = mergeNotesWithConflicts(current, incoming);
-      if (merged.length !== current.length || merged.some((n, i) => n !== current[i])) {
-        for (const note of merged) await idbPutNote(note);
-        notesCache = merged;
-        notifyNotesChanged();
-      }
+      await persistMergedNotes(current, merged);
     }
 
     // 4b. Note folders (local-only store, carried by file/P2P backups —
@@ -1850,18 +1851,19 @@ export const storage = {
     if (Array.isArray(foldersArr) && foldersArr.length > 0) {
       const current = await ensureFoldersCache();
       const byId = new Map(current.map((f) => [f.id, f]));
-      let changed = false;
+      const folderWrites: NoteFolderRecord[] = [];
       for (const rawIncoming of foldersArr) {
         const incoming = normalizeNoteFolderRecord<NoteFolderRecord>(rawIncoming);
         if (!incoming) continue;
         if (!isSafeImportKey(incoming.id)) continue;
         const local = byId.get(incoming.id);
         if (!local || (incoming.updatedAt ?? 0) > (local.updatedAt ?? 0)) {
-          await idbPutFolder(incoming);
-          changed = true;
+          folderWrites.push(incoming);
+          byId.set(incoming.id, incoming);
         }
       }
-      if (changed) {
+      if (folderWrites.length) {
+        await idbPutRawBatch("noteFolders", folderWrites);
         foldersCache = await idbGetAllFolders();
         notifyFoldersChanged();
       }
@@ -2869,21 +2871,30 @@ export const noteFolders = {
     const folder = cached.find((f) => f.id === id && !f.deletedAt);
     if (!folder) return;
     const upTo = folder.parentId ?? null;
-    const tombstone: NoteFolderRecord = { ...folder, updatedAt: Date.now(), deletedAt: Date.now() };
-    await idbPutFolder(tombstone);
-    if (foldersCache) {
-      const idx = foldersCache.findIndex((f) => f.id === id);
-      if (idx >= 0) foldersCache[idx] = tombstone;
-    }
+    const now = Date.now();
+    const tombstone: NoteFolderRecord = { ...folder, updatedAt: now, deletedAt: now };
     // Re-home children + member notes before notifying, so subscribers
-    // never observe orphaned folderIds.
-    const kids = (foldersCache ?? []).filter((f) => !f.deletedAt && f.parentId === id);
-    for (const kid of kids) {
-      await noteFolders.save({ ...kid, parentId: upTo });
+    // never observe orphaned folderIds. Batched: the per-record save()
+    // loop was one transaction AND one subscriber notify per child and
+    // per member note (round 10). Notes are loaded first — deleting a
+    // folder before the notes cache warmed used to leave every member
+    // pointing at the deleted folder.
+    const kids = (foldersCache ?? []).filter((f) => !f.deletedAt && f.parentId === id)
+      .map((kid) => ({ ...kid, parentId: upTo, updatedAt: now }));
+    await idbPutRawBatch("noteFolders", [tombstone, ...kids]);
+    if (foldersCache) {
+      const byId = new Map([tombstone, ...kids].map((f) => [f.id, f]));
+      foldersCache = foldersCache.map((f) => byId.get(f.id) ?? f);
     }
-    const members = (notesCache ?? []).filter((n) => !n.deletedAt && n.folderId === id);
-    for (const note of members) {
-      await notes.save({ ...note, folderId: upTo });
+    const members = (await ensureNotesCache()).filter((n) => !n.deletedAt && n.folderId === id)
+      .map((note) => ({ ...note, folderId: upTo, updatedAt: now }));
+    if (members.length) {
+      await idbPutRawBatch("notes", members);
+      if (notesCache) {
+        const byId = new Map(members.map((n) => [n.id, n]));
+        notesCache = notesCache.map((n) => byId.get(n.id) ?? n);
+      }
+      notifyNotesChanged();
     }
     notifyFoldersChanged();
   },
@@ -2916,6 +2927,42 @@ async function idbGetAllNotesOnce(): Promise<NoteRecord[]> {
     );
     req.onerror = () => reject(req.error);
   });
+}
+
+/** One transaction for many raw records (notes/noteFolders store the
+ *  record itself, keyed by its id — unlike the generic {key, value}
+ *  stores idbPutBatch serves). The merge paths used to await one
+ *  transaction per record: a pull touching one note rewrote every note
+ *  the student has, sequentially (round 10, measured 2,000 notes ->
+ *  2,000 transactions for an identical pull). */
+function idbPutRawBatch(storeName: string, records: Array<{ id: string }>): Promise<void> {
+  return idbRetry(async () => {
+    const db = await openDB();
+    return new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(storeName, "readwrite");
+      const store = tx.objectStore(storeName);
+      for (const record of records) store.put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      // QuotaExceededError aborts without a request error event (see
+      // idbPutOnce) — without this the promise never settled.
+      tx.onabort = () => reject(tx.error ?? new DOMException("Transaction aborted", "AbortError"));
+    });
+  });
+}
+
+/** Persist a notes merge: write only the notes that actually changed
+ *  (new, replaced, conflict copies, repaired records), in one
+ *  transaction. Identity is the change signal — mergeNotesWithConflicts
+ *  preserves it for untouched notes, including identical ones arriving
+ *  again from a pull. */
+async function persistMergedNotes(current: NoteRecord[], merged: NoteRecord[]): Promise<void> {
+  const currentById = new Map(current.map((n) => [n.id, n]));
+  const changed = merged.filter((n) => currentById.get(n.id) !== n);
+  if (!changed.length && merged.length === current.length) return;
+  if (changed.length) await idbPutRawBatch("notes", changed);
+  notesCache = merged;
+  notifyNotesChanged();
 }
 
 function idbPutNote(note: NoteRecord): Promise<void> { return idbRetry(() => idbPutNoteOnce(note)); }

@@ -175,6 +175,56 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
   check((storageSrc.match(/normalizeNoteFolderRecord<NoteFolderRecord>/g) ?? []).length >= 2, "IndexedDB folder reads and folder imports must normalize");
 }
 
+// ── an identical pull changes nothing (round 10 write amplification) ──────
+// A sync pull hands back fresh objects for notes already held verbatim.
+// The equal-timestamp tie-break used to replace every one, so storage saw
+// every note as changed and rewrote the whole store, one awaited IndexedDB
+// transaction per note (measured: 2,000 identical notes -> 2,000 identity
+// changes -> 2,000 transactions). Identity must survive an identical
+// arrival; an equal timestamp with any field different must still win.
+{
+  const local = [
+    note("p1", "body one", 1_000, { tags: ["a"], folderId: null }),
+    note("p2", "body two", 2_000, { tags: [], folderId: "f1" }),
+  ];
+  const pulled = JSON.parse(JSON.stringify(local));
+  const { merged, conflicts } = mergeNotesWithConflicts(local, pulled);
+  check(conflicts.length === 0, "an identical pull is not a conflict");
+  check(merged.length === 2 && merged[0] === local[0] && merged[1] === local[1],
+    "identical incoming notes must keep the local objects (identity = no rewrite)");
+
+  // Key order from another client's JSON must not defeat the check.
+  const reordered = [{ updatedAt: 1_000, createdAt: 1, folderId: null, tags: ["a"], body: "body one", title: "note p1", id: "p1" }];
+  check(mergeNotesWithConflicts(local, reordered).merged[0] === local[0],
+    "the same note in a different key order is still the same note");
+
+  // Equal timestamp, different metadata: incoming still wins (tie-break).
+  const retagged = [{ ...local[0], tags: ["b"] }];
+  const afterRetag = mergeNotesWithConflicts(local, JSON.parse(JSON.stringify(retagged))).merged;
+  check(afterRetag[0] !== local[0] && afterRetag[0].tags[0] === "b",
+    "an equal-timestamp metadata edit must still go to the incoming copy");
+
+  // Equal timestamp, different body: incoming wins, local text kept as copy.
+  const edited = [{ ...local[0], body: "edited elsewhere" }];
+  const afterEdit = mergeNotesWithConflicts(local, JSON.parse(JSON.stringify(edited)));
+  check(afterEdit.merged.find((n) => n.id === "p1")?.body === "edited elsewhere",
+    "an equal-timestamp body edit must still go to the incoming copy");
+  check(afterEdit.conflicts.length === 1, "the losing equal-timestamp body is kept as a copy");
+
+  // The storage half: merges persist only changed notes, in one batch,
+  // and no merge path awaits one transaction per record any more.
+  const storageSrc = readFileSync("src/lib/osler/storage.ts", "utf8");
+  check((storageSrc.match(/persistMergedNotes\(current, merged\)/g) ?? []).length === 2,
+    "both notes merge paths must persist through the changed-only batch");
+  check(!/for \(const note of merged\) await idbPutNote/.test(storageSrc),
+    "no notes merge may rewrite every note one transaction at a time");
+  const annSrc = readFileSync("src/lib/osler/annotations-store.ts", "utf8");
+  check(!/for \(const (item|tombstone) of [^)]+\) \{[^}]*await idbPut\(STORE/.test(annSrc),
+    "no annotations merge may await one transaction per record");
+  check(!/current\.find\(\(existing\) => existing\.id === item\.id\)/.test(annSrc),
+    "annotations import must not scan current per merged record (O(n^2))");
+}
+
 if (failures.length) {
   console.error(`FAIL - ${failures.length} notes conflict problem(s):`);
   for (const f of failures) console.error(`  - ${f}`);
