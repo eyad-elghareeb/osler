@@ -573,10 +573,39 @@ export const DAILY_ROLLUP_CRON = "17 3 * * *";
 /** The admin-published broadcast file. Kept in sync with ANNOUNCEMENTS_R2_KEY in
  *  src/lib/osler/notifications.ts — it is the storage key, not a URL. */
 export const ANNOUNCEMENTS_R2_KEY = "content-files/notifications/announcements.json";
-/** Edge TTL for the announcements file. A broadcast is read on focus and
- *  visibility, so a minute of staleness is invisible, while it turns the
- *  refresh loop from "Worker invocation + R2 read" into an edge hit. */
-export const ANNOUNCEMENTS_EDGE_TTL_MS = 60_000;
+
+/**
+ * The announcements file as one reader may see it.
+ *
+ * The file mixes broadcasts with single-user entries (`targetUsername`, the
+ * admin panel's "just for you" announcement), and every student/guest polls
+ * the same URL. Filtering on the device only decided what ALERTED — the raw
+ * file, targeted bodies included, was readable by anyone holding a guest
+ * credential. So the worker answers per reader: broadcasts for everyone, a
+ * targeted entry only for the named account (case-insensitive, as the
+ * client matched), nothing targeted for a guest. A file that does not parse
+ * answers empty rather than raw: serving bytes we could not inspect is how
+ * the targeted entries leaked in the first place, and the client already
+ * reads a malformed file as no announcements.
+ */
+export function announcementsForReader(fileText: string, username: string | null): string {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(fileText);
+  } catch {
+    return JSON.stringify({ announcements: [] });
+  }
+  const entries = (doc as { announcements?: unknown })?.announcements;
+  if (!Array.isArray(entries)) return JSON.stringify({ announcements: [] });
+  const me = username?.trim().toLowerCase() ?? "";
+  const visible = entries.filter((entry) => {
+    if (!entry || typeof entry !== "object") return false;
+    const target = (entry as { targetUsername?: unknown }).targetUsername;
+    if (typeof target !== "string" || !target.trim()) return true;
+    return me !== "" && target.trim().toLowerCase() === me;
+  });
+  return JSON.stringify({ announcements: visible });
+}
 /** How long the edge may serve a content-version stamp without re-reading R2.
  *  Deliberately short: the poll cadence is 180s at best (see
  *  content-version.ts), and a publish evicts the entry outright, so this only
