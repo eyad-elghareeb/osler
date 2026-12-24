@@ -152,3 +152,42 @@ describe("guest presence repeat reports write nothing", () => {
     expect(counter?.n).toBe(2);
   });
 });
+
+describe("cron retention deletes are bounded per run", () => {
+  it("a 1,200-row lockout backlog drains 500 at a time, not in one pass", async () => {
+    const { cleanupStale } = await import("../cron");
+    const { __setWorkerPlanForTests } = await import("../worker-plan");
+    __setWorkerPlanForTests(false, 0);
+    await db().prepare(
+      `CREATE TABLE IF NOT EXISTS login_failures (
+         identifier TEXT NOT NULL, ip TEXT NOT NULL, failures INTEGER NOT NULL DEFAULT 0,
+         locked_until INTEGER, updated_at INTEGER NOT NULL, PRIMARY KEY (identifier, ip))`,
+    ).run();
+    await db().prepare(
+      `CREATE TABLE IF NOT EXISTS admin_audit (
+         id TEXT PRIMARY KEY, actor_id TEXT, action TEXT, target_id TEXT,
+         detail TEXT, prev_hash TEXT, row_hash TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)`,
+    ).run();
+    await db().prepare(
+      `CREATE TABLE IF NOT EXISTS email_log (
+         id TEXT PRIMARY KEY, to_address TEXT, subject TEXT, provider TEXT,
+         status TEXT, error TEXT, created_at INTEGER NOT NULL)`,
+    ).run();
+    await db().prepare("DELETE FROM login_failures WHERE identifier LIKE 'burn-%'").run();
+    const stale = Date.now() - 24 * 60 * 60 * 1000;
+    const inserts = [];
+    for (let i = 0; i < 1200; i += 1) {
+      inserts.push(db().prepare("INSERT INTO login_failures (identifier, ip, failures, locked_until, updated_at) VALUES (?, '203.0.113.1', 8, ?, ?)")
+        .bind(`burn-${i}`, stale, stale));
+    }
+    for (let i = 0; i < inserts.length; i += 100) await db().batch(inserts.slice(i, i + 100));
+
+    // Hour 01 UTC: hourly retention runs, 6h token cleanup does not.
+    await cleanupStale({ DB: db() } as any, Date.UTC(2026, 11, 25, 1));
+    const left = await db()
+      .prepare("SELECT COUNT(*) AS n FROM login_failures WHERE identifier LIKE 'burn-%'")
+      .first<{ n: number }>();
+    expect(left?.n).toBe(700);
+    await db().prepare("DELETE FROM login_failures WHERE identifier LIKE 'burn-%'").run();
+  });
+});
