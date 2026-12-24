@@ -776,6 +776,31 @@ for (const [file, testId, retry] of [
   check(text.includes(retry), `${file}: the stale retry must force a real refresh`);
   check(/getCategoryTreeFallback|getManifestFallbackByFolder|stale/.test(text), `${file} must ask whether its list is the local copy`);
 }
+// Round 8: the folder layer covers the hub home, so a folder opened over
+// the local list carries its own notice (Q-Bank's banner sits above its
+// folder stack and the Library's above its expanded folders, so those two
+// were already visible). Dashboard aggregates read the same manifests and
+// name the local catalogue the same way.
+for (const [file, testId] of [
+  ["src/components/osler/flashcard-studio/index.tsx", "flashcards-folder-stale-banner"],
+  ["src/components/osler/osce-studio/index.tsx", "osce-folder-stale-banner"],
+  ["src/components/osler/videos-studio/index.tsx", "videos-folder-stale-banner"],
+  ["src/components/osler/pdfs-studio.tsx", "pdfs-folder-stale-banner"],
+]) {
+  const text = read(file);
+  check(text.includes(`testId="${testId}"`), `${file} must render the stale notice inside the open folder layer`);
+}
+const dashboardPage = read("src/components/osler/dashboard.tsx");
+check(/testId="dashboard-stale-banner"/.test(dashboardPage), "the dashboard must name its local aggregates");
+check(/getCategoryTreeFallback\(type\)/.test(dashboardPage), "the dashboard must ask whether an aggregate source is the local copy");
+check(/getCategoryTreeFallback\("library"\)/.test(dashboardPage), "the dashboard article count must ask whether its tree is the local copy");
+check(/loadLeavesData\(true\)/.test(dashboardPage), "the dashboard stale retry must force the pack trees");
+check(/loadArticleTree\(\{ force: true \}\)/.test(dashboardPage), "the dashboard stale retry must force the library tree");
+check(/loadVideoTree\(\{ force: true \}\)/.test(dashboardPage), "the dashboard stale retry must force the videos tree");
+check(/clearArticlesCache\(\)/.test(dashboardPage), "a recovered library must drop metadata walked from the local tree");
+check(/clearVideosCache\(\)/.test(dashboardPage), "a recovered videos tree must drop lists walked from the local tree");
+check(/cachedAllVideosList = null/.test(read("src/lib/osler/videos.ts")), "clearing the videos cache must drop the flattened list the dashboard counts");
+
 const contentTreeHook = read("src/hooks/use-content-tree.ts");
 check(/getCategoryTreeFallback\(type\)/.test(contentTreeHook), "the flashcard hook must ask whether its tree is the local copy");
 check(/loadCategoryTree\(type, \{ force \}\)/.test(contentTreeHook), "the flashcard retry must bypass the session cache");

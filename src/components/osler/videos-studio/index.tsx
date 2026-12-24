@@ -948,6 +948,15 @@ export function VideosStudio({
           </div>
           {renderLevelActions(folder)}
         </div>
+        {/* Folder layer covers the hub home: name the local list here. */}
+        {staleTree ? (
+          <StaleTreeBanner
+            testId="videos-folder-stale-banner"
+            className="mt-4"
+            retrying={retryingTree}
+            onRetry={() => loadTreeData(true)}
+          />
+        ) : null}
         {children.length > 0 && (
           <div className="mt-6">
             <SectionHeading icon={Folder}>{t("videos.folders")}</SectionHeading>

@@ -40,6 +40,7 @@ export function clearVideosCache(): void {
   treeCache = null;
   leafVideoCache.clear();
   leafVideoInflight.clear();
+  cachedAllVideosList = null;
 }
 
 /* ── Tree loading ──────────────────────────────────────────────────── */

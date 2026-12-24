@@ -2319,6 +2319,18 @@ function FlashcardStudioInner({
           </p>
         </div>
 
+        {/* The folder layer covers the hub home, so the stale notice has to
+            live here too — a folder opened over the local list must not read
+            as fresh just because the banner stayed underneath. */}
+        {stale ? (
+          <StaleTreeBanner
+            testId="flashcards-folder-stale-banner"
+            className="mb-4"
+            retrying={retryingStale}
+            onRetry={retryStale}
+          />
+        ) : null}
+
         {/* Study All + Export + Offline buttons */}
         <div className="flex flex-wrap items-center gap-2 mb-3">
           <button

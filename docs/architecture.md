@@ -271,7 +271,10 @@ UI: every hub sharing the loader — Q-Bank, Flashcards, OSCE, Videos,
 Library, the PDFs shelf, and the Learn counts — shows the one non-blocking
 "couldn't refresh from the server" notice (`StaleTreeBanner`) over the
 local list, with a retry that forces a real refresh past the session cache
-and never evicts the local tree if it fails again. A remote 404 is not a
+and never evicts the local tree if it fails again. The notice also renders
+inside an open folder layer (which covers the hub home it would otherwise
+sit on) and over the Dashboard aggregates that read the same manifests, so
+no surface presents the local catalogue's lists or counts as the server's. A remote 404 is not a
 stale fallback — it means the category is not published on that instance,
 and the bundled tree is then the content by design. A cold load where both
 the remote and local manifests fail still shows the full

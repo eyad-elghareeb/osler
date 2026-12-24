@@ -384,6 +384,15 @@ export function PdfsStudio({ initialArticle, initialPackUid, initialPage }: Pdfs
               <ContentCacheButton packId={folder.uid} urls={pdfUrlsUnder(folder)} />
             }
           />
+          {/* Folder layer covers the shelf home: name the local list here. */}
+          {staleTree ? (
+            <StaleTreeBanner
+              testId="pdfs-folder-stale-banner"
+              className="mb-4"
+              retrying={retryingTree}
+              onRetry={() => load(true)}
+            />
+          ) : null}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
             {folder.items.map(renderCard)}
           </div>
