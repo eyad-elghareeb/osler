@@ -227,13 +227,21 @@ Two scoping facts decide what a run actually holds. A run is **one cohort's
 tree**: the content bucket is prefixed per cohort (`tenants/<cohort>/…`), the
 backup walks the requesting cohort's prefix, and a manifest from another
 cohort is refused on chunk, verify and restore alike, so an instance with
-several cohorts needs a run per cohort. There is no all-cohorts action: the
-operator enumerates the cohorts from the admin panel and runs each one,
-naming it in the path (`/c/<cohort>/v1/admin/instance/content-backup`)
-rather than trusting the session's own cohort — and the shared
-instance-wide tree, if the instance keeps content there, is a run of its
-own (`/c/shared/…`). A cohort nobody runs is not backed up, and the run
-listing now says so: `GET` returns `warnings` beside `runs`, naming
+several cohorts needs a run per cohort. There is no server-side
+all-cohorts action — the handler only ever holds one cohort's scoped
+bucket — so the listing hands the operator the plan instead: `GET`
+returns `plan` beside `runs` and `warnings`, naming every known cohort
+that needs a run now (no complete run, or a stale one; the shared
+instance-wide tree only when it holds content; an unknown cohort
+never), each with the cohort path its run is driven on
+(`/c/<cohort>/v1/admin/instance/content-backup`). The panel's
+"back up every cohort that needs it" button walks that plan
+sequentially — start, chunk to completion, verify, then the next
+cohort — collecting each cohort's outcome by name, so one failure
+neither cancels nor hides behind the others; an operator with a
+terminal walks the same plan by hand, naming each cohort in the path
+rather than trusting the session's own cohort. A cohort nobody runs
+is not backed up, and the run listing now says so: `warnings` names
 every known cohort with no complete run and every run whose cohort the
 instance does not know, and starting a run for an unknown cohort returns
 the same warning at start. A mistyped cohort name still produces a
@@ -246,11 +254,15 @@ the config host map and the cohorts the content registry names; the
 shared tree warns only when the content registry says it holds
 content, because the handler holds only a cohort-scoped bucket and
 cannot list that tree, so content that reached it without a registry
-row raises no warning; and a warning says nothing about freshness — a
-complete run from before the last publish clears it. The panel shows
-the same warnings and names each run's cohort; its backup button still
-runs only the cohort the panel session resolves to, which is exactly
-what the warnings then qualify. And the instance config document, `_osler.config.json`, lives
+row raises no warning. Coverage is also freshness: a cohort whose
+newest complete run finished more than seven days ago — the documented
+weekly cadence — warns as `cohort_backup_stale`, naming the run and
+its age in days, and joins the plan as `stale`; a fresh incomplete run
+does not clear it, because a copy that stopped halfway is not a copy.
+The panel shows the same warnings and names each run's cohort; its
+single-run button still runs only the cohort the panel session
+resolves to, which is exactly what the warnings then qualify, and the
+all-cohorts button beside it walks the plan. And the instance config document, `_osler.config.json`, lives
 at the bucket root, outside every cohort prefix — the one document that
 says which cohorts exist cannot live under one. The backup copies it
 explicitly beside the listing, and a restore lands it back at the root;

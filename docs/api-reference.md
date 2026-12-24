@@ -3375,16 +3375,23 @@ A run holds one cohort's content tree plus the instance config document
 (`_osler.config.json`, copied explicitly from the bucket root, outside the
 cohort prefix); a manifest taken on another cohort is refused on chunk,
 verify and restore (`409`, `reason: "cohort_mismatch"`). An instance with
-several cohorts needs a run per cohort — there is no all-cohorts action, so
-the operator enumerates the cohorts (the shared instance-wide tree, if the
-instance uses one, is a run of its own). Name the cohort in the path
+several cohorts needs a run per cohort — there is no server-side
+all-cohorts action, because the handler only holds one cohort's scoped
+bucket. Name the cohort in the path
 (`/c/<cohort>/v1/admin/instance/content-backup`) rather than relying on the
-admin session's own cohort. The `GET` listing returns `warnings` beside
-`runs`: `cohort_without_complete_run` for every known cohort (the registry
-unioned with the config host map and the cohorts the content registry
-names; the shared tree only when that registry says it holds content) with
-no complete run, and `unknown_cohort_run` for a run naming a cohort the
-instance does not know. A warning says nothing about freshness.
+admin session's own cohort. The `GET` listing returns `warnings` and
+`plan` beside `runs`: `cohort_without_complete_run` for every known cohort
+(the registry unioned with the config host map and the cohorts the content
+registry names; the shared tree only when that registry says it holds
+content) with no complete run, `cohort_backup_stale` (with `runId`,
+`finishedAt` and `ageDays`) for a cohort whose newest complete run is
+older than seven days, the documented weekly cadence, and
+`unknown_cohort_run` for a run naming a cohort the instance does not
+know. `plan` is the same derivation as a work list — every cohort that
+needs a run now as `{ cohort, reason: "missing" | "stale", path,
+lastCompleteAt, ageDays? }`, unknown cohorts never included — for a
+caller to walk sequentially, one cohort at a time: start, chunk to
+completion, verify, then the next.
 
 Each run's objects sit in the backup bucket under
 `content-backup-objects/<runId>/` (recorded as `objectsPrefix` in the

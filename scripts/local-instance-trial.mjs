@@ -59,7 +59,12 @@
  *    refused). Before any run exists the listing warns for every cohort
  *    with no complete run, shared included, and a mistyped cohort name
  *    (2029) completes config-only while being named as unknown at start
- *    and in the listing. Then the instance is backed up
+ *    and in the listing. The 2027 manifest is then backdated past the
+ *    seven-day cadence in the local backup bucket: the listing warns
+ *    `cohort_backup_stale` for that cohort alone, the all-cohorts plan
+ *    names only it (never the mistyped cohort), and walking the plan
+ *    sequentially — start, chunk, verify on the named cohort path —
+ *    clears both. Then the instance is backed up
  *    with the shipped
  *    logical-backup script (`--local --persist-to`), restored into a new
  *    local state directory, and served: account, sync record and exam
@@ -92,7 +97,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pbkdf2Sync, randomBytes } from "node:crypto";
 
-const CLAIM = "runs: a fresh local instance, a pre-cohort upgrade, an upgrade from the schema main ships, the email/AI side workers wired to it, and a multi-cohort D1 plus R2 content backup/restore (a run per cohort, the shared tree included, with warnings for a cohort nobody ran and for a mistyped cohort name), through the real wrangler CLI and dev servers over HTTP";
+const CLAIM = "runs: a fresh local instance, a pre-cohort upgrade, an upgrade from the schema main ships, the email/AI side workers wired to it, and a multi-cohort D1 plus R2 content backup/restore (a run per cohort, the shared tree included, with warnings for a cohort nobody ran, for a mistyped cohort name and for a cohort past the weekly cadence, and the all-cohorts plan walked to clear it), through the real wrangler CLI and dev servers over HTTP";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WORKER = join(ROOT, "cloudflare", "worker");
@@ -896,6 +901,13 @@ try {
     ["default", "2027", "shared"].every((cohort) =>
       noRunWarnings.some((w) => w.code === "cohort_without_complete_run" && w.cohort === cohort)),
     `warnings ${JSON.stringify(noRunWarnings).slice(0, 240)}`);
+  check("the all-cohorts plan names every cohort needing a run, each on its own path",
+    ["default", "2027", "shared"].every((cohort) =>
+      (backupState.json?.plan ?? []).some((entry) => entry.cohort === cohort
+        && entry.reason === "missing"
+        && entry.path === `/c/${cohort}/v1/admin/instance/content-backup`
+        && entry.lastCompleteAt === null)),
+    `plan ${JSON.stringify(backupState.json?.plan ?? []).slice(0, 240)}`);
   // A mistyped cohort name: the run starts, copies only the instance
   // config, and lists as complete. It is not refused, but it is named —
   // at start, and in the listing afterwards.
@@ -1007,6 +1019,84 @@ try {
     !(backupRuns.json?.warnings ?? []).some((w) => w.code === "cohort_without_complete_run")
       && (backupRuns.json?.warnings ?? []).some((w) => w.code === "unknown_cohort_run" && w.cohort === "2029"),
     `warnings ${JSON.stringify(backupRuns.json?.warnings ?? []).slice(0, 240)}`);
+  check("fresh runs leave the all-cohorts plan empty and raise no stale warning",
+    (backupRuns.json?.plan ?? []).length === 0
+      && !(backupRuns.json?.warnings ?? []).some((w) => w.code === "cohort_backup_stale"),
+    `plan ${JSON.stringify(backupRuns.json?.plan ?? []).slice(0, 160)}`);
+
+  // Freshness: backdate the 2027 manifest in the local backup bucket
+  // past the seven-day cadence, the way a missed weekly run leaves it.
+  // Only that cohort may warn stale, and the plan must name only it —
+  // never the mistyped 2029, whose run is fresh, complete and useless.
+  await stopDev(dev);
+  dev = null;
+  const staleManifestFile = join(tmp, "stale-manifest.json");
+  const manifestObject = `osler-content-backup/content-backup/${contentRunId2027}/manifest.json`;
+  wrangler(["r2", "object", "get", manifestObject, "--local", "--persist-to", fresh,
+    "--config", backupConfig, "--file", staleManifestFile]);
+  const staleManifest = JSON.parse(readFileSync(staleManifestFile, "utf8"));
+  const eightDays = 8 * 24 * 60 * 60 * 1000;
+  staleManifest.startedAt -= eightDays;
+  staleManifest.finishedAt -= eightDays;
+  writeFileSync(staleManifestFile, JSON.stringify(staleManifest));
+  wrangler(["r2", "object", "put", manifestObject, "--local", "--persist-to", fresh,
+    "--config", backupConfig, "--file", staleManifestFile,
+    "--content-type", "application/json"]);
+  dev = await startDev(fresh, freePort(), { configs: [backupConfig] });
+  const staleState = await call(dev.base, "GET", "/v1/admin/instance/content-backup", { token: backupAdmin });
+  const staleWarnings = staleState.json?.warnings ?? [];
+  check("a cohort past the weekly cadence warns cohort_backup_stale, with its age",
+    staleWarnings.some((w) => w.code === "cohort_backup_stale" && w.cohort === "2027"
+      && w.runId === contentRunId2027 && w.ageDays === 8)
+      && !staleWarnings.some((w) => w.code === "cohort_backup_stale" && w.cohort !== "2027"),
+    `warnings ${JSON.stringify(staleWarnings).slice(0, 240)}`);
+  const stalePlan = staleState.json?.plan ?? [];
+  check("the plan names only the stale cohort, never the mistyped one",
+    stalePlan.length === 1 && stalePlan[0].cohort === "2027" && stalePlan[0].reason === "stale"
+      && stalePlan[0].path === "/c/2027/v1/admin/instance/content-backup"
+      && stalePlan[0].ageDays === 8,
+    `plan ${JSON.stringify(stalePlan).slice(0, 240)}`);
+
+  // The all-cohorts walk, as the panel drives it: sequential, one
+  // cohort at a time, start then chunk to completion then verify,
+  // each request on the cohort path the plan names.
+  for (const entry of stalePlan) {
+    const started = await call(dev.base, "POST", entry.path, { token: backupAdmin, body: { action: "start" } });
+    check(`planned backup starts for cohort ${entry.cohort} with no unknown-cohort warning`,
+      started.status === 200 && Boolean(started.json?.runId) && !started.json?.warning,
+      `status ${started.status} ${started.text.slice(0, 160)}`);
+    let objects = 0;
+    let done = false;
+    let cursor = null;
+    for (let i = 0; i < 50 && !done; i++) {
+      const chunk = await call(dev.base, "POST", entry.path, {
+        token: backupAdmin,
+        body: { action: "chunk", runId: started.json?.runId, cursor, limit: 2 },
+      });
+      if (chunk.status !== 200) break;
+      objects = chunk.json?.objects ?? objects;
+      done = chunk.json?.done === true;
+      cursor = chunk.json?.cursor ?? null;
+    }
+    check(`planned backup chunks to completion for cohort ${entry.cohort}`, done && objects >= 4,
+      `objects ${objects}`);
+    const verified = await call(dev.base, "POST", entry.path, {
+      token: backupAdmin,
+      body: { action: "verify", runId: started.json?.runId },
+    });
+    check(`planned backup verifies by read-back for cohort ${entry.cohort}`,
+      verified.status === 200 && verified.json?.complete === true
+        && verified.json?.checked === objects
+        && (verified.json?.missing ?? []).length === 0
+        && (verified.json?.mismatched ?? []).length === 0,
+      `status ${verified.status} ${verified.text.slice(0, 200)}`);
+  }
+  const renewedState = await call(dev.base, "GET", "/v1/admin/instance/content-backup", { token: backupAdmin });
+  check("walking the plan clears the stale warning and empties the plan, typo still named",
+    !(renewedState.json?.warnings ?? []).some((w) => w.code === "cohort_backup_stale")
+      && (renewedState.json?.plan ?? []).length === 0
+      && (renewedState.json?.warnings ?? []).some((w) => w.code === "unknown_cohort_run" && w.cohort === "2029"),
+    `warnings ${JSON.stringify(renewedState.json?.warnings ?? []).slice(0, 240)} plan ${JSON.stringify(renewedState.json?.plan ?? []).slice(0, 120)}`);
   await stopDev(dev);
   dev = null;
 

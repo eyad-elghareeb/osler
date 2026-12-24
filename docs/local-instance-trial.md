@@ -179,7 +179,9 @@ Local workerd is not Cloudflare's edge. Still unproven until a real
   account), nor more cohorts than two batches plus shared. The
   procedure's own limits stand whether or not the trial passes, now
   with the warnings' limits stated beside them: there is still no
-  all-cohorts action, so an operator runs each cohort by name; the
+  server-side all-cohorts action, so the listing returns a `plan` of
+  the cohorts that need a run and the caller walks it sequentially,
+  each cohort named in its path; the
   listing warns for a known cohort with no complete run and names a
   run whose cohort the instance does not know (the mistyped-name run,
   which still completes config-only and stays listed until deleted by
@@ -190,8 +192,12 @@ Local workerd is not Cloudflare's edge. Still unproven until a real
   registry says it holds content, because the handler holds only a
   cohort-scoped bucket and cannot list that tree — content that
   reached the shared tree without a registry row does not raise the
-  warning. A warning also says nothing about freshness: a complete run
-  from before the last publish clears it. Every run is a full copy
+  warning. Freshness is warned too: the trial backdates one cohort's
+  manifest past the seven-day cadence and the listing answers
+  `cohort_backup_stale` for that cohort alone, the plan names only it
+  (never the mistyped cohort), and walking the plan — start, chunk,
+  verify — clears both. What that does not prove is the panel button
+  itself in a browser; the walk it drives is the trial's. Every run is a full copy
   with no deduplication and no retention pruning; the config a restore
   lands is the config as of that run, so the last cohort restored
   wins; and a restore deletes nothing, so objects its manifest does
