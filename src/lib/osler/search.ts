@@ -107,6 +107,7 @@ export const SETTINGS_CATALOG: SettingCatalogItem[] = [
   { section: "appearance", labelKey: "settings.theme.title", keywords: "theme appearance dark light color palette custom السمة" },
   { section: "language", labelKey: "settings.section.language", keywords: "language arabic english rtl ui direction locale اللغة" },
   { section: "ai", labelKey: "settings.section.ai", keywords: "ai assistant gemini api key model osce voice مساعد الذكاء الاصطناعي" },
+  { section: "aiKeys", labelKey: "settings.section.aiKeys", keywords: "ai provider key deepseek openai google usage tokens allowance bring your own مزوّدو الذكاء الاصطناعي" },
   { section: "agents", labelKey: "settings.section.agents", keywords: "ai agents mcp token connect claude cursor api assistant study planner notes attempts وكلاء الذكاء الاصطناعي" },
   { section: "flashcards", labelKey: "flash.settings.title", keywords: "flashcard card typography font size spacing algorithm sm2 scheduler interval align width study إعدادات البطاقة" },
   { section: "shortcuts", labelKey: "settings.section.shortcuts", keywords: "keyboard shortcuts hotkeys bindings لوحة المفاتيح" },
