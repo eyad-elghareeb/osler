@@ -19,7 +19,7 @@ import { Database, Loader2, Plus, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { adminApi, type QuestionBankSummary } from "@/components/osler/admin/admin-api";
+import { adminApi, type AdminCohort, type QuestionBankSummary } from "@/components/osler/admin/admin-api";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
@@ -31,7 +31,7 @@ import { QuestionBankQuestionsDialog } from "@/components/osler/admin/question-b
 type LoadState =
   | { kind: "loading" }
   | { kind: "failed"; message: string }
-  | { kind: "ready"; banks: QuestionBankSummary[]; bindings: string[] };
+  | { kind: "ready"; banks: QuestionBankSummary[]; bindings: string[]; registry: AdminCohort[]; cohort: string };
 
 export function QuestionBanksPanel() {
   const { t, lang } = useI18n();
@@ -45,8 +45,19 @@ export function QuestionBanksPanel() {
   const load = React.useCallback(async () => {
     setState({ kind: "loading" });
     try {
-      const res = await adminApi.questionBanks();
-      setState({ kind: "ready", banks: res.banks ?? [], bindings: res.availableBindings ?? [] });
+      const [res, cohorts] = await Promise.all([
+        adminApi.questionBanks(),
+        // The registry drives the semester pickers; an older worker without
+        // it leaves whole-batch banks, which is the safe default.
+        adminApi.cohorts().catch(() => null),
+      ]);
+      setState({
+        kind: "ready",
+        banks: res.banks ?? [],
+        bindings: res.availableBindings ?? [],
+        registry: (cohorts?.registry ?? []).filter((row) => row.kind !== "instance" && row.status === "active"),
+        cohort: res.cohort ?? cohorts?.current ?? "default",
+      });
     } catch (err) {
       // A failed load is never an empty list: the student-facing rule applies
       // to admin screens too, and an empty registry looks like "no banks yet".
@@ -58,7 +69,7 @@ export function QuestionBanksPanel() {
     void load();
   }, [load]);
 
-  const create = async (input: { slug: string; name: string; tableName: string; dbBinding: string; paidPackId?: string | null }) => {
+  const create = async (input: { slug: string; name: string; tableName: string; dbBinding: string; paidPackId?: string | null; semesterId?: string | null }) => {
     setCreating(true);
     try {
       const { bank } = await adminApi.createQuestionBank(input);
@@ -131,7 +142,7 @@ export function QuestionBanksPanel() {
           </h2>
           <p className="mt-1 text-xs text-muted-foreground">{t("admin.banks.subtitle")}</p>
         </div>
-        <NewBankForm bindings={state.bindings} creating={creating} onCreate={create} />
+        <NewBankForm bindings={state.bindings} creating={creating} onCreate={create} semesters={semesterOptions(state.registry, state.cohort)} />
       </header>
 
       {state.banks.length === 0 ? (
@@ -157,6 +168,11 @@ export function QuestionBanksPanel() {
                 <span className="rounded border border-border px-1.5 py-px text-2xs uppercase tracking-wide text-muted-foreground">
                   {t(`admin.banks.status.${bank.status}`)}
                 </span>
+                {bank.semesterId ? (
+                  <span className="rounded border border-border px-1.5 py-px text-2xs font-semibold text-foreground" dir="ltr">
+                    {bank.semesterId}
+                  </span>
+                ) : null}
                 {bank.paidPackId ? (
                   <span className="rounded border border-primary/30 bg-primary/10 px-1.5 py-px text-2xs font-semibold text-foreground" dir="ltr">
                     {t("admin.banks.paid")} · {bank.paidPackId}
@@ -182,6 +198,20 @@ export function QuestionBanksPanel() {
                 >
                   {t(bank.status === "open" ? "admin.banks.close" : "admin.banks.open")}
                 </Button>
+                <SemesterEditor bank={bank} busy={busyId === bank.id} semesters={semesterOptions(state.registry, bank.cohortId ?? state.cohort)} onSave={async (semesterId) => {
+                  setBusyId(bank.id);
+                  try {
+                    await adminApi.updateQuestionBank(bank.id, { semesterId });
+                    haptic("success");
+                    toast({ title: t("admin.banks.semesterUpdated", { name: bank.name }) });
+                    await load();
+                  } catch (err) {
+                    haptic("error");
+                    toast({ title: t("admin.banks.updateFailed"), description: err instanceof Error ? err.message : String(err), variant: "destructive" });
+                  } finally {
+                    setBusyId(null);
+                  }
+                }} />
                 <PaidPackEditor bank={bank} busy={busyId === bank.id} onSave={async (paidPackId) => {
                   setBusyId(bank.id);
                   try {
@@ -225,14 +255,20 @@ export function QuestionBanksPanel() {
   );
 }
 
+function semesterOptions(registry: AdminCohort[], cohortId: string) {
+  return (registry.find((row) => row.id === cohortId)?.semesters ?? []).filter((semester) => semester.status === "active");
+}
+
 function NewBankForm({
   bindings,
   creating,
   onCreate,
+  semesters,
 }: {
   bindings: string[];
   creating: boolean;
-  onCreate: (input: { slug: string; name: string; tableName: string; dbBinding: string; paidPackId?: string | null }) => Promise<boolean>;
+  onCreate: (input: { slug: string; name: string; tableName: string; dbBinding: string; paidPackId?: string | null; semesterId?: string | null }) => Promise<boolean>;
+  semesters: ReturnType<typeof semesterOptions>;
 }) {
   const { t } = useI18n();
   const [open, setOpen] = React.useState(false);
@@ -241,6 +277,7 @@ function NewBankForm({
   const [tableName, setTableName] = React.useState("");
   const [binding, setBinding] = React.useState(bindings[0] ?? "DB");
   const [paidPackId, setPaidPackId] = React.useState("");
+  const [semesterId, setSemesterId] = React.useState("");
 
   React.useEffect(() => {
     if (!bindings.includes(binding)) setBinding(bindings[0] ?? "DB");
@@ -298,11 +335,27 @@ function NewBankForm({
             ))}
           </select>
         </label>
+        {semesters.length > 0 ? (
+          <label className="text-2xs text-muted-foreground">
+            {t("admin.banks.fieldSemester")}
+            <select
+              value={semesterId}
+              onChange={(e) => setSemesterId(e.target.value)}
+              className="mt-1 h-8 w-full rounded-md border border-border bg-background px-2 text-sm"
+            >
+              <option value="">{t("admin.banks.semesterWholeBatch")}</option>
+              {semesters.map((semester) => (
+                <option key={semester.id} value={semester.id}>{semester.label} ({semester.slug})</option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         <label className="text-2xs text-muted-foreground sm:col-span-2">
           {t("admin.banks.fieldPaidPack")}
           <Input value={paidPackId} onChange={(e) => setPaidPackId(e.target.value)} className="mt-1 h-8 font-mono text-xs" dir="ltr" placeholder="qbank/cardio" />
         </label>
       </div>
+      {semesters.length > 0 ? <p className="mt-2 text-2xs text-muted-foreground">{t("admin.banks.semesterHint")}</p> : null}
       <p className="mt-2 text-2xs text-muted-foreground">{t("admin.banks.paidPackHint")}</p>
       <p className="mt-2 text-2xs text-muted-foreground">{t("admin.banks.bindingHint")}</p>
       <div className="mt-3 flex gap-2">
@@ -311,13 +364,14 @@ function NewBankForm({
           className="h-7 text-xs"
           disabled={creating || name.trim().length < 2 || slug.length < 2}
           onClick={async () => {
-            const ok = await onCreate({ name: name.trim(), slug, tableName: table, dbBinding: binding, paidPackId: paidPackId.trim() || null });
+            const ok = await onCreate({ name: name.trim(), slug, tableName: table, dbBinding: binding, paidPackId: paidPackId.trim() || null, semesterId: semesterId || null });
             if (ok) {
               setOpen(false);
               setName("");
               setSlug("");
               setTableName("");
               setPaidPackId("");
+              setSemesterId("");
             }
           }}
         >
@@ -328,6 +382,48 @@ function NewBankForm({
         </Button>
       </div>
     </Card>
+  );
+}
+
+/** The bank's semester, edited in place: whole batch, or one semester of
+ *  its batch — the same narrowing content and announcements already have. */
+function SemesterEditor({
+  bank,
+  busy,
+  semesters,
+  onSave,
+}: {
+  bank: QuestionBankSummary;
+  busy: boolean;
+  semesters: ReturnType<typeof semesterOptions>;
+  onSave: (semesterId: string | null) => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const [value, setValue] = React.useState(bank.semesterId ?? "");
+  React.useEffect(() => setValue(bank.semesterId ?? ""), [bank.semesterId]);
+  if (semesters.length === 0 && !bank.semesterId) return null;
+  const changed = value !== (bank.semesterId ?? "");
+  return (
+    <span className="flex w-full items-center gap-1.5">
+      <label className="sr-only" htmlFor={`bank-semester-${bank.id}`}>{t("admin.banks.fieldSemester")}</label>
+      <select
+        id={`bank-semester-${bank.id}`}
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        className="h-7 max-w-56 rounded-md border border-border bg-background px-2 text-xs"
+      >
+        <option value="">{t("admin.banks.semesterWholeBatch")}</option>
+        {semesters.map((semester) => (
+          <option key={semester.id} value={semester.id}>{semester.label} ({semester.slug})</option>
+        ))}
+        {bank.semesterId && !semesters.some((semester) => semester.id === bank.semesterId) ? (
+          <option value={bank.semesterId}>{bank.semesterId}</option>
+        ) : null}
+      </select>
+      <Button size="sm" variant="outline" className="h-7 text-xs" disabled={busy || !changed} onClick={() => void onSave(value || null)}>
+        {t("admin.banks.saveSemester")}
+      </Button>
+    </span>
   );
 }
 

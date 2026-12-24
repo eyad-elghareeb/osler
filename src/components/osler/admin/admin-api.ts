@@ -455,6 +455,9 @@ export interface QuestionBankSummary {
   status: "draft" | "open" | "closed";
   /** Pack whose entitlement unlocks this bank; null is open to its cohort. */
   paidPackId: string | null;
+  /** Batch the bank belongs to, and the semester inside it (null = whole batch). */
+  cohortId?: string;
+  semesterId?: string | null;
   createdAt: number;
   updatedAt: number;
   /** Questions in the bank's own table. A missing table reads as 0. */
@@ -575,7 +578,7 @@ export const adminApi = {
   // Question banks (D1 registry). The list also returns the D1 bindings this
   // Worker actually has, so the create form can only offer ones that exist -
   // a row naming a binding the Worker does not have is refused by the API.
-  questionBanks:   ()                            => req<{ banks: QuestionBankSummary[]; availableBindings: string[] }>("/v1/admin/question-banks"),
+  questionBanks:   ()                            => req<{ banks: QuestionBankSummary[]; availableBindings: string[]; cohort?: string }>("/v1/admin/question-banks"),
   // Question-bank analysis: the run is started only after the estimate has been
   // shown, and it advances one batch per step call so a closed tab costs
   // nothing - every question already looked at is recorded server-side.
@@ -616,9 +619,9 @@ export const adminApi = {
     ),
   qbankAnalysisPause: (runId: string, action: "pause" | "resume") =>
     req<{ run: QbankAnalysisRun }>(`/v1/admin/qbank-analysis/runs/${encodeURIComponent(runId)}/${action}`, "POST", {}),
-  createQuestionBank: (input: { slug: string; name: string; tableName: string; dbBinding?: string; paidPackId?: string | null }) =>
+  createQuestionBank: (input: { slug: string; name: string; tableName: string; dbBinding?: string; paidPackId?: string | null; semesterId?: string | null }) =>
                                                     req<{ bank: QuestionBankSummary }>("/v1/admin/question-banks", "POST", input),
-  updateQuestionBank: (id: string, patch: { status?: QuestionBankSummary["status"]; name?: string; paidPackId?: string | null }) =>
+  updateQuestionBank: (id: string, patch: { status?: QuestionBankSummary["status"]; name?: string; paidPackId?: string | null; semesterId?: string | null }) =>
                                                     req<{ bank: QuestionBankSummary }>(`/v1/admin/question-banks/${encodeURIComponent(id)}`, "PATCH", patch),
   // Backfill: the preview and the apply are the same plan server-side; the
   // apply must send back the signature it was shown.
