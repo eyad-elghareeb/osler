@@ -156,7 +156,12 @@ function mergeNotificationSettingValue(remote: unknown, local: unknown, key: str
     }
     const remoteVersion = String(remoteMeta.lastContentVersion ?? "");
     const localVersion = String(localMeta.lastContentVersion ?? "");
-    value = JSON.stringify({ ...remoteMeta, ...localMeta, dismissedIds: union(remoteMeta.dismissedIds, localMeta.dismissedIds), seenAnnouncementIds: union(remoteMeta.seenAnnouncementIds, localMeta.seenAnnouncementIds), ticketSnap, lastContentVersion: remoteVersion >= localVersion ? remoteMeta.lastContentVersion ?? localMeta.lastContentVersion ?? null : localMeta.lastContentVersion ?? null, lastEditEventSeq: Math.max(Number(remoteMeta.lastEditEventSeq) || 0, Number(localMeta.lastEditEventSeq) || 0) });
+    // seenExamResults / examResultsSeeded are monotonic (union / OR) like
+    // lastEditEventSeq: notifications.ts documents seenExamResults as
+    // "unioned on merge", but spreading the incoming meta wholesale let a
+    // stale copy regress both, re-alerting released exam results. The
+    // worker merge in sync-docs.ts applies the same rule.
+    value = JSON.stringify({ ...remoteMeta, ...localMeta, dismissedIds: union(remoteMeta.dismissedIds, localMeta.dismissedIds), seenAnnouncementIds: union(remoteMeta.seenAnnouncementIds, localMeta.seenAnnouncementIds), seenExamResults: union(remoteMeta.seenExamResults, localMeta.seenExamResults), examResultsSeeded: remoteMeta.examResultsSeeded === true || localMeta.examResultsSeeded === true, ticketSnap, lastContentVersion: remoteVersion >= localVersion ? remoteMeta.lastContentVersion ?? localMeta.lastContentVersion ?? null : localMeta.lastContentVersion ?? null, lastEditEventSeq: Math.max(Number(remoteMeta.lastEditEventSeq) || 0, Number(localMeta.lastEditEventSeq) || 0) });
   }
   return { value, changed: JSON.stringify(value) !== JSON.stringify(remote) };
 }

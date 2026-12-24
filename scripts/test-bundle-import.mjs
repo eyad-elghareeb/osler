@@ -81,6 +81,31 @@ const manifest = { resourceId: "pack_a", displayName: "Pack A", publisher: "Pub"
   check(result.questions.length + result.refused.length === 6, "every row is either mapped or refused");
 }
 
+// ── corrAns names an answerId, not a position ──────────────────────────────
+// answerId is the bundle's own numbering; nothing promises it is a gapless
+// 1..N. A deleted middle option (ids 1, 3, 4) must not shift the correct
+// marker onto the next option, and per-choice uptake keys by our position.
+{
+  const result = readBundle(manifest, {
+    questions: [
+      { id: 40, question: "Gap", corrAns: 3 },
+      { id: 41, question: "Missing marker row", corrAns: 2 },
+    ],
+    answers: [
+      { id: 1, qId: 40, answerId: 1, answerText: "A", correctPercentage: 10 },
+      { id: 2, qId: 40, answerId: 3, answerText: "C", correctPercentage: 70 },
+      { id: 3, qId: 40, answerId: 4, answerText: "D", correctPercentage: 20 },
+      { id: 4, qId: 41, answerId: 1, answerText: "A" },
+      { id: 5, qId: 41, answerId: 3, answerText: "C" },
+    ],
+    meta: [],
+  });
+  const q = result.questions.find((x) => x.id === "40");
+  check(q && q.correct[0] === 1, "corrAns 3 with answerIds 1,3,4 marks the second option (answerId 3), not the third");
+  check(q && q.choiceStats && q.choiceStats["1"] === 70 && q.choiceStats["2"] === 20, "per-choice uptake is keyed by option position, not answerId - 1");
+  check(result.refused.some((r) => r.id === "41" && r.reason === "answer_out_of_range"), "a corrAns naming no answerId row is refused, not shifted onto a neighbour");
+}
+
 // ── the source's identity rides along ──────────────────────────────────────
 {
   const result = readBundle(manifest, {
