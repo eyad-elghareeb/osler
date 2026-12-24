@@ -126,7 +126,7 @@ temperature is fixed per call site.
 Read by the Worker from the same document, cached ~60 s per isolate, so a
 flip lands within a minute without a redeploy. The only projected part is
 `worker.billing.plans[]` reduced to `id`, `name`, `priceLabel`,
-`answersPerDay`, `storageBytes` (the pricing surface) — never `packIds`,
+`answersPerDay`, `voiceMinutesPerDay`, `storageBytes` (the pricing surface) — never `packIds`,
 `paidPacks`, cohorts, or any flag below.
 
 | Key | Values | Default | Effect |
@@ -140,7 +140,7 @@ flip lands within a minute without a redeploy. The only projected part is
 | `worker.access.requireEmail` | boolean | `false` | Refuse account creation without an email address (independent of mode). |
 | `worker.access.guestRenewalDays` | number | 180 (max 3650) | How long a guest credential chain may keep renewing in invite mode. |
 | `worker.cohorts.default` / `worker.cohorts.hosts` | cohort id / host → id map | single default cohort | Multi-cohort tenancy: which cohort a request host belongs to. Unmapped hosts are the default cohort. |
-| `worker.billing.plans[]` | plan list (max 12) | `[]` | What is for sale: `id`, `name`, `priceLabel`, `answersPerDay` / `aiAllowance`, `storageBytes`, `packIds` (admin-only). |
+| `worker.billing.plans[]` | plan list (max 12) | `[]` | What is for sale: `id`, `name`, `priceLabel`, `answersPerDay` / `aiAllowance`, `voiceMinutesPerDay`, `storageBytes`, `packIds` (admin-only). |
 | `worker.billing.paidPacks` | pack-id list (max 200) | `[]` | Packs sold on their own; paths under them need an entitlement. |
 | `worker.billing.protection.blockCopy` / `.blockPrint` / `.blockSelect` / `.blockContextMenu` | boolean | `true` each | Paid-content copy/print/select/context-menu protection. Only an explicit `false` turns one off. |
 | `worker.cache.enabled` / `.kvConfig` / `.purgeOnPublish` / `.realtimePoke` | boolean | `true` each | Edge/KV cache behaviour switches. Only an explicit `false` turns one off. |

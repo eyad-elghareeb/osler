@@ -3771,6 +3771,7 @@ export const ar = {
     "ai.instance.allowanceSpend": "استخدمت حدّ اليوم وهو ${usd}. يُصفَّر عند {time}.",
     "settings.plan.title": "خطتك",
     "settings.plan.answers": "استخدمت {used} من {total} إجابة النهارده",
+    "settings.plan.voice": "تشمل {minutes} دقيقة voice في اليوم",
     "settings.plan.storage": "مستخدم {used} ميجا من {total} ميجا",
     "settings.plan.until": "لحد {date}",
     "settings.plan.noEnd": "لا يوجد تاريخ انتهاء",

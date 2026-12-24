@@ -77,7 +77,7 @@ export const PUBLIC_CONFIG_FIELDS: PublicConfigSpec = {
       fields: [],
       nested: { billing: [] },
       arrays: {
-        "billing.plans": ["id", "name", "priceLabel", "answersPerDay", "storageBytes"],
+        "billing.plans": ["id", "name", "priceLabel", "answersPerDay", "voiceMinutesPerDay", "storageBytes"],
       },
     },
   },

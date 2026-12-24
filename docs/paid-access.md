@@ -233,10 +233,18 @@ What changed in code, and what is deliberately left as an operator decision:
   the same questions into an open D1 bank, or the bank is a free door onto
   paid content. Giving banks a paid flag (and deciding whether it names a
   pack id or a plan) is a product decision, not done here.
-- **Voice is not raised by a plan.** A subscriber gets the same voice caps
-  (`ai.voice.*`) as a free student; the plan raises chat allowance and
-  storage only. Whether a plan should carry voice minutes is a product
-  decision with a price attached, not done here.
+- **Voice minutes are part of a plan.** A plan may carry
+  `voiceMinutesPerDay`; the student's daily voice minute ceiling rises to
+  it, and the per-student voice dollar ceiling rises with it, priced at the
+  instance's own `ai.voice.priceMicrosPerMin`, because at the default rate
+  the dollar ceiling binds before the minute ceiling and minutes alone would
+  be a promise the dollar cap refuses first. The most minutes any live plan
+  carries count, like the bundled packs. A plan can only raise either
+  ceiling, never lower it, an uncapped (`null`) instance ceiling stays
+  uncapped, and the instance-wide daily voice ceiling (`ai.voice.usdPerDay`)
+  is the operator's bill and is not raised by a plan. A plan with no
+  `voiceMinutesPerDay` leaves the instance voice defaults exactly as they
+  were.
 
 ## The `.apkg` export builder: why it is not built yet, and its design
 

@@ -1,7 +1,11 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { env as testEnv } from "cloudflare:test";
 import { resetAiKeyCaches, type AiRouteCtx } from "../ai";
 import { handleVoiceRoutes, resetVoiceSchemaCache } from "../voice";
+import { parseBillingSettings } from "../entitlements";
+import { __setWorkerPlanForTests, invalidateWorkerPlan } from "../worker-plan";
+import { ACCESS_OPEN } from "../access";
+import { EMPTY_COHORTS } from "../tenant";
 
 // The voice route as a route: who pays, what it refuses, and what it records.
 // The AI worker is a stub here, because the property under test is the main
@@ -122,7 +126,11 @@ beforeEach(async () => {
   resetAiKeyCaches();
   resetVoiceSchemaCache();
   await (testEnv as any).DB.prepare("DROP TABLE IF EXISTS ai_voice_sessions").run().catch(() => undefined);
+  await (testEnv as any).DB.prepare("DROP TABLE IF EXISTS entitlements").run().catch(() => undefined);
+  await (testEnv as any).DB.prepare("DROP TABLE IF EXISTS users").run().catch(() => undefined);
 });
+
+afterEach(() => invalidateWorkerPlan());
 
 describe("POST /v1/ai/voice/session", () => {
   it("creates an instance-funded session and hands back what the client needs", async () => {
@@ -231,6 +239,35 @@ describe("POST /v1/ai/voice/session", () => {
     expect(response!.status).toBe(429);
     expect(((await response!.json()) as any).code).toBe("ai_voice_minutes_reached");
     expect(h.upstream).toHaveLength(0);
+  });
+
+  it("lets a paid plan's voice minutes carry a student past the free ceilings", async () => {
+    const db = (testEnv as any).DB;
+    await db.prepare("CREATE TABLE users (id TEXT PRIMARY KEY, cohort_id TEXT)").run();
+    await db.prepare("INSERT INTO users (id, cohort_id) VALUES ('student-1', NULL)").run();
+    await db.prepare(
+      `CREATE TABLE entitlements (
+        id TEXT PRIMARY KEY, subject_type TEXT NOT NULL, subject_id TEXT NOT NULL,
+        kind TEXT NOT NULL, item_key TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'manual',
+        note TEXT, granted_by TEXT, granted_at INTEGER NOT NULL, expires_at INTEGER,
+        revoked_at INTEGER, revoked_by TEXT)`,
+    ).run();
+    await db
+      .prepare("INSERT INTO entitlements (id, subject_type, subject_id, kind, item_key, granted_at) VALUES ('e1', 'user', 'student-1', 'plan', 'pro', ?)")
+      .bind(Date.now() - 1000)
+      .run();
+    __setWorkerPlanForTests(
+      false, 0, ACCESS_OPEN, EMPTY_COHORTS, new Set<string>(), null,
+      parseBillingSettings({ plans: [{ id: "pro", name: "Pro", priceLabel: "2 USD / month", voiceMinutesPerDay: 240 }] }),
+    );
+    const h = harness();
+    // Past both free ceilings: 70 of 60 minutes and $1.20 of the $1 student
+    // day. The plan's 240 minutes (priced at the instance rate) cover both.
+    h.ledger.set("ai_voice_ms_inst:student-1", 70 * 60_000);
+    h.ledger.set("ai_voice_micros_inst:student-1", 1_200_000);
+    const response = await handleVoiceRoutes(withBody(h.ctx, "/v1/ai/voice/session", {}));
+    expect(response!.status).toBe(200);
+    expect(h.upstream).toHaveLength(1);
   });
 
   it("prices a session against its own ceiling, not against a minute of it", async () => {

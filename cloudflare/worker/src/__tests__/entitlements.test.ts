@@ -5,6 +5,7 @@ import {
   EMPTY_BILLING,
   MAX_ANSWERS_PER_DAY,
   MAX_GRANT_DAYS,
+  MAX_VOICE_MINUTES_PER_DAY,
   TOKENS_PER_ANSWER,
   allowanceForPlan,
   billingEnabled,
@@ -19,8 +20,10 @@ import {
   resolveAccess,
   revokeEntitlement,
   storageLimitFor,
+  voiceLimitsForPlan,
   type EntitlementRow,
 } from "../entitlements";
+import { DEFAULT_VOICE } from "../ai-policy";
 
 // The migration's own shape, so a column rename or a dropped index breaks this
 // test too rather than passing against a table the test invented.
@@ -218,6 +221,62 @@ describe("limits a plan can move", () => {
     expect(allowanceForPlan(base, resolveAccess([row({})], BILLING, NOW))).toEqual({ tokensPerDay: 150_000, usdPerDay: 1 });
     const partial = parseBillingSettings({ plans: [{ id: "pro", aiAllowance: { tokensPerDay: 10 } }] });
     expect(allowanceForPlan(base, resolveAccess([row({})], partial, NOW))).toEqual({ tokensPerDay: 60_000, usdPerDay: 0.25 });
+  });
+
+  it("carries voice minutes on a plan, bounded like every other promise", () => {
+    const parsed = parseBillingSettings({
+      plans: [
+        { id: "pro", voiceMinutesPerDay: 240 },
+        { id: "plus", voiceMinutesPerDay: MAX_VOICE_MINUTES_PER_DAY + 1 },
+        { id: "bundle", voiceMinutesPerDay: -5 },
+      ],
+    });
+    expect(parsed.plans[0].voiceMinutesPerDay).toBe(240);
+    expect(parsed.plans[1].voiceMinutesPerDay).toBe(MAX_VOICE_MINUTES_PER_DAY);
+    expect(parsed.plans[2].voiceMinutesPerDay).toBeUndefined();
+  });
+
+  it("takes the most voice minutes any live plan carries, and none from a lapsed one", () => {
+    const billing = parseBillingSettings({
+      plans: [
+        { id: "pro", aiAllowance: { tokensPerDay: 150_000 }, voiceMinutesPerDay: 120 },
+        { id: "plus", aiAllowance: { tokensPerDay: 90_000 }, voiceMinutesPerDay: 300 },
+      ],
+    });
+    // The token allowance picks "pro" as the plan in force; the voice minutes
+    // the student also bought on "plus" must not be un-bought by that pick.
+    const both = resolveAccess([row({ id: "a", item_key: "pro" }), row({ id: "b", item_key: "plus" })], billing, NOW);
+    expect(both.plan?.id).toBe("pro");
+    expect(both.voiceMinutesPerDay).toBe(300);
+    const lapsed = resolveAccess([row({ item_key: "plus", expires_at: NOW - 1 })], billing, NOW);
+    expect(lapsed.voiceMinutesPerDay).toBe(0);
+    expect(resolveAccess([], billing, NOW).voiceMinutesPerDay).toBe(0);
+  });
+
+  it("raises the voice minutes and the money ceiling that would otherwise bind first", () => {
+    const billing = parseBillingSettings({ plans: [{ id: "pro", voiceMinutesPerDay: 240 }] });
+    const access = resolveAccess([row({})], billing, NOW);
+    const limits = voiceLimitsForPlan(DEFAULT_VOICE, access);
+    expect(limits.minutesPerDay).toBe(240);
+    // 240 minutes at the default rate costs more than the free $1 ceiling, so
+    // minutes alone would be a promise the dollar cap refuses first.
+    expect(limits.usdPerDayPerStudent).toBeCloseTo((240 * DEFAULT_VOICE.priceMicrosPerMin) / 1_000_000);
+    expect(limits.usdPerDayPerStudent).toBeGreaterThan(DEFAULT_VOICE.usdPerDayPerStudent ?? 0);
+  });
+
+  it("never lowers a voice limit, and leaves an uncapped instance uncapped", () => {
+    const billing = parseBillingSettings({ plans: [{ id: "pro", voiceMinutesPerDay: 10 }] });
+    const access = resolveAccess([row({})], billing, NOW);
+    expect(voiceLimitsForPlan(DEFAULT_VOICE, access)).toEqual({
+      minutesPerDay: DEFAULT_VOICE.minutesPerDayPerStudent,
+      usdPerDayPerStudent: DEFAULT_VOICE.usdPerDayPerStudent,
+    });
+    const uncapped = { ...DEFAULT_VOICE, minutesPerDayPerStudent: null, usdPerDayPerStudent: null };
+    expect(voiceLimitsForPlan(uncapped, access)).toEqual({ minutesPerDay: null, usdPerDayPerStudent: null });
+    expect(voiceLimitsForPlan(DEFAULT_VOICE, resolveAccess([], BILLING, NOW))).toEqual({
+      minutesPerDay: DEFAULT_VOICE.minutesPerDayPerStudent,
+      usdPerDayPerStudent: DEFAULT_VOICE.usdPerDayPerStudent,
+    });
   });
 });
 

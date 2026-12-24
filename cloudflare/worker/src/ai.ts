@@ -315,7 +315,7 @@ export async function handleAiRoutes(ctx: AiRouteCtx): Promise<Response | null> 
  * paid plans existed. When plans exist this is two indexed reads, on a path
  * that already reads a counter and a session.
  */
-async function planAccessFor(env: { DB: D1Database }, userId: string): Promise<ResolvedAccess | null> {
+export async function planAccessFor(env: { DB: D1Database }, userId: string): Promise<ResolvedAccess | null> {
   const billing = billingSettings();
   if (!billing.plans.length) return null;
   const user = await env.DB.prepare("SELECT cohort_id FROM users WHERE id = ?").bind(userId).first<{ cohort_id: string | null }>();
