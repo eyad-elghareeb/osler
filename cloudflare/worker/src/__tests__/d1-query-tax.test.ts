@@ -214,7 +214,7 @@ describe("exam panels do not haul answer blobs", () => {
     }) as Record<string, string>;
     const exams = sourceText(Object.values(sources)[0]);
     expect(exams).not.toContain("SELECT * FROM exam_attempts WHERE exam_id = ? ORDER BY attempt_number");
-    expect(exams).not.toContain("SELECT a.*, e.title");
+    expect(exams).not.toContain("SELECT a.*");
     expect(exams).not.toContain("SELECT * FROM exam_question_stats");
   });
 });
