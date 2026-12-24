@@ -12,6 +12,7 @@ This folder contains the complete documentation for the Osler medical study plat
 | --- | --- |
 | Start a full instance from zero, step by step | [`../SELF-HOSTING.md`](../SELF-HOSTING.md) ([Arabic](../SELF-HOSTING.ar.md)) |
 | Hand an agent the task of setting up an instance | [`agent-setup.md`](./agent-setup.md) |
+| Have an agent with computer use set up Cloudflare end to end | [`cloudflare-full-setup-agent.md`](./cloudflare-full-setup-agent.md) |
 | Run any operational job (setup, deploy, migrations, content, backup, health) from a terminal or an agent | [`agent-operations.md`](./agent-operations.md) |
 | Understand free-tier limits, DAU capacity and D1 cost traps | [`hosting-costs.md`](./hosting-costs.md) |
 | Get the full capability / tech-stack overview | [`overview.md`](./overview.md) |
@@ -32,6 +33,7 @@ This folder contains the complete documentation for the Osler medical study plat
 | [`architecture.md`](./architecture.md) | Everyone / Developers | System architecture with Mermaid diagrams: components, data, content/qid, auth/sync and exam flows, security boundaries. |
 | [`overview.md`](./overview.md) | Everyone | Engine catalog, platform capabilities, technology stack and repository layout moved out of the root README. |
 | [`agent-setup.md`](./agent-setup.md) | AI agents & operators | Prompt-ready checklist for "set up an Osler instance for me", with guardrails and links to the canonical steps. |
+| [`cloudflare-full-setup-agent.md`](./cloudflare-full-setup-agent.md) | AI agents & operators | Complete Cloudflare setup runbook for an agent with computer use (browser + terminal): account, D1/R2, migrations order, secrets, Worker/Pages deploy, domain/DNS, Google/Turnstile/email, first admin, content, smoke tests, free-tier limits — with user-only steps and untested parts marked. |
 | [`agent-operations.md`](./agent-operations.md) | AI agents & operators | The operations index: every job (setup, local, verify, health, deploy, migrations, content, backup/restore), its `osler` CLI command, safety default, and verification step. |
 | [`cli.md`](./cli.md) | Operators | The desktop app's `osler` command: deploy/migrate/update/status via GitHub workflows for an instance folder. |
 | [`hosting-costs.md`](./hosting-costs.md) | Operators | Consolidated free-vs-paid limits, ~200–300 DAU sizing, and the D1 anti-patterns that make a free instance expensive. |
