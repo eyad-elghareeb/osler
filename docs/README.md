@@ -65,6 +65,7 @@ This folder contains the complete documentation for the Osler medical study plat
 | [`contributing.md`](./contributing.md) | Contributors | Dev setup, coding conventions, i18n rule, git workflow, adding content packs / engine plugins / admin endpoints, releasing. |
 | [`design-library-roadmap.md`](./design-library-roadmap.md) | Designers / Contributors | Decision framework and integration rules for bringing curated motion, form, analytics, and marketing components into Osler without fragmenting its design system. |
 | [`routing-migration-plan.md`](./routing-migration-plan.md) | Developers | Historical v0.2 routing and cookie-auth migration notes. Current static-export routing and sessions are documented in [`cloudflare-static-worker.md`](./cloudflare-static-worker.md) and [`security.md`](./security.md). |
+| [`rust-wasm-candidates.md`](./rust-wasm-candidates.md) | Developers | Deferred Rust/WASM decision record: why the Worker is not migrated, the candidate list (apkg builder, small kernels, selective gate ports, osler-core), measurement gates, risks and first spikes. |
 
 ## Related files outside `docs/`
 
