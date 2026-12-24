@@ -1,4 +1,4 @@
--- 0054_drop_unserved_hot_indexes.sql
+-- 0055_drop_unserved_hot_indexes.sql
 --
 -- Drops only, like 0047/0048. DROP INDEX is metadata-only in SQLite (no
 -- table scan, no per-row rewrite), so this stays cheap on a live database

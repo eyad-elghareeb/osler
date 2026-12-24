@@ -20,10 +20,10 @@ describe("migration 0048 drops only the redundant indexes", () => {
     eager: true,
   }) as Record<string, string>;
 
-  it("core migration numbering is contiguous from 0001 and ends at 0054", () => {
+  it("core migration numbering is contiguous from 0001 and ends at 0055", () => {
     const names = Object.keys(all).map((p) => p.split("/").pop()!).sort();
     expect(names.map((n) => Number(n.slice(0, 4)))).toEqual(names.map((_, i) => i + 1));
-    expect(names[names.length - 1]).toMatch(/^0054_/);
+    expect(names[names.length - 1]).toMatch(/^0055_/);
   });
 
   it("0048 is exactly four DROP INDEX IF EXISTS statements", () => {
@@ -44,8 +44,8 @@ describe("migration 0048 drops only the redundant indexes", () => {
     ]);
   });
 
-  it("0054 is exactly the eleven unserved hot-table index drops", () => {
-    const files = Object.entries(all).filter(([p]) => p.includes("/0054_"));
+  it("0055 is exactly the eleven unserved hot-table index drops", () => {
+    const files = Object.entries(all).filter(([p]) => p.includes("/0055_"));
     expect(files).toHaveLength(1);
     const stmts = sourceText(files[0][1])
       .split("\n")
