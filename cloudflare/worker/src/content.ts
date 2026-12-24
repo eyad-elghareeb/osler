@@ -158,7 +158,7 @@ export function adoptInsertStmt(env: Env) {
   return env.DB.prepare(
     "INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, published_r2_key, origin_r2_key, created_by, created_at, updated_at, reviewed_by, reviewed_at, cohort_id) " +
     "SELECT ?, ?, ?, ?, 'en', 'published', ?, ?, ?, ?, ?, ?, ?, ? " +
-    "WHERE NOT EXISTS (SELECT 1 FROM content_objects WHERE published_r2_key = ? AND cohort_id = ?)",
+    "WHERE NOT EXISTS (SELECT 1 FROM content_objects WHERE published_r2_key = ? AND cohort_id = ? AND COALESCE(semester_id, '') = '')",
   );
 }
 
@@ -215,7 +215,7 @@ export async function hybridPublish(env: Env, obj: any, body: string, targetPath
   // resolved target for future publishes so the location is stable.
   if (derived) {
     try {
-      const clash = await env.DB.prepare("SELECT id FROM content_objects WHERE published_r2_key = ? AND id != ? AND cohort_id = ?").bind(r2Key, obj.id, cohortOf(env)).first<any>();
+      const clash = await env.DB.prepare("SELECT id FROM content_objects WHERE published_r2_key = ? AND id != ? AND cohort_id = ? AND COALESCE(semester_id, '') = ?").bind(r2Key, obj.id, cohortOf(env), env.SEMESTER ?? obj.semester_id ?? "").first<any>();
       if (clash) {
         const tail = obj.r2_key_base.split("/").pop() || "x";
         const suffix = tail.slice(0, 8).toLowerCase();
@@ -244,7 +244,7 @@ export async function hybridPublish(env: Env, obj: any, body: string, targetPath
   // UNIQUE index below would fail loudly anyway — this names the owner so the
   // caller knows to unpublish it first instead of debugging a constraint.
   try {
-    const owner = await env.DB.prepare("SELECT id, title FROM content_objects WHERE published_r2_key = ? AND id != ? AND cohort_id = ?").bind(r2Key, obj.id, cohortOf(env)).first<any>();
+    const owner = await env.DB.prepare("SELECT id, title FROM content_objects WHERE published_r2_key = ? AND id != ? AND cohort_id = ? AND COALESCE(semester_id, '') = ?").bind(r2Key, obj.id, cohortOf(env), env.SEMESTER ?? obj.semester_id ?? "").first<any>();
     if (owner) {
       throw new Error(`Refusing to publish: "${r2Key}" already serves students from "${owner.title ?? owner.id}". Unpublish that pack first, then publish this one.`);
     }
@@ -283,7 +283,7 @@ export async function hybridPublish(env: Env, obj: any, body: string, targetPath
   // Best-effort: a not-yet-migrated DB (missing the column) must not fail
   // the publish itself.
   try {
-    await env.DB.prepare("UPDATE content_objects SET published_r2_key = ?, published_body_sha1 = ? WHERE id = ?").bind(r2Key, await sha1Hex(body), obj.id).run();
+    await env.DB.prepare("UPDATE content_objects SET published_r2_key = ?, published_body_sha1 = ?, semester_id = COALESCE(?, semester_id) WHERE id = ?").bind(r2Key, await sha1Hex(body), env.SEMESTER ?? null, obj.id).run();
   } catch (e) {
     console.error("published_r2_key update failed:", e);
     let landed = false;

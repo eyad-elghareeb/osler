@@ -3650,6 +3650,10 @@ export default {
           newId: () => id(),
           cohort: env.COHORT ?? DEFAULT_COHORT,
           cohortDefault: env.COHORT_DEFAULT ?? DEFAULT_COHORT,
+          // The seam resolved the reader's semester (session pointer or
+          // guest claim) onto the env; a semester bank is visible only
+          // there, a batch-wide bank everywhere in the cohort.
+          semester: env.SEMESTER ?? null,
           // The paid-bank gate resolves the same entitlements as the
           // content route: a guest holds none, staff read across.
           billing: billingSettings(),

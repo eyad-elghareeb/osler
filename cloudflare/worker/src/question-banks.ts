@@ -21,6 +21,7 @@
 
 import { planBackfill, planSummary, fingerprintQuestion, validateQuestion, type ExistingQuestion, type SourceQuestion } from "./question-bank-backfill";
 import { normalizeCohort } from "./tenant";
+import { normalizeSemesterId } from "./cohort-context";
 import { rateLimitUser } from "./rate-limit";
 import { planLimits } from "./plan-limits";
 import { bumpDailyCounter, dailyWriteCountOk } from "./shared/daily";
@@ -43,6 +44,10 @@ export interface QuestionBankRow {
   /** The pack whose entitlement unlocks this bank, or null for a bank open
    *  to its whole cohort. Set by an admin; see migration 0050. */
   paid_pack_id: string | null;
+  /** The semester inside the cohort this bank belongs to, or null for a
+   *  batch-wide bank every semester of the cohort may open. Set by an
+   *  admin; see migration 0052. */
+  semester_id?: string | null;
 }
 
 export interface QuestionBankCtx {
@@ -72,6 +77,11 @@ export interface QuestionBankCtx {
   cohort: string;
   /** The instance's default cohort, for rows written before cohorts existed. */
   cohortDefault: string;
+  /** The semester this request resolved to (the reader's current semester,
+   *  or a guest credential's claim). Student reads narrow to batch-wide
+   *  banks plus this semester's; absent/null sees batch-wide only, the
+   *  same rule announcements follow. */
+  semester?: string | null;
   /** Billing config for the paid-bank gate. Absent reads as nothing sold,
    *  which still gates a paid bank on a direct pack grant alone. */
   billing?: BillingSettings;
@@ -185,7 +195,8 @@ export async function ensureQuestionBankSchema(db: D1Database): Promise<void> {
         updated_at INTEGER NOT NULL,
         created_by TEXT,
         cohort_id TEXT NOT NULL DEFAULT 'default',
-        paid_pack_id TEXT
+        paid_pack_id TEXT,
+        semester_id TEXT
       )`,
     )
     .run();
@@ -194,7 +205,12 @@ export async function ensureQuestionBankSchema(db: D1Database): Promise<void> {
   // migrated one cannot disagree.
   // A registry created before migration 0050 has no paid column yet.
   await db.prepare("ALTER TABLE question_banks ADD COLUMN paid_pack_id TEXT").run().catch(() => {});
-  await db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS question_banks_cohort_slug ON question_banks(cohort_id, slug)").run();
+  await db.prepare("ALTER TABLE question_banks ADD COLUMN semester_id TEXT").run().catch(() => {});
+  // Slug uniqueness is per (cohort, semester): semester 9 and semester 10
+  // of one batch may each hold an `ent` bank, and a batch-wide bank keeps
+  // its own namespace (COALESCE, because NULL never equals NULL in an index).
+  await db.prepare("DROP INDEX IF EXISTS question_banks_cohort_slug").run().catch(() => {});
+  await db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS question_banks_cohort_slug ON question_banks(cohort_id, COALESCE(semester_id, ''), slug)").run();
   await db.prepare("CREATE INDEX IF NOT EXISTS question_banks_cohort_status ON question_banks(cohort_id, status, created_at DESC)").run();
 }
 
@@ -296,6 +312,7 @@ function publicBank(row: QuestionBankRow): Record<string, unknown> {
     mediaPrefix: row.media_prefix,
     status: row.status,
     cohortId: row.cohort_id,
+    semesterId: row.semester_id ?? null,
     paidPackId: row.paid_pack_id ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -309,6 +326,7 @@ interface CreateBody {
   tableName?: unknown;
   mediaPrefix?: unknown;
   paidPackId?: unknown;
+  semesterId?: unknown;
 }
 
 /** A bank's paid flag: absent/null/empty is an open bank; anything else must
@@ -326,10 +344,51 @@ async function runBankRegistryWrite(db: D1Database, write: () => Promise<unknown
   try {
     await write();
   } catch (err) {
-    if (!/paid_pack_id/.test(err instanceof Error ? err.message : String(err))) throw err;
+    const message = err instanceof Error ? err.message : String(err);
+    if (!/paid_pack_id|semester_id/.test(message)) throw err;
     await db.prepare("ALTER TABLE question_banks ADD COLUMN paid_pack_id TEXT").run().catch(() => {});
+    await db.prepare("ALTER TABLE question_banks ADD COLUMN semester_id TEXT").run().catch(() => {});
     await write();
   }
+}
+
+/** A bank's semester: absent/null/empty is batch-wide; anything else must
+ *  be a semester id, and the registry check below proves it belongs to
+ *  the bank's cohort before it is stored. */
+export function parseBankSemesterId(value: unknown): { ok: true; value: string | null } | { ok: false } {
+  if (value == null || (typeof value === "string" && !value.trim())) return { ok: true, value: null };
+  const id = normalizeSemesterId(value);
+  return id ? { ok: true, value: id } : { ok: false };
+}
+
+/** True when the semester exists, is active, and belongs to this cohort.
+ *  A registry that cannot answer (no semesters table yet) refuses: a bank
+ *  narrowed to a semester nobody can prove exists would be invisible to
+ *  every student, which is worse than a refused create. */
+async function semesterBelongsToCohort(db: D1Database, cohortId: string, semesterId: string): Promise<boolean> {
+  try {
+    const row = await db
+      .prepare("SELECT id FROM semesters WHERE id = ? AND cohort_id = ? AND status = 'active'")
+      .bind(semesterId, cohortId)
+      .first<{ id: string }>();
+    return row != null;
+  } catch {
+    return false;
+  }
+}
+
+/** The student visibility rule for a bank's semester, in one place so the
+ *  list, the questions and the answer route cannot drift: batch-wide
+ *  banks for everyone in the cohort, a semester bank only for that
+ *  semester, staff across (as they read paid banks). */
+export function bankVisibleToSemester(
+  row: { semester_id?: string | null },
+  ctx: { semester?: string | null; isAdmin?: boolean; isStaff?: boolean },
+): boolean {
+  if (ctx.isAdmin || ctx.isStaff) return true;
+  const bankSemester = row.semester_id ?? null;
+  if (!bankSemester) return true;
+  return bankSemester === (ctx.semester ?? null);
 }
 
 export function parsePaidPackId(value: unknown): { ok: true; value: string | null } | { ok: false } {
@@ -356,6 +415,8 @@ async function createBank(ctx: QuestionBankCtx): Promise<Response> {
   const mediaPrefix = typeof body.mediaPrefix === "string" && body.mediaPrefix.trim() ? body.mediaPrefix.trim() : null;
   const paid = parsePaidPackId(body.paidPackId);
   if (!paid.ok) return ctx.json({ error: "Paid pack must be a pack id like qbank/cardio", code: "invalid_paid_pack" }, 400, ctx.origin, ctx.log);
+  const semester = parseBankSemesterId(body.semesterId);
+  if (!semester.ok) return ctx.json({ error: "Semester must be a semester id, or empty for the whole batch", code: "invalid_semester" }, 400, ctx.origin, ctx.log);
 
   if (!QUESTION_BANK_SLUG_PATTERN.test(slug)) {
     return ctx.json({ error: "Slug must be 2-41 characters: lowercase letters, digits and dashes", code: "invalid_slug" }, 400, ctx.origin, ctx.log);
@@ -394,12 +455,16 @@ async function createBank(ctx: QuestionBankCtx): Promise<Response> {
   // A new bank belongs to the cohort it was created on. `?cohort=` is accepted
   // so staff can create a bank for another cohort without visiting its host.
   const scope = bankCohortScope(ctx, ctx.url.searchParams.get("cohort"));
+  if (semester.value && !(await semesterBelongsToCohort(db, scope.cohort, semester.value))) {
+    return ctx.json({ error: `No active semester "${semester.value}" in cohort "${scope.cohort}"`, code: "invalid_semester" }, 400, ctx.origin, ctx.log);
+  }
   const existing = await db
-    .prepare("SELECT id FROM question_banks WHERE slug = ? AND cohort_id = ?")
-    .bind(slug, scope.cohort)
-    .first<{ id: string }>();
+    .prepare("SELECT id FROM question_banks WHERE slug = ? AND cohort_id = ? AND COALESCE(semester_id, '') = ?")
+    .bind(slug, scope.cohort, semester.value ?? "")
+    .first<{ id: string }>()
+    .catch(async () => db.prepare("SELECT id FROM question_banks WHERE slug = ? AND cohort_id = ?").bind(slug, scope.cohort).first<{ id: string }>());
   if (existing) {
-    return ctx.json({ error: `A bank with the slug "${slug}" already exists in cohort "${scope.cohort}"`, code: "slug_taken" }, 409, ctx.origin, ctx.log);
+    return ctx.json({ error: `A bank with the slug "${slug}" already exists in cohort "${scope.cohort}"${semester.value ? ` semester "${semester.value}"` : ""}`, code: "slug_taken" }, 409, ctx.origin, ctx.log);
   }
 
   const nowMs = ctx.now();
@@ -416,14 +481,15 @@ async function createBank(ctx: QuestionBankCtx): Promise<Response> {
     created_by: ctx.userId,
     cohort_id: scope.cohort,
     paid_pack_id: paid.value,
+    semester_id: semester.value,
   };
   await runBankRegistryWrite(db, () =>
     db
       .prepare(
-        `INSERT INTO question_banks (id, slug, name, db_binding, table_name, media_prefix, status, created_at, updated_at, created_by, cohort_id, paid_pack_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO question_banks (id, slug, name, db_binding, table_name, media_prefix, status, created_at, updated_at, created_by, cohort_id, paid_pack_id, semester_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .bind(row.id, row.slug, row.name, row.db_binding, row.table_name, row.media_prefix, row.status, row.created_at, row.updated_at, row.created_by, row.cohort_id, row.paid_pack_id)
+      .bind(row.id, row.slug, row.name, row.db_binding, row.table_name, row.media_prefix, row.status, row.created_at, row.updated_at, row.created_by, row.cohort_id, row.paid_pack_id, row.semester_id)
       .run(),
   );
   // The table is created with the row, in this order, and the row is removed if
@@ -445,7 +511,7 @@ async function createBank(ctx: QuestionBankCtx): Promise<Response> {
       ctx.log,
     );
   }
-  await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_create", row.id, { slug, tableName, dbBinding, paidPackId: row.paid_pack_id }, ctx.log);
+  await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_create", row.id, { slug, tableName, dbBinding, paidPackId: row.paid_pack_id, semesterId: row.semester_id }, ctx.log);
   return ctx.json({ bank: { ...publicBank(row), questionCount: 0 } }, 201, ctx.origin, ctx.log);
 }
 
@@ -474,7 +540,7 @@ async function listBanks(ctx: QuestionBankCtx): Promise<Response> {
 
 /** PATCH /v1/admin/question-banks/:id — status and name only, for now. */
 async function updateBank(ctx: QuestionBankCtx, id: string): Promise<Response> {
-  const body = ((await ctx.readJson(ctx.request).catch(() => ({}))) ?? {}) as { status?: unknown; name?: unknown; paidPackId?: unknown };
+  const body = ((await ctx.readJson(ctx.request).catch(() => ({}))) ?? {}) as { status?: unknown; name?: unknown; paidPackId?: unknown; semesterId?: unknown };
   const db = questionBankDb(ctx.env, "DB");
   if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const row = await db.prepare("SELECT * FROM question_banks WHERE id = ?").bind(id).first<QuestionBankRow>();
@@ -489,14 +555,21 @@ async function updateBank(ctx: QuestionBankCtx, id: string): Promise<Response> {
   // Absent keeps the flag; an explicit null/empty clears it back to open.
   const paid = "paidPackId" in body ? parsePaidPackId(body.paidPackId) : { ok: true as const, value: row.paid_pack_id ?? null };
   if (!paid.ok) return ctx.json({ error: "Paid pack must be a pack id like qbank/cardio", code: "invalid_paid_pack" }, 400, ctx.origin, ctx.log);
+  // Absent keeps the semester; an explicit null/empty reopens the bank to
+  // the whole batch. A named semester must belong to the bank's cohort.
+  const semester = "semesterId" in body ? parseBankSemesterId(body.semesterId) : { ok: true as const, value: row.semester_id ?? null };
+  if (!semester.ok) return ctx.json({ error: "Semester must be a semester id, or empty for the whole batch", code: "invalid_semester" }, 400, ctx.origin, ctx.log);
+  if (semester.value && semester.value !== (row.semester_id ?? null) && !(await semesterBelongsToCohort(db, row.cohort_id, semester.value))) {
+    return ctx.json({ error: `No active semester "${semester.value}" in cohort "${row.cohort_id}"`, code: "invalid_semester" }, 400, ctx.origin, ctx.log);
+  }
   await runBankRegistryWrite(db, () =>
     db
-      .prepare("UPDATE question_banks SET status = ?, name = ?, paid_pack_id = ?, updated_at = ? WHERE id = ?")
-      .bind(nextStatus, nextName, paid.value, ctx.now(), id)
+      .prepare("UPDATE question_banks SET status = ?, name = ?, paid_pack_id = ?, semester_id = ?, updated_at = ? WHERE id = ?")
+      .bind(nextStatus, nextName, paid.value, semester.value, ctx.now(), id)
       .run(),
   );
-  await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_update", id, { status: nextStatus, paidPackId: paid.value }, ctx.log);
-  return ctx.json({ bank: publicBank({ ...row, status: nextStatus, name: nextName, paid_pack_id: paid.value, updated_at: ctx.now() }) }, 200, ctx.origin, ctx.log);
+  await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_update", id, { status: nextStatus, paidPackId: paid.value, semesterId: semester.value }, ctx.log);
+  return ctx.json({ bank: publicBank({ ...row, status: nextStatus, name: nextName, paid_pack_id: paid.value, semester_id: semester.value, updated_at: ctx.now() }) }, 200, ctx.origin, ctx.log);
 }
 
 /** Every identity a bank already holds, for duplicate detection. Read in pages
@@ -919,7 +992,9 @@ async function openBanksForStudent(ctx: QuestionBankCtx): Promise<Response> {
   // in miniature, and counting it would spend a D1 read on a bank that is
   // not theirs to see.
   const allowed = await allowedPaidPacks(ctx, db, rows.results ?? []);
-  const visible = (rows.results ?? []).filter((row) => !row.paid_pack_id || allowed === null || allowed.has(row.paid_pack_id));
+  const visible = (rows.results ?? []).filter(
+    (row) => bankVisibleToSemester(row, ctx) && (!row.paid_pack_id || allowed === null || allowed.has(row.paid_pack_id)),
+  );
   const banks = await Promise.all(
     visible.map(async (row) => {
       const bankDb = questionBankDb(ctx.env, row.db_binding);
@@ -948,7 +1023,7 @@ async function openBanksForStudent(ctx: QuestionBankCtx): Promise<Response> {
       }
       // Never the binding or the table name: a student does not need to know
       // where the rows live, and it is not theirs to see.
-      return { id: row.id, slug: row.slug, name: row.name, questions: count, available, paid: !!row.paid_pack_id };
+      return { id: row.id, slug: row.slug, name: row.name, questions: count, available, paid: !!row.paid_pack_id, semesterId: row.semester_id ?? null };
     }),
   );
   return ctx.json({ banks }, 200, ctx.origin, ctx.log);
@@ -958,7 +1033,7 @@ async function studentQuestions(ctx: QuestionBankCtx, id: string): Promise<Respo
   const db = questionBankDb(ctx.env, "DB");
   if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const bank = await db.prepare("SELECT * FROM question_banks WHERE id = ? AND status = 'open'").bind(id).first<QuestionBankRow>();
-  if (!bank || !rowInScope(bank, bankCohortScope(ctx))) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
+  if (!bank || !rowInScope(bank, bankCohortScope(ctx)) || !bankVisibleToSemester(bank, ctx)) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
   const refusal = bankPaidRefusal(ctx, bank, await allowedPaidPacks(ctx, db, [bank]));
   if (refusal) return refusal;
   const bankDb = questionBankDb(ctx.env, bank.db_binding);
@@ -1035,7 +1110,7 @@ async function answerQuestion(ctx: QuestionBankCtx, id: string): Promise<Respons
   const db = questionBankDb(ctx.env, "DB");
   if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const bank = await db.prepare("SELECT * FROM question_banks WHERE id = ? AND status = 'open'").bind(id).first<QuestionBankRow>();
-  if (!bank || !rowInScope(bank, bankCohortScope(ctx))) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
+  if (!bank || !rowInScope(bank, bankCohortScope(ctx)) || !bankVisibleToSemester(bank, ctx)) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
   // Before any grading or attempt write: an unentitled answer must not
   // reach the answer key, and must not spend the daily ingest cap either.
   const refusal = bankPaidRefusal(ctx, bank, await allowedPaidPacks(ctx, db, [bank]));
