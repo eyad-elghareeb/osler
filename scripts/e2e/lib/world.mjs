@@ -564,7 +564,15 @@ export function answer(route, url, world, role, overrides = {}) {
   if (path.endsWith("/support/threads")) return jsonBody(route, 200, JSON.stringify({ threads: [] }));
   if (path.endsWith("/support/tickets")) return jsonBody(route, 200, JSON.stringify({ tickets: [] }));
   if (path.endsWith("/admin/notifications")) return jsonBody(route, 200, JSON.stringify({ items: [], total: 0 }));
-  if (path.endsWith("/admin/audit")) return jsonBody(route, 200, JSON.stringify({ entries: [], total: 0 }));
+  // AdminAuditPage is { items, total, page, limit } — answering `entries`
+  // crashed AdminTable the first time a flow actually opened the gate.
+  if (path.endsWith("/admin/audit")) return jsonBody(route, 200, JSON.stringify({
+    items: [
+      { id: "audit-1", actorId: USERS.admin.id, actorUsername: USERS.admin.username, actorDisplayName: USERS.admin.displayName, action: "publish_content", targetId: "obj-published", detail: null, createdAt: NOW - 3_600_000 },
+      { id: "audit-2", actorId: USERS.admin.id, actorUsername: USERS.admin.username, actorDisplayName: USERS.admin.displayName, action: "change_role", targetId: USERS.student.id, detail: null, createdAt: NOW - 86_400_000 },
+    ],
+    total: 2, page: 1, limit: 25,
+  }));
   if (path.endsWith("/admin/curriculum")) return jsonBody(route, 200, JSON.stringify({ items: [], total: 0 }));
   if (path.endsWith("/admin/access/requests")) return jsonBody(route, 200, JSON.stringify({ requests: [], total: 0 }));
   // The access page reads its preview separately; answering only the request
