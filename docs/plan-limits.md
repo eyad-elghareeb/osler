@@ -58,6 +58,7 @@ decision is `shouldAutoPrime` in
 | `rateMultiplier` | Multiplier on the capacity rate-limit buckets (see below) | 1× | 2× |
 | `staleUploadAbortLimit` | Abandoned multipart uploads aborted per cron run | 100 | 400 |
 | `pruneRowsPerRun` | Rows each retention sweep deletes per cron run, per table | 500 | 2,000 |
+| `searchRowsWrittenPerPass` | Billed D1 rows one search-index refresh pass may write | 3,000/pass | 25,000/pass |
 
 ## Why these numbers
 
@@ -81,6 +82,17 @@ notice (login, sync, content):
   paid ceiling the worker already clamps to, because above about 1,000
   subrequests a paid invocation can die mid-loop, which is worse than converging
   over two runs.
+- `searchRowsWrittenPerPass` bounds billed D1 rows written by one search-index
+  refresh pass (the hourly cron sweep, shared across dirty categories, or one
+  admin reindex of a category). The refresh is incremental — unchanged
+  documents are never rewritten — so the cap only paces a first build or a mass
+  publish: a pass that hits it stops partial, stays dirty with an honest
+  `doc_count`, and the next pass writes only the remaining delta. Before this
+  bound existed, the refresh delete-then-inserted every document each hour
+  (~50K billed rows for a 7,800-document category), threw part-way, and
+  repeated the same rebuild the next hour without ever completing.
+  `SEARCH_ROWS_WRITTEN_PER_PASS` in wrangler `[vars]` overrides the plan value
+  (clamped to 100–100,000).
 - `rateMultiplier` widens the capacity buckets, which exist to protect a free
   account's invocation and row budgets. A paid instance carries more of both. The
   per-bucket values themselves are in `cloudflare/worker/src/rate-buckets.ts`.

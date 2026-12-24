@@ -65,6 +65,17 @@ export interface PlanLimits {
   /** Rows each retention sweep deletes per cron run, per table. The window
    *  itself does not move; only how fast a backlog drains. */
   pruneRowsPerRun: number;
+  /** Billed D1 rows one search-index refresh pass may write, across every
+   *  dirty category in the sweep. The refresh is incremental (unchanged
+   *  documents are not rewritten), so this bounds a first build or a mass
+   *  publish, not steady state: a pass that hits the cap stops, stays dirty,
+   *  and the next hourly pass writes only the remaining delta. Sized so a
+   *  backlog draining every hour cannot eat the day: 3,000 billed rows is
+   *  roughly 500 documents (a document insert bills ~5 rows with its indexes
+   *  and FTS row), so a 7,800-document first build completes in about 16
+   *  hourly passes while leaving the rest of the free day's 100K for login,
+   *  sync and content. `SEARCH_ROWS_WRITTEN_PER_PASS` overrides it. */
+  searchRowsWrittenPerPass: number;
 }
 
 /** Today's numbers, unchanged: an instance that never sets the flag must behave
@@ -90,6 +101,7 @@ export const FREE_LIMITS: PlanLimits = {
   rateMultiplier: 1,
   staleUploadAbortLimit: 100,
   pruneRowsPerRun: 500,
+  searchRowsWrittenPerPass: 3_000,
 };
 
 /** The same knobs where the plan actually carries the budget. Sum of the daily
@@ -113,6 +125,7 @@ export const PAID_LIMITS: PlanLimits = {
   rateMultiplier: 2,
   staleUploadAbortLimit: 400,
   pruneRowsPerRun: 2_000,
+  searchRowsWrittenPerPass: 25_000,
 };
 
 /** The effective limits for this instance. `isPaidPlan()` is a memory read of
@@ -145,4 +158,5 @@ export const PLAN_LIMIT_NAMES: Array<{ key: keyof PlanLimits; label: string }> =
   { key: "rateMultiplier", label: "Rate-limit multiplier" },
   { key: "staleUploadAbortLimit", label: "Abandoned uploads aborted per cron run" },
   { key: "pruneRowsPerRun", label: "Rows pruned per cron run, per table" },
+  { key: "searchRowsWrittenPerPass", label: "Search-index rows written per refresh pass" },
 ];

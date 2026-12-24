@@ -213,12 +213,23 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       const requested = typeof body?.category === "string" ? body.category.trim() : "";
       const categories = requested ? [requested] : [...SEARCH_CATEGORIES];
       const results: Array<Record<string, unknown>> = [];
+      // One ledger for the whole click: the op budget and the D1 write cap
+      // are per pass, not per category, so reindexing every category cannot
+      // bill three passes' worth of rows in one request. Each category gets
+      // an equal share of what is left; a category that stops partial stays
+      // dirty and the next click (or the hourly cron) resumes its delta.
+      const ledger = ledgerFrom(env);
+      let remainingCategories = categories.length;
       for (const category of categories) {
+        remainingCategories -= 1;
         if (!(SEARCH_CATEGORIES as readonly string[]).includes(category)) {
           results.push({ category, error: "not_searchable" });
           continue;
         }
-        results.push({ ...(await refreshCategory(env, category)) });
+        const reserve = opReserve(ledger.cap);
+        const wall = ledger.used + Math.max(1, Math.floor(Math.max(0, ledger.cap - reserve - ledger.used) / (remainingCategories + 1)));
+        const writeWall = (ledger.rowsWritten ?? 0) + Math.max(1, Math.floor(Math.max(0, (ledger.rowsWriteCap ?? 0) - (ledger.rowsWritten ?? 0)) / (remainingCategories + 1)));
+        results.push({ ...(await refreshCategory(env, category, { ledger, wall, writeWall })) });
       }
       const documents = results.reduce((n, r) => n + Number(r.documents ?? 0), 0);
       const failed = results.filter((r) => r.error).length;

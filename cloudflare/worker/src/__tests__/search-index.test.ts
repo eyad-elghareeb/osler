@@ -197,7 +197,11 @@ describe("the state table's columns are asked for, not guessed", () => {
     await env.CONTENT.put(`content-files/${CATEGORY}/${huge.path}${huge.file}`, JSON.stringify(huge.data));
     try {
       await publish([huge]);
-      const result = await refreshCategory(env, CATEGORY);
+      // A write ledger big enough for 2,000 documents in one pass: this case
+      // pins the capped-pack recording, and a default free-plan pass now
+      // deliberately stops partial long before 2,000 documents land (see
+      // search-refresh-bounded.test.ts).
+      const result = await refreshCategory(env, CATEGORY, { ledger: { used: 0, cap: 900, rowsWritten: 0, rowsWriteCap: 100_000 } });
       expect(result.cappedPacks).toBe(1);
       const state = await env.DB.prepare("SELECT doc_count, capped_packs FROM search_state WHERE category = ?").bind(CATEGORY).first<any>();
       expect(state.doc_count).toBe(2000);
@@ -525,9 +529,12 @@ describe("a refresh that does not finish", () => {
     expect(withdrawn.ok && withdrawn.page.total).toBe(0);
   });
 
-  it("leaves no half-written pack behind when an insert fails", async () => {
-    // Two questions with the same id in one pack: the second insert violates
-    // the doc_key uniqueness, which is a realistic import defect.
+  it("collapses a duplicated item id instead of failing the whole category", async () => {
+    // Two questions with the same id in one pack, a realistic import defect.
+    // Delete-then-insert turned this into a doc_key UNIQUE failure: the
+    // refresh threw, the category stayed dirty, and every hourly pass
+    // re-billed the packs before it and threw again. The diff collapses the
+    // duplicate (last occurrence wins) and the refresh completes.
     const broken = {
       ...STEM_PACK,
       uid: "quiz-broken",
@@ -543,17 +550,17 @@ describe("a refresh that does not finish", () => {
     };
     await publish([STEM_PACK, broken]);
     const result = await refreshCategory(env, CATEGORY);
-    expect(result.complete).toBe(false);
-    expect(result.error).toBeTruthy();
+    expect(result.complete).toBe(true);
+    expect(result.error).toBeUndefined();
 
     const rows = await env.DB.prepare("SELECT COUNT(*) AS n FROM search_docs WHERE pack_uid = ?").bind("quiz-broken").first<{ n: number }>();
-    expect(Number(rows?.n)).toBe(0);
-    // The pack that did index is untouched by its neighbour's failure.
+    expect(Number(rows?.n)).toBe(1);
     const good = await searchContent(env, { query: "culprit artery" });
     expect(good.ok && good.page.total).toBe(1);
-    // And the category is not pretending to be fresh.
+    const dup = await searchContent(env, { query: "pericarditis" });
+    expect(dup.ok && dup.page.total).toBe(1);
     const state = await env.DB.prepare("SELECT * FROM search_state WHERE category = ?").bind(CATEGORY).first<any>();
-    expect(state.dirty).toBe(1);
+    expect(state.dirty).toBe(0);
   });
 });
 

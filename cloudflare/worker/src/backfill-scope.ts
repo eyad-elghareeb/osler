@@ -6,6 +6,7 @@
 // holds the pure parsing so it can be unit-tested without the Worker runtime.
 
 import { workerOpBudget, type PlanEnv } from "./worker-plan";
+import { planLimits } from "./plan-limits";
 
 /** Categories the backfill is allowed to walk. */
 export const BACKFILL_CATEGORIES = ["qbank", "flashcard", "osce", "library", "pdf", "videos"] as const;
@@ -121,18 +122,72 @@ export function opBudget(env: unknown): number {
 }
 
 /** Shared spend ledger: `used` counts logical R2/D1 ops, `cap` is the wall.
- *  Loops check `used >= cap - reserve()` before spending, never after. */
+ *  Loops check `used >= cap - reserve()` before spending, never after.
+ *
+ *  `rowsWritten` / `rowsWriteCap` are the second dimension: billed D1 rows
+ *  written. They exist because the op count alone did not bound the search
+ *  refresh — one R2 pack read could fan out into thousands of document
+ *  writes (each billing ~5 rows with indexes and the FTS row), so an hourly
+ *  pass burned ~50K rows, threw part-way, and repeated the same rebuild the
+ *  next hour. A loop that writes D1 rows charges the real
+ *  `meta.rows_written` here and stops before the cap; what it did not reach
+ *  stays dirty and the next pass resumes from the delta. */
 export interface OpLedger {
   used: number;
   cap: number;
+  /** Billed D1 rows written so far in this invocation. */
+  rowsWritten?: number;
+  /** Billed D1 rows this invocation may write in total. */
+  rowsWriteCap?: number;
 }
 
 export function opReserve(cap: number): number {
   return Math.min(32, Math.max(8, Math.floor(cap / 8)));
 }
 
+/** Billed rows one search refresh pass may write: the plan limit, unless the
+ *  operator set `SEARCH_ROWS_WRITTEN_PER_PASS` (clamped so a typo cannot
+ *  re-open the unbounded rebuild, and never zero — a pass must make
+ *  progress or the index never completes). */
+export function searchRowsWriteCap(env: unknown): number {
+  const raw = (env as { SEARCH_ROWS_WRITTEN_PER_PASS?: string | number } | null)?.SEARCH_ROWS_WRITTEN_PER_PASS;
+  const n = typeof raw === "string" ? Number(raw) : typeof raw === "number" ? raw : NaN;
+  if (Number.isFinite(n)) return Math.min(100_000, Math.max(100, Math.floor(n)));
+  return planLimits().searchRowsWrittenPerPass;
+}
+
 export function ledgerFrom(env: unknown): OpLedger {
-  return { used: 0, cap: opBudget(env) };
+  return { used: 0, cap: opBudget(env), rowsWritten: 0, rowsWriteCap: searchRowsWriteCap(env) };
+}
+
+/** Fill in the write dimension on a caller-built ledger, so a hand-made
+ *  `{ used, cap }` cannot accidentally opt out of the write bound. */
+export function ensureWriteLedger(ledger: OpLedger, env: unknown): OpLedger {
+  if (ledger.rowsWritten == null) ledger.rowsWritten = 0;
+  if (ledger.rowsWriteCap == null) ledger.rowsWriteCap = searchRowsWriteCap(env);
+  return ledger;
+}
+
+/**
+ * Charge D1 write results to the ledger at their billed cost.
+ *
+ * `meta.rows_written` is what D1 actually billed (index maintenance
+ * included). A result without it — a stub in a unit test, an older runtime —
+ * is charged `fallbackPerStatement` instead of zero: undercounting is how
+ * the unbounded rebuild happened, so the ledger errs on the high side.
+ */
+export function chargeRowsWritten(
+  ledger: OpLedger,
+  results: Array<{ meta?: { rows_written?: number } } | null | undefined>,
+  fallbackPerStatement = 1,
+): number {
+  let charged = 0;
+  for (const result of results) {
+    const billed = result?.meta?.rows_written;
+    charged += typeof billed === "number" && Number.isFinite(billed) ? billed : fallbackPerStatement;
+  }
+  ledger.rowsWritten = (ledger.rowsWritten ?? 0) + charged;
+  return charged;
 }
 
 /**
