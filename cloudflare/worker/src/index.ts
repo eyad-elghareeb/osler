@@ -97,6 +97,7 @@ import {
   ANALYTICS_MAX_PATH_LEN,
   ANALYTICS_RETENTION_MS,
   QUESTION_QUALITY_SOURCE_RETENTION_MS,
+  analyticsLiveRow,
   backfillStoredSessionQuality,
   handleAnalytics,
   handleAnalyticsIngest,
@@ -3177,7 +3178,7 @@ export default {
             // Same rollup-backed shape as the HTTP admin overview: volumes
             // for closed days come from analytics_daily, sessions from
             // analytics_day_stats, and only today's tail is a raw scan.
-            const [rollupRow, dayStatsRow, row, row24] = await Promise.all([
+            const [rollupRow, dayStatsRow, row] = await Promise.all([
               telemetryDb(e).prepare(
                 `SELECT
                    COALESCE(SUM(events), 0) AS total_events,
@@ -3191,38 +3192,22 @@ export default {
               telemetryDb(e).prepare(
                 "SELECT COALESCE(SUM(sessions), 0) AS n FROM analytics_day_stats WHERE day >= ? AND day < ?"
               ).bind(utcDateString(since), todayIso).first<{ n: number }>().catch(() => ({ n: 0 })),
-              telemetryDb(e).prepare(
-                `SELECT
-                   SUM(CASE WHEN event_type != 'ping' THEN 1 ELSE 0 END) AS total_events,
-                   COUNT(DISTINCT session_id) AS total_sessions,
-                   SUM(CASE WHEN event_type = 'page_view' THEN 1 ELSE 0 END) AS page_views,
-                   SUM(CASE WHEN event_type = 'js_error' THEN 1 ELSE 0 END) AS js_errors,
-                   SUM(CASE WHEN event_type = 'web_vital' THEN 1 ELSE 0 END) AS web_vitals,
-                   SUM(CASE WHEN event_type = 'api_call' THEN 1 ELSE 0 END) AS api_calls,
-                   SUM(CASE WHEN event_type = 'route_change' THEN 1 ELSE 0 END) AS route_changes,
-                   MAX(created_at) AS last_event_at
-                 FROM analytics_events WHERE created_at >= ?`
-              ).bind(Math.max(since, Date.parse(todayIso))).first<any>(),
-              telemetryDb(e).prepare(
-                `SELECT
-                   SUM(CASE WHEN event_type != 'ping' THEN 1 ELSE 0 END) AS events_24h,
-                   COUNT(DISTINCT session_id) AS sessions_24h,
-                   SUM(CASE WHEN event_type = 'js_error' THEN 1 ELSE 0 END) AS js_errors_24h
-                 FROM analytics_events WHERE created_at >= ?`
-              ).bind(since24h).first<any>(),
+              // One scan for the live tail + trailing 24h (was two
+              // overlapping scans of the same rows).
+              analyticsLiveRow(telemetryDb(e), Math.max(since, Date.parse(todayIso)), since24h, Date.parse(todayIso)),
             ]);
             return {
-              totalEvents: (Number(rollupRow?.total_events) || 0) + (Number(row?.total_events) || 0),
-              totalSessions: (Number(dayStatsRow?.n) || 0) + (Number(row?.total_sessions) || 0),
-              pageViews: (Number(rollupRow?.page_views) || 0) + (Number(row?.page_views) || 0),
-              jsErrors: (Number(rollupRow?.js_errors) || 0) + (Number(row?.js_errors) || 0),
-              webVitals: (Number(rollupRow?.web_vitals) || 0) + (Number(row?.web_vitals) || 0),
-              apiCalls: (Number(rollupRow?.api_calls) || 0) + (Number(row?.api_calls) || 0),
-              routeChanges: (Number(rollupRow?.route_changes) || 0) + (Number(row?.route_changes) || 0),
-              lastEventAt: row?.last_event_at ?? null,
-              events24h: row24?.events_24h ?? 0,
-              sessions24h: row24?.sessions_24h ?? 0,
-              jsErrors24h: row24?.js_errors_24h ?? 0,
+              totalEvents: (Number(rollupRow?.total_events) || 0) + (Number(row.total_events) || 0),
+              totalSessions: (Number(dayStatsRow?.n) || 0) + (Number(row.total_sessions) || 0),
+              pageViews: (Number(rollupRow?.page_views) || 0) + (Number(row.page_views) || 0),
+              jsErrors: (Number(rollupRow?.js_errors) || 0) + (Number(row.js_errors) || 0),
+              webVitals: (Number(rollupRow?.web_vitals) || 0) + (Number(row.web_vitals) || 0),
+              apiCalls: (Number(rollupRow?.api_calls) || 0) + (Number(row.api_calls) || 0),
+              routeChanges: (Number(rollupRow?.route_changes) || 0) + (Number(row.route_changes) || 0),
+              lastEventAt: row.last_event_at ?? null,
+              events24h: row.events_24h ?? 0,
+              sessions24h: row.sessions_24h ?? 0,
+              jsErrors24h: row.js_errors_24h ?? 0,
             };
           },
           getJsErrors: async (e, opts) => {
@@ -3331,7 +3316,7 @@ export default {
             // Same rollup-backed shape as the HTTP admin overview: volumes
             // for closed days come from analytics_daily, sessions from
             // analytics_day_stats, and only today's tail is a raw scan.
-            const [rollupRow, dayStatsRow, row, row24] = await Promise.all([
+            const [rollupRow, dayStatsRow, row] = await Promise.all([
               telemetryDb(e).prepare(
                 `SELECT
                    COALESCE(SUM(events), 0) AS total_events,
@@ -3345,38 +3330,22 @@ export default {
               telemetryDb(e).prepare(
                 "SELECT COALESCE(SUM(sessions), 0) AS n FROM analytics_day_stats WHERE day >= ? AND day < ?"
               ).bind(utcDateString(since), todayIso).first<{ n: number }>().catch(() => ({ n: 0 })),
-              telemetryDb(e).prepare(
-                `SELECT
-                   SUM(CASE WHEN event_type != 'ping' THEN 1 ELSE 0 END) AS total_events,
-                   COUNT(DISTINCT session_id) AS total_sessions,
-                   SUM(CASE WHEN event_type = 'page_view' THEN 1 ELSE 0 END) AS page_views,
-                   SUM(CASE WHEN event_type = 'js_error' THEN 1 ELSE 0 END) AS js_errors,
-                   SUM(CASE WHEN event_type = 'web_vital' THEN 1 ELSE 0 END) AS web_vitals,
-                   SUM(CASE WHEN event_type = 'api_call' THEN 1 ELSE 0 END) AS api_calls,
-                   SUM(CASE WHEN event_type = 'route_change' THEN 1 ELSE 0 END) AS route_changes,
-                   MAX(created_at) AS last_event_at
-                 FROM analytics_events WHERE created_at >= ?`
-              ).bind(Math.max(since, Date.parse(todayIso))).first<any>(),
-              telemetryDb(e).prepare(
-                `SELECT
-                   SUM(CASE WHEN event_type != 'ping' THEN 1 ELSE 0 END) AS events_24h,
-                   COUNT(DISTINCT session_id) AS sessions_24h,
-                   SUM(CASE WHEN event_type = 'js_error' THEN 1 ELSE 0 END) AS js_errors_24h
-                 FROM analytics_events WHERE created_at >= ?`
-              ).bind(since24h).first<any>(),
+              // One scan for the live tail + trailing 24h (was two
+              // overlapping scans of the same rows).
+              analyticsLiveRow(telemetryDb(e), Math.max(since, Date.parse(todayIso)), since24h, Date.parse(todayIso)),
             ]);
             return {
-              totalEvents: (Number(rollupRow?.total_events) || 0) + (Number(row?.total_events) || 0),
-              totalSessions: (Number(dayStatsRow?.n) || 0) + (Number(row?.total_sessions) || 0),
-              pageViews: (Number(rollupRow?.page_views) || 0) + (Number(row?.page_views) || 0),
-              jsErrors: (Number(rollupRow?.js_errors) || 0) + (Number(row?.js_errors) || 0),
-              webVitals: (Number(rollupRow?.web_vitals) || 0) + (Number(row?.web_vitals) || 0),
-              apiCalls: (Number(rollupRow?.api_calls) || 0) + (Number(row?.api_calls) || 0),
-              routeChanges: (Number(rollupRow?.route_changes) || 0) + (Number(row?.route_changes) || 0),
-              lastEventAt: row?.last_event_at ?? null,
-              events24h: row24?.events_24h ?? 0,
-              sessions24h: row24?.sessions_24h ?? 0,
-              jsErrors24h: row24?.js_errors_24h ?? 0,
+              totalEvents: (Number(rollupRow?.total_events) || 0) + (Number(row.total_events) || 0),
+              totalSessions: (Number(dayStatsRow?.n) || 0) + (Number(row.total_sessions) || 0),
+              pageViews: (Number(rollupRow?.page_views) || 0) + (Number(row.page_views) || 0),
+              jsErrors: (Number(rollupRow?.js_errors) || 0) + (Number(row.js_errors) || 0),
+              webVitals: (Number(rollupRow?.web_vitals) || 0) + (Number(row.web_vitals) || 0),
+              apiCalls: (Number(rollupRow?.api_calls) || 0) + (Number(row.api_calls) || 0),
+              routeChanges: (Number(rollupRow?.route_changes) || 0) + (Number(row.route_changes) || 0),
+              lastEventAt: row.last_event_at ?? null,
+              events24h: row.events_24h ?? 0,
+              sessions24h: row.sessions_24h ?? 0,
+              jsErrors24h: row.js_errors_24h ?? 0,
             };
           },
           getJsErrors: async (e, opts) => {

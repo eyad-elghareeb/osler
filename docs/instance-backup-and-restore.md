@@ -15,8 +15,10 @@ different blast radii, and the document keeps them apart on purpose.
 ## Why the D1 backup exports table by table
 
 Cloudflare's `wrangler d1 export` refuses any database that contains a virtual
-table. This schema has one: `content_fts`, the FTS5 index created in
-`cloudflare/worker/migrations/0001_schema.sql`. On a real instance the old
+table. This schema had one: `content_fts`, the FTS5 index created in
+`cloudflare/worker/migrations/0001_schema.sql` and dropped in migration 0047
+because nothing read it while its triggers taxed every content write. A
+pre-0047 instance still carries it. On a real instance the old
 whole-database export failed with:
 
 ```
@@ -29,11 +31,12 @@ instead. What happens instead is what the generator does today: it lists the
 ordinary tables, exports each one with `--no-schema`, joins them into a single
 `.sql` file in `.osler-admin/d1-backups/`, and records its sha256.
 
-`content_fts` is maintained by triggers over `content_objects` (insert, update
-of title, delete), so the index is never exported and never restored directly:
-the rows land, and the triggers rebuild the index as they do. The rehearsal
-below checks that the rebuilt index actually finds the restored content, which a
-row count over the index would not show.
+On a pre-0047 schema `content_fts` is maintained by triggers over
+`content_objects`, so the index is never exported and never restored
+directly: the rows land, and the triggers rebuild it as they do. The
+table-by-table export keeps filtering it out either way, and the logical
+restore rebuilds it only when the target schema still has it. The rehearsal
+below checks that a current-schema restore carries no `content_fts` at all.
 
 **What the backup does not contain:** the schema. It is data only, because the
 schema is what the migrations already produce. Restoring a backup into an
@@ -117,7 +120,7 @@ schema: 43 migrations applied to both databases
 rows: seeded 7 statements into drill-source
 tables: 7 of 51 (the seeded ones; --all for every table)
 export: 7 table(s) had rows to write
-restore: data applied; content_fts repopulated by the schema's triggers
+restore: data applied
 ok   users                        rows   2 ->   2  digest cf541dae46975f08
 ok   sessions                     rows   1 ->   1  digest bcaca7defa95e058
 ok   content_objects              rows   2 ->   2  digest 2f6030a5dcadb629
@@ -126,9 +129,9 @@ ok   schema objects               64 tables, 76 indexes, 3 triggers on both side
 ok   SELECT id, username, role FR [{"id":"u1","username":"eyad","role":"admin"},...]
 ok   SELECT id, title FROM conten [{"id":"c1","title":"Pack one"},...]
 ok   SELECT key, value FROM insta [{"key":"app_version","value":"v1.0.3"}]
-ok   search: MATCH 'renal'        ["c2"]
+ok   content_fts dropped          ["c2"]
 
-rehearsal passed: 7 tables came back with identical row digests, the schema came back whole (64 tables, 76 indexes, 3 triggers), 3 spot reads matched, and the search index found the same content.
+rehearsal passed: 7 tables came back with identical row digests, the schema came back whole, 3 spot reads matched, and content_fts is gone.
 ```
 
 Four checks, because each one fails differently:
@@ -140,8 +143,8 @@ Four checks, because each one fails differently:
   comparison plus the read-backs is the structural proof available.
 - **Spot reads.** A few real queries, printed with their values, so a person can
   see the rows rather than trust a number.
-- **A search.** `content_fts MATCH` on both sides must return the same content
-  ids, which proves the index was rebuilt from the restored rows.
+- **No dead index.** `content_fts` (dropped in 0047) is absent from the
+  restored schema, and the seeded content is findable on `content_objects`.
 
 `--all` round-trips every table instead of the seven the rehearsal seeds; it
 takes longer, most of it wrangler starting up. `--keep` leaves the two databases

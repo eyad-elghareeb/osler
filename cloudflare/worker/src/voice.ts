@@ -36,13 +36,14 @@ import { voiceCounters } from "./voice-protocol";
 /** Lazily created, like the assistant's own tables: deploying this needs no
  *  migration step, and an instance that never uses voice carries one empty
  *  table. */
-let schemaReady = false;
+let schemaReady: Promise<void> | null = null;
 export function resetVoiceSchemaCache(): void {
-  schemaReady = false;
+  schemaReady = null;
 }
 
-async function ensureVoiceTable(env: { DB: D1Database }): Promise<void> {
-  if (schemaReady) return;
+function ensureVoiceTable(env: { DB: D1Database }): Promise<void> {
+  if (schemaReady) return schemaReady;
+  const run = (async () => {
   await env.DB.prepare(
     `CREATE TABLE IF NOT EXISTS ai_voice_sessions (
        id TEXT PRIMARY KEY,
@@ -61,7 +62,10 @@ async function ensureVoiceTable(env: { DB: D1Database }): Promise<void> {
   await env.DB.prepare(
     "CREATE INDEX IF NOT EXISTS ai_voice_sessions_user ON ai_voice_sessions (user_id, started_at)",
   ).run();
-  schemaReady = true;
+  })();
+  schemaReady = run;
+  run.catch(() => { if (schemaReady === run) schemaReady = null; });
+  return run;
 }
 
 interface VoiceSessionRow {

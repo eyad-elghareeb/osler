@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import { env as testEnv } from "cloudflare:test";
 import { handleAiRoutes, resetAiKeyCaches, type AiRouteCtx } from "../ai";
-import { canonicalJson, sha256Hex, signProposal } from "../ai-assistant";
+import { canonicalJson, resetAssistantSchemaCache, sha256Hex, signProposal } from "../ai-assistant";
 
 // The assistant's two routes, end to end inside the main worker, with a fake
 // environment: a stubbed AI worker that returns scripted tool calls, and an
@@ -186,6 +186,7 @@ const answer = (content: string) => ({ choices: [{ message: { content } }] });
 
 beforeEach(async () => {
   resetAiKeyCaches();
+  resetAssistantSchemaCache();
   // The store is per-instance state; each case starts from an empty one.
   await (testEnv as any).DB.prepare("DROP TABLE IF EXISTS ai_assistant_proposals").run().catch(() => undefined);
   await (testEnv as any).DB.prepare("DROP TABLE IF EXISTS content_objects").run().catch(() => undefined);

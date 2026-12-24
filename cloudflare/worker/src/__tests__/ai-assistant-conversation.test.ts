@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import { env as testEnv } from "cloudflare:test";
 import { handleAiRoutes, resetAiKeyCaches, type AiRouteCtx } from "../ai";
-import { ASSISTANT_CONVERSATION_RETENTION_MS, ensureConversationTable } from "../ai-assistant";
+import { ASSISTANT_CONVERSATION_RETENTION_MS, ensureConversationTable, resetAssistantSchemaCache } from "../ai-assistant";
 
 // The assistant's conversation store, as a route property.
 //
@@ -51,6 +51,7 @@ const messages = [
 
 beforeEach(async () => {
   resetAiKeyCaches();
+  resetAssistantSchemaCache();
   await (testEnv as any).DB.prepare("DROP TABLE IF EXISTS ai_assistant_conversations").run().catch(() => undefined);
   await ensureConversationTable((testEnv as any).DB);
 });

@@ -46,9 +46,13 @@ const SERIES: Array<{
 ];
 
 /** Live "visitors now" ticker cadence. Each poll is one 5-minute-window
- *  distinct-count query (`timeseries?live=1`, no bucket scan) and pauses
- *  while the tab is hidden — the cheapest possible live signal. */
-const VISITORS_POLL_MS = 60_000;
+ *  count over the presence table's last_seen index (`timeseries?live=1`,
+ *  no bucket scan) and pauses while the tab is hidden. Five minutes, not
+ *  one: the window itself is 5 minutes, so a 60s poll mostly re-read the
+ *  same rows — left open it billed ~12.9K rows read/hour against the
+ *  unindexed presence table; at 5 minutes with the index it reads only
+ *  the live window, 12 times an hour. */
+const VISITORS_POLL_MS = 300_000;
 
 export function DashboardAnalyticsPreview() {
   const { t, lang } = useI18n();

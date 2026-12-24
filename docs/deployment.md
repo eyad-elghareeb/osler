@@ -184,22 +184,16 @@ Use both mechanisms below because they cover different recovery needs:
    snapshot per database, load that snapshot, then rebuild derived indexes.
    The script below discovers and dependency-orders tables, selects each with
    its own `--table` option in one Wrangler export invocation, and records the
-   selected table names and snapshot checksum in a manifest. In core,
-   `content_fts` is the FTS5 index derived from
-   `content_objects`; after loading the authoritative rows, rebuild it with:
-
-   ```sql
-   DELETE FROM content_fts;
-   INSERT INTO content_fts (rowid, content_id, title, body)
-   SELECT rowid, id, title, '' FROM content_objects;
-   ```
-
-   Keep FTS virtual tables and their shadow tables out of the authoritative
-   data dumps; they are reconstructed from `content_objects`. Apply table data
+   selected table names and snapshot checksum in a manifest. Migration
+   0047 dropped `content_fts` (the FTS5 index over `content_objects` that
+   nothing read), so a current schema has no virtual table to rebuild;
+   restoring into a pre-0047 schema, the backup script rebuilds it from
+   `content_objects` after loading. Keep any FTS virtual tables and their
+   shadow tables out of the authoritative data dumps. Apply table data
    in dependency order where foreign keys require it. Validate and
    checksum the logical data exports, and retain them separately from the
-   database account. **Never drop production FTS tables to make an export
-   succeed.** Since 12 November 2026, `wrangler d1 export --remote
+   database account. **Never drop production FTS tables by hand to make an export
+   succeed** (0047 is the one deliberate, reviewed drop). Since 12 November 2026, `wrangler d1 export --remote
    --compatibility sqlite3_cli_only` can include virtual tables such as FTS5,
    but that output targets the SQLite CLI and cannot be imported into D1. Treat
    it only as an offline inspection/archive artifact, not as a portable D1
@@ -218,8 +212,9 @@ It creates isolated local D1 namespaces, applies the committed core and exams
 migration chains, inserts synthetic content and an in-progress attempt, writes
 one data-only snapshot per database with each authoritative table selected,
 and records manifests/checksums. It restores into fresh local namespaces
-from migrations plus those exports, rebuilds `content_fts`, and asserts that a
-representative search and the attempt status, answers, and deadline survive.
+from migrations plus those exports, and asserts that the restored content
+(and the absence of `content_fts`) and the attempt status, answers, and
+deadline survive.
 It removes its temporary local files at the end. This validates the logical
 backup format and restore procedure locally; it does not validate a Cloudflare
 production restore.
