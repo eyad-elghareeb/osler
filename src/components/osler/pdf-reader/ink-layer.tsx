@@ -435,7 +435,10 @@ export function InkStrokePreview({
       width={width}
       height={height}
       viewBox={`0 0 ${width} ${height}`}
-      style={{ background, display: "block" }}
+      // The default preview box is 900px wide; on a phone it must shrink
+      // to its panel (viewBox keeps the stroke's proportions) instead of
+      // stretching the page past the viewport.
+      style={{ background, display: "block", maxWidth: "100%", height: "auto" }}
       data-walkthrough="ink-preview-svg"
     >
       {marks.map((mark) => (
