@@ -186,6 +186,7 @@ import {
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
 import { diffPublishedBodies, recordContentEditEvent, listContentEditEvents } from "./content-edit-events";
 import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
+import { validWebhookUrl } from "./webhook-url";
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex, syncDraftFromLive } from "./publish-guard";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
@@ -1124,16 +1125,16 @@ const WEBHOOK_EVENTS = {
 } as const;
 
 /** Webhook delivery URLs are fetched by the Worker, so a stored hook pointing
- *  at a loopback/private address becomes an SSRF primitive. Webhooks are
- *  admin-created, but defense-in-depth: require HTTPS and reject internal
- *  hostnames, RFC1918/link-local/reserved IP literals — in every textual
- *  encoding (decimal/hex/octal integer forms like 2130706433 or 0x7f000001,
- *  dotted variants, and IPv6-mapped IPv4). */
+ *  at a loopback/private address becomes an SSRF primitive. The vetting lives
+ *  in webhook-url.ts and runs twice: when an admin saves a hook, and again
+ *  here at fire time, so a row stored before a rule existed is never fetched
+ *  on trust. */
 
 async function dispatchWebhook(env: Env, event: string, payload: Record<string, unknown>, _log?: Logger): Promise<void> {
   try {
     const hooks = await env.DB.prepare("SELECT * FROM webhooks WHERE enabled = 1 AND events LIKE ?").bind(`%${event}%`).all<any>();
     for (const hook of (hooks.results || [])) {
+      if (!validWebhookUrl(String(hook.url ?? "")).ok) continue;
       const wBody = JSON.stringify({ event, payload, deliveredAt: now() });
       const signature = hook.secret ? await hmac(wBody, hook.secret) : "";
       const wHeaders: Record<string, string> = { "content-type": "application/json" };
@@ -1141,7 +1142,7 @@ async function dispatchWebhook(env: Env, event: string, payload: Record<string, 
       const doFire = async (attempt: number): Promise<void> => {
         try {
           // `redirect: "manual"` on purpose: the host was vetted when the hook was
-          // SAVED (isSafeWebhookUrl), and a followed redirect would re-target
+          // SAVED and re-vetted above (validWebhookUrl), and a followed redirect would re-target
           // the request after that check — a public host can 302 to
           // http://169.254.169.254/ or to a self-hosted box's loopback, which
           // is exactly the address class the save-time check refuses. A 3xx is
