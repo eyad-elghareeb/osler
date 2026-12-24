@@ -88,9 +88,14 @@ export async function ensureMediaToken(force = false): Promise<string | null> {
     try {
       let headers = contentRequestHeaders();
       let res = await fetch(`${apiUrl}/v1/media/token`, { method: "POST", headers, credentials: "omit" });
-      if (res.status === 401 && !headers.authorization) {
-        // No session and no usable credential: the media token is minted FROM
-        // one, so get the week-long guest credential first and ask again.
+      if (res.status === 401) {
+        // No usable credential: the media token is minted FROM one, so get
+        // the week-long guest credential first and ask again. This must run
+        // even when an Authorization header was sent — a signed-in tab whose
+        // session has expired carries a bearer the worker rejects, and
+        // skipping the fallback there left every content image on a bare,
+        // unauthenticated URL (401) while pack JSON recovered through its
+        // own guest-credential retry.
         await ensureGuestCredential(true);
         headers = contentRequestHeaders();
         res = await fetch(`${apiUrl}/v1/media/token`, { method: "POST", headers, credentials: "omit" });
@@ -150,7 +155,12 @@ function warmMediaToken(): void {
   if (warmStarted || typeof window === "undefined") return;
   warmStarted = true;
   installMediaErrorRetry();
-  void ensureMediaToken();
+  // A failed warm mint must not latch: the next content URL built after the
+  // failure (a later question's image, a reconnect) gets to try again
+  // instead of rendering bare URLs for the rest of the tab's life.
+  void ensureMediaToken().then((token) => {
+    if (!token) warmStarted = false;
+  });
 }
 
 function scheduleRefresh(): void {

@@ -7,6 +7,7 @@ import { contentToQuestions as poolContentToQuestions, countQuestions as poolCou
 import type { AnyContent, ContentImage, EngineType, ContentTreeNode, Exhibit, RubricItem } from "@/lib/osler/types";
 import { sessions, type SavedSession, type WrittenDraft, type HighlightItem } from "@/lib/osler/storage";
 import { resolveContentAsset } from "@/lib/osler/richtext";
+import { ensureMediaToken } from "@/lib/osler/media-token";
 import { cn } from "@/lib/utils";
 import { parseBinding, chordMatches } from "@/lib/osler/shortcuts";
 import { useLightbox } from "@/components/osler/lightbox-provider";
@@ -98,7 +99,39 @@ export function ContentImageFigure({
   const { openLightbox } = useLightbox();
   const [loadError, setLoadError] = React.useState(false);
   const [loaded, setLoaded] = React.useState(false);
-  const src = resolveContentAsset(img.src, category, path);
+  const [src, setSrc] = React.useState(() => resolveContentAsset(img.src, category, path));
+  const retriedRef = React.useRef(false);
+  // A new image (question navigation reuses this component) starts clean:
+  // fresh URL, fresh one-retry budget, no stale placeholder.
+  React.useEffect(() => {
+    retriedRef.current = false;
+    setLoadError(false);
+    setLoaded(false);
+    setSrc(resolveContentAsset(img.src, category, path));
+  }, [img.src, category, path]);
+
+  // The first error is usually a credential, not a missing file: the URL was
+  // built before a media token existed, or the token/session died since.
+  // The global media-token listener retries by rewriting the element's src,
+  // but replacing the <img> with the placeholder on that same error event
+  // unmounted it before the retry could land, so one transient 401 hid the
+  // image for the rest of the question. Mint once, rebuild the URL, and only
+  // show the placeholder when the retry fails too.
+  const handleError = () => {
+    if (retriedRef.current) {
+      setLoadError(true);
+      return;
+    }
+    retriedRef.current = true;
+    void ensureMediaToken(true).then(() => {
+      const next = resolveContentAsset(img.src, category, path);
+      if (next && next !== src) {
+        setSrc(next);
+      } else {
+        setLoadError(true);
+      }
+    });
+  };
 
   return (
     <figure key={img.src} className="m-0">
@@ -118,7 +151,7 @@ export function ContentImageFigure({
             loading="lazy"
             decoding="async"
             onLoad={() => setLoaded(true)}
-            onError={() => setLoadError(true)}
+            onError={handleError}
             onClick={(e) => {
               e.stopPropagation();
               if (onOpenExhibit) {
