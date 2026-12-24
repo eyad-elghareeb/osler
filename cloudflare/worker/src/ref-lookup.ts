@@ -1,3 +1,6 @@
+import { readR2JsonMemo } from "./caching";
+import { packIdFromContentPath } from "./entitlements";
+
 /**
  * Exact-number lookup: what "1042" in a search box means.
  *
@@ -99,34 +102,20 @@ export interface RefLookupOptions {
   blockedPacks?: Set<string>;
 }
 
-interface ObjectRead {
-  status: "ok" | "missing" | "error";
-  text?: string;
-}
-
-async function readObject(env: any, key: string): Promise<ObjectRead> {
-  if (!env?.CONTENT) return { status: "error" };
-  try {
-    const obj = await env.CONTENT.get(key);
-    if (!obj) return { status: "missing" };
-    return { status: "ok", text: await obj.text() };
-  } catch {
-    return { status: "error" };
-  }
-}
-
-/** `path → { uid, title }` from one category manifest, or null when unreadable. */
+/** `path → { uid, title }` from one category manifest, or null when unreadable.
+ *  The raw manifest comes through the shared R2 JSON memo: a typed number
+ *  used to re-read (and re-parse) every category manifest on every lookup,
+ *  on top of the qid indexes below. The memo holds the raw document only;
+ *  the withdrawal and paid checks still run per lookup on top of it, and a
+ *  publish clears it in the publishing isolate (30s TTL elsewhere — the
+ *  same window the unversioned manifest edge cache already allows). */
 async function packTitles(env: any, category: string): Promise<Map<string, { uid: string; title: string }> | null> {
-  const read = await readObject(env, `content-manifests/${category}/manifest.json`);
-  if (read.status === "error") return null;
+  const read = await readR2JsonMemo(env, `content-manifests/${category}/manifest.json`);
+  if (read.status === "error" || read.status === "throttled") return null;
   const out = new Map<string, { uid: string; title: string }>();
   if (read.status === "missing") return out;
-  let manifest: any;
-  try {
-    manifest = JSON.parse(read.text ?? "");
-  } catch {
-    return null;
-  }
+  const manifest: any = read.parsed;
+  if (!manifest || typeof manifest !== "object") return null;
   const walk = (nodes: any[]) => {
     for (const node of Array.isArray(nodes) ? nodes : []) {
       const files = Array.isArray(node?.files) ? node.files.filter((f: unknown) => typeof f === "string") : [];
@@ -157,46 +146,51 @@ export async function lookupRef(env: any, options: RefLookupOptions): Promise<Re
   const wantTickets = input.kind !== "question";
 
   if (wantQuestions) {
-    for (const category of options.categories) {
-      const read = await readObject(env, `content-files/${category}/qid-index.json`);
-      if (read.status === "error") {
-        incomplete = true;
-        continue;
-      }
-      if (read.status === "missing") continue;
-      let entries: Record<string, unknown>;
-      try {
-        const parsed = JSON.parse(read.text ?? "");
-        entries = parsed && typeof parsed.entries === "object" && parsed.entries ? parsed.entries : {};
-      } catch {
-        incomplete = true;
-        continue;
-      }
-      const key = String(input.number);
-      const hit = entries[key];
-      if (!Array.isArray(hit) || hit.length !== 2) continue;
+    // Categories in parallel, through the R2 JSON memo: the sequential
+    // loop paid one R2 get per category per typed number (three gets,
+    // serialised, before the manifest read on a hit), so a class typing
+    // question numbers billed 3N reads for one shared index document.
+    const perCategory = await Promise.all(options.categories.map(async (category) => {
+      const found: RefQuestion[] = [];
+      const read = await readR2JsonMemo(env, `content-files/${category}/qid-index.json`);
+      if (read.status === "error" || read.status === "throttled") return { found, incomplete: true };
+      if (read.status === "missing") return { found, incomplete: false };
+      const parsed: any = read.parsed;
+      if (!parsed || typeof parsed !== "object") return { found, incomplete: true };
+      const entries: Record<string, unknown> =
+        parsed.entries && typeof parsed.entries === "object" ? parsed.entries : {};
+      const hit = entries[String(input.number)];
+      if (!Array.isArray(hit) || hit.length !== 2) return { found, incomplete: false };
       const [path, itemId] = hit as [unknown, unknown];
-      if (typeof path !== "string" || typeof itemId !== "string") continue;
+      if (typeof path !== "string" || typeof itemId !== "string") return { found, incomplete: false };
       const packs = await packTitles(env, category);
-      if (!packs) {
-        incomplete = true;
-        continue;
-      }
+      if (!packs) return { found, incomplete: true };
       const pack = packs.get(path);
       // A pack the manifest no longer lists is withdrawn: the index can lag,
       // the manifest cannot, and a withdrawn question is not a hit.
-      if (!pack) continue;
-      if (options.blockedPacks?.has(pack.uid)) continue;
-      questions.push({
+      if (!pack) return { found, incomplete: false };
+      // Blocked packs are named by pack id (`category/first-folder`, what
+      // blockedPacksFor returns), not by uid — comparing the uid alone let
+      // a paid pack's title and path through whenever the two differed.
+      const packId = packIdFromContentPath(`${category}/${path}`);
+      if (options.blockedPacks?.has(pack.uid) || (packId && options.blockedPacks?.has(packId))) {
+        return { found, incomplete: false };
+      }
+      found.push({
         kind: "question",
         category,
         packUid: pack.uid,
         packTitle: pack.title,
         path,
         itemId,
-        qid: key,
+        qid: String(input.number),
         number: input.number,
       });
+      return { found, incomplete: false };
+    }));
+    for (const part of perCategory) {
+      questions.push(...part.found);
+      if (part.incomplete) incomplete = true;
     }
   }
 

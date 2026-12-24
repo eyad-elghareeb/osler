@@ -19,7 +19,7 @@
  * are gated on Data Saver.
  */
 const CLAIM =
-  "source: public/_headers as written, with its blocks merged in file order by this script's own simulation, plus the cache-policy strings in src/sw.ts, src/lib/osler/precache.ts, src/components/osler/app-shell.tsx and src/components/osler/lazy-tools.tsx as written";
+  "source: public/_headers as written, with its blocks merged in file order by this script's own simulation, plus the cache-policy strings in src/sw.ts, src/lib/osler/precache.ts, src/lib/osler/cloud.ts, src/lib/osler/content-edits.ts, src/components/osler/app-shell.tsx and src/components/osler/lazy-tools.tsx as written";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -165,6 +165,30 @@ check(
 check(
   precache.includes("isDataSaverConnection()"),
   "the precache chunk sweep uses the same Data Saver gate",
+);
+// A no-store answer (paid pack bytes, the reader-filtered manifest and
+// announcements) must never enter a SW cache: Cache API put does not
+// enforce no-store for a service worker, so every write path refuses it
+// and every read path treats a stored copy as a miss. Pin the guard's
+// presence on each path, because dropping one re-opens the leak silently.
+check(
+  sw.includes("function isNeverStore") && sw.includes('res.headers.get("x-osler-paid") === "1"'),
+  "the SW recognises never-store answers (no-store / x-osler-paid)",
+);
+check(
+  (sw.match(/isNeverStore\(/g) ?? []).length >= 10,
+  "every SW cache write/read path consults the never-store guard",
+  `occurrences=${(sw.match(/isNeverStore\(/g) ?? []).length}`,
+);
+const cloud = read("src/lib/osler/cloud.ts");
+check(
+  cloud.includes("healthInFlight") && cloud.includes("questionStatsInFlight"),
+  "login health questions and peer-stats reads coalesce in flight",
+);
+const contentEdits = read("src/lib/osler/content-edits.ts");
+check(
+  contentEdits.includes('"If-None-Match": editFeedValidator.etag'),
+  "the edit-event poll replays its validator for a bodyless 304",
 );
 
 if (failures.length) {

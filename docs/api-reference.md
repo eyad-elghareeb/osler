@@ -134,7 +134,7 @@ Every JSON response includes the following security headers:
 `Cache-Control` is set to:
 
 - `no-store` — for all authenticated responses, `/v1/auth/username-available`, and all error responses.
-- `public, max-age=60` — for `GET /v1/health`, `GET /v1/config`, `GET /v1/curriculum` and the public content endpoints' JSON/Markdown responses. The config/curriculum/content-version responses also carry a weak `ETag`, so a revalidation with `If-None-Match` answers `304` instead of re-sending the document.
+- `public, max-age=60` — for `GET /v1/health`, `GET /v1/cohorts`, `GET /v1/config`, `GET /v1/curriculum` and the public content endpoints' JSON/Markdown responses. The health/cohorts/config/curriculum/content-version responses also carry a weak `ETag`, so a revalidation with `If-None-Match` answers `304` instead of re-sending the document, and the first four are held in the Worker's edge cache (Cache API, canonical cohort-scoped keys, misses coalesced) so a boot herd costs one origin read per PoP per minute. `HEAD` mirrors `GET` headers with no body on health/cohorts/config/curriculum/content-version.
 - `public, max-age=86400, immutable` — for the public content endpoints' non-JSON/Markdown assets (images, PDFs, video, CSS/JS).
 
 **CORP exception:** the public content endpoints (`/v1/content/*`, `/v1/content-manifests/*`) override `Cross-Origin-Resource-Policy` to `cross-origin` (the default is `same-origin`) so the Pages site — a different origin — can read R2-backed content. All other endpoints keep `CORP: same-origin`.
@@ -278,7 +278,7 @@ Public endpoints do not require a bearer token. Several (register, login, reset)
 Liveness probe and feature-capability advertisement. Used by the frontend at boot to decide which sign-in options to show.
 
 - **Auth**: none
-- **Cache**: `Cache-Control: public, max-age=60` — safe to cache at the edge and in the browser for 60 seconds.
+- **Cache**: `Cache-Control: public, max-age=60` with a weak `ETag`; held in the Worker's edge cache for 60 seconds (the handler still runs on a hit, so it still proves the Worker is up — only the config read behind `emailCodeEnabled` is skipped) and a matching `If-None-Match` answers `304`.
 - **Rate limit**: none
 
 #### Query parameters

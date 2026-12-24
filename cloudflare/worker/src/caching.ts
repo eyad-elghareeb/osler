@@ -303,8 +303,108 @@ export async function readConfigForRequest<T = Record<string, unknown>>(env: Cac
  *  Scoped to the publishing cohort: the default cohort's keys are the bare
  *  paths they have always been, a named cohort's are under `/c/<cohort>/`. */
 export async function purgePublishedCache(categories: readonly string[], cohort?: string, defaultCohort?: string, semester?: string | null): Promise<void> {
+  // The in-isolate R2 JSON memo below holds the same manifests this purge
+  // evicts from the edge; dropping it here means the publishing isolate
+  // never answers a post-publish read from its pre-publish copy. Other
+  // isolates are bounded by the memo TTL, exactly like the per-colo edge
+  // entries this purge cannot reach.
+  clearR2JsonMemo();
   const paths = ["/v1/content-version", ...categories.map((c) => `/v1/content-manifests/${c}/manifest.json`)];
   await Promise.all(paths.map((p) => caches.default.delete(canonicalCacheKey(p, cohort, defaultCohort, semester)).catch(() => {})));
+}
+
+/* ── Memoised R2 JSON documents ──────────────────────────────────────────
+ * Some R2 documents are read on paths that cannot use the shared edge
+ * cache: a manifest on an instance that sells packs is filtered per
+ * reader, so the route bypassed every cache and paid one R2 get + one
+ * JSON.parse per student per hub load; the qid index and the manifest
+ * behind a typed reference were re-read (sequentially, per category) on
+ * every lookup; the edit-event feed re-read a manifest per poll to map
+ * pack uids to paths. What those paths may share is the RAW document —
+ * never a reader's filtered answer — so the raw text and its parse are
+ * memoised per isolate, keyed by cohort/semester scope, and every
+ * reader-specific filter still runs per request on top of it.
+ *
+ * Freshness: the TTL matches the unversioned-manifest edge TTL (30s), a
+ * publish clears the memo in the publishing isolate (purgePublishedCache
+ * above), and a versioned caller passes its `?v=` as the slot, so a
+ * pre-publish copy can never answer a post-publish stamp — the first
+ * request carrying the new stamp misses and re-reads R2. A missing
+ * object is memoised too (an unconfigured category must not bill an R2
+ * read per poll); a FAILED read is not, and stays distinguishable from
+ * missing, because "could not read" must never read as "not published".
+ * Callers share the parsed object: treat it as read-only. */
+export const R2_JSON_MEMO_TTL_MS = 30_000;
+/** Documents larger than this are served but never held in isolate memory. */
+export const R2_JSON_MEMO_MAX_BYTES = 8 * 1024 * 1024;
+
+export type R2JsonRead =
+  | { status: "ok"; text: string; parsed: unknown; etag: string | null; memoHit: boolean }
+  | { status: "missing"; memoHit: boolean }
+  | { status: "error" }
+  | { status: "throttled" };
+
+const r2JsonMemo = new Map<string, { read: R2JsonRead; expires: number }>();
+let r2JsonGeneration = 0;
+
+/** Drop every memoised R2 JSON document (publish, tests). */
+export function clearR2JsonMemo(): void {
+  r2JsonGeneration += 1;
+  r2JsonMemo.clear();
+}
+
+export async function readR2JsonMemo(
+  env: CacheEnv,
+  key: string,
+  opts: { slot?: string; ttlMs?: number; allowMiss?: () => boolean } = {},
+): Promise<R2JsonRead> {
+  const scope = memoScopeId(env);
+  const memoKey = `${scope}|r2json:${key}|${opts.slot ?? ""}`;
+  const hit = r2JsonMemo.get(memoKey);
+  if (hit && Date.now() < hit.expires) {
+    return { ...hit.read, memoHit: true } as R2JsonRead;
+  }
+  // A memo hit costs no R2 read, so it is not metered — the same rule as
+  // an edge hit. Only the caller that would pay for the miss is charged,
+  // through allowMiss; a throttled miss reads nothing.
+  const generation = r2JsonGeneration;
+  const flightKey = `${memoKey}|g${generation}`;
+  if (!inFlight.has(flightKey) && opts.allowMiss && !opts.allowMiss()) return { status: "throttled" };
+  return coalesce(flightKey, async (): Promise<R2JsonRead> => {
+    const filled = r2JsonMemo.get(memoKey);
+    if (filled && Date.now() < filled.expires) {
+      return { ...filled.read, memoHit: true } as R2JsonRead;
+    }
+    if (!env.CONTENT) return { status: "error" };
+    let read: R2JsonRead;
+    try {
+      const obj = await env.CONTENT.get(key);
+      if (!obj) {
+        read = { status: "missing", memoHit: false };
+      } else {
+        const text = await obj.text();
+        let parsed: unknown = null;
+        try { parsed = JSON.parse(text); } catch { /* served raw by callers that can */ }
+        read = {
+          status: "ok",
+          text,
+          parsed,
+          etag: quotedEtag((obj as unknown as { etag?: unknown }).etag),
+          memoHit: false,
+        };
+        if (text.length > R2_JSON_MEMO_MAX_BYTES) return read;
+      }
+    } catch {
+      return { status: "error" };
+    }
+    // A publish during the read must not let the pre-publish copy land
+    // with a fresh TTL (same generation rule as the config memo).
+    if (generation === r2JsonGeneration) {
+      if (r2JsonMemo.size > 64) r2JsonMemo.clear();
+      r2JsonMemo.set(memoKey, { read, expires: Date.now() + (opts.ttlMs ?? R2_JSON_MEMO_TTL_MS) });
+    }
+    return read;
+  });
 }
 
 /* ── Conditional requests ─────────────────────────────────────────────────
@@ -390,11 +490,35 @@ export async function servePublicMetadata(input: {
     if (cached) return { response: notModifiedIfMatches(ifNoneMatch, cached) ?? cached, hit: true };
   } catch { /* edge cache is optional */ }
   if (!allowMiss()) return null;
-  const response = await load();
+  // Coalesce the miss: a cold PoP answering a boot herd used to run the
+  // load (config read + curriculum merge, the cohorts registry queries)
+  // once per concurrent request, because the edge entry only exists
+  // after the first load lands. Waiters share that one load and each
+  // clones its response; the shared original is never consumed. A
+  // rejection is shared by the burst and never cached (see coalesce).
+  const loaded = await coalesce(`public-meta|${key.url}`, load);
+  const response = loaded.clone();
   if (cache && response.ok) {
     waitUntil(cache.put(key, response.clone()).catch(() => {}));
   }
   // Cache the full body above even when this caller only needs the 304:
   // the next reader may hold no validator at all.
   return { response: (response.ok && notModifiedIfMatches(ifNoneMatch, response)) || response, hit: false };
+}
+
+/* ── Range slices in the Cache API ───────────────────────────────────────
+ * The Cache API refuses a 206 response outright ("Cannot cache response
+ * to a range request"), so a slice stored as the 206 it was served as
+ * silently never lands — the content route's slice cache was exactly
+ * that shape, and every repeat seek paid the ranged R2 get it existed
+ * to avoid. A slice is therefore stored as a 200 carrying the same
+ * headers (Content-Range included) under its range key, and a hit is
+ * re-stated as the 206 the player asked for. The key names the exact
+ * range, so the stored 200 can only ever answer that range. */
+export function storableRangeSlice(response: Response): Response {
+  return new Response(response.body, { status: 200, headers: response.headers });
+}
+
+export function rangeSliceHit(cached: Response): Response {
+  return new Response(cached.body, { status: 206, headers: cached.headers });
 }

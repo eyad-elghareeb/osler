@@ -159,7 +159,9 @@ function withWireSanitizer<T extends object>(plugin: T): T & {
       return kept ? sanitizeWireResponse(kept) : null;
     },
     async cachedResponseWillBeUsed(args: { cachedResponse?: Response }) {
-      return args.cachedResponse ? sanitizeWireResponse(args.cachedResponse) : undefined;
+      const inner = (plugin as { cachedResponseWillBeUsed?: (a: { cachedResponse?: Response }) => Promise<Response | undefined> }).cachedResponseWillBeUsed;
+      const kept = inner ? await inner(args) : args.cachedResponse;
+      return kept ? sanitizeWireResponse(kept) : undefined;
     },
   };
 }
@@ -200,9 +202,27 @@ const guestKeyStrip = {
   },
 };
 
+/** A response the origin marked never-store: paid pack bytes and the
+ *  reader-filtered manifest/announcements answers all carry
+ *  `private, no-store` (paid bytes also `x-osler-paid: 1`) precisely so
+ *  no cache may keep them past the entitlement check that produced
+ *  them. The Cache API does not enforce that for a service worker —
+ *  `cache.put` happily stores a no-store response — so every write path
+ *  here must refuse it explicitly, and every read path must treat an
+ *  entry an older worker already stored as a miss (and drop it), or a
+ *  revoked grant / the next user on a shared device keeps reading the
+ *  paid pack offline. */
+function isNeverStore(res: Response): boolean {
+  if (res.headers.get("x-osler-paid") === "1") return true;
+  const cc = res.headers.get("cache-control") ?? "";
+  return /(?:^|,)\s*no-store\b/.test(cc);
+}
+
 const cacheableResponse = withWireSanitizer({
   cacheWillUpdate: async ({ response }: { response?: Response }) =>
-    response?.status === 200 ? response : null,
+    response?.status === 200 && !isNeverStore(response) ? response : null,
+  cachedResponseWillBeUsed: async ({ cachedResponse }: { cachedResponse?: Response }) =>
+    cachedResponse && isNeverStore(cachedResponse) ? undefined : cachedResponse,
 });
 // Thumbnails load via <img> (no-cors), so cross-origin posters arrive as
 // opaque responses with status 0 — the strict rule above would never cache
@@ -211,7 +231,9 @@ const cacheableResponse = withWireSanitizer({
 // onError path, so VideoThumb's fallback chain keeps working.
 const cacheableImageResponse = withWireSanitizer({
   cacheWillUpdate: async ({ response }: { response?: Response }) =>
-    response?.status === 200 || response?.status === 0 ? response : null,
+    (response?.status === 200 || response?.status === 0) && response && !isNeverStore(response) ? response : null,
+  cachedResponseWillBeUsed: async ({ cachedResponse }: { cachedResponse?: Response }) =>
+    cachedResponse && isNeverStore(cachedResponse) ? undefined : cachedResponse,
 });
 
 // Shared by both content fallbacks below: one registry, one 180-entry /
@@ -561,7 +583,7 @@ const runtimeCaching: RuntimeCaching[] = [
           if (isRsc && (res.headers.get("content-type") ?? "").includes("text/html")) return;
           // Never persist redirects / error shells; store a clean copy of a
           // followed redirect so the cached entry can be replayed to Safari.
-          if (isUnusableForCache(res)) return;
+          if (isUnusableForCache(res) || isNeverStore(res)) return;
           await pageCache.put(key, await cleanResponse(res.clone()));
           await trimPageCache(pageCache);
         } catch {
@@ -694,6 +716,12 @@ const runtimeCaching: RuntimeCaching[] = [
       const runtimeCache = await caches.open(CONTENT_RUNTIME_CACHE);
 
       let explicit = await contentCache.match(contentCacheKey(request));
+      if (explicit && isNeverStore(explicit)) {
+        // Stored by an older worker that ignored no-store: drop it and
+        // fall through to the network, where the entitlement check runs.
+        await contentCache.delete(contentCacheKey(request)).catch(() => undefined);
+        explicit = undefined;
+      }
       // Exact match only. An older ?v= entry for the same pathname must NOT
       // satisfy a newer stamp: after a publish the request carries the new
       // stamp, and serving the superseded bytes as current would have a
@@ -715,6 +743,10 @@ const runtimeCaching: RuntimeCaching[] = [
       if (url.searchParams.has("v")) {
         for (const cache of [contentCache, runtimeCache]) {
           const hit = await cache.match(contentCacheKey(request));
+          if (hit && isNeverStore(hit)) {
+            await cache.delete(contentCacheKey(request)).catch(() => undefined);
+            continue;
+          }
           if (hit) return sanitizeWireResponse(hit);
         }
       }
@@ -726,7 +758,9 @@ const runtimeCaching: RuntimeCaching[] = [
         // Offline with a moved ?v= stamp or network error: serve cached copy
         for (const cache of [contentCache, runtimeCache]) {
           const hit = await cache.match(request, { ignoreSearch: true, ignoreVary: true });
-          if (hit) return sanitizeWireResponse(hit);
+          // Offline is not an entitlement: a never-store copy an older
+          // worker kept must not become the offline answer.
+          if (hit && !isNeverStore(hit)) return sanitizeWireResponse(hit);
         }
         throw err;
       }
@@ -937,7 +971,7 @@ async function precacheAppShell(client: Client | null, urls: string[]) {
         if (existing) continue;
       }
       const res = await fetch(u.href, { cache: immutable ? "default" : "no-store" }).then(cleanResponse);
-      if (res.ok && !isUnusableForCache(res)) {
+      if (res.ok && !isUnusableForCache(res) && !isNeverStore(res)) {
         // Same keyspace rule as the fetch handler: flight payloads are keyed
         // by canonical pathname + `__rsc` marker (query-independent, see
         // rscKey), route shells by canonical pathname, everything else
@@ -1041,7 +1075,9 @@ async function precacheContent(
       // downloaded in full (tens of MB on a figure-heavy bank pack) every time.
       // Unversioned URLs are deliberately NOT skipped: they carry no stamp, so
       // a cached copy could predate a publish and must keep revalidating.
-      if (u.searchParams.has("v") && (await cache.match(contentKeyUrl(u)))) {
+      const heldExact = u.searchParams.has("v") ? await cache.match(contentKeyUrl(u)) : undefined;
+      if (heldExact && isNeverStore(heldExact)) await cache.delete(contentKeyUrl(u)).catch(() => undefined);
+      if (heldExact && !isNeverStore(heldExact)) {
         cachedByPath.set(u.pathname, [new Request(contentKeyUrl(u))]);
         results.push({ url, ok: true });
         done++;
@@ -1052,11 +1088,14 @@ async function precacheContent(
       }
       const superseded = cachedByPath.get(u.pathname) ?? [];
       const res = await fetchWithTimeout(url, CONTENT_TIMEOUT_MS);
-      if (!res.ok) {
+      if (!res.ok || isNeverStore(res)) {
         // Fetch BEFORE evicting: a publish re-stamps `?v=`, and dropping the
         // previous copy first meant a failed refresh destroyed the pack the
         // user already had offline. Two copies per pathname is the temporary
-        // cost of never losing a working download.
+        // cost of never losing a working download. A never-store answer
+        // (paid pack bytes) is refused the same way: it must not persist
+        // past the entitlement check, so the pack does not register as
+        // downloaded and every read goes back through the gate.
         results.push({ url, ok: false, status: res.status });
       } else {
         await Promise.all(superseded.map((key) => cache.delete(key)));
