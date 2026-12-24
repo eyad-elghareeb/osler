@@ -147,6 +147,8 @@ export function UsersTable() {
   const [total, setTotal] = useState(0);
   const [guests, setGuests] = useState<AdminGuest[]>([]);
   const [guestTotal, setGuestTotal] = useState(0);
+  const [guestPage, setGuestPage] = useState(1);
+  const [guestLoading, setGuestLoading] = useState(false);
   const [page, setPage] = useState(1);
   const [q, setQ] = useState("");
   const [debouncedQ, setDebouncedQ] = useState("");
@@ -173,16 +175,20 @@ export function UsersTable() {
   // A hand-edited localStorage value (0, negative, NaN) would otherwise reach
   // the API as `limit` and break pagination math below.
   const pageSize = Number.isFinite(rawPageSize) && rawPageSize > 0 ? Math.min(100, Math.floor(rawPageSize)) : 25;
-  React.useEffect(() => { setPage(1); }, [pageSize]);
+  React.useEffect(() => { setPage(1); setGuestPage(1); }, [pageSize]);
   // After deleting the last row on a page, totalPages shrinks — clamp the
   // page back into range so the view doesn't strand on an empty page.
   React.useEffect(() => {
     if (total > 0 && (page - 1) * pageSize >= total) setPage(Math.max(1, Math.ceil(total / pageSize)));
   }, [total, page, pageSize]);
 
+  React.useEffect(() => {
+    if (guestTotal > 0 && (guestPage - 1) * pageSize >= guestTotal) setGuestPage(Math.max(1, Math.ceil(guestTotal / pageSize)));
+  }, [guestTotal, guestPage, pageSize]);
+
   // Debounce search
   useEffect(() => {
-    const t = setTimeout(() => { setDebouncedQ(q); setPage(1); }, 350);
+    const t = setTimeout(() => { setDebouncedQ(q); setPage(1); setGuestPage(1); }, 350);
     return () => clearTimeout(t);
   }, [q]);
 
@@ -206,9 +212,11 @@ export function UsersTable() {
     (filters.hasKey !== undefined ? 1 : 0) +
     (filters.verified !== undefined ? 1 : 0);
 
+  const guestPageRef = React.useRef(1);
+  guestPageRef.current = guestPage;
   const load = useCallback(() => {
     setLoading(true);
-    adminApi.users(page, debouncedQ, filters, pageSize)
+    adminApi.users(page, debouncedQ, filters, pageSize, guestPageRef.current)
       .then((r) => { setUsers(r.users); setTotal(r.total); setGuests(r.guests ?? []); setGuestTotal(r.guestTotal ?? 0); setFailed(false); })
       .catch((err) => {
         setFailed(true);
@@ -221,6 +229,14 @@ export function UsersTable() {
     if (!primed) return;
     load();
   }, [load, primed]);
+
+  const loadGuests = useCallback((nextGuestPage: number) => {
+    setGuestLoading(true);
+    adminApi.users(page, debouncedQ, filters, pageSize, nextGuestPage, true)
+      .then((r) => { setGuests(r.guests ?? []); setGuestTotal(r.guestTotal ?? 0); setGuestPage(r.guestPage ?? nextGuestPage); })
+      .catch((err) => toast({ title: t("admin.toast.failedLoadUsers"), description: errText(err), variant: "destructive" }))
+      .finally(() => setGuestLoading(false));
+  }, [page, debouncedQ, filters, pageSize, t, toast]);
 
   useAutoPrime(() => setPrimed(true));
   if (!primed || failed) {
@@ -539,7 +555,7 @@ export function UsersTable() {
 
       {/* Guests — local-only sessions reported by name (no account, no
           actions). Shown whenever any guest has reported presence. */}
-      {guests.length > 0 && (
+      {guestTotal > 0 && (
         <div className="mt-6">
           <SectionHeading icon={UserRound}>
             {t("admin.users.guestsCount", { n: String(guestTotal) })}
@@ -572,6 +588,22 @@ export function UsersTable() {
               </Motion.div>
             ))}
           </div>
+          {guestTotal > pageSize && (
+            <div className="mt-4 flex items-center justify-center gap-2">
+              <Button variant="outline" size="iconSm" className="size-11 sm:size-9" onClick={() => { haptic("selection"); loadGuests(Math.max(1, guestPage - 1)); }} disabled={guestPage === 1 || guestLoading} aria-label={t("common.previous")}>
+                <ChevronLeft className={cn("size-4", rtl && "rtl-flip-x")} />
+              </Button>
+              <span className="text-sm text-muted-foreground tabular-nums">
+                <span className="hidden sm:inline">
+                  {t("admin.users.showing", { from: String((guestPage - 1) * pageSize + 1), to: String(Math.min(guestTotal, guestPage * pageSize)), n: String(guestTotal) })}
+                </span>
+                <span className="sm:hidden">{guestPage} / {Math.ceil(guestTotal / pageSize)}</span>
+              </span>
+              <Button variant="outline" size="iconSm" className="size-11 sm:size-9" onClick={() => { haptic("selection"); loadGuests(Math.min(Math.ceil(guestTotal / pageSize), guestPage + 1)); }} disabled={guestPage >= Math.ceil(guestTotal / pageSize) || guestLoading} aria-label={t("common.next")}>
+                <ChevronRight className={cn("size-4", rtl && "rtl-flip-x")} />
+              </Button>
+            </div>
+          )}
         </div>
       )}
 

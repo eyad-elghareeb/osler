@@ -924,7 +924,10 @@ function parseAuditDetail(raw: unknown): unknown {
         // parameter existed, and it still does.
         cohort: adminCohortScope(cohortOf(env), url.searchParams.get("cohort"), "users.cohort_id"),
       });
-      const [rows, total] = await Promise.all([
+      // Guest pagination refetches guests alone; skipping the account
+      // queries keeps a guest page turn from re-reading the users list.
+      const guestsOnly = url.searchParams.get("guestsOnly") === "1";
+      const [rows, total] = guestsOnly ? [{ results: [] }, { n: 0 }] as const : await Promise.all([
         // The list carries the scopes for the same reason: a content admin is a
         // scope row, and the panel must not list them as students. The fallback
         // is the pre-migration shape.
@@ -944,13 +947,18 @@ function parseAuditDetail(raw: unknown): unknown {
       // a 500.
       let guests: Array<{ aid: string; displayName: string; firstSeenAt: number; lastSeenAt: number; answers: number }> = [];
       let guestTotal = 0;
+      // Guests paginate independently of the account list: their own page,
+      // page size defaulting to the account page size.
+      const guestPage = clampInt(url.searchParams.get("guestPage"), 1, 100000);
+      const guestLimit = clampPageSize(url.searchParams.get("guestLimit"), limit);
+      const guestOffset = (guestPage - 1) * guestLimit;
       try {
         const guestQ = (url.searchParams.get("q") || "").trim();
         const like = guestQ ? `%${escapeLike(guestQ)}%` : null;
         const where = like ? "WHERE display_name LIKE ? ESCAPE '\\' " : "";
         const binds: unknown[] = like ? [like] : [];
         const [grows, gtotal] = await Promise.all([
-          env.DB.prepare(`SELECT aid, display_name, first_seen_at, last_seen_at FROM guest_presence ${where}ORDER BY last_seen_at DESC LIMIT 100`).bind(...binds).all(),
+          env.DB.prepare(`SELECT aid, display_name, first_seen_at, last_seen_at FROM guest_presence ${where}ORDER BY last_seen_at DESC, aid LIMIT ? OFFSET ?`).bind(...binds, guestLimit, guestOffset).all(),
           env.DB.prepare(`SELECT COUNT(*) as n FROM guest_presence ${where}`).bind(...binds).first<{ n: number }>(),
         ]);
         const growsResults = ((grows as any).results || []) as Array<{ aid: string; display_name: string; first_seen_at: number; last_seen_at: number }>;
@@ -970,7 +978,7 @@ function parseAuditDetail(raw: unknown): unknown {
       } catch {
         // migration 0005 not applied yet — guests stay empty
       }
-      return json({ users: ((rows.results as any[]) || []).map(adminPublicUser), total: (total as any)?.n ?? 0, page, limit, guests, guestTotal }, 200, origin, log);
+      return json({ users: ((rows.results as any[]) || []).map(adminPublicUser), total: (total as any)?.n ?? 0, page, limit, guests, guestTotal, guestPage, guestLimit }, 200, origin, log);
     }
     const sessionsMatch = path.match(/^\/v1\/admin\/users\/([^/]+)\/sessions$/);
     if (sessionsMatch && request.method === "GET") {
