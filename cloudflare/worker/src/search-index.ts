@@ -771,12 +771,19 @@ async function deletePackDocs(db: D1Database, cohort: string, semester: string, 
     .all<{ id: number }>();
   const rows = ids.results ?? [];
   if (!rows.length) return;
+  // FTS rows first, the documents last, once: deleting the documents in the
+  // first chunk (as before, repeated in every chunk) meant a mid-delete
+  // failure left orphan FTS rows that a retry could no longer find, because
+  // the retry's id lookup reads search_docs. This order keeps a failed
+  // delete retryable and drops the redundant per-chunk statement.
   for (let i = 0; i < rows.length; i += BATCH_SIZE) {
     const chunk = rows.slice(i, i + BATCH_SIZE);
-    const statements = chunk.map((r) => db.prepare(`DELETE FROM search_fts WHERE rowid = ?`).bind(r.id));
-    statements.push(db.prepare(`DELETE FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ? AND pack_uid = ?`).bind(cohort, ...semesterBinds, category, packUid));
-    await db.batch(statements);
+    await db.batch(chunk.map((r) => db.prepare(`DELETE FROM search_fts WHERE rowid = ?`).bind(r.id)));
   }
+  await db
+    .prepare(`DELETE FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ? AND pack_uid = ?`)
+    .bind(cohort, ...semesterBinds, category, packUid)
+    .run();
 }
 
 /**
@@ -822,6 +829,9 @@ async function insertPackDocs(
   void packUid;
   for (let i = 0; i < docs.length; i += BATCH_SIZE) {
     const chunk = docs.slice(i, i + BATCH_SIZE);
+    // foldText is pure; the title fold feeds both search_docs.title_fold and
+    // the FTS title column, so compute it once per document, not twice.
+    const titleFolds = chunk.map((doc) => foldText(doc.title));
     const insert = db
       .prepare(
         `INSERT INTO search_docs
@@ -829,7 +839,7 @@ async function insertPackDocs(
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
     const results = await db.batch(
-      chunk.map((doc) =>
+      chunk.map((doc, index) =>
         insert.bind(
           scopedDocKey(cohort, semester, doc.docKey),
           doc.kind,
@@ -842,7 +852,7 @@ async function insertPackDocs(
           doc.itemIndex,
           doc.lang,
           doc.title,
-          foldText(doc.title),
+          titleFolds[index],
           doc.snippet,
           nowMs,
         ),
@@ -853,7 +863,7 @@ async function insertPackDocs(
     const fts = db.prepare(`INSERT INTO search_fts (rowid, title, body) VALUES (?, ?, ?)`);
     const ftsResults = await db.batch(
       chunk.map((doc, index) =>
-        fts.bind(ids[index] || null, foldText(doc.title), indexText(`${doc.title} ${doc.body}`)),
+        fts.bind(ids[index] || null, titleFolds[index], indexText(`${doc.title} ${doc.body}`)),
       ),
     );
     // A statement that silently did nothing would leave a document with no
