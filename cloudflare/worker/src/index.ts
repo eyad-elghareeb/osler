@@ -112,6 +112,7 @@ import { CONTENT_ANALYTICS_EDGE_TTL_S, ADMIN_ANALYTICS_EDGE_TTL_S, matchCachedAd
 import {
   bumpCachedDailyCounter,
   bumpDailyCounter,
+  bumpDailyCounters,
   dailyCounterBumpStmt,
   dailyWriteCountOk,
   readDailyCounter,
@@ -2886,15 +2887,26 @@ export default {
         }
         try {
           const t = now();
-          await env.DB.prepare(
-            "INSERT INTO guest_presence (aid, display_name, first_seen_at, last_seen_at, report_count) VALUES (?, ?, ?, ?, 1) ON CONFLICT(aid) DO UPDATE SET display_name = excluded.display_name, last_seen_at = excluded.last_seen_at, report_count = report_count + 1"
-          ).bind(aid, displayName, t, t).run();
-          // The counters live in the telemetry database, which is a different
-          // D1 binding on a sharded instance — so they cannot ride the upsert's
-          // batch. Best-effort, like the row itself.
-          await bumpDailyCounter(env, presenceBudget, 1);
-          await bumpDailyCounter(env, "unauth", 1);
-          await bumpDailyCounter(env, "guest_presence", 1);
+          // The client throttles to ~once/day per device, but nothing on
+          // the server did: every repeat POST billed the presence row,
+          // its index and three counter bumps (~5 rows), so one guest
+          // credential could spend its whole 3,000/day budget - 15,000
+          // billed rows - re-reporting the same name. The upsert is
+          // conditional on the name changing or the row being 12h old
+          // (the client's daily report always lands past that), and the
+          // counters are charged only when a row actually wrote.
+          const written = await env.DB.prepare(
+            `INSERT INTO guest_presence (aid, display_name, first_seen_at, last_seen_at, report_count) VALUES (?, ?, ?, ?, 1)
+             ON CONFLICT(aid) DO UPDATE SET display_name = excluded.display_name, last_seen_at = excluded.last_seen_at, report_count = report_count + 1
+             WHERE guest_presence.display_name != excluded.display_name
+                OR guest_presence.last_seen_at < excluded.last_seen_at - ?`
+          ).bind(aid, displayName, t, t, 12 * 60 * 60 * 1000).run();
+          if ((written.meta?.changes ?? 0) > 0) {
+            // The counters live in the telemetry database, which is a
+            // different D1 binding on a sharded instance — so they cannot
+            // ride the upsert's batch. Best-effort, like the row itself.
+            await bumpDailyCounters(env, [[presenceBudget, 1], ["unauth", 1], ["guest_presence", 1]]);
+          }
         } catch (e) {
           log.warn("guest_presence upsert failed", { error: String(e) });
         }

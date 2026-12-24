@@ -86,3 +86,69 @@ describe("analytics presence touch is throttled per tab", () => {
     expect(counter?.n).toBe(2);
   });
 });
+
+describe("guest presence repeat reports write nothing", () => {
+  it("same name inside 12h is a no-op; a name change writes and charges counters once", async () => {
+    const worker = (await import("../index")).default;
+    const { mintGuestToken } = await import("../guest-credential");
+    const { __setWorkerPlanForTests } = await import("../worker-plan");
+    __setWorkerPlanForTests(false, 0);
+    await db().prepare(
+      `CREATE TABLE IF NOT EXISTS guest_presence (
+         aid TEXT PRIMARY KEY, display_name TEXT NOT NULL,
+         first_seen_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL,
+         report_count INTEGER NOT NULL DEFAULT 0)`,
+    ).run();
+    await db().prepare("DELETE FROM guest_presence WHERE aid = 'burn-audit-guest'").run();
+    await db().prepare("DELETE FROM daily_counters WHERE name IN ('guest_presence', 'unauth')").run().catch(() => undefined);
+    for (const key of Object.keys(dailyCounterCache)) delete dailyCounterCache[key];
+
+    const env = {
+      DB: db(),
+      JWT_SECRET: "burn-audit-secret",
+      GEMINI_ENCRYPTION_KEY: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY",
+      ALLOWED_ORIGIN: "https://app.example",
+      CONTENT: {
+        get: async (key: string) => key === "_osler.config.json"
+          ? { text: async () => JSON.stringify({ worker: { access: { mode: "open" }, cohorts: { default: "default", hosts: {} } } }) }
+          : null, put: async () => {}, delete: async () => {}, list: async () => ({ objects: [], truncated: false }), head: async () => null },
+    } as any;
+    const minted = await mintGuestToken(env, 60_000, "burn-audit-guest", "default");
+    const report = (displayName: string) => worker.fetch(
+      new Request("https://app.example/v1/guest/presence", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "https://app.example",
+          "cf-connecting-ip": "203.0.113.77",
+          "x-osler-guest": minted!.token,
+        },
+        body: JSON.stringify({ displayName }),
+      }),
+      env,
+      { waitUntil: () => {}, passThroughOnException: () => {} } as any,
+    );
+
+    expect((await report("Nour")).status).toBe(200);
+    expect((await report("Nour")).status).toBe(200);
+    expect((await report("Nour")).status).toBe(200);
+    let row = await db()
+      .prepare("SELECT display_name, report_count FROM guest_presence WHERE aid = 'burn-audit-guest'")
+      .first<{ display_name: string; report_count: number }>();
+    expect(row).toEqual({ display_name: "Nour", report_count: 1 });
+    let counter = await db()
+      .prepare("SELECT n FROM daily_counters WHERE name = 'guest_presence'")
+      .first<{ n: number }>();
+    expect(counter?.n).toBe(1);
+
+    expect((await report("Nour A.")).status).toBe(200);
+    row = await db()
+      .prepare("SELECT display_name, report_count FROM guest_presence WHERE aid = 'burn-audit-guest'")
+      .first<{ display_name: string; report_count: number }>();
+    expect(row).toEqual({ display_name: "Nour A.", report_count: 2 });
+    counter = await db()
+      .prepare("SELECT n FROM daily_counters WHERE name = 'guest_presence'")
+      .first<{ n: number }>();
+    expect(counter?.n).toBe(2);
+  });
+});

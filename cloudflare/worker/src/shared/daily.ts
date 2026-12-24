@@ -68,6 +68,18 @@ export async function bumpDailyCounter(env: Env, name: string, delta: number): P
   } catch { /* advisory */ }
 }
 
+/** Several counter bumps in one batch instead of one statement each.
+ *  Same billed rows (one per counter), one subrequest instead of N -
+ *  for flows that charge three budgets for one logical write. */
+export async function bumpDailyCounters(env: Env, entries: Array<readonly [string, number]>): Promise<void> {
+  const live = entries.filter(([, delta]) => delta !== 0);
+  if (!live.length) return;
+  try {
+    await telemetryDb(env).batch(live.map(([name, delta]) => dailyCounterBumpStmt(env, name, delta)));
+    for (const [name, delta] of live) bumpCachedDailyCounter(name, delta);
+  } catch { /* advisory */ }
+}
+
 /** Read today's value of one daily counter. Best-effort by contract, like the
  *  write path: a failed read is zero, and the AI quota check then relies on the
  *  per-request rate limit alone rather than refusing everyone. */
