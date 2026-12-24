@@ -3371,6 +3371,11 @@ A backup runs in chunks: one request cannot walk a bucket. Every action is audit
 - `verify` → `ok`, `checked`, `missing`, `mismatched`, `complete` (whether the backup finished), `done` (whether this is the last verification page), and `nextCursor`. Request each page until `done`; do not report success unless `complete` is true and all pages match. Older clients omitting `cursor` are refused rather than given a partial answer if the manifest exceeds 128 objects.
 - `restore` / `restore-dry-run` → `{ "runId", ...restored }`: what was restored, what was corrupt, what was skipped. The dry run writes nothing and is not audited as a change.
 
+A run holds one cohort's content tree plus the instance config document
+(`_osler.config.json`, copied explicitly from the bucket root, outside the
+cohort prefix); a manifest taken on another cohort is refused on chunk,
+verify and restore. An instance with several cohorts needs a run per cohort.
+
 | Status | Body | When |
 | --- | --- | --- |
 | `400` | `{"error":"runId is required"}` | `chunk`, `verify` or a restore without a run id |

@@ -66,8 +66,14 @@ and this trial exists for the layer those cannot reach.
    screen calls) is run against it via an env-gated cargo test; without
    cargo on the machine that one check is an explicit skip, printed as
    such, never counted as a pass.
-6. **Backup and restore.** The populated fresh instance is backed up with
-   the shipped logical-backup script
+6. **Backup and restore.** The populated fresh instance first takes a
+   content backup through the shipped admin route
+   (`POST /v1/admin/instance/content-backup`), with the documented
+   `CONTENT_BACKUP` binding appended to the shipped config: a student is
+   refused the route, the run is chunked at a page size of two, verified
+   by read-back with nothing missing or mismatched, and listed as
+   complete. Then the instance is backed up with the shipped
+   logical-backup script
    (`scripts/d1-logical-backup.mjs backup --local --persist-to <dir>`),
    restored into a new local state directory, and served: the student
    logs in, the sync record and the exam are back, and the AI instance key
@@ -76,8 +82,22 @@ and this trial exists for the layer those cannot reach.
    instance config, the pack body and qid search are absent, and the
    trial asserts that absence: a D1 backup carries no R2 objects, and
    the config document, content bodies and the search index built from
-   them all live in the CONTENT bucket, returning only through the
-   separate `CONTENT_BACKUP` bucket copy (see
+   them all live in the CONTENT bucket.
+7. **Content restore.** The backup bucket is the half that survives a
+   real loss, so the trial carries its objects — the manifest and every
+   entry it names, byte for byte through `wrangler r2 object get/put` —
+   into the restored state directory, and no `CONTENT` object with them:
+   the pack is asserted still absent with only the backup bucket
+   present. A chunked restore dry run names every object and writes
+   nothing (asserted), the chunked restore writes every object with
+   none corrupted or skipped, and afterwards the instance config
+   (`Osler Local Trial`), the pack body, the qbank manifest and qid
+   search (`1042`) all answer again on the restored instance, with the
+   exam still listed. The manifest is also asserted to name the config
+   document itself: `_osler.config.json` lives at the bucket root,
+   outside the cohort prefix the backup listing walks, and a backup
+   that only walked the listing used to copy every pack while silently
+   leaving the config behind (see
    `docs/instance-backup-and-restore.md`).
 
 The only files touched in the tree are the three workers' `.dev.vars`
@@ -110,13 +130,19 @@ Local workerd is not Cloudflare's edge. Still unproven until a real
   deploy/upgrade against a live bucket, and the guided setup wizard's
   provisioning (not yet wired). Only its `osler-core` health check is
   exercised, against the local instance.
-- R2 objects in backup/restore: the D1 logical backup restores rows, not
-  R2 objects. A restored instance serves accounts, sync and exams, but
-  the instance config document, pack/PDF bodies and the qid search index
-  built from those bodies all live in the CONTENT bucket and need the
-  separate bucket copy; the trial asserts all three are absent rather
-  than implying otherwise. Restore is local-only by design; production
-  recovery is the Time Travel runbook.
+- R2 objects in backup/restore, beyond the local proof above: the trial
+  proves the shipped content-backup route copies, verifies and restores
+  the config document, pack bodies, manifest and qid index between two
+  local buckets, and that a D1-only restore leaves all three absent. It
+  does not prove the same run against real R2 (object sizes, listing
+  pagination at bucket scale, a backup bucket in another account), nor
+  a multi-cohort instance: a content backup is one cohort's tree plus
+  the instance config, so every cohort needs its own run, and only the
+  default cohort's run is exercised here. The local stand-in for "the
+  backup bucket survived" also drops the sha256 recorded in each
+  object's custom metadata, so verification is proven against the
+  original bucket, not the carried copy. D1 restore is local-only by
+  design; production recovery is the Time Travel runbook.
 - `migrations-fresh` as a running instance: the trial proves the chain
   applies, but the Worker still serves the legacy chain's schema; the
   fresh baseline is not wired to a live instance shape yet.
