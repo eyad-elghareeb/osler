@@ -278,6 +278,12 @@ export type ClientFrameRead =
   | { kind: "drop" }
   | { kind: "reject" };
 
+/** Ceiling for any one piece of client text — the setup prompt, a history
+ *  turn, a typed turn. One number for all three: each is forwarded to the
+ *  provider as model input inside a session billed by the minute, so an
+ *  unbounded one is unbounded input cost the ceiling timer cannot see. */
+const VOICE_TEXT_MAX_CHARS = 20_000;
+
 /** A client frame from the wire. This is the one place a client's message is
  *  judged, so a provider added later inherits every guard here. */
 export function readClientFrame(raw: string): ClientFrameRead {
@@ -292,7 +298,7 @@ export function readClientFrame(raw: string): ClientFrameRead {
   const type = data.type;
   if (type === "setup") {
     const prompt = typeof data.systemPrompt === "string" ? data.systemPrompt : "";
-    if (!prompt || prompt.length > 20_000) return { kind: "reject" };
+    if (!prompt || prompt.length > VOICE_TEXT_MAX_CHARS) return { kind: "reject" };
     const history = Array.isArray(data.history)
       ? data.history
           .filter((turn): turn is { role: "user" | "model"; text: string } =>
@@ -300,6 +306,7 @@ export function readClientFrame(raw: string): ClientFrameRead {
             ((turn as any).role === "user" || (turn as any).role === "model"))
           .slice(-60)
       : [];
+    if (history.some((turn) => turn.text.length > VOICE_TEXT_MAX_CHARS)) return { kind: "reject" };
     return { kind: "frame", frame: { type, systemPrompt: prompt, transcripts: data.transcripts === true, history } };
   }
   if (type === "audio.in") {
@@ -310,7 +317,7 @@ export function readClientFrame(raw: string): ClientFrameRead {
     return { kind: "frame", frame: { type, audio: data.audio } };
   }
   if (type === "text.in") {
-    if (typeof data.text !== "string") return { kind: "reject" };
+    if (typeof data.text !== "string" || data.text.length > VOICE_TEXT_MAX_CHARS) return { kind: "reject" };
     // Whitespace is not a turn: it would start one and say nothing.
     if (!data.text.trim()) return { kind: "drop" };
     return { kind: "frame", frame: { type, text: data.text } };
