@@ -928,6 +928,15 @@ export function answer(route, url, world, role, overrides = {}) {
     return jsonBody(route, 200, JSON.stringify({ current: "default", default: "default", cohorts: ["default"] }));
   }
 
+  // GET /v1/cohorts -> `{cohorts: [{id, label, semesters: [{id, slug,
+  // label}]}]}` (worker index.ts guest picker, readGuestCohorts). The
+  // seeded world has no listed guest-open batch, so the honest answer is
+  // an empty list; unstubbed, this 404 failed the apiMisses gate on dev
+  // (123/123 flows passed) after the cohort admin routes landed.
+  if (path.endsWith("/v1/cohorts")) {
+    return jsonBody(route, 200, JSON.stringify({ cohorts: [] }));
+  }
+
   // GET /v1/me/plan -> StudentPlan (admin-api.ts:1713). `plan: null` means the
   // instance sells nothing, which is the state the UI renders as nothing rather
   // than an empty box.
