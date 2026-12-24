@@ -247,6 +247,7 @@ import { planCohortSwitch, planSemesterSet } from "./me-scope";
 import { REVIEW_BATCH_MAX, applyReviewBatch, parseReviewItem, type ReviewRequestItem } from "./reviews";
 import { ATTEMPT_BATCH_MAX, MIN_PEER_SET, applyAttemptBatch, parseAttemptItem, percentileFor, type AttemptItemInput } from "./attempts";
 import { announcementVisibilityClause, exportAccess, parseAnnouncementInput, parseExportRequest, planAnnouncementPlacement } from "./announcements";
+import { blockedSourcePacks, buildApkgExport, type ApkgExportRow } from "./apkg/builder";
 import { loadAccessPolicy, loadAccessSettings, loadAccountScope, refusalResponse, resolveGuestClaim, resolveRequestScope, withScope } from "./request-scope";
 import { blockedPacksFor, filterManifestTree, isStaffRole, packAccessFor, paidGuardBucket, readerCoversCohort, requestReader, type ContentReader } from "./pack-access";
 import { effectiveRole, isAdminRole, isMissingScopeTable, isRole, parseScopes, roleWritePlan } from "./roles";
@@ -1311,6 +1312,10 @@ export default {
       session: () => requireUser(request, env, ctx),
     });
     if (!scope.ok) return refusalResponse(scope.code, cors(origin));
+    // The unscoped binding, kept for work that scopes itself per stored row
+    // (the .apkg builder): handing it the request-scoped bucket would prefix
+    // every key twice.
+    const rawEnv = env;
     if (scope.kind === "scoped") env = withScope(env, scope);
     // Route on the path with the scope segments removed, so the route table
     // below sees exactly the paths it always saw. Done for public routes too:
@@ -4216,57 +4221,86 @@ export default {
         if (!resolution) return json({ error: "Authentication required" }, 401, origin, log);
         const parsed = parseExportRequest(await readJson(request).catch(() => null));
         if (!parsed.ok) return json({ error: parsed.code, code: parsed.code }, 400, origin, log);
-        // Bound the queue this route feeds. There is no builder consuming
-        // it yet (see docs/paid-access.md, export builder design), so an
-        // unbounded queue is unbounded D1 growth at 6 rows/min/account.
-        // An identical pending export is the same job asked twice: answer
-        // with the row that already exists instead of queueing a twin.
+        // Bound the queue this route feeds: each row is a build job and an
+        // R2 object. An identical pending export is the same job asked
+        // twice: answer with the row that already exists instead of
+        // queueing a twin.
         const pending = await env.DB.prepare(
-          "SELECT id, scope, scope_ref FROM apkg_exports WHERE user_id = ? AND status IN ('queued', 'building') ORDER BY created_at ASC LIMIT 6",
-        ).bind(session.user.id).all<{ id: string; scope: string; scope_ref: string | null }>();
+          "SELECT id, scope, scope_ref, include_media FROM apkg_exports WHERE user_id = ? AND status IN ('queued', 'building') ORDER BY created_at ASC LIMIT 6",
+        ).bind(session.user.id).all<{ id: string; scope: string; scope_ref: string | null; include_media: number | null }>();
         const pendingRows = pending.results ?? [];
-        const twin = pendingRows.find((r) => r.scope === parsed.request.scope && (r.scope_ref ?? null) === parsed.request.scopeRef);
+        const twin = pendingRows.find((r) => r.scope === parsed.request.scope && (r.scope_ref ?? null) === parsed.request.scopeRef && (r.include_media !== 0) === parsed.request.includeMedia);
         if (twin) return json({ ok: true, id: twin.id, status: "queued", scope: parsed.request.scope, scopeRef: parsed.request.scopeRef, deduplicated: true }, 202, origin, log);
         if (pendingRows.length >= 5) return json({ error: "Too many exports already queued", code: "export_queue_full" }, 429, origin, log);
         const id = crypto.randomUUID();
         const at = now();
         await env.DB.prepare(
-          `INSERT INTO apkg_exports (id, user_id, cohort_id, semester_id, scope, scope_ref, status, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, 'queued', ?)`,
-        ).bind(id, session.user.id, resolution.cohortId, resolution.semesterId, parsed.request.scope, parsed.request.scopeRef, at).run();
+          `INSERT INTO apkg_exports (id, user_id, cohort_id, semester_id, scope, scope_ref, status, created_at, include_media)
+           VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?)`,
+        ).bind(id, session.user.id, resolution.cohortId, resolution.semesterId, parsed.request.scope, parsed.request.scopeRef, at, parsed.request.includeMedia ? 1 : 0).run();
+        // Build promptly after the response; the hourly cron claims whatever
+        // this attempt could not finish, so a dropped waitUntil is a delay,
+        // never a lost export.
+        ctx.waitUntil(buildApkgExport(rawEnv, id).catch((error) => console.error("apkg export build failed", id, error)));
         return json({ ok: true, id, status: "queued", scope: parsed.request.scope, scopeRef: parsed.request.scopeRef }, 202, origin, log);
       }
 
-      // GET /v1/exports/<id> — the owner's, and only once it is ready.
+      // GET /v1/exports/<id> — status for the owner, in every state, so a
+      // client can poll queued → building → ready/failed honestly.
+      // GET /v1/exports/<id>/download — the built file itself, owner-only,
+      // with entitlement re-checked against the packs it was built from.
       if (request.method === "GET" && url.pathname.startsWith("/v1/exports/")) {
         const session = await requireUser(request, env, ctx);
         if (!session) return json({ error: "Authentication required" }, 401, origin, log);
         if (!rateLimitUser(session.user.id, "exports_read_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
-        const id = url.pathname.slice("/v1/exports/".length);
-        if (!id) return json({ error: "Not found" }, 404, origin, log);
-        const row = await env.DB.prepare(
-          "SELECT user_id, status, r2_key, bytes, card_count, media_count, expires_at, error FROM apkg_exports WHERE id = ?",
-        ).bind(id).first<Record<string, unknown>>();
+        const rest = url.pathname.slice("/v1/exports/".length);
+        const download = rest.endsWith("/download");
+        const id = download ? rest.slice(0, -"/download".length) : rest;
+        if (!id || id.includes("/")) return json({ error: "Not found" }, 404, origin, log);
+        const row = await env.DB.prepare("SELECT * FROM apkg_exports WHERE id = ?").bind(id).first<ApkgExportRow>();
+        // `export_unknown` covers "not yours" on purpose: a student should not
+        // be able to probe for other students' export ids.
+        if (!row || row.user_id !== session.user.id) {
+          return json({ error: "export_unknown", code: "export_unknown" }, 404, origin, log);
+        }
+        if (!download) {
+          const expired = row.status === "expired" || (row.expires_at !== null && row.expires_at <= now());
+          return json({
+            ok: true,
+            status: expired && row.status === "ready" ? "expired" : row.status,
+            scope: row.scope, scopeRef: row.scope_ref,
+            bytes: row.bytes, cards: row.card_count, media: row.media_count,
+            error: row.error, expiresAt: row.expires_at,
+            download: row.status === "ready" && !expired ? `/v1/exports/${row.id}/download` : null,
+          }, 200, origin, log);
+        }
         const access = exportAccess({
-          row: row ? {
-            userId: String(row.user_id), status: String(row.status),
-            r2Key: row.r2_key === null ? null : String(row.r2_key),
-            expiresAt: row.expires_at === null ? null : Number(row.expires_at),
-          } : null,
+          row: { userId: row.user_id, status: row.status, r2Key: row.r2_key, expiresAt: row.expires_at },
           callerUserId: session.user.id,
           nowMs: now(),
         });
         if (!access.ok) {
-          // `export_unknown` covers "not yours" on purpose: a student should not
-          // be able to probe for other students' export ids.
           const status = access.code === "export_unknown" ? 404 : access.code === "export_expired" ? 410 : 409;
           return json({ error: access.code, code: access.code }, status, origin, log);
         }
-        return json({
-          ok: true, status: String(row?.status ?? "ready"), bytes: Number(row?.bytes ?? 0),
-          cards: Number(row?.card_count ?? 0), media: Number(row?.media_count ?? 0),
-          expiresAt: row?.expires_at === null ? null : Number(row?.expires_at),
-        }, 200, origin, log);
+        // A grant revoked after the build must not keep serving paid cards
+        // until the seven-day expiry runs out.
+        const blocked = await blockedSourcePacks(rawEnv, row);
+        if (blocked.length) {
+          return json({ error: "This export includes a pack you no longer have access to", code: "export_entitlement_revoked" }, 403, origin, log);
+        }
+        const scoped = withScope(rawEnv, { cohortId: row.cohort_id, semesterId: row.semester_id });
+        const object = scoped.CONTENT && row.r2_key ? await scoped.CONTENT.get(row.r2_key) : null;
+        if (!object) return json({ error: "export_file_missing", code: "export_file_missing" }, 410, origin, log);
+        return new Response(object.body, {
+          headers: {
+            ...cors(origin),
+            "content-type": "application/octet-stream",
+            "content-disposition": `attachment; filename="osler-${row.scope}.apkg"`,
+            "cache-control": "private, no-store",
+            ...(row.bytes ? { "content-length": String(row.bytes) } : {}),
+          },
+        });
       }
 
       // ── Attempt ingest, and the percentile it feeds ──

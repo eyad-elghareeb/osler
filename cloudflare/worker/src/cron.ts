@@ -24,6 +24,7 @@ import { planLimits } from "./plan-limits";
 import { UPLOAD_EXPIRY_MS } from "./upload-multipart";
 import { LOGIN_LOCKOUT_MS } from "./rate-limit";
 import { reportExamsSchemaDrift } from "./exams-schema";
+import { cleanupExpiredApkgExports, processApkgExports } from "./apkg/builder";
 const AUDIT_RETENTION_MS = 365 * 24 * 60 * 60 * 1000;
 // Contributor dedup: each (contributor, question) pair increments the
 // aggregate counters exactly once, ever. Respondent rows are pruned after
@@ -404,6 +405,12 @@ export async function runScheduled(event: ScheduledEvent, env: Env, ctx: Executi
       }
     })());
     ctx.waitUntil(cleanupStale(env, event.scheduledTime));
+    // .apkg exports: claim queued builds the request-time attempt could not
+    // finish, then delete files past their seven-day expiry.
+    ctx.waitUntil((async () => {
+      await processApkgExports(env);
+      await cleanupExpiredApkgExports(env);
+    })().catch((error) => console.error("apkg export cron failed", error)));
     ctx.waitUntil(reportExamsSchemaDriftCron(env));
     ctx.waitUntil(reconcileAccountDeletions(env));
     // Exam mode: grade in-progress attempts whose deadline passed without

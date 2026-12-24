@@ -246,42 +246,48 @@ What changed in code, and what is deliberately left as an operator decision:
   `voiceMinutesPerDay` leaves the instance voice defaults exactly as they
   were.
 
-## The `.apkg` export builder: why it is not built yet, and its design
+## The `.apkg` export builder
 
-`POST /v1/exports` queues a row and `GET /v1/exports/:id` reports its
-status, but nothing builds the file and the GET never returns bytes. This
-round bounded the queue instead of half-building the builder: an identical
-pending export returns the existing row, and one account may hold at most
-five pending exports (`export_queue_full`).
+Built. `POST /v1/exports` queues a row (identical pending export returns the
+existing row; at most five pending per account, `export_queue_full`), the
+build runs after the response and again from the hourly cron claiming
+`queued` rows, `GET /v1/exports/:id` reports status in every state
+(`queued`/`building`/`ready`/`failed`/`expired`, with the failure code), and
+`GET /v1/exports/:id/download` serves the file to its owner only.
 
-A safe builder needs four things that do not exist yet, which is why it is
-a design here and not code:
+Owner-approved limits: **at most 5,000 cards, at most 50MB of bundled media,
+download expires seven days after the build** (the hourly cron deletes the
+expired object and marks the row `expired`). An export past a limit fails by
+name (`export_too_many_cards`, `export_media_too_large`) instead of silently
+truncating; the student narrows the scope and retries. `includeMedia: false`
+bundles no media.
 
-1. **A card source.** The server `cards` table (front/back/state) has no
-   writer; a student's cards live in the sync `flashcards` document. The
-   builder must either read that document (sharded sync DB, segmented
-   kinds, merge semantics) or wait for a cards writer. Guessing here would
-   export the wrong collection silently.
-2. **An entitlement check at build and at download.** Cards made from a
-   paid pack are paid content in another shape. The builder must drop (or
-   refuse) cards whose pack the owner no longer holds a grant for, checked
-   when the file is built and again when it is downloaded, so a revoked
-   grant cannot be cashed out as a file.
-3. **Media and size caps.** Decision 14a says media is included with a size
-   cap; the cap's number, the card-count cap and the expiry window are
-   product numbers. The worker also has no zip/SQLite writer dependency
-   today (`.apkg` is a zip containing a SQLite collection), so the format
-   writer is new code with its own tests, bounded by the per-invocation
-   subrequest/CPU budget — which is why the build belongs in the cron or a
-   queue consumer claiming `queued` rows with a status transition, never
-   inline in the POST.
-4. **A download route.** `GET /v1/exports/:id` returns metadata only. The
-   file needs an owner-only byte route (or a short-lived signed URL) that
-   re-checks ownership and expiry, plus R2 cleanup of expired objects in
-   the cron.
+How the four design requirements landed:
 
-Until those land, the honest state is: queueing is bounded and status is
-truthful (`queued`, never a fake `ready`).
+1. **Card source.** The student's own cards from content they are entitled
+   to: the builder joins the synced `flashcards` document (due state and
+   tombstones; a deleted card stays out of every scope, a never-studied card
+   counts as due) to the published flashcard packs in the export's cohort
+   and semester. Scopes: `all`, `pack` (leaf uid, path, or paid-pack id),
+   `deck` (branch uid or path prefix), `due` (a deck selector, or `*` for
+   everything due). The server `cards` table still has no writer and is not
+   the source.
+2. **Entitlement at build and download.** Packs the owner may not open are
+   dropped at build time; the packs the file drew from are recorded
+   (`source_packs`, migration 0049) and re-checked at download, so a revoked
+   grant answers `export_entitlement_revoked` instead of serving paid cards
+   until expiry.
+3. **Format writer.** No new dependency: `cloudflare/worker/src/apkg/`
+   hand-rolls the legacy Anki package (schema-11 `collection.anki2` SQLite
+   file, `media` map, numeric media blobs) with a bulk-load SQLite writer and
+   a stored-entry ZIP writer. Note GUIDs are deterministic hashes of pack
+   path + card id, so re-exporting updates notes in Anki instead of
+   duplicating them. Cards arrive as new (no scheduling history), matching
+   the client's TSV export. A broken media reference drops that image, not
+   the export; external/data-URI media is not bundled.
+4. **Download route.** Owner-only, `private, no-store`, re-checks ownership,
+   expiry and entitlement; another student's id answers `export_unknown`,
+   indistinguishable from a nonexistent one.
 
 ## Round-3 hardening notes (2026-12-24)
 
