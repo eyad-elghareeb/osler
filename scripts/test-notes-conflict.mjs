@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 
 const OUT = "out/.notes-merge.cjs";
 runNpx(["esbuild", "src/lib/osler/notes-merge.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"]);
-const { mergeNotesWithConflicts, isExternalNoteChange } = createRequire(import.meta.url)(`../${OUT}`);
+const { mergeNotesWithConflicts, isExternalNoteChange, normalizeNoteRecord, normalizeNoteFolderRecord } = createRequire(import.meta.url)(`../${OUT}`);
 
 const failures = [];
 const check = (ok, msg) => { if (!ok) failures.push(msg); };
@@ -124,6 +124,55 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
   check(/a == null && b == null \? undefined/.test(storageSrc) && /a == null && b == null \? undefined/.test(workerSrc), "neither side may invent a counter a record did not carry");
   const workerTest = readFileSync("cloudflare/worker/src/__tests__/sync-docs.test.ts", "utf8");
   check(/never lets the counters go backwards/.test(workerTest), "the worker merge needs a test for the regression");
+}
+
+// ── a corrupt stored record cannot lock out the Notes screen ───────────────
+// Measured in a real browser (QC round 4): one IndexedDB note with
+// tags: { a: 1 } crashed the whole Notes screen ("e.tags is not iterable")
+// on every visit, retry included, and a folder whose name was an object
+// crashed it with React error #31. Records are coerced at the boundary.
+{
+  const bad = normalizeNoteRecord({ id: "b1", title: { en: "hi" }, body: null, tags: { a: 1 }, folderId: 7, createdAt: "x", updatedAt: "y", deletedAt: "never" });
+  check(bad.title === "" && bad.body === "", "non-text title/body must read as empty, not crash the render");
+  check(Array.isArray(bad.tags) && bad.tags.length === 0, "a non-array tags must read as no tags");
+  check(bad.folderId === null, "a non-string folderId must read as unfiled");
+  check(bad.createdAt === 0 && bad.updatedAt === 0, "non-numeric timestamps must read as epoch");
+  check(bad.deletedAt === undefined, "a non-numeric tombstone must not delete a live note");
+
+  const strTags = normalizeNoteRecord({ id: "b2", title: "T", body: "B", tags: "nope", createdAt: 1, updatedAt: 2 });
+  check(strTags.tags.length === 0, "a string tags must not become one tag per character");
+
+  const mixed = normalizeNoteRecord({ id: "b3", title: 42, body: "keep me", tags: [1, null, "ok"], createdAt: 1, updatedAt: 2, futureField: { x: 1 } });
+  check(mixed.title === "42" && mixed.body === "keep me", "good text survives verbatim; a numeric title reads as its digits");
+  check(mixed.tags.length === 1 && mixed.tags[0] === "ok", "only string tags survive");
+  check(mixed.futureField?.x === 1, "unknown fields from a newer client ride through");
+
+  check(normalizeNoteRecord(null) === null && normalizeNoteRecord("x") === null && normalizeNoteRecord({ title: "no id" }) === null,
+    "a record without a usable id is dropped");
+
+  const clean = note("n9", "body", 1_000, { tags: ["a"], folderId: null });
+  check(normalizeNoteRecord(clean) === clean, "a clean record keeps its identity so sync does not rewrite every note");
+
+  // The merge itself normalizes, so a corrupt incoming record cannot
+  // poison the local list through sync or a backup import either.
+  const { merged } = mergeNotesWithConflicts([note("n1", "mine", 1_000, { tags: [] })], [
+    { id: "n2", title: "theirs", body: "text", tags: { a: 1 }, createdAt: 1, updatedAt: 2_000 },
+    { id: 7, title: "no usable id", body: "x", updatedAt: 3_000 },
+  ]);
+  check(merged.length === 2 && merged.find((n) => n.id === "n2")?.tags.length === 0,
+    "merge must normalize incoming records and drop id-less ones");
+
+  const folder = normalizeNoteFolderRecord({ id: "f1", name: { x: 1 }, parentId: {}, createdAt: "x", updatedAt: null, deletedAt: "never" });
+  check(folder.name === "" && folder.parentId === null && folder.deletedAt === undefined,
+    "a corrupt folder reads as an unnamed root folder, not a crash or a deletion");
+  check(normalizeNoteFolderRecord({ id: "f2", name: 123, parentId: null, createdAt: 1, updatedAt: 2 }).name === "123",
+    "a numeric folder name reads as its digits");
+  check(normalizeNoteFolderRecord({ name: "no id" }) === null, "a folder without a usable id is dropped");
+
+  // The storage boundary actually calls the normalizers on read + import.
+  const storageSrc = readFileSync("src/lib/osler/storage.ts", "utf8");
+  check((storageSrc.match(/normalizeNoteRecord<NoteRecord>/g) ?? []).length >= 1, "IndexedDB note reads must normalize");
+  check((storageSrc.match(/normalizeNoteFolderRecord<NoteFolderRecord>/g) ?? []).length >= 2, "IndexedDB folder reads and folder imports must normalize");
 }
 
 if (failures.length) {

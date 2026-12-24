@@ -708,7 +708,7 @@ export function AppShell({ children }: AppShellProps) {
                 onClick={() => haptic("selection")}
                 aria-label={t("nav.adminPanel")}
                 title={t("nav.adminPanel")}
-                className="flex items-center gap-1.5 h-8 px-2 rounded-md border border-border bg-muted/40 hover:bg-muted/60 transition-colors shrink-0"
+                className="osler-touch-target flex items-center justify-center gap-1.5 h-8 px-2 rounded-md border border-border bg-muted/40 hover:bg-muted/60 transition-colors shrink-0"
               >
                 <ShieldCheck className="size-3.5 text-primary" />
               </Link>
@@ -743,7 +743,21 @@ export function AppShell({ children }: AppShellProps) {
           so the keyboard has room and the result list is comfortably
           reachable with one thumb. */}
       <Sheet open={searchOpen && isMobile} onOpenChange={setSearchOpen}>
-        <SwipeableSheetContent onClose={() => setSearchOpen(false)} className="h-[85dvh] p-0">
+        {/* Controlled sheet with no Radix Trigger: without this, closing
+            (Escape, the X, a swipe) dropped focus to <body> and a keyboard
+            or switch user lost their place. Return it to the mobile search
+            button that opened the sheet, when that button is on screen. */}
+        <SwipeableSheetContent
+          onClose={() => setSearchOpen(false)}
+          onCloseAutoFocus={(e) => {
+            const btn = document.querySelector<HTMLElement>("[data-osler-mobile-search]");
+            if (btn && btn.offsetParent !== null) {
+              e.preventDefault();
+              btn.focus();
+            }
+          }}
+          className="h-[85dvh] p-0"
+        >
           <SheetHeader className="sr-only">
             <SheetTitle>{t("common.search")}</SheetTitle>
             <SheetDescription>{t("search.globalPlaceholder")}</SheetDescription>
@@ -1158,6 +1172,7 @@ function MobileScrollAwayBar({
             visible placeholder text names the button (an aria-label here
             must contain that text, ellipsis included). */}
         <button
+          data-osler-mobile-search=""
           onClick={onSearchOpen}
           className="flex items-center gap-2 h-9 px-3 flex-1 min-w-0 rounded-md border border-border bg-muted/40 hover:bg-muted/60 transition-colors text-sm text-muted-foreground"
         >
@@ -1188,7 +1203,7 @@ function MobileScrollAwayBar({
             onClick={() => haptic("selection")}
             aria-label={t("nav.adminPanel")}
             title={t("nav.adminPanel")}
-            className="flex items-center justify-center size-8 rounded-lg border border-border bg-muted/40 hover:bg-muted/60 active:bg-muted/80 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
+            className="osler-touch-target flex items-center justify-center size-8 rounded-lg border border-border bg-muted/40 hover:bg-muted/60 active:bg-muted/80 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
           >
             <ShieldCheck className="size-3.5 text-primary" />
           </Link>
