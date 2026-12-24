@@ -2975,10 +2975,6 @@ export const en = {
     "native.blur.heldOff": "This device is keeping blur off to stay smooth. Your choice is saved and comes back on a device that can afford it.",
     "native.lowPower.title": "Low Power Mode",
     "native.lowPower.desc": "iOS does not share its Low Power Mode with web apps. Turn this on to reduce shadows, animations and background sync work.",
-    "native.iosBlur.title": "iOS status-bar blur fix",
-    "native.iosBlur.desc": "Installed iOS PWAs paint a system blur over the top of the app. This draws a solid strip in the status-bar area and shifts content below it.",
-    "native.iosBlur.enable": "Reduce top blur",
-    "native.iosBlur.onlyHint": "Only available in the installed iOS app.",
     "native.pref.sessionOnly": "This browser would not save the change, so it applies until you reload the page.",
 
     /* ── Global search ──────────────────────────────────────────────── */

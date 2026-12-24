@@ -59,7 +59,6 @@
     "scripts/audit-admin-error-surfacing.mjs",
     "scripts/audit-admin-jargon.mjs",
     "scripts/audit-icon-buttons.mjs",
-    "scripts/audit-ios-strip-surface.mjs",
     "scripts/audit-rtl-logical.mjs",
     "scripts/audit-rtl-icons.mjs",
     "scripts/audit-rtl-docked-panels.mjs",

@@ -331,7 +331,6 @@ const PREF_MODULES = [
   "src/lib/osler/motion.ts",
   "src/lib/osler/performance.ts",
   "src/lib/osler/native/blur-effects.ts",
-  "src/lib/osler/native/ios-pwa-blur.ts",
 ];
 for (const file of PREF_MODULES) {
   const text = read(file);
