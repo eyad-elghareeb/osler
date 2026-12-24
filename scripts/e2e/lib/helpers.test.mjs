@@ -17,6 +17,7 @@ import { assertPointsClear, samplePoints } from "./hit-test.mjs";
 import { assertPaused, assertResumed } from "./motion.mjs";
 import { callBursts, recordCall } from "./world.mjs";
 import { landedOn, normalisePath } from "./landed.mjs";
+import { nextFrame, paintReady, waitForPaint } from "./paint.mjs";
 
 /** A locator stand-in: what the helper is allowed to call. */
 function fakeDialog({ count = 1, attribute = null, throwOnRead = false, attributes = {}, describe = null } = {}) {
@@ -245,4 +246,133 @@ test("an authenticated route landing on /login is always a failure", () => {
   const result = landedOn("/login", "/admin/users", []);
   assert.equal(result.ok, false);
   assert.match(result.reason, /session did not restore/);
+});
+
+/* ── waiting for paint: a slow screen is not an unpainted one ────────────── */
+
+const paint = (over = {}) => ({
+  chars: 0,
+  mainChars: 0,
+  blocks: 0,
+  blockText: [],
+  loading: 0,
+  title: "",
+  ...over,
+});
+
+/** A fake clock: sleep advances it, so waits are exact and instant. */
+function fakeClock() {
+  let at = 0;
+  return {
+    now: () => at,
+    sleep: async (ms) => {
+      at += ms;
+    },
+  };
+}
+
+/** A read that walks a script of paints, then holds the last one. */
+function scriptedRead(script) {
+  let i = 0;
+  return async () => script[Math.min(i++, script.length - 1)];
+}
+
+test("a spinner or skeleton standing in for content is never paint-ready", () => {
+  // The loaded-runner shape: shell painted, route chunk still resolving.
+  assert.equal(paintReady(paint({ chars: 800, mainChars: 0, loading: 1 })), false);
+  // Even with blocks behind it, a placeholder still up means not settled.
+  assert.equal(paintReady(paint({ chars: 900, mainChars: 400, blocks: 3, loading: 2 })), false);
+  assert.equal(paintReady(paint()), false);
+  assert.equal(paintReady(null), false);
+});
+
+test("paint-ready needs main content, not the shell around a blank route", () => {
+  // Hundreds of shell chars, nothing in <main>: the blank-panel shape.
+  assert.equal(paintReady(paint({ chars: 800, mainChars: 0, blocks: 0 })), false);
+  // A brand mark and a spinner label stay under the text floor.
+  assert.equal(paintReady(paint({ chars: 40, mainChars: 40, blocks: 0 })), false);
+  // The /nbme shape: no block the scan can read, plenty of main text.
+  assert.equal(paintReady(paint({ chars: 946, mainChars: 946, blocks: 0 })), true);
+  // The ordinary shape: blocks the scan can read.
+  assert.equal(paintReady(paint({ chars: 465, mainChars: 300, blocks: 2 })), true);
+});
+
+test("waitForPaint waits out a slow route instead of photographing its spinner", async () => {
+  const clock = fakeClock();
+  const blank = paint();
+  const spinner = paint({ chars: 800, loading: 1 });
+  const content = paint({ chars: 1265, mainChars: 465, blocks: 4 });
+  const result = await waitForPaint(null, {
+    ...clock,
+    read: scriptedRead([blank, spinner, spinner, content, content]),
+  });
+  assert.equal(result.settled, true);
+  assert.equal(result.paint, content);
+  // Past the old fixed 900ms, because the screen was not there at 900ms.
+  assert.ok(result.waitedMs >= 900, `waited ${result.waitedMs}ms`);
+});
+
+test("waitForPaint keeps the settle floor on a fast route", async () => {
+  const clock = fakeClock();
+  const content = paint({ chars: 811, mainChars: 600, blocks: 5 });
+  const result = await waitForPaint(null, { ...clock, read: scriptedRead([content]) });
+  assert.equal(result.settled, true);
+  // DOM text at 0ms is not pixels presented; entrance animations get their
+  // old 900ms before the photograph.
+  assert.ok(result.waitedMs >= 900, `waited ${result.waitedMs}ms`);
+});
+
+test("a page that never paints times out unsettled, it does not throw or hang", async () => {
+  const clock = fakeClock();
+  const result = await waitForPaint(null, {
+    ...clock,
+    timeout: 3_000,
+    read: scriptedRead([paint({ chars: 800, loading: 1 })]),
+  });
+  assert.equal(result.settled, false);
+  assert.equal(result.waitedMs, 3_000);
+  assert.equal(result.paint.loading, 1);
+});
+
+test("a page whose text never settles is photographed at the cap, unsettled", async () => {
+  const clock = fakeClock();
+  let chars = 500;
+  const result = await waitForPaint(null, {
+    ...clock,
+    timeout: 2_000,
+    read: async () => paint({ chars: (chars += 7), mainChars: chars, blocks: 3 }),
+  });
+  assert.equal(result.settled, false);
+  assert.equal(result.waitedMs, 2_000);
+});
+
+test("a read that throws mid-navigation is waited through, not fatal", async () => {
+  const clock = fakeClock();
+  const content = paint({ chars: 811, mainChars: 600, blocks: 5 });
+  let calls = 0;
+  const result = await waitForPaint(null, {
+    ...clock,
+    read: async () => {
+      calls += 1;
+      if (calls <= 2) throw new Error("Execution context was destroyed");
+      return content;
+    },
+  });
+  assert.equal(result.settled, true);
+  assert.equal(result.paint, content);
+});
+
+test("nextFrame resolves on presented frames and never hangs a throttled page", async () => {
+  await nextFrame({ evaluate: async () => true }, 50);
+  const started = Date.now();
+  await nextFrame({ evaluate: () => new Promise(() => {}) }, 30);
+  assert.ok(Date.now() - started < 1_000, "a page that runs no frames must not hang the shot");
+  await nextFrame(
+    {
+      evaluate: async () => {
+        throw new Error("page closed");
+      },
+    },
+    50,
+  );
 });

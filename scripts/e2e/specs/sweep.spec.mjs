@@ -43,10 +43,24 @@
  * scroll, so anything that reveals on intersection stays unpainted while its box
  * reserves the height - the Cloudflare panel looked blank below the fold with
  * four blocks in the DOM until the capture learned to walk the page first.
+ *
+ * THE WAIT IS FOR PAINT, NOT A DURATION. The capture used to sleep a fixed
+ * 900ms after `domcontentloaded`; on a loaded runner that expires while the
+ * route chunk is still resolving and the shot is the loading boundary, which
+ * the sweep then reported as an unpainted route (/cram, /admin/review,
+ * /admin/exams and guest /login all measured under the floor that way on a
+ * loaded local run). `waitForPaint` (lib/paint.mjs) polls the painted state
+ * instead - real content, no placeholder standing, two reads in agreement -
+ * keeping 900ms as a minimum settle for entrance animations and a 15s cap
+ * after which the shot is taken and judged by the same ink floor as before.
+ * How long each route actually waited, and whether it settled, is recorded
+ * per shot, so a future unpainted report says whether the page was blank or
+ * merely slow.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { PNG } from "pngjs";
 import { SESSION_KEY } from "../lib/harness.mjs";
+import { nextFrame, waitForPaint } from "../lib/paint.mjs";
 
 const WIDTHS = [
   ["phone", { width: 390, height: 844 }],
@@ -149,38 +163,6 @@ async function sessionRole(page) {
 }
 
 /**
- * What the page painted: text length and each block's own opening words.
- *
- * The first version also asked `document.elementFromPoint` whether a block was
- * hit-testable, which an opacity-0 block answers yes to - the same check that
- * passed on a blank panel in the Cloudflare flow. Presence of words is the
- * honest measure; whether anything is visible is answered by the pixels.
- */
-async function painted(page) {
-  return page
-    .evaluate(() => {
-      const text = (document.body.innerText || "").replace(/\s+/g, " ").trim();
-      const seen = [];
-      for (const el of document.querySelectorAll("main section, main [data-section], main > div > div")) {
-        if (el.closest('[aria-hidden="true"]')) continue;
-        const rect = el.getBoundingClientRect();
-        if (rect.width < 8 || rect.height < 8) continue;
-        const words = (el.innerText || "").replace(/\s+/g, " ").trim().slice(0, 40);
-        if (words) seen.push(words);
-      }
-      return {
-        chars: text.length,
-        blocks: seen.length,
-        // What was counted, so a blank page and a painted page cannot produce
-        // the same number by coincidence.
-        blockText: seen.slice(0, 12),
-        title: document.title || "",
-      };
-    })
-    .catch(() => ({ chars: 0, blocks: 0, blockText: [], title: "" }));
-}
-
-/**
  * The share of the shot's first screen that differs from the page background.
  *
  * The background is sampled from the image itself rather than assumed white, and
@@ -226,9 +208,25 @@ function sweepFlow({ role, routes, signedOut = false }) {
       // about:blank reports "unknown" for every role, which is a check that
       // fails for the wrong reason.
       await page.goto(`${base}/`, { waitUntil: "domcontentloaded", timeout: 90_000 }).catch(() => {});
-      await page.waitForTimeout(600);
-      const actual = await sessionRole(page);
       const expected = signedOut ? "signed-out" : role;
+      // Poll the role rather than sampling it after a fixed sleep: under load
+      // the seeded session can land after the sample, and a flow that throws
+      // "wrong session" for a session that was merely late photographs
+      // nothing. A different real role is not lateness, so it fails at once;
+      // only "not there yet" (unknown / signed-out while a role is expected)
+      // is waited on, bounded, and the mismatch still throws with the role
+      // actually read.
+      let actual = await sessionRole(page);
+      const sessionDeadline = Date.now() + 10_000;
+      while (
+        actual !== expected &&
+        !signedOut &&
+        (actual === "unknown" || actual === "signed-out") &&
+        Date.now() < sessionDeadline
+      ) {
+        await page.waitForTimeout(250);
+        actual = await sessionRole(page);
+      }
       if (actual !== expected) {
         throw new Error(
           `this flow photographs the ${expected} routes, but the page is a ${actual} session - a shot taken in the wrong session is a wrong observation, not a photograph`,
@@ -239,6 +237,7 @@ function sweepFlow({ role, routes, signedOut = false }) {
       const missed = [];
       const unpainted = [];
       const unreadableByScan = [];
+      const slowPaint = [];
       const started = Date.now();
 
       for (const [widthName, size] of WIDTHS) {
@@ -249,9 +248,25 @@ function sweepFlow({ role, routes, signedOut = false }) {
             await page.setViewportSize(size);
             const response = await page.goto(`${base}${route}`, { waitUntil: "domcontentloaded", timeout: 45_000 });
             const status = response ? response.status() : 0;
-            await page.waitForTimeout(900);
+            // Wait for the screen, not a duration: poll the painted state
+            // until real content stands where the placeholder was and two
+            // reads agree (900ms minimum settle, 15s cap - lib/paint.mjs).
+            const firstPaint = await waitForPaint(page);
             const steps = await walk(page, size.height);
-            const paint = await painted(page);
+            // The walk scrolls and returns to the top, which can restart
+            // reveal animations and lazy panels; settle again briefly so
+            // the shot is the screen after the walk, not during it, and let
+            // a frame of it actually present before photographing.
+            const settledPaint = await waitForPaint(page, { timeout: 5_000, settleMs: 0 });
+            await nextFrame(page);
+            const paint = settledPaint.paint;
+            const waitMs = firstPaint.waitedMs + settledPaint.waitedMs;
+            const paintSettled = settledPaint.settled;
+            if (waitMs > 2_000) {
+              slowPaint.push(
+                `${role} ${route} at ${widthName}: waited ${(waitMs / 1000).toFixed(1)}s for paint${paintSettled ? "" : " and it never settled"}`,
+              );
+            }
             await page.screenshot({ path, fullPage: true }).catch(() => {});
             const ink = inkInShot(path, size.height);
             captured.push({
@@ -262,6 +277,8 @@ function sweepFlow({ role, routes, signedOut = false }) {
               status,
               steps,
               ink,
+              waitMs,
+              paintSettled,
               ...paint,
               path,
             });
@@ -274,7 +291,7 @@ function sweepFlow({ role, routes, signedOut = false }) {
             // "unpainted" would be a check failing for the wrong reason.
             if (ink === null || ink < INK_FLOOR) {
               unpainted.push(
-                `${role} ${route} at ${widthName}: ${paint.blocks} painted block(s), ${ink === null ? "no pixel reading" : `${(ink * 100).toFixed(1)}% ink`}`,
+                `${role} ${route} at ${widthName}: ${paint.blocks} painted block(s), ${ink === null ? "no pixel reading" : `${(ink * 100).toFixed(1)}% ink`}, after waiting ${(waitMs / 1000).toFixed(1)}s for paint${paintSettled ? " (settled)" : " (never settled)"}`,
               );
             } else if (paint.blocks === 0) {
               unreadableByScan.push(
@@ -293,6 +310,7 @@ function sweepFlow({ role, routes, signedOut = false }) {
         missed,
         unpainted,
         unreadableByScan,
+        slowPaint,
         seconds,
         widths: WIDTHS.map(([name, size]) => `${name} ${size.width}x${size.height}`),
         roles: { [role]: routes },
@@ -321,6 +339,7 @@ function sweepFlow({ role, routes, signedOut = false }) {
       }
       return (
         `${captured.length} ${role} shots in ${seconds}s (${missed.length} could not be captured, all painted above ${INK_FLOOR * 100}% ink)` +
+        (slowPaint.length ? `; ${slowPaint.length} needed over 2s to paint: ${slowPaint.slice(0, 3).join("; ")}` : "") +
         (unreadableByScan.length ? `; ${unreadableByScan.length} painted in markup the block scan cannot read: ${unreadableByScan.slice(0, 3).join("; ")}` : "")
       );
     },
