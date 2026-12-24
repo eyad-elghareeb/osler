@@ -3588,10 +3588,14 @@ export default {
       // registry lives under /v1/admin/question-banks and is not reachable
       // from here.
       if (url.pathname.startsWith("/v1/question-banks")) {
+        // A guest's tally and rate limits key on its credential id, never on
+        // the empty string every guest would otherwise share — "your record
+        // in this bank" must not aggregate strangers.
+        const bankGuest = session ? null : await verifyGuestToken(env, guestTokenFromRequest(request, url));
         const bankStudentCtx: QuestionBankCtx = {
           request, env, url, origin, log,
           isAdmin: isAdmin(session),
-          userId: session?.user?.id ?? null,
+          userId: session?.user?.id ?? (bankGuest ? `guest:${bankGuest.aid}` : null),
           json, readJson, auditLog, now, r2Get,
           newId: () => id(),
           cohort: env.COHORT ?? DEFAULT_COHORT,

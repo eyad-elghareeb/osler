@@ -2710,8 +2710,22 @@ export interface D1AnswerResult {
   bankStats: { answered: number; correct: number };
 }
 
+/**
+ * Bank routes sit behind the scope seam like content: a session OR a guest
+ * credential. A local-profile student has no session, so without minting and
+ * presenting the guest credential every bank call came back 401
+ * `no_identity` and the hub painted a permanent "Could not load the question
+ * banks" banner over perfectly good packs. Same shape as fetchQuestionStats.
+ */
+async function requestBank<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const session = readCloudSession();
+  if (session) return requestWithAuthRetry<T>(path, init);
+  if (!guestCredentialHeaders()["x-osler-guest"]) await ensureGuestCredential();
+  return request<T>(path, { ...init, headers: guestCredentialHeaders() });
+}
+
 export async function listD1Banks(): Promise<{ banks: D1Bank[] }> {
-  return requestWithAuthRetry<{ banks: D1Bank[] }>("/v1/question-banks");
+  return requestBank<{ banks: D1Bank[] }>("/v1/question-banks");
 }
 
 export async function listD1Questions(
@@ -2722,11 +2736,11 @@ export async function listD1Questions(
   if (opts.page) params.set("page", String(opts.page));
   if (opts.limit) params.set("limit", String(opts.limit));
   const qs = params.toString();
-  return requestWithAuthRetry(`/v1/question-banks/${encodeURIComponent(bankId)}/questions${qs ? `?${qs}` : ""}`);
+  return requestBank(`/v1/question-banks/${encodeURIComponent(bankId)}/questions${qs ? `?${qs}` : ""}`);
 }
 
 export async function answerD1Question(bankId: string, questionId: string, chosen: number[]): Promise<D1AnswerResult> {
-  return requestWithAuthRetry<D1AnswerResult>(`/v1/question-banks/${encodeURIComponent(bankId)}/answer`, {
+  return requestBank<D1AnswerResult>(`/v1/question-banks/${encodeURIComponent(bankId)}/answer`, {
     method: "POST",
     body: JSON.stringify({ questionId, chosen }),
   });
