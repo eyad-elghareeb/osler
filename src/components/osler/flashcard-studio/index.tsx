@@ -1766,12 +1766,9 @@ function FlashcardStudioInner({
                     }
                   }}
                   {...(isBranch ? {} : ctxLinkAttrs(routeFor("flashcards", { uid: node.uid }), node.title))}
-                  className={cn(
-                    "osler-fade-in text-start bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 hover:bg-primary/[0.02] transition-colors group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
-                    node.lang === "ar" && "osler-content-ar",
-                  )}
-                  dir={node.lang === "ar" ? "rtl" : undefined}
-                  lang={node.lang ?? undefined}
+                  // Chrome follows the UI direction (see qbank PackCard);
+                  // title/description carry the deck language below.
+                  className="osler-fade-in text-start bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 hover:bg-primary/[0.02] transition-colors group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                   style={{ animationDelay: `${Math.min(idx, 10) * 0.04}s` }}
                 >
                   <div className="flex items-center gap-3 mb-3">
@@ -1789,7 +1786,7 @@ function FlashcardStudioInner({
                       )}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <h3 className="font-semibold truncate">{node.title}</h3>
+                      <h3 dir="auto" lang={node.lang ?? undefined} className={cn("font-semibold truncate text-start", node.lang === "ar" && "osler-ar-text")}>{node.title}</h3>
                       <p className="text-xs text-muted-foreground">
                         {isBranch
                           ? node.items.length === 1 ? t("flash.home.oneSubdeck") : t("flash.home.subdecks", { n: node.items.length })
@@ -1800,7 +1797,7 @@ function FlashcardStudioInner({
                     <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-muted-foreground transition-colors ms-auto shrink-0 rtl-flip-x" />
                   </div>
                   {node.description && (
-                    <p className="text-xs text-muted-foreground/70 line-clamp-2 mb-3">
+                    <p dir="auto" lang={node.lang ?? undefined} className={cn("text-xs text-muted-foreground/70 line-clamp-2 mb-3 text-start", node.lang === "ar" && "osler-ar-text")}>
                       {node.description}
                     </p>
                   )}

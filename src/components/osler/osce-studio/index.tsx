@@ -12,7 +12,6 @@ import { cn } from "@/lib/utils";
 import { useIsMobile, useIsTablet } from "@/hooks/use-mobile";
 import { setImmersiveMode } from "@/components/osler/immersive-mode";
 import { useI18n } from "@/components/osler/i18n-provider";
-import { dirForContent } from "@/lib/osler/i18n";
 import { HubSkeleton, EmptyState, ComingSoonState, ContentUnavailableState } from "@/components/osler/ui-primitives";
 import { Button } from "@/components/ui/button";
 import { ContentCacheButton } from "@/components/osler/content-cache-button";
@@ -1485,12 +1484,11 @@ function OsceStudioInner({
             }
           }}
           {...ctxLinkAttrs(routeFor("osce", { uid: node.uid }), node.title)}
-          className={cn(
-            "w-full h-full text-start group relative overflow-hidden bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow,background-color,transform,width] duration-200 active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 flex flex-col",
-            node.lang === "ar" && "osler-content-ar",
-          )}
-          dir={dirForContent(lang)}
-          lang={lang ?? undefined}
+          // Chrome follows the UI direction (see qbank PackCard): a card
+          // flipped by pack language reversed the station count and arrow
+          // against the rest of the grid. Title/description/tags carry
+          // their own dir="auto" below.
+          className="w-full h-full text-start group relative overflow-hidden bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow,background-color,transform,width] duration-200 active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 flex flex-col"
         >
           <div className="absolute top-0 start-0 end-0 h-0.5 bg-gradient-to-r from-primary/60 to-primary/20 opacity-0 group-hover:opacity-100 transition-opacity" />
           <div className="flex items-start justify-between gap-3 mb-3">
@@ -1505,15 +1503,14 @@ function OsceStudioInner({
               <ArrowRight className="size-3.5 text-muted-foreground rtl-flip-x group-hover:text-primary transition-[border-color,box-shadow,background-color,transform,width]" />
             </div>
           </div>
-          {/* Title/description carry their own direction: the card-level
-              dir=auto resolves from the first strong character (often the
-              Arabic station count), which scrambled an English description
-              into "stations · Cardiology 2" in the Arabic UI. */}
-          <h3 dir="auto" className="font-semibold text-sm mb-1 group-hover:text-primary transition-colors leading-snug">
+          {/* Title/description carry their own direction so an English
+              description in the Arabic UI (or Arabic in English) reads in
+              its own order while the card chrome follows the UI. */}
+          <h3 dir="auto" lang={lang ?? undefined} className={cn("font-semibold text-sm mb-1 group-hover:text-primary transition-colors leading-snug text-start", lang === "ar" && "osler-ar-text")}>
             {node.title}
           </h3>
           {description && (
-            <p dir="auto" className="text-xs text-muted-foreground line-clamp-2 mb-3 leading-relaxed">
+            <p dir="auto" lang={lang ?? undefined} className={cn("text-xs text-muted-foreground line-clamp-2 mb-3 leading-relaxed text-start", lang === "ar" && "osler-ar-text")}>
               {description}
             </p>
           )}
@@ -1522,6 +1519,7 @@ function OsceStudioInner({
               {tags.map((tag) => (
                 <span
                   key={tag}
+                  dir="auto"
                   className="inline-flex items-center gap-1 text-2xs font-medium px-2 py-0.5 rounded-full bg-muted/60 text-muted-foreground border border-border"
                 >
                   <Tag className="size-2.5" />
