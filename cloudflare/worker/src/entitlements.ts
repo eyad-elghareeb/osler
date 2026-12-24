@@ -10,8 +10,9 @@
 // The rules, and why they are shaped this way (see docs/paid-access.md):
 //
 // 1. **Terms live in the instance config, never in a row and never in a
-//    request.** A grant names a plan id. The plan's AI allowance, storage size
-//    and price label are read from `worker.billing.plans`, which only an admin
+//    request.** A grant names a plan id. The plan's AI allowance, voice
+//    minutes, storage size and price label are read from
+//    `worker.billing.plans`, which only an admin
 //    can write. A student cannot propose an allowance, a price or a plan.
 // 2. **Resolution is pure.** Given rows, the config and a clock, the answer is
 //    computed by functions with no I/O, so the rules are testable without a
@@ -24,7 +25,7 @@
 //    audit trail and stops resolving immediately.
 // ---------------------------------------------------------------------------
 
-import type { AiAllowance } from "./ai-policy";
+import type { AiAllowance, VoiceSettings } from "./ai-policy";
 
 /** A tier an operator sells. The price is a label, not a number this code
  *  charges: payments are not wired yet, and an admin takes the money by hand
@@ -44,6 +45,10 @@ export interface PlanDef {
    *  `answersPerDay`; also honoured directly for an instance that wants to set
    *  a raw budget by hand. */
   aiAllowance?: Partial<AiAllowance>;
+  /** Voice minutes a day the plan includes, in the unit a buyer understands.
+   *  Absent means the instance voice default applies unchanged. A plan can
+   *  only raise it, never lower it (see voiceLimitsForPlan). */
+  voiceMinutesPerDay?: number;
   /** What the plan raises the per-user sync budget to. Absent means the
    *  instance default applies unchanged. */
   storageBytes?: number;
@@ -96,6 +101,9 @@ export const MAX_PLAN_STORAGE_BYTES = 8 * 1024 * 1024 * 1024;
  *  tier, it is an unlimited one, which is a decision the operator should make
  *  by hand rather than by typing a big number. */
 export const MAX_ANSWERS_PER_DAY = 5_000;
+/** Voice minutes a plan may promise in a day. A day only holds 1,440 of them,
+ *  so anything above that is a typo, not a tier. */
+export const MAX_VOICE_MINUTES_PER_DAY = 1_440;
 
 /**
  * What one tutor answer costs in tokens, for turning "answers a day" into the
@@ -162,6 +170,9 @@ export function parseBillingSettings(raw: unknown): BillingSettings {
       if (tokensPerDay !== null && tokensPerDay > 0) aiAllowance.tokensPerDay = Math.floor(tokensPerDay);
       else if (answersPerDay) aiAllowance.tokensPerDay = answersPerDay * TOKENS_PER_ANSWER;
       if (usdPerDay !== null && usdPerDay > 0) aiAllowance.usdPerDay = usdPerDay;
+      const voiceRaw = finiteNumber(plan.voiceMinutesPerDay);
+      const voiceMinutesPerDay =
+        voiceRaw !== null && voiceRaw > 0 ? Math.min(Math.floor(voiceRaw), MAX_VOICE_MINUTES_PER_DAY) : undefined;
       const storage = finiteNumber(plan.storageBytes);
       const packIds = Array.isArray(plan.packIds)
         ? plan.packIds.map(normalizePackId).filter((value): value is string => value !== null).slice(0, MAX_PAID_PACKS)
@@ -172,6 +183,7 @@ export function parseBillingSettings(raw: unknown): BillingSettings {
         priceLabel: text(plan.priceLabel, MAX_PRICE_LABEL),
         ...(answersPerDay ? { answersPerDay } : {}),
         ...(aiAllowance.tokensPerDay || aiAllowance.usdPerDay ? { aiAllowance } : {}),
+        ...(voiceMinutesPerDay ? { voiceMinutesPerDay } : {}),
         ...(storage !== null && storage > 0 ? { storageBytes: Math.min(Math.floor(storage), MAX_PLAN_STORAGE_BYTES) } : {}),
         ...(packIds && packIds.length ? { packIds } : {}),
       });
@@ -274,6 +286,11 @@ export interface ResolvedAccess {
   plan: PlanDef | null;
   /** Pack ids this person may open, whether granted directly or by the plan. */
   packs: Set<string>;
+  /** The most voice minutes a day any live plan carries, 0 when none does.
+   *  Kept apart from the chosen plan, like the packs: the token allowance
+   *  picks one plan in force, and that pick must not un-buy the voice
+   *  minutes another live plan was sold with. */
+  voiceMinutesPerDay: number;
   /** When the current plan lapses, or null for a plan with no expiry. */
   planExpiresAt: number | null;
 }
@@ -288,10 +305,11 @@ export interface ResolvedAccess {
  */
 export function resolveAccess(rows: EntitlementRow[], billing: BillingSettings, nowMs: number): ResolvedAccess {
   const live = liveRows(rows, nowMs);
-  if (!live.length) return { plan: null, packs: new Set<string>(), planExpiresAt: null };
+  if (!live.length) return { plan: null, packs: new Set<string>(), voiceMinutesPerDay: 0, planExpiresAt: null };
   const byId = new Map(billing.plans.map((plan) => [plan.id, plan]));
   let chosen: { plan: PlanDef; row: EntitlementRow } | null = null;
   const packs = new Set<string>();
+  let voiceMinutesPerDay = 0;
   for (const row of live) {
     if (row.kind === "pack") {
       packs.add(row.item_key);
@@ -307,11 +325,12 @@ export function resolveAccess(rows: EntitlementRow[], billing: BillingSettings, 
     // packs. The allowance still comes from one plan (below), because two
     // token budgets do not add up to a promise anybody sold.
     for (const packId of plan.packIds ?? []) packs.add(packId);
+    voiceMinutesPerDay = Math.max(voiceMinutesPerDay, plan.voiceMinutesPerDay ?? 0);
     const tokens = plan.aiAllowance?.tokensPerDay ?? 0;
     const best = chosen ? chosen.plan.aiAllowance?.tokensPerDay ?? 0 : -1;
     if (!chosen || tokens > best || (tokens === best && row.granted_at > chosen.row.granted_at)) chosen = { plan, row };
   }
-  return { plan: chosen?.plan ?? null, packs, planExpiresAt: chosen?.row.expires_at ?? null };
+  return { plan: chosen?.plan ?? null, packs, voiceMinutesPerDay, planExpiresAt: chosen?.row.expires_at ?? null };
 }
 
 /** Whether a paid pack may be opened by this person. */
@@ -334,6 +353,35 @@ export function allowanceForPlan(base: AiAllowance, access: ResolvedAccess): AiA
   return {
     tokensPerDay: Math.max(base.tokensPerDay, override.tokensPerDay ?? 0),
     usdPerDay: Math.max(base.usdPerDay, override.usdPerDay ?? 0),
+  };
+}
+
+/**
+ * The voice ceilings for this person: the instance defaults, raised by a plan
+ * that carries voice minutes.
+ *
+ * The minutes and the money move together. At the default rate the free
+ * per-student dollar ceiling binds before the free minute ceiling does, so a
+ * plan that raised only the minutes would sell a promise the dollar cap
+ * refuses first. The plan's minutes are therefore also priced at the
+ * instance's own rate and the per-student ceiling rises to cover them. The
+ * instance-wide daily ceiling is untouched: that is the operator's bill, and
+ * a plan does not raise it. A null ceiling stays null — an operator who
+ * uncapped voice did not ask a plan to cap it again — and a plan can only
+ * raise either number, never lower it.
+ */
+export function voiceLimitsForPlan(
+  voice: VoiceSettings,
+  access: ResolvedAccess,
+): { minutesPerDay: number | null; usdPerDayPerStudent: number | null } {
+  const granted = access.voiceMinutesPerDay;
+  return {
+    minutesPerDay:
+      voice.minutesPerDayPerStudent === null ? null : Math.max(voice.minutesPerDayPerStudent, granted),
+    usdPerDayPerStudent:
+      voice.usdPerDayPerStudent === null
+        ? null
+        : Math.max(voice.usdPerDayPerStudent, (granted * voice.priceMicrosPerMin) / 1_000_000),
   };
 }
 

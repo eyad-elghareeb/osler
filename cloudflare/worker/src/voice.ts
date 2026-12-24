@@ -18,9 +18,11 @@
 
 import {
   callAiWorker,
+  planAccessFor,
   recordVoiceUsage,
   type AiRouteCtx,
 } from "./ai";
+import { voiceLimitsForPlan } from "./entitlements";
 import {
   DEFAULT_VOICE,
   capWindows,
@@ -197,14 +199,24 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
   const priceMicrosPerMin = voice.priceMicrosPerMin;
   const projectedMicros = Math.ceil((priceMicrosPerMin * voice.maxSecondsPerSession) / 60);
 
+  // A paid plan carries voice minutes: the student's minute ceiling and the
+  // per-student dollar ceiling that would otherwise bind first both rise to
+  // what the plan sold. Resolved server-side from the grant rows, never from
+  // the request, and null (no plans configured) costs no query and changes
+  // nothing. The instance-wide ceiling below is the operator's bill and a
+  // plan does not raise it.
+  const access = await planAccessFor(env, userId);
+  const limits = access ? voiceLimitsForPlan(voice, access) : null;
+  const usdPerDayPerStudent = limits ? limits.usdPerDayPerStudent : voice.usdPerDayPerStudent;
+
   if (funding === "instance") {
-    if (voice.usdPerDayPerStudent !== null && fromMicroUsd(studentMicros + projectedMicros) > voice.usdPerDayPerStudent) {
+    if (usdPerDayPerStudent !== null && fromMicroUsd(studentMicros + projectedMicros) > usdPerDayPerStudent) {
       return ctx.json(
         {
           error: "Voice would go over your daily voice budget",
           code: "ai_voice_cap_reached",
           reason: "student_day",
-          capUsd: voice.usdPerDayPerStudent,
+          capUsd: usdPerDayPerStudent,
           resetsAt: windows.dayResetsAt,
         },
         429,
@@ -228,7 +240,7 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
     }
   }
 
-  const minutesPerDay = voice.minutesPerDayPerStudent;
+  const minutesPerDay = limits ? limits.minutesPerDay : voice.minutesPerDayPerStudent;
   if (minutesPerDay !== null && voiceMsToday >= minutesPerDay * 60_000) {
     return ctx.json(
       {

@@ -235,6 +235,19 @@ export function BillingPanel() {
                     ) : null}
                   </div>
                   <div className="space-y-1">
+                    <Label htmlFor={`plan-voice-${index}`}>{t("admin.billing.plan.voice")}</Label>
+                    <Input
+                      id={`plan-voice-${index}`}
+                      inputMode="numeric"
+                      value={plan.voiceMinutesPerDay ?? ""}
+                      placeholder="240"
+                      onChange={(event) =>
+                        patchPlan(index, { voiceMinutesPerDay: event.target.value === "" ? undefined : Number(event.target.value) })
+                      }
+                    />
+                    <p className="text-xs text-muted-foreground">{t("admin.billing.plan.voiceHint")}</p>
+                  </div>
+                  <div className="space-y-1">
                     <Label htmlFor={`plan-usd-${index}`}>{t("admin.billing.plan.usd")}</Label>
                     <Input
                       id={`plan-usd-${index}`}

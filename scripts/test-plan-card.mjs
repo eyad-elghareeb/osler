@@ -36,7 +36,7 @@ eq(
 /* A plan in force. */
 eq(
   planCardView(true, {
-    plan: { name: "Plus", answersPerDay: 200, storageBytes: 200_000_000, expiresAt: 1_900_000_000_000 },
+    plan: { name: "Plus", answersPerDay: 200, voiceMinutesPerDay: 240, storageBytes: 200_000_000, expiresAt: 1_900_000_000_000 },
     ai: { answersPerDay: 200, answersUsedToday: 7, tokensPerDay: 360_000 },
     storage: { usedBytes: 12_000_000, limitBytes: 200_000_000 },
     packs: ["qbank/pack-a"],
@@ -46,6 +46,7 @@ eq(
     name: "Plus",
     answersPerDay: 200,
     answersUsed: 7,
+    voiceMinutesPerDay: 240,
     storage: { usedBytes: 12_000_000, limitBytes: 200_000_000 },
     expiresAt: 1_900_000_000_000,
   },

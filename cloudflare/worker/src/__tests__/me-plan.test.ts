@@ -10,7 +10,7 @@ import { parseBillingSettings, resolveAccess, TOKENS_PER_ANSWER, type Entitlemen
 // Built through the parser, the way the instance config reaches the routes:
 // a hand-built object without aiAllowance makes every plan look free-tier.
 const billing = parseBillingSettings({
-  plans: [{ id: "plus", name: "Plus", priceLabel: "5 USD", answersPerDay: 200, storageBytes: 200_000_000, packIds: ["bundle-a"] }],
+  plans: [{ id: "plus", name: "Plus", priceLabel: "5 USD", answersPerDay: 200, voiceMinutesPerDay: 240, storageBytes: 200_000_000, packIds: ["bundle-a"] }],
   paidPacks: ["pack-a", "bundle-a"],
 });
 
@@ -42,7 +42,7 @@ describe("plan view", () => {
     const access = resolveAccess([row({ kind: "plan", item_key: "plus", subject_type: "cohort", subject_id: "c1" })], billing, 1_000);
     const view = planViewFor(access, 25_600_000);
 
-    expect(view.plan).toMatchObject({ id: "plus", answersPerDay: 200, storageBytes: 200_000_000 });
+    expect(view.plan).toMatchObject({ id: "plus", answersPerDay: 200, voiceMinutesPerDay: 240, storageBytes: 200_000_000 });
     expect(view.ai?.tokensPerDay).toBe(200 * TOKENS_PER_ANSWER);
     expect(view.storage?.limitBytes).toBe(200_000_000);
     // A plan's bundled packs are part of what it grants, so the screen must

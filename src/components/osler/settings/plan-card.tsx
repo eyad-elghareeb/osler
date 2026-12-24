@@ -89,6 +89,12 @@ export function PlanCard() {
           </div>
         </div>
 
+        {view.kind === "plan" && view.voiceMinutesPerDay ? (
+          <p className="text-muted-foreground">
+            {t("settings.plan.voice", { minutes: String(view.voiceMinutesPerDay) })}
+          </p>
+        ) : null}
+
         {view.storage ? (
           <p className="text-muted-foreground">
             {t("settings.plan.storage", {
