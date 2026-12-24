@@ -169,6 +169,7 @@ export function EpubChaptersPopover({
   const { t } = useI18n();
   const active = activeChapterIndex(data.chapters, data.href, data.index);
   const current = active >= 0 ? data.chapters[active]?.label : "";
+  const [open, setOpen] = React.useState(false);
   const label =
     current ||
     (data.spineLength > 0
@@ -176,7 +177,7 @@ export function EpubChaptersPopover({
       : t("library.epub.chapters"));
 
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
           variant="outline"
@@ -191,7 +192,7 @@ export function EpubChaptersPopover({
       </PopoverTrigger>
       <PopoverContent align="end" sideOffset={6} className="w-[min(24rem,calc(100vw-1.5rem))] p-0 overflow-hidden">
         <ChaptersHeader data={data} fallbackTitle={fallbackTitle} />
-        <EpubChapterList data={data} onSelect={onSelect} className="max-h-[60dvh]" />
+        <EpubChapterList data={data} onSelect={(href) => { setOpen(false); onSelect(href); }} className="max-h-[60dvh]" />
       </PopoverContent>
     </Popover>
   );
@@ -220,7 +221,7 @@ export function EpubChaptersSheet({
         </SheetHeader>
         <ChaptersHeader data={data} fallbackTitle={fallbackTitle} />
         {/* Bottom clearance so the last chapter clears the home indicator. */}
-        <EpubChapterList data={data} onSelect={onSelect} className="flex-1 min-h-0 pb-[min(env(safe-area-inset-bottom,0px),2.5rem)]" />
+        <EpubChapterList data={data} onSelect={(href) => { onOpenChange(false); onSelect(href); }} className="flex-1 min-h-0 pb-[min(env(safe-area-inset-bottom,0px),2.5rem)]" />
       </SheetContent>
     </Sheet>
   );

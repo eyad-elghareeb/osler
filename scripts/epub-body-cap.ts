@@ -45,3 +45,16 @@ if (failures.length) {
   for (const f of failures) console.error("FAIL: " + f);
   process.exit(1);
 }
+
+// Legacy stored books: literal data-URI text must decode to ZIP bytes, and
+// non-ZIP bodies must fail fast instead of hanging epubjs forever.
+const zipBytes = new Uint8Array([0x50,0x4b,0x03,0x04,1,2,3]);
+const uri = "data:application/epub+zip;base64," + Buffer.from(zipBytes).toString("base64");
+globalThis.fetch = (async () => new Response(uri, {status:200})) as unknown as typeof fetch;
+const decoded = new Uint8Array(await (await fetchEpubArchive("https://example.test/legacy.epub")).arrayBuffer());
+if (!(decoded.length===zipBytes.length && decoded[0]===0x50)) failures.push("legacy data-URI EPUB was not decoded");
+globalThis.fetch = (async () => new Response("not a book", {status:200})) as unknown as typeof fetch;
+let invalid=false; try { await fetchEpubArchive("https://example.test/bad.epub"); } catch(e:any){ invalid=e?.code==="invalid"; }
+if(!invalid) failures.push("non-ZIP body did not fail fast as invalid");
+if(failures.length){ for(const f of failures) console.error("FAIL: "+f); process.exit(1); }
+console.log("PASS: legacy data-URI decoded; invalid body fails fast");

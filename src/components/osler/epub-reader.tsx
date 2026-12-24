@@ -575,6 +575,16 @@ function stripBlockedSectionNodes(contents: Contents): void {
         spineRef.current = opened.spineLength;
         setMeta(opened.metadata);
         setSpineLength(opened.spineLength);
+        // Usable chapters immediately (spine-derived); nav parsing upgrades
+        // the list in parallel instead of leaving a skeleton until ready.
+        chaptersRef.current = opened.initialChapters;
+        setChapters(opened.initialChapters);
+        setChaptersLoading(false);
+        void opened.loadChapters().then((list) => {
+          if (cancelled || !list.length) return;
+          chaptersRef.current = list;
+          setChapters(list);
+        }).catch(() => {});
 
         await waitForStage(stage, EPUB_STAGE_TIMEOUT_MS);
         if (cancelled) return;
@@ -623,18 +633,6 @@ function stripBlockedSectionNodes(contents: Contents): void {
         setStatus("ready");
         observeStage(stage, rendition);
 
-        // The navigation document is parsed only once the first page is up.
-        void opened
-          .loadChapters()
-          .then((list) => {
-            if (cancelled) return;
-            chaptersRef.current = list;
-            setChapters(list);
-            setChaptersLoading(false);
-          })
-          .catch(() => {
-            if (!cancelled) setChaptersLoading(false);
-          });
       } catch (err) {
         if (cancelled) return;
         if (err instanceof DOMException && err.name === "AbortError") return;
