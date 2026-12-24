@@ -93,6 +93,26 @@ describe("applyAttemptBatch against the real schema", () => {
     expect(Number(stats?.correct)).toBe(1);
     expect(Number(stats?.ms_count)).toBe(1);
   });
+  it("a partial replay folds only the new items into question stats", async () => {
+    const batch = (items: AttemptItemInput[]) => applyAttemptBatch({
+      db: db(), userId: "u1", cohortId: "b1", semesterId: "sem-7",
+      source: "session", sessionId: "session-partial", packUid: "pack-partial",
+      percent: 50, items, nowMs: 3_000,
+    });
+    const q2 = { ...ITEM, sessionId: "session-partial", packUid: "pack-partial", itemId: "q2", itemIndex: 1 };
+    const q3 = { ...ITEM, sessionId: "session-partial", packUid: "pack-partial", itemId: "q3", itemIndex: 2 };
+    expect(await batch([q2])).toMatchObject({ inserted: 1, duplicates: 0 });
+    // q2 repeats, q3 is new: q2's counter must not move again.
+    expect(await batch([q2, q3])).toMatchObject({ inserted: 1, duplicates: 1 });
+    const stats = await db()
+      .prepare("SELECT item_id, attempts FROM question_item_stats WHERE pack_uid = 'pack-partial' AND item_id IN ('q2', 'q3') ORDER BY item_id")
+      .all<{ item_id: string; attempts: number }>();
+    expect(stats.results).toEqual([
+      { item_id: "q2", attempts: 1 },
+      { item_id: "q3", attempts: 1 },
+    ]);
+  });
+
 });
 
 describe("a partial replay", () => {
