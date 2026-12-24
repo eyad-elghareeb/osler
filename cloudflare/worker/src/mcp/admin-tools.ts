@@ -509,8 +509,12 @@ export const ADMIN_TOOLS: ToolDef[] = [
       for (const entry of plan.delete) {
         await ctx.r2Delete(entry.dstKey);
       }
-      for (const entry of [...plan.restore, ...plan.delete]) {
-        await ctx.env.DB.prepare("UPDATE content_publish_batch_items SET status = 'undone' WHERE batch_id = ? AND dst_key = ?").bind(batchId, entry.dstKey).run();
+      const undoneEntries = [...plan.restore, ...plan.delete];
+      if (undoneEntries.length) {
+        await ctx.env.DB.batch(undoneEntries.map((entry) =>
+          ctx.env.DB.prepare("UPDATE content_publish_batch_items SET status = 'undone' WHERE batch_id = ? AND dst_key = ?").bind(batchId, entry.dstKey),
+        ));
+        ctx.ledger.used += 1;
       }
 
       // An undo is a publish in reverse, so the manifest (and the index synced

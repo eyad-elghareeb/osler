@@ -1244,10 +1244,9 @@ export async function refreshCategory(
     }
 
     const version = typeof manifest?.version === "number" || typeof manifest?.version === "string" ? String(manifest.version) : null;
-    const count = await db
-      .prepare(`SELECT COUNT(*) AS n FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ?`)
-      .bind(cohort, ...semesterBinds, category)
-      .first<{ n: number }>();
+    // No pre-reconcile COUNT(*): it scanned the whole slice (rows_read =
+    // doc_count, ~7,800 on the trial shape) and its only consumer was a
+    // fallback for the partial path's own recount below.
 
     if (result.complete) {
       // Reconcile: documents whose pack is no longer published go — bounded
@@ -1301,8 +1300,8 @@ export async function refreshCategory(
         .prepare(`SELECT COUNT(*) AS n FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ?`)
         .bind(cohort, ...semesterBinds, category)
         .first<{ n: number }>()
-        .catch(() => count);
-      await writeState(db, cohort, semester, category, previous?.indexed_at ?? null, Number(landed?.n ?? count?.n ?? 0), "partial", true, previous?.content_version ?? version, result.cappedPacks, ledger);
+        .catch(() => null);
+      await writeState(db, cohort, semester, category, previous?.indexed_at ?? null, Number(landed?.n ?? previous?.doc_count ?? 0), "partial", true, previous?.content_version ?? version, result.cappedPacks, ledger);
     }
     result.rowsWritten = (ledger.rowsWritten ?? 0) - writtenAtStart;
     return result;

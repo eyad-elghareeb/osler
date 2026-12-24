@@ -3003,7 +3003,7 @@ export const TOOLS: ToolDef[] = [
       const imageFiles = keys.filter((k) => /\.(png|jpe?g|gif|svg|webp|avif|bmp|mp3|m4a|mp4|webm|m4v|mov)$/i.test(k));
       let adopted = 0;
       try {
-        const row = await ctx.env.DB.prepare("SELECT COUNT(*) AS n FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\'").bind(`${escapeLike(scope)}%`).first<any>();
+        const row = await ctx.env.DB.prepare("SELECT COUNT(*) AS n FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\' AND cohort_id = ?").bind(`${escapeLike(scope)}%`, cohortOf(ctx.env)).first<any>();
         adopted = Number(row?.n ?? 0);
       } catch { adopted = 0; }
       return { ok: true, scope, category: seg, keys: keys.length, dataFiles: dataFiles.length, imageFiles: imageFiles.length, adopted, truncated, sample: dataFiles.slice(0, 20) };
@@ -3048,11 +3048,18 @@ export const TOOLS: ToolDef[] = [
       let scanned = 0;
       const errors: string[] = [];
       let complete = false;
+      // The registry is read ONCE for the whole auto-loop, not once per
+      // run: each re-read billed every adopted key in the scope again
+      // (25 runs over a 1,000-pack folder re-read ~12,500 rows to learn
+      // what the loop itself just wrote). Keys adopted below join the
+      // set, and the guarded insert still arbitrates a concurrent run.
+      // Cohort-scoped like the HTTP twin: another cohort's row for the
+      // same key must not block this cohort's adopt.
+      const existingRows = await ctx.env.DB.prepare("SELECT published_r2_key FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\' AND cohort_id = ?").bind(`${escapeLike(scope)}%`, cohortOf(ctx.env)).all<any>().catch(() => ({ results: [] }));
+      ctx.ledger.used += 1;
+      const have = new Set((existingRows.results || []).map((r: any) => r.published_r2_key).filter(Boolean));
       for (let run = 0; run < runs; run++) {
         if (ctx.ledger.used >= ctx.ledger.cap - reserve) break;
-        const existingRows = await ctx.env.DB.prepare("SELECT published_r2_key FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\'").bind(`${escapeLike(scope)}%`).all<any>().catch(() => ({ results: [] }));
-        ctx.ledger.used += 1;
-        const have = new Set((existingRows.results || []).map((r: any) => r.published_r2_key).filter(Boolean));
         const keys: string[] = [];
         let cursor: string | undefined = undefined;
         for (let page = 0; page < listingPageCap(ctx.ledger, reserve); page++) {
@@ -3107,6 +3114,7 @@ export const TOOLS: ToolDef[] = [
             // A concurrent run won the key: the R2 puts are idempotent, so the
             // only loss is an unreferenced managed folder, which gc-orphans
             // sweeps. It must not count as progress or the run reads complete.
+            have.add(key);
             if ((res?.meta as any)?.changes === 0) { alreadyAdopted += 1; continue; }
             backfilled += 1;
             processedThisRun += 1;
@@ -3179,7 +3187,7 @@ export const TOOLS: ToolDef[] = [
       };
       const dataFiles = keys.filter(isData);
       const imageFiles = keys.filter((k) => /\.(png|jpe?g|gif|svg|webp|avif|bmp|mp3|m4a|mp4|webm|m4v|mov)$/i.test(k));
-      const regRows = await ctx.env.DB.prepare("SELECT published_r2_key FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\'").bind(`${escapeLike(scope)}%`).all<any>().catch(() => ({ results: [] }));
+      const regRows = await ctx.env.DB.prepare("SELECT published_r2_key FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\' AND cohort_id = ?").bind(`${escapeLike(scope)}%`, cohortOf(ctx.env)).all<any>().catch(() => ({ results: [] }));
       ctx.ledger.used += 1;
       const have = new Set((regRows.results || []).map((r: any) => r.published_r2_key).filter(Boolean));
       const candidates = dataFiles.filter((k) => !have.has(k));
