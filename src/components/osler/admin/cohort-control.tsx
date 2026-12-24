@@ -96,7 +96,7 @@ export function CohortControl({ variant = "bar" }: { variant?: "bar" | "sheet" }
         <SelectTrigger
           className={cn(
             "gap-1.5 px-2",
-            sheet ? "h-11 min-w-0 flex-1 overflow-hidden text-sm *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:overflow-hidden" : "h-9 w-auto min-w-[7rem] text-xs",
+            sheet ? "h-11 min-w-0 flex-1 overflow-hidden text-sm *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:overflow-hidden" : "h-11 w-auto min-w-[7rem] rounded-full px-3 text-xs",
           )}
           aria-label={t("admin.cohort.label")}
           title={`${t("admin.cohort.label")} — ${t("admin.cohort.answered", { cohort: answeredLabel })}`}
@@ -114,7 +114,7 @@ export function CohortControl({ variant = "bar" }: { variant?: "bar" | "sheet" }
       </Select>
       {/* What the screen actually answered for. Separate from the select on
           purpose: the selection is an intention, this is the fact. */}
-      <span className={cn("text-muted-foreground", sheet ? "max-w-[38%] shrink-0 truncate text-xs" : "hidden text-2xs lg:inline")} data-cohort-answer>
+      <span className={cn("text-muted-foreground", sheet ? "max-w-[38%] shrink-0 truncate text-xs" : "hidden max-w-32 truncate text-2xs lg:inline")} data-cohort-answer>
         {answeredLabel}
       </span>
     </div>
