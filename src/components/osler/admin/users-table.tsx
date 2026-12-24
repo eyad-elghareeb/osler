@@ -457,10 +457,10 @@ export function UsersTable() {
                         {user.displayName}
                       </div>
                       <div className="truncate text-xs text-muted-foreground" title={`@${user.username}${user.email ? ` · ${user.email}` : ""}`}>
-                        @{user.username}
-                        {user.email && <span className="hidden sm:inline"> · {user.email}</span>}
+                        <bdi>@{user.username}</bdi>
+                        {user.email && <span className="hidden sm:inline"> · <bdi>{user.email}</bdi></span>}
                         <span className="sm:hidden"> · </span>
-                        <span className="sm:hidden">{new Date(user.createdAt).toLocaleDateString(dateLocale(lang))}</span>
+                        <span className="sm:hidden"><bdi>{new Date(user.createdAt).toLocaleDateString(dateLocale(lang))}</bdi></span>
                       </div>
                     </div>
                     <RoleBadge role={user.role} />

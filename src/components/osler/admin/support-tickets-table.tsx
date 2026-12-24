@@ -593,7 +593,7 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
                 <span className="text-sm font-medium truncate">
                   {ticket.userInfo.displayName || ticket.userInfo.username || t("support.contextGuest")}
                   {ticket.userInfo.username && ticket.userInfo.displayName ? (
-                    <span className="text-xs text-muted-foreground font-normal"> @{ticket.userInfo.username}</span>
+                    <span className="text-xs text-muted-foreground font-normal"> <bdi>@{ticket.userInfo.username}</bdi></span>
                   ) : null}
                 </span>
                 <span className="text-xs text-muted-foreground truncate">

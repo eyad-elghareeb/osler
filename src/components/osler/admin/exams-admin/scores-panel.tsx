@@ -395,7 +395,7 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
                       render: (a) => (
                         <div className="min-w-0">
                           <div className="truncate text-sm font-medium">{a.displayName || a.username || a.userId}</div>
-                          <div className="text-2xs text-muted-foreground">@{a.username ?? "—"} · #{a.attemptNumber}</div>
+                          <div className="text-2xs text-muted-foreground"><bdi>@{a.username ?? "—"} · #{a.attemptNumber}</bdi></div>
                         </div>
                       ),
                     },

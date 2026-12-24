@@ -20,7 +20,7 @@
  * repo, and each assertion is a one-line invariant that a reviewer can check by
  * eye in the same file.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -87,9 +87,28 @@ if (/dir=\{a\.lang/.test(read("src/components/osler/library.tsx"))) {
   );
 }
 
+// 5. A bare "@username" is bidi-unsafe: in Arabic the neutral "@" (and any
+//    " · email" / " · date" after it) reorders to the far end — "@eyad ·
+//    9/21/2026" rendered as "2026/9/eyad · 21@" on the admin users list
+//    (UX round 8, ar 390). Isolate the handle in <bdi>, as the settings
+//    account section already did; dir="auto" on the wrapper also counts.
+const walkTsx = (dir) =>
+  readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? walkTsx(`${dir}/${e.name}`) : e.name.endsWith(".tsx") ? [`${dir}/${e.name}`] : [],
+  );
+for (const rel of walkTsx("src")) {
+  for (const line of read(rel).split("\n")) {
+    if (!/@\{[^}]*[Uu]sername/.test(line)) continue;
+    if (line.includes("<bdi>@{") || line.includes('dir="auto"')) continue;
+    failures.push(
+      `${rel} renders a bare @username with no bidi isolation — wrap it in <bdi> so Arabic does not move the "@" to the far end: ${line.trim().slice(0, 100)}`,
+    );
+  }
+}
+
 if (failures.length) {
   console.error(`\ntest:rtl-primitives — FAILED (${failures.length})\n`);
   for (const f of failures) console.error(`  - ${f}`);
   process.exit(1);
 }
-console.log("ok: direction-sensitive primitives stay correct in RTL (provider, progress fill, switch thumb, hub card chrome)");
+console.log("ok: direction-sensitive primitives stay correct in RTL (provider, progress fill, switch thumb, hub card chrome, @username bidi isolation)");
