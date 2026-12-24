@@ -60,6 +60,7 @@ export const HOST_COHORT_ADMIN_READS = [
 export const INSTANCE_ADMIN_READS = [
   "/v1/admin/me",
   "/v1/admin/cohorts",
+  "/v1/admin/semesters",
   "/v1/admin/config",
   "/v1/admin/curriculum",
   "/v1/admin/health",

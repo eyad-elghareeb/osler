@@ -309,16 +309,50 @@ export async function cloudUsernameAvailable(username: string): Promise<boolean>
 /** Verify a Turnstile token for a guest (local-only) login. The guest session
  *  never reaches the auth endpoints, so the bot check runs through this
  *  dedicated pre-auth endpoint instead. */
-export async function verifyGuestTurnstile(turnstileToken: string): Promise<boolean> {
+export interface GuestCohortOption {
+  id: string;
+  label: string;
+  semesters: Array<{ id: string; slug: string; label: string }>;
+}
+
+/** Batches/semesters a guest may enter (GET /v1/cohorts). Empty on an
+ *  instance with no guest-open registry rows — the picker hides itself. */
+export async function fetchGuestCohorts(): Promise<GuestCohortOption[]> {
+  try {
+    const result = await request<{ cohorts?: GuestCohortOption[] }>("/v1/cohorts");
+    return Array.isArray(result.cohorts) ? result.cohorts : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function verifyGuestTurnstile(
+  turnstileToken: string,
+  scope?: { cohort?: string; semester?: string },
+): Promise<boolean> {
   const result = await request<{ ok: boolean; token?: string; expiresAt?: number }>("/v1/guest/verify", {
     method: "POST",
-    body: JSON.stringify({ turnstileToken }),
+    body: JSON.stringify({ turnstileToken, cohort: scope?.cohort || undefined, semester: scope?.semester || undefined }),
   });
   // The same round trip issues the guest's content credential — content is for
   // students only, and a guest who just passed the bot check should not need a
   // second request (or a second challenge) to read a pack.
   adoptGuestCredential(result.token, result.expiresAt);
   return result.ok === true;
+}
+
+/** Mint a guest credential for a picked batch/semester (no Turnstile path). */
+export async function mintGuestCredential(scope?: { cohort?: string; semester?: string }): Promise<boolean> {
+  try {
+    const result = await request<{ ok: boolean; token?: string; expiresAt?: number }>("/v1/guest/token", {
+      method: "POST",
+      body: JSON.stringify({ cohort: scope?.cohort || undefined, semester: scope?.semester || undefined }),
+    });
+    adoptGuestCredential(result.token, result.expiresAt);
+    return result.ok === true;
+  } catch {
+    return false;
+  }
 }
 
 export async function loginCloudAccount(input: {

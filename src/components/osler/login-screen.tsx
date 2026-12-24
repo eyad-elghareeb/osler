@@ -49,6 +49,9 @@ import {
   requestPasswordReset,
   startGoogleLogin,
   verifyGuestTurnstile,
+  fetchGuestCohorts,
+  mintGuestCredential,
+  type GuestCohortOption,
 } from "@/lib/osler/cloud";
 import { useTurnstile } from "@/hooks/use-turnstile";
 
@@ -161,6 +164,9 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
   const [guestTurnstileToken, setGuestTurnstileToken] = React.useState("");
   const [guestVerifying, setGuestVerifying] = React.useState(false);
   const [guestError, setGuestError] = React.useState("");
+  const [guestCohorts, setGuestCohorts] = React.useState<GuestCohortOption[]>([]);
+  const [guestCohort, setGuestCohort] = React.useState("");
+  const [guestSemester, setGuestSemester] = React.useState("");
 
   /** The main form's security check gates submit. Self-hosters without a site
    *  key are never blocked — the worker does not demand a token in that case
@@ -208,6 +214,17 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
     guestTurnstile.reset();
   }, [guestTurnstile.reset]);
 
+  React.useEffect(() => {
+    if (!guestDialogOpen || !cloudActive) return;
+    let cancelled = false;
+    void fetchGuestCohorts().then((rows) => {
+      if (cancelled) return;
+      setGuestCohorts(rows);
+      setGuestCohort((prev) => prev || rows[0]?.id || "");
+    });
+    return () => { cancelled = true; };
+  }, [guestDialogOpen, cloudActive]);
+
   const handleGuestContinue = async () => {
     const name = guestName.trim();
     if (!name || guestVerifying) return;
@@ -220,7 +237,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
       setGuestVerifying(true);
       setGuestError("");
       try {
-        const ok = await verifyGuestTurnstile(guestTurnstileToken);
+        const ok = await verifyGuestTurnstile(guestTurnstileToken, { cohort: guestCohort || undefined, semester: guestSemester || undefined });
         if (!ok) {
           setGuestError(t("login.guestTurnstileFailed"));
           resetGuestTurnstile();
@@ -235,6 +252,11 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
       } finally {
         setGuestVerifying(false);
       }
+    }
+    if (!guestTurnstileEnabled && guestCohort) {
+      // No bot check on this instance: still mint the credential for the
+      // picked batch/semester, or content reads land in the default scope.
+      await mintGuestCredential({ cohort: guestCohort, semester: guestSemester || undefined });
     }
     haptic("success");
     setGuestDialogOpen(false);
@@ -673,10 +695,10 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
               {cloudMode === "reset" && resetToken ? t("login.modeResetTokenDesc") : t(MODE_COPY[cloudMode].desc)}
             </p>
           </Motion.div>
-          {cloudMode === "register" && inviteNeeded && (
+          {cloudMode === "register" && (
             <div>
               <label htmlFor="invite-code" className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                {t("login.inviteCode")}
+                {inviteNeeded ? t("login.inviteCode") : t("login.inviteCodeOptional")}
               </label>
               <input
                 id="invite-code"
@@ -692,6 +714,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                 style={{ unicodeBidi: "isolate" }}
                 className="w-full h-10 px-3 bg-background border border-border-strong rounded-md font-mono text-sm tracking-wider outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20"
               />
+              {!inviteNeeded && <p className="mt-1 text-xs text-muted-foreground">{t("login.inviteCodeHint")}</p>}
             </div>
           )}
 
@@ -994,7 +1017,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
               size="lg"
               onClick={() => {
                 haptic("selection");
-                startGoogleLogin(googleReturnTo, inviteNeeded ? inviteCode.trim() || undefined : undefined);
+                startGoogleLogin(googleReturnTo, inviteCode.trim() || undefined);
               }}
               className="w-full gap-2 text-[13px] font-medium"
             >
@@ -1184,6 +1207,41 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                   className="mt-1.5 w-full h-10 px-3 bg-background border border-border-strong rounded-md text-sm outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20"
                 />
               </div>
+              {guestCohorts.length > 0 && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="guest-cohort" className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">
+                      {t("login.guestBatch")}
+                    </label>
+                    <select
+                      id="guest-cohort"
+                      value={guestCohort}
+                      onChange={(e) => { setGuestCohort(e.target.value); setGuestSemester(""); }}
+                      className="mt-1.5 w-full h-11 px-3 bg-background border border-border-strong rounded-md text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                    >
+                      {guestCohorts.map((row) => (
+                        <option key={row.id} value={row.id}>{row.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="guest-semester" className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">
+                      {t("login.guestSemester")}
+                    </label>
+                    <select
+                      id="guest-semester"
+                      value={guestSemester}
+                      onChange={(e) => setGuestSemester(e.target.value)}
+                      className="mt-1.5 w-full h-11 px-3 bg-background border border-border-strong rounded-md text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                    >
+                      <option value="">{t("login.guestSemesterNone")}</option>
+                      {(guestCohorts.find((row) => row.id === guestCohort)?.semesters ?? []).map((semester) => (
+                        <option key={semester.id} value={semester.id}>{semester.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
               {guestTurnstileEnabled && (
                 <>
                   <div ref={guestTurnstileRef} className="flex justify-center min-h-[65px]" />

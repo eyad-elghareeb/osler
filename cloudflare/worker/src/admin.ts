@@ -11,6 +11,8 @@ import { accessPreview, generateInviteCode, inviteCodeHash, parseMintInvite } fr
 import { effectiveRole, isAdminRole, isMissingScopeTable, isRole, isStaffRole, parseScopes, roleWritePlan } from "./roles";
 import { syncMembership, syncStaffGrant } from "./scope-sync";
 import { adminCohortScope } from "./admin-cohort";
+import { parseCohortPatch, parseCreateCohort, parseCreateSemester, readCohortRegistry, type CohortPatch } from "./cohort-admin";
+import { normalizeCohortId, normalizeSemesterId, SHARED_COHORT } from "./cohort-context";
 import { ADMIN_STATS_CONTENT_SQL, ADMIN_STATS_PEOPLE_SQL, ADMIN_STATS_TICKETS_SQL, adminAuditCountQuery, adminAuditTotalCache, adminAuditTotalKey, adminBadgesSql, adminContentCountSql, adminStatsCache, shouldCountContent } from "./admin-reads";
 import { closeRealtimeSockets } from "./realtime-close";
 import { beginAccountDeletion, completePersistedAccountDeletion, findAccountDeletionIntent } from "./account-deletion-complete";
@@ -286,10 +288,95 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
    * one this request resolved to. Without them a cohort control would have to
    * guess a default, and a guessed default is a screen that shows less than it
    * claims. `current` is the host-resolved cohort, not a request parameter. */
-  if (request.method === "GET" && path === "/v1/admin/cohorts") {
+  if (path === "/v1/admin/cohorts" || path.startsWith("/v1/admin/cohorts/") || path.startsWith("/v1/admin/semesters/")) {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     const settings = cohortSettings();
-    return json({ current: cohortOf(env), default: settings.defaultCohort, cohorts: settings.ids }, 200, origin, log);
+    if (request.method === "GET" && path === "/v1/admin/cohorts") {
+      // The registry is the authority; the config host map is unioned in so
+      // a cohort that exists only as a hostname still shows, and a batch
+      // created in the panel shows even though no host names it. `cohorts`
+      // stays the flat id list older panels read; `registry` carries the
+      // rows with their semesters nested.
+      const registry = await readCohortRegistry(env.DB);
+      const ids = [...new Set([...settings.ids, ...registry.filter((c) => c.kind !== "instance").map((c) => c.id)])];
+      return json({ current: cohortOf(env), default: settings.defaultCohort, cohorts: ids, registry }, 200, origin, log);
+    }
+    if (request.method === "POST" && path === "/v1/admin/cohorts") {
+      const parsed = parseCreateCohort(await readJson(request).catch(() => null));
+      if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
+      const value = parsed.value;
+      const existing = await env.DB.prepare("SELECT id FROM cohorts WHERE id = ?").bind(value.id).first().catch(() => null);
+      if (existing) return json({ error: "A cohort with that id already exists", code: "cohort_exists" }, 409, origin, log);
+      const at = now();
+      await env.DB.prepare(
+        "INSERT INTO cohorts (id, label, kind, listed, guest_open, starts_on, ends_on, sort_order, created_at, updated_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      ).bind(value.id, value.label, value.kind, value.listed ? 1 : 0, value.guestOpen ? 1 : 0, value.startsOn, value.endsOn, value.sortOrder, at, at, session.user.id).run();
+      await auditLog(env, session.user.id, "create_cohort", value.id, { label: value.label, kind: value.kind }, log);
+      const registry = await readCohortRegistry(env.DB);
+      return json({ ok: true, cohort: registry.find((c) => c.id === value.id) ?? null }, 201, origin, log);
+    }
+    const semesterCreate = path.match(/^\/v1\/admin\/cohorts\/([^/]+)\/semesters$/);
+    if (request.method === "POST" && semesterCreate) {
+      const cohortId = normalizeCohortId(decodeURIComponent(semesterCreate[1]));
+      if (!cohortId || cohortId === SHARED_COHORT) return json({ error: "No such cohort", code: "cohort_unknown" }, 404, origin, log);
+      const cohort = await env.DB.prepare("SELECT id, status FROM cohorts WHERE id = ?").bind(cohortId).first<{ id: string; status: string }>().catch(() => null);
+      if (!cohort) return json({ error: "No such cohort", code: "cohort_unknown" }, 404, origin, log);
+      const parsed = parseCreateSemester(await readJson(request).catch(() => null), cohortId);
+      if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
+      const value = parsed.value;
+      const clash = await env.DB.prepare("SELECT id FROM semesters WHERE id = ? OR (cohort_id = ? AND slug = ?)").bind(value.id, cohortId, value.slug).first().catch(() => null);
+      if (clash) return json({ error: "A semester with that id or slug already exists", code: "semester_exists" }, 409, origin, log);
+      const at = now();
+      await env.DB.prepare(
+        "INSERT INTO semesters (id, cohort_id, slug, label, starts_on, ends_on, listed, guest_open, sort_order, created_at, updated_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      ).bind(value.id, cohortId, value.slug, value.label, value.startsOn, value.endsOn, value.listed ? 1 : 0, value.guestOpen ? 1 : 0, value.sortOrder, at, at, session.user.id).run();
+      await auditLog(env, session.user.id, "create_semester", value.id, { cohortId, slug: value.slug, label: value.label }, log);
+      const registry = await readCohortRegistry(env.DB);
+      return json({ ok: true, semester: registry.find((c) => c.id === cohortId)?.semesters.find((x) => x.id === value.id) ?? null }, 201, origin, log);
+    }
+    const applyPatch = async (table: "cohorts" | "semesters", rowId: string, patch: CohortPatch) => {
+      const columns: Array<[keyof CohortPatch, string]> = [
+        ["label", "label"], ["status", "status"], ["listed", "listed"], ["guestOpen", "guest_open"],
+        ["startsOn", "starts_on"], ["endsOn", "ends_on"], ["sortOrder", "sort_order"],
+      ];
+      const sets: string[] = [];
+      const binds: unknown[] = [];
+      for (const [key, column] of columns) {
+        if (patch[key] === undefined) continue;
+        sets.push(`${column} = ?`);
+        binds.push(typeof patch[key] === "boolean" ? (patch[key] ? 1 : 0) : patch[key]);
+      }
+      sets.push("updated_at = ?");
+      binds.push(now(), rowId);
+      await env.DB.prepare(`UPDATE ${table} SET ${sets.join(", ")} WHERE id = ?`).bind(...binds).run();
+    };
+    const cohortPatch = path.match(/^\/v1\/admin\/cohorts\/([^/]+)$/);
+    if (request.method === "PATCH" && cohortPatch) {
+      const cohortId = normalizeCohortId(decodeURIComponent(cohortPatch[1]));
+      if (!cohortId || cohortId === SHARED_COHORT) return json({ error: "No such cohort", code: "cohort_unknown" }, 404, origin, log);
+      const existing = await env.DB.prepare("SELECT id FROM cohorts WHERE id = ?").bind(cohortId).first().catch(() => null);
+      if (!existing) return json({ error: "No such cohort", code: "cohort_unknown" }, 404, origin, log);
+      const parsed = parseCohortPatch(await readJson(request).catch(() => null));
+      if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
+      await applyPatch("cohorts", cohortId, parsed.value);
+      await auditLog(env, session.user.id, "update_cohort", cohortId, parsed.value as Record<string, unknown>, log);
+      const registry = await readCohortRegistry(env.DB);
+      return json({ ok: true, cohort: registry.find((c) => c.id === cohortId) ?? null }, 200, origin, log);
+    }
+    const semesterPatch = path.match(/^\/v1\/admin\/semesters\/([^/]+)$/);
+    if (request.method === "PATCH" && semesterPatch) {
+      const semesterId = normalizeSemesterId(decodeURIComponent(semesterPatch[1]));
+      if (!semesterId) return json({ error: "No such semester", code: "semester_unknown" }, 404, origin, log);
+      const existing = await env.DB.prepare("SELECT id, cohort_id FROM semesters WHERE id = ?").bind(semesterId).first<{ id: string; cohort_id: string }>().catch(() => null);
+      if (!existing) return json({ error: "No such semester", code: "semester_unknown" }, 404, origin, log);
+      const parsed = parseCohortPatch(await readJson(request).catch(() => null));
+      if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
+      await applyPatch("semesters", semesterId, parsed.value);
+      await auditLog(env, session.user.id, "update_semester", semesterId, { cohortId: existing.cohort_id, ...parsed.value }, log);
+      const registry = await readCohortRegistry(env.DB);
+      return json({ ok: true, semester: registry.find((c) => c.id === existing.cohort_id)?.semesters.find((x) => x.id === semesterId) ?? null }, 200, origin, log);
+    }
+    return json({ error: "Not found" }, 404, origin, log);
   }
 
   if (request.method === "GET" && path === "/v1/admin/me") {
@@ -2122,7 +2209,7 @@ function parseAuditDetail(raw: unknown): unknown {
               }
               const adoptNow = now();
               dbStatements.push(
-                adoptInsertStmt(env).bind(adopted.objectId, adopted.r2Base, adopted.contentType, adopted.title, key, key, session.user.id, adoptNow, adoptNow, session.user.id, adoptNow, key, cohortOf(env), cohortOf(env))
+                adoptInsertStmt(env).bind(adopted.objectId, adopted.r2Base, adopted.contentType, adopted.title, key, key, session.user.id, adoptNow, adoptNow, session.user.id, adoptNow, cohortOf(env), key, cohortOf(env))
               );
               existingByPub.set(key, { id: adopted.objectId });
               backfilled += 1;
@@ -2401,7 +2488,7 @@ function parseAuditDetail(raw: unknown): unknown {
           // cost one budgeted GET in the rebuilder instead.
           if (adopted.body.length <= 1048576) preloaded.set(key, adopted.body);
           dbStatements.push(
-            adoptInsertStmt(env).bind(adopted.objectId, adopted.r2Base, adopted.contentType, adopted.title, key, key, session.user.id, t, t, session.user.id, t, key, cohortOf(env), cohortOf(env))
+            adoptInsertStmt(env).bind(adopted.objectId, adopted.r2Base, adopted.contentType, adopted.title, key, key, session.user.id, t, t, session.user.id, t, cohortOf(env), key, cohortOf(env))
           );
           have.add(key);
           backfilled += 1;
@@ -3485,10 +3572,27 @@ function parseAuditDetail(raw: unknown): unknown {
     }, 200, origin, log);
   }
 
+  // An invite names where enrolment lands, so minting validates the target
+  // against the registry: a code for a batch (or semester) that does not
+  // exist would enrol its holder into a scope nothing else can see. The
+  // default cohort always exists conceptually (pre-0044 rows land there).
+  const inviteTargetError = async (cohortId: string, semesterId: string | null): Promise<string | null> => {
+    if (cohortId === SHARED_COHORT) return "shared is the reserved instance cohort";
+    const cohort = await env.DB.prepare("SELECT id, status FROM cohorts WHERE id = ?").bind(cohortId).first<{ id: string; status: string }>().catch(() => null);
+    if (!cohort && cohortId !== cohortSettings().defaultCohort) return "No such cohort";
+    if (cohort && cohort.status !== "active") return "That cohort is archived";
+    if (semesterId) {
+      const semester = await env.DB.prepare("SELECT id, status FROM semesters WHERE id = ? AND cohort_id = ?").bind(semesterId, cohortId).first<{ id: string; status: string }>().catch(() => null);
+      if (!semester) return "No such semester in that cohort";
+      if (semester.status !== "active") return "That semester is archived";
+    }
+    return null;
+  };
+
   if (path === "/v1/admin/invites" && request.method === "GET") {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     const cohort = adminCohortScope(cohortOf(env), url.searchParams.get("cohort"), "cohort_id");
-    const rows = await env.DB.prepare("SELECT id, code_hint, cohort_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at FROM invites WHERE 1 = 1" + cohort.clause + " ORDER BY created_at DESC LIMIT 200").bind(...cohort.params).all<Record<string, unknown>>();
+    const rows = await env.DB.prepare("SELECT id, code_hint, cohort_id, semester_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at FROM invites WHERE 1 = 1" + cohort.clause + " ORDER BY created_at DESC LIMIT 200").bind(...cohort.params).all<Record<string, unknown>>();
     return json({ invites: rows.results ?? [] }, 200, origin, log);
   }
 
@@ -3497,15 +3601,17 @@ function parseAuditDetail(raw: unknown): unknown {
     const body = await readJson(request).catch(() => null);
     const parsed = parseMintInvite(body, now());
     if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
+    const targetError = await inviteTargetError(parsed.value.cohortId, parsed.value.semesterId);
+    if (targetError) return json({ error: targetError, code: "invite_target_unknown" }, 400, origin, log);
     const code = generateInviteCode();
     const inviteId = id();
-    await env.DB.prepare("INSERT INTO invites (id, code_hash, code_hint, cohort_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ?)")
-      .bind(inviteId, await inviteCodeHash(code), code.slice(-4), parsed.value.cohortId, parsed.value.note, parsed.value.maxUses, parsed.value.expiresAt, session.user.id, now())
+    await env.DB.prepare("INSERT INTO invites (id, code_hash, code_hint, cohort_id, semester_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ?)")
+      .bind(inviteId, await inviteCodeHash(code), code.slice(-4), parsed.value.cohortId, parsed.value.semesterId, parsed.value.note, parsed.value.maxUses, parsed.value.expiresAt, session.user.id, now())
       .run();
-    await auditLog(env, session.user.id, "create_invite", inviteId, { cohortId: parsed.value.cohortId, maxUses: parsed.value.maxUses, expiresAt: parsed.value.expiresAt }, log);
+    await auditLog(env, session.user.id, "create_invite", inviteId, { cohortId: parsed.value.cohortId, semesterId: parsed.value.semesterId, maxUses: parsed.value.maxUses, expiresAt: parsed.value.expiresAt }, log);
     // The plaintext is returned exactly once. Nothing can read it back later,
     // which is the point: the database cannot hand out a working key.
-    return json({ ok: true, id: inviteId, code, cohortId: parsed.value.cohortId, maxUses: parsed.value.maxUses, expiresAt: parsed.value.expiresAt }, 201, origin, log);
+    return json({ ok: true, id: inviteId, code, cohortId: parsed.value.cohortId, semesterId: parsed.value.semesterId, maxUses: parsed.value.maxUses, expiresAt: parsed.value.expiresAt }, 201, origin, log);
   }
 
   if (path === "/v1/admin/invites/revoke" && request.method === "POST") {
@@ -3534,25 +3640,36 @@ function parseAuditDetail(raw: unknown): unknown {
     const requestId = typeof body?.id === "string" ? body.id : "";
     const decision = body?.decision === "approve" ? "approve" : body?.decision === "deny" ? "deny" : "";
     if (!requestId || !decision) return json({ error: "id and decision (approve or deny) are required" }, 400, origin, log);
-    const row = await env.DB.prepare("SELECT * FROM access_requests WHERE id = ? AND status = 'pending'").bind(requestId).first<{ id: string; email: string }>();
+    const row = await env.DB.prepare("SELECT * FROM access_requests WHERE id = ? AND status = 'pending'").bind(requestId).first<{ id: string; email: string; cohort_id?: string | null }>();
     if (!row) return json({ error: "No pending request with that id" }, 404, origin, log);
     if (decision === "deny") {
       await env.DB.prepare("UPDATE access_requests SET status = 'denied', decided_at = ?, decided_by = ? WHERE id = ? AND status = 'pending'").bind(now(), session.user.id, requestId).run();
       await auditLog(env, session.user.id, "deny_access_request", requestId, null, log);
       return json({ ok: true, decision: "deny" }, 200, origin, log);
     }
-    // Approving mints a single-use invite in the default cohort and returns the
-    // code once, so the admin can paste it into the reply they are already
-    // writing. Nothing is emailed from here: a private instance may have no
-    // mail relay at all, and a silent send would be a worse surprise.
+    // Approving mints a single-use invite and returns the code once, so the
+    // admin can paste it into the reply they are already writing. The batch
+    // (and semester) come from the decide body when the admin picked them,
+    // else the cohort the request asked for, else the default — approving
+    // into `default` unconditionally enrolled people in the wrong batch.
+    // Nothing is emailed from here: a private instance may have no mail
+    // relay at all, and a silent send would be a worse surprise.
+    const approveCohort = typeof body?.cohortId === "string" && body.cohortId.trim()
+      ? body.cohortId.trim()
+      : typeof row.cohort_id === "string" && row.cohort_id
+        ? row.cohort_id
+        : cohortSettings().defaultCohort;
+    const approveSemester = typeof body?.semesterId === "string" && body.semesterId.trim() ? body.semesterId.trim() : null;
+    const approveTargetError = await inviteTargetError(approveCohort, approveSemester);
+    if (approveTargetError) return json({ error: approveTargetError, code: "invite_target_unknown" }, 400, origin, log);
     const code = generateInviteCode();
     const inviteId = id();
-    await env.DB.prepare("INSERT INTO invites (id, code_hash, code_hint, cohort_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at) VALUES (?, ?, ?, 'default', ?, 1, 0, NULL, NULL, ?, ?)")
-      .bind(inviteId, await inviteCodeHash(code), code.slice(-4), `access request from ${row.email}`.slice(0, 200), session.user.id, now())
+    await env.DB.prepare("INSERT INTO invites (id, code_hash, code_hint, cohort_id, semester_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, 0, NULL, NULL, ?, ?)")
+      .bind(inviteId, await inviteCodeHash(code), code.slice(-4), approveCohort, approveSemester, `access request from ${row.email}`.slice(0, 200), session.user.id, now())
       .run();
     await env.DB.prepare("UPDATE access_requests SET status = 'approved', decided_at = ?, decided_by = ?, invite_id = ? WHERE id = ? AND status = 'pending'").bind(now(), session.user.id, inviteId, requestId).run();
-    await auditLog(env, session.user.id, "approve_access_request", requestId, { inviteId }, log);
-    return json({ ok: true, decision: "approve", inviteId, code }, 200, origin, log);
+    await auditLog(env, session.user.id, "approve_access_request", requestId, { inviteId, cohortId: approveCohort, semesterId: approveSemester }, log);
+    return json({ ok: true, decision: "approve", inviteId, code, cohortId: approveCohort, semesterId: approveSemester }, 200, origin, log);
   }
 
   /* ── Config ── */
