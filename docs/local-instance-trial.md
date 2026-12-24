@@ -51,7 +51,17 @@ and this trial exists for the layer those cannot reach.
    exams `0002` (the pre-cohort schema), seeded with a legacy admin, student
    and sync document, then migrated to head with the shipped config and
    served: the legacy student still logs in, still reads their sync data,
-   and lands in the default cohort.
+   and lands in the default cohort. Then the upgrade a real instance
+   actually faces: a third instance built to core `0023` and exams `0004` —
+   the exact schema `main` ships — seeded with cohort-era data (a student
+   in the named `2026` cohort, a sync document, an audit row in the
+   `0022`-rebuilt table, a scheduled exam in that cohort with a submitted,
+   graded attempt), migrated to head with the shipped config and served:
+   the student and admin still log in, the sync record and the `2026`
+   cohort survive, and the exam is still listed for its cohort's student
+   and for the admin. This is the release path: every migration after
+   `0023`/`0004` meeting data written by the schema a live instance runs
+   today.
 5. **Side workers and wiring.** The email relay and the AI worker run
    locally on their shipped configs. The relay refuses anonymous `/send`
    and `/batch`, and admits the shared token as far as field validation —
@@ -120,9 +130,9 @@ and this trial exists for the layer those cannot reach.
 
 The only files touched in the tree are the three workers' `.dev.vars`
 (gitignored), restored byte-for-byte afterwards. Sample data is synthetic
-(`trial_admin`, `trial_student`, `trial_student_2027`, `legacy_student`, a
-cardiology pack in each of two cohorts at the same path, one exam, one fake
-provider key) and dies with the temp directory.
+(`trial_admin`, `trial_student`, `trial_student_2027`, `legacy_student`,
+`main_student`, a cardiology pack in each of two cohorts at the same path,
+two exams, one fake provider key) and dies with the temp directory.
 
 ## What it cannot prove
 
