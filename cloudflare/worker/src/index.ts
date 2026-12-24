@@ -4155,7 +4155,7 @@ export default {
         if (!resolution) return json({ error: "Authentication required" }, 401, origin, log);
         const parsed = parseAnnouncementInput(await readJson(request).catch(() => null));
         if (!parsed.ok) return json({ error: parsed.code, code: parsed.code }, 400, origin, log);
-        const actorRows = await loadAccountScope(env, session.user.id, session.sessionId);
+        const actorRows = await loadAccountScope(env, session.user.id, session.sessionId, { request, known: { semesterId: session.user.semester_id ? session.user.semester_id : null, emailVerified: session.user.email_verified_at != null, activeCohortId: session.activeCohortId ?? null } });
         const actorScope = staffScope({ kind: "account", userId: session.user.id, memberships: actorRows.memberships, grants: actorRows.grants, emailVerified: true });
         const placement = planAnnouncementPlacement({
           scopeCohort: resolution.cohortId,
@@ -4398,7 +4398,7 @@ export default {
         const body = await readJson(request).catch(() => null);
         const requested = normalizeCohortId(body?.cohort);
         if (!requested) return json({ error: "Invalid batch", code: "cohort_unknown" }, 400, origin, log);
-        const rows = await loadAccountScope(env, session.user.id, session.sessionId);
+        const rows = await loadAccountScope(env, session.user.id, session.sessionId, { request, known: { semesterId: session.user.semester_id ? session.user.semester_id : null, emailVerified: session.user.email_verified_at != null, activeCohortId: session.activeCohortId ?? null } });
         const plan = planCohortSwitch({ memberships: rows.memberships, requested });
         if (!plan.ok) {
           // `single_membership` is the ordinary answer for a student: one live
@@ -4433,7 +4433,7 @@ export default {
         if (!targetUserId) return json({ error: "Name the student to move", code: "user_required" }, 400, origin, log);
         const requested = normalizeSemesterId(body?.semester);
         if (!requested) return json({ error: "Invalid semester", code: "semester_unknown" }, 400, origin, log);
-        const rows = await loadAccountScope(env, session.user.id, session.sessionId);
+        const rows = await loadAccountScope(env, session.user.id, session.sessionId, { request, known: { semesterId: session.user.semester_id ? session.user.semester_id : null, emailVerified: session.user.email_verified_at != null, activeCohortId: session.activeCohortId ?? null } });
         const actorScope = staffScope({ kind: "account", userId: session.user.id, memberships: rows.memberships, grants: rows.grants, emailVerified: true });
         const holdsPeople = actorScope.global || actorScope.batches.some((c) => actorScope.holds("batch_admin", c));
         // Nobody moves their own semester: the invite sets it at enrolment and
@@ -4443,7 +4443,7 @@ export default {
         // the enrolment record already knows the answer.
         const semesterRow = await env.DB.prepare("SELECT id, cohort_id, status FROM semesters WHERE id = ?")
           .bind(requested).first<{ id: string; cohort_id: string; status: string }>();
-        const targetRows = await loadAccountScope(env, targetUserId, null);
+        const targetRows = await loadAccountScope(env, targetUserId, null, { request });
         const plan = planSemesterSet({
           target: { memberships: targetRows.memberships },
           semester: semesterRow ? { id: semesterRow.id, cohortId: semesterRow.cohort_id, status: semesterRow.status } : null,

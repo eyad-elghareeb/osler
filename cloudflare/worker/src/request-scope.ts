@@ -144,29 +144,88 @@ interface AccountScopeRows {
   emailVerified: boolean;
 }
 
-export async function loadAccountScope(env: Env, userId: string, sessionId: string | null): Promise<AccountScopeRows> {
-  const [memberships, grants, semesters, user, session] = await env.DB.batch([
+/** The user/session fields a caller that already resolved the session holds.
+ *  Passing them skips re-reading those two rows: `requireUser` returns
+ *  `u.*` (semester pointer, email verification) and the session's active
+ *  cohort, so reading them again in the scope batch was two statements of
+ *  pure repetition on every scoped request. */
+export interface KnownAccountFields {
+  /** Must come from `requireUser` for this same user and session — these
+   *  fields are trusted, not re-checked. */
+  semesterId: string | null;
+  emailVerified: boolean;
+  activeCohortId: string | null;
+}
+
+export interface LoadAccountScopeOptions {
+  /** Memoize on this Request: the scope resolution and a handler that asks
+   *  again (announcements, cohort/semester switches) share one batch. The
+   *  Request is the boundary — nothing is cached across requests, so a
+   *  revoked grant still takes effect on the next one. */
+  request?: Request;
+  known?: KnownAccountFields;
+}
+
+const accountScopeCache = new WeakMap<Request, Map<string, { db: D1Database; resolved: Promise<AccountScopeRows> }>>();
+
+export function loadAccountScope(
+  env: Env,
+  userId: string,
+  sessionId: string | null,
+  opts: LoadAccountScopeOptions = {},
+): Promise<AccountScopeRows> {
+  if (!opts.request) return readAccountScope(env, userId, sessionId, opts.known);
+  let perRequest = accountScopeCache.get(opts.request);
+  if (!perRequest) {
+    perRequest = new Map();
+    accountScopeCache.set(opts.request, perRequest);
+  }
+  const key = JSON.stringify([userId, sessionId]);
+  const cached = perRequest.get(key);
+  if (cached && cached.db === env.DB) return cached.resolved;
+  const resolved = readAccountScope(env, userId, sessionId, opts.known);
+  perRequest.set(key, { db: env.DB, resolved });
+  // Evict a rejection: a transient D1 failure must not become this
+  // request's permanent answer where a retry could succeed.
+  resolved.catch(() => {
+    if (perRequest.get(key)?.resolved === resolved) perRequest.delete(key);
+  });
+  return resolved;
+}
+
+async function readAccountScope(
+  env: Env,
+  userId: string,
+  sessionId: string | null,
+  known?: KnownAccountFields,
+): Promise<AccountScopeRows> {
+  const statements = [
     env.DB.prepare("SELECT cohort_id, role FROM user_cohorts WHERE user_id = ? AND left_at IS NULL").bind(userId),
     env.DB.prepare("SELECT cohort_id, role FROM staff_grants WHERE user_id = ? AND revoked_at IS NULL").bind(userId),
     env.DB.prepare("SELECT semester_id FROM user_semesters WHERE user_id = ?").bind(userId),
-    env.DB.prepare("SELECT semester_id, email_verified_at FROM users WHERE id = ?").bind(userId),
-    sessionId
-      ? env.DB.prepare("SELECT active_cohort_id FROM sessions WHERE id = ?").bind(sessionId)
-      : env.DB.prepare("SELECT NULL AS active_cohort_id"),
-  ]);
+  ];
+  if (!known) {
+    statements.push(
+      env.DB.prepare("SELECT semester_id, email_verified_at FROM users WHERE id = ?").bind(userId),
+      sessionId
+        ? env.DB.prepare("SELECT active_cohort_id FROM sessions WHERE id = ?").bind(sessionId)
+        : env.DB.prepare("SELECT NULL AS active_cohort_id"),
+    );
+  }
+  const [memberships, grants, semesters, user, session] = await env.DB.batch(statements);
   const rowsOf = (result: unknown): Record<string, unknown>[] => ((result as { results?: Record<string, unknown>[] })?.results ?? []);
-  const userRow = rowsOf(user)[0] ?? {};
-  const sessionRow = rowsOf(session)[0] ?? {};
+  const userRow = user ? (rowsOf(user)[0] ?? {}) : {};
+  const sessionRow = session ? (rowsOf(session)[0] ?? {}) : {};
   return {
     memberships: rowsOf(memberships).map((r) => ({ cohortId: String(r.cohort_id), role: r.role === "teacher" ? "teacher" : "student" })),
     grants: rowsOf(grants).map((r) => ({
       cohortId: r.cohort_id === null || r.cohort_id === undefined ? null : String(r.cohort_id),
       role: (r.role === "instance_admin" || r.role === "batch_admin" ? r.role : "content_admin") as AccountScopeRows["grants"][number]["role"],
     })),
-    activeCohortId: sessionRow.active_cohort_id ? String(sessionRow.active_cohort_id) : null,
-    semesterId: userRow.semester_id ? String(userRow.semester_id) : null,
+    activeCohortId: known ? known.activeCohortId : sessionRow.active_cohort_id ? String(sessionRow.active_cohort_id) : null,
+    semesterId: known ? known.semesterId : userRow.semester_id ? String(userRow.semester_id) : null,
     semesterHistory: rowsOf(semesters).map((r) => String(r.semester_id)),
-    emailVerified: userRow.email_verified_at !== null && userRow.email_verified_at !== undefined,
+    emailVerified: known ? known.emailVerified : userRow.email_verified_at !== null && userRow.email_verified_at !== undefined,
   };
 }
 
@@ -228,6 +287,14 @@ export async function resolveGuestClaim(
   return { ok: true, cohort, semester };
 }
 
+/** The session shape the scope reads: identity plus the user/session fields
+ *  `loadAccountScope` would otherwise re-read (see KnownAccountFields). */
+interface ScopeSession {
+  user: { id: string; role: string; cohort_id?: string | null; semester_id?: string | null; email_verified_at?: number | null };
+  sessionId: string;
+  activeCohortId?: string | null;
+}
+
 /** Memoized per Request: the scope is one answer, and a second caller gets the
  *  same promise rather than a second set of D1 reads. */
 const scopeCache = new WeakMap<Request, Promise<RequestScope>>();
@@ -240,7 +307,7 @@ export function resolveRequestScope(args: {
   request: Request;
   env: Env;
   url: URL;
-  session: () => Promise<{ user: { id: string; role: string; cohort_id?: string | null }; sessionId: string } | null>;
+  session: () => Promise<ScopeSession | null>;
 }): Promise<RequestScope> {
   const cached = scopeCache.get(args.request);
   if (cached) return cached;
@@ -259,8 +326,25 @@ export function resolveRequestScope(args: {
 /** An account identity with everything the resolution reads, in the one
  *  batched read — the same shape whether the account arrived by session, by
  *  MCP token or by realtime ticket. */
-async function accountIdentity(env: Env, userId: string, sessionId: string | null): Promise<ReaderIdentity> {
-  const rows = await loadAccountScope(env, userId, sessionId);
+async function accountIdentity(
+  env: Env,
+  userId: string,
+  sessionId: string | null,
+  request: Request,
+  session?: ScopeSession | null,
+): Promise<ReaderIdentity> {
+  const rows = await loadAccountScope(env, userId, sessionId, {
+    request,
+    // Only when the session row is this account's: a seam identity (MCP
+    // token, ticket) has no session object here and reads all five.
+    known: session && session.user.id === userId && session.sessionId === sessionId
+      ? {
+          semesterId: session.user.semester_id ? session.user.semester_id : null,
+          emailVerified: session.user.email_verified_at != null,
+          activeCohortId: session.activeCohortId ?? null,
+        }
+      : undefined,
+  });
   return {
     kind: "account",
     userId,
@@ -277,7 +361,7 @@ async function resolveScope(args: {
   request: Request;
   env: Env;
   url: URL;
-  session: () => Promise<{ user: { id: string; role: string; cohort_id?: string | null }; sessionId: string } | null>;
+  session: () => Promise<ScopeSession | null>;
 }): Promise<RequestScope> {
   const { request, env, url } = args;
   if (isPublicPath(url.pathname)) return { ok: true, kind: "public" };
@@ -292,7 +376,7 @@ async function resolveScope(args: {
     // No catch: the reader already resolved through this session, so a throw
     // here is infrastructure, and the outer catch answers scope_unavailable.
     const session = await args.session();
-    identity = await accountIdentity(env, reader.userId as string, session?.sessionId ?? null);
+    identity = await accountIdentity(env, reader.userId as string, session?.sessionId ?? null, request, session);
   } else {
     // Nobody the reader knows. The seam's own classifier (seam-identities.ts)
     // decides whether this request carries an MCP token, a realtime ticket
@@ -307,7 +391,7 @@ async function resolveScope(args: {
     identity =
       seam.kind === "guest"
         ? { kind: "guest", userId: null, guestCohortId: seam.cohortId, guestSemesterId: null }
-        : await accountIdentity(env, seam.userId, seam.sessionId);
+        : await accountIdentity(env, seam.userId, seam.sessionId, request);
   }
 
   // Read here, not before the public check: a public route has no scope to
