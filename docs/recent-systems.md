@@ -4,6 +4,25 @@ What landed on `dev` in the December 2026 polish rounds, where it lives in
 the code, and what is still unproven. Each section names its canonical
 deeper document where one exists; this page is the map, not a replacement.
 
+## QC hardening: corrupt records, search focus, touch target
+
+A browser QC round (Arabic RTL and English at 1280/820/390, plus corrupt
+local data) confirmed three defects, all fixed at the boundary they came
+from. Note and folder records are coerced by `normalizeNoteRecord` /
+`normalizeNoteFolderRecord` (`src/lib/osler/notes-merge.ts`) at every entry
+point — IndexedDB reads, the notes merge, and folder backup imports in
+`src/lib/osler/storage.ts` — because one stored note with a non-array
+`tags` or a folder with a non-string `name` crashed the whole Notes screen
+on every visit, retry included. Good text survives verbatim, bad fields
+read as empty/unfiled/epoch, id-less records are dropped, and a
+non-numeric tombstone never deletes a live note; covered by
+`test:notes-conflict`. The mobile search sheet is a controlled Radix
+dialog with no trigger, so closing it dropped focus to `<body>`; its
+`onCloseAutoFocus` now returns focus to the mobile search button
+(`src/components/osler/app-shell.tsx`). The admin shield shortcut is a
+link, so the coarse-pointer button halo never covered it; both bars'
+links carry `osler-touch-target` (44px minimum on coarse pointers only).
+
 ## Next-action strips
 
 Every study hub now opens with one clear next step, computed from data the
