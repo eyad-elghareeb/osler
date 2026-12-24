@@ -686,6 +686,69 @@ hostnames go in `worker.origins` in the instance config — see
 [cohort-tenancy.md](cohort-tenancy.md) — only if the user truly needs
 both).
 
+### Post-deploy check — mandatory after every manual deploy
+
+A deploy command exiting 0 is not proof the instance works. A manual
+TEST deploy once shipped three silent breakages at once: the page
+downloaded instead of rendering (`Content-Type:
+application/octet-stream`), the app booted in local mode (cloud
+disabled in the baked config, so sign-in and sync were off), and the
+admin saw zero content. `scripts/check-post-deploy.mjs` asserts what a
+visitor and the admin actually get, and it is the last step of every
+manual deploy — first setup, updates, and redeploys alike:
+
+**Do:**
+
+```bash
+# TEST instance (the default target):
+npm run check:post-deploy
+# Any other instance (Pages split: frontend and Worker origins differ):
+node scripts/check-post-deploy.mjs --url https://<frontend-origin> \
+  --api-url https://<worker-origin>
+```
+
+**Expect:** every line `ok` and exit 0. The check verifies, with
+read-only GETs and retries while the deploy propagates:
+
+1. `GET /` renders — 200 with `Content-Type: text/html` (never
+   `application/octet-stream`), no attachment disposition, HTML body.
+2. The backend is connected — `GET /v1/health` and `GET /v1/config`
+   return 200, and health says `ok:true`.
+3. Cloud is enabled in the config baked into the shipped bundle (not
+   local mode), and its `apiUrl` is `same-origin` or points at the API
+   origin being checked.
+4. The published content is not zero — courses, curriculum nodes and
+   content links from `/v1/config` (what the app and the admin panel
+   show). With an admin token in `OSLER_ADMIN_TOKEN` (environment
+   only, never argv), `GET /v1/admin/stats` must also return 200 with
+   `contentCount > 0`.
+
+**Verify / failure rule:** a red check means **the deploy failed**,
+even if `wrangler` exited 0. Fix the cause, redeploy, and re-run until
+green **before** telling the user the deploy is done — never report a
+deploy as successful on a red check, and never drop a red line from
+the report. Paste the check output into the report as the evidence.
+
+The manual deploy scripts run this automatically after a successful
+deploy when `OSLER_POST_DEPLOY_URL` is set (plus
+`OSLER_POST_DEPLOY_API_URL` for the Pages split), or when the built
+config's `site.url` is the TEST origin
+(`https://osler-trial.osler-trial-eyad.workers.dev`) — so a manual
+TEST deploy cannot skip it by forgetting an env var. A red check fails
+the deploy command itself. For a manual TEST deploy, either form works:
+
+```bash
+OSLER_POST_DEPLOY_URL=https://osler-trial.osler-trial-eyad.workers.dev \
+  npm run deploy:worker        # check runs automatically, gates exit code
+npm run check:post-deploy      # or run it explicitly right after
+```
+
+Any other manual deploy where the check did not run automatically:
+run it by hand as the final step. The one exception is a brand-new
+instance before first content (Step 18) — there the content check is
+expected red until content exists; say so in the report instead of
+claiming a green deploy.
+
 ## Phase 6 — Optional integrations (each: secret + config flip + redeploy)
 
 Do these only if the user chose them. Every secret value the user owns
@@ -970,6 +1033,13 @@ the proof.
 
 **Do / Verify:**
 
+- [ ] Post-deploy check green (see
+  [Post-deploy check](#post-deploy-check--mandatory-after-every-manual-deploy)
+  in Phase 5): `node scripts/check-post-deploy.mjs --url
+  https://<frontend-origin> --api-url https://<worker-origin>` exits 0
+  — page renders as `text/html`, health/config 200, cloud enabled in
+  the shipped bundle, published content not zero. A red check means
+  the deploy failed; fix and re-run before reporting anything.
 - [ ] `curl https://<worker-origin>/v1/health` →
   `{"ok":true,…}` with `googleEnabled` / `turnstileEnabled` /
   `emailCodeEnabled` matching what was actually configured.
@@ -1029,7 +1099,10 @@ Report, in plain language:
 
 - **Updates:** pull upstream, then **migrations before redeploy**:
   `npm run db:migrate` + `npm run db:migrate:exams`, then
-  `npm run deploy`, rebuild + redeploy Pages. The desktop Instance
+  `npm run deploy`, rebuild + redeploy Pages. Every manual redeploy
+  ends with the post-deploy check (Phase 5): green before anyone is
+  told the update landed, red means the deploy failed and gets fixed
+  first. The desktop Instance
   Manager's guided wizard automates parts of setup/upgrades in plain
   language, but its publishing step is not wired yet
   ([desktop-app.md](desktop-app.md)) — do not promise it as the
