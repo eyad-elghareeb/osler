@@ -46,8 +46,10 @@ export interface PlanLimits {
   analyticsJsErrorDailyWriteCap: number;
   /** Per-item question-quality counter rows/day (see question-quality.ts). */
   questionStatsDailyWriteCap: number;
-  /** Attempt items + accepted reviews ingested per day (POST /v1/attempts,
-   *  POST /v1/reviews). Each item writes its own row plus derived counters,
+  /** Attempt items + accepted reviews + D1 question-bank answers ingested
+   *  per day (POST /v1/attempts, POST /v1/reviews,
+   *  POST /v1/question-banks/:id/answer). Each writes its own row plus
+   *  derived counters,
    *  so this is the authenticated ingest surface's share of the write budget:
    *  without it one account could spend the whole day's D1 writes through two
    *  routes that carried no meter at all. */

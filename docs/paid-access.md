@@ -201,3 +201,69 @@ is either.
 
 Not in this slice: the admin screen, the client-side protection hook, invites
 carrying a grant, and any payment provider.
+
+## Round-2 hardening notes (2026-12-24)
+
+What changed in code, and what is deliberately left as an operator decision:
+
+- **Two live plans keep both pack sets.** `resolveAccess` used to add only
+  the chosen plan's `packIds`, so a cohort AI plan silently un-bought a
+  personal content plan's packs. Every live plan's bundled packs now count;
+  the AI allowance still comes from the single largest plan, because two
+  token budgets do not add up to a promise anybody sold.
+- **The AI allowance prices the request, not only the past.** `/v1/ai/chat`
+  (and the admin assistant's model call) now refuse when used + estimated
+  input + the feature's output cap would cross the daily token allowance.
+  Before, one call could carry ~1 MB of messages against a 60k allowance
+  and pass. The estimate (`estimateMessageTokens`, chars/2) is a pre-flight
+  ceiling only; the ledger still records the provider's real usage.
+  Parallel calls can still each pass against the same remaining allowance —
+  the per-minute `ai:chat` bucket bounds that burst, and a reservation
+  ledger is the fix if that ever needs to be exact.
+- **D1 question banks are not paid-gated.** `paidPacks` names content paths
+  (`qbank/<pack>`); a D1 bank (`/v1/question-banks/*`) is open to its whole
+  cohort and has no paid flag. An operator who sells a pack must not import
+  the same questions into an open D1 bank, or the bank is a free door onto
+  paid content. Giving banks a paid flag (and deciding whether it names a
+  pack id or a plan) is a product decision, not done here.
+- **Voice is not raised by a plan.** A subscriber gets the same voice caps
+  (`ai.voice.*`) as a free student; the plan raises chat allowance and
+  storage only. Whether a plan should carry voice minutes is a product
+  decision with a price attached, not done here.
+
+## The `.apkg` export builder: why it is not built yet, and its design
+
+`POST /v1/exports` queues a row and `GET /v1/exports/:id` reports its
+status, but nothing builds the file and the GET never returns bytes. This
+round bounded the queue instead of half-building the builder: an identical
+pending export returns the existing row, and one account may hold at most
+five pending exports (`export_queue_full`).
+
+A safe builder needs four things that do not exist yet, which is why it is
+a design here and not code:
+
+1. **A card source.** The server `cards` table (front/back/state) has no
+   writer; a student's cards live in the sync `flashcards` document. The
+   builder must either read that document (sharded sync DB, segmented
+   kinds, merge semantics) or wait for a cards writer. Guessing here would
+   export the wrong collection silently.
+2. **An entitlement check at build and at download.** Cards made from a
+   paid pack are paid content in another shape. The builder must drop (or
+   refuse) cards whose pack the owner no longer holds a grant for, checked
+   when the file is built and again when it is downloaded, so a revoked
+   grant cannot be cashed out as a file.
+3. **Media and size caps.** Decision 14a says media is included with a size
+   cap; the cap's number, the card-count cap and the expiry window are
+   product numbers. The worker also has no zip/SQLite writer dependency
+   today (`.apkg` is a zip containing a SQLite collection), so the format
+   writer is new code with its own tests, bounded by the per-invocation
+   subrequest/CPU budget — which is why the build belongs in the cron or a
+   queue consumer claiming `queued` rows with a status transition, never
+   inline in the POST.
+4. **A download route.** `GET /v1/exports/:id` returns metadata only. The
+   file needs an owner-only byte route (or a short-lived signed URL) that
+   re-checks ownership and expiry, plus R2 cleanup of expired objects in
+   the cron.
+
+Until those land, the honest state is: queueing is bounded and status is
+truthful (`queued`, never a fake `ready`).

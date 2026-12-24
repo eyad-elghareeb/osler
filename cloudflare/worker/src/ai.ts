@@ -58,6 +58,7 @@ import {
   DEFAULT_VOICE,
   allowanceFor,
   capWindows,
+  estimateMessageTokens,
   cachePolicyFor,
   featureConfig,
   fromMicroUsd,
@@ -72,6 +73,7 @@ import {
   type CapUse,
   type Funding,
 } from "./ai-policy";
+import type { RateLimitBucket } from "./rate-buckets";
 
 export interface AiRouteCtx {
   request: Request;
@@ -90,8 +92,12 @@ export interface AiRouteCtx {
   /** Either shape: the worker passes the appeal-aware version, which
    *  answers a promise. A synchronous answer stays valid, so nothing that
    *  builds this ctx by hand has to change. */
-  rateLimit: (ip: string, bucket: any) => boolean | Promise<boolean>;
-  rateLimitUser: (userId: string, bucket: any) => boolean | Promise<boolean>;
+  // Typed, not `any`: an undeclared bucket name must not compile. It did
+  // once - "ai:voice" was spent without being declared, its cap read as
+  // NaN, and the real wiring refused every voice session while the route
+  // tests mocked this function and stayed green.
+  rateLimit: (ip: string, bucket: RateLimitBucket) => boolean | Promise<boolean>;
+  rateLimitUser: (userId: string, bucket: RateLimitBucket) => boolean | Promise<boolean>;
   readDailyCounter: (env: any, name: string) => Promise<number>;
   /** Sum every `prefix*` counter over a closed range of UTC days: the caps'
    *  read path over the same ledger the usage counting writes. */
@@ -210,6 +216,7 @@ export async function handleAiRoutes(ctx: AiRouteCtx): Promise<Response | null> 
   const settings = readAiSettings(await ctx.readConfig().catch(() => null));
 
   if (request.method === "GET" && url.pathname === "/v1/ai/usage") {
+    if (!(await ctx.rateLimitUser(userId, "student_read_user"))) return ctx.json({ error: "Too many requests" }, 429, origin, log);
     const instanceTokens = await ctx.readDailyCounter(env, tokenCounter("instance", userId));
     const ownTokens = await ctx.readDailyCounter(env, tokenCounter("student", userId));
     const instanceMicros = await ctx.readDailyCounter(env, costCounter(userId));
@@ -248,6 +255,7 @@ export async function handleAiRoutes(ctx: AiRouteCtx): Promise<Response | null> 
 
   if (url.pathname === "/v1/ai/keys") {
     if (request.method === "GET") {
+      if (!(await ctx.rateLimitUser(userId, "student_read_user"))) return ctx.json({ error: "Too many requests" }, 429, origin, log);
       const [student, instance] = await Promise.all([studentProviders(env, userId), instanceProviders(env)]);
       return ctx.json({ providers: student, instanceProviders: instance }, 200, origin, log);
     }
@@ -275,6 +283,9 @@ export async function handleAiRoutes(ctx: AiRouteCtx): Promise<Response | null> 
       return ctx.json({ ok: true, provider }, 200, origin, log);
     }
     if (request.method === "DELETE") {
+      // Metered like the PUT: each clear is an upstream call plus an audit
+      // row, and it previously carried no limit at all.
+      if (!(await ctx.rateLimitUser(userId, "ai:key"))) return ctx.json({ error: "Too many attempts" }, 429, origin, log);
       const target = String(url.searchParams.get("provider") ?? provider).trim();
       if (!target) return ctx.json({ error: "provider is required" }, 400, origin, log);
       const response = await callAiWorker(env, "/keys/user", {
@@ -411,7 +422,16 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
       ctx.readDailyCounter(env, tokenCounter("instance", userId)),
       ctx.readDailyCounter(env, costCounter(userId)),
     ]);
-    const verdict = overAllowance({ tokensToday, usdToday: fromMicroUsd(microsToday) }, allowance);
+    // Price THIS request as well as the day so far: the body cap alone
+    // allows ~1 MB of messages, several times a free allowance, in one
+    // call that a past-usage-only check waves through. The feature's own
+    // system prompt and its output cap ride along, because both are billed.
+    const projectedTokens =
+      tokensToday +
+      estimateMessageTokens(messages) +
+      estimateMessageTokens(feature.prompt ? [{ role: "system", content: feature.prompt }] : []) +
+      (feature.maxTokens ?? 0);
+    const verdict = overAllowance({ tokensToday: projectedTokens, usdToday: fromMicroUsd(microsToday) }, allowance);
     if (verdict.over) {
       // A lapsed plan is a different sentence: the student is not being told
       // they hit a limit, they are being told the plan that set it ended.
@@ -1055,7 +1075,8 @@ async function callAssistantModel(
       ctx.readDailyCounter(env, tokenCounter("instance", userId)),
       ctx.readDailyCounter(env, costCounter(userId)),
     ]);
-    const allowanceVerdict = overAllowance({ tokensToday, usdToday: fromMicroUsd(microsToday) }, allowance);
+    const projectedTokens = tokensToday + estimateMessageTokens(messages) + (feature.maxTokens ?? 0);
+    const allowanceVerdict = overAllowance({ tokensToday: projectedTokens, usdToday: fromMicroUsd(microsToday) }, allowance);
     if (allowanceVerdict.over) {
       throw new AssistantRefusal(429, {
         error: "You have reached today's AI allowance",
@@ -1241,6 +1262,9 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
   // action, and that proposal runs only by coming back through this same
   // confirm route with its own signed, single-use token.
   if (request.method === "POST" && url.pathname === "/v1/admin/ai/assistant") {
+    // /v1/admin/ai is handled before the generic admin bucket, so this
+    // route - several model calls per turn - carried no meter at all.
+    if (!(await ctx.rateLimitUser(String(ctx.session.user.id), "ai:assistant"))) return json({ error: "Too many requests" }, 429, origin, log);
     if (!aiBinding(env)) return json({ error: "AI is not configured on this instance" }, 503, origin, log);
     const body = await ctx.readJson(request);
     const incoming = Array.isArray(body?.messages) ? body.messages : [];
@@ -1346,6 +1370,7 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
     }
 
     if (request.method === "PUT") {
+      if (!(await ctx.rateLimitUser(userId, "assistant_store_user"))) return json({ error: "Too many requests" }, 429, origin, log);
       const body = await ctx.readJson(request);
       const incoming = Array.isArray(body?.messages) ? body.messages : null;
       if (!incoming) return json({ error: "messages is required" }, 400, origin, log);
@@ -1371,6 +1396,7 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
     }
 
     if (request.method === "DELETE") {
+      if (!(await ctx.rateLimitUser(userId, "assistant_store_user"))) return json({ error: "Too many requests" }, 429, origin, log);
       // Clearing means gone now, not at the next prune.
       await deleteConversation(env.DB, userId, conversationId);
       return json({ ok: true }, 200, origin, log);

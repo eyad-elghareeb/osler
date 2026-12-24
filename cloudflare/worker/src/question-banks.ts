@@ -21,6 +21,9 @@
 
 import { planBackfill, planSummary, fingerprintQuestion, validateQuestion, type ExistingQuestion, type SourceQuestion } from "./question-bank-backfill";
 import { normalizeCohort } from "./tenant";
+import { rateLimitUser } from "./rate-limit";
+import { planLimits } from "./plan-limits";
+import { bumpDailyCounter, dailyWriteCountOk } from "./shared/daily";
 
 export interface QuestionBankRow {
   id: string;
@@ -801,6 +804,14 @@ async function questions(ctx: QuestionBankCtx, id: string, questionId: string | 
  *    exist, so the difference does not leak which ids exist elsewhere.
  */
 
+/** Published-question counts per bank, cached a minute per isolate. The
+ *  list used to run one COUNT per open bank on every student load; a count
+ *  that lags a publish by under a minute is the same freshness the content
+ *  version stamp already promises. Failures are not cached: an unavailable
+ *  bank must say so on the next load, not for a minute. */
+const bankCountCache = new Map<string, { count: number; at: number }>();
+export const BANK_COUNT_CACHE_MS = 60_000;
+
 async function openBanksForStudent(ctx: QuestionBankCtx): Promise<Response> {
   const db = questionBankDb(ctx.env, "DB");
   if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
@@ -815,12 +826,21 @@ async function openBanksForStudent(ctx: QuestionBankCtx): Promise<Response> {
       // offering a student "0 questions" for a bank that may hold hundreds.
       let available = false;
       if (bankDb && QUESTION_BANK_TABLE_PATTERN.test(row.table_name)) {
-        try {
-          const r = await bankDb.prepare(`SELECT COUNT(*) AS n FROM ${row.table_name} WHERE status = 'published'`).first<{ n: number }>();
-          count = Number(r?.n ?? 0);
+        const cacheKey = `${row.db_binding}:${row.table_name}`;
+        const cached = bankCountCache.get(cacheKey);
+        if (cached && ctx.now() - cached.at < BANK_COUNT_CACHE_MS) {
+          count = cached.count;
           available = true;
-        } catch {
-          available = false;
+        } else {
+          try {
+            const r = await bankDb.prepare(`SELECT COUNT(*) AS n FROM ${row.table_name} WHERE status = 'published'`).first<{ n: number }>();
+            count = Number(r?.n ?? 0);
+            available = true;
+            if (bankCountCache.size > 500) bankCountCache.clear();
+            bankCountCache.set(cacheKey, { count, at: ctx.now() });
+          } catch {
+            available = false;
+          }
         }
       }
       // Never the binding or the table name: a student does not need to know
@@ -843,11 +863,17 @@ async function studentQuestions(ctx: QuestionBankCtx, id: string): Promise<Respo
   const page = Math.max(1, Number(ctx.url.searchParams.get("page") ?? 1) || 1);
   const limit = Math.min(50, Math.max(1, Number(ctx.url.searchParams.get("limit") ?? 20) || 20));
   try {
-    const total = await bankDb.prepare(`SELECT COUNT(*) AS n FROM ${bank.table_name} WHERE status = 'published'`).first<{ n: number }>();
+    // Page and total in one query (window count): the separate COUNT was a
+    // second D1 read on every page load for a number this query already
+    // walks past. An empty page past the end carries no window row, so
+    // only then is the total read on its own.
     const rows = await bankDb
-      .prepare(`SELECT id, stem, options, chapter, difficulty, parent_q_id, question_type, item_index FROM ${bank.table_name} WHERE status = 'published' ORDER BY updated_at DESC LIMIT ? OFFSET ?`)
+      .prepare(`SELECT id, stem, options, chapter, difficulty, parent_q_id, question_type, item_index, COUNT(*) OVER () AS total_n FROM ${bank.table_name} WHERE status = 'published' ORDER BY updated_at DESC LIMIT ? OFFSET ?`)
       .bind(limit, (page - 1) * limit)
       .all<any>();
+    const total = rows.results?.length
+      ? { n: Number(rows.results[0].total_n ?? 0) }
+      : await bankDb.prepare(`SELECT COUNT(*) AS n FROM ${bank.table_name} WHERE status = 'published'`).first<{ n: number }>();
     return ctx.json(
       {
         bank: { id: bank.id, name: bank.name, slug: bank.slug },
@@ -886,7 +912,21 @@ async function studentQuestions(ctx: QuestionBankCtx, id: string): Promise<Respo
 }
 
 /** POST /v1/question-banks/:id/answer — grade one question and record it. */
+/** Most indices one answer may name. A multi-select question has a handful
+ *  of options; past this the list is not an answer, it is stored bulk. */
+export const MAX_CHOSEN_INDICES = 32;
+
 async function answerQuestion(ctx: QuestionBankCtx, id: string): Promise<Response> {
+  // One D1 row per answer plus a stats read: metered per user and against
+  // the same daily ingest cap attempts/reviews pay into, before any query.
+  // This route previously carried no meter at all, so it was a way around
+  // that cap one answer at a time.
+  if (ctx.userId && !rateLimitUser(ctx.userId, "bank_answer_user")) {
+    return ctx.json({ error: "Too many requests" }, 429, ctx.origin, ctx.log);
+  }
+  if (!(await dailyWriteCountOk(ctx.env, "ingest", planLimits().ingestDailyWriteCap))) {
+    return ctx.json({ error: "Daily ingest limit reached", code: "ingest_daily_cap" }, 429, ctx.origin, ctx.log);
+  }
   const db = questionBankDb(ctx.env, "DB");
   if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const bank = await db.prepare("SELECT * FROM question_banks WHERE id = ? AND status = 'open'").bind(id).first<QuestionBankRow>();
@@ -899,7 +939,7 @@ async function answerQuestion(ctx: QuestionBankCtx, id: string): Promise<Respons
   const questionId = typeof body?.questionId === "string" ? body.questionId : "";
   const chosen = Array.isArray(body?.chosen) ? body.chosen.map(Number) : [];
   if (!questionId) return ctx.json({ error: "questionId is required", code: "invalid_answer" }, 400, ctx.origin, ctx.log);
-  if (!chosen.length || chosen.some((n: number) => !Number.isInteger(n) || n < 0)) {
+  if (!chosen.length || chosen.length > MAX_CHOSEN_INDICES || chosen.some((n: number) => !Number.isInteger(n) || n < 0 || n > 10_000)) {
     return ctx.json({ error: "chosen must be a non-empty list of answer indices", code: "invalid_answer" }, 400, ctx.origin, ctx.log);
   }
   const row = await bankDb.prepare(`SELECT id, correct, explanation, ppl_taken, corr_taken, source_pass_rate FROM ${bank.table_name} WHERE id = ? AND status = 'published'`).bind(questionId).first<any>();
@@ -913,11 +953,13 @@ async function answerQuestion(ctx: QuestionBankCtx, id: string): Promise<Respons
   }
   const isCorrect = correct.length === chosen.length && correct.every((c) => chosen.includes(c));
 
-  await ensureQuestionBankAttemptSchema(db);
+  // No CREATE TABLE here: migration 0045 owns this table, and a DDL
+  // statement on every answer was a write-shaped cost on the hot path.
   await db
     .prepare("INSERT INTO question_bank_attempts (id, user_id, bank_id, question_id, chosen, correct, answered_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
     .bind(`qba-${crypto.randomUUID()}`, ctx.userId ?? "", bank.id, questionId, JSON.stringify(chosen), isCorrect ? 1 : 0, ctx.now())
     .run();
+  await bumpDailyCounter(ctx.env, "ingest", 1);
 
   // This student's own rate, for THIS bank only. Per-bank stats are his
   // decision, so there is no merged figure to compute and none is returned.
@@ -951,6 +993,9 @@ async function answerQuestion(ctx: QuestionBankCtx, id: string): Promise<Respons
 export async function handleQuestionBankStudentRoutes(ctx: QuestionBankCtx): Promise<Response | null> {
   const path = ctx.url.pathname;
   if (!path.startsWith("/v1/question-banks")) return null;
+  if (ctx.request.method === "GET" && ctx.userId && !rateLimitUser(ctx.userId, "bank_read_user")) {
+    return ctx.json({ error: "Too many requests" }, 429, ctx.origin, ctx.log);
+  }
   const listMatch = path === "/v1/question-banks" && ctx.request.method === "GET";
   if (listMatch) return openBanksForStudent(ctx);
   const questionsMatch = path.match(/^\/v1\/question-banks\/([A-Za-z0-9_-]{1,64})\/questions$/);

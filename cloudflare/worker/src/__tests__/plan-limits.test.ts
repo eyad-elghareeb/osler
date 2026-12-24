@@ -94,7 +94,7 @@ describe("what the flag moves", () => {
     // hall's per-user budget are security numbers: a bigger plan does not make
     // guessing cheaper.
     for (const bucket of Object.keys(RATE_LIMIT_MAX) as Array<keyof typeof RATE_LIMIT_MAX>) {
-      if (bucket.startsWith("auth:") || bucket.startsWith("gemini:") || bucket.startsWith("mcp:") || bucket === "guest" || bucket === "guest:token" || bucket === "media:token" || bucket === "exam_user" || bucket === "pdf:text" || bucket === "mcp_token_mint" || bucket === "ticket" || bucket === "ticket_user" || bucket === "seam:ticket") {
+      if (bucket.startsWith("auth:") || bucket.startsWith("gemini:") || bucket.startsWith("mcp:") || bucket.startsWith("ai:") || bucket === "guest" || bucket === "guest:token" || bucket === "media:token" || bucket === "exam_user" || bucket === "pdf:text" || bucket === "mcp_token_mint" || bucket === "ticket" || bucket === "ticket_user" || bucket === "seam:ticket") {
         expect(PLAN_FIXED_BUCKETS.has(bucket), `${bucket} must not scale with the plan`).toBe(true);
       }
     }

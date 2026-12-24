@@ -239,6 +239,39 @@ export const RATE_LIMIT_MAX = {
   "exports_user": 6,
   // Posting an announcement is a staff action with a D1 write behind it.
   "announcements_user": 12,
+  // Voice session mint (POST /v1/ai/voice/session). This bucket was spent
+  // without being declared and the AI ctx typed buckets as `any`, so the
+  // cap read as NaN and the real wiring refused every session. A session
+  // lasts minutes and the daily voice caps are the money control; this is
+  // only the loop stopper, sized like the other credential mints.
+  "ai:voice": 12,
+  // Admin assistant turn (POST /v1/admin/ai/assistant). One turn is several
+  // model calls with tool schemas - the most expensive request a staff
+  // session can make - and it sat outside the generic admin bucket because
+  // /v1/admin/ai is handled before /v1/admin. 20/min is far above a human
+  // panel and stops a scripted loop spending the instance allowance.
+  "ai:assistant": 20,
+  // Saving/clearing the assistant conversation: a D1 row of up to
+  // 40 x 8k chars per PUT, previously unmetered.
+  "assistant_store_user": 60,
+  // D1 question-bank student path. Answering writes one attempt row per
+  // call (plus a stats read over the student's attempts in that bank) and
+  // carried no meter at all, so it bypassed the ingest daily cap that
+  // attempts/reviews pay into. 60/min is one answer every second sustained,
+  // past any real sitting; the day is bounded by ingestDailyWriteCap.
+  "bank_answer_user": 60,
+  // Bank list/questions reads: the list counts every open bank, the
+  // questions page is one indexed read. Per user, so a NAT room does not
+  // starve itself.
+  "bank_read_user": 120,
+  // Polling one export's status (GET /v1/exports/:id): one indexed read,
+  // previously unmetered, so a loop could probe ids at full speed.
+  "exports_read_user": 60,
+  // Authenticated student reads that each cost a D1 query and carried no
+  // meter: announcements, percentile, me/plan, AI usage/keys. One shared
+  // per-user budget, sized like ticket_read: polling on focus is a handful
+  // a minute, a loop is what this stops.
+  "student_read_user": 120,
 } as const;
 
 /** Every bucket a route may spend. Derived from the table so the two cannot
