@@ -50,6 +50,10 @@ export const RATE_LIMIT_MAX = {
   // one unpdf parse of up to 20 MB, so the ceiling is sized for an admin
   // importing a batch of papers, not for a loop.
   "pdf:text": 30,
+  // The per-USER half of the same ceiling. pdf:text alone is per-IP, so
+  // one account rotating addresses could run unbounded 20 MB parses.
+  // Same number, keyed on the account that asked for the parse.
+  "pdf:text_user": 30,
   "guest": 12,
   // Guest CONTENT credentials (POST /v1/guest/token). Separate from `guest`
   // because that bucket is the bot-check path (12/min) and this one is a

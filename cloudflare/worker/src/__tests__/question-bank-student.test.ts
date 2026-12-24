@@ -176,6 +176,13 @@ describe("a question withdrawn while the bank stays open", () => {
     const after = await (await call(handleQuestionBankStudentRoutes, "GET", `/v1/question-banks/${openBank.id}/questions`))!.json<any>();
     expect(after.total).toBe(2);
     expect(after.questions.map((q: any) => q.id)).not.toContain(`${openBank.id}-q2`);
+    // The list count is cached for a minute per isolate (the cost trade
+    // from the round-2 hardening): the question itself is already gone
+    // from the list above and unanswerable below, and the count catches
+    // up when the window passes. A withdrawal through the editor route
+    // invalidates this isolate's entry at once; this direct UPDATE is
+    // the out-of-band path, so it waits out the window.
+    clock += 61_000;
     const recounted = await (await call(handleQuestionBankStudentRoutes, "GET", "/v1/question-banks"))!.json<any>();
     expect(recounted.banks.find((b: any) => b.id === openBank.id).questions).toBe(2);
 

@@ -71,7 +71,7 @@ notice (login, sync, content):
   per-bucket values themselves are in `cloudflare/worker/src/rate-buckets.ts`.
 
   It deliberately does NOT touch the security-shaped buckets: every `auth:*`
-  bucket, `guest`, `guest:token`, `media:token`, `exam_user`, `pdf:text` (a
+  bucket, `guest`, `guest:token`, `media:token`, `exam_user`, `pdf:text`/`pdf:text_user` (a
   parse is CPU, not capacity), the `ai:*` buckets (chat, key attach, voice
   session mint, admin-assistant turn — they spend provider quota or the
   instance AI allowance), the `gemini:*` proxy/live buckets (they spend

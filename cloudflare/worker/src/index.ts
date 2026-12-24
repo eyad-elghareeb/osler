@@ -1401,8 +1401,10 @@ export default {
         if (!outcome.ok) {
           // A failed search is never an empty page. `code` is what the panel
           // branches on, so "could not search" can never render as "no results"
-          // — the exact defect this feature replaces.
-          return json({ error: "Search is unavailable right now", code: "search_unavailable", detail: outcome.error }, 503, origin, log);
+          // — the exact defect this feature replaces. The raw index error
+          // (D1 wording, schema names) stays in the log, not the response.
+          log.info("search unavailable", { detail: outcome.error });
+          return json({ error: "Search is unavailable right now", code: "search_unavailable" }, 503, origin, log);
         }
         return json({ query: rawQuery, ...outcome.page }, 200, origin, { ...log, cacheControl: "no-store" });
       }
@@ -1710,7 +1712,6 @@ export default {
             "accept-ranges": "bytes",
             ...(etagHeader ? { etag: etagHeader } : {}),
             ...(rangeServe.contentDisposition ? { "content-disposition": rangeServe.contentDisposition } : {}),
-            ...(rangeServe.contentSecurityPolicy ? { "content-security-policy": rangeServe.contentSecurityPolicy } : {}),
             ...(range
               ? {
                   "content-range": `bytes ${range.start}-${range.end}/${objectSize}`,
@@ -1719,6 +1720,9 @@ export default {
               : {}),
             ...cors(origin),
             ...SECURITY_HEADERS,
+            // After SECURITY_HEADERS, or its CSP overwrites the SVG serve
+            // policy decided above.
+            ...(rangeServe.contentSecurityPolicy ? { "content-security-policy": rangeServe.contentSecurityPolicy } : {}),
             ...paidHeaders,
             vary: "x-osler-guest",
             "cross-origin-resource-policy": "cross-origin",
@@ -1793,9 +1797,11 @@ export default {
           "accept-ranges": "bytes",
           ...(objEtagHeader ? { etag: objEtagHeader } : {}),
           ...(serve.contentDisposition ? { "content-disposition": serve.contentDisposition } : {}),
-          ...(serve.contentSecurityPolicy ? { "content-security-policy": serve.contentSecurityPolicy } : {}),
           ...cors(origin),
           ...SECURITY_HEADERS,
+          // After SECURITY_HEADERS, or its CSP overwrites the SVG serve
+          // policy decided above.
+          ...(serve.contentSecurityPolicy ? { "content-security-policy": serve.contentSecurityPolicy } : {}),
           ...paidHeaders,
           // The credential is a header as well as a query param; declare it so
           // no intermediary that does cache can key on the URL alone.
@@ -2361,6 +2367,10 @@ export default {
 
       // ── Logout ──
       if (request.method === "POST" && url.pathname === "/v1/auth/logout") {
+        // Unauthenticated by design (it revokes whatever credential it is
+        // handed), so it is metered like the rest of the session lifecycle:
+        // each call is a hash plus two writes against guessed tokens.
+        if (!rateLimit(ip, "auth:refresh")) return json({ error: "Too many attempts" }, 429, origin, log);
         const session = await requireUser(request, env, ctx); if (session) await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ?").bind(now(), session.sessionId).run();
         // The device's live socket dies with the session, not when it next reconnects.
         if (session) closeRealtimeSockets(env, ctx, session.user.id, { sessionId: session.sessionId });
@@ -2844,6 +2854,11 @@ export default {
       // SVG themselves (e.g. the Tauri admin panel), with format=png as an
       // explicit, working escape hatch to a static image for anyone who can't.
       if (request.method === "GET" && url.pathname === "/og") {
+        // Public and uncached at the edge: every hit is a worker
+        // invocation generating a card from caller-supplied text. The
+        // metadata bucket (600/min per IP) is far above crawler traffic
+        // and stops a card-generation loop.
+        if (!rateLimit(ip, "public:metadata")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const title = (url.searchParams.get("title") || "Osler").slice(0, 100);
         const sub = (url.searchParams.get("sub") || "").slice(0, 80);
         const type = url.searchParams.get("type") || "quiz";
@@ -2923,6 +2938,9 @@ export default {
             "content-type": "image/svg+xml; charset=utf-8",
             "cache-control": "public, max-age=86400",
             "x-content-type-options": "nosniff",
+            // The card reflects caller text (escaped, but belt and braces):
+            // navigated to directly it must not run anything.
+            "content-security-policy": "default-src 'none'",
             ...cors(origin),
           } as any,
         });
@@ -3392,6 +3410,9 @@ export default {
         const pdfSession = await requireUser(request, env, ctx);
         if (!pdfSession) return json({ error: "Authentication required" }, 401, origin, log);
         if (!(await allowWithAppeal(env, ip, "pdf:text"))) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        // Per-user half of the same ceiling: the IP bucket alone let one
+        // account rotating addresses parse without bound.
+        if (!rateLimitUser(pdfSession.user.id, "pdf:text_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const declared = Number(request.headers.get("content-length") ?? "0");
         if (Number.isFinite(declared) && declared > MAX_PDF_BYTES) {
           return json({ error: `PDF too large — the limit is ${MAX_PDF_BYTES / 1e6} MB` }, 413, origin, log);
@@ -3418,7 +3439,9 @@ export default {
         } catch (error: any) {
           const message = String(error?.message ?? "Could not read the PDF");
           log.info("pdf text extraction failed", { message });
-          return json({ error: message }, 422, origin, log);
+          // The parser's own wording is internal detail; the client falls
+          // back to its local reader on any refusal either way.
+          return json({ error: "Could not read that PDF" }, 422, origin, log);
         }
       }
 
@@ -3594,12 +3617,16 @@ export default {
       }
 
       // ── Account routes ──
-      if (request.method === "GET" && url.pathname === "/v1/auth/me") return json(await accountPayload(env, session.user), 200, origin, log);
+      if (request.method === "GET" && url.pathname === "/v1/auth/me") {
+        if (!rateLimitUser(session.user.id, "student_read_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        return json(await accountPayload(env, session.user), 200, origin, log);
+      }
 
       // ── Session / device management ──
       // Users can list the devices signed in to their account and revoke
       // any of them. Revoking the current session behaves like a logout.
       if (request.method === "GET" && url.pathname === "/v1/account/sessions") {
+        if (!rateLimitUser(session.user.id, "student_read_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const rows = await env.DB.prepare(
           "SELECT id, user_agent, created_at, last_seen_at, expires_at FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY COALESCE(last_seen_at, created_at) DESC LIMIT 50"
         ).bind(session.user.id, now()).all<any>();
@@ -3644,6 +3671,7 @@ export default {
       // this path can never mint authoring powers for anyone, admins included
       // (they pick their scope in the admin panel instead).
       if (request.method === "GET" && url.pathname === "/v1/account/mcp-tokens") {
+        if (!rateLimitUser(session.user.id, "student_read_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         return json({ items: await listApiTokens(env, session.user.id) }, 200, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/account/mcp-tokens") {
@@ -3857,6 +3885,7 @@ export default {
 
       // ── Gemini API key management ──
       if (request.method === "GET" && url.pathname === "/v1/account/gemini-key") {
+        if (!rateLimitUser(session.user.id, "student_read_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         // Metadata only. The account key is used server-side by the proxy and
         // the Live token endpoint; it is never returned to a browser. The
         // response shape is unchanged (apiKey is always null) so existing
@@ -3994,18 +4023,16 @@ export default {
       // /v1/ai/voice/session. Student-funded only, like it always was: a client
       // that never reports a duration must not spend the instance's money.
       if (request.method === "POST" && url.pathname === "/v1/account/gemini/live-token") {
-        let requestedModel = "";
-        try {
-          const body = (await request.json()) as { model?: unknown } | null;
-          if (body && typeof body.model === "string") requestedModel = body.model.trim();
-        } catch {
-          // No body: the client wants the default model.
-        }
-        if (requestedModel && !isSupportedLiveModel(requestedModel)) {
-          return json({ error: "Unsupported Live model" }, 400, origin, log);
-        }
+        // Meter before the body: this route used to buffer an unbounded
+        // JSON body first and only then ask the limiter.
         if (!rateLimit(`user:${session.user.id}`, "gemini:live") || !rateLimit(ip, "gemini:live:ip")) {
           return json({ error: "Too many voice sessions" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        }
+        let requestedModel = "";
+        const liveBody = (await readBodyOrNull(request)) as { model?: unknown } | null;
+        if (liveBody && typeof liveBody.model === "string") requestedModel = liveBody.model.trim();
+        if (requestedModel && !isSupportedLiveModel(requestedModel)) {
+          return json({ error: "Unsupported Live model" }, 400, origin, log);
         }
         const row = await env.DB.prepare("SELECT gemini_api_key FROM users WHERE id = ?").bind(session.user.id).first<any>();
         const decryptedKey = row?.gemini_api_key ? await decryptField(row.gemini_api_key, env.GEMINI_ENCRYPTION_KEY) : null;
@@ -4312,6 +4339,10 @@ export default {
       if (request.method === "PUT" && url.pathname === "/v1/me/cohort") {
         const session = await requireUser(request, env, ctx);
         if (!session) return json({ error: "Authentication required" }, 401, origin, log);
+        // A write plus a full account-scope load, previously unmetered:
+        // it spends the same account-mutation budget as the other
+        // deliberate self-service changes.
+        if (!rateLimitUser(session.user.id, "account:mutation")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const body = await readJson(request).catch(() => null);
         const requested = normalizeCohortId(body?.cohort);
         if (!requested) return json({ error: "Invalid batch", code: "cohort_unknown" }, 400, origin, log);
@@ -4344,6 +4375,7 @@ export default {
       if (request.method === "PUT" && url.pathname === "/v1/me/semester") {
         const session = await requireUser(request, env, ctx);
         if (!session) return json({ error: "Authentication required" }, 401, origin, log);
+        if (!rateLimitUser(session.user.id, "account:mutation")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const body = await readJson(request).catch(() => null);
         const targetUserId = typeof body?.user === "string" && body.user ? body.user : null;
         if (!targetUserId) return json({ error: "Name the student to move", code: "user_required" }, 400, origin, log);

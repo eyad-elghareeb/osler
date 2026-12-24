@@ -37,9 +37,9 @@ Limits, all enforced server-side:
 |---|---|---|
 | Body size | 20 MB (`MAX_PDF_BYTES`) | `413` |
 | Page cap | 400, or the `maxPages` query value if lower | pages past the cap are dropped, `truncated: true` |
-| Rate | 30 requests per window per IP, bucket `pdf:text` | `429` |
+| Rate | 30 requests per window per IP (`pdf:text`) and per user (`pdf:text_user`) | `429` |
 | Magic bytes | must start with `%PDF` (`looksLikePdf`) | `400` |
-| Encrypted or unreadable file | — | `422` with the parser's message |
+| Encrypted or unreadable file | — | `422`, generic message (parser detail stays in the log) |
 
 ## How the dialog decides
 

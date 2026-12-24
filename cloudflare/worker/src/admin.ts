@@ -33,7 +33,7 @@ import { emailProviderName, emailProviderReady, sendEmail, testEmail } from "./e
 import { grantEntitlement, listEntitlements, parseBillingSettings, parseGrant, readEntitlementsForUser, resolveAccess, revokeEntitlement } from "./entitlements";
 import { Env, Logger, Session, SessionRow, UserRow } from "./env";
 import { ensureExamSchema, examAdminStats, examAttemptsForUser, examDb, handleExamAdminRoutes, type ExamRouteCtx } from "./exams";
-import { SECURITY_HEADERS, clampPageSize, clientIp, cors, json, jsonDepth, readBodyOrNull, readJson, readJsonBody, readJsonLarge, validate } from "./http";
+import { SECURITY_HEADERS, clampPageSize, clientIp, cors, json, jsonDepth, readBodyOrNull, readJson, readJsonBody, readJsonLarge, requestBodyText, validate } from "./http";
 import { imageDimensions, imageTooLargeMessage } from "./image-probe";
 import { isFolderIconName } from "./folder-icons";
 import { instanceHealth } from "./instance-health";
@@ -535,7 +535,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       if (!emailProviderReady(env) || !env.APP_ORIGIN) return json({ error: "Email is not configured" }, 400, origin, log);
       let to: string | null = session.user.email;
       try {
-        const body = (await request.json()) as { to?: unknown };
+        const body = (await readBodyOrNull(request)) as { to?: unknown } | null;
         if (typeof body?.to === "string" && body.to.trim() !== "") {
           const candidate = body.to.trim().toLowerCase();
           if (!/^[^\s@<>,;:"']+@[^\s@<>,;:"']+\.[^\s@<>,;:"']+$/.test(candidate) || candidate.length > 254) {
@@ -1374,13 +1374,23 @@ function parseAuditDetail(raw: unknown): unknown {
         // Streamed, not buffered: a staged video preview can be hundreds of
         // megabytes the worker could never hold in memory.
         if (!obj.body) return json({ error: "Empty object" }, 404, origin, log);
+        // The stored type is the uploader's: serving it verbatim made this
+        // preview a stored-XSS door (an HTML object rendered in the worker
+        // origin, a JS object became a same-origin script). The decision
+        // every other byte route makes applies here too — HTML/script
+        // download, SVG carries its no-script policy, images preview as
+        // before. Decision headers land after SECURITY_HEADERS so its CSP
+        // cannot overwrite the SVG policy.
+        const rawServe = contentServeDecision(obj.httpMetadata?.contentType, key);
         return new Response(obj.body, {
           status: 200,
           headers: {
-            "content-type": obj.httpMetadata?.contentType ?? "application/octet-stream",
-            "cache-control": "no-store",
             ...cors(origin),
             ...SECURITY_HEADERS,
+            "content-type": rawServe.contentType,
+            "cache-control": "no-store",
+            ...(rawServe.contentDisposition ? { "content-disposition": rawServe.contentDisposition } : {}),
+            ...(rawServe.contentSecurityPolicy ? { "content-security-policy": rawServe.contentSecurityPolicy } : {}),
           } as any,
         });
       }
@@ -1924,7 +1934,7 @@ function parseAuditDetail(raw: unknown): unknown {
       let scopeCat = "";
       let maxFilesThisRun = 8;
       try {
-        const raw: any = await request.json();
+        const raw: any = await readJson(request);
         const parsed = parseBackfillScope(raw?.prefix);
         if (parsed) {
           scope = parsed.scope;
@@ -2124,7 +2134,7 @@ function parseAuditDetail(raw: unknown): unknown {
       if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       let raw: any = {};
-      try { raw = await request.json(); } catch { raw = {}; }
+      try { raw = await readJson(request); } catch { raw = {}; }
       let scope: { scope: string; cat: string } | null = null;
       try {
         scope = parseBackfillScope(raw?.prefix);
@@ -2236,7 +2246,7 @@ function parseAuditDetail(raw: unknown): unknown {
       if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       let raw: any = {};
-      try { raw = await request.json(); } catch { raw = {}; }
+      try { raw = await readJson(request); } catch { raw = {}; }
       let scope: { scope: string; cat: string } | null = null;
       try {
         scope = parseBackfillScope(raw?.prefix);
@@ -2359,7 +2369,7 @@ function parseAuditDetail(raw: unknown): unknown {
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       let raw: any = {};
-      try { raw = await request.json(); } catch { raw = {}; }
+      try { raw = await readJson(request); } catch { raw = {}; }
       let parsed: { from: string; to: string; fromCat: string; toCat: string };
       try {
         parsed = parseCopyPrefix(raw?.from, raw?.to);
@@ -3007,12 +3017,14 @@ function parseAuditDetail(raw: unknown): unknown {
         return new Response(buf, {
           status: 200,
           headers: {
+            ...cors(origin),
+            ...SECURITY_HEADERS,
+            // After SECURITY_HEADERS: its CSP used to overwrite the SVG
+            // serve policy decided above, silently.
             "content-type": assetServe.contentType,
             "cache-control": "no-cache",
             ...(assetServe.contentDisposition ? { "content-disposition": assetServe.contentDisposition } : {}),
             ...(assetServe.contentSecurityPolicy ? { "content-security-policy": assetServe.contentSecurityPolicy } : {}),
-            ...cors(origin),
-            ...SECURITY_HEADERS,
           } as any,
         });
       }
@@ -3063,12 +3075,19 @@ function parseAuditDetail(raw: unknown): unknown {
       if (request.method === "PUT" && action === "draft") {
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
         if (!isAdmin(session) && obj.created_by !== session.user.id) return json({ error: "Forbidden" }, 403, origin, log);
-        const body = await request.text();
         // Draft saves carry the whole pack inline — same 30MB budget as
         // create/validate, with a message that says what actually happened
         // (the old 1MB cap reported "Invalid body" for a perfectly valid one).
+        // The bound is enforced while streaming, not after buffering: the
+        // old read pulled the whole upload into memory first and measured
+        // it second, so the 30MB limit never bounded anything.
+        let body: string;
+        try {
+          body = await requestBodyText(request, 30_000_000);
+        } catch {
+          return json({ error: "Draft body exceeds the 30MB limit" }, 413, origin, log);
+        }
         if (!body) return json({ error: "Draft body is empty" }, 400, origin, log);
-        if (body.length > 30_000_000) return json({ error: "Draft body exceeds the 30MB limit" }, 413, origin, log);
         // Optimistic concurrency: a save based on a stale load (another tab,
         // another admin, or an agent that read the pack a while ago) would
         // silently revert newer work — autosave makes this a certainty, not a
@@ -3104,7 +3123,7 @@ function parseAuditDetail(raw: unknown): unknown {
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
         if (!isAdmin(session) && obj.created_by !== session.user.id) return json({ error: "Forbidden" }, 403, origin, log);
         let expected: unknown;
-        try { const b: any = await request.clone().json(); expected = b?.expectedUpdatedAt; } catch { expected = undefined; }
+        try { const b: any = await readJson(request.clone()); expected = b?.expectedUpdatedAt; } catch { expected = undefined; }
         try {
           const res = await syncDraftFromLive(
             {
@@ -3159,7 +3178,7 @@ function parseAuditDetail(raw: unknown): unknown {
         const draft = await r2Get(env, r2Draft(obj.r2_key_base));
         if (!draft) return json({ error: "Draft is empty" }, 400, origin, log);
         let targetPath: string | null = null; let doHybrid = true; let allowMove = false; let force = false; let silent = false;
-        try { const b: any = await request.clone().json(); if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, ""); if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log); if (b.hybrid === false) doHybrid = false; if (b.allowMove === true) allowMove = true; if (b.force === true) force = true; if (b.silent === true) silent = true; } catch {}
+        try { const b: any = await readJson(request.clone()); if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, ""); if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log); if (b.hybrid === false) doHybrid = false; if (b.allowMove === true) allowMove = true; if (b.force === true) force = true; if (b.silent === true) silent = true; } catch {}
         if (targetPath) { try { await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(targetPath, objectId).run(); (obj as any).target_path = targetPath; } catch {} }
         let pub = { hybridKeys: [] as string[], moved: false, previousKey: obj.published_r2_key ?? null, publishedKey: obj.published_r2_key ?? "" };
         if (doHybrid) {
@@ -3197,7 +3216,7 @@ function parseAuditDetail(raw: unknown): unknown {
         const pending = await r2Get(env, r2Pending(obj.r2_key_base));
         if (!pending) return json({ error: "No pending snapshot found" }, 400, origin, log);
         let targetPath: string | null = null; let allowMove = false; let force = false; let silent = false;
-        try { const b: any = await request.clone().json(); if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, ""); if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log); if (b.allowMove === true) allowMove = true; if (b.force === true) force = true; if (b.silent === true) silent = true; } catch {}
+        try { const b: any = await readJson(request.clone()); if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, ""); if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log); if (b.allowMove === true) allowMove = true; if (b.force === true) force = true; if (b.silent === true) silent = true; } catch {}
         if (targetPath) { try { await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(targetPath, objectId).run(); (obj as any).target_path = targetPath; } catch {} }
         let hybridKeys: string[] = []; let moved = false; let previousKey: string | null = obj.published_r2_key ?? null; let publishedKey = obj.published_r2_key ?? "";
         try {
@@ -3230,7 +3249,7 @@ function parseAuditDetail(raw: unknown): unknown {
         // validating it reported every article as invalid.
         if (obj.content_type === "library") return json({ errors: [] }, 200, origin, log);
         let body: string | null = null;
-        try { const parsed: any = await request.clone().json(); if (typeof parsed.body === "string") body = parsed.body; } catch {}
+        try { const parsed: any = await readJsonLarge(request.clone()); if (typeof parsed.body === "string") body = parsed.body; } catch {}
         if (body == null) body = await r2Get(env, r2Draft(obj.r2_key_base));
         if (body == null) return json({ errors: ["Draft is empty"] }, 200, origin, log);
         let parsed: any;

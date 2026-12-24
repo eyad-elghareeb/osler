@@ -73,6 +73,7 @@ export const PLAN_FIXED_BUCKETS = new Set<RateLimitBucket>([
   // A PDF parse is CPU, not capacity: doubling it on paid doubles the most
   // expensive invocation a student can ask for.
   "pdf:text",
+  "pdf:text_user",
   // Gemini proxy/live spend the caller's upstream quota and hold the
   // invocation open; the plan flag is about this account's D1/R2 budget, not
   // about how hard one user may lean on a provider key.
