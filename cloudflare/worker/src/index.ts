@@ -220,6 +220,7 @@ import {
 } from "./publish-staged";
 import {
   canonicalCacheKey,
+  coalesceScoped,
   etagMatches,
   notModifiedIfMatches,
   quotedEtag,
@@ -229,6 +230,9 @@ import {
   invalidateWorkerConfigCache,
   purgePublishedCache,
   readConfigForRequest,
+  readR2JsonMemo,
+  rangeSliceHit,
+  storableRangeSlice,
   resetCacheFlags,
   WORKER_CONFIG_KEY,
 } from "./caching";
@@ -247,7 +251,7 @@ import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, c
 import { normalizeCohortId, normalizeSemesterId, pathWithoutCohort, staffScope } from "./cohort-context";
 import { planCohortSwitch, planSemesterSet } from "./me-scope";
 import { REVIEW_BATCH_MAX, applyReviewBatch, parseReviewItem, type ReviewRequestItem } from "./reviews";
-import { ATTEMPT_BATCH_MAX, MIN_PEER_SET, applyAttemptBatch, parseAttemptItem, percentileFor, type AttemptItemInput } from "./attempts";
+import { ATTEMPT_BATCH_MAX, MIN_PEER_SET, applyAttemptBatch, parseAttemptItem, percentileFor, readScoreBuckets, type AttemptItemInput } from "./attempts";
 import { announcementVisibilityClause, exportAccess, parseAnnouncementInput, parseExportRequest, planAnnouncementPlacement } from "./announcements";
 import { blockedSourcePacks, buildApkgExport, type ApkgExportRow } from "./apkg/builder";
 import { loadAccessPolicy, loadAccessSettings, loadAccountScope, refusalResponse, resolveGuestClaim, resolveRequestScope, withScope } from "./request-scope";
@@ -1351,17 +1355,72 @@ export default {
 
     try {
       // ── Public health check ──
+      // Edge-cached like /v1/config (60s, ETag/304): the body is instance
+      // metadata, identical for every caller, and the login screen asks
+      // for it on every boot. The Cache API is consulted inside the
+      // handler, so a hit still proves the Worker itself is up — it only
+      // skips the config read behind `emailCodeEnabled`. Unmetered, as
+      // before: a health check that 429s is a false alarm, and the
+      // coalesced miss bounds the load a burst can cause.
       if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/v1/health") {
-        // `emailCodeEnabled` is what the sign-in screen keys the "email me a
-        // code" entry on: the option must not appear on an instance that has no
-        // way to deliver the mail, or it is a dead end dressed as a feature.
-        return headOnly(request, json({ ok: true, googleEnabled: googleReady(env), turnstileEnabled: env.TURNSTILE_ENABLED === "true", emailCodeEnabled: emailProviderReady(emailEnv(env)) && await emailEnabled(env) }, 200, origin, { requestId: log.requestId, cacheControl: "public, max-age=60" }));
+        const result = await servePublicMetadata({
+          key: canonicalCacheKey(url.pathname, env.COHORT, env.COHORT_DEFAULT, env.SEMESTER),
+          cache: (await getCacheFlags(env)).enabled ? caches.default : undefined,
+          allowMiss: () => true,
+          waitUntil: (work) => ctx.waitUntil(work),
+          ifNoneMatch: request.headers.get("if-none-match"),
+          load: async () => {
+            // `emailCodeEnabled` is what the sign-in screen keys the "email
+            // me a code" entry on: the option must not appear on an
+            // instance that has no way to deliver the mail, or it is a dead
+            // end dressed as a feature.
+            const body = JSON.stringify({ ok: true, googleEnabled: googleReady(env), turnstileEnabled: env.TURNSTILE_ENABLED === "true", emailCodeEnabled: emailProviderReady(emailEnv(env)) && await emailEnabled(env) });
+            return new Response(body, {
+              status: 200,
+              headers: {
+                "content-type": "application/json; charset=utf-8",
+                "cache-control": "public, max-age=60",
+                etag: weakEtagFor(body),
+                "content-length": String(new TextEncoder().encode(body).length),
+                ...cors(origin),
+                ...SECURITY_HEADERS,
+              },
+            });
+          },
+        });
+        return headOnly(request, stampServerTiming(result!.response, log.startedAt, result!.hit ? "HIT" : "MISS", origin));
       }
 
       // ── The guest picker: which batches/semesters a guest may enter ──
-      if (request.method === "GET" && url.pathname === "/v1/cohorts") {
-        if (!rateLimit(ip, "public:metadata")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
-        return json({ cohorts: await readGuestCohorts(env.DB) }, 200, origin, { requestId: log.requestId, cacheControl: "public, max-age=60" });
+      // Same edge treatment: the registry read is three D1 queries and the
+      // answer is public and identical for every guest, yet it ran per
+      // login-screen load. 60s matches the max-age the route already
+      // promised browsers; a cohort an admin just opened surfaces within
+      // that window. Only the miss is metered.
+      if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/v1/cohorts") {
+        const result = await servePublicMetadata({
+          key: canonicalCacheKey(url.pathname, env.COHORT, env.COHORT_DEFAULT, env.SEMESTER),
+          cache: (await getCacheFlags(env)).enabled ? caches.default : undefined,
+          allowMiss: () => rateLimit(ip, "public:metadata"),
+          waitUntil: (work) => ctx.waitUntil(work),
+          ifNoneMatch: request.headers.get("if-none-match"),
+          load: async () => {
+            const body = JSON.stringify({ cohorts: await readGuestCohorts(env.DB) });
+            return new Response(body, {
+              status: 200,
+              headers: {
+                "content-type": "application/json; charset=utf-8",
+                "cache-control": "public, max-age=60",
+                etag: weakEtagFor(body),
+                "content-length": String(new TextEncoder().encode(body).length),
+                ...cors(origin),
+                ...SECURITY_HEADERS,
+              },
+            });
+          },
+        });
+        if (!result) return headOnly(request, json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 }));
+        return headOnly(request, stampServerTiming(result.response, log.startedAt, result.hit ? "HIT" : "MISS", origin));
       }
 
       // ── Content search (students only) ──────────────────────────────────
@@ -1451,7 +1510,17 @@ export default {
             exact: { kind: ref.kind, number: ref.number, incomplete: exact.incomplete },
           }, 200, origin, { ...log, cacheControl: "no-store" });
         }
-        const outcome = await searchContent(env, { query: rawQuery, limit, offset }, { blockedPacks: blocked });
+        // Identical concurrent searches share one index query: a class
+        // typing the same term (or one student's keystroke burst racing
+        // itself) used to run the FTS scan once per request. In-flight
+        // only — no TTL — so a publish or a grant change is visible on
+        // the very next search; the blocked set is part of the key, so
+        // two readers with different entitlements never share an answer.
+        const outcome = await coalesceScoped(
+          env,
+          `search|${[...blocked].sort().join(",")}|${limit}|${offset}|${rawQuery}`,
+          () => searchContent(env, { query: rawQuery, limit, offset }, { blockedPacks: blocked }),
+        );
         if (!outcome.ok) {
           // A failed search is never an empty page. `code` is what the panel
           // branches on, so "could not search" can never render as "no results"
@@ -1483,8 +1552,14 @@ export default {
           return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         }
         const since = Math.max(0, Math.min(Number.parseInt(url.searchParams.get("since") ?? "0", 10) || 0, 2_000_000_000));
-        const result = await listContentEditEvents(env, since);
-        if (!result) return json({ error: "Edit events unavailable" }, 503, origin, log);
+        // Concurrent polls at the same cursor share one D1 read. In-flight
+        // only, deliberately no TTL: a realtime poke after a publish must
+        // see the new event on the poll it triggers, not after a memo
+        // window. The shared result is cloned before the per-reader paid
+        // filter below mutates its events array.
+        const shared = await coalesceScoped(env, `edit-events|${since}`, () => listContentEditEvents(env, since));
+        if (!shared) return json({ error: "Edit events unavailable" }, 503, origin, log);
+        const result = { ...shared, events: [...shared.events] };
         // A changed paid pack is a paid pack: its title, its uid and the fact
         // that it changed are the pack's contents in miniature, so a reader
         // without a grant does not hear about it at all. The event carries a
@@ -1509,13 +1584,16 @@ export default {
             result.events = visible;
           }
         }
-        // Scoped to the requested window: two different cursors must not
-        // share one validator. `unchanged` still reports 200 — the body is a
-        // handful of bytes, and answering 304 unconditionally would turn a
-        // non-conditional request into a network error for any client that
-        // (or any proxy that) treated it as one.
-        const etag = `"${since}-${result.latestId}"`;
-        if (request.headers.get("if-none-match") === etag) {
+        // The validator hashes the exact filtered body. The old
+        // `since-latestId` tag was shared by readers whose paid filtering
+        // differed, so a reader whose grant was revoked could 304 against
+        // the copy they held while they had it and keep seeing the paid
+        // pack's title. `unchanged` still reports 200 to a non-conditional
+        // request — answering 304 unconditionally would turn it into a
+        // network error for any client that treated it as one.
+        const editBody = JSON.stringify(result);
+        const etag = weakEtagFor(editBody, `edit-events:${since}`);
+        if (etagMatches(request.headers.get("if-none-match"), etag)) {
           return new Response(null, {
             status: 304,
             headers: {
@@ -1530,7 +1608,7 @@ export default {
             },
           });
         }
-        const editEventsResponse = new Response(JSON.stringify(result), {
+        const editEventsResponse = new Response(editBody, {
           status: 200,
           headers: {
             "content-type": "application/json",
@@ -1767,7 +1845,7 @@ export default {
             try {
               const sliceHit = await caches.default.match(rangeKey);
               if (sliceHit) {
-                const hit = recastCacheScope(sliceHit, "private");
+                const hit = rangeSliceHit(recastCacheScope(sliceHit, "private"));
                 return stampServerTiming(notModifiedIfMatches(ifNoneMatch, hit) ?? hit, log.startedAt, "HIT", origin);
               }
             } catch {}
@@ -1831,7 +1909,12 @@ export default {
             // safe, and this is what makes the comment at the top of the route
             // true rather than aspirational.
             if (edgeEnabled && useEdgeCache && (!range || range.end - range.start + 1 <= RANGE_CACHE_MAX_BYTES)) {
-              ctx.waitUntil(caches.default.put(range ? rangeKey : contentCacheKey, recastCacheScope(rangeResp.clone(), "public")).catch(() => {}));
+              ctx.waitUntil(caches.default.put(
+                range ? rangeKey : contentCacheKey,
+                range
+                  ? storableRangeSlice(recastCacheScope(rangeResp.clone(), "public"))
+                  : recastCacheScope(rangeResp.clone(), "public"),
+              ).catch(() => {}));
             }
           } catch {}
           return stampServerTiming(rangeResp, log.startedAt, "BYPASS");
@@ -2052,6 +2135,62 @@ export default {
           }
           }
         } catch {}
+        if (paidConfigured) {
+          // The filtered body is reader-specific and never enters the shared
+          // edge cache, but the RAW manifest is the same document for every
+          // reader: it is memoised per isolate (30s, coalesced, keyed by
+          // scope and by the caller's ?v= stamp so a pre-publish copy can
+          // never answer a post-publish stamp) and the per-reader filter
+          // runs on top of it per request. Before this, a selling instance
+          // paid one R2 get and one JSON.parse per student per hub load —
+          // and metered every one of them against the 240/min content
+          // budget, so a NATted class mounting five manifests 429ed itself.
+          // A memo hit is unmetered, like an edge hit; only the miss is.
+          const raw = await readR2JsonMemo(env, `content-manifests/${manifestPath}`, {
+            slot: versioned ? `v:${url.searchParams.get("v") ?? ""}` : "",
+            allowMiss: () => rateLimit(ip, "content"),
+          });
+          if (raw.status === "throttled") return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+          if (raw.status === "missing") {
+            return stampServerTiming(json({ error: "Not found" }, 404, origin, log), log.startedAt, "MISS", origin);
+          }
+          if (raw.status === "error") {
+            return stampServerTiming(json({ error: "Manifest unavailable" }, 503, origin, log), log.startedAt, "MISS", origin);
+          }
+          const paidHeaders: Record<string, string> = {
+            "content-type": "application/json",
+            // Always no-store while anything is for sale, even when this
+            // reader is blocked from nothing: the unfiltered tree names
+            // every paid pack, and a copy cached while a grant was live
+            // must not outlive its revocation on a shared device. The
+            // memo above is what makes the re-read cheap; the ETag below
+            // is what makes it bodyless for a client that revalidates.
+            "cache-control": "private, no-store",
+            ...cors(origin),
+            ...SECURITY_HEADERS,
+            vary: "x-osler-guest",
+            "cross-origin-resource-policy": "cross-origin",
+          };
+          const cacheStatus = raw.memoHit ? "HIT" : "MISS";
+          if (!raw.parsed || typeof raw.parsed !== "object") {
+            // An unparseable manifest is served as it is — it is already
+            // broken, and hiding it would send the app a 500.
+            return stampServerTiming(new Response(raw.text, { status: 200, headers: paidHeaders as any }), log.startedAt, cacheStatus, origin);
+          }
+          const reader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
+          const blocked = await blockedPacksFor({ db: env.DB, reader, billing });
+          const { manifest: visible, filtered } = filterManifestTree(raw.parsed, category, blocked);
+          const body = filtered ? JSON.stringify(visible) : raw.text;
+          // Reader-scoped validator: the body differs by entitlement, so
+          // the tag is salted with the blocked set — a reader whose grant
+          // was revoked can never 304 against the copy they held while
+          // they had it, and two readers never share a tag.
+          const etag = weakEtagFor(body, `manifest:${category}:${[...blocked].sort().join(",")}`);
+          const headers = { ...paidHeaders, etag };
+          const notModified = notModifiedIfMatches(request.headers.get("if-none-match"), new Response(null, { headers: headers as any }));
+          if (notModified) return stampServerTiming(notModified, log.startedAt, cacheStatus, origin);
+          return stampServerTiming(new Response(body, { status: 200, headers: headers as any }), log.startedAt, cacheStatus, origin);
+        }
         // After the lookup, for the same reason as the content route: a class
         // behind one NAT mounting the same 5 category manifests generates
         // hundreds of edge hits in seconds, and charging those to one IP's
@@ -2066,7 +2205,7 @@ export default {
         }
         const manifestEtagHeader = quotedEtag((obj as unknown as { etag?: unknown }).etag);
         const manifestIfNoneMatch = request.headers.get("if-none-match");
-        if (!paidConfigured && etagMatches(manifestIfNoneMatch, manifestEtagHeader)) {
+        if (etagMatches(manifestIfNoneMatch, manifestEtagHeader)) {
           return stampServerTiming(
             new Response(null, {
               status: 304,
@@ -2086,31 +2225,6 @@ export default {
           vary: "x-osler-guest",
           "cross-origin-resource-policy": "cross-origin",
         };
-        if (paidConfigured) {
-          // Parsed, filtered, re-serialised: the reader gets the tree minus the
-          // packs they cannot open. An unparseable manifest is served as it is —
-          // it is already broken, and hiding it would send the app a 500.
-          let parsed: unknown = null;
-          try {
-            parsed = JSON.parse(await obj.text());
-          } catch {
-            parsed = null;
-          }
-          if (parsed) {
-            const reader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
-            const blocked = await blockedPacksFor({ db: env.DB, reader, billing });
-            const { manifest: visible, filtered } = filterManifestTree(parsed, category, blocked);
-            const { etag, ...withoutEtag } = manifestHeaders;
-            void etag;
-            return stampServerTiming(
-              new Response(JSON.stringify(visible), {
-                status: 200,
-                headers: { ...withoutEtag, ...(filtered ? { "cache-control": "private, no-store" } : {}) } as any,
-              }),
-              log.startedAt, "BYPASS", origin,
-            );
-          }
-        }
         const response = new Response(obj.body, { status: 200, headers: manifestHeaders as any });
         // Both versioned (immutable) and unversioned (short TTL) manifests
         // populate the edge cache after returning the R2 response so cold
@@ -2957,7 +3071,7 @@ export default {
         if (!(await questionStatsReadAllowed(request, env, ctx, url))) {
           return json({ error: "Content requires a student session or guest credential" }, 401, origin, log);
         }
-        return handleQuestionStatsGet(url, env, origin, log);
+        return handleQuestionStatsGet(url, env, origin, log, request.headers.get("if-none-match"));
       }
 
       // ── Dynamic OG social card generator ──────────────────────────────────
@@ -2983,11 +3097,10 @@ export default {
       // SVG themselves (e.g. the Tauri admin panel), with format=png as an
       // explicit, working escape hatch to a static image for anyone who can't.
       if (request.method === "GET" && url.pathname === "/og") {
-        // Public and uncached at the edge: every hit is a worker
-        // invocation generating a card from caller-supplied text. The
-        // metadata bucket (600/min per IP) is far above crawler traffic
-        // and stops a card-generation loop.
-        if (!rateLimit(ip, "public:metadata")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        // Public card from caller-supplied text. The metadata bucket
+        // (600/min per IP) is far above crawler traffic and stops a
+        // card-generation loop; it is charged on the edge miss below, so
+        // a cached card is free like every other edge hit.
         // Caller text lands in an XML document: a raw C0/C1 control makes
         // the SVG not well-formed (crawlers/browsers parse an error, not a
         // card), and bidi overrides let the rendered title read as text it
@@ -3010,6 +3123,26 @@ export default {
             headers: { location, "cache-control": "public, max-age=86400", ...cors(origin) },
           });
         }
+
+        // Edge-cache the generated card under its sanitised parameters:
+        // Cache-Control alone never stored a Worker response, so every
+        // crawler hit regenerated the same SVG. The key is built from the
+        // sanitised/truncated values (junk params cannot fragment it) and
+        // the entry inherits the day-long max-age below.
+        const ogKey = canonicalCacheKey(
+          `/og?title=${encodeURIComponent(title)}&sub=${encodeURIComponent(sub)}&type=${encodeURIComponent(type)}&site=${encodeURIComponent(site)}`,
+          env.COHORT, env.COHORT_DEFAULT, env.SEMESTER,
+        );
+        const ogCacheEnabled = (await getCacheFlags(env)).enabled;
+        if (ogCacheEnabled) {
+          try {
+            const cached = await caches.default.match(ogKey);
+            if (cached) {
+              return stampServerTiming(notModifiedIfMatches(request.headers.get("if-none-match"), cached) ?? cached, log.startedAt, "HIT", origin);
+            }
+          } catch {}
+        }
+        if (!rateLimit(ip, "public:metadata")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
 
         const esc = (s: string) => s.replace(/[<>&"]/g, (c: string) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c] || c));
 
@@ -3070,11 +3203,12 @@ export default {
   <text x="96" y="583" font-family="system-ui,-apple-system,sans-serif" font-size="16" font-weight="500" fill="${INK.mutedDim}">Offline-ready · Open source</text>
 </svg>`;
 
-        return new Response(svg, {
+        const ogResponse = new Response(svg, {
           status: 200,
           headers: {
             "content-type": "image/svg+xml; charset=utf-8",
             "cache-control": "public, max-age=86400",
+            etag: weakEtagFor(svg),
             "x-content-type-options": "nosniff",
             // The card reflects caller text (escaped, but belt and braces):
             // navigated to directly it must not run anything.
@@ -3082,6 +3216,8 @@ export default {
             ...cors(origin),
           } as any,
         });
+        if (ogCacheEnabled) ctx.waitUntil(caches.default.put(ogKey, ogResponse.clone()).catch(() => {}));
+        return stampServerTiming(notModifiedIfMatches(request.headers.get("if-none-match"), ogResponse) ?? ogResponse, log.startedAt, "MISS", origin);
       }
 
       // ── Support tickets ──
@@ -4428,14 +4564,9 @@ export default {
         if (!own || own.last_percent === null || own.last_percent === undefined) {
           return json({ percentile: null, peers: 0, reason: "no_score" }, 200, origin, log);
         }
-        const rows = await env.DB.prepare(
-          "SELECT bucket, n FROM score_buckets WHERE cohort_id = ? AND semester_id = ? AND source = 'pack' AND item_key = ?",
-        ).bind(cohortId, semesterId, packUid).all<{ bucket: number; n: number }>();
-        const buckets = new Array(10).fill(0);
-        for (const row of rows.results ?? []) {
-          const i = Number(row.bucket);
-          if (Number.isInteger(i) && i >= 0 && i < 10) buckets[i] += Number(row.n ?? 0);
-        }
+        // Peer histogram through the 60s memo (attempts.ts): identical
+        // for the whole cohort/semester, while `own` above stays fresh.
+        const buckets = await readScoreBuckets(env.DB, cohortId, semesterId, packUid);
         const peers = buckets.reduce((sum: number, n: number) => sum + n, 0);
         const percentile = percentileFor({ percent: Number(own.last_percent), buckets, peers });
         return json({ percentile, peers, ...(percentile === null ? { reason: peers < MIN_PEER_SET ? "peer_set_too_small" : "histogram_mismatch" } : {}) }, 200, origin, log);

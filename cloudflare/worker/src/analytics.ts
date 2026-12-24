@@ -15,7 +15,7 @@
  */
 import type { Env, Logger, Session, UserRow } from "./env";
 import { now } from "./core";
-import { json } from "./http";
+import { json, cors, SECURITY_HEADERS, stampServerTiming } from "./http";
 import { cohortOf } from "./tenant";
 import { requireUser } from "./shared/session";
 import { contentAccessGranted, guestWriteCounter, unauthWriteDailyCapFor } from "./shared/access";
@@ -25,7 +25,7 @@ import { percentile } from "./shared/stats";
 import { r2Get } from "./shared/r2";
 import { aeActiveSessions, aeAiUsage, aeAnalyticsEnabled, aeApiPerformance, aeErrors, aeOverview, aeTimeseries, aeTopPages, aeVisitorsNow, aeWebVitals } from "./ae-analytics";
 import { ShedCandidate, planShed } from "./analytics-shed";
-import { readConfigForRequest } from "./caching";
+import { coalesceScoped, notModifiedIfMatches, readConfigForRequest, weakEtagFor } from "./caching";
 import { fetchCfLiveUsage, r2BucketBytes } from "./cloudflare-usage";
 import { id } from "./core";
 import { D1_FREE_TIER_DB_BYTES, allSyncDbs, d1ShardCount, ensureShardSchema, syncDbProgressTotals, telemetryDb } from "./d1";
@@ -479,11 +479,65 @@ export async function questionStatsReadAllowed(
   return contentAccessGranted(request, env, ctx, url);
 }
 
-export async function handleQuestionStatsGet(url: URL, env: Env, origin: string, log: Logger): Promise<Response> {
+/** How long one pack's aggregated choice stats may be served from isolate
+ *  memory. The cron blob behind the preferred path refreshes twice a day;
+ *  the live fallback is the same aggregate computed on the spot. Either
+ *  way the answer is identical for every authorized reader and moves
+ *  slowly, yet it cost one D1 read (plus a blob parse) per student per
+ *  pack open. 60s of staleness in a peer percentage is invisible; the
+ *  min-sample privacy gate is part of the key, so raising it can never
+ *  be answered from a memo computed under the old gate. */
+export const QSTATS_MEMO_TTL_MS = 60_000;
+const qstatsMemo = new Map<string, { body: string; etag: string; expires: number }>();
+
+/** Test seam: forget memoised choice stats. */
+export function clearQuestionStatsMemo(): void {
+  qstatsMemo.clear();
+}
+
+export async function handleQuestionStatsGet(
+  url: URL,
+  env: Env,
+  origin: string,
+  log: Logger,
+  ifNoneMatch?: string | null,
+): Promise<Response> {
   await ensureShardSchema(env, "telemetry");
   const uid = sanitizeStatsId(url.searchParams.get("uid"));
   if (!uid) return json({ error: "Missing uid" }, 400, origin, log);
+  const memoKey = `${uid}|${qstatsMinSample(env)}`;
+  const respond = (entry: { body: string; etag: string }, cacheStatus: string): Response => {
+    const headers = {
+      "content-type": "application/json; charset=utf-8",
+      // Authorized aggregate, but still content-derived: no shared or
+      // browser cache may keep it past the gate. The ETag is for a
+      // client that revalidates explicitly.
+      "cache-control": "private, no-store",
+      etag: entry.etag,
+      ...cors(origin),
+      ...SECURITY_HEADERS,
+    };
+    const notModified = notModifiedIfMatches(ifNoneMatch, new Response(null, { headers: headers as any }));
+    return stampServerTiming(notModified ?? new Response(entry.body, { status: 200, headers: headers as any }), log.startedAt, cacheStatus, origin);
+  };
+  const hit = qstatsMemo.get(memoKey);
+  if (hit && Date.now() < hit.expires) return respond(hit, "HIT");
+  const entry = await coalesceScoped(env, `qstats|${memoKey}`, async () => {
+    const filled = qstatsMemo.get(memoKey);
+    if (filled && Date.now() < filled.expires) return filled;
+    const payload = await computeQuestionStats(env, uid, log);
+    if (!payload) return null;
+    const body = JSON.stringify(payload);
+    const made = { body, etag: weakEtagFor(body, `qstats:${uid}`), expires: Date.now() + QSTATS_MEMO_TTL_MS };
+    if (qstatsMemo.size > 128) qstatsMemo.clear();
+    qstatsMemo.set(memoKey, made);
+    return made;
+  });
+  if (!entry) return json({ error: "Failed to read choice stats" }, 500, origin, log);
+  return respond(entry, "MISS");
+}
 
+async function computeQuestionStats(env: Env, uid: string, log: Logger): Promise<unknown> {
   // Preferred path: one primary-key read of the cron-precomputed blob. The
   // payload already carries the privacy gate and the rendered percentages, so
   // no grouping or division happens on the student's request.
@@ -505,7 +559,7 @@ export async function handleQuestionStatsGet(url: URL, env: Env, origin: string,
         stats[qid] = stat;
         if (allPcts[qid]) percentages[qid] = allPcts[qid];
       }
-      return json({ stats, percentages, computedAt: cached.computed_at, source: "cron" }, 200, origin, log);
+      return { stats, percentages, computedAt: cached.computed_at, source: "cron" };
     }
   } catch (error) {
     log.warn("choice stats cache read failed — falling back to live", { error: String(error) });
@@ -516,10 +570,10 @@ export async function handleQuestionStatsGet(url: URL, env: Env, origin: string,
   try {
     const { rows, truncated } = await readLiveChoiceRows(telemetryDb(env), uid);
     const stats = groupChoiceRows(rows, qstatsMinSample(env));
-    return json({ stats, percentages: toPercentages(stats), source: "live", truncated }, 200, origin, log);
+    return { stats, percentages: toPercentages(stats), source: "live", truncated };
   } catch (error: any) {
     log.error("choice stats read failed", { error: error.message });
-    return json({ error: "Failed to read choice stats" }, 500, origin, log);
+    return null;
   }
 }
 

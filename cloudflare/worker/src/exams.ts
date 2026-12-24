@@ -82,9 +82,10 @@ import { emailEnv } from "./request-helpers";
 import { MAX_REALTIME_POKE_FANOUT, type UserSyncHub } from "./realtime-hub";
 import type { RateLimitBucket } from "./rate-buckets";
 import { recastCacheScope, requestBodyText } from "./http";
-import { etagMatches, notModifiedIfMatches, quotedEtag } from "./caching";
+import { etagMatches, notModifiedIfMatches, quotedEtag, rangeSliceHit, storableRangeSlice } from "./caching";
 import { contentServeDecision } from "./content-serve";
 import { parseHttpRange } from "./http-range";
+import { getObjectMeta, setObjectMeta } from "./media-meta";
 import { mintExamAssetTicket, verifyExamAssetTicket } from "./exam-asset-ticket";
 
 // The asset ticket itself lives in exam-asset-ticket.ts: the scope seam
@@ -3482,8 +3483,33 @@ export async function handleExamAssetRequest(
   // A Range request never reads or writes the full-body entry: a cached
   // whole object answering a seek (or a slice stored under the whole-object
   // key) is exactly the confusion the content route's range keys exist to
-  // prevent, and this route has no slice keys.
+  // prevent. Slices get their own keys, keyed by the exact Range header:
+  // an exam video exhibit is a seek storm (probe + seeks + stall
+  // re-probes) and every seek used to cost two D1 reads, an R2 head and
+  // a ranged get, per student. A slice hit costs none of them; the
+  // ticket/attempt check above has already run, exactly as for the
+  // full-body entry, and the entry inherits the same 600s window.
   const rangeHeader = request.headers.get("range");
+  const sliceCacheKey = rangeHeader
+    ? new Request(`${url.origin}${url.pathname}?__range=${encodeURIComponent(rangeHeader.trim())}`, { method: "GET" })
+    : null;
+  if (edge && sliceCacheKey) {
+    try {
+      const cached = await edge.match(sliceCacheKey);
+      if (cached) {
+        const hit = rangeSliceHit(recastCacheScope(new Response(cached.body, cached), "private"));
+        const notModified = notModifiedIfMatches(request.headers.get("if-none-match"), hit);
+        if (notModified) {
+          notModified.headers.set("access-control-allow-origin", origin || "*");
+          return notModified;
+        }
+        hit.headers.set("access-control-allow-origin", origin || "*");
+        return hit;
+      }
+    } catch {
+      // A cache failure is never a reason to refuse a seek.
+    }
+  }
   if (edge && !rangeHeader) {
     try {
       const cached = await edge.match(assetCacheKey);
@@ -3534,15 +3560,25 @@ export async function handleExamAssetRequest(
     // has had it all along. One head() to learn the size, then one ranged
     // get() for the slice — the same shape as /v1/content.
     for (const key of candidateKeys) {
-      const head = await env.CONTENT.head(key);
-      if (!head) continue;
-      objectSize = head.size;
-      const parsed = parseHttpRange(rangeHeader, head.size);
+      // Size/etag through the shared per-isolate metadata memo (the
+      // content route's range path already does this): a seek storm
+      // against one exhibit paid one head() per seek on top of the
+      // ranged get. Keyed by origin + R2 key, so two cohort hosts
+      // serving the same relative path never share a size.
+      const metaKey = `${url.origin}|${key}`;
+      let meta = getObjectMeta(metaKey, Date.now());
+      if (!meta) {
+        const head = await env.CONTENT.head(key);
+        if (!head) continue;
+        meta = setObjectMeta(metaKey, head.size, quotedEtag((head as unknown as { etag?: unknown }).etag), Date.now());
+      }
+      objectSize = meta.size;
+      const parsed = parseHttpRange(rangeHeader, meta.size);
       if (parsed === "unsatisfiable") {
         return new Response("Range Not Satisfiable", {
           status: 416,
           headers: {
-            "content-range": `bytes */${head.size}`,
+            "content-range": `bytes */${meta.size}`,
             "accept-ranges": "bytes",
             "access-control-allow-origin": origin || "*",
             "x-content-type-options": "nosniff",
@@ -3617,9 +3653,15 @@ export async function handleExamAssetRequest(
   // state this route was in. So the stored copy says `public` with the same
   // ten-minute window: an image replaced under the same name goes stale for at
   // most that long, and every student inside it is served without an R2 read.
-  if (edge && !rangeHeader) {
+  // Bounded slices only, mirroring the content route: an open-ended
+  // range against a multi-GB exhibit must never become one cache entry.
+  const sliceBytes = range ? range.end - range.start + 1 : 0;
+  if (edge && (!rangeHeader || (range && sliceBytes <= 32 * 1024 * 1024))) {
     try {
-      const put = edge.put(assetCacheKey, recastCacheScope(response.clone(), "public"));
+      const put = edge.put(
+        range && sliceCacheKey ? sliceCacheKey : assetCacheKey,
+        range ? storableRangeSlice(recastCacheScope(response.clone(), "public")) : recastCacheScope(response.clone(), "public"),
+      );
       if (ctx) ctx.waitUntil(put);
       else await put;
     } catch {

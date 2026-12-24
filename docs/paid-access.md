@@ -103,7 +103,7 @@ in one module (`pack-access.ts`) so they cannot drift apart:
 | Door | What it does |
 | --- | --- |
 | `GET /v1/content/*` | The verdict runs after the credential and cohort check and before the cache; refusal is `pack_requires_purchase` or `pack_needs_account` |
-| `GET /v1/content-manifests/*` | The tree is filtered per reader: a paid pack's node is **omitted**, not redacted, and the route stops using the shared edge cache while anything is for sale |
+| `GET /v1/content-manifests/*` | The tree is filtered per reader: a paid pack's node is **omitted**, not redacted, and the route stops using the shared edge cache while anything is for sale. The **raw** manifest is memoised per isolate (30s, coalesced, keyed by cohort/semester scope and the caller's `?v=` stamp, cleared by a publish in that isolate) and the filter runs per request on top of it, so a selling instance no longer pays one R2 read per student per hub load. The answer is always `private, no-store` while anything is for sale — even for a reader blocked from nothing, whose unfiltered tree names every paid pack — with an ETag salted by the reader's blocked set, so a revoked grant can never revalidate against the copy it held. |
 | `GET /v1/search`, `GET /v1/content/edit-events` | A hit or an event inside a pack the caller cannot open is left out of the answer entirely — a title, a path and a stem are the pack's contents in miniature |
 | `POST /v1/mcp` (`question_read`, `content_search`, `search_published_questions`) | The study suite asks the same verdict; `question_read` refuses a pack the token holds no grant for instead of redacting it |
 
@@ -124,7 +124,7 @@ else is an answer-key API, sold or not.
 
 | Failure | Answer |
 | --- | --- |
-| A cached copy served to a non-payer | Paid paths bypass the cache in both directions; the response is `private, no-store` |
+| A cached copy served to a non-payer | Paid paths bypass the shared cache in both directions; the response is `private, no-store`, and the service worker refuses to store any `no-store`/`x-osler-paid` answer (the Cache API does not enforce that for a worker) and drops copies an older worker stored |
 | A revoked grant still working | Resolution ignores revoked rows on every request; nothing is cached long enough to outlive it |
 | A grant replayed (retried admin action, replayed webhook) | A partial unique index on live rows, and a grant that finds a live row extends it instead of inserting a second |
 | A student reaching another cohort's paid pack | The credential's cohort must match the request's, as it already must for any content; grants are read for the requester's own cohort only |

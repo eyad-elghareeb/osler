@@ -29,6 +29,7 @@ import { buildQidIndex, collectQuestionRefs, qidIndexKey, type QuestionRef } fro
 import { chargeRowsWritten, ensureWriteLedger, ledgerFrom, opReserve, type OpLedger } from "./backfill-scope";
 import { DEFAULT_COHORT } from "./tenant";
 import { packIdFromContentPath } from "./entitlements";
+import { readR2JsonMemo } from "./caching";
 
 /** Categories the index covers.
  *
@@ -1679,15 +1680,15 @@ function visibleSets(published: PublishedPacks, blocked: Set<string>): Map<strin
  * it?" without a schema change. Null means the manifest could not be read.
  */
 export async function publishedPackPaths(env: any, category: string): Promise<Map<string, string> | null> {
-  const read = await readObject(env, `content-manifests/${category}/manifest.json`);
-  if (read.status === "error") return null;
+  // Through the shared R2 JSON memo, as the comment above always claimed:
+  // the direct read billed one manifest get per edit-event poll that had
+  // events to filter, per category, per student. Raw document only — the
+  // caller's per-reader paid filter still runs on every poll.
+  const read = await readR2JsonMemo(env, `content-manifests/${category}/manifest.json`);
+  if (read.status === "error" || read.status === "throttled") return null;
   if (read.status === "missing") return new Map();
-  try {
-    const manifest = JSON.parse(read.text);
-    return new Map(manifestPacks(manifest, category).map((p) => [p.uid, p.path]));
-  } catch {
-    return null;
-  }
+  if (!read.parsed || typeof read.parsed !== "object") return null;
+  return new Map(manifestPacks(read.parsed, category).map((p) => [p.uid, p.path]));
 }
 
 /**

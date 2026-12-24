@@ -23,6 +23,8 @@
  * D1 write budget and one that does not.
  */
 
+import { coalesce } from "./caching";
+
 /** Below this many peers, there is no percentile. 30 is the design's floor: a
  *  class of 30 is the smallest set where a decile is not one person. */
 export const MIN_PEER_SET = 30;
@@ -359,4 +361,46 @@ export async function applyAttemptBatch(input: {
   }
   if (stats.length) await db.batch(stats);
   return result;
+}
+
+/** How long a pack's peer histogram may be served from isolate memory.
+ *  The histogram is identical for every student in the cohort/semester
+ *  and moves one count at a time as sessions finish, yet the percentile
+ *  route re-read its ten rows per student per pack. The student's OWN
+ *  score is never memoised — only the peer aggregate — so a just-finished
+ *  session still percentiles against their fresh score; the peer set
+ *  behind it may lag by this window. Keyed by cohort AND semester: a
+ *  histogram from another batch is a different peer set, never a hit. */
+export const SCORE_BUCKETS_MEMO_TTL_MS = 60_000;
+const scoreBucketsMemo = new Map<string, { buckets: number[]; expires: number }>();
+
+/** Test seam: forget memoised peer histograms. */
+export function clearScoreBucketsMemo(): void {
+  scoreBucketsMemo.clear();
+}
+
+export async function readScoreBuckets(
+  db: D1Database,
+  cohortId: string,
+  semesterId: string,
+  packUid: string,
+): Promise<number[]> {
+  const key = `${cohortId}|${semesterId}|${packUid}`;
+  const hit = scoreBucketsMemo.get(key);
+  if (hit && Date.now() < hit.expires) return hit.buckets;
+  return coalesce(`score-buckets|${key}`, async () => {
+    const filled = scoreBucketsMemo.get(key);
+    if (filled && Date.now() < filled.expires) return filled.buckets;
+    const rows = await db.prepare(
+      "SELECT bucket, n FROM score_buckets WHERE cohort_id = ? AND semester_id = ? AND source = 'pack' AND item_key = ?",
+    ).bind(cohortId, semesterId, packUid).all<{ bucket: number; n: number }>();
+    const buckets = new Array(10).fill(0);
+    for (const row of rows.results ?? []) {
+      const i = Number(row.bucket);
+      if (Number.isInteger(i) && i >= 0 && i < 10) buckets[i] += Number(row.n ?? 0);
+    }
+    if (scoreBucketsMemo.size > 256) scoreBucketsMemo.clear();
+    scoreBucketsMemo.set(key, { buckets, expires: Date.now() + SCORE_BUCKETS_MEMO_TTL_MS });
+    return buckets;
+  });
 }
