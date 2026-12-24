@@ -47,11 +47,43 @@ and this trial exists for the layer those cannot reach.
    and sync document, then migrated to head with the shipped config and
    served: the legacy student still logs in, still reads their sync data,
    and lands in the default cohort.
+5. **Side workers and wiring.** The email relay and the AI worker run
+   locally on their shipped configs. The relay refuses anonymous `/send`
+   and `/batch`, and admits the shared token as far as field validation —
+   it is configured with no Gmail credentials, so no SMTP connection is
+   ever attempted and no mail can leave the machine. The AI worker refuses
+   a missing token (401) and a contract mismatch (426), serves `/health`
+   and `/models`, stores an instance provider key encrypted in the
+   instance database and lists the provider without ever returning the
+   key, and refuses a student-funded `/chat` with `no_key` rather than
+   borrowing the instance key (so no provider is ever called). Then all
+   three workers run in one local multi-worker dev session — the shipped
+   main config plus the `AI_SERVICE`/`EMAIL` service bindings an instance
+   uncomments — and the main worker reports both side workers reachable
+   through `/v1/admin/ai/status`, `/v1/admin/ai/models` and
+   `/v1/admin/email`. While that instance is up, the native Instance
+   Manager's own health code (`osler-core::health`, the code its Cloud
+   screen calls) is run against it via an env-gated cargo test; without
+   cargo on the machine that one check is an explicit skip, printed as
+   such, never counted as a pass.
+6. **Backup and restore.** The populated fresh instance is backed up with
+   the shipped logical-backup script
+   (`scripts/d1-logical-backup.mjs backup --local --persist-to <dir>`),
+   restored into a new local state directory, and served: the student
+   logs in, the sync record and the exam are back, and the AI instance key
+   survives — its tables are created at runtime by the AI worker, not by
+   migrations, and restore recreates them from the backup manifest. The
+   instance config, the pack body and qid search are absent, and the
+   trial asserts that absence: a D1 backup carries no R2 objects, and
+   the config document, content bodies and the search index built from
+   them all live in the CONTENT bucket, returning only through the
+   separate `CONTENT_BACKUP` bucket copy (see
+   `docs/instance-backup-and-restore.md`).
 
-The only file touched in the tree is `cloudflare/worker/.dev.vars`
+The only files touched in the tree are the three workers' `.dev.vars`
 (gitignored), restored byte-for-byte afterwards. Sample data is synthetic
 (`trial_admin`, `trial_student`, `legacy_student`, one cardiology pack, one
-exam) and dies with the temp directory.
+exam, one fake provider key) and dies with the temp directory.
 
 ## What it cannot prove
 
@@ -61,14 +93,30 @@ Local workerd is not Cloudflare's edge. Still unproven until a real
 - Real D1/R2 behaviour: quotas, row/size limits under load, latency,
   read replication, and the account-wide write caps.
 - DNS, TLS and wildcard cohort subdomains; Google sign-in and Turnstile on
-  a real domain; email delivery through any provider.
+  a real domain; email delivery through any provider. The relay section
+  proves auth and validation only: with no Gmail credentials configured,
+  the SMTP conversation itself (TLS upgrade, AUTH, message acceptance) is
+  unproven until a real relay deploy sends a real message.
+- Any AI provider call. The AI section proves the token/contract gates,
+  the catalogues, encrypted key storage and the funding refusal; a chat
+  or voice session against a real provider key (including Decisions
+  grading) is still unproven.
 - Edge asset behaviour (Pages/`_redirects`, cache purge across colos,
   Smart Placement) and cron execution on Cloudflare's scheduler — the
   trial fires the handler locally, it does not prove the trigger fires.
 - Load: an exam hall burst, sync under many concurrent students, and the
   Durable Object hibernation behaviour at scale.
-- The native Instance Manager's deploy/upgrade against a live bucket, and
-  the guided setup wizard's provisioning (not yet wired).
+- The native Instance Manager's GUI (it cannot run headless here), its
+  deploy/upgrade against a live bucket, and the guided setup wizard's
+  provisioning (not yet wired). Only its `osler-core` health check is
+  exercised, against the local instance.
+- R2 objects in backup/restore: the D1 logical backup restores rows, not
+  R2 objects. A restored instance serves accounts, sync and exams, but
+  the instance config document, pack/PDF bodies and the qid search index
+  built from those bodies all live in the CONTENT bucket and need the
+  separate bucket copy; the trial asserts all three are absent rather
+  than implying otherwise. Restore is local-only by design; production
+  recovery is the Time Travel runbook.
 - `migrations-fresh` as a running instance: the trial proves the chain
   applies, but the Worker still serves the legacy chain's schema; the
   fresh baseline is not wired to a live instance shape yet.

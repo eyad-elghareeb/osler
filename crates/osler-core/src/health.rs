@@ -133,6 +133,22 @@ mod tests {
         assert_eq!(parse_health(200, &long).body.chars().count(), 300);
     }
 
+    /// The local instance trial (`npm run trial:local-instance`) points this
+    /// at the real Worker it booted locally, so the manager's own health
+    /// code is proved against a real instance shape, not only a stub socket.
+    /// Without the variable it is a no-op: a normal `cargo test` has no
+    /// instance to ask.
+    #[test]
+    fn trial_instance_answers_health_when_asked() {
+        let Ok(url) = std::env::var("OSLER_TRIAL_WORKER_URL") else {
+            return;
+        };
+        let report = check_worker_health(&url)
+            .unwrap_or_else(|error| panic!("health check against {url} failed: {}", error.english()));
+        assert!(report.ok, "trial instance at {url} answered {report:?}");
+        assert_eq!(report.status, 200);
+    }
+
     /// A real request against a real socket, so the path from the address to the
     /// parsed answer is proved rather than assumed.
     #[test]

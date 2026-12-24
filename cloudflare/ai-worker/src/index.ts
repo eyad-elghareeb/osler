@@ -162,10 +162,15 @@ export default {
 
 /** Floor and ceiling for one voice session, in seconds. The caller (the main
  *  worker) decides the real number from admin config; this only stops a
- *  request from asking for a ten-hour call. */
-export const MIN_VOICE_SECONDS = 30;
-export const MAX_VOICE_SECONDS = 30 * 60;
-export const DEFAULT_VOICE_SECONDS = 10 * 60;
+ *  request from asking for a ten-hour call.
+ *
+ *  Deliberately not exported: this module is the Worker entrypoint, and
+ *  workerd refuses to start a worker whose named exports are not functions
+ *  or handlers ("Incorrect type for map entry 'DEFAULT_VOICE_SECONDS'").
+ *  The main worker keeps its own copies in `ai-policy.ts`. */
+const MIN_VOICE_SECONDS = 30;
+const MAX_VOICE_SECONDS = 30 * 60;
+const DEFAULT_VOICE_SECONDS = 10 * 60;
 
 function clampSeconds(value: unknown): number {
   const seconds = typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : DEFAULT_VOICE_SECONDS;
@@ -585,5 +590,3 @@ function sanitize(text: string, secret: string): string {
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
-
-export { estimateCostUsd };
