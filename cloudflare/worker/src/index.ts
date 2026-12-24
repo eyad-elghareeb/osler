@@ -293,7 +293,7 @@ import { reportExamsSchemaDriftCron, runScheduled } from "./cron";
 import { closeRealtimeSockets, closeRealtimeSocketsNow } from "./realtime-close";
 import { handleAdmin, isAdmin, isAdminOrContent } from "./admin";
 import { MAX_USER_STORAGE_BYTES, applySyncPush, getAllDocuments, getDocumentsBatch, getSelectedDocuments, getSyncHead, splitValidPushKinds, SyncPushError, toSyncPushBody, userStorageLimit, type SyncPushResponse, type SyncUser } from "./sync-store";
-import { CATEGORY_TYPE_TO_TYPE, ANNOUNCEMENTS_EDGE_TTL_MS, ANNOUNCEMENTS_R2_KEY, COHORT_CREDENTIAL_REFUSED, CONTENT_NOT_FOUND_EDGE_TTL_S, CONTENT_VERSION_EDGE_TTL_MS, COPY_MARKER_FILE, DAILY_ROLLUP_CRON, GUEST_CHAIN_EXHAUSTED_MESSAGE, MANIFEST_UNVERSIONED_EDGE_TTL_MS, PACK_ASSET_FOLDERS, RANGE_CACHE_MAX_BYTES, UNVERSIONED_JSON_EDGE_TTL_MS, adoptInsertStmt, countInserted, deleteContentObject, deleteManagedBase, hybridPublish, lastAssetCopyReports, propagateContentWrite, publishContentObject, r2Draft, r2Pending, r2Published, r2Put, readContentVersion, regenerateManifestForCategory, regenerateManifestForScope, repointPublishedKeys, staleManifestFolders, unpublishContentObject, updateManifestIncremental, writeImportAssetsHttp } from "./content";
+import { CATEGORY_TYPE_TO_TYPE, ANNOUNCEMENTS_R2_KEY, announcementsForReader, COHORT_CREDENTIAL_REFUSED, CONTENT_NOT_FOUND_EDGE_TTL_S, CONTENT_VERSION_EDGE_TTL_MS, COPY_MARKER_FILE, DAILY_ROLLUP_CRON, GUEST_CHAIN_EXHAUSTED_MESSAGE, MANIFEST_UNVERSIONED_EDGE_TTL_MS, PACK_ASSET_FOLDERS, RANGE_CACHE_MAX_BYTES, UNVERSIONED_JSON_EDGE_TTL_MS, adoptInsertStmt, countInserted, deleteContentObject, deleteManagedBase, hybridPublish, lastAssetCopyReports, propagateContentWrite, publishContentObject, r2Draft, r2Pending, r2Published, r2Put, readContentVersion, regenerateManifestForCategory, regenerateManifestForScope, repointPublishedKeys, staleManifestFolders, unpublishContentObject, updateManifestIncremental, writeImportAssetsHttp } from "./content";
 // Durable Object classes must be reachable from the entry module for the
 // wrangler migration to bind them.
 export { UserSyncHub };
@@ -1562,6 +1562,34 @@ export default {
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
         const edgeEnabled = (await getCacheFlags(env)).enabled;
         const r2Key = `content-files/${contentPath}`;
+        // The announcements file is answered per reader, before any cache:
+        // it mixes broadcasts with single-user entries, so the raw object is
+        // never a response — not whole, not as a Range slice, not from the
+        // shared edge entry this route used to keep for it, and not as a
+        // 304 against another reader's copy. `announcementsForReader` is
+        // the filter; no-store is what keeps one reader's answer out of the
+        // next reader's browser cache on a shared device. The client
+        // throttles its poll to a minute, so the R2 read this costs is the
+        // cadence the old 60s TTL already allowed.
+        if (r2Key === ANNOUNCEMENTS_R2_KEY) {
+          if (!rateLimit(ip, "content")) {
+            return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+          }
+          const obj = await env.CONTENT.get(r2Key);
+          if (!obj) return json({ error: "Not found" }, 404, origin, log);
+          const reader = await requireUser(request, env, ctx).catch(() => null);
+          const body = announcementsForReader(await obj.text(), reader?.user.username ?? null);
+          return stampServerTiming(new Response(body, {
+            status: 200,
+            headers: {
+              "content-type": "application/json",
+              "cache-control": "private, no-store",
+              ...cors(origin),
+              ...SECURITY_HEADERS,
+              "cross-origin-resource-policy": "cross-origin",
+            } as any,
+          }), log.startedAt, "MISS", origin);
+        }
         const ext = contentPath.split(".").pop()?.toLowerCase() ?? "";
         const cacheable = ext !== "json" && ext !== "md";
         // A `?v=<content-version>` request is immutable by construction — a
@@ -1570,28 +1598,19 @@ export default {
         // already send it (see content-url.ts), so versioned pack files
         // join the edge cache; unversioned JSON/md stay uncached.
         const versionedJson = url.searchParams.has("v") && (ext === "json" || ext === "md");
-        // The announcements broadcast is the one JSON object on this route that
-        // can never carry a `?v=`: the admin publishes it by uploading the R2
-        // object directly, which writes no manifest and bumps no version stamp.
-        // So the versioned-JSON path is structurally unavailable to it, and
-        // every student focus/visibility refresh re-read R2 through a billed
-        // Worker invocation. It gets its own short, explicit TTL instead — long
-        // enough that a refresh loop hits the edge, short enough that a new
-        // broadcast is visible within a minute.
-        const isAnnouncements = r2Key === ANNOUNCEMENTS_R2_KEY;
         // Unversioned pack JSON/md (fresh boots whose version poll hasn't
         // resolved) join a SHORT edge TTL instead of bypassing the cache
         // entirely — otherwise an exam-start herd is N students × per-request
         // R2 reads. 60s of staleness is invisible next to the 180s client
         // poll cadence, and versioned (`?v=`) clients are unaffected.
         const unversionedJson = !versionedJson && (ext === "json" || ext === "md");
-        let useEdgeCache = cacheable || versionedJson || isAnnouncements || unversionedJson;
+        let useEdgeCache = cacheable || versionedJson || unversionedJson;
         // Paid bytes never enter the shared cache and never read from it.
         if (paid.paidPack) useEdgeCache = false;
         // Normalized cache key: the full request URL fragments the edge on
         // any query variance (trackers, junk `?x=`). Assets key on path
         // alone; versioned JSON keeps its `?v=` (the immutability marker);
-        // announcements + unversioned JSON strip the query entirely.
+        // unversioned JSON strips the query entirely.
         const contentCacheKey = canonicalCacheKey(
           versionedJson
             ? `${url.pathname}?v=${encodeURIComponent(url.searchParams.get("v") ?? "")}`
@@ -1732,9 +1751,7 @@ export default {
               ? "private, max-age=86400, immutable"
               : versionedJson
                 ? "private, max-age=31536000, immutable"
-                : isAnnouncements
-                  ? `private, max-age=${ANNOUNCEMENTS_EDGE_TTL_MS / 1000}`
-                  : `private, max-age=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}, stale-while-revalidate=300`,
+                : `private, max-age=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}, stale-while-revalidate=300`,
             "accept-ranges": "bytes",
             ...(etagHeader ? { etag: etagHeader } : {}),
             ...(rangeServe.contentDisposition ? { "content-disposition": rangeServe.contentDisposition } : {}),
@@ -1812,9 +1829,7 @@ export default {
           ? "private, max-age=86400, immutable"
           : versionedJson
             ? "private, max-age=31536000, immutable"
-            : isAnnouncements
-              ? `private, max-age=${ANNOUNCEMENTS_EDGE_TTL_MS / 1000}`
-              : `private, max-age=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}, stale-while-revalidate=300`;
+            : `private, max-age=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}, stale-while-revalidate=300`;
         const contentHeaders: Record<string, string> = {
           "content-type": serve.contentType,
           "cache-control": cacheControl,
@@ -1836,7 +1851,7 @@ export default {
           "cross-origin-resource-policy": "cross-origin",
         };
         const response = new Response(obj.body, { status: 200, headers: contentHeaders as any });
-        // Cache immutable assets, versioned pack files, announcements, and
+        // Cache immutable assets, versioned pack files, and
         // unversioned pack JSON (short TTL) at the Cloudflare edge. Workers
         // responses are NOT auto-cached from cache-control headers alone;
         // without an explicit Cache API put, every pack fetch bills a Worker
@@ -2902,10 +2917,17 @@ export default {
         // metadata bucket (600/min per IP) is far above crawler traffic
         // and stops a card-generation loop.
         if (!rateLimit(ip, "public:metadata")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
-        const title = (url.searchParams.get("title") || "Osler").slice(0, 100);
-        const sub = (url.searchParams.get("sub") || "").slice(0, 80);
+        // Caller text lands in an XML document: a raw C0/C1 control makes
+        // the SVG not well-formed (crawlers/browsers parse an error, not a
+        // card), and bidi overrides let the rendered title read as text it
+        // is not. Strip both before anything is interpolated; the esc()
+        // below still handles the markup characters.
+        const cardText = (raw: string | null, fallback: string, max: number) =>
+          (raw || fallback).replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "").slice(0, max);
+        const title = cardText(url.searchParams.get("title"), "Osler", 100);
+        const sub = cardText(url.searchParams.get("sub"), "", 80);
         const type = url.searchParams.get("type") || "quiz";
-        const site = (url.searchParams.get("site") || "Osler").slice(0, 40);
+        const site = cardText(url.searchParams.get("site"), "Osler", 40);
 
         const STATIC_OG_TYPES = new Set(["quiz", "bank", "flashcard", "osce", "library", "video", "written"]);
         if ((url.searchParams.get("format") || "").toLowerCase() === "png") {
@@ -2935,7 +2957,9 @@ export default {
           video:     { color: "#00b8ba" },
           written:   { color: "#ecaa0b" },
         };
-        const meta = ENGINE[type] || ENGINE.quiz;
+        // Own-property lookup: ENGINE["constructor"] is a function, not a
+        // palette, and its undefined .color was interpolated into the fill.
+        const meta = (Object.hasOwn(ENGINE, type) ? ENGINE[type] : undefined) || ENGINE.quiz;
 
         // Truncate to fit the card (system fonts run wider than the static
         // cards' Poppins, so the title cap is tighter here).
@@ -2999,7 +3023,19 @@ export default {
         if (ticketSession && !rateLimit(ticketSession.user.id, "ticket_user")) {
           return json({ error: "Too many requests" }, 429, origin, log);
         }
-        return handleSupportTicketCreate(request, env, ticketSession, origin, log);
+        // Filing is the one pre-auth write that needs no credential at all,
+        // and it was not spending the shared unauthenticated-write budget
+        // the other pre-auth writes share: 5/min per IP across rotating IPs
+        // is unbounded ticket/thread/message rows against the account-wide
+        // D1 daily write budget, whose exhaustion takes login and sync down
+        // with it. Same counter, same signed-in reserve as qstats/presence;
+        // the bump rides a landed filing, not a refused one.
+        if (!(await dailyWriteCountOk(env, "unauth", unauthWriteDailyCapFor(!!ticketSession)))) {
+          return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        }
+        const filed = await handleSupportTicketCreate(request, env, ticketSession, origin, log);
+        if (filed.status === 200) await bumpDailyCounter(env, "unauth", 1);
+        return filed;
       }
       if (request.method === "GET" && url.pathname === "/v1/support/tickets") {
         if (!rateLimit(ip, "ticket_read")) return json({ error: "Too many requests" }, 429, origin, log);

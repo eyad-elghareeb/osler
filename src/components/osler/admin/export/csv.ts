@@ -36,18 +36,21 @@ export interface CsvQuestion {
  * Escape one CSV cell.
  *
  * Two escapes, in order:
- *   1. A formula guard — a cell starting with `=`, `+` or `@` is executed
- *      by Excel and Sheets when the file is opened. Prefixing it with an
- *      apostrophe (Excel's "treat as text" marker) keeps it inert. A
- *      leading `-` is left alone: it starts plenty of legitimate clinical
- *      values ("-5 mmHg") and a formula needs an operator after it.
+ *   1. A formula guard — a cell whose first non-space character is `=`,
+ *      `+`, `-` or `@` is executed by Excel and Sheets when the file is
+ *      opened (`-2+2` is a formula, and both apps trim the leading spaces
+ *      before deciding). Prefixing it with an apostrophe (Excel's "treat
+ *      as text" marker) keeps it inert; a legitimate "-5 mmHg" still reads
+ *      as itself, the apostrophe is not displayed. This is the same rule
+ *      the worker's exam CSV escape applies (exams.ts csvEscape) — the two
+ *      formatters must not disagree about what a formula is.
  *   2. Quoting — a cell holding a comma, a quote or a newline is wrapped,
  *      with its quotes doubled.
  */
 export function csvCell(value: string): string {
   if (value == null) return "";
   let str = String(value);
-  if (/^[=+@]/.test(str) || /^[\t\r]/.test(str)) str = `'${str}`;
+  if (/^[ \t\r]*[=+\-@]/.test(str)) str = `'${str}`;
   if (!/[",\n\r]/.test(str)) return str;
   return `"${str.replace(/"/g, '""')}"`;
 }
