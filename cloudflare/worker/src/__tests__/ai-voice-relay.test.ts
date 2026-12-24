@@ -208,6 +208,20 @@ describe("voice relay: opening a session", () => {
     expect(setup.setup.inputAudioTranscription).toEqual({});
   });
 
+  it("accepts one setup frame per session; a second never reaches the provider or storage", async () => {
+    const h = await openSession();
+    const setup = JSON.stringify({ type: "setup", systemPrompt: "You are the patient.", transcripts: true, history: [] });
+    h.client.send(setup);
+    await waitFor("the setup frame upstream", () => h.sent.length === 1);
+    // A setup flood used to forward every frame upstream and write the
+    // setup blob to DO storage each time — unbounded provider/DO cost
+    // inside one billed session, and a mid-session prompt swap.
+    h.client.send(setup);
+    h.client.send(setup);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(h.sent.length).toBe(1);
+  });
+
   it("translates a microphone frame into the provider's own audio frame", async () => {
     const h = await openSession();
     h.client.send(JSON.stringify({ type: "audio.in", audio: "AAECAwQ=" }));

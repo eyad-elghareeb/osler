@@ -47,6 +47,10 @@ export async function mintExamAssetTicket(env: ExamAssetTicketEnv, examId: strin
  *  check that the attempt it names exists — see handleExamAssetRequest. */
 export function verifyExamAssetTicket(env: ExamAssetTicketEnv, ticket: string, examId: string): Promise<{ userId: string; attemptId: string } | null> {
   return (async () => {
+    // Same ceiling the realtime ticket enforces: a minted ticket is a few
+    // hundred chars, and anything longer is refused before the HMAC hashes
+    // an attacker-sized string.
+    if (!ticket || ticket.length > 1024) return null;
     const dot = ticket.lastIndexOf(".");
     if (dot <= 0) return null;
     const payload = ticket.slice(0, dot);

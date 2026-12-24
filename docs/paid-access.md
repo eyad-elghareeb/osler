@@ -362,3 +362,69 @@ Left as an operator/product decision, with no numbers changed here:
   numbers first — a per-owner file/byte quota, a retention window, and
   what happens to a staged file a draft still references — so this round
   documents it and changes nothing.
+
+## Round-6 hardening notes (2026-12-24)
+
+Local code audit only — nothing here was deployed or run against a live
+instance. Scope was the surfaces earlier rounds had not swept: exam
+integrity and the answer key, realtime/Durable Objects, media/R2 serving,
+and their limits and cost. Every defect below was proven by a failing test
+first; no product numbers were changed.
+
+- **The attempt cap is decided in the write, not before it.** Exam start
+  checked the policy (single / max attempts), the exam's status and its
+  window, then inserted. A start that stalled between the check and the
+  insert while another attempt started and submitted landed a second
+  attempt against a spent single-attempt policy — the one-in-progress
+  index cannot stop that, because by insert time nothing is in progress.
+  The INSERT is now guarded (`INSERT … SELECT … WHERE status/window/cap`,
+  `attempt_number` counted in the same statement, `RETURNING` it), and a
+  refused guard answers with whichever refusal is now true: resume the
+  running attempt, else the precise 403. The same guard closes a
+  close/convert/window-end landing in the gap.
+- **Exam CSV exports cannot carry spreadsheet formulas.** Written answers
+  and display names are student-controlled text landing in an admin's
+  spreadsheet, and `csvEscape` quoted them without neutralising a leading
+  `=`, `+`, `-` or `@` — a formula to Excel/Sheets, not text. String cells
+  with a formula-leading first non-space character now carry an apostrophe
+  prefix; real numbers stay numeric, and the grading round-trip columns
+  (ids, score, feedback) are unaffected in shape.
+- **Voice text frames share the prompt ceiling, and setup happens once.**
+  The relay capped the setup system prompt at 20,000 chars but forwarded a
+  typed turn (`text.in`) and each history turn at up to the 2 MB frame
+  ceiling — unbounded model input inside a session billed by the minute.
+  All three now share the one 20,000-char ceiling. Separately, a second
+  `setup` frame was forwarded upstream and written to DO storage every
+  time: a setup flood was unbounded provider/DO cost and a mid-session
+  prompt swap. One setup per session is now forwarded; later ones are
+  dropped with the session left up (persisted flag plus a synchronous
+  in-memory twin for interleaved frames).
+- **Exam media answers Range requests.** `GET /v1/exams/:id/assets/*` had
+  no Range support, so every seek in a video/audio exhibit re-downloaded
+  the whole object, while the content route has served slices all along.
+  A Range request now costs one `head()` plus one ranged `get()`, answers
+  206/`Content-Range` (416 when unsatisfiable, full 200 for
+  malformed/multi-range, matching `/v1/content`), and never reads or
+  writes the full-body edge entry. The same door also answered malformed
+  percent-encoding with an uncaught `URIError` (a 500 for a junk path; now
+  the content route's 404), and its ticket verifier HMACed an
+  attacker-sized string with no length cap (now the realtime ticket's
+  1024-char ceiling, checked before hashing).
+
+Left as operator/product decisions, with no numbers changed here:
+
+- **Realtime tickets are replayable inside their 60 seconds.** The ticket
+  is not single-use: within its TTL it can open sockets up to the per-user
+  cap (24) and the `realtime_user` bucket (24/min), each re-checked
+  against the live session row. Making it single-use needs a consumed-ticket
+  store (a DO or D1 write per connect, against the free-tier budget the
+  hub's hibernation design protects), so the window is documented, not
+  closed.
+- **Exam answer maps keep unknown question ids until submit.** Autosave
+  stores the normalised map as sent (body-capped at 1 MB, per-answer caps
+  already applied); grading ignores unknown ids and the stored verdict
+  never carries them. Filtering at autosave would put a pack read on the
+  one-UPDATE hot path the hall-burst design protects, and an entry-count
+  cap would be a new product number (pack size is unbounded today), so
+  neither was invented here. This sits next to the round-3 note on
+  autosave writes and the daily ingest cap.
