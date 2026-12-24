@@ -43,6 +43,28 @@ function quizDivider(page) {
 
 const PACK = "quiz-ui-fixture";
 
+/**
+ * A locator's count, polled until `ready` accepts it or the deadline passes.
+ *
+ * Counting once races the render in both directions: before the choices
+ * mount the count reads 0, and a wait-then-sample still reads 0 when the
+ * surface remounts between the wait resolving and the sample - observed in
+ * the admin preview, where the count read 0 and the diagnostic a moment
+ * later found the radio role in the same dialog, choices A-E on screen.
+ * Polling the count itself is the only sample that cannot land in a gap.
+ * The last count is returned either way, so the caller's assertion still
+ * fails with the real number when the elements never arrive.
+ */
+async function countWhen(locator, ready, timeout = 30_000) {
+  const deadline = Date.now() + timeout;
+  let count = await locator.count();
+  while (!ready(count) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    count = await locator.count();
+  }
+  return count;
+}
+
 /** Text only the fixture pack carries, so a fallback pack cannot pass as it. */
 const FIXTURE_STEM_1 = "Which artery supplies the anterior wall";
 const FIXTURE_STEM_2 = "Which single option below is the longest";
@@ -102,7 +124,11 @@ async function startSession(page) {
       `the fixture pack ${PACK} was not the pack served - its first question is not on screen: ${text.slice(0, 220)}`,
     );
   }
-  const choices = await group.locator('[role="radio"]').count();
+  // The group mounts before its choices finish rendering, so an exact count
+  // sampled here races the render the same way the preview dialog did. Poll
+  // for the sixth choice; if it never arrives the count still reports the
+  // real number against the expected six.
+  const choices = await countWhen(group.locator('[role="radio"]'), (n) => n >= 6, 20_000);
   if (choices !== 6) throw new Error(`the fixture's first question rendered ${choices} choice(s), expected 6`);
 }
 
@@ -183,7 +209,7 @@ const settingsTrigger = (page) => page.getByRole("button", { name: /^\s*(quiz se
 /** Open the settings panel and pick the split explanation layout. */
 async function enableSplit(page) {
   const trigger = settingsTrigger(page);
-  if (!(await trigger.count())) throw new Error("no quiz settings control in the session");
+  if (!(await countWhen(trigger, (n) => n > 0, 20_000))) throw new Error("no quiz settings control in the session");
   await trigger.click();
   const split = page.getByRole("button", { name: /split \(2 pages\)|مقسّم/i }).first();
   await split.waitFor({ timeout: 20_000 });
@@ -812,7 +838,7 @@ export const quizSpec = {
           throw unverified;
         }
         const trigger = settingsTrigger(page);
-        if (!(await trigger.count())) throw new Error("no quiz settings control in the session");
+        if (!(await countWhen(trigger, (n) => n > 0, 20_000))) throw new Error("no quiz settings control in the session");
         await trigger.click();
         const panel = page.getByRole("dialog", { name: /quiz settings|إعدادات/i }).first();
         await panel.waitFor({ timeout: 20_000 });
@@ -938,7 +964,7 @@ export const quizSpec = {
         // question would pass every Escape test we have.
         await startSession(page);
         const trigger = settingsTrigger(page);
-        if (!(await trigger.count())) throw new Error("no quiz settings control in the session");
+        if (!(await countWhen(trigger, (n) => n > 0, 20_000))) throw new Error("no quiz settings control in the session");
         await trigger.click();
         const panel = page.getByRole("dialog", { name: /quiz settings|إعدادات/i }).first();
         await panel.waitFor({ timeout: 20_000 });
@@ -1008,7 +1034,7 @@ export const quizSpec = {
           throw idle;
         }
         const trigger = settingsTrigger(page);
-        if (!(await trigger.count())) throw new Error("no quiz settings control in the session");
+        if (!(await countWhen(trigger, (n) => n > 0, 20_000))) throw new Error("no quiz settings control in the session");
         await trigger.click();
         const panel = page.getByRole("dialog", { name: /quiz settings|إعدادات/i }).first();
         await panel.waitFor({ timeout: 20_000 });
@@ -1129,7 +1155,7 @@ export const quizSpec = {
 
         // The dock, then the overlay above it.
         const trigger = settingsTrigger(page);
-        if (!(await trigger.count())) throw unverified("the written session has no settings control");
+        if (!(await countWhen(trigger, (n) => n > 0, 20_000))) throw unverified("the written session has no settings control");
         await trigger.click();
         const dock = page.getByRole("dialog", { name: /quiz settings|إعدادات/i }).first();
         const dockOpen = await dock.waitFor({ timeout: 20_000 }).then(() => true).catch(() => false);
@@ -1229,7 +1255,16 @@ export const quizSpec = {
         }
         const text = (await dialog.innerText()).replace(/\s+/g, " ");
         if (!/acute coronary|58-year-old/i.test(text)) throw new Error(`the preview mounted nothing recognisable: ${text.slice(0, 200)}`);
-        const options = await dialog.locator('[role="radio"], [role="option"]').count();
+        // Poll for the choices, do not sample them. The dialog shell and
+        // the stem paint before the choice list mounts, so counting here
+        // raced the render: on a loaded CI machine the count read 0 and the
+        // flow reported "no answer options" about a preview that was still
+        // mounting them - and a wait-then-sample read 0 again when the
+        // surface remounted in the gap. The poll is bounded and its failure
+        // falls through to the same diagnostic below, so a preview that
+        // truly renders no choices still fails, naming what the dialog holds.
+        const optionLocator = dialog.locator('[role="radio"], [role="option"]');
+        const options = await countWhen(optionLocator, (n) => n > 0);
         if (!options) {
           // The shipped pack DOES carry `options` (checked in the JSON) and the
           // conversion keeps them (`choices: q.options ?? q.choices ?? []` in
@@ -1250,7 +1285,7 @@ export const quizSpec = {
 
         // Answer it, then close: a preview that recorded the attempt would
         // leave a progress key behind and change the student's tracker.
-        await dialog.locator('[role="radio"], [role="option"]').first().click();
+        await optionLocator.first().click();
         await page.waitForTimeout(600);
         await page.keyboard.press("Escape");
         await page.waitForTimeout(800);
@@ -1293,7 +1328,10 @@ export const quizSpec = {
             problems.push(`${tag}: the ink preview rendered no stroke`);
             continue;
           }
-          const count = await svgs.count();
+          // Both panels, polled for - the first panel painting says nothing
+          // about the second, and counting between the two mounts reported
+          // a missing panel that was still rendering.
+          const count = await countWhen(svgs, (n) => n >= 2, 20_000);
           if (count < 2) problems.push(`${tag}: expected two panels (with and without tilt), got ${count}`);
           const boxes = [];
           const thickness = [];
