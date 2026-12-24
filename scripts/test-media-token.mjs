@@ -12,7 +12,10 @@
  *   - with no token at all it falls back to the guest credential, so a cold boot
  *     still loads;
  *   - the last 30 seconds of a token's life still put the token in the URL
- *     rather than falling back to the week-long credential.
+ *     rather than falling back to the week-long credential;
+ *   - a 401 on a mint that carried a (dead) session bearer still falls back
+ *     to the guest credential — skipping it left a signed-in student whose
+ *     session expired with bare image URLs that all 401'd.
  */
 import { copyFileSync, mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,8 +28,12 @@ const API = "https://api.test";
 writeFileSync(
   path.join(out, "guest-credential.js"),
   `export function resolveContentApiUrl() { return "${API}"; }
-export function contentRequestHeaders() { return {}; }
-export async function ensureGuestCredential() { return "guest-credential"; }
+export function contentRequestHeaders() { return globalThis.__contentHeaders ?? {}; }
+export async function ensureGuestCredential() {
+  globalThis.__guestMints = (globalThis.__guestMints ?? 0) + 1;
+  if (globalThis.__guestReplacesHeaders) globalThis.__contentHeaders = { "x-osler-guest": "guest-credential" };
+  return "guest-credential";
+}
 export function withGuestCredential(url) {
   if (!url.startsWith("${API}")) return url;
   const u = new URL(url);
@@ -127,6 +134,33 @@ check("a page that never minted installs the media error listener", listeners.so
 check("after that mint the next URL carries m=", warm.withMediaToken(`${API}/v1/content/qbank/z2.json`).includes("m=media-warm"));
 delete globalThis.window;
 delete globalThis.document;
+
+// 8. Expired session. A signed-in tab whose session died sends the dead
+// bearer on the mint and the worker answers 401. The fallback to the guest
+// credential must run anyway: gating it on "no Authorization header was
+// sent" meant this tab never minted a media token, every image URL went
+// out bare, and the whole pack's figures 401'd while the pack JSON itself
+// recovered through its own guest retry.
+const expiredBundle = path.join(out, "media-token-expired.cjs");
+copyFileSync(bundle, expiredBundle);
+globalThis.__contentHeaders = { authorization: "Bearer dead-session" };
+globalThis.__guestReplacesHeaders = true;
+globalThis.__guestMints = 0;
+let expiredFetches = 0;
+globalThis.fetch = async (_url, opts) => {
+  expiredFetches += 1;
+  if (opts?.headers?.authorization) return { ok: false, status: 401, json: async () => ({}) };
+  return { ok: true, status: 200, json: async () => ({ token: "media-after-guest", expiresAt: Date.now() + 15 * 60 * 1000 }) };
+};
+const expired = await import(`file://${expiredBundle}`);
+const recovered = await expired.ensureMediaToken(true);
+check("a mint rejected for a dead session falls back to the guest credential", globalThis.__guestMints === 1);
+check("the fallback mint returns a token", recovered === "media-after-guest");
+check("the fallback mint retries exactly once", expiredFetches === 2);
+check("URLs after the fallback carry m=", expired.withMediaToken(`${API}/v1/content/qbank/w.json`).includes("m=media-after-guest"));
+delete globalThis.__contentHeaders;
+delete globalThis.__guestReplacesHeaders;
+delete globalThis.__guestMints;
 
 const failed = checks.filter((c) => !c.ok);
 if (failed.length) {
