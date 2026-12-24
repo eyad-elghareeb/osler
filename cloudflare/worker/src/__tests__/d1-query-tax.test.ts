@@ -20,10 +20,10 @@ describe("migration 0048 drops only the redundant indexes", () => {
     eager: true,
   }) as Record<string, string>;
 
-  it("core migration numbering is contiguous from 0001 and ends at 0053", () => {
+  it("core migration numbering is contiguous from 0001 and ends at 0054", () => {
     const names = Object.keys(all).map((p) => p.split("/").pop()!).sort();
     expect(names.map((n) => Number(n.slice(0, 4)))).toEqual(names.map((_, i) => i + 1));
-    expect(names[names.length - 1]).toMatch(/^0053_/);
+    expect(names[names.length - 1]).toMatch(/^0054_/);
   });
 
   it("0048 is exactly four DROP INDEX IF EXISTS statements", () => {
@@ -202,5 +202,19 @@ describe("series panels share a 300s edge TTL", () => {
     const analytics = sourceText(Object.values(sources)[0]);
     // Import + AE and D1 paths for each of the three handlers.
     expect(analytics.split("ANALYTICS_SERIES_EDGE_TTL_S").length - 1).toBe(7);
+  });
+});
+
+describe("exam panels do not haul answer blobs", () => {
+  it("scores and student results name their columns, never SELECT * / a.*", () => {
+    const sources = import.meta.glob("../exams.ts", {
+      query: "?raw",
+      import: "default",
+      eager: true,
+    }) as Record<string, string>;
+    const exams = sourceText(Object.values(sources)[0]);
+    expect(exams).not.toContain("SELECT * FROM exam_attempts WHERE exam_id = ? ORDER BY attempt_number");
+    expect(exams).not.toContain("SELECT a.*");
+    expect(exams).not.toContain("SELECT * FROM exam_question_stats");
   });
 });

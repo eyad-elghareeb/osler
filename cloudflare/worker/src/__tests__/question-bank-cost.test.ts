@@ -24,11 +24,13 @@ let clock = Date.now();
 interface Counted {
   statements: number;
   rows: number;
+  sqls?: string[];
 }
 
 /** Count statements issued and rows returned at the D1 client boundary. */
 function counting(db: D1Database, stats: Counted) {
   const wrap = (stmt: any): any => ({
+    __stmt: stmt,
     bind: (...args: unknown[]) => wrap(stmt.bind(...args)),
     first: async (...args: unknown[]) => {
       const row = await stmt.first(...args);
@@ -46,9 +48,10 @@ function counting(db: D1Database, stats: Counted) {
   return {
     prepare(sql: string) {
       stats.statements += 1;
+      stats.sqls?.push(sql);
       return wrap(db.prepare(sql));
     },
-    batch: (stmts: any[]) => db.batch(stmts),
+    batch: (stmts: any[]) => db.batch(stmts.map((s) => s.__stmt ?? s)),
     exec: (sql: string) => db.exec(sql),
   } as unknown as D1Database;
 }
@@ -199,5 +202,58 @@ describe("what a student's page costs the bank database", () => {
     expect(stats.rows).toBeLessThanOrEqual(6);
     expect(stats.statements).toBeLessThanOrEqual(6);
     console.log(`[cost] answer: ${stats.statements} statements, ${stats.rows} rows`);
+  });
+  it("answers from the counter row, not a COUNT over the student's history", async () => {
+    // Seed history the counter already knows about, then answer once more:
+    // the rate must include the history without scanning it.
+    await env.DB.prepare(
+      "INSERT INTO question_bank_attempt_stats (user_id, bank_id, answered, correct_count) VALUES (?, ?, 2000, 1500) ON CONFLICT(user_id, bank_id) DO UPDATE SET answered = 2000, correct_count = 1500",
+    ).bind(studentId, large.id).run();
+    const stats: Counted = { statements: 0, rows: 0, sqls: [] };
+    const db = counting(env.DB, stats);
+    const res = await call(db, handleQuestionBankStudentRoutes as any, "POST", `/v1/question-banks/${large.id}/answer`, {
+      questionId: `${large.id}-q7`,
+      chosen: [1],
+    });
+    expect(res!.status).toBe(200);
+    const body = await res!.json<any>();
+    expect(body.bankStats).toEqual({ answered: 2001, correct: 1501 });
+    expect(stats.sqls!.some((sql) => sql.includes("COUNT(*)") && sql.includes("question_bank_attempts"))).toBe(false);
+  });
+
+  it("admin bank list counts are cached for a minute like the student list", async () => {
+    const first: Counted = { statements: 0, rows: 0, sqls: [] };
+    const res1 = await call(counting(env.DB, first), handleQuestionBankRoutes, "GET", "/v1/admin/question-banks", undefined, true);
+    expect(res1!.status).toBe(200);
+    const banks1 = (await res1!.json<any>()).banks;
+    expect(banks1.find((b: any) => b.id === large.id).questionCount).toBe(LARGE);
+
+    const second: Counted = { statements: 0, rows: 0, sqls: [] };
+    const res2 = await call(counting(env.DB, second), handleQuestionBankRoutes, "GET", "/v1/admin/question-banks", undefined, true);
+    expect(res2!.status).toBe(200);
+    const banks2 = (await res2!.json<any>()).banks;
+    expect(banks2.find((b: any) => b.id === large.id).questionCount).toBe(LARGE);
+    // Repeat open inside the window: no per-bank COUNT scan at all.
+    expect(second.sqls!.filter((sql) => sql.includes("COUNT(*)"))).toHaveLength(0);
+    expect(second.statements).toBeLessThan(first.statements);
+  });
+
+  it("admin questions page carries its total in the page query", async () => {
+    const stats: Counted = { statements: 0, rows: 0, sqls: [] };
+    const res = await call(
+      counting(env.DB, stats),
+      handleQuestionBankRoutes,
+      "GET",
+      `/v1/admin/question-banks/${large.id}/questions?page=1&limit=25&q=heart`,
+      undefined,
+      true,
+    );
+    expect(res!.status).toBe(200);
+    const body = await res!.json<any>();
+    expect(body.total).toBe(LARGE);
+    expect(body.questions).toHaveLength(25);
+    expect(body.questions[0].total_n).toBeUndefined();
+    // One scan of the bank table, not a COUNT scan plus a page scan.
+    expect(stats.sqls!.filter((sql) => sql.includes(large.tableName))).toHaveLength(1);
   });
 });

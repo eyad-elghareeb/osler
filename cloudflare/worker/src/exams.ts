@@ -1480,13 +1480,18 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     return json({ exams: out, folders, serverTime: ctx.now() }, 200, origin, log);
   }
 
-  /* GET /v1/exams/results — every one of my past tries (tracker panel):
+  /* GET /v1/exams/results — every one of my past tries (tracker panel).
+   * Explicit attempt columns: a.* carried the answers/results blobs for up
+   * to 200 tries into a panel that only shows scores.
    *  in-progress attempts (Continue), submitted/expired tries whose exam
    *  has released (score rows), and tries still awaiting grading. Rows
    *  carry status + the exam's release state so clients can split them. */
   if (request.method === "GET" && path === "/v1/exams/results") {
     const rows = await examDb(env).prepare(
-      `SELECT a.*, e.title AS exam_title, e.passing_percent AS exam_passing, e.released_at AS exam_released, e.show_answers AS exam_show_answers
+      `SELECT a.id, a.exam_id, a.status, a.score_percent, a.correct_count, a.total_questions,
+              a.submitted_at, a.started_at, a.deadline_at, a.time_spent_ms, a.auto_submitted,
+              a.attempt_number, a.grading_status,
+              e.title AS exam_title, e.passing_percent AS exam_passing, e.released_at AS exam_released, e.show_answers AS exam_show_answers
        FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
        WHERE a.user_id = ? AND a.status != 'abandoned' AND e.status != 'draft' AND e.status != 'converted'
        ORDER BY COALESCE(a.submitted_at, a.started_at) DESC LIMIT 200`
@@ -2147,10 +2152,15 @@ async function gradebookCsv(ctx: ExamRouteCtx): Promise<Response> {
 async function examScoresCsv(ctx: ExamRouteCtx, exam: any): Promise<Response> {
   const db = examDb(ctx.env);
   const [attemptRows, statsRows] = await Promise.all([
+    // Named columns: the sheet reads ids/scores/times plus the first
+    // attempt's question_order — SELECT * hauled every answers/results
+    // blob for up to 5,000 attempts into a CSV export.
     db.prepare(
-      "SELECT * FROM exam_attempts WHERE exam_id = ? ORDER BY attempt_number ASC LIMIT 5000"
+      `SELECT id, user_id, attempt_number, status, grading_status, started_at, submitted_at,
+              time_spent_ms, score_percent, correct_count, total_questions, auto_submitted, question_order
+         FROM exam_attempts WHERE exam_id = ? ORDER BY attempt_number ASC LIMIT 5000`
     ).bind(exam.id).all<any>(),
-    db.prepare("SELECT * FROM exam_question_stats WHERE exam_id = ? LIMIT 2000").bind(exam.id).all<any>(),
+    db.prepare("SELECT question_id, attempts, correct, wrong, skipped, score_sum FROM exam_question_stats WHERE exam_id = ? LIMIT 2000").bind(exam.id).all<any>(),
   ]);
   const attempts = attemptRows.results ?? [];
   const users = await usersById(ctx.env, attempts.map((a: any) => a.user_id), "with_email");
@@ -2338,12 +2348,12 @@ async function collectWrittenGradingItems(ctx: ExamRouteCtx, examIdFilter: strin
   const rows = await (
     examIdFilter
       ? db.prepare(
-          `SELECT a.*, e.title AS exam_title FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
+          `SELECT a.id, a.exam_id, a.user_id, a.answers, a.answers_compressed, a.question_results, a.question_results_compressed, e.title AS exam_title FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
            WHERE a.grading_status = 'pending' AND a.status IN ('submitted','expired') AND a.exam_id = ?
            ORDER BY a.submitted_at ASC LIMIT ${GRADING_EXPORT_MAX_ATTEMPTS}`
         ).bind(examIdFilter)
       : db.prepare(
-          `SELECT a.*, e.title AS exam_title FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
+          `SELECT a.id, a.exam_id, a.user_id, a.answers, a.answers_compressed, a.question_results, a.question_results_compressed, e.title AS exam_title FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
            WHERE a.grading_status = 'pending' AND a.status IN ('submitted','expired')
            ORDER BY a.submitted_at ASC LIMIT ${GRADING_EXPORT_MAX_ATTEMPTS}`
         )
@@ -2866,7 +2876,11 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
   const gradingMatch = path === "/v1/admin/exams/grading";
   if (request.method === "GET" && gradingMatch) {
     const rows = await examDb(env).prepare(
-      `SELECT a.*, e.title AS exam_title
+      `SELECT a.id, a.exam_id, a.user_id, a.attempt_number, a.status, a.started_at, a.deadline_at,
+              a.submitted_at, a.time_spent_ms, a.score_percent, a.correct_count, a.total_questions,
+              a.auto_submitted, a.grading_status, a.graded_at,
+              a.answers, a.answers_compressed, a.question_results, a.question_results_compressed,
+              e.title AS exam_title
        FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
        WHERE a.grading_status = 'pending' AND a.status IN ('submitted','expired')
        ORDER BY a.submitted_at ASC LIMIT 100`
@@ -3122,13 +3136,21 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
    *  analytics come from the precomputed stats table (no blob inflation). */
   if (request.method === "GET" && action === "scores") {
     const db = examDb(env);
+    // Explicit columns, never SELECT *: the panel reads attemptPublic's
+    // fields plus user_id and the first attempt's question_order, but *
+    // also hauled every attempt's answers / question_results blobs — at
+    // 2,000 attempts with ~8 KB blobs that is tens of MB read per panel
+    // open for data nothing here touches.
     const attemptRows = await db.prepare(
-      "SELECT * FROM exam_attempts WHERE exam_id = ? ORDER BY attempt_number ASC LIMIT 2000"
+      `SELECT id, exam_id, user_id, attempt_number, status, started_at, deadline_at,
+              submitted_at, time_spent_ms, score_percent, correct_count, total_questions,
+              auto_submitted, grading_status, graded_at, question_order
+         FROM exam_attempts WHERE exam_id = ? ORDER BY attempt_number ASC LIMIT 2000`
     ).bind(examId).all<any>();
     const attempts = attemptRows.results ?? [];
     const users = await usersById(ctx.env, attempts.map((a: any) => a.user_id));
     const statsRows = await db.prepare(
-      "SELECT * FROM exam_question_stats WHERE exam_id = ? LIMIT 2000"
+      "SELECT question_id, attempts, correct, wrong, skipped, score_sum FROM exam_question_stats WHERE exam_id = ? LIMIT 2000"
     ).bind(examId).all<any>();
     const statsById = new Map((statsRows.results ?? []).map((r: any) => [r.question_id, r]));
     // Question metadata (stem preview + type + correct answer) from the draft.
