@@ -243,13 +243,13 @@ export function ContentInventory() {
             key={tile.label}
             compact
             label={tile.label}
-            value={tile.value}
+            value={formatNumber(tile.value)}
             icon={tile.icon}
             color={tile.color}
             footer={
               tile.packs > 0 ? (
                 <p className="text-2xs text-muted-foreground mt-1.5 tabular-nums">
-                  {t("admin.inventory.packs", { n: String(tile.packs) })}
+                  {t("admin.inventory.packs", { n: formatNumber(tile.packs) })}
                 </p>
               ) : undefined
             }

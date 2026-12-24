@@ -5,6 +5,7 @@ import { formatNumber } from "@/lib/number-format";
 import Link from "next/link";
 import { Activity, AlertTriangle, ArrowRight, BarChart2, Eye, RefreshCw, Server, Users } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { dateLocale } from "@/lib/osler/i18n";
 import { haptic } from "@/lib/osler/native";
 import {
   Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis,
@@ -50,7 +51,7 @@ const SERIES: Array<{
 const VISITORS_POLL_MS = 60_000;
 
 export function DashboardAnalyticsPreview() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   // D1 read budget: nothing is fetched from the Worker until the user
   // explicitly opts in — the dashboard home no longer spends telemetry
   // reads on every admin visit.
@@ -180,7 +181,7 @@ export function DashboardAnalyticsPreview() {
   );
   const fmt = (n: number | null | undefined) => (n == null ? "—" : formatNumber(n));
   const formatX = (ts: number) =>
-    new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    new Date(ts).toLocaleTimeString(dateLocale(lang), { hour: "2-digit", minute: "2-digit" });
 
   return (
     <ChartCard

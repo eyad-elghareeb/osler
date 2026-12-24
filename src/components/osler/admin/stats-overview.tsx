@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Users, Activity, FileText, ClipboardList, RefreshCw, Ticket, GraduationCap, Inbox, Layers, CheckCircle2, type LucideIcon } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { formatNumber } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
 import { EmptyState, StatTile, SectionHeading } from "@/components/osler/ui-primitives";
 import { Button } from "@/components/ui/button";
@@ -12,6 +13,17 @@ import { haptic } from "@/lib/osler/native";
 import { adminApi, type AdminStats } from "@/components/osler/admin/admin-api";
 import { isEngineEnabled } from "@/lib/osler/config";
 import { OptInBlock, useAutoPrime } from "@/components/osler/admin/opt-in-data";
+
+/**
+ * A count the tile can print. An older Worker (or a partial stats payload)
+ * omits fields this build expects; the tiles used to render those as blank
+ * values and "undefined published" footers. Anything that is not a finite
+ * number reads as zero, the same answer the newer optional fields already
+ * gave via `?? 0`.
+ */
+function count(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
 
 /**
  * StatsOverview — admin dashboard KPI row.
@@ -108,44 +120,44 @@ export function StatsOverview() {
     attention?: boolean;
   }> = [    {
       label: t("admin.stats.users"),
-      value: stats.userCount,
+      value: count(stats.userCount),
       icon: Users,
       color: "primary",
       // Local-only guests have no account row — surface their count under
       // the users tile so the KPI row counts every learner.
-      footerNote: (stats.guestCount ?? 0) > 0
-        ? t("admin.users.guestsCount", { n: String(stats.guestCount) })
+      footerNote: count(stats.guestCount) > 0
+        ? t("admin.users.guestsCount", { n: formatNumber(count(stats.guestCount)) })
         : undefined,
       href: "/admin/users",
     },
-    { label: t("admin.stats.sessions"), value: stats.sessionCount, icon: Activity, color: "info", href: "/admin/users" },
+    { label: t("admin.stats.sessions"), value: count(stats.sessionCount), icon: Activity, color: "info", href: "/admin/users" },
     {
       label: t("admin.stats.content"),
-      value: stats.contentCount,
+      value: count(stats.contentCount),
       icon: FileText,
       color: "success",
       // The object-count split the worker already returns: published vs
       // draft, so the tile states what the number is made of.
-      footerNote: t("admin.stats.contentBreakdown", { published: String(stats.publishedCount), drafts: String(stats.draftCount) }),
+      footerNote: t("admin.stats.contentBreakdown", { published: formatNumber(count(stats.publishedCount)), drafts: formatNumber(count(stats.draftCount)) }),
       href: "/admin/content",
     },
     {
       label: t("admin.stats.pending"),
-      value: stats.pendingCount,
+      value: count(stats.pendingCount),
       icon: ClipboardList,
-      color: stats.pendingCount ? "warning" : "primary",
-      attention: stats.pendingCount > 0,
+      color: count(stats.pendingCount) ? "warning" : "primary",
+      attention: count(stats.pendingCount) > 0,
       href: "/admin/review",
     },
     {
       label: t("admin.stats.tickets"),
-      value: stats.ticketCount ?? 0,
+      value: count(stats.ticketCount),
       icon: Ticket,
-      color: (stats.ticketCount ?? 0) ? "warning" : "primary",
-      attention: (stats.ticketCount ?? 0) > 0,
+      color: count(stats.ticketCount) ? "warning" : "primary",
+      attention: count(stats.ticketCount) > 0,
       // Total non-deleted tickets, when it differs from the headline.
-      footerNote: (stats.ticketTotalCount ?? 0) > (stats.ticketCount ?? 0)
-        ? t("admin.stats.ticketTotal", { n: String(stats.ticketTotalCount ?? 0) })
+      footerNote: count(stats.ticketTotalCount) > count(stats.ticketCount)
+        ? t("admin.stats.ticketTotal", { n: formatNumber(count(stats.ticketTotalCount)) })
         : undefined,
       href: "/admin/tickets",
     },
@@ -154,16 +166,16 @@ export function StatsOverview() {
     ...(isEngineEnabled("exam")
       ? [{
           label: t("admin.stats.exams"),
-          value: stats.activeExams ?? 0,
+          value: count(stats.activeExams),
           icon: GraduationCap,
-          color: ((stats.pendingGrading ?? 0) > 0 ? "warning" : "primary") as "warning" | "primary",
+          color: (count(stats.pendingGrading) > 0 ? "warning" : "primary") as "warning" | "primary",
           // Active exams are context, not work; only pending grading is an
           // outstanding action.
-          attention: (stats.pendingGrading ?? 0) > 0,
+          attention: count(stats.pendingGrading) > 0,
           // Written answers still awaiting a grade — the number an admin
           // actually needs to act on next.
-          footerNote: (stats.pendingGrading ?? 0) > 0
-            ? t("admin.stats.examsGrading", { n: String(stats.pendingGrading ?? 0) })
+          footerNote: count(stats.pendingGrading) > 0
+            ? t("admin.stats.examsGrading", { n: formatNumber(count(stats.pendingGrading)) })
             : undefined,
           href: "/admin/exams",
         }]
@@ -182,7 +194,7 @@ export function StatsOverview() {
         <StatTile
           key={tile.label}
           label={tile.label}
-          value={tile.value}
+          value={formatNumber(tile.value)}
           icon={tile.icon}
           color={tile.color}
           onClick={() => go(tile.href)}
