@@ -182,6 +182,29 @@ CREATE UNIQUE INDEX question_banks_cohort_slug
   ON question_banks(cohort_id, COALESCE(semester_id, ''), slug);
 CREATE INDEX question_banks_cohort_status ON question_banks(cohort_id, status, created_at DESC);
 
+-- What a student answered in a bank, and the counter the answer route reads
+-- their per-bank rate from (migrations 0045 + 0054 in the old chain; the
+-- fresh chain never carried either table, so a fresh instance's answer
+-- route had nowhere to record an attempt).
+CREATE TABLE question_bank_attempts (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  bank_id TEXT NOT NULL,
+  question_id TEXT NOT NULL,
+  chosen TEXT NOT NULL,
+  correct INTEGER NOT NULL,
+  answered_at INTEGER NOT NULL
+);
+CREATE INDEX question_bank_attempts_user_bank ON question_bank_attempts(user_id, bank_id, answered_at DESC);
+CREATE INDEX question_bank_attempts_question ON question_bank_attempts(bank_id, question_id);
+CREATE TABLE question_bank_attempt_stats (
+  user_id TEXT NOT NULL,
+  bank_id TEXT NOT NULL,
+  answered INTEGER NOT NULL DEFAULT 0,
+  correct_count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, bank_id)
+);
+
 -- ── Search ───────────────────────────────────────────────────────────────
 --
 -- The index is per cohort, and the FTS row is joined back to its registry row
