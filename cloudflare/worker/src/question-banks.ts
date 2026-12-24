@@ -162,7 +162,9 @@ export function questionBankDb(env: any, binding: string): D1Database | null {
   return candidate;
 }
 
-/** Test seam for the attempts table (created by migration 0045 in production). */
+/** Test seam for the attempts table (created by migration 0045 in production,
+ *  its per-student counter by 0054). The backfill only fills counters that do
+ *  not exist yet, so re-running the seam never rewrites a live count. */
 export async function ensureQuestionBankAttemptSchema(db: D1Database): Promise<void> {
   await db
     .prepare(
@@ -175,6 +177,24 @@ export async function ensureQuestionBankAttemptSchema(db: D1Database): Promise<v
         correct INTEGER NOT NULL,
         answered_at INTEGER NOT NULL
       )`,
+    )
+    .run();
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS question_bank_attempt_stats (
+        user_id TEXT NOT NULL,
+        bank_id TEXT NOT NULL,
+        answered INTEGER NOT NULL DEFAULT 0,
+        correct_count INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (user_id, bank_id)
+      )`,
+    )
+    .run();
+  await db
+    .prepare(
+      `INSERT OR IGNORE INTO question_bank_attempt_stats (user_id, bank_id, answered, correct_count)
+       SELECT user_id, bank_id, COUNT(*), COALESCE(SUM(correct), 0)
+         FROM question_bank_attempts GROUP BY user_id, bank_id`,
     )
     .run();
 }
@@ -291,12 +311,25 @@ export function questionTableStatements(tableName: string): string[] {
 }
 
 /** How many questions a bank holds. A missing table reads as 0, because a bank
- *  whose table was dropped by hand should show as empty, not break the list. */
-async function questionCount(db: D1Database, tableName: string): Promise<number> {
+ *  whose table was dropped by hand should show as empty, not break the list.
+ *
+ *  The admin list used to pay this COUNT(*) — a full scan of every bank's
+ *  table — on every open, while the student list already cached its
+ *  published-only count for a minute. Same cache, separate key (`:all`, this
+ *  count includes drafts): 20 banks of 5,000 questions cost ~100k rows read
+ *  per admin open before, 0 on a repeat open inside the window. Failures are
+ *  not cached, so a bank that comes back is counted on the next open. */
+async function questionCount(db: D1Database, dbBinding: string, tableName: string, nowMs: number): Promise<number> {
   if (!QUESTION_BANK_TABLE_PATTERN.test(tableName)) return 0;
+  const cacheKey = `${dbBinding}:${tableName}:all`;
+  const cached = bankCountCache.get(cacheKey);
+  if (cached && nowMs - cached.at < BANK_COUNT_CACHE_MS) return cached.count;
   try {
     const row = await db.prepare(`SELECT COUNT(*) AS n FROM ${tableName}`).first<{ n: number }>();
-    return Number(row?.n ?? 0);
+    const count = Number(row?.n ?? 0);
+    if (bankCountCache.size > 500) bankCountCache.clear();
+    bankCountCache.set(cacheKey, { count, at: nowMs });
+    return count;
   } catch {
     return 0;
   }
@@ -531,7 +564,7 @@ async function listBanks(ctx: QuestionBankCtx): Promise<Response> {
       // and a bank whose binding is missing counts 0 rather than taking the
       // whole list down with it.
       const bankDb = questionBankDb(ctx.env, row.db_binding);
-      const count = bankDb ? await questionCount(bankDb, row.table_name) : 0;
+      const count = bankDb ? await questionCount(bankDb, row.db_binding, row.table_name, ctx.now()) : 0;
       return { ...publicBank(row), questionCount: count, bindingAvailable: bankDb != null };
     }),
   );
@@ -814,12 +847,19 @@ async function questions(ctx: QuestionBankCtx, id: string, questionId: string | 
     }
     const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
     try {
-      const total = await bankDb.prepare(`SELECT COUNT(*) AS n FROM ${table} ${clause}`).bind(...binds).first<{ n: number }>();
+      // Page and total in one query (window count), the shape the student
+      // list already uses: the separate COUNT re-scanned the bank — with a
+      // `q` LIKE that is a second full-table scan per page. An empty page
+      // past the end carries no window row, so only then is the total read
+      // on its own.
       const rows = await bankDb
-        .prepare(`SELECT * FROM ${table} ${clause} ORDER BY updated_at DESC LIMIT ? OFFSET ?`)
+        .prepare(`SELECT *, COUNT(*) OVER () AS total_n FROM ${table} ${clause} ORDER BY updated_at DESC LIMIT ? OFFSET ?`)
         .bind(...binds, limit, (page - 1) * limit)
         .all<any>();
-      return ctx.json({ questions: (rows.results ?? []).map(publicQuestion), total: Number(total?.n ?? 0), page, limit }, 200, ctx.origin, ctx.log);
+      const total = rows.results?.length
+        ? Number(rows.results[0].total_n ?? 0)
+        : Number((await bankDb.prepare(`SELECT COUNT(*) AS n FROM ${table} ${clause}`).bind(...binds).first<{ n: number }>())?.n ?? 0);
+      return ctx.json({ questions: (rows.results ?? []).map(publicQuestion), total, page, limit }, 200, ctx.origin, ctx.log);
     } catch {
       // A bank whose table is missing holds nothing; that is an empty list, not
       // a failed request.
@@ -952,6 +992,7 @@ export const BANK_COUNT_CACHE_MS = 60_000;
  *  immediately; only the count is eventually consistent. */
 function invalidateBankCount(dbBinding: string, tableName: string): void {
   bankCountCache.delete(`${dbBinding}:${tableName}`);
+  bankCountCache.delete(`${dbBinding}:${tableName}:all`);
 }
 
 /**
@@ -1139,18 +1180,50 @@ async function answerQuestion(ctx: QuestionBankCtx, id: string): Promise<Respons
 
   // No CREATE TABLE here: migration 0045 owns this table, and a DDL
   // statement on every answer was a write-shaped cost on the hot path.
-  await db
-    .prepare("INSERT INTO question_bank_attempts (id, user_id, bank_id, question_id, chosen, correct, answered_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    .bind(`qba-${crypto.randomUUID()}`, ctx.userId ?? "", bank.id, questionId, JSON.stringify(chosen), isCorrect ? 1 : 0, ctx.now())
-    .run();
-  await bumpDailyCounter(ctx.env, "ingest", 1);
-
+  //
   // This student's own rate, for THIS bank only. Per-bank stats are his
   // decision, so there is no merged figure to compute and none is returned.
-  const mine = await db
-    .prepare("SELECT COUNT(*) AS n, SUM(correct) AS ok FROM question_bank_attempts WHERE user_id = ? AND bank_id = ?")
-    .bind(ctx.userId ?? "", bank.id)
-    .first<{ n: number; ok: number | null }>();
+  // The rate used to be a COUNT/SUM over every attempt the student had ever
+  // made in the bank — a student 2,000 answers in paid ~2,000 rows read to
+  // answer one more question, and the total for a bank session grew with
+  // the square of its length. The counter row (migration 0054) moves with
+  // the attempt insert in one batch and answers in one row: +1 write,
+  // -N reads per answer. A Worker deployed ahead of 0054 has no counter
+  // table; the batch rolls back whole, so the fallback re-inserts the
+  // attempt and pays the old aggregate until the migration lands.
+  const attemptInsert = () =>
+    db
+      .prepare("INSERT INTO question_bank_attempts (id, user_id, bank_id, question_id, chosen, correct, answered_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .bind(`qba-${crypto.randomUUID()}`, ctx.userId ?? "", bank.id, questionId, JSON.stringify(chosen), isCorrect ? 1 : 0, ctx.now());
+  let mine: { n: number; ok: number | null } | null = null;
+  let recorded = false;
+  try {
+    const applied = await db.batch<any>([
+      attemptInsert(),
+      db
+        .prepare(
+          `INSERT INTO question_bank_attempt_stats (user_id, bank_id, answered, correct_count)
+           VALUES (?, ?, 1, ?)
+           ON CONFLICT(user_id, bank_id) DO UPDATE SET
+             answered = answered + 1,
+             correct_count = correct_count + excluded.correct_count
+           RETURNING answered AS n, correct_count AS ok`,
+        )
+        .bind(ctx.userId ?? "", bank.id, isCorrect ? 1 : 0),
+    ]);
+    recorded = true;
+    mine = (applied[1]?.results?.[0] as { n: number; ok: number | null } | undefined) ?? null;
+  } catch {
+    recorded = false;
+  }
+  if (!recorded) {
+    await attemptInsert().run();
+    mine = await db
+      .prepare("SELECT COUNT(*) AS n, SUM(correct) AS ok FROM question_bank_attempts WHERE user_id = ? AND bank_id = ?")
+      .bind(ctx.userId ?? "", bank.id)
+      .first<{ n: number; ok: number | null }>();
+  }
+  await bumpDailyCounter(ctx.env, "ingest", 1);
 
   return ctx.json(
     {
