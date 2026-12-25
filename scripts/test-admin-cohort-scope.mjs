@@ -3,8 +3,10 @@
  * The cohort parameter narrows five admin lists and nothing else -
  * `npm run test:admin-cohort-scope`.
  *
- * The rule that makes the control safe to ship: with no `?cohort=`, every one
- * of these reads returns exactly what it returned before the parameter existed.
+ * The rule that makes the control safe to ship: with no `?cohort=`, a global
+ * actor's reads return exactly what they returned before the parameter
+ * existed, and a scoped actor's reads are confined to their batches by
+ * `actor.filterFor` (staff-scope.ts) — the parameter can only narrow.
  * The scope helper is unit-tested for that; what this checks is that each
  * handler actually puts the clause in its query and binds it, and that no
  * student-facing query was given one by accident - a predicate on a student's
@@ -32,7 +34,7 @@ const READS = [
   { name: "content list", source: index, marker: 'if (request.method === "GET" && path === "/v1/admin/content") {', column: "co.cohort_id", binds: "...cohort.params" },
   { name: "content pending", source: index, marker: 'if (request.method === "GET" && path === "/v1/admin/content/pending") {', column: "co.cohort_id", binds: "...cohort.params" },
   { name: "invites", source: index, marker: 'if (path === "/v1/admin/invites" && request.method === "GET") {', column: "cohort_id", binds: "...cohort.params" },
-  { name: "users", source: index, marker: 'if (request.method === "GET" && path === "/v1/admin/users") {', column: "users.cohort_id", binds: "cohort: adminCohortScope" },
+  { name: "users", source: index, marker: 'if (request.method === "GET" && path === "/v1/admin/users") {', column: "users.cohort_id", binds: "actor.filterFor" },
   { name: "exams", source: exams, marker: 'if (request.method === "GET" && path === "/v1/admin/exams") {', column: "e.cohort_id", binds: "...cohort.params" },
 ];
 
@@ -42,8 +44,8 @@ for (const read of READS) {
     failures.push(`${read.name}: handler not found - update this guard`);
     continue;
   }
-  check(new RegExp(`adminCohortScope\\([\\s\\S]{0,200}?"${read.column.replace(".", "\\.")}"\\)`).test(block),
-    `${read.name}: must scope on ${read.column} through adminCohortScope`);
+  check(new RegExp(`(?:adminCohortScope|actor\\.filterFor)\\([\\s\\S]{0,200}?"${read.column.replace(".", "\\.")}"`).test(block),
+    `${read.name}: must scope on ${read.column} through adminCohortScope/actor.filterFor`);
   check(block.includes(read.binds),
     `${read.name}: must bind the scope's params (${read.binds})`);
   // users hands the whole scope to the pure builder, which is where the clause

@@ -436,7 +436,7 @@ export function CohortsPanel() {
             grants.map((grant) => (
               <div key={grant.id} data-staff-grant={grant.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-background px-3 py-2">
                 <span className="font-medium">{grant.displayName || grant.username || grant.userId}</span>
-                {grant.username ? <Badge variant="outline" dir="ltr" style={{ unicodeBidi: "isolate" }}>@{grant.username}</Badge> : null}
+                {grant.username ? <Badge variant="outline"><bdi>@{grant.username}</bdi></Badge> : null}
                 <Badge variant="secondary">
                   {grant.role === "instance_admin" ? t("admin.staff.roleInstanceAdmin") : grant.role === "batch_admin" ? t("admin.staff.roleBatchAdmin") : t("admin.staff.roleContentAdmin")}
                 </Badge>
