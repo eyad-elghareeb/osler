@@ -183,10 +183,9 @@ export function servedMisses() {
 }
 
 /** The Content-Security-Policy blocks from the export's _headers, by path.
- *  The suite must run under the policy production serves: without it the
- *  EmbedPDF reader's WASM compiled here and was refused on every deployed
- *  instance (no 'wasm-unsafe-eval'), silently falling back to the old
- *  pdf.js reader — green suite, broken default. */
+ *  The suite must run under the policy production serves: a reader that
+ *  only works without CSP is broken on every deployed instance while the
+ *  suite stays green. */
 function cspByPath(root) {
   const map = new Map();
   try {

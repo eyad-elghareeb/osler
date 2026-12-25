@@ -489,6 +489,11 @@ const MarkPath = React.memo(function MarkPath({
 export function InkLayer(props: InkLayerProps) {
   const { container, revision, tool, colour, weight, opacity, pressure, tilt, nibAngle, fingerDraws, marks, onMarks, highlights, onHighlights, onReplace, onSelection, onSelectionActions, labels, texts = [], onPlaceText, onEditText, onMoveText, onTextMoved, onRemoveTexts, onTextChange, onTextCommit, editingText = null, onUndoTap } = props;
   const [pages, setPages] = React.useState<PageBox[]>([]);
+  // Only pages near the viewport carry an SVG. A 60-page document with a
+  // layer per page is 60 composited surfaces the scroller drags along;
+  // the marks on far pages are not on screen and cost nothing until
+  // they are.
+  const [nearPages, setNearPages] = React.useState<Set<number> | null>(null);
   // Which pointers are pencils on the screen, and which one owns the stroke in
   // progress. Refs, because a stroke start re-renders the layer and the
   // listeners are re-subscribed: a palm that arrived before the pencil has to
@@ -560,18 +565,20 @@ export function InkLayer(props: InkLayerProps) {
     // The preview is drawn from every other sample: with smoothing on, the
     // difference is invisible, and it halves the per-frame cost of the one
     // thing that has to keep up with the pencil.
-    const preview: InkMark = current.points.length > 24
-      ? {
+    // One stride for every per-sample array: points are pairs, the rest
+    // are singles, and a preview whose pressures no longer line up with
+    // its points draws a stroke that changes shape when it commits.
+    const stride = current.points.length > 96 ? 2 : 1;
+    const preview: InkMark = stride === 1
+      ? current
+      : {
           ...current,
-          points: current.points.filter((_, index) => index % 4 < 2),
-          pressures: current.pressures
-            ? current.pressures.filter((_, index) => index % 2 === 0)
-            : current.pressures,
-          tilts: current.tilts ? current.tilts.filter((_, index) => index % 2 === 0) : current.tilts,
-          azimuths: current.azimuths ? current.azimuths.filter((_, index) => index % 2 === 0) : current.azimuths,
-          speeds: current.speeds ? current.speeds.filter((_, index) => index % 2 === 0) : current.speeds,
-        }
-      : current;
+          points: current.points.filter((_, index) => Math.floor(index / 2) % stride === 0),
+          pressures: current.pressures?.filter((_, index) => index % stride === 0),
+          tilts: current.tilts?.filter((_, index) => index % stride === 0),
+          azimuths: current.azimuths?.filter((_, index) => index % stride === 0),
+          speeds: current.speeds?.filter((_, index) => index % stride === 0),
+        };
     path.setAttribute("d", pathFor(preview, box, nibAngleRef.current));
     path.setAttribute("fill", current.colour);
     // No stroke: the committed mark is a filled outline with no outline of its
@@ -610,6 +617,33 @@ export function InkLayer(props: InkLayerProps) {
     observer.observe(container);
     return () => observer.disconnect();
   }, [container, revision]);
+
+  React.useEffect(() => {
+    if (!container) return;
+    let frame: number | null = null;
+    const measure = () => {
+      frame = null;
+      const view = container.getBoundingClientRect();
+      const next = new Set<number>();
+      for (const box of pages) {
+        const rect = box.element.getBoundingClientRect();
+        if (rect.bottom > view.top - view.height && rect.top < view.bottom + view.height) {
+          next.add(box.page);
+        }
+      }
+      setNearPages((was) => {
+        if (was && was.size === next.size && [...next].every((p) => was.has(p))) return was;
+        return next;
+      });
+    };
+    const onScroll = () => { if (frame === null) frame = requestAnimationFrame(measure); };
+    measure();
+    container.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      container.removeEventListener("scroll", onScroll);
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
+  }, [container, pages]);
 
   const active = tool !== "none";
 
@@ -745,6 +779,10 @@ export function InkLayer(props: InkLayerProps) {
       // browser's own pan and pinch, so the layer stays out of the way; a
       // pencil and a mouse do not pan a page by themselves, so it drives them.
       if (toolPlacesText(tool)) {
+        // Placing a box is annotating: pen or mouse, or a finger only
+        // when the finger-writing toggle is on. Otherwise the touch is
+        // the scroller's and is left alone.
+        if (event.pointerType === "touch" && !fingerDraws) return;
         // A press that landed on a box belongs to the box: it decides for
         // itself whether it was a tap (open the editor) or a drag (move it).
         // This listener sits on the layer, so it runs before the box's own
@@ -1175,7 +1213,7 @@ export function InkLayer(props: InkLayerProps) {
 
   return (
     <div className="osler-ink-layer" aria-hidden={!lasso} title={lasso ? labels.lassoHint : undefined}>
-      {pages.map((box) => {
+      {pages.filter((box) => !nearPages || nearPages.has(box.page) || draft?.page === box.page).map((box) => {
         const onPage = marks.filter((mark) => mark.page === box.page);
         const highlightsOnPage = highlights.filter((mark) => mark.page === box.page);
         return (

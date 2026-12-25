@@ -1,25 +1,22 @@
 /**
  * Which pointers may paint.
  *
- * A PDF on an iPad is touched by two things at once: the pencil that draws and
- * the hand that holds it. Both arrive as pointer events, so the layer has to
- * decide, pointer by pointer, whether this one is a stroke or the side of a
- * hand, and it has to decide before it calls preventDefault: a touch that is
- * not drawing has to be left to the browser, or the page stops scrolling and
- * pinching under the finger that is only trying to read.
- *
- * The rule is the one Apple Notes uses, minus its switch: the pencil paints,
- * a mouse paints, a finger moves the page. The three tools a hand reaches for
- * without the pencil (eraser, lasso, ruler) take a finger as well, and while
- * one of them is armed the page holds its own pan and pinch off so the finger
- * can erase or loop instead of scrolling. Any touch that arrives while a
- * pencil is down is ignored, because it is a palm.
+ * The rule is Eyad's, and it is absolute: the pen writes, the finger
+ * scrolls. A touch never annotates — not with a pen, not with the eraser,
+ * not with the lasso — because on an iPad the finger and the palm are how
+ * the page is held and moved, and any tool a finger can work is a tool a
+ * palm can fire by accident. The one exception is the student's own
+ * finger-writing toggle, for a device with no pen at all: with it on, a
+ * finger works every tool and the page's gestures are held while it does.
+ * A touch that arrives while a pencil is down is a palm and is ignored
+ * either way. The decision happens before preventDefault: a touch that is
+ * not writing is left to the browser, so scrolling and pinching never
+ * compete with annotation.
  */
 
-/** The tools a finger may use. The five pens are deliberately not among them:
- *  the finger is how the page is moved, and a palm is what it looks like when
- *  the hand is not being careful. */
-export const FINGER_TOOLS = ["eraser", "lasso", "ruler", "text"] as const;
+/** No tool takes a finger by default. Kept as a named empty set so the
+ *  rule has one place to change if a tool ever earns an exception. */
+export const FINGER_TOOLS = [] as const;
 
 export type InkPointerType = "pen" | "touch" | "mouse" | (string & {});
 
@@ -40,7 +37,7 @@ export function toolPlacesText(tool: string): boolean {
 /** Whether this tool draws with ink at all, as opposed to moving the page. */
 const DRAWING_TOOLS = ["pen", "chisel", "mono", "marker", "pencil"] as const;
 
-/** Whether this tool answers to a finger. */
+/** Whether this tool answers to a finger without the toggle. None do. */
 /** Whether this tool puts ink on the page: the pens, the marker and the
  *  eraser, which all need the page's own gestures held off while they work. */
 export function toolDrawsInk(tool: string): boolean {
@@ -56,8 +53,8 @@ export function toolTakesFinger(tool: string): boolean {
  *  with it on, a finger paints, so a drawing tool has to hold the page's
  *  gestures and the page is moved with two fingers instead. */
 export function toolHoldsPageGestures(tool: string, fingerDraws = false): boolean {
-  if (toolTakesFinger(tool)) return true;
-  return fingerDraws && (DRAWING_TOOLS as readonly string[]).includes(tool);
+  if (!fingerDraws) return false;
+  return tool !== "pan" && tool !== "none";
 }
 
 /** Whether this pointer starts a stroke. A `pencilDown` of true means another
@@ -75,8 +72,7 @@ export function pointerMayPaint(input: {
   if (pointerType === "pen") return true;
   if (pointerType === "touch") {
     if (pencilDown) return false;
-    if (toolTakesFinger(tool)) return true;
-    return fingerDraws && (DRAWING_TOOLS as readonly string[]).includes(tool);
+    return fingerDraws;
   }
   return true;
 }
