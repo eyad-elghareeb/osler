@@ -24,6 +24,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
 import type { DrawInputMode } from "@/lib/osler/ink-input";
+import { isVerticalDock, snapToolbarDock, type ToolbarDock } from "@/lib/osler/pdf-toolbar-dock";
 
 export type BarTool = "none" | ToolName;
 
@@ -77,6 +78,10 @@ interface AnnotationsBarProps {
    *  page has marks; the bar asks first, the reader does it. */
   canClearPage: boolean;
   onClearPage: () => void;
+  /** Where the bar is docked, and the drag that moves it. The reader
+   *  remembers it on the account; the bar only reports the snap. */
+  dock: ToolbarDock;
+  onDock: (dock: ToolbarDock) => void;
   labels: {
     toolbar: string;
     undo: string;
@@ -84,6 +89,7 @@ interface AnnotationsBarProps {
     opacity: string;
     minimise: string;
     expand: string;
+    moveBar: string;
     more: string;
     marks: string;
     customColour: string;
@@ -104,7 +110,7 @@ interface AnnotationsBarProps {
  *  and the bar has nothing to say about that. */
 export const AnnotationsBar = React.memo(function AnnotationsBar(props: AnnotationsBarProps) {
   const { lang } = useI18n();
-  const { tool, onTool, settings, onSettings, toolColours, canUndo, onUndo, onToggleMarks, inputMode, onInputMode, canClearPage, onClearPage, labels } = props;
+  const { tool, onTool, settings, onSettings, toolColours, canUndo, onUndo, onToggleMarks, inputMode, onInputMode, canClearPage, onClearPage, dock, onDock, labels } = props;
   const { colour, size, opacity } = settings;
 
   const [minimised, setMinimised] = React.useState(false);
@@ -118,6 +124,12 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
   const stageRef = React.useRef<HTMLDivElement>(null);
   const toolRefs = React.useRef<Partial<Record<ToolName, HTMLButtonElement | null>>>({});
   const [popoverLeft, setPopoverLeft] = React.useState<number | null>(null);
+  // A drag in progress: where the hand grabbed, how far it has come,
+  // and whether it has come far enough to be a move rather than a tap
+  // (the minimised icon opens on a tap and moves on a drag).
+  const dragRef = React.useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
+  const [dragOffset, setDragOffset] = React.useState<{ x: number; y: number } | null>(null);
+  const vertical = isVerticalDock(dock);
 
   React.useEffect(() => {
     const el = stageRef.current;
@@ -349,7 +361,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
   }, [popover, armed, tool, size, colour]);
 
   const onBarKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
     const buttons = Array.from(
       event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"),
     );
@@ -357,7 +369,8 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
     if (index < 0) return;
     event.preventDefault();
     const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
-    const forward = event.key === "ArrowRight" ? !rtl : rtl;
+    const forward =
+      event.key === "ArrowDown" ? true : event.key === "ArrowUp" ? false : event.key === "ArrowRight" ? !rtl : rtl;
     const next =
       event.key === "Home"
         ? 0
@@ -367,7 +380,93 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
     buttons[next]?.focus();
   };
 
-  const divider = <span className="mx-0.5 h-6 w-px shrink-0 bg-border/80" aria-hidden />;
+
+  // Dragging the bar, or its minimised icon: the grip (or the icon
+  // itself) follows the hand, and letting go snaps to the nearest
+  // anchor — an edge's middle or end, corners included. A tap on the
+  // minimised icon still opens it; only travel past the slop is a move.
+  const startDrag = (event: React.PointerEvent<HTMLElement>) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    dragRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+    try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* synthetic pointer */ }
+  };
+  const moveDrag = (event: React.PointerEvent<HTMLElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.id !== event.pointerId) return;
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 8) return;
+    drag.moved = true;
+    setMenu(false);
+    setPopover(false);
+    setPalette(false);
+    setDragOffset({ x: dx, y: dy });
+  };
+  const endDrag = (event: React.PointerEvent<HTMLElement>): boolean => {
+    const drag = dragRef.current;
+    dragRef.current = null;
+    setDragOffset(null);
+    if (!drag || drag.id !== event.pointerId || !drag.moved) return false;
+    const stage = stageRef.current?.getBoundingClientRect();
+    if (stage && stage.width > 0 && stage.height > 0) {
+      haptic("selection");
+      onDock(snapToolbarDock({
+        x: (event.clientX - stage.left) / stage.width,
+        y: (event.clientY - stage.top) / stage.height,
+      }));
+    }
+    return true;
+  };
+  const dragProps = {
+    onPointerDown: startDrag,
+    onPointerMove: moveDrag,
+    onPointerUp: (event: React.PointerEvent<HTMLElement>) => { endDrag(event); },
+    onPointerCancel: (event: React.PointerEvent<HTMLElement>) => { endDrag(event); },
+    style: { touchAction: "none" } as React.CSSProperties,
+  };
+
+  const divider = vertical
+    ? <span className="my-0.5 h-px w-6 shrink-0 bg-border/80" aria-hidden />
+    : <span className="mx-0.5 h-6 w-px shrink-0 bg-border/80" aria-hidden />;
+
+  // Where the dock sits on the stage. Edges are physical (left is the
+  // page's left in either language: a bar the hand put on the right
+  // stays on the right when the interface flips), align runs along the
+  // edge, and the offsets keep the bar clear of the reader's top
+  // chrome and the phone's tab capsule at the bottom.
+  const edgeOffset = "0.625rem";
+  const topOffset = "calc(var(--osler-top-inset, 0px) + 3.75rem)";
+  const bottomOffset = "calc(var(--osler-float-bottom, 0px) + max(0.625rem, env(safe-area-inset-bottom, 0px)))";
+  const dockStyle: React.CSSProperties = (() => {
+    const along = dock.align === "start" ? "start" : dock.align === "end" ? "end" : "center";
+    if (dock.edge === "bottom" || dock.edge === "top") {
+      return {
+        ...(dock.edge === "bottom" ? { bottom: bottomOffset } : { top: topOffset }),
+        ...(along === "center"
+          ? { left: "50%", transform: "translateX(-50%)" }
+          : along === "start"
+            ? { left: edgeOffset }
+            : { right: edgeOffset }),
+      };
+    }
+    return {
+      ...(dock.edge === "left" ? { left: edgeOffset } : { right: edgeOffset }),
+      ...(along === "center"
+        ? { top: "50%", transform: "translateY(-50%)" }
+        : along === "start"
+          ? { top: topOffset }
+          : { bottom: bottomOffset }),
+    };
+  })();
+  // Panels open toward the page, never off the edge the bar sits on.
+  const panelStyle = (gap: number): React.CSSProperties => {
+    if (dock.edge === "bottom") return { bottom: `calc(100% + ${gap}px)`, insetInlineEnd: 0 };
+    if (dock.edge === "top") return { top: `calc(100% + ${gap}px)`, insetInlineEnd: 0 };
+    if (dock.edge === "left") return { left: `calc(100% + ${gap}px)`, top: 0 };
+    return { right: `calc(100% + ${gap}px)`, top: 0 };
+  };
+  const compactColours = compact || vertical;
+
 
   return (
     <div
@@ -377,14 +476,22 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
       ref={stageRef}
     >
       <div
-        className="absolute inset-x-0 flex justify-center px-2"
-        style={{ bottom: "calc(var(--osler-float-bottom, 0px) + max(0.625rem, env(safe-area-inset-bottom, 0px)))" }}
+        className="absolute flex"
+        data-osler-dock={`${dock.edge}-${dock.align}`}
+        style={{
+          ...dockStyle,
+          ...(dragOffset
+            ? { transform: `${dockStyle.transform ? `${dockStyle.transform} ` : ""}translate(${dragOffset.x}px, ${dragOffset.y}px)` }
+            : {}),
+        }}
       >
         {minimised ? (
           <button
             type="button"
             data-osler-bar-ui=""
-            onClick={() => setMinimised(false)}
+            {...dragProps}
+            onPointerUp={(event) => { if (!endDrag(event)) setMinimised(false); }}
+            onClick={(event) => { if (event.detail === 0) setMinimised(false); }}
             aria-label={labels.expand}
             title={labels.expand}
             className={cn(
@@ -401,18 +508,32 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
               aria-label={labels.toolbar}
               data-osler-bar-ui=""
               onKeyDown={onBarKeyDown}
+              aria-orientation={vertical ? "vertical" : "horizontal"}
               className={cn(
                 BAR_MATERIAL,
-                "pointer-events-auto relative z-10 flex max-w-[calc(100vw-1rem)] items-center gap-0.5 rounded-[20px] px-1.5 py-1",
+                "pointer-events-auto relative z-10 flex items-center gap-0.5 rounded-[20px]",
+                vertical
+                  ? "max-h-[calc(100dvh-7rem)] flex-col overflow-y-auto px-1 py-1.5"
+                  : "max-w-[calc(100vw-1rem)] px-1.5 py-1",
               )}
             >
+              <button
+                type="button"
+                {...dragProps}
+                aria-label={labels.moveBar}
+                title={labels.moveBar}
+                className={cn(BAR_BUTTON, "cursor-grab active:cursor-grabbing", vertical ? "h-8" : "w-8")}
+              >
+                <ReaderIcon name="grip" size={20} className={vertical ? "rotate-90" : undefined} />
+              </button>
+              {divider}
               <button type="button" onClick={onUndo} disabled={!canUndo} aria-label={labels.undo} title={labels.undo} className={BAR_BUTTON}>
                 <ReaderIcon name="undo" size={22} />
               </button>
               {divider}
               {TOOLS.map(toolButton)}
               {divider}
-              {compact ? (
+              {compactColours ? (
                 <button
                   type="button"
                   onClick={() => {
@@ -454,17 +575,17 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
             {menu && (
               <div
                 data-osler-bar-ui=""
-                style={{ bottom: "calc(100% + 10px)", insetInlineEnd: 0 }}
+                style={panelStyle(10)}
                 className={cn(BAR_MATERIAL, "pointer-events-auto absolute z-30 rounded-[20px]")}
               >
                 {moreMenu}
               </div>
             )}
 
-            {compact && palette && (
+            {compactColours && palette && (
               <div
                 data-osler-bar-ui=""
-                style={{ bottom: "calc(100% + 10px)", left: "50%", transform: "translateX(-50%)" }}
+                style={panelStyle(10)}
                 className={cn(BAR_MATERIAL, "pointer-events-auto absolute z-30 rounded-[20px] px-2 py-2.5")}
               >
                 {colourDots}
@@ -474,12 +595,16 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
             {popover && armed && OPTION_TOOLS.includes(tool as ToolName) && (
               <div
                 data-osler-bar-ui=""
-                style={{
-                  bottom: "calc(100% + 12px)",
-                  ...(popoverLeft === null
-                    ? { left: "50%", transform: "translateX(-50%)" }
-                    : { left: popoverLeft, transform: "translateX(-50%)" }),
-                }}
+                style={
+                  dock.edge === "bottom"
+                    ? {
+                        bottom: "calc(100% + 12px)",
+                        ...(popoverLeft === null
+                          ? { left: "50%", transform: "translateX(-50%)" }
+                          : { left: popoverLeft, transform: "translateX(-50%)" }),
+                      }
+                    : panelStyle(12)
+                }
                 className={cn(
                   BAR_MATERIAL,
                   "pointer-events-auto absolute z-30 flex w-[184px] flex-col gap-2 rounded-[20px] p-2.5",

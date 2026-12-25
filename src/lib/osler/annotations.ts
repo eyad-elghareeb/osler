@@ -91,7 +91,7 @@ export interface InkStroke {
   /** False for a stroke that must not taper, such as the technical pen's. */
   tapered?: boolean;
   /** Which tool drew it, so its pressure profile survives a reload. */
-  tool?: "pen" | "pencil" | "mono" | "chisel";
+  tool?: "pen" | "pencil" | "mono" | "chisel" | "marker";
   /** A chisel nib's angle, in radians, when the stroke was made with one. */
   nib?: number;
   /** The pen's tilt, one altitude per point in radians: π/2 is upright and 0 is
