@@ -76,6 +76,16 @@ export interface PlanLimits {
    *  hourly passes while leaving the rest of the free day's 100K for login,
    *  sync and content. `SEARCH_ROWS_WRITTEN_PER_PASS` overrides it. */
   searchRowsWrittenPerPass: number;
+  /** Billed D1 rows search-index refresh may write in one UTC day, across
+   *  every cohort, category and caller (hourly cron and admin reindex
+   *  alike), counted in `daily_counters` under `search_refresh`. The
+   *  per-pass cap alone does not bound a day: 24 hourly passes at the free
+   *  per-pass cap is 72,000 rows, and at the paid per-pass cap 600,000 —
+   *  before cohorts multiply it. This is the ceiling that keeps a first
+   *  build or a mass publish from spending the day's whole D1 write budget
+   *  on the index: four full passes a day, then dirty categories wait for
+   *  tomorrow and resume from the delta. */
+  searchRowsWrittenPerDay: number;
   /** Billed D1 rows one question-bank backfill apply may write. Same
    *  numbers as the search pass, for the same reason: an apply that
    *  inserts a whole 7,800-question pack in one request bills ~5 rows
@@ -111,11 +121,12 @@ export const FREE_LIMITS: PlanLimits = {
   staleUploadAbortLimit: 100,
   pruneRowsPerRun: 500,
   searchRowsWrittenPerPass: 3_000,
+  searchRowsWrittenPerDay: 12_000,
   bankBackfillRowsWrittenPerPass: 3_000,
 };
 
 /** The same knobs where the plan actually carries the budget. Sum of the daily
- *  caps is 1,130K logical rows counting every cap at face value (several
+ *  caps is 1,230K logical rows counting every cap at face value (several
  *  overlap: the unauth backstop contains qstats and guest presence, and
  *  js_error rows are inside the analytics cap), which stays under the
  *  billed budget even at the 2x
@@ -136,6 +147,7 @@ export const PAID_LIMITS: PlanLimits = {
   staleUploadAbortLimit: 400,
   pruneRowsPerRun: 2_000,
   searchRowsWrittenPerPass: 25_000,
+  searchRowsWrittenPerDay: 100_000,
   bankBackfillRowsWrittenPerPass: 25_000,
 };
 
@@ -170,5 +182,6 @@ export const PLAN_LIMIT_NAMES: Array<{ key: keyof PlanLimits; label: string }> =
   { key: "staleUploadAbortLimit", label: "Abandoned uploads aborted per cron run" },
   { key: "pruneRowsPerRun", label: "Rows pruned per cron run, per table" },
   { key: "searchRowsWrittenPerPass", label: "Search-index rows written per refresh pass" },
+  { key: "searchRowsWrittenPerDay", label: "Search-index rows written per day" },
   { key: "bankBackfillRowsWrittenPerPass", label: "Question-bank backfill rows written per apply" },
 ];

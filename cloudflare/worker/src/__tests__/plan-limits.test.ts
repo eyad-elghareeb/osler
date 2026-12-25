@@ -65,7 +65,8 @@ describe("what the flag moves", () => {
       + FREE_LIMITS.qbankStatsDailyWriteCap
       + FREE_LIMITS.guestPresenceDailyWriteCap
       + FREE_LIMITS.questionStatsDailyWriteCap
-      + FREE_LIMITS.ingestDailyWriteCap;
+      + FREE_LIMITS.ingestDailyWriteCap
+      + FREE_LIMITS.searchRowsWrittenPerDay;
     // Face value double-counts (the unauth backstop contains qstats and
     // guest presence; js_error rows sit inside the analytics cap), so the
     // real worst case is below this sum. The bound exists to catch a cap
@@ -81,10 +82,11 @@ describe("what the flag moves", () => {
       + PAID_LIMITS.qbankStatsDailyWriteCap
       + PAID_LIMITS.guestPresenceDailyWriteCap
       + PAID_LIMITS.questionStatsDailyWriteCap
-      + PAID_LIMITS.ingestDailyWriteCap;
+      + PAID_LIMITS.ingestDailyWriteCap
+      + PAID_LIMITS.searchRowsWrittenPerDay;
     // ~1.6M written rows a day on the paid tier. Face value double-counts
     // the overlapping caps (see the free test), so this stays inside it.
-    expect(logical).toBeLessThan(1_200_000);
+    expect(logical).toBeLessThan(1_300_000);
   });
 
   it("leaves the security-shaped rate-limit buckets alone on any plan", async () => {

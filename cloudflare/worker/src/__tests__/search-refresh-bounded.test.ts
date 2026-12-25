@@ -1,6 +1,9 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { clearPublishedCache, ensureSearchSchema, markSearchDirty, refreshCategory, refreshDirtyCategories, searchContent } from "../search-index";
+import { clearPublishedCache, ensureSearchSchema, markSearchDirty, refreshCategory, refreshDirtyCategories, searchContent, SEARCH_REFRESH_DAILY_COUNTER } from "../search-index";
+import { refreshSearchAndScheduledForCohorts } from "../cron";
+import { FREE_LIMITS } from "../plan-limits";
+import { utcDateString } from "../shared/daily";
 import type { OpLedger } from "../backfill-scope";
 
 /**
@@ -95,6 +98,10 @@ async function stateRow(category = CATEGORY) {
 
 async function reset() {
   await ensureSearchSchema(env.DB);
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS daily_counters (name TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (name, day))",
+  ).run();
+  await env.DB.prepare("DELETE FROM daily_counters WHERE name = ?").bind(SEARCH_REFRESH_DAILY_COUNTER).run();
   for (const table of ["search_fts", "search_docs", "search_state"]) {
     await env.DB.prepare(`DELETE FROM ${table}`).run().catch(() => {});
   }
@@ -221,5 +228,107 @@ describe("bounded, incremental search refresh", () => {
       const state = await stateRow(result.category);
       expect(state.dirty).toBe(result.complete ? 0 : 1);
     }
+  }, 30_000);
+});
+
+describe("the daily search-refresh cap", () => {
+  const DAY_MS = Date.UTC(2026, 11, 25, 6, 0, 0);
+  const dailyCap = FREE_LIMITS.searchRowsWrittenPerDay;
+
+  async function seedDailyUsed(used: number, atMs: number) {
+    await env.DB.prepare("INSERT OR REPLACE INTO daily_counters (name, day, n) VALUES (?, ?, ?)")
+      .bind(SEARCH_REFRESH_DAILY_COUNTER, utcDateString(atMs), used).run();
+  }
+  async function dailyUsed(atMs: number) {
+    const row = await env.DB.prepare("SELECT n FROM daily_counters WHERE name = ? AND day = ?")
+      .bind(SEARCH_REFRESH_DAILY_COUNTER, utcDateString(atMs)).first<any>();
+    return Number(row?.n ?? 0);
+  }
+
+  it("stops untouched when the day is spent, stays dirty, and resumes tomorrow", async () => {
+    await publish([{ uid: "daily-pack", data: packData(0, 60) }]);
+    await markSearchDirty(env, [CATEGORY], DAY_MS);
+    await seedDailyUsed(dailyCap, DAY_MS);
+
+    const blocked = await refreshCategory(env, CATEGORY, { nowMs: DAY_MS });
+    expect(blocked.complete).toBe(false);
+    expect(blocked.error).toBe("daily_budget");
+    expect(blocked.rowsWritten).toBe(0);
+    // Untouched, not half-claimed: still dirty, nothing indexed, and the
+    // counter was not charged for a pass that never ran.
+    const state = await stateRow();
+    expect(state.dirty).toBe(1);
+    expect(state.doc_count).toBe(0);
+    expect(await dailyUsed(DAY_MS)).toBe(dailyCap);
+
+    // Tomorrow is a new counter row: the same dirty category resumes from
+    // the delta and completes, charging tomorrow's counter its real rows.
+    const tomorrow = DAY_MS + 24 * 60 * 60 * 1000;
+    const resumed = await refreshCategory(env, CATEGORY, { nowMs: tomorrow });
+    expect(resumed.complete).toBe(true);
+    expect(resumed.rowsWritten).toBeGreaterThan(0);
+    const after = await stateRow();
+    expect(after.dirty).toBe(0);
+    expect(after.doc_count).toBe(60);
+    expect(await dailyUsed(tomorrow)).toBe(resumed.rowsWritten);
+    expect(await dailyUsed(DAY_MS)).toBe(dailyCap);
+  }, 30_000);
+
+  it("folds what is left of the day into the pass wall, not the whole per-pass cap", async () => {
+    await publish([{ uid: "daily-remainder-pack", data: packData(0, 100) }]);
+    await markSearchDirty(env, [CATEGORY], DAY_MS);
+    // 300 rows of today left: far under the 3,000 per-pass cap, so a pass
+    // bounded only per-pass would index all 100 documents (~500 rows).
+    await seedDailyUsed(dailyCap - 300, DAY_MS);
+
+    const result = await refreshCategory(env, CATEGORY, { nowMs: DAY_MS });
+    expect(result.complete).toBe(false);
+    expect(result.rowsWritten).toBeGreaterThan(0);
+    expect(result.rowsWritten).toBeLessThanOrEqual(300 + 8);
+    const state = await stateRow();
+    expect(state.dirty).toBe(1);
+    expect(state.doc_count).toBeGreaterThan(0);
+    expect(state.doc_count).toBeLessThan(100);
+    // Charged the real rows, so the day now reads spent to within slack.
+    expect(await dailyUsed(DAY_MS)).toBe(dailyCap - 300 + result.rowsWritten);
+  }, 30_000);
+
+  it("shares one per-pass ledger across cohorts in a cron run", async () => {
+    // The cron shape exactly: each cohort's content under its tenant prefix,
+    // each with a dirty qbank slice big enough to spend the whole cap alone.
+    for (const cohort of ["cohort-a", "cohort-b"]) {
+      const uid = `${cohort}-pack`;
+      await env.CONTENT.put(
+        `tenants/${cohort}/content-manifests/${CATEGORY}/manifest.json`,
+        JSON.stringify({ type: CATEGORY, version: 1, items: [{ uid, title: uid, type: "quiz", path: `${uid}/`, files: ["questions.json"], images: [], items: [] }] }),
+      );
+      await env.CONTENT.put(`tenants/${cohort}/content-files/${CATEGORY}/${uid}/questions.json`, JSON.stringify(packData(0, 100)));
+      await env.DB.prepare(
+        "INSERT INTO search_state (cohort_id, semester_id, category, indexed_at, doc_count, dirty) VALUES (?, '', ?, NULL, 0, 1)",
+      ).bind(cohort, CATEGORY).run();
+    }
+
+    const cap = 800;
+    // An odd hour, so the rotation puts cohort-b at the head of the queue:
+    // the shared cap must hold whichever cohort goes first.
+    let scheduledMs = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+    if (Math.floor(scheduledMs / 3_600_000) % 2 === 0) scheduledMs += 3_600_000;
+    const swept = await refreshSearchAndScheduledForCohorts(
+      { ...env, SEARCH_ROWS_WRITTEN_PER_PASS: String(cap) } as any,
+      ["cohort-a", "cohort-b"],
+      scheduledMs,
+    );
+    expect(swept[0].cohort).toBe("cohort-b");
+    const results = swept.flatMap((entry) => entry.results);
+    expect(results).toHaveLength(2);
+    // One ledger for the run: the two cohorts together stay inside the
+    // per-pass cap (plus a state row of slack each), where a fresh ledger
+    // per cohort billed the cap twice.
+    const totalWritten = results.reduce((n, r) => n + r.rowsWritten, 0);
+    expect(totalWritten).toBeGreaterThan(0);
+    expect(totalWritten).toBeLessThanOrEqual(cap + 16);
+    expect(results.some((r) => !r.complete)).toBe(true);
+    // And the daily counter was charged the same real total, once.
+    expect(await dailyUsed(scheduledMs)).toBe(totalWritten);
   }, 30_000);
 });

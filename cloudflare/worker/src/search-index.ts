@@ -30,6 +30,8 @@ import { chargeRowsWritten, ensureWriteLedger, ledgerFrom, opReserve, type OpLed
 import { DEFAULT_COHORT } from "./tenant";
 import { packIdFromContentPath } from "./entitlements";
 import { readR2JsonMemo } from "./caching";
+import { planLimits } from "./plan-limits";
+import { bumpDailyCounter, readDailyCounter } from "./shared/daily";
 
 /** Categories the index covers.
  *
@@ -1127,6 +1129,64 @@ async function syncPackDocs(
   return { documents: applied, complete: insertsDone };
 }
 
+/** `daily_counters` name for the search refresh's daily write budget. One
+ *  counter for the whole instance — every cohort, category and caller
+ *  (hourly cron, admin reindex) charges the same row, because the D1 write
+ *  quota it protects is the account's, not a cohort's. */
+export const SEARCH_REFRESH_DAILY_COUNTER = "search_refresh";
+
+/**
+ * Refresh one category under BOTH write bounds: the per-pass ledger cap
+ * (`searchRowsWrittenPerPass`, shared across a sweep) and the daily cap
+ * (`searchRowsWrittenPerDay`).
+ *
+ * The daily cap exists because the per-pass cap does not bound a day. The
+ * hourly cron runs 24 passes; at the paid per-pass cap that is 600,000
+ * billed rows a day from the index alone, and before the cron shared one
+ * ledger across cohorts each cohort got its own per-pass cap on top of
+ * that. A first build on a misconfigured instance (paid limits opened on a
+ * free Cloudflare account) could therefore spend the free tier's whole
+ * 100K-row day several times over before anyone looked.
+ *
+ * Shape: read today's counter before the pass and fold what is left of it
+ * into the pass's write wall, then charge the counter the pass's REAL
+ * billed rows (`meta.rows_written`, via the ledger) after it — per
+ * category, so a sweep that stops mid-way has already accounted for every
+ * category that landed. Exhausted means untouched: no manifest read, no
+ * state write, the category stays dirty and tomorrow's pass resumes from
+ * the delta. Like the other daily caps this is advisory under concurrency
+ * (two simultaneous passes can each spend what the other had not yet
+ * charged); the cron's shared ledger is what keeps the scheduled path
+ * exact, and an admin click is one pass at a time.
+ */
+export async function refreshCategory(
+  env: any,
+  category: string,
+  opts?: { nowMs?: number; ledger?: OpLedger; wall?: number; writeWall?: number; semester?: string },
+): Promise<RefreshResult> {
+  const result: RefreshResult = { category, packs: 0, documents: 0, deletedPacks: 0, complete: true, cappedPacks: 0, rowsWritten: 0 };
+  if (!env?.DB) return { ...result, complete: false, error: "no_database" };
+  if (!env?.CONTENT) return { ...result, complete: false, error: "no_content_storage" };
+  const nowMs = opts?.nowMs ?? Date.now();
+  const ledger = ensureWriteLedger(opts?.ledger ?? ledgerFrom(env), env);
+  const writtenAtStart = ledger.rowsWritten ?? 0;
+  const dailyCap = planLimits().searchRowsWrittenPerDay;
+  const usedToday = await readDailyCounter(env, SEARCH_REFRESH_DAILY_COUNTER, nowMs);
+  const remainingToday = dailyCap - usedToday;
+  if (remainingToday <= 0) {
+    return { ...result, complete: false, error: "daily_budget" };
+  }
+  // The daily remainder is a wall on the shared ledger, in the same units
+  // as the per-pass share the caller computed: whichever is smaller wins.
+  const writeWall = Math.min(opts?.writeWall ?? Number.POSITIVE_INFINITY, writtenAtStart + remainingToday);
+  try {
+    return await refreshCategoryWithinDailyBudget(env, category, { ...opts, nowMs, ledger, writeWall });
+  } finally {
+    const charged = (ledger.rowsWritten ?? 0) - writtenAtStart;
+    if (charged > 0) await bumpDailyCounter(env, SEARCH_REFRESH_DAILY_COUNTER, charged, nowMs);
+  }
+}
+
 /**
  * Rebuild one category from what is published right now.
  *
@@ -1150,7 +1210,7 @@ async function syncPackDocs(
  *                  doc count is recounted from the rows that are actually
  *                  there, the error is recorded, and the category stays dirty.
  */
-export async function refreshCategory(
+async function refreshCategoryWithinDailyBudget(
   env: any,
   category: string,
   opts?: { nowMs?: number; ledger?: OpLedger; wall?: number; writeWall?: number; semester?: string },

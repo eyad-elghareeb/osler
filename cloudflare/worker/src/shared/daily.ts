@@ -61,10 +61,12 @@ export function bumpCachedDailyCounter(name: string, delta: number): void {
 /** Durable counter bump for flows that cannot put it in a batch — the data row
  *  and `daily_counters` live in different D1 bindings on a sharded instance.
  *  Best-effort by contract: a lost bump only under-counts an advisory budget. */
-export async function bumpDailyCounter(env: Env, name: string, delta: number): Promise<void> {
+export async function bumpDailyCounter(env: Env, name: string, delta: number, atMs?: number): Promise<void> {
   try {
-    await dailyCounterBumpStmt(env, name, delta).run();
-    bumpCachedDailyCounter(name, delta);
+    await dailyCounterBumpStmt(env, name, delta, atMs).run();
+    // The cache only ever holds today; a bump stamped for another day
+    // (a caller working to its own clock) must not move today's entry.
+    if (atMs == null || utcDateString(atMs) === utcDateString(now())) bumpCachedDailyCounter(name, delta);
   } catch { /* advisory */ }
 }
 
@@ -83,11 +85,11 @@ export async function bumpDailyCounters(env: Env, entries: Array<readonly [strin
 /** Read today's value of one daily counter. Best-effort by contract, like the
  *  write path: a failed read is zero, and the AI quota check then relies on the
  *  per-request rate limit alone rather than refusing everyone. */
-export async function readDailyCounter(env: Env, name: string): Promise<number> {
+export async function readDailyCounter(env: Env, name: string, atMs?: number): Promise<number> {
   try {
     const row = await telemetryDb(env)
       .prepare("SELECT n FROM daily_counters WHERE name = ? AND day = ?")
-      .bind(name, utcDateString(now()))
+      .bind(name, utcDateString(atMs ?? now()))
       .first<{ n: number }>();
     return Number(row?.n ?? 0);
   } catch {
@@ -120,8 +122,8 @@ export async function sumDailyCounters(
 
 /** SQL fragment appending a `delta` to the named counter's today-row —
  *  pushed into the ingest batch itself so no extra round-trip is needed. */
-export function dailyCounterBumpStmt(env: Env, name: string, delta: number): D1PreparedStatement {
+export function dailyCounterBumpStmt(env: Env, name: string, delta: number, atMs?: number): D1PreparedStatement {
   return telemetryDb(env).prepare(
     "INSERT INTO daily_counters (name, day, n) VALUES (?, ?, ?) ON CONFLICT(name, day) DO UPDATE SET n = n + excluded.n"
-  ).bind(name, utcDateString(now()), delta);
+  ).bind(name, utcDateString(atMs ?? now()), delta);
 }

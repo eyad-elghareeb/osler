@@ -218,6 +218,11 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       // bill three passes' worth of rows in one request. Each category gets
       // an equal share of what is left; a category that stops partial stays
       // dirty and the next click (or the hourly cron) resumes its delta.
+      // The daily search-refresh cap applies here too, inside
+      // refreshCategory: a manual reindex charges the same
+      // `search_refresh` daily counter as the cron, and a click after the
+      // day's budget is spent answers `daily_budget` per category instead
+      // of reopening the burn by hand.
       const ledger = ledgerFrom(env);
       let remainingCategories = categories.length;
       for (const category of categories) {
