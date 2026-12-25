@@ -54,3 +54,4 @@ if (failures.length) {
   process.exit(1);
 }
 console.log("test:pack-picker ok: derivation, dedupe, labels, configured ids kept");
+console.log("  runs: packOptionsFromContent and withConfiguredPacks over published-key fixtures, asserting the exact ids the picker offers");
