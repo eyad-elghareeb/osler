@@ -67,7 +67,11 @@ beforeAll(async () => {
     PRIMARY KEY (user_id, scope)
   )`).run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS user_cohorts (
-    user_id TEXT NOT NULL, cohort_id TEXT NOT NULL, role TEXT, left_at INTEGER
+    user_id TEXT NOT NULL, cohort_id TEXT NOT NULL, role TEXT, left_at INTEGER,
+    is_primary INTEGER NOT NULL DEFAULT 0, joined_at INTEGER, semester_id TEXT
+  )`).run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS semesters (
+    id TEXT PRIMARY KEY, cohort_id TEXT
   )`).run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS staff_grants (
     user_id TEXT NOT NULL, cohort_id TEXT, role TEXT, revoked_at INTEGER
@@ -127,7 +131,7 @@ describe("auth overhead (local D1)", () => {
     const rows = await loadAccountScope(counted, USER, SID, opts);
     const again = await loadAccountScope(counted, USER, SID, opts);
     expect(again).toBe(rows);
-    expect(rows.memberships).toEqual([{ cohortId: "default", role: "student" }]);
+    expect(rows.memberships).toEqual([{ cohortId: "default", role: "student", isPrimary: false, semesterId: null }]);
     expect(rows.grants).toEqual([{ cohortId: null, role: "instance_admin" }]);
     expect(rows.semesterId).toBe("sem-1");
     expect(rows.semesterHistory).toEqual(["sem-1"]);
