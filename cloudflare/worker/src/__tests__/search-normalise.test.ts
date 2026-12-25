@@ -159,6 +159,18 @@ describe("query variants", () => {
     expect(queryVariants("species")).toEqual(["species"]);
   });
 
+  it("adds English verb-form stems, conservatively", () => {
+    expect(queryVariants("diagnosing")).toEqual(["diagnosing", "diagnos", "diagnose"]);
+    expect(queryVariants("treating")).toEqual(["treating", "treat", "treate"]);
+    expect(queryVariants("treated")).toEqual(["treated", "treat", "treate"]);
+    expect(queryVariants("stopped")).toEqual(["stopped", "stopp", "stoppe", "stop"]);
+    // Not verb forms / too short: left alone.
+    expect(queryVariants("during")).toEqual(["during"]);
+    expect(queryVariants("morning")).toEqual(["morning"]);
+    expect(queryVariants("king")).toEqual(["king"]);
+    expect(queryVariants("need")).toEqual(["need"]);
+  });
+
   it("adds Arabic conjunction-clitic forms to a bare token only", () => {
     expect(queryVariants("صدر")).toEqual(["صدر", "وصدر", "فصدر"]);
     // The article form already reaches `والصدر` through its bare variant.
