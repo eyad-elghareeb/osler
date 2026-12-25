@@ -80,9 +80,12 @@ async function refreshQuestionStatsCache(env: Env): Promise<void> {
   const db = telemetryDb(env);
   const minSample = qstatsMinSample(env);
   try {
-    const [cached, sources] = await Promise.all([
-      db.prepare("SELECT uid, source_max_updated FROM question_choice_stats_cache").all<{ uid: string; source_max_updated: number }>(),
-      db.prepare(`SELECT s.uid AS uid, MAX(s.updated_at) AS max_updated,
+    // No separate read of the cache table: the HAVING below already
+    // returns only uids whose source moved past the cached watermark
+    // (or whose min-sample gate changed), so loading every cached row
+    // — one per pack uid, ~750 on the trial content — to re-check
+    // that in JS billed the whole table on every run for nothing.
+    const sources = await db.prepare(`SELECT s.uid AS uid, MAX(s.updated_at) AS max_updated,
                MAX(COALESCE(c.min_sample, -1)) AS cached_min_sample
         FROM question_choice_stats s
         LEFT JOIN question_choice_stats_cache c ON c.uid = s.uid
@@ -90,14 +93,9 @@ async function refreshQuestionStatsCache(env: Env): Promise<void> {
         HAVING MAX(s.updated_at) > COALESCE(c.source_max_updated, -1)
            OR COALESCE(c.min_sample, -1) != ?
         ORDER BY (c.uid IS NULL) DESC, COALESCE(c.computed_at, 0) ASC
-        LIMIT 500`).bind(minSample).all<{ uid: string; max_updated: number; cached_min_sample: number }>(),
-    ]);
-    const watermarks = new Map((cached.results ?? []).map((r) => [r.uid, r.source_max_updated]));
+        LIMIT 500`).bind(minSample).all<{ uid: string; max_updated: number; cached_min_sample: number }>();
     const computedAt = now();
     for (const source of sources.results ?? []) {
-      const staleSource = (watermarks.get(source.uid) ?? -1) < source.max_updated;
-      const staleGate = (source.cached_min_sample ?? -1) !== minSample;
-      if (!staleSource && !staleGate) continue;
       const rows = await db.prepare(
         "SELECT qid, choice, options_count, count FROM question_choice_stats WHERE uid = ?"
       ).bind(source.uid).all<ChoiceCountRow>();
@@ -337,6 +335,16 @@ export async function runScheduledBatch<T extends { id?: string }>(
 }
 
 // M3: Content scheduling — part of the cron handler
+
+/** Due scheduled rows one cohort pass will act on, per direction.
+ *  Publishing is not a row flip: publishContentObject copies bytes in
+ *  R2 and rewrites the category manifest, so an unbounded sweep turns
+ *  one bulk schedule (or a backlog after downtime) into a single cron
+ *  invocation that bills the whole set and dies on the subrequest cap
+ *  halfway, re-doing the head next hour. Bounded oldest-first, the
+ *  remainder simply lands on the next hourly pass. */
+export const SCHEDULED_CONTENT_PER_RUN = 25;
+
 export async function processScheduledContent(env: Env, _log?: Logger): Promise<void> {
   const log = _log || createLogger();
   try {
@@ -352,8 +360,8 @@ export async function processScheduledContent(env: Env, _log?: Logger): Promise<
     // unpublish pass would flip a manual publish immediately afterwards.
     const elapsed = await env.DB.prepare(
       "SELECT id FROM content_objects WHERE status = 'draft' AND cohort_id = ? AND scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
-      "AND scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ?"
-    ).bind(cohort, t, t).all<{ id: string }>();
+      "AND scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ? ORDER BY scheduled_publish_at ASC LIMIT ?"
+    ).bind(cohort, t, t, SCHEDULED_CONTENT_PER_RUN).all<{ id: string }>();
     for (const row of elapsed.results || []) {
       await env.DB.prepare("UPDATE content_objects SET scheduled_publish_at = NULL, scheduled_unpublish_at = NULL WHERE id = ?").bind(row.id).run();
     }
@@ -361,8 +369,8 @@ export async function processScheduledContent(env: Env, _log?: Logger): Promise<
     // unpublish pass below would immediately revert it, flapping every hour.
     const toPublish = await env.DB.prepare(
       "SELECT * FROM content_objects WHERE cohort_id = ? AND scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
-      "AND (scheduled_unpublish_at IS NULL OR scheduled_unpublish_at > ?) AND status = 'draft'"
-    ).bind(cohort, t, t).all<any>();
+      "AND (scheduled_unpublish_at IS NULL OR scheduled_unpublish_at > ?) AND status = 'draft' ORDER BY scheduled_publish_at ASC LIMIT ?"
+    ).bind(cohort, t, t, SCHEDULED_CONTENT_PER_RUN).all<any>();
     await runScheduledBatch(toPublish.results || [], "publish", async (obj) => {
       // Bare status updates never reached R2 or the manifest, so students
       // could not see scheduled content. Use the real publish path.
@@ -372,8 +380,8 @@ export async function processScheduledContent(env: Env, _log?: Logger): Promise<
       log.info("scheduled publish", { contentId: obj.id, title: obj.title });
     }, log);
     const toUnpublish = await env.DB.prepare(
-      "SELECT * FROM content_objects WHERE cohort_id = ? AND scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ? AND status = 'published'"
-    ).bind(cohort, t).all<any>();
+      "SELECT * FROM content_objects WHERE cohort_id = ? AND scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ? AND status = 'published' ORDER BY scheduled_unpublish_at ASC LIMIT ?"
+    ).bind(cohort, t, SCHEDULED_CONTENT_PER_RUN).all<any>();
     await runScheduledBatch(toUnpublish.results || [], "unpublish", async (obj) => {
       await unpublishContentObject(env, obj.id, obj.created_by || "system");
       await env.DB.prepare("UPDATE content_objects SET scheduled_unpublish_at = NULL WHERE id = ?").bind(obj.id).run();

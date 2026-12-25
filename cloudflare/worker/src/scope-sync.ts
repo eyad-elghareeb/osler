@@ -273,3 +273,54 @@ export async function syncSemester(
   });
   return applied;
 }
+
+/**
+ * A staff semester move inside ONE cohort (PUT /v1/me/semester).
+ *
+ * The seam reads the per-membership pointer first
+ * (`user_cohorts.semester_id`), so that is the row this must move; the
+ * history row keeps the semester reachable after the pointer moves on.
+ * `users.semester_id` is the PRIMARY cohort's pointer (see
+ * setMemberships), so it follows only when the cohort being moved is
+ * the primary — a move inside a secondary cohort (MRCP) must not
+ * clobber the batch semester the student returns to. The primary check
+ * is in the UPDATE itself, so a checklist edit racing this move cannot
+ * make the global pointer name the wrong cohort's semester. A legacy
+ * database with no live primary row (pre-0044) keeps the old behaviour:
+ * the global pointer is all it has.
+ */
+export async function setStudentSemester(
+  db: D1Database,
+  input: { userId: string; cohortId: string; semesterId: string; nowMs: number },
+): Promise<void> {
+  const cohortId = membershipCohort(input.cohortId);
+  await db.batch([
+    db
+      .prepare(
+        "INSERT INTO user_semesters (user_id, semester_id, joined_at) VALUES (?, ?, ?) ON CONFLICT(user_id, semester_id) DO UPDATE SET left_at = NULL",
+      )
+      .bind(input.userId, input.semesterId, input.nowMs),
+    db
+      .prepare(
+        `UPDATE users SET semester_id = ?, updated_at = ? WHERE id = ?
+           AND (NOT EXISTS (
+                  SELECT 1 FROM user_cohorts
+                   WHERE user_id = ? AND left_at IS NULL AND is_primary = 1
+                )
+                OR EXISTS (
+                  SELECT 1 FROM user_cohorts
+                   WHERE user_id = ? AND cohort_id = ? AND left_at IS NULL AND is_primary = 1
+                ))`,
+      )
+      .bind(input.semesterId, input.nowMs, input.userId, input.userId, input.userId, cohortId),
+  ]);
+  // The per-membership pointer (0059): a pre-0059 legacy database has
+  // no column, and the global pointer above is all it can hold.
+  await db
+    .prepare("UPDATE user_cohorts SET semester_id = ? WHERE user_id = ? AND cohort_id = ? AND left_at IS NULL")
+    .bind(input.semesterId, input.userId, cohortId)
+    .run()
+    .catch((error) => {
+      if (!/no such column/i.test(error instanceof Error ? error.message : String(error))) throw error;
+    });
+}

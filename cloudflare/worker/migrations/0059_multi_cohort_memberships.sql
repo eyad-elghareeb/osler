@@ -25,7 +25,8 @@
 -- exactly as before. Dropping an index and adding a nullable column are
 -- metadata operations in SQLite — no per-row write burn on a live database
 -- beyond the small backfill UPDATE below (one row per membership whose
--- semester pointer already matches).
+-- semester pointer already matches — the EXISTS guard keeps rows with
+-- no matching semester from being rewritten NULL-over-NULL).
 DROP INDEX IF EXISTS user_cohorts_one_live;
 
 ALTER TABLE user_cohorts ADD COLUMN semester_id TEXT REFERENCES semesters(id) ON DELETE RESTRICT;
@@ -36,7 +37,12 @@ SET semester_id = (
   JOIN semesters s ON s.id = u.semester_id AND s.cohort_id = user_cohorts.cohort_id
   WHERE u.id = user_cohorts.user_id
 )
-WHERE left_at IS NULL AND semester_id IS NULL;
+WHERE left_at IS NULL AND semester_id IS NULL
+  AND EXISTS (
+    SELECT 1 FROM users u
+    JOIN semesters s ON s.id = u.semester_id AND s.cohort_id = user_cohorts.cohort_id
+    WHERE u.id = user_cohorts.user_id
+  );
 
 CREATE INDEX IF NOT EXISTS user_cohorts_user_live
   ON user_cohorts(user_id, is_primary DESC, joined_at) WHERE left_at IS NULL;

@@ -492,3 +492,35 @@ export async function cleanupExpiredApkgExports(env: Env, nowMs = Date.now()): P
   }
   return cleaned;
 }
+
+/**
+ * Remove a deleted account's export files (and their rows).
+ *
+ * `apkg_exports.user_id` cascades with the users row, so account
+ * deletion used to drop the rows and orphan the .apkg objects in R2:
+ * the expiry sweep only walks rows, and the row naming the object was
+ * gone. A deleted student's card file — paid packs included — then sat
+ * in the bucket forever, unlisted and undeletable by any sweep. The
+ * deletion flow calls this before the users row goes; rows are deleted
+ * here too so paging cannot re-read the same head page.
+ */
+export async function deleteUserExportObjects(env: Env, userId: string): Promise<number> {
+  let removed = 0;
+  for (let page = 0; page < 25; page += 1) {
+    const rows = await env.DB.prepare(
+      "SELECT id, cohort_id, semester_id, r2_key FROM apkg_exports WHERE user_id = ? AND r2_key IS NOT NULL ORDER BY created_at ASC LIMIT 200",
+    ).bind(userId).all<Pick<ApkgExportRow, "id" | "cohort_id" | "semester_id" | "r2_key">>();
+    const batch = rows.results ?? [];
+    if (!batch.length) break;
+    for (const row of batch) {
+      if (row.r2_key) {
+        const scoped = withScope(env, { cohortId: row.cohort_id, semesterId: row.semester_id });
+        await scoped.CONTENT?.delete(row.r2_key).catch(() => undefined);
+        removed += 1;
+      }
+      await env.DB.prepare("DELETE FROM apkg_exports WHERE id = ? AND user_id = ?").bind(row.id, userId).run();
+    }
+    if (batch.length < 200) break;
+  }
+  return removed;
+}
