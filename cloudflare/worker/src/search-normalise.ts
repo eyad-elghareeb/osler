@@ -235,6 +235,64 @@ export function tokenVariants(token: string): string[] {
 }
 
 /**
+ * The forms of one folded token that are SEARCHED, which is a wider set than
+ * the forms that are indexed (`tokenVariants`).
+ *
+ * The split is deliberate and it is about D1 rows, not taste. Widening the
+ * indexed forms changes every document's stored FTS body, so the next refresh
+ * would rewrite the whole index against the daily write cap to teach old
+ * documents a new spelling. Widening the query forms costs a few extra OR
+ * terms in one MATCH and takes effect on the documents already indexed.
+ *
+ * Two query-only expansions, both recall the index cannot give:
+ *
+ *   - **English plurals.** Prefix matching already makes `infection` find
+ *     `infections`, but the reverse is false: `infections*` never matches the
+ *     singular, so a plural query used to fall through to the typo pass (a
+ *     vocabulary scan plus a second MATCH) and, on a corpus holding both
+ *     spellings, silently returned only the plural documents. The singular
+ *     form is added as an OR term. This is the one place a suffix is touched,
+ *     and it is conservative: `-ies`→`-y`, `-es` after a sibilant, and a final
+ *     `-s` on a word of five letters or more that does not end `-ss`/`-us`/`-is`
+ *     (`diabetes`, `status`, `analysis` are not plurals and are left alone).
+ *   - **Arabic conjunction clitics.** The index emits the bare form of
+ *     `والسكر` because `ال` is an article, but `وصدر` ("and chest…") carries
+ *     only the conjunction `و`, which `tokenVariants` does not strip — so a
+ *     search for `صدر` missed every document that happened to join the word to
+ *     the previous clause. Searching `وصدر`/`فصدر` beside `صدر` closes that
+ *     without re-indexing. Only `و`/`ف` are added: `ب`/`ك`/`ل` attach to the
+ *     article form (`بالصدر`), which the index already emits bare.
+ */
+/** Medical words that end in -s/-ies without being plurals. Stripping them
+ *  would invent a term (`rabies` → `raby`) that matches nothing and costs an
+ *  OR branch on every such search. */
+const NON_PLURAL_S = new Set([
+  "diabetes", "herpes", "measles", "mumps", "rabies", "scabies", "caries",
+  "ascites", "facies", "species", "series",
+]);
+
+export function queryVariants(token: string): string[] {
+  const out = tokenVariants(token);
+  const add = (form: string) => {
+    if (form.length >= 2 && !out.includes(form)) out.push(form);
+  };
+  if (/^[a-z]+$/.test(token) && !NON_PLURAL_S.has(token)) {
+    if (token.length >= 5 && token.endsWith("ies")) add(`${token.slice(0, -3)}y`);
+    else if (token.length >= 5 && /(?:ss|x|z|ch|sh)es$/.test(token)) add(token.slice(0, -2));
+    else if (token.length >= 5 && token.endsWith("s") && !/(?:ss|us|is)$/.test(token)) add(token.slice(0, -1));
+  } else if (token.length >= 3 && /^[\u0621-\u064a]+$/.test(token) && !/^[وفبكل]/.test(token)) {
+    // A token already carrying the article (`الصدر`) needs no clitic form: its
+    // bare variant is in the list and the index emits that bare form for
+    // `والصدر` too. The clitic forms are for the bare token only.
+    if (!token.startsWith("ال")) {
+      add(`و${token}`);
+      add(`ف${token}`);
+    }
+  }
+  return out;
+}
+
+/**
  * The text stored in the FTS body column: folded, with every token's variants
  * emitted next to it. This is why `صدر` finds `الصدر` without a stemmer.
  */
@@ -287,7 +345,7 @@ export function parseQuery(raw: string, opts?: { prefix?: boolean }): ParsedQuer
   const expressions: string[] = [];
   for (const token of tokens) {
     const terms: string[] = [];
-    for (const variant of tokenVariants(token)) {
+    for (const variant of queryVariants(token)) {
       for (const column of ["title", "body"]) {
         terms.push(`${column}:${ftsTerm(variant, prefix)}`);
       }
@@ -330,10 +388,23 @@ export function editDistance(a: string, b: string, max = 2): number {
   return prev[cols - 1];
 }
 
-/** How much slack a token gets. Short tokens get none: `mi` and `mc` are both
- *  real medical abbreviations and one edit apart. */
-export function typoBudget(token: string): number {
-  if (!/^[a-z0-9]+$/.test(token)) return 0; // Latin only; Arabic variance is folded
+/**
+ * How much slack a token gets. Short tokens get none: `mi` and `mc` are both
+ * real medical abbreviations and one edit apart.
+ *
+ * Arabic gets slack only when the caller opts in (`arabic: true`), and only
+ * one edit on a token of five letters or more. The folds already absorb the
+ * spelling variance Arabic actually has, so a correction is a guess — and a
+ * guess is only worth making where the alternative is an empty page. That is
+ * exactly one caller: the Worker's second pass, which runs only when the
+ * exact pass matched nothing and labels what it matched instead. The client's
+ * local fuzzy match, which runs beside exact hits, stays Latin-only.
+ */
+export function typoBudget(token: string, opts?: { arabic?: boolean }): number {
+  if (/^[\u0621-\u064a]+$/.test(token)) {
+    return opts?.arabic && token.length >= 5 ? 1 : 0;
+  }
+  if (!/^[a-z0-9]+$/.test(token)) return 0;
   if (token.length < 4) return 0;
   if (token.length < 8) return 1;
   return 2;
@@ -342,15 +413,24 @@ export function typoBudget(token: string): number {
 /**
  * The characters a fuzzy candidate must share with the token to be worth
  * scoring. Two for a short token, three for a long one: a vocab range scan on
- * two characters is cheap and a shared opening is what a typo keeps.
+ * two characters is cheap and a shared opening is what a typo keeps. Arabic
+ * anchors on two however long the token is: the article `ال` plus one root
+ * letter is already a narrow range, and a third character is where a
+ * transposed root (`السكير` for `السكري`) stops sharing its opening.
  */
 export function fuzzyAnchor(token: string): string {
+  if (/^[\u0621-\u064a]/.test(token)) return token.slice(0, 2);
   return token.slice(0, token.length >= 6 ? 3 : 2);
 }
 
 /** Pick the closest real terms for a token, nearest first. */
-export function closestTerms(token: string, candidates: string[], limit = 4): string[] {
-  const budget = typoBudget(token);
+export function closestTerms(
+  token: string,
+  candidates: string[],
+  limit = 4,
+  opts?: { arabic?: boolean },
+): string[] {
+  const budget = typoBudget(token, opts);
   if (!budget) return [];
   const scored: Array<{ term: string; d: number }> = [];
   for (const candidate of candidates) {

@@ -24,7 +24,7 @@
  *    apart.
  */
 
-import { foldAligned, foldText, closestTerms, fuzzyAnchor, indexText, parseQuery } from "./search-normalise";
+import { foldAligned, foldText, closestTerms, fuzzyAnchor, indexText, parseQuery, queryVariants } from "./search-normalise";
 import { buildQidIndex, collectQuestionRefs, qidIndexKey, type QuestionRef } from "./qid-index";
 import { chargeRowsWritten, ensureWriteLedger, ledgerFrom, opReserve, type OpLedger } from "./backfill-scope";
 import { DEFAULT_COHORT } from "./tenant";
@@ -1876,8 +1876,8 @@ export async function publishedPackPaths(env: any, category: string): Promise<Ma
 /**
  * SQL that keeps only results from packs that are still published.
  *
- * A category with nothing published contributes no rows at all; a category
- * whose set is too large for one statement is chunked, because D1 bounds the
+ * A category with nothing published contributes no rows at all. The set
+ * travels as one JSON bind per category (`json_each`), because D1 bounds the
  * number of bound parameters and a library can hold more packs than that.
  */
 /**
@@ -1908,14 +1908,18 @@ function publishedFilter(sets: Map<string, Set<string>>, categories: string[], c
   for (const category of categories) {
     const uids = Array.from(sets.get(category) ?? []);
     if (!uids.length) continue; // nothing published here: no row can qualify
-    const chunks: string[] = [];
-    for (let i = 0; i < uids.length; i += 400) {
-      const slice = uids.slice(i, i + 400);
-      chunks.push(`d.pack_uid IN (${slice.map(() => "?").join(",")})`);
-    }
-    parts.push(`(d.category = ? AND (${chunks.join(" OR ")}))`);
+    // One JSON bind per category, not one bind per pack. The IN-list form
+    // bound every published uid on every search — 306 binds and ~1.4 KB of
+    // SQL text for a 300-pack instance, re-parsed per keystroke burst, and
+    // growing with the library rather than with the query. `json_each` is
+    // already used elsewhere in this Worker, and SQLite materialises the
+    // IN-subquery once, so the per-row check is the same ephemeral-index
+    // probe the placeholder list was. The set itself is unchanged: it is
+    // still read from the manifest on this request path, so a withdrawn or
+    // unaffordable pack is excluded exactly as before.
+    parts.push(`(d.category = ? AND d.pack_uid IN (SELECT value FROM json_each(?)))`);
     // Binds in the order the SQL text uses them: this category, then its uids.
-    binds.push(category, ...uids);
+    binds.push(category, JSON.stringify(uids));
   }
   if (!parts.length) return { sql: "AND 0", binds: [] };
   // The semester half. A reader in semester 7 sees semester 7's documents AND
@@ -1929,12 +1933,13 @@ function publishedFilter(sets: Map<string, Set<string>>, categories: string[], c
 /**
  * Search the index.
  *
- * Pass 1 is the folded, prefix-aware match. Pass 2 runs only when pass 1 came
- * back short and only for Latin tokens: it asks the vocabulary for terms within
- * the typo budget and re-runs with those. Arabic tokens are never corrected —
- * the folds already absorb the spelling variance Arabic actually has, and an
- * edit-distance guess on a three-letter Arabic root is how you end up
- * confidently showing the wrong disease.
+ * Pass 1 is the folded, prefix-aware match. Pass 2 runs only when pass 1
+ * matched nothing: it asks the vocabulary for terms within the typo budget
+ * and re-runs with those. Arabic tokens get one edit there and only there,
+ * on five letters or more — the folds already absorb the spelling variance
+ * Arabic actually has, and an edit-distance guess on a three-letter Arabic
+ * root is how you end up confidently showing the wrong disease, but a
+ * labelled correction beats the empty page a transposed root used to get.
  *
  * Every query is filtered by what is published now, not by what the index
  * believes. A withdrawn pack therefore disappears from search the moment it is
@@ -1991,14 +1996,24 @@ export async function searchContent(
       return { ok: true, page: { ...first, built, stale, indexedAt, corrected: [] } };
     }
 
-    // Pass 2: typo tolerance, Latin only, bounded by the vocabulary range scan.
+    // Pass 2: typo tolerance, bounded by the vocabulary range scan. Latin
+    // tokens as before; Arabic tokens of five letters or more get one edit,
+    // because this pass only runs when the exact pass matched nothing — the
+    // alternative to a labelled correction here is an empty page, and the
+    // panel already says what was matched instead. The per-token vocabulary
+    // scans are independent, so they run together rather than paying a D1
+    // round trip per token in series.
     const corrected: string[] = [];
     const expressions = [...parsed.expressions];
+    const corrections = await Promise.all(
+      parsed.tokens.map(async (token) => {
+        if (!token) return [];
+        const candidates = await vocabCandidates(db, cohort, token);
+        return closestTerms(token, candidates, 4, { arabic: true });
+      }),
+    );
     for (let i = 0; i < parsed.tokens.length; i++) {
-      const token = parsed.tokens[i];
-      if (!token) continue;
-      const candidates = await vocabCandidates(db, cohort, token);
-      const terms = closestTerms(token, candidates, 4);
+      const terms = corrections[i] ?? [];
       if (!terms.length) continue;
       corrected.push(...terms);
       const ors: string[] = [];
@@ -2010,7 +2025,12 @@ export async function searchContent(
     if (!corrected.length) {
       return { ok: true, page: { ...first, built, stale, indexedAt, corrected: [] } };
     }
-    const second = await runMatch(db, expressions.join(" AND "), parsed.tokens, parsed.folded, limit, offset, filter);
+    // Snippets are cut around the corrected terms too: the typed token is by
+    // construction absent from the text, so cutting around it alone returned
+    // the head of the stem instead of the passage that matched.
+    const second = await runMatch(
+      db, expressions.join(" AND "), [...parsed.tokens, ...corrected], parsed.folded, limit, offset, filter,
+    );
     return { ok: true, page: { ...second, built, stale, indexedAt, corrected: Array.from(new Set(corrected)) } };
   } catch (error) {
     // Loud, and never an empty page: the caller turns this into a 503 with a
@@ -2036,8 +2056,37 @@ export async function runMatch(
   // The window sits in an outer query because SQLite refuses bm25()
   // beside a window function ("unable to use function bm25 in the
   // requested context"); the inner query is the old page query minus
-  // its LIMIT, and the title-prefix boost moves to the outer ORDER BY
-  // over the already-computed score.
+  // its LIMIT, and the title boosts move to the outer ORDER BY over the
+  // already-computed score.
+  //
+  // The boosts exist because bm25 alone cannot see what a student means by
+  // typing a phrase: a stem that repeats `chest pain` in its explanation
+  // outscored the stem titled "Approach to acute chest pain syndrome", and
+  // the old boost only fired when the title STARTED with the whole query —
+  // which an Arabic title carrying the article (`الم الصدر` for a query of
+  // `الم صدر`) never does. So, in descending strength: the title is the
+  // query, the title starts with the query, the query appears in the title
+  // as whole words, and each query token appears in the title as a word
+  // (article and clitic forms included, capped at four tokens so the LIKE
+  // count per candidate row stays bounded). `title_fold` is folded text —
+  // alphanumerics and single spaces — so no LIKE metacharacter can arrive
+  // through a bind.
+  const boostBinds: string[] = [folded, `${folded}%`, `% ${folded} %`];
+  const tokenBoosts: string[] = [];
+  for (const token of tokens.slice(0, 4)) {
+    const forms = new Set(queryVariants(token));
+    if (/^[\u0621-\u064a]+$/.test(token) && !token.startsWith("ال")) forms.add(`ال${token}`);
+    const likes = Array.from(forms).slice(0, 5).map((form) => {
+      boostBinds.push(`% ${form}%`);
+      return `(' ' || title_fold || ' ') LIKE ?`;
+    });
+    if (likes.length) tokenBoosts.push(`(CASE WHEN ${likes.join(" OR ")} THEN 0.4 ELSE 0 END)`);
+  }
+  const titleBoost = `(CASE
+           WHEN title_fold = ? THEN 4.0
+           WHEN title_fold LIKE ? THEN 2.0
+           WHEN (' ' || title_fold || ' ') LIKE ? THEN 1.2
+           ELSE 0 END${tokenBoosts.length ? ` + ${tokenBoosts.join(" + ")}` : ""})`;
   const rows = await db
     .prepare(
       `SELECT *, COUNT(*) OVER () AS total_count FROM (
@@ -2048,10 +2097,10 @@ export async function runMatch(
            JOIN search_docs d ON d.id = search_fts.rowid
           WHERE search_fts MATCH ? ${filter.sql}
        )
-        ORDER BY (score - CASE WHEN title_fold LIKE ? THEN 2.0 ELSE 0 END) ASC, id ASC
+        ORDER BY (score - ${titleBoost}) ASC, id ASC
         LIMIT ? OFFSET ?`,
     )
-    .bind(match, ...filter.binds, `${folded}%`, limit, offset)
+    .bind(match, ...filter.binds, ...boostBinds, limit, offset)
     .all<any>();
   const page = rows.results ?? [];
   let total = page.length ? Number(page[0].total_count ?? 0) : 0;

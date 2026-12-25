@@ -305,6 +305,113 @@ describe("build", () => {
     if (!outcome.ok) return;
     expect(outcome.page.corrected).toEqual([]);
   });
+
+  it("finds the singular documents for a plural query, beside plural ones", async () => {
+    // The corpus holds both spellings. Before the singular query variant,
+    // `infections*` matched only the plural document and the typo pass never
+    // ran (pass 1 was non-empty), so the singular stem was silently absent.
+    const pack: PackSpec = {
+      uid: "quiz-infections",
+      title: "Infections",
+      path: "infections/",
+      file: "questions.json",
+      data: {
+        type: "questions",
+        questions: [
+          { id: "sing-1", question: "Urinary tract infection in pregnancy: first line?", options: ["A", "B"], explanation: "Culture first." },
+          { id: "plur-1", question: "Recurrent infections in a child suggest what?", options: ["A", "B"], explanation: "Immunodeficiency workup." },
+        ],
+      },
+    };
+    await publish([pack]);
+    await refreshCategory(env, CATEGORY);
+    const outcome = await searchContent(env, { query: "infections" });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.page.items.map((i) => i.itemId).sort()).toEqual(["plur-1", "sing-1"]);
+    expect(outcome.page.corrected).toEqual([]);
+  });
+
+  it("finds an Arabic word joined to its clause by a conjunction", async () => {
+    const pack: PackSpec = {
+      uid: "quiz-arabic-clitic",
+      title: "Arabic Clitic",
+      path: "arabic-clitic/",
+      file: "questions.json",
+      data: {
+        type: "questions",
+        questions: [
+          { id: "clitic-1", question: "حالة طارئة وصدر المريض يؤلمه مع ضيق نفس", options: ["أ", "ب"] },
+          { id: "plain-1", question: "مريض يعاني من صداع شديد", options: ["أ", "ب"] },
+        ],
+      },
+    };
+    await publish([pack]);
+    await refreshCategory(env, CATEGORY);
+    const outcome = await searchContent(env, { query: "صدر" });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.page.items.map((i) => i.itemId)).toContain("clitic-1");
+  });
+
+  it("rescues a transposed Arabic root instead of returning an empty page", async () => {
+    const pack: PackSpec = {
+      uid: "quiz-arabic-diabetes",
+      title: "Arabic Diabetes",
+      path: "arabic-diabetes/",
+      file: "questions.json",
+      data: {
+        type: "questions",
+        questions: [
+          { id: "dm-1", question: "مرض السكري ومضاعفاته على الكلية والشبكية", options: ["أ", "ب"] },
+        ],
+      },
+    };
+    await publish([pack]);
+    await refreshCategory(env, CATEGORY);
+    const outcome = await searchContent(env, { query: "السكير" });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.page.items.map((i) => i.itemId)).toContain("dm-1");
+    expect(outcome.page.corrected).toContain("السكري");
+  });
+
+  it("searches an instance with more packs than D1 binds parameters", async () => {
+    // The publication filter used to bind one parameter per published pack;
+    // it now travels as one JSON bind per category. 150 packs is past the
+    // bound-parameter ceiling the old shape was chunking around. Documents
+    // are seeded directly: a refresh pass is op-budgeted and rotates by the
+    // hour, so building 150 packs through it would take simulated hours.
+    const packs: PackSpec[] = Array.from({ length: 150 }, (_, i) => ({
+      uid: `quiz-many-${i}`,
+      title: `Many ${i}`,
+      path: `many-${i}/`,
+      file: "questions.json",
+      data: { type: "questions", questions: [] },
+    }));
+    await publish(packs);
+    for (let i = 0; i < packs.length; i++) {
+      const title = `Hyperkalemia management question ${i}`;
+      const inserted = await env.DB.prepare(
+        `INSERT INTO search_docs (doc_key, kind, category, cohort_id, semester_id, pack_uid, pack_title, item_id, item_index, lang, title, title_fold, snippet, updated_at)
+         VALUES (?, 'question', ?, 'default', NULL, ?, ?, ?, 0, 'en', ?, ?, ?, 1) RETURNING id`,
+      ).bind(`many-${i}`, CATEGORY, packs[i].uid, packs[i].title, `many-q-${i}`, title, title.toLowerCase(), title)
+        .first<{ id: number }>();
+      await env.DB.prepare(`INSERT INTO search_fts (rowid, title, body) VALUES (?, ?, ?)`)
+        .bind(inserted!.id, title.toLowerCase(), title.toLowerCase()).run();
+    }
+    await env.DB.prepare(
+      `INSERT INTO search_state (cohort_id, semester_id, category, indexed_at, doc_count, dirty, content_version)
+       VALUES ('default', '', ?, 1, 150, 0, 'many-v1')
+       ON CONFLICT (cohort_id, semester_id, category) DO UPDATE SET indexed_at = 1, doc_count = 150, dirty = 0, content_version = 'many-v1'`,
+    ).bind(CATEGORY).run();
+    clearPublishedCache();
+    const outcome = await searchContent(env, { query: "hyperkalemia", limit: 5 });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.page.total).toBe(150);
+    expect(outcome.page.items).toHaveLength(5);
+  });
 });
 
 describe("freshness and deletion", () => {

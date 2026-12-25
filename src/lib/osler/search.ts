@@ -18,7 +18,7 @@
  */
 
 import { listAllArticles, type ArticleMeta } from "@/lib/osler/articles";
-import { editDistance, foldText, parseQuery, tokenVariants, typoBudget } from "@/lib/osler/search-normalise";
+import { editDistance, foldText, parseQuery, queryVariants, tokenVariants, typoBudget } from "@/lib/osler/search-normalise";
 import { onContentVersionChange } from "@/lib/osler/content-version";
 import { flattenTree, loadCategoryTrees, ENGINE_META } from "@/lib/osler/content";
 import { loadConfig, enabledEngines } from "@/lib/osler/config";
@@ -331,6 +331,14 @@ if (typeof window !== "undefined") {
  *    harakat, tatweel and Arabic-Indic digits all collapse, and Latin is
  *    case- and accent-folded. Without that, a search for `الم` misses `ألم`
  *    and `كليه` misses `كلية` — on this device exactly as on the server.
+ *  - A token matches a row when it (or one of its query variants — article,
+ *    clitic and plural forms, the same set the Worker searches) is a PREFIX
+ *    of a word in the row's haystack, where haystack words are expanded with
+ *    their indexed variants (`والسكر` also counts as `سكر`). This used to be
+ *    a substring test, which made `mi` match every row mentioning `vitamin`
+ *    and `art` every row mentioning `heart` — thousands of false rows ranked
+ *    by title length. Word-prefix is also what the server does, so the two
+ *    halves of search now agree on what a match is.
  *  - A token that matches nothing directly is retried against the row's own
  *    words within a small edit budget (Latin only, four characters and up), so
  *    a typo still finds its row. Those hits score below every exact hit.
@@ -341,15 +349,22 @@ export function searchAll(index: SearchResult[], query: string): SearchResult[] 
   const parsed = parseQuery(query ?? "");
   if (!parsed) return [];
   const foldedQuery = parsed.folded;
+  // Everything that depends only on the query is computed once, not once per
+  // row: variant expansion and the typo budget used to be re-derived inside
+  // the row loop, thousands of times per keystroke.
+  const queryTokens = parsed.tokens.map((token) => ({
+    token,
+    variants: queryVariants(token),
+    budget: typoBudget(token),
+  }));
 
   const scored: Array<{ r: SearchResult; score: number }> = [];
   for (const r of index) {
-    const { hay, title, words } = foldedFor(r);
+    const { hayPadded, title, titlePadded, titleFirst, words } = foldedFor(r);
     let fuzzyOnly = 0;
     let matched = true;
-    for (const token of parsed.tokens) {
-      if (tokenVariants(token).some((variant) => hay.includes(variant))) continue;
-      const budget = typoBudget(token);
+    for (const { token, variants, budget } of queryTokens) {
+      if (variants.some((variant) => hayPadded.includes(` ${variant}`))) continue;
       const near = budget > 0 && words.some((word) => word.length >= 3 && editDistance(token, word, budget) <= budget);
       if (near) {
         fuzzyOnly += 1;
@@ -362,12 +377,14 @@ export function searchAll(index: SearchResult[], query: string): SearchResult[] 
 
     let score = 0;
     if (fuzzyOnly === 0) {
-      if (title.startsWith(foldedQuery)) score += 100;
-      else if (title.includes(foldedQuery)) score += 50;
-      // Token-level title match (helps multi-word queries).
-      for (const token of parsed.tokens) {
-        if (title.startsWith(token)) score += 10;
-        else if (title.includes(token)) score += 4;
+      if (title === foldedQuery) score += 120;
+      else if (title.startsWith(foldedQuery)) score += 100;
+      else if (` ${title} `.includes(` ${foldedQuery} `)) score += 50;
+      // Token-level title match (helps multi-word queries). Word-prefix, not
+      // substring, for the same reason as the match itself.
+      for (const { variants } of queryTokens) {
+        if (variants.some((variant) => titleFirst.some((word) => word.startsWith(variant)))) score += 10;
+        else if (variants.some((variant) => titlePadded.includes(` ${variant}`))) score += 4;
       }
     } else {
       // A typo-only match must never outrank a row that matched what was typed.
@@ -389,20 +406,48 @@ export function searchAll(index: SearchResult[], query: string): SearchResult[] 
  * is stable for the life of an index build (a content refresh replaces the
  * whole array, which drops these with it).
  */
-const foldedCache = new WeakMap<object, { hay: string; title: string; words: string[] }>();
+interface FoldedRow {
+  /** Haystack words, variant-expanded and space-padded (` word word `), so a
+   *  word-prefix test is one anchored substring search — ` mi` cannot match
+   *  inside `vitamin`, and the native search beats a JS loop over words. */
+  hayPadded: string;
+  title: string;
+  /** Title words, variant-expanded and space-padded, for the ranking tiers. */
+  titlePadded: string;
+  /** The first title word's variants, so `صدر` counts as starting a title
+   *  that begins `الصدر`. */
+  titleFirst: string[];
+  /** Title/subtitle/meta words: what a typo is measured against. */
+  words: string[];
+}
 
-function foldedFor(r: SearchResult): { hay: string; title: string; words: string[] } {
+const foldedCache = new WeakMap<object, FoldedRow>();
+
+function expandedWords(folded: string): string[] {
+  const out = new Set<string>();
+  for (const word of folded.split(" ")) {
+    if (!word) continue;
+    for (const variant of tokenVariants(word)) out.add(variant);
+  }
+  return Array.from(out);
+}
+
+function foldedFor(r: SearchResult): FoldedRow {
   const cached = foldedCache.get(r);
   if (cached) return cached;
-  const hay = foldText(r._haystack ?? r.title);
   const title = foldText(r.title);
-  // The words a typo is measured against: the title, the subtitle and the meta
-  // line, not the whole haystack — correcting against body text is how a typo
-  // starts matching a different row's paragraph.
-  const words = Array.from(
-    new Set(`${title} ${foldText(r.subtitle ?? "")} ${foldText(r.meta ?? "")}`.split(" ").filter(Boolean)),
-  );
-  const value = { hay, title, words };
+  const value: FoldedRow = {
+    hayPadded: ` ${expandedWords(foldText(r._haystack ?? r.title)).join(" ")} `,
+    title,
+    titlePadded: ` ${expandedWords(title).join(" ")} `,
+    titleFirst: tokenVariants(title.split(" ")[0] ?? ""),
+    // The words a typo is measured against: the title, the subtitle and the
+    // meta line, not the whole haystack — correcting against body text is how
+    // a typo starts matching a different row's paragraph.
+    words: Array.from(
+      new Set(`${title} ${foldText(r.subtitle ?? "")} ${foldText(r.meta ?? "")}`.split(" ").filter(Boolean)),
+    ),
+  };
   foldedCache.set(r, value);
   return value;
 }
