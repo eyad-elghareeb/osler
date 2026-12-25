@@ -127,9 +127,12 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
   // A drag in progress: where the hand grabbed, how far it has come,
   // and whether it has come far enough to be a move rather than a tap
   // (the minimised icon opens on a tap and moves on a drag).
-  const dragRef = React.useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
+  const dragRef = React.useRef<{ id: number; x: number; y: number; moved: boolean; centreDx: number; centreDy: number } | null>(null);
   const [dragOffset, setDragOffset] = React.useState<{ x: number; y: number } | null>(null);
   const vertical = isVerticalDock(dock);
+  // On a phone the 44px bar is ~433px wide and More falls off-screen;
+  // compact horizontal uses 40px targets so every control stays visible.
+  const barButton = compact && !vertical ? cn(BAR_BUTTON, "size-10") : BAR_BUTTON;
 
   React.useEffect(() => {
     const el = stageRef.current;
@@ -203,7 +206,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
         title={labels.tools[id]}
         style={ink ? ({ "--osler-ink": ink } as React.CSSProperties) : undefined}
         className={cn(
-          BAR_BUTTON,
+          barButton,
           isArmed &&
             "bg-primary/12 text-foreground shadow-[inset_0_0_0_1px_var(--border-strong,rgba(0,0,0,.12))] hover:bg-primary/15",
         )}
@@ -387,7 +390,12 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
   // minimised icon still opens it; only travel past the slop is a move.
   const startDrag = (event: React.PointerEvent<HTMLElement>) => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
-    dragRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+    const bar = (event.currentTarget as HTMLElement).closest("[data-osler-dock]")?.getBoundingClientRect();
+    dragRef.current = {
+      id: event.pointerId, x: event.clientX, y: event.clientY, moved: false,
+      centreDx: bar ? bar.left + bar.width / 2 - event.clientX : 0,
+      centreDy: bar ? bar.top + bar.height / 2 - event.clientY : 0,
+    };
     try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* synthetic pointer */ }
   };
   const moveDrag = (event: React.PointerEvent<HTMLElement>) => {
@@ -411,8 +419,8 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
     if (stage && stage.width > 0 && stage.height > 0) {
       haptic("selection");
       onDock(snapToolbarDock({
-        x: (event.clientX - stage.left) / stage.width,
-        y: (event.clientY - stage.top) / stage.height,
+        x: (event.clientX + drag.centreDx - stage.left) / stage.width,
+        y: (event.clientY + drag.centreDy - stage.top) / stage.height,
       }));
     }
     return true;
@@ -421,7 +429,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
     onPointerDown: startDrag,
     onPointerMove: moveDrag,
     onPointerUp: (event: React.PointerEvent<HTMLElement>) => { endDrag(event); },
-    onPointerCancel: (event: React.PointerEvent<HTMLElement>) => { endDrag(event); },
+    onPointerCancel: () => { dragRef.current = null; setDragOffset(null); },
     style: { touchAction: "none" } as React.CSSProperties,
   };
 
@@ -520,14 +528,19 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
               <button
                 type="button"
                 {...dragProps}
+                onClick={(event) => {
+                  if (event.detail !== 0) return;
+                  const edges = ["bottom", "right", "top", "left"] as const;
+                  onDock({ edge: edges[(edges.indexOf(dock.edge) + 1) % edges.length], align: dock.align });
+                }}
                 aria-label={labels.moveBar}
                 title={labels.moveBar}
-                className={cn(BAR_BUTTON, "cursor-grab active:cursor-grabbing", vertical ? "h-8" : "w-8")}
+                className={cn(barButton, "cursor-grab active:cursor-grabbing", vertical ? "h-8" : compact ? "w-7" : "w-8")}
               >
                 <ReaderIcon name="grip" size={20} className={vertical ? "rotate-90" : undefined} />
               </button>
               {divider}
-              <button type="button" onClick={onUndo} disabled={!canUndo} aria-label={labels.undo} title={labels.undo} className={BAR_BUTTON}>
+              <button type="button" onClick={onUndo} disabled={!canUndo} aria-label={labels.undo} title={labels.undo} className={barButton}>
                 <ReaderIcon name="undo" size={22} />
               </button>
               {divider}
@@ -544,7 +557,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
                   aria-expanded={palette}
                   aria-label={labels.customColour}
                   title={labels.customColour}
-                  className={BAR_BUTTON}
+                  className={barButton}
                 >
                   <span
                     aria-hidden
@@ -566,7 +579,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
                 aria-expanded={menu}
                 aria-label={labels.more}
                 title={labels.more}
-                className={cn(BAR_BUTTON, menu && "bg-foreground/[0.09] text-foreground")}
+                className={cn(barButton, menu && "bg-foreground/[0.09] text-foreground")}
               >
                 <ReaderIcon name="more" size={22} />
               </button>
