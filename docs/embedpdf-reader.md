@@ -37,9 +37,8 @@ Known limits, accepted with the decision: the whole PDF downloads before
 the document opens (no Range streaming — a 47.5 MB fixture arrived in one
 request), and ink drawn in the reader is flat-pressure standard PDF ink;
 existing pressure ink keeps its character in the store and renders at
-uniform width in this reader. Safari/Firefox WASM/CSP behaviour was not
-measured in the spike; the pdf.js fallback covers a reader that will not
-open.
+uniform width in this reader. The policy must carry `'wasm-unsafe-eval'`
+(see CSP below); the pdf.js fallback covers a reader that will not open.
 
 ## What the spike built (historical)
 
@@ -100,11 +99,19 @@ Bundle, from the static export:
 
 Other checks:
 
-- **CSP**: the production policy from `public/_headers` (no
-  `'unsafe-eval'`, `worker-src 'self'`) was served verbatim and the viewer
-  opened and rendered in Chromium with no CSP errors. Safari/Firefox were
-  not tested; WASM compilation policies differ there and must be checked
-  before any default rollout.
+- **CSP**: the spike believed the production policy from `public/_headers`
+  (no `'unsafe-eval'`, `worker-src 'self'`) had been served verbatim with
+  the viewer opening in Chromium. That was wrong in the way that mattered:
+  the policy carried no `'wasm-unsafe-eval'`, so on the deployed TEST
+  instance the engine's WASM compile was refused in its worker (the `/*`
+  block governs the worker script too) and every PDF silently fell back to
+  the old pdf.js reader. The e2e harness served no CSP and the studio flow
+  accepted the fallback's page counter, so nothing caught it. Fixed by
+  adding `'wasm-unsafe-eval'` to `script-src` (WASM compilation only; JS
+  eval stays blocked), asserting it in `test-csp-headers`, serving the real
+  `_headers` policy in the e2e harness, and requiring the EmbedPDF counter
+  in the studio flow. Safari 16+ supports the keyword; older Safari keeps
+  the pdf.js fallback.
 - **Arabic/RTL**: built-in Arabic strings (القائمة، الصور المصغرة، بحث،
   التعليقات، عرض، تعليق توضيحي), bars mirror, percent renders as ٪131,
   page counter as 400 / 1. No Osler-side translation work was needed for

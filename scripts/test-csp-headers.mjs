@@ -5,6 +5,9 @@
  * Run by `prebuild`. Fails when:
  *   - the app's policy re-acquires 'unsafe-eval' (Mermaid is the only library
  *     that needed it, and it now runs inside a sandboxed frame);
+ *   - the app's policy loses 'wasm-unsafe-eval' (the EmbedPDF reader compiles
+ *     WebAssembly in its worker, which this same policy governs; without the
+ *     keyword it silently fell back to the old pdf.js reader everywhere);
  *   - the frame loses its scoped 'unsafe-eval', its opaque-origin sandbox, or
  *     its `connect-src 'none'` — that combination is what makes the eval
  *     harmless, so losing any part of it is a real regression;
@@ -51,6 +54,11 @@ check(!!policy, "public/_headers carries the app Content-Security-Policy");
 const scriptSrc = directive(policy, "script-src");
 check(scriptSrc.length > 0, "and it has a script-src list");
 check(!scriptSrc.includes("'unsafe-eval'"), "script-src has no 'unsafe-eval'", `script-src is: ${scriptSrc.join(" ")}`);
+check(
+  scriptSrc.includes("'wasm-unsafe-eval'"),
+  "script-src carries 'wasm-unsafe-eval' (EmbedPDF/search WASM compiles; JS eval stays blocked)",
+  `script-src is: ${scriptSrc.join(" ")}`,
+);
 check(
   scriptSrc.includes("'unsafe-inline'"),
   "script-src keeps 'unsafe-inline' (Next's per-route RSC payload cannot be hashed in a static _headers)",

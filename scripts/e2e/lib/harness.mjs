@@ -169,6 +169,7 @@ const MIME = {
   ".woff": "font/woff",
   ".md": "text/markdown; charset=utf-8",
   ".pdf": "application/pdf",
+  ".wasm": "application/wasm",
   ".txt": "text/plain; charset=utf-8",
   ".map": "application/json",
 };
@@ -181,8 +182,28 @@ export function servedMisses() {
   return [...missedPaths];
 }
 
+/** The Content-Security-Policy blocks from the export's _headers, by path.
+ *  The suite must run under the policy production serves: without it the
+ *  EmbedPDF reader's WASM compiled here and was refused on every deployed
+ *  instance (no 'wasm-unsafe-eval'), silently falling back to the old
+ *  pdf.js reader — green suite, broken default. */
+function cspByPath(root) {
+  const map = new Map();
+  try {
+    let current = null;
+    for (const line of readFileSync(join(root, "_headers"), "utf8").split("\n")) {
+      if (!line.trim() || line.trim().startsWith("#")) continue;
+      if (!/^\s/.test(line)) { current = line.trim(); continue; }
+      const m = line.trim().match(/^Content-Security-Policy:\s*(.+)$/i);
+      if (m && current && !map.has(current)) map.set(current, m[1]);
+    }
+  } catch { /* an export without _headers serves no policy, as before */ }
+  return map;
+}
+
 /** Serve the static export the way a static host does: /path/ -> index.html. */
 function startStaticServer(root) {
+  const csp = cspByPath(root);
   const server = createServer((req, res) => {
     const url = new URL(req.url || "/", BASE);
     const path = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, "");
@@ -208,7 +229,11 @@ function startStaticServer(root) {
         }
         return;
       }
-      res.writeHead(200, { "content-type": MIME[extname(file)] || "application/octet-stream" });
+      const policy = csp.get(url.pathname) || csp.get("/*");
+      res.writeHead(200, {
+        "content-type": MIME[extname(file)] || "application/octet-stream",
+        ...(policy ? { "content-security-policy": policy } : {}),
+      });
       createReadStream(file).pipe(res);
     } catch {
       res.writeHead(500, { "content-type": "text/plain" });
