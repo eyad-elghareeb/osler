@@ -396,16 +396,42 @@ export interface MyCohorts {
  * Null when signed out, local-only, or the Worker predates the route —
  * the switcher hides itself rather than guessing a list.
  */
+/* The switcher mounts twice in the app shell (desktop bar + mobile
+ * bar), and each mount fetched the memberships on its own: two
+ * identical authenticated GETs — each a session check plus a
+ * memberships query on the Worker — on every app load, for a list
+ * that changes only when an admin edits the checklist. Concurrent
+ * callers now share one request, and the answer is memoised briefly
+ * per session token so remounts do not refetch either. The memo is
+ * keyed by token, so a different account on the same device never
+ * sees the previous student's cohorts, and a switch updates the
+ * memo's active pointer instead of refetching. */
+const MY_COHORTS_MEMO_MS = 30_000;
+let myCohortsMemo: { token: string; at: number; value: MyCohorts } | null = null;
+let myCohortsInFlight: { token: string; promise: Promise<MyCohorts | null> } | null = null;
+
 export async function fetchMyCohorts(): Promise<MyCohorts | null> {
   const session = readCloudSession();
   if (!session?.token) return null;
-  try {
-    const result = await request<MyCohorts>("/v1/me/cohorts", {}, session.token);
-    if (!Array.isArray(result.memberships)) return null;
-    return result;
-  } catch {
-    return null;
+  const token = session.token;
+  if (myCohortsMemo?.token === token && Date.now() - myCohortsMemo.at < MY_COHORTS_MEMO_MS) {
+    return myCohortsMemo.value;
   }
+  if (myCohortsInFlight?.token === token) return myCohortsInFlight.promise;
+  const promise = (async (): Promise<MyCohorts | null> => {
+    try {
+      const result = await request<MyCohorts>("/v1/me/cohorts", {}, token);
+      if (!Array.isArray(result.memberships)) return null;
+      myCohortsMemo = { token, at: Date.now(), value: result };
+      return result;
+    } catch {
+      return null;
+    } finally {
+      if (myCohortsInFlight?.token === token) myCohortsInFlight = null;
+    }
+  })();
+  myCohortsInFlight = { token, promise };
+  return promise;
 }
 
 /**
@@ -416,11 +442,21 @@ export async function fetchMyCohorts(): Promise<MyCohorts | null> {
 export async function switchMyCohort(cohortId: string): Promise<{ cohort: string; semesterId: string | null }> {
   const session = readCloudSession();
   if (!session?.token) throw new CloudApiError(401, "Authentication required");
-  return request<{ ok: boolean; cohort: string; semesterId: string | null }>(
+  const result = await request<{ ok: boolean; cohort: string; semesterId: string | null }>(
     "/v1/me/cohort",
     { method: "PUT", body: JSON.stringify({ cohort: cohortId }) },
     session.token,
   );
+  // Keep the memo truthful across the switch: the hard navigation that
+  // follows drops module state anyway, but a caller that stays on the
+  // page must not read the pre-switch active cohort back.
+  if (myCohortsMemo?.token === session.token) {
+    myCohortsMemo = {
+      ...myCohortsMemo,
+      value: { ...myCohortsMemo.value, activeCohortId: result.cohort },
+    };
+  }
+  return result;
 }
 
 export async function loginCloudAccount(input: {

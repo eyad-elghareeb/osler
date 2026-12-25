@@ -23,6 +23,21 @@ import { DEFAULT_COHORT, cohortCacheKeyPath } from "./tenant";
 export const CACHE_KEY_ORIGIN = "https://osler-cache.internal";
 
 export const WORKER_CONFIG_KEY = "_osler.config.json";
+
+/** Cache-Control for the public boot metadata (/v1/health, /v1/cohorts,
+ *  /v1/config, /v1/curriculum). max-age alone made every boot after the
+ *  first minute block on a revalidation round trip — for /v1/config
+ *  that is the ~277 KB document's 304, on the critical path of first
+ *  paint. stale-while-revalidate lets the browser answer instantly
+ *  from its copy and refresh in the background (the next boot is
+ *  fresh; an admin toggle is at most one boot stale inside the
+ *  window, on top of the max-age staleness already accepted), and
+ *  stale-if-error keeps the last known boot metadata serving through
+ *  a Worker outage instead of falling back to the baked config. The
+ *  edge entry itself is unaffected: servePublicMetadata stores the
+ *  same response, and the Cache API honours max-age for its copy. */
+export const PUBLIC_METADATA_CACHE_CONTROL =
+  "public, max-age=60, stale-while-revalidate=300, stale-if-error=3600";
 /** KV entry holding the parsed admin config. Non-authoritative: sessions,
  *  tokens and auth decisions must never read from here (KV is eventually
  *  consistent, including cached misses). */

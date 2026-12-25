@@ -226,6 +226,7 @@ import {
   notModifiedIfMatches,
   quotedEtag,
   servePublicMetadata,
+  PUBLIC_METADATA_CACHE_CONTROL,
   weakEtagFor,
   getCacheFlags,
   invalidateWorkerConfigCache,
@@ -1386,7 +1387,7 @@ export default {
               status: 200,
               headers: {
                 "content-type": "application/json; charset=utf-8",
-                "cache-control": "public, max-age=60",
+                "cache-control": PUBLIC_METADATA_CACHE_CONTROL,
                 etag: weakEtagFor(body),
                 "content-length": String(new TextEncoder().encode(body).length),
                 ...cors(origin),
@@ -1417,7 +1418,7 @@ export default {
               status: 200,
               headers: {
                 "content-type": "application/json; charset=utf-8",
-                "cache-control": "public, max-age=60",
+                "cache-control": PUBLIC_METADATA_CACHE_CONTROL,
                 etag: weakEtagFor(body),
                 "content-length": String(new TextEncoder().encode(body).length),
                 ...cors(origin),
@@ -2076,7 +2077,7 @@ export default {
               status: 200,
               headers: {
                 "content-type": "application/json; charset=utf-8",
-                "cache-control": "public, max-age=60",
+                "cache-control": PUBLIC_METADATA_CACHE_CONTROL,
                 // A validator for the revalidation every boot makes after
                 // max-age: 304 instead of the whole ~277 KB document.
                 etag: weakEtagFor(body),
