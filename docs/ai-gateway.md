@@ -396,6 +396,24 @@ a spent-once proposal. Those are the parts worth keeping.
 5. **Attachments in the tutor.** Expensive: storage, extraction, size limits and
    a second content path. Listed, not built.
 
+**Routing projects, read 25 December 2026** (for the Decisions/router
+integration): Portkey Gateway (MIT, TypeScript, runs on Workers - the only
+gateway that fits an isolate; chat-centric, no Decisions support), LiteLLM
+(MIT, Python proxy - borrow alias deployments, virtual-key budgets,
+cooldowns), Bifrost (Apache-2.0, Go binary - borrow per-key vs per-provider
+failure handling), Vercel AI SDK (Apache-2.0 - provider registry shape, no
+routing of its own), RouteLLM/semantic-router (borrow calibrated-threshold
+escalation: cheap model first, strong model when uncertain - which is the
+Decisions-to-text fallback). OpenRouter and Cloudflare AI Gateway are hosted
+services, not open source. Verdict: no sidecar and no gateway dependency -
+the router stays in the Worker, borrowing the patterns: ordered fallback
+targets under one funding source, retry only on transport/5xx with
+exponential backoff, jitter and a capped Retry-After, one deadline and
+attempt budget per call, and an isolate-scoped per-target cooldown after
+repeated failures (no D1 write per failure). Model kinds (`chat` vs
+`decision`) live in the catalog so a model can never be selected for a job
+it cannot do.
+
 **Not worth taking:** multi-tenant site branding (one instance, one owner),
 WeChat integration, VIP plan tiers (a plan flag exists; tiers do not earn their
 keep for a single cohort), and any provider abstraction wider than the four

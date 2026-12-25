@@ -12,10 +12,18 @@ import type { Usage } from "./contract.ts";
 
 export type ProviderId = "deepseek" | "openai" | "google" | "workers-ai";
 
+/** What a model can be asked to do. A decision model returns calibrated
+ *  probabilities from its own endpoint and cannot chat; a chat model cannot
+ *  answer a decisions request. The kind is what stops either being selected
+ *  for the other's job. */
+export type ModelKind = "chat" | "decision";
+
 export interface ModelEntry {
   /** `provider/model`, the id the config and the client both use. */
   id: string;
   provider: ProviderId;
+  /** Absent means chat: every row that predates decision models is one. */
+  kind?: ModelKind;
   /** The provider's own model name. */
   model: string;
   label: string;
@@ -103,6 +111,24 @@ export const MODEL_CATALOG: readonly ModelEntry[] = [
     native: "gemini",
   },
   {
+    // Written-answer grading. Not a chat model: it is only reachable through
+    // POST /v1beta/decisions (model named in the body), returns probabilities
+    // with zero output tokens, and is Preview - so a fallback stays wired.
+    // Price read from Google's Decisions pricing, Dec 2026: $0.10 per 1M
+    // input tokens, no output tokens to price.
+    id: "google/gemini-decision-2",
+    provider: "google",
+    kind: "decision",
+    model: "gemini-decision-2",
+    label: "Gemini Decision 2 (written grading)",
+    priceIn: 0.1,
+    priceOut: 0,
+    contextTokens: 262_144,
+    maxOutputTokens: 0,
+    supportsVision: false,
+    native: "gemini",
+  },
+  {
     id: "workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1214",
     provider: "workers-ai",
     model: "@cf/deepseek-ai/deepseek-v4.1-flash-1214",
@@ -118,6 +144,15 @@ export const MODEL_CATALOG: readonly ModelEntry[] = [
 
 export function findModel(id: string): ModelEntry | null {
   return MODEL_CATALOG.find((entry) => entry.id === id) ?? null;
+}
+
+export function modelKind(entry: ModelEntry): ModelKind {
+  return entry.kind ?? "chat";
+}
+
+/** The catalog rows a feature of this kind may select. */
+export function modelsOfKind(kind: ModelKind): ModelEntry[] {
+  return MODEL_CATALOG.filter((entry) => modelKind(entry) === kind);
 }
 
 
@@ -165,7 +200,7 @@ export const HARD_MAX_OUTPUT_TOKENS = 8_192;
  *  app is willing to pay for, so neither a config typo nor a model's maximum
  *  can run away. */
 export function clampMaxTokens(entry: ModelEntry, requested: unknown): number {
-  const ceiling = Math.min(HARD_MAX_OUTPUT_TOKENS, entry.maxOutputTokens);
+  const ceiling = Math.min(HARD_MAX_OUTPUT_TOKENS, Math.max(1, entry.maxOutputTokens));
   const fallback = Math.min(2_048, ceiling);
   if (typeof requested !== "number" || !Number.isFinite(requested) || requested <= 0) return fallback;
   return Math.min(Math.floor(requested), ceiling);

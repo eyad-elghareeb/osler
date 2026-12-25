@@ -41,9 +41,12 @@ import { cn } from "@/lib/utils";
 
 export const AI_PROVIDERS = ["google", "deepseek", "openai", "workers-ai"] as const;
 
-/** The models the AI worker's catalog ships. Kept in step with
+/** The chat models the AI worker's catalog ships. Kept in step with
  *  cloudflare/ai-worker/src/catalog.ts: a model that is not there cannot be
- *  called, so offering it here would be a lie. */
+ *  called, so offering it here would be a lie. The decision model
+ *  (google/gemini-decision-2) is deliberately absent: it grades written
+ *  answers through its own endpoint and cannot chat, so no feature here may
+ *  select it. */
 export const AI_MODELS = [
   "google/gemini-3.5-flash-lite",
   "deepseek/deepseek-flash",

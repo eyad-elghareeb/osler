@@ -20,7 +20,7 @@ import {
   type UsageEvent,
 } from "./contract.ts";
 import { estimateCostUsd, findModel, isSupportedProvider, MODEL_CATALOG, type ModelEntry } from "./catalog.ts";
-import { buildUpstream, CALL_DEADLINE_MS, estimateTokens, isRetryable, MAX_ATTEMPTS_PER_TARGET, ProviderUnsupported, targetsFor } from "./providers.ts";
+import { buildUpstream, CALL_DEADLINE_MS, estimateTokens, isRetryable, MAX_ATTEMPTS_PER_TARGET, ProviderUnsupported, recordTargetOutcome, retryDelayMs, targetCooledDown, targetsFor } from "./providers.ts";
 import { gatewayHeaders } from "./headers.ts";
 import {
   DEFAULT_VOICE_MODEL,
@@ -72,6 +72,7 @@ export default {
           contextTokens: entry.contextTokens,
           maxOutputTokens: entry.maxOutputTokens,
           supportsVision: entry.supportsVision,
+          kind: entry.kind ?? "chat",
           peak: entry.peak ?? null,
         })),
       });
@@ -275,7 +276,9 @@ async function handleChat(request: Request, env: AiEnv): Promise<Response> {
   const targets = targetsFor(body).filter((target) => {
     if (!isSupportedProvider(target.provider)) return false;
     const entry = findModel(target.model);
-    return !!entry && entry.provider === target.provider;
+    // A decision model cannot chat: selecting one for a chat feature (or as
+    // its fallback) drops the target instead of sending it a chat body.
+    return !!entry && entry.provider === target.provider && (entry.kind ?? "chat") === "chat";
   });
   if (targets.length === 0) return json({ error: "provider_unsupported", message: body.model }, 400);
 
@@ -307,7 +310,12 @@ async function handleChat(request: Request, env: AiEnv): Promise<Response> {
       : (await resolveKey(env, userId, target.provider, funding)).key;
     if (!targetKey) continue;
 
+    // A target in cooldown is skipped while a fallback exists; when it is
+    // the only target left it still gets its attempt, because a cooled-down
+    // provider answering is better than a certain refusal.
+    if (targetCooledDown(target.provider, target.model) && target !== targets[targets.length - 1]) continue;
     const outcome = await attemptTarget(env, body, entry, targetKey, funding, userId, feature);
+    recordTargetOutcome(target.provider, target.model, !!outcome.response);
     if (outcome.response) return outcome.response;
     lastError = outcome.error ?? lastError;
     if (outcome.keyRejected) keyRejected = outcome.keyRejected;
@@ -376,6 +384,9 @@ async function attemptTarget(
       });
     } catch (error) {
       lastError = { status: 0, message: `Transport failure: ${errorText(error)}` };
+      if (attempt < MAX_ATTEMPTS_PER_TARGET) {
+        await new Promise((resolve) => setTimeout(resolve, retryDelayMs(attempt, null)));
+      }
       continue;
     }
 
@@ -411,6 +422,11 @@ async function attemptTarget(
       };
     }
     if (!isRetryable(response.status)) return { error: lastError };
+    if (attempt < MAX_ATTEMPTS_PER_TARGET) {
+      await new Promise((resolve) =>
+        setTimeout(resolve, retryDelayMs(attempt, response.headers.get("retry-after"))),
+      );
+    }
   }
   return { error: lastError ?? { status: 0, message: "No response" } };
 }

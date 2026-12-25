@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { buildUpstream, isRetryable, ProviderUnsupported, targetsFor } from "../../../ai-worker/src/providers.ts";
+import {
+  buildUpstream,
+  isRetryable,
+  ProviderUnsupported,
+  recordTargetOutcome,
+  resetTargetHealth,
+  retryDelayMs,
+  targetCooledDown,
+  targetsFor,
+} from "../../../ai-worker/src/providers.ts";
 import { findModel } from "../../../ai-worker/src/catalog.ts";
 
 const deepseek = findModel("deepseek/deepseek-flash")!;
@@ -82,5 +91,34 @@ describe("AI worker: targets", () => {
       { provider: "deepseek", model: "deepseek/deepseek-flash" },
       { provider: "openai", model: "openai/gpt-6-luna" },
     ]);
+  });
+});
+
+describe("AI worker: retry delay", () => {
+  it("honours Retry-After up to the cap", () => {
+    expect(retryDelayMs(1, "2")).toBe(2_000);
+    expect(retryDelayMs(1, "300")).toBe(5_000);
+  });
+
+  it("backs off exponentially with jitter otherwise", () => {
+    expect(retryDelayMs(1, null, () => 0)).toBe(150);
+    expect(retryDelayMs(2, null, () => 0)).toBe(300);
+    expect(retryDelayMs(1, "nonsense", () => 1)).toBe(300);
+  });
+});
+
+describe("AI worker: target cooldown", () => {
+  it("cools a repeatedly failing target down, then probes again", () => {
+    resetTargetHealth();
+    const t0 = 1_000_000;
+    recordTargetOutcome("google", "google/gemini-3.5-flash-lite", false, t0);
+    recordTargetOutcome("google", "google/gemini-3.5-flash-lite", false, t0);
+    expect(targetCooledDown("google", "google/gemini-3.5-flash-lite", t0)).toBe(false);
+    recordTargetOutcome("google", "google/gemini-3.5-flash-lite", false, t0);
+    expect(targetCooledDown("google", "google/gemini-3.5-flash-lite", t0 + 1_000)).toBe(true);
+    expect(targetCooledDown("google", "google/gemini-3.5-flash-lite", t0 + 61_000)).toBe(false);
+    recordTargetOutcome("google", "google/gemini-3.5-flash-lite", true, t0 + 61_000);
+    expect(targetCooledDown("google", "google/gemini-3.5-flash-lite", t0 + 61_000)).toBe(false);
+    resetTargetHealth();
   });
 });
