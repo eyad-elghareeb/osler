@@ -88,7 +88,7 @@ const READER = "src/components/osler/pdf-reader/pdf-reader.tsx";
 const reader = read(READER);
 
 ok(/import\("pdfjs-dist\/build\/pdf\.mjs"\)/.test(reader), "pdf.js is imported dynamically inside the reader");
-ok(/import\("pdfjs-dist\/web\/pdf_viewer\.mjs"\)/.test(reader), "the viewer module is imported dynamically too");
+ok(!/pdf_viewer/.test(reader), "pdf.js's own viewer is not used: the column, zoom and chrome are ours");
 ok(!/^import .*pdfjs-dist/m.test(reader), "the reader has no static pdf.js import of its own");
 
 const importers = walk("src").filter(
@@ -96,10 +96,10 @@ const importers = walk("src").filter(
 );
 eq(importers, [], "nothing else in the app imports pdf.js");
 
-ok(/annotationEditorMode/.test(reader), "the reader drives pdf.js's editor mode");
-ok(/annotationEditorHighlightColors:\s*\n?\s*"/.test(reader), "highlight colours are passed as the string pdf.js expects");
-ok(/display:\s*none\s*!important/.test(reader), "pdf.js's own editor chrome is hidden, not restyled");
-ok(/data-osler-ink-slot|oslerInkSlot/.test(reader), "an ink slot is reserved on every page for the pressure layer");
+ok(/IntersectionObserver/.test(reader), "pages rasterise only near the viewport (virtualised column)");
+ok(/gesturechange/.test(reader) && /ctrlKey/.test(reader), "pinch and ctrl-wheel zoom are handled by the reader");
+ok(/TextLayer/.test(reader), "each rendered page carries a text layer for selection and marker");
+ok(!/embedpdf/i.test(reader), "no EmbedPDF anywhere in the reader");
 
 const viewerHost = read("src/components/osler/pdf-viewer.tsx");
 ok(
@@ -115,9 +115,8 @@ ok(
   "the reader chunk is loaded on demand, not with the article page"
 );
 
-// Nothing here may write to a document or the network on its own: this is a
-// reader, and the one mutation it can make is the highlight the student asks
-// for through pdf.js's own editor.
+// Nothing here may write to a document or the network on its own: marks go
+// through the annotation store, never around it.
 const writes = ["save_file", "create_file", "fetch(", "XMLHttpRequest"];
 for (const needle of writes) {
   if (reader.includes(needle)) failures.push(`the reader should not call \`${needle}\``);
@@ -151,7 +150,7 @@ ok(/--osler-float-bottom/.test(bar),
   "docked at the bottom, the bar floats above the phone tab capsule");
 ok(/role="toolbar"/.test(bar) && /labels\.toolbar/.test(bar),
   "the toolbar is named as a toolbar, not as the pen");
-for (const key of ["toolbar", "add", "customColour", "colour.ink", "dock.bottom"]) {
+for (const key of ["toolbar", "add", "customColour", "colour.ink", "search"]) {
   for (const lang of ["en", "ar"]) {
     ok(read(`src/lib/osler/i18n/${lang}.ts`).includes(`"pdf.reader.${key}"`),
       `pdf.reader.${key} ships in ${lang}`);

@@ -40,13 +40,9 @@ for (const tool of ["pen", "chisel", "mono", "marker", "pencil", "eraser", "lass
   eq(mayPaint("pen", tool), true, `a pencil paints with the ${tool}`);
 }
 
-// ── the finger moves the page, except for the three tools a hand reaches for
-//    without the pencil ──────────────────────────────────────────────────────
-for (const tool of ["pen", "chisel", "mono", "marker", "pencil"]) {
+// ── the finger moves the page, with every tool, no exceptions ─────────────
+for (const tool of ["pen", "chisel", "mono", "marker", "pencil", "eraser", "lasso", "ruler"]) {
   eq(mayPaint("touch", tool), false, `a finger does not paint with the ${tool}`);
-}
-for (const tool of ["eraser", "lasso", "ruler"]) {
-  eq(mayPaint("touch", tool), true, `a finger works the ${tool}`);
 }
 
 // ── a palm is a touch that arrives while the pencil is already down ─────────
@@ -63,7 +59,11 @@ for (const tool of ["pen", "chisel", "mono", "marker", "pencil"]) {
 eq(mayPaint("touch", "pen", true, true), false, "a palm is ignored even with finger drawing on");
 eq(I.toolHoldsPageGestures("pen", true), true, "with finger drawing on a pen holds the page's gestures");
 eq(I.toolHoldsPageGestures("pen", false), false, "with finger drawing off a pen leaves them alone");
-eq(I.toolHoldsPageGestures("eraser", false), true, "the eraser holds them either way");
+eq(I.toolHoldsPageGestures("eraser", false), false, "with finger drawing off the eraser leaves gestures alone too");
+eq(I.toolHoldsPageGestures("eraser", true), true, "with finger drawing on the eraser holds them");
+for (const tool of ["eraser", "lasso", "ruler"]) {
+  eq(mayPaint("touch", tool, false, true), true, `with finger drawing on, a finger works the ${tool}`);
+}
 
 // ── a mouse is not a hand ──────────────────────────────────────────────────
 eq(mayPaint("mouse", "pen"), true, "a mouse paints with a pen on the desktop");
@@ -81,9 +81,9 @@ eq(I.toolHoldsPageGestures("pan"), false, "with the pan tool armed the page keep
 // ── the page's own gestures ────────────────────────────────────────────────
 eq(I.toolHoldsPageGestures("pen"), false, "with a pen armed the page still pans and pinches");
 eq(I.toolHoldsPageGestures("marker"), false, "with the highlighter armed the page still pans");
-eq(I.toolHoldsPageGestures("eraser"), true, "with the eraser armed the page holds its gestures");
-eq(I.toolHoldsPageGestures("lasso"), true, "with the lasso armed the page holds its gestures");
-eq(I.toolHoldsPageGestures("ruler"), true, "with the ruler armed the page holds its gestures");
+eq(I.toolHoldsPageGestures("eraser"), false, "with the eraser armed the finger still scrolls");
+eq(I.toolHoldsPageGestures("lasso"), false, "with the lasso armed the finger still scrolls");
+eq(I.toolHoldsPageGestures("ruler"), false, "with the ruler armed the finger still scrolls");
 eq(I.toolHoldsPageGestures("none"), false, "with no tool armed the page is the page's own");
 
 // ── one stroke belongs to the pointer that started it ──────────────────────

@@ -1,25 +1,24 @@
 "use client";
 
 /**
- * The Osler PDF reader — our page, not the browser's viewer.
+ * The Osler PDF reader — our page, not the browser's viewer, and not a
+ * foreign engine either.
  *
- * pdf.js renders and owns the document; everything the student touches is
- * ours: the bar at the bottom, the zoom, the page counter, the colours. pdf.js's
- * own editor toolbar is hidden on purpose (see the `pdf-chrome` rule below) and
- * its editor is driven through the viewer's public `annotationEditorMode`
- * setter, so there is no fork and no second toolbar to explain.
+ * pdf.js parses and rasterises; everything else is ours and written for
+ * this surface: a virtualised column of pages (only the pages near the
+ * viewport hold a canvas, so a 60-page handout scrolls like a 6-page one),
+ * pinch and ctrl-wheel zoom that preview on the compositor and re-raster
+ * once when the gesture settles, search, outline and thumbnails, and the
+ * mark-up tray at the bottom. The pen writes, the finger scrolls: ink
+ * lives in its own layer over the pages and never competes with the
+ * scroller for a gesture (see ink-layer / ink-input).
  *
- * Loaded only when a PDF is opened and the annotations experiment is on: the
- * pdf.js library and its worker are two extra downloads, and no article page
- * should pay for them.
- *
- * The ink layer of the next milestone mounts into the `.page` nodes pdf.js
- * creates, which is why `attachInkSlots` exists now rather than later: the
- * place a stroke will live should be reserved before the first stroke is drawn.
+ * Loaded only when a PDF is opened: pdf.js and its worker are heavy, and
+ * no article page should pay for them.
  */
 
 import * as React from "react";
-import { Loader2, Minus, Plus, Rows3, X } from "lucide-react";
+import { ChevronDown, ChevronUp, LayoutGrid, ListTree, Loader2, Minus, Plus, Rows3, Search, X } from "lucide-react";
 import { AnnotationsBar, BAR_MATERIAL, type BarTool } from "./annotations-bar";
 import { InkLayer, type HighlightMark, type InkMark, type LayerTool, type TextMark } from "./ink-layer";
 import { boxHeight, moveTextBox, pageDirection, placeTextBox, readTextBox, type BoxAnchor } from "@/lib/osler/text-box";
@@ -45,54 +44,38 @@ import { cn } from "@/lib/utils";
 
 import type { InkAnchor, InkStroke } from "@/lib/osler/annotations";
 import { useI18n } from "../i18n-provider";
-import { SCROLL_SETTLE_MS, clampScale, fitScale, stepZoom } from "./pdf-scale";
+import { clampScale, fitScale, stepZoom } from "./pdf-scale";
 
 type PdfJsModule = typeof import("pdfjs-dist/build/pdf.mjs");
-type ViewerModule = typeof import("pdfjs-dist/web/pdf_viewer.mjs");
+// pdfjs-dist's shipped types for the .mjs entry omit half the document API
+// this reader uses; name the surface we depend on rather than casting at
+// every call site.
+type PdfPageProxy = any;
+type PdfDoc = Omit<Awaited<ReturnType<PdfJsModule["getDocument"]>["promise"]>, "getPage"> & {
+  getPage(pageNumber: number): Promise<PdfPageProxy>;
+  getOutline(): Promise<any[] | null>;
+  getDestination(id: string): Promise<any[] | null>;
+  getPageIndex(ref: any): Promise<number>;
+};
 
 interface ViewerHandle {
   pdfjs: PdfJsModule;
-  viewer: InstanceType<ViewerModule["PDFViewer"]>;
   /** The document, for page sizes: ink is stored in the page's own points. */
-  pdf: Awaited<ReturnType<PdfJsModule["getDocument"]>["promise"]>;
+  pdf: PdfDoc;
   destroy: () => void;
 }
 
-/** The tool id pdf.js wants for each of ours. Read from the module at runtime
- *  so a version bump cannot silently change what "highlight" means. */
-/** The tools our own ink layer draws. pdf.js's editors stay off for all of
- *  them: it can draw a stroke but cannot answer a question about one, which is
- *  what the eraser, the lasso and the ruler are made of. */
-const INK_TOOLS: BarTool[] = ["pen", "chisel", "mono", "pencil", "eraser", "lasso", "ruler", "pan", "text", "marker"];
+interface OutlineItem { title: string; page: number; depth: number }
+interface SearchHit { page: number; snippet: string }
 
-/** A box's height as a fraction of its page: the same arithmetic the layer
- *  needs to draw it, so a lasso and a tap use the rectangle that is on screen
- *  rather than a guess from the number of characters. */
+/** A box's height as a fraction of its page, so a lasso and a tap use the
+ *  rectangle that is on screen rather than a guess. */
 function boxHeightFraction(box: BoxAnchor, text: string): number {
   return boxHeight(text, box.width, box.size) / box.heightPt;
 }
 
-function editorModeFor(pdfjs: PdfJsModule, _tool: BarTool): number {
-  // Nothing goes through pdf.js's editors any more: its highlight colours are
-  // fixed when the viewer is built, so the dots could never reach a mark that
-  // is already on the page. Our layer owns ink and highlights both.
-  return pdfjs.AnnotationEditorType.NONE;
-}
-
-/**
- * Reserve a transparent layer over every rendered page for the pressure ink
- * that lands next. Empty today; the point is that the page geometry, the
- * coordinate space and the pointer routing are already in the DOM.
- */
-function attachInkSlots(container: HTMLElement): void {
-  for (const page of Array.from(container.querySelectorAll<HTMLElement>(".pdfViewer .page"))) {
-    if (page.querySelector("[data-osler-ink-slot]")) continue;
-    const slot = document.createElement("div");
-    slot.dataset.oslerInkSlot = "1";
-    slot.className = "osler-pdf-ink-slot";
-    page.appendChild(slot);
-  }
-}
+/** The tools our own ink layer answers for. */
+const INK_TOOLS: BarTool[] = ["pen", "chisel", "mono", "pencil", "eraser", "lasso", "ruler", "pan", "text", "marker"];
 
 export interface PdfReaderProps {
   url: string;
@@ -120,7 +103,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   const source = React.useMemo(() => canonicalSourcePath(sourcePath ?? url) || url, [sourcePath, url]);
   const { t, lang } = useI18n();
   const containerRef = React.useRef<HTMLDivElement | null>(null);
-  const viewerRef = React.useRef<HTMLDivElement | null>(null);
+  const columnRef = React.useRef<HTMLDivElement | null>(null);
   const handleRef = React.useRef<ViewerHandle | null>(null);
 
   const [status, setStatus] = React.useState<"loading" | "ready" | "failed">("loading");
@@ -199,9 +182,22 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   const [page, setPage] = React.useState(1);
   const [pageCount, setPageCount] = React.useState(0);
   const [fitWidth, setFitWidth] = React.useState(true);
+  // Every page's size in PDF points, known before any page rasterises, so
+  // the column has its final height from the first frame and scrolling
+  // never jumps as pages arrive.
+  const [pageSizes, setPageSizes] = React.useState<Array<{ width: number; height: number }>>([]);
+  const [panel, setPanel] = React.useState<"none" | "outline" | "thumbs" | "search">("none");
+  const [outline, setOutline] = React.useState<OutlineItem[]>([]);
+  const [query, setQuery] = React.useState("");
+  const [hits, setHits] = React.useState<SearchHit[]>([]);
+  const [searching, setSearching] = React.useState(false);
+  const pageEls = React.useRef(new Map<number, HTMLDivElement>());
+  const scaleRef = React.useRef(1);
+  scaleRef.current = scale;
   const firstPageWidth = React.useRef<number>(0);
   // Read once, when the pages first lay out: the prop says where the document
   // starts, it is not a page the reader keeps jumping back to.
+  const goToPageRef = React.useRef<(page: number, behavior?: ScrollBehavior) => void>(() => {});
   const startPageRef = React.useRef(startPage);
   startPageRef.current = startPage;
 
@@ -461,141 +457,103 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
     [penInHand],
   );
 
-  // Load pdf.js, mount the viewer, and keep it alive for the life of the page.
+  // Load pdf.js and the document, learn every page's size, then hand the
+  // column to the virtualised renderer below. Page sizes come first and
+  // rasterisation second: a column that grows as pages arrive is a column
+  // that jumps under the finger.
   React.useEffect(() => {
     const container = containerRef.current;
-    const viewerEl = viewerRef.current;
-    if (!container || !viewerEl) return;
-
+    if (!container) return;
     let cancelled = false;
     let handle: ViewerHandle | null = null;
 
     const boot = async () => {
       try {
         const pdfjs = await import("pdfjs-dist/build/pdf.mjs");
-        const viewerModule = await import("pdfjs-dist/web/pdf_viewer.mjs");
-        await import("pdfjs-dist/web/pdf_viewer.css");
         if (cancelled) return;
-
         pdfjs.GlobalWorkerOptions.workerPort = new Worker(
           new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url),
           { type: "module" }
         );
-
-        const eventBus = new viewerModule.EventBus();
-        const linkService = new viewerModule.PDFLinkService({ eventBus });
-        const viewer = new viewerModule.PDFViewer({
-          container,
-          viewer: viewerEl,
-          eventBus,
-          linkService,
-          textLayerMode: 1,
-          annotationEditorMode: pdfjs.AnnotationEditorType.NONE,
-          // A single string is the shape pdf.js wants. Passing an object
-          // throws inside its editor layer and the layer silently never draws.
-          annotationEditorHighlightColors:
-            "yellow=#fef08a,green=#86efac,blue=#93c5fd,pink=#fbcfe8",
-          // Its floating "Highlight" button is hidden with the rest of its
-          // chrome, so the selection itself has to be the gesture: without
-          // this, selecting text in highlight mode would do nothing at all.
-          enableHighlightFloatingButton: false,
-        });
-        linkService.setViewer(viewer);
-
-        // Fit ourselves rather than asking pdf.js for "page-width": its
-        // measurement runs against a container that may not have laid out yet,
-        // and a page that is a few pixels too wide scrolls sideways, which is
-        // the one thing a document must never do.
-        const fitNow = () => {
-          const width = container.clientWidth;
-          if (!width || !firstPageWidth.current) return;
-          const next = fitScale({ width: firstPageWidth.current, height: 0 }, width);
-          if (Math.abs(viewer.currentScale - next) > 0.001) viewer.currentScale = next;
-          setScale(viewer.currentScale);
-        };
-
-        eventBus.on("pagesinit", () => {
-          if (cancelled) return;
-          const first = viewer.getPageView(0);
-          firstPageWidth.current = first?.viewport?.width ?? 0;
-          setPageCount(viewer.pagesCount);
-          setStatus("ready");
-          fitNow();
-          requestAnimationFrame(fitNow);
-          attachInkSlots(container);
-          // Jump after the fit, so the page is at its final height when the
-          // scroll happens and the reader lands on the page rather than near it.
-          const wanted = startPageRef.current ?? 0;
-          if (wanted > 1 && wanted <= viewer.pagesCount) {
-            requestAnimationFrame(() => {
-              if (cancelled) return;
-              viewer.currentPageNumber = wanted;
-            });
-          }
-        });
-        eventBus.on("pagechanging", (event: { pageNumber: number }) => {
-          if (!cancelled) setPage(event.pageNumber);
-        });
-        eventBus.on("scalechanging", (event: { scale: number }) => {
-          if (cancelled) return;
-          setScale(event.scale);
-          setInkRevision((n) => n + 1);
-        });
-        eventBus.on("pagerendered", () => {
-          if (cancelled) return;
-          attachInkSlots(container);
-          setInkRevision((n) => n + 1);
-        });
-
         const task = pdfjs.getDocument({ url });
         const pdf = await task.promise;
         if (cancelled) {
           await task.destroy();
           return;
         }
-        viewer.setDocument(pdf);
-        linkService.setDocument(pdf, null);
-
+        // Sizes in batches: metadata only, no rasterising, and a long
+        // handout does not serialise sixty round trips to the worker.
+        const sizes: Array<{ width: number; height: number }> = [];
+        for (let start = 1; start <= pdf.numPages; start += 16) {
+          const batch = await Promise.all(
+            Array.from({ length: Math.min(16, pdf.numPages - start + 1) }, (_, i) =>
+              pdf.getPage(start + i).then((proxy) => {
+                const view = proxy.getViewport({ scale: 1 });
+                return { width: view.width, height: view.height };
+              }),
+            ),
+          );
+          sizes.push(...batch);
+          if (cancelled) return;
+        }
         handle = {
           pdfjs,
-          viewer,
-          pdf,
-          destroy: () => {
-            try {
-              viewer.setDocument(null);
-            } catch {
-              /* the viewer may already be torn down */
-            }
-          },
+          pdf: pdf as PdfDoc,
+          destroy: () => { void task.destroy().catch(() => {}); },
         };
         handleRef.current = handle;
+        firstPageWidth.current = sizes[0]?.width ?? 0;
+        setPageSizes(sizes);
+        setPageCount(pdf.numPages);
+        const width = container.clientWidth;
+        if (width && sizes[0]) {
+          const fitted = fitScale(sizes[0], width);
+          scaleRef.current = fitted;
+          setScale(fitted);
+          setFitWidth(true);
+        }
+        setStatus("ready");
+        // The outline is a nicety, never a gate: a document without one
+        // still opens, and a broken destination drops its row.
+        void (pdf as PdfDoc).getOutline().then(async (items) => {
+          if (cancelled || !items?.length) return;
+          const flat: OutlineItem[] = [];
+          const walk = async (nodes: typeof items, depth: number): Promise<void> => {
+            for (const node of nodes) {
+              try {
+                const dest = typeof node.dest === "string" ? await (pdf as PdfDoc).getDestination(node.dest) : node.dest;
+                const ref = dest?.[0];
+                const index = typeof ref === "object" && ref ? await (pdf as PdfDoc).getPageIndex(ref) : Number(ref);
+                if (Number.isFinite(index)) flat.push({ title: node.title, page: index + 1, depth });
+              } catch { /* one bad destination is one missing row */ }
+              if (node.items?.length) await walk(node.items, depth + 1);
+            }
+          };
+          await walk(items, 0);
+          if (!cancelled) setOutline(flat);
+        }).catch(() => {});
+        const wanted = startPageRef.current ?? 0;
+        if (wanted > 1 && wanted <= pdf.numPages) {
+          requestAnimationFrame(() => {
+            if (!cancelled) goToPageRef.current(wanted, "auto");
+          });
+        }
       } catch (error) {
         if (!cancelled) {
           console.error("[osler/pdf-reader] could not open the document", error);
           setStatus("failed");
-          // A student who cannot read the document here may still be able to
-          // read it by tapping a button, so the caller is told before the
-          // reader settles on its own error screen.
           onFailedRef.current?.();
         }
       }
     };
 
     void boot();
-
     return () => {
       cancelled = true;
       handle?.destroy();
       handleRef.current = null;
     };
   }, [url]);
-
-  // A tool change is a mode change on the viewer: pdf.js owns the gesture.
-  React.useEffect(() => {
-    const handle = handleRef.current;
-    if (!handle || status !== "ready") return;
-    handle.viewer.annotationEditorMode = { mode: editorModeFor(handle.pdfjs, tool) };
-  }, [tool, status]);
 
   // Ink is stored per page, in the page's own points, so it comes back in the
   // same place at the same widths after a reload, a zoom or a different screen.
@@ -699,65 +657,129 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
     };
   }, [status, url]);
 
-  // Hiding the canvases that are far away is the whole of our scroll work, and
-  // this is what it buys: a page rasterised at the display's full 2x is a three
-  // to five megapixel surface, pdf.js keeps about nine of them alive as the
-  // document scrolls, and keeping them all composited measured 55-66ms median
-  // per scroll frame on a 40-page document against 27.5ms with the far ones
-  // hidden, and nothing blank on screen.
-  //
-  // Raster scale is not ours to set: pdf.js draws each page at the scale we ask
-  // for, which here is the full 2x, and it does not downshift while the
-  // document is moving. So the tail that survives - the first paint of a newly
-  // entering surface, measured at 141-182ms on a machine with no GPU - is the
-  // sharpness-versus-smoothness trade, and we have not made it. Lowering the
-  // scale while scrolling would remove that tail and soften the page; deferring
-  // the paint instead would risk a blank page. Neither is a change to make
-  // without deciding, in front of a device, that the current trade is wrong.
-  //
-  // Nothing here touches the ink: the layer draws in page fractions, so a
-  // stroke lands in the same place at either raster scale.
+  // The virtualised renderer. A page holds a canvas and a text layer only
+  // while it is near the viewport; far pages are exact-size placeholders.
+  // That is the whole scroll story: the compositor moves a column of
+  // boxes, and at most a handful of rasters exist at any moment, however
+  // long the document is. Re-rasterising happens at the settled scale —
+  // during a pinch the existing raster is transform-scaled (see the zoom
+  // gesture below), so no frame ever waits on pdf.js.
+  const renderState = React.useRef(new Map<number, { scale: number; cancel: () => void }>());
   React.useEffect(() => {
-    if (status !== "ready") return;
-    const el = containerRef.current;
-    if (!el) return;
-    let frame: number | null = null;
-    let idle: number | null = null;
+    if (status !== "ready" || !pageSizes.length) return;
+    const container = containerRef.current;
+    const handle = handleRef.current;
+    if (!container || !handle) return;
+    let disposed = false;
 
-    const canvases = () => Array.from(el.querySelectorAll<HTMLCanvasElement>(".pdfViewer .page canvas"));
-
-    const paintVisibility = () => {
-      frame = null;
-      const view = el.getBoundingClientRect();
-      for (const canvas of canvases()) {
-        const rect = canvas.getBoundingClientRect();
-        // One viewport of slack: a page is painted long before it is read, so
-        // nothing ever scrolls into view blank.
-        const near = rect.bottom > view.top - view.height && rect.top < view.bottom + view.height;
-        canvas.style.visibility = near ? "" : "hidden";
+    const renderPage = async (pageNumber: number) => {
+      const el = pageEls.current.get(pageNumber);
+      if (!el || disposed) return;
+      const wanted = scaleRef.current;
+      const existing = renderState.current.get(pageNumber);
+      if (existing && Math.abs(existing.scale - wanted) < 0.001) return;
+      existing?.cancel();
+      const state = { scale: wanted, cancel: () => {} };
+      renderState.current.set(pageNumber, state);
+      try {
+        const proxy = await handle.pdf.getPage(pageNumber);
+        if (disposed || renderState.current.get(pageNumber) !== state) return;
+        const size = pageSizes[pageNumber - 1];
+        // Cap the raster: full device pixels up to 2x, and never a surface
+        // so large the iPad's compositor pays for it on every frame.
+        let dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const pixels = size.width * wanted * dpr * (size.height * wanted * dpr);
+        if (pixels > 6_000_000) dpr *= Math.sqrt(6_000_000 / pixels);
+        const viewport = proxy.getViewport({ scale: wanted * dpr });
+        const canvas = el.querySelector<HTMLCanvasElement>("canvas");
+        const textEl = el.querySelector<HTMLDivElement>(".textLayer");
+        if (!canvas || !textEl) return;
+        canvas.width = Math.floor(viewport.width);
+        canvas.height = Math.floor(viewport.height);
+        const task = proxy.render({ canvas, viewport });
+        const textLayer = new (handle.pdfjs as unknown as { TextLayer: new (options: unknown) => { render(): Promise<unknown>; cancel(): void } }).TextLayer({
+          textContentSource: proxy.streamTextContent(),
+          container: textEl,
+          viewport: proxy.getViewport({ scale: wanted }),
+        });
+        state.cancel = () => {
+          try { task.cancel(); } catch { /* already settled */ }
+          try { textLayer.cancel(); } catch { /* already settled */ }
+        };
+        await Promise.allSettled([task.promise, textLayer.render()]);
+        if (!disposed && renderState.current.get(pageNumber) === state) {
+          el.dataset.rendered = "1";
+          setInkRevision((n) => n + 1);
+        }
+      } catch {
+        // A cancelled render is the normal path during a fast scroll.
       }
     };
 
-    const showAll = () => {
-      for (const canvas of canvases()) canvas.style.visibility = "";
+    const clearPage = (pageNumber: number) => {
+      const state = renderState.current.get(pageNumber);
+      if (!state) return;
+      state.cancel();
+      renderState.current.delete(pageNumber);
+      const el = pageEls.current.get(pageNumber);
+      const canvas = el?.querySelector<HTMLCanvasElement>("canvas");
+      if (canvas) { canvas.width = 0; canvas.height = 0; }
+      const textEl = el?.querySelector<HTMLDivElement>(".textLayer");
+      if (textEl) textEl.replaceChildren();
+      if (el) delete el.dataset.rendered;
     };
 
-    const onScroll = () => {
-      if (frame === null) frame = requestAnimationFrame(paintVisibility);
-      if (idle !== null) window.clearTimeout(idle);
-      idle = window.setTimeout(() => {
-        showAll();
-      }, SCROLL_SETTLE_MS);
-    };
-
-    el.addEventListener("scroll", onScroll, { passive: true });
+    const near = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) void renderPage(Number((entry.target as HTMLElement).dataset.pageNumber));
+        }
+      },
+      { root: container, rootMargin: "120% 0px" },
+    );
+    const far = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) clearPage(Number((entry.target as HTMLElement).dataset.pageNumber));
+        }
+      },
+      { root: container, rootMargin: "260% 0px" },
+    );
+    for (const el of pageEls.current.values()) { near.observe(el); far.observe(el); }
     return () => {
-      el.removeEventListener("scroll", onScroll);
-      if (frame !== null) cancelAnimationFrame(frame);
-      if (idle !== null) window.clearTimeout(idle);
-      showAll();
+      disposed = true;
+      near.disconnect();
+      far.disconnect();
+      for (const state of renderState.current.values()) state.cancel();
+      renderState.current.clear();
     };
-  }, [status]);
+  }, [status, pageSizes, scale]);
+
+  // Which page is being read: the one whose top has passed the upper
+  // third of the viewport. One rAF-throttled scroll listener, no layout
+  // reads beyond the page offsets the column already knows.
+  React.useEffect(() => {
+    if (status !== "ready") return;
+    const container = containerRef.current;
+    if (!container) return;
+    let frame: number | null = null;
+    const measure = () => {
+      frame = null;
+      const line = container.scrollTop + container.clientHeight / 3;
+      let current = 1;
+      for (const [pageNumber, el] of pageEls.current) {
+        if (el.offsetTop <= line) current = Math.max(current, pageNumber);
+      }
+      setPage((was) => (was === current ? was : current));
+    };
+    const onScroll = () => { if (frame === null) frame = requestAnimationFrame(measure); };
+    container.addEventListener("scroll", onScroll, { passive: true });
+    measure();
+    return () => {
+      container.removeEventListener("scroll", onScroll);
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
+  }, [status, pageSizes, scale]);
 
   // Saving waits for the hand to stop: a stroke is one write, not one per
   // pointer move. A page with no strokes loses its record, so an erased page
@@ -947,44 +969,56 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   // The marks list: going to a page, and taking one mark off it. A delete is a
   // commit like any other, so it is one undo away and the save pass writes the
   // tombstone for the record it left behind.
-  const goToPage = React.useCallback((page: number) => {
-    const handle = handleRef.current;
-    if (!handle) return;
-    if (page < 1 || page > handle.viewer.pagesCount) return;
-    handle.viewer.currentPageNumber = page;
-    setPage(page);
-  }, []);
-
   const removeMark = React.useCallback(
     (row: { id: string; recordId: string }) => {
       commit(
         marksRef.current.filter((mark) => mark.id !== row.id),
         highlightsRef.current.filter((mark) => mark.id !== row.id),
       );
-      // A note made from this mark is about this mark. Left behind it becomes a
-      // page of prose with nothing to open it from, so it goes with the mark,
-      // as a tombstone, the same way the mark's own record does.
       void notesStore.delete(noteIdFor(row.recordId)).catch(() => {});
     },
     [commit],
   );
 
-  const applyScale = React.useCallback((next: number) => {
-    const handle = handleRef.current;
-    if (!handle) return;
+  const goToPage = React.useCallback((target: number, behavior: ScrollBehavior = "smooth") => {
+    const container = containerRef.current;
+    const el = pageEls.current.get(target);
+    if (!container || !el) return;
+    container.scrollTo({ top: Math.max(0, el.offsetTop - 12), behavior });
+    setPage(target);
+  }, []);
+  goToPageRef.current = goToPage;
+
+  // Zoom around a point: the content under the fingers (or the cursor, or
+  // the centre) stays under them. The scale state re-lays the column out;
+  // the scroll offsets are corrected by the same ratio in the same frame,
+  // and the renderer re-rasters the visible pages at the new scale while
+  // the old raster, stretched by CSS, covers the gap. No blank page, no
+  // jump, at any zoom.
+  const applyScale = React.useCallback((next: number, focal?: { x: number; y: number }) => {
+    const container = containerRef.current;
     const clamped = clampScale(next);
-    handle.viewer.currentScale = clamped;
+    const previous = scaleRef.current;
+    if (!container || Math.abs(clamped - previous) < 0.0005) return;
+    const rect = container.getBoundingClientRect();
+    const fx = focal ? focal.x - rect.left : rect.width / 2;
+    const fy = focal ? focal.y - rect.top : rect.height / 2;
+    const contentX = container.scrollLeft + fx;
+    const contentY = container.scrollTop + fy;
+    const ratio = clamped / previous;
+    scaleRef.current = clamped;
     setFitWidth(false);
     setScale(clamped);
+    requestAnimationFrame(() => {
+      container.scrollLeft = contentX * ratio - fx;
+      container.scrollTop = contentY * ratio - fy;
+    });
   }, []);
 
   const fitToWidth = React.useCallback(() => {
-    const handle = handleRef.current;
     const container = containerRef.current;
-    if (!handle || !container || !firstPageWidth.current) return;
-    const first = handle.viewer.getPageView(0);
-    const size = { width: firstPageWidth.current, height: first?.viewport?.height ?? 0 };
-    applyScale(fitScale(size, container.clientWidth));
+    if (!container || !firstPageWidth.current) return;
+    applyScale(fitScale({ width: firstPageWidth.current, height: 0 }, container.clientWidth));
     setFitWidth(true);
   }, [applyScale]);
 
@@ -998,46 +1032,187 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
     return () => observer.disconnect();
   }, [fitWidth, fitToWidth]);
 
+  // Pinch and ctrl-wheel zoom. The gesture previews on the compositor —
+  // the column is transform-scaled around the focal point, which is free
+  // — and the real scale commits once, when the gesture settles, so
+  // pdf.js re-rasters a handful of pages instead of chasing every frame.
+  // Safari's gesture events are the iPad path (two fingers, no browser
+  // page-zoom); ctrl-wheel is the trackpad path. One finger is never
+  // touched here: it scrolls, natively, with momentum.
+  React.useEffect(() => {
+    if (status !== "ready") return;
+    const container = containerRef.current;
+    const column = columnRef.current;
+    if (!container || !column) return;
+    let preview = 1;
+    let focal = { x: 0, y: 0 };
+    let settle: number | null = null;
+
+    const showPreview = () => {
+      const rect = container.getBoundingClientRect();
+      const ox = container.scrollLeft + (focal.x - rect.left);
+      const oy = container.scrollTop + (focal.y - rect.top);
+      column.style.transformOrigin = `${ox}px ${oy}px`;
+      column.style.transform = `scale(${preview})`;
+    };
+    const commit = () => {
+      settle = null;
+      column.style.transform = "";
+      column.style.transformOrigin = "";
+      if (Math.abs(preview - 1) > 0.001) applyScale(scaleRef.current * preview, focal);
+      preview = 1;
+    };
+    const arm = () => {
+      if (settle !== null) window.clearTimeout(settle);
+      settle = window.setTimeout(commit, 140);
+    };
+
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      focal = { x: event.clientX, y: event.clientY };
+      preview = clampScale(scaleRef.current * preview * Math.exp(-event.deltaY * 0.01)) / scaleRef.current;
+      showPreview();
+      arm();
+    };
+    let gestureStart = 1;
+    const onGestureStart = (event: Event) => {
+      event.preventDefault();
+      const g = event as Event & { clientX: number; clientY: number };
+      focal = { x: g.clientX, y: g.clientY };
+      gestureStart = preview;
+    };
+    const onGestureChange = (event: Event) => {
+      event.preventDefault();
+      const g = event as Event & { scale: number; clientX: number; clientY: number };
+      focal = { x: g.clientX, y: g.clientY };
+      preview = clampScale(scaleRef.current * gestureStart * g.scale) / scaleRef.current;
+      showPreview();
+      arm();
+    };
+    const onGestureEnd = (event: Event) => {
+      event.preventDefault();
+      arm();
+    };
+
+    container.addEventListener("wheel", onWheel, { passive: false });
+    container.addEventListener("gesturestart", onGestureStart);
+    container.addEventListener("gesturechange", onGestureChange);
+    container.addEventListener("gestureend", onGestureEnd);
+    return () => {
+      container.removeEventListener("wheel", onWheel);
+      container.removeEventListener("gesturestart", onGestureStart);
+      container.removeEventListener("gesturechange", onGestureChange);
+      container.removeEventListener("gestureend", onGestureEnd);
+      if (settle !== null) window.clearTimeout(settle);
+      column.style.transform = "";
+      column.style.transformOrigin = "";
+    };
+  }, [status, applyScale]);
+
+  // Search the document's own text, page by page, in the worker's time
+  // rather than the reader's: results stream in as pages answer, and a
+  // new query abandons the old walk.
+  const searchRun = React.useRef(0);
+  const runSearch = React.useCallback(async (raw: string) => {
+    const handle = handleRef.current;
+    const needle = raw.trim().toLowerCase();
+    const run = ++searchRun.current;
+    setHits([]);
+    if (!handle || needle.length < 2) { setSearching(false); return; }
+    setSearching(true);
+    const found: SearchHit[] = [];
+    for (let pageNumber = 1; pageNumber <= handle.pdf.numPages; pageNumber += 1) {
+      if (searchRun.current !== run) return;
+      try {
+        const proxy = await handle.pdf.getPage(pageNumber);
+        const content = await proxy.getTextContent();
+        const text = content.items.map((item) => ("str" in item ? item.str : "")).join(" ");
+        const lower = text.toLowerCase();
+        let at = lower.indexOf(needle);
+        while (at >= 0 && found.length < 200) {
+          const from = Math.max(0, at - 42);
+          found.push({
+            page: pageNumber,
+            snippet: `${from > 0 ? "…" : ""}${text.slice(from, at + needle.length + 42).trim()}…`,
+          });
+          at = lower.indexOf(needle, at + needle.length);
+        }
+      } catch { /* a page with no text layer simply has no hits */ }
+      if (pageNumber % 8 === 0) setHits([...found]);
+    }
+    if (searchRun.current === run) {
+      setHits(found);
+      setSearching(false);
+    }
+  }, []);
+
+  // Thumbnails render at postage-stamp scale, only for the rows on
+  // screen, into the canvases the panel mounts.
+  const renderThumb = React.useCallback(async (pageNumber: number, canvas: HTMLCanvasElement | null) => {
+    const handle = handleRef.current;
+    if (!handle || !canvas || canvas.dataset.done) return;
+    canvas.dataset.done = "1";
+    try {
+      const proxy = await handle.pdf.getPage(pageNumber);
+      const viewport = proxy.getViewport({ scale: 0.22 });
+      canvas.width = Math.floor(viewport.width);
+      canvas.height = Math.floor(viewport.height);
+      await proxy.render({ canvas, viewport }).promise;
+    } catch { /* a thumb that fails is a blank tile, not a broken panel */ }
+  }, []);
+
   return (
     <div className="osler-pdf-reader relative flex flex-1 min-h-0 flex-col bg-muted/40 dark:bg-black/30">
       <style>{`
-        /* pdf.js brings its own editor toolbar and floating button. Ours is the
-           only chrome the student should see, so its chrome is hidden here
-           rather than restyled in twenty places. */
-        .osler-pdf-reader .editToolbar,
-        .osler-pdf-reader #editorHighlightParamsToolbar,
-        .osler-pdf-reader .annotationEditorParams,
-        .osler-pdf-reader .highlightButton {
-          display: none !important;
-        }
+        /* Our pages, our chrome. The page is paper: white in both themes,
+           because the document's own ink was composed on white. */
         .osler-pdf-reader .pdfViewer .page {
-          margin: 12px auto;
-          border: none;
-          border-radius: 12px;
+          position: relative;
+          margin: 14px auto;
+          background: #fff;
+          border-radius: 6px;
           box-shadow: 0 1px 2px rgba(0,0,0,.10), 0 12px 32px rgba(0,0,0,.14);
           overflow: hidden;
+          flex: none;
         }
-        /* A finished highlight is flat colour. pdf.js leaves the editor it
-           just created selected, and its selection paints an outline; the
-           selection is cleared as soon as the stroke ends (see the effect
-           below), so this only has to catch the frame in between. */
-        .osler-pdf-reader .annotationEditorLayer .highlightEditor,
-        .osler-pdf-reader .annotationEditorLayer .highlightEditor *,
-        .osler-pdf-reader .annotationEditorLayer .highlightEditor::before,
-        .osler-pdf-reader .annotationEditorLayer .highlightEditor *::before {
-          outline: none !important;
-          border: none !important;
+        .osler-pdf-reader .pdfViewer .page canvas {
+          position: absolute;
+          inset: 0;
+          width: 100%;
+          height: 100%;
+          display: block;
         }
-        /* The hover affordance is for a mouse. On a touch screen the pointer
-           stays where the pencil lifted, so a plain :hover leaves a ring stuck
-           on the highlight that was just drawn — which reads as "selected". */
-        @media (hover: hover) and (pointer: fine) {
-          .osler-pdf-reader .annotationEditorLayer .highlightEditor:hover {
-            box-shadow: 0 0 0 1px rgba(79, 140, 255, 0.45) !important;
-          }
+        /* pdf.js's text layer, styled by us: transparent glyphs over the
+           raster so selection, copy and marker highlights work, with the
+           selection itself painted in Osler's primary. */
+        .osler-pdf-reader .textLayer {
+          position: absolute;
+          inset: 0;
+          overflow: clip;
+          line-height: 1;
+          text-align: initial;
+          -webkit-text-size-adjust: none;
+          text-size-adjust: none;
+          forced-color-adjust: none;
+          transform-origin: 0 0;
+          caret-color: CanvasText;
+          z-index: 2;
         }
-        /* The layer sits over the pages but takes the pointer only when a tool
-           that draws is armed: reading and scrolling are untouched. */
+        .osler-pdf-reader .textLayer :is(span, br) {
+          color: transparent;
+          position: absolute;
+          white-space: pre;
+          cursor: text;
+          transform-origin: 0% 0%;
+        }
+        .osler-pdf-reader .textLayer span.markedContent {
+          top: 0;
+          height: 0;
+        }
+        .osler-pdf-reader .textLayer ::selection {
+          background: color-mix(in oklch, var(--primary) 32%, transparent);
+        }
         .osler-pdf-reader .pdfViewer {
           position: relative;
         }
@@ -1055,31 +1230,46 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
           filter: drop-shadow(0 0 1px rgba(79, 140, 255, 0.9));
           stroke-dasharray: none;
         }
-        .osler-pdf-ink-slot {
-          position: absolute;
-          inset: 0;
-          pointer-events: none;
-          touch-action: none;
-        }
       `}</style>
 
       <div className="relative flex-1 min-h-0">
-        {/* pdf.js refuses a scroll container that is not absolutely
-            positioned: it measures the pages against it. */}
         <div
           ref={(node) => {
             containerRef.current = node;
             setContainer(node);
           }}
-          // `osler-page` is how the shared hide-on-scroll controller finds a
-          // scroller; `!pb-0` keeps the app's mobile tab-bar reserve out of the
-          // document, which already sits above that bar.
           className="osler-pdf-scroll osler-page absolute inset-0 overflow-auto overscroll-contain !pb-0"
-          style={{ touchAction: "pan-y pinch-zoom", WebkitOverflowScrolling: "touch" }}
+          style={{ touchAction: "pan-x pan-y", WebkitOverflowScrolling: "touch" }}
           aria-label={title}
         >
-          <div ref={viewerRef} className="pdfViewer" />
-          <InkLayer
+          <div ref={columnRef} className="relative mx-auto w-fit min-w-full pb-24 pt-14 will-change-transform">
+            <div className="pdfViewer flex flex-col items-center">
+              {pageSizes.map((size, index) => (
+                <div
+                  key={index + 1}
+                  ref={(node) => {
+                    if (node) pageEls.current.set(index + 1, node);
+                    else pageEls.current.delete(index + 1);
+                  }}
+                  className="page"
+                  // The page is paper, not UI: an RTL interface must not
+                  // hand the canvas a right-to-left text direction, which
+                  // mangles Latin glyph positioning in the raster.
+                  dir="ltr"
+                  data-page-number={index + 1}
+                  style={{
+                    width: Math.round(size.width * scale),
+                    height: Math.round(size.height * scale),
+                    ["--scale-factor" as string]: scale,
+                    ["--total-scale-factor" as string]: scale,
+                  }}
+                >
+                  <canvas aria-hidden />
+                  <div className="textLayer" />
+                </div>
+              ))}
+            </div>
+            <InkLayer
             container={container}
             revision={inkRevision}
             tool={INK_TOOLS.includes(tool) ? (tool as LayerTool) : "none"}
@@ -1108,8 +1298,169 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
             onSelection={setInkSelection}
             onSelectionActions={(actions) => { selectionActions.current = actions; }}
             labels={{ lassoHint: t("pdf.reader.tool.lasso") }}
-          />
+            />
+          </div>
         </div>
+        {status === "ready" && (
+          <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex items-start justify-between gap-2 px-3">
+            <div className={cn(BAR_MATERIAL, "pointer-events-auto flex items-center gap-0.5 rounded-full px-1.5 py-1")}>
+              <button
+                type="button"
+                onClick={() => setPanel(panel === "outline" ? "none" : "outline")}
+                aria-pressed={panel === "outline"}
+                aria-label={t("pdf.reader.outline")}
+                title={t("pdf.reader.outline")}
+                className={cn("grid size-8 place-items-center rounded-full outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring", panel === "outline" ? "bg-foreground/[0.09] text-foreground" : "text-foreground/60")}
+              >
+                <ListTree className="size-4" aria-hidden />
+              </button>
+              <button
+                type="button"
+                onClick={() => setPanel(panel === "thumbs" ? "none" : "thumbs")}
+                aria-pressed={panel === "thumbs"}
+                aria-label={t("pdf.reader.thumbnails")}
+                title={t("pdf.reader.thumbnails")}
+                className={cn("grid size-8 place-items-center rounded-full outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring", panel === "thumbs" ? "bg-foreground/[0.09] text-foreground" : "text-foreground/60")}
+              >
+                <LayoutGrid className="size-4" aria-hidden />
+              </button>
+              <button
+                type="button"
+                onClick={() => setPanel(panel === "search" ? "none" : "search")}
+                aria-pressed={panel === "search"}
+                aria-label={t("pdf.reader.search")}
+                title={t("pdf.reader.search")}
+                className={cn("grid size-8 place-items-center rounded-full outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring", panel === "search" ? "bg-foreground/[0.09] text-foreground" : "text-foreground/60")}
+              >
+                <Search className="size-4" aria-hidden />
+              </button>
+            </div>
+            <div className={cn(BAR_MATERIAL, "pointer-events-auto flex items-center gap-0.5 rounded-full px-1.5 py-1 text-xs")}>
+              <button
+                type="button"
+                onClick={() => goToPage(Math.max(1, page - 1))}
+                disabled={page <= 1}
+                aria-label={t("pdf.reader.prevPage")}
+                title={t("pdf.reader.prevPage")}
+                className="hidden size-8 place-items-center rounded-full text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30 min-[560px]:grid"
+              >
+                <ChevronUp className="size-4" aria-hidden />
+              </button>
+              <span className="min-w-14 text-center font-medium tabular-nums text-foreground/70">
+                {t("pdf.reader.pageOf", { page, total: pageCount })}
+              </span>
+              <button
+                type="button"
+                onClick={() => goToPage(Math.min(pageCount, page + 1))}
+                disabled={page >= pageCount}
+                aria-label={t("pdf.reader.nextPage")}
+                title={t("pdf.reader.nextPage")}
+                className="hidden size-8 place-items-center rounded-full text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30 min-[560px]:grid"
+              >
+                <ChevronDown className="size-4" aria-hidden />
+              </button>
+              <span className="mx-0.5 h-5 w-px bg-border/80" aria-hidden />
+              <button
+                type="button"
+                onClick={() => applyScale(stepZoom(scale, -1))}
+                aria-label={t("pdf.reader.zoomOut")}
+                title={t("pdf.reader.zoomOut")}
+                className="grid size-8 place-items-center rounded-full text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Minus className="size-4" aria-hidden />
+              </button>
+              <button
+                type="button"
+                onClick={fitToWidth}
+                aria-label={t("pdf.reader.fitWidth")}
+                title={t("pdf.reader.fitWidth")}
+                className="flex h-8 items-center gap-1 rounded-full px-2 font-medium tabular-nums text-foreground/65 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Rows3 className="size-4" aria-hidden />
+                {fitWidth ? t("pdf.reader.fit") : formatPercent(lang, Math.round(scale * 100))}
+              </button>
+              <button
+                type="button"
+                onClick={() => applyScale(stepZoom(scale, 1))}
+                aria-label={t("pdf.reader.zoomIn")}
+                title={t("pdf.reader.zoomIn")}
+                className="grid size-8 place-items-center rounded-full text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Plus className="size-4" aria-hidden />
+              </button>
+            </div>
+          </div>
+        )}
+        {status === "ready" && panel !== "none" && (
+          <div className={cn(BAR_MATERIAL, "absolute start-3 top-16 z-20 flex max-h-[calc(100%-9rem)] w-72 max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-[20px]")}>
+            {panel === "search" && (
+              <div className="border-b border-border/70 p-2.5">
+                <input
+                  autoFocus
+                  value={query}
+                  onChange={(event) => {
+                    setQuery(event.target.value);
+                    void runSearch(event.target.value);
+                  }}
+                  placeholder={t("pdf.reader.searchPlaceholder")}
+                  aria-label={t("pdf.reader.search")}
+                  className="h-9 w-full rounded-xl bg-foreground/[0.05] px-3 text-sm outline-none placeholder:text-foreground/40 focus-visible:ring-2 focus-visible:ring-ring"
+                />
+              </div>
+            )}
+            <div className="min-h-0 overflow-y-auto p-1.5">
+              {panel === "outline" && (
+                outline.length ? outline.map((item, index) => (
+                  <button
+                    key={`${item.page}-${index}`}
+                    type="button"
+                    onClick={() => { goToPage(item.page); setPanel("none"); }}
+                    className="flex w-full items-center gap-2 rounded-[10px] px-2.5 py-2 text-start text-[13px] outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
+                    style={{ paddingInlineStart: 10 + item.depth * 14 }}
+                  >
+                    <span className="min-w-0 flex-1 truncate">{item.title}</span>
+                    <span className="shrink-0 text-xs tabular-nums text-foreground/45">{item.page}</span>
+                  </button>
+                )) : <p className="px-2.5 py-3 text-[13px] text-foreground/55">{t("pdf.reader.outlineEmpty")}</p>
+              )}
+              {panel === "thumbs" && (
+                <div className="grid grid-cols-3 gap-2 p-1">
+                  {pageSizes.map((_, index) => (
+                    <button
+                      key={index + 1}
+                      type="button"
+                      onClick={() => { goToPage(index + 1); setPanel("none"); }}
+                      aria-label={t("pdf.reader.marks.page", { page: index + 1 })}
+                      className={cn("flex flex-col items-center gap-1 rounded-xl p-1 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring", page === index + 1 && "bg-primary/12")}
+                    >
+                      <canvas ref={(node) => { void renderThumb(index + 1, node); }} className="w-full rounded border border-border/60 bg-white" aria-hidden />
+                      <span className="text-[11px] tabular-nums text-foreground/55">{index + 1}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {panel === "search" && (
+                searching && !hits.length
+                  ? <p className="px-2.5 py-3 text-[13px] text-foreground/55">{t("pdf.reader.searching")}</p>
+                  : hits.length
+                    ? hits.map((hit, index) => (
+                      <button
+                        key={`${hit.page}-${index}`}
+                        type="button"
+                        onClick={() => { goToPage(hit.page); setPanel("none"); }}
+                        className="flex w-full flex-col gap-0.5 rounded-[10px] px-2.5 py-2 text-start outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <span className="text-[11px] font-medium tabular-nums text-foreground/45">{t("pdf.reader.marks.page", { page: hit.page })}</span>
+                        <span className="line-clamp-2 text-[13px] leading-snug">{hit.snippet}</span>
+                      </button>
+                    ))
+                    : query.trim().length >= 2
+                      ? <p className="px-2.5 py-3 text-[13px] text-foreground/55">{t("pdf.reader.searchEmpty")}</p>
+                      : null
+              )}
+            </div>
+          </div>
+        )}
         {inkSelection > 0 && (
           <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center">
             <div className={cn(BAR_MATERIAL, "pointer-events-auto flex items-center gap-1 rounded-full px-2 py-1 text-[13px]")}>
@@ -1216,13 +1567,6 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
               coral: t("pdf.reader.colour.coral"),
               violet: t("pdf.reader.colour.violet"),
             },
-            barPosition: t("pdf.reader.barPosition"),
-            dock: {
-              bottom: t("pdf.reader.dock.bottom"),
-              top: t("pdf.reader.dock.top"),
-              left: t("pdf.reader.dock.left"),
-              right: t("pdf.reader.dock.right"),
-            },
             undo: t("pdf.reader.undo"),
             redo: t("pdf.reader.redo"),
             weight: t("pdf.reader.weight"),
@@ -1249,41 +1593,6 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
               pencil: t("pdf.reader.tool.pencil"),
             },
           }}
-          meta={
-            <>
-              <button
-                type="button"
-                onClick={() => applyScale(stepZoom(scale, -1))}
-                aria-label={t("pdf.reader.zoomOut")}
-                title={t("pdf.reader.zoomOut")}
-                className="grid size-9 place-items-center rounded-xl text-foreground/60 outline-none transition-[background-color,color,transform] duration-150 hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring active:scale-95 motion-reduce:transition-none"
-              >
-                <Minus className="size-4" />
-              </button>
-              <button
-                type="button"
-                onClick={fitToWidth}
-                aria-label={t("pdf.reader.fitWidth")}
-                title={t("pdf.reader.fitWidth")}
-                className="flex h-9 items-center gap-1 rounded-xl px-2 text-xs font-medium tabular-nums text-foreground/65 outline-none transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <Rows3 className="size-4" />
-                {fitWidth ? t("pdf.reader.fit") : formatPercent(lang, Math.round(scale * 100))}
-              </button>
-              <button
-                type="button"
-                onClick={() => applyScale(stepZoom(scale, 1))}
-                aria-label={t("pdf.reader.zoomIn")}
-                title={t("pdf.reader.zoomIn")}
-                className="grid size-9 place-items-center rounded-xl text-foreground/60 outline-none transition-[background-color,color,transform] duration-150 hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring active:scale-95 motion-reduce:transition-none"
-              >
-                <Plus className="size-4" />
-              </button>
-              <span className="px-1.5 text-xs font-medium tabular-nums text-foreground/55">
-                {t("pdf.reader.pageOf", { page, total: pageCount })}
-              </span>
-            </>
-          }
         />
       )}
     </div>

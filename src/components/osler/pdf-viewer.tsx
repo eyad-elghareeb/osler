@@ -4,13 +4,12 @@
  * PdfViewer — shared PDF surface for every article reader (library reader,
  * floating article modal).
  *
- * The EmbedPDF reader is the surface now, on every device, integrated into
- * Osler's design and wired to the same annotation store. Behind it sits the
- * pdf.js reader, kept as the fallback for a document EmbedPDF will not open
- * (its whole-file download and WASM engine have failure modes pdf.js does
- * not), and behind that the browser's own viewer in an iframe on a desktop
- * and an open/download pair on a phone, which cannot render a PDF in an
- * iframe at all. A student should always reach their file.
+ * Osler's own pdf.js reader is the surface, on every device: pages rendered
+ * by pdf.js, everything the student touches ours, marks in the annotation
+ * store. Behind it, for a document it will not open, the browser's own
+ * viewer in an iframe on a desktop and an open/download pair on a phone,
+ * which cannot render a PDF in an iframe at all. A student should always
+ * reach their file.
  */
 
 import * as React from "react";
@@ -20,14 +19,8 @@ import { useI18n } from "./i18n-provider";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { haptic } from "@/lib/osler/native";
 
-/** Each reader is a chunk of its own: the EmbedPDF engine is ~8 MB of WASM
- *  and worker on first open (runtime-cached after that), pdf.js and its
- *  worker are heavy too, and no article should download either unless a PDF
- *  is actually open. */
-const EmbedPdfReader = dynamic(
-  () => import("./pdf-reader/embedpdf-reader").then((m) => m.EmbedPdfReader),
-  { ssr: false }
-);
+/** The reader is a chunk of its own: pdf.js and its worker are heavy, and
+ *  no article should download them unless a PDF is actually open. */
 const PdfReader = dynamic(
   () => import("./pdf-reader/pdf-reader").then((m) => m.PdfReader),
   { ssr: false }
@@ -52,22 +45,8 @@ export function PdfViewer({
   // than leaving the student on an error screen with no way to their file.
   // Each failure is remembered against the document it belongs to, so
   // opening a different document in the same surface starts at the top.
-  const [embedFailedFor, setEmbedFailedFor] = React.useState<string | null>(null);
   const [failedFor, setFailedFor] = React.useState<string | null>(null);
   const failed = failedFor === url;
-
-  if (embedFailedFor !== url) {
-    return (
-      <EmbedPdfReader
-        url={url}
-        title={title}
-        startPage={startPage}
-        sourcePath={sourcePath}
-        onFailed={() => setEmbedFailedFor(url)}
-        onDrawingChange={onDrawingChange}
-      />
-    );
-  }
 
   if (!failed) {
     return (

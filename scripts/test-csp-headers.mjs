@@ -5,9 +5,9 @@
  * Run by `prebuild`. Fails when:
  *   - the app's policy re-acquires 'unsafe-eval' (Mermaid is the only library
  *     that needed it, and it now runs inside a sandboxed frame);
- *   - the app's policy loses 'wasm-unsafe-eval' (the EmbedPDF reader compiles
- *     WebAssembly in its worker, which this same policy governs; without the
- *     keyword it silently fell back to the old pdf.js reader everywhere);
+ *   - the app's policy re-acquires 'wasm-unsafe-eval' (nothing in the page
+ *     compiles WebAssembly: the search kernel is Worker-side and the PDF
+ *     reader is pdf.js, so the keyword would be allowance without a user);
  *   - the frame loses its scoped 'unsafe-eval', its opaque-origin sandbox, or
  *     its `connect-src 'none'` — that combination is what makes the eval
  *     harmless, so losing any part of it is a real regression;
@@ -55,8 +55,8 @@ const scriptSrc = directive(policy, "script-src");
 check(scriptSrc.length > 0, "and it has a script-src list");
 check(!scriptSrc.includes("'unsafe-eval'"), "script-src has no 'unsafe-eval'", `script-src is: ${scriptSrc.join(" ")}`);
 check(
-  scriptSrc.includes("'wasm-unsafe-eval'"),
-  "script-src carries 'wasm-unsafe-eval' (EmbedPDF/search WASM compiles; JS eval stays blocked)",
+  !scriptSrc.includes("'wasm-unsafe-eval'"),
+  "script-src has no 'wasm-unsafe-eval' (no page-side WASM to compile)",
   `script-src is: ${scriptSrc.join(" ")}`,
 );
 check(
