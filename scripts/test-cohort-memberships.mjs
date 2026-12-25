@@ -8,7 +8,10 @@
  * duplicated rows duplicated the trigger label (and React keys), and a
  * label-less row showed only "· primary". `normalizeMyCohorts` is the
  * seam that keeps all three from reaching the chrome; this pins it.
+ *
+ * CLAIM: runs: normalizeMyCohorts from src/lib/osler/cohort-memberships.ts, executed on the corrupt answers below.
  */
+const CLAIM = "runs: normalizeMyCohorts from src/lib/osler/cohort-memberships.ts, executed on the corrupt answers below";
 import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
