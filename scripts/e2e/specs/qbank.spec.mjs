@@ -15,6 +15,53 @@ function qidIndexOverrides(hits) {
     "/osler-content/qbank/qid-index.json": (route) => { hits.push("/osler-content"); return route.fulfill({ status: 404, body: "not found" }); },
   };
 }
+
+/** A stateful D1 bank for the Custom-tab launch flow: topics, filtered
+ *  questions and server grading, shaped like cloud.ts declares. */
+function d1BankOverrides(hits) {
+  const questions = [
+    { id: "dq1", stem: "A patient with acute heart failure is most likely to show which finding?", options: ["Raised JVP", "Pulsus paradoxus", "Kussmaul breathing"], chapter: "Cardiology", tags: ["Heart failure"], difficulty: "easy" },
+    { id: "dq2", stem: "Which ECG change suggests hyperkalaemia?", options: ["Peaked T waves", "U waves", "ST depression"], chapter: "Cardiology", tags: ["ECG"], difficulty: "hard" },
+    { id: "dq3", stem: "A sudden focal deficit lasting 20 minutes is most consistent with?", options: ["TIA", "Migraine aura", "Bell palsy"], chapter: "Neurology", tags: ["Stroke"], difficulty: "easy" },
+  ];
+  const json = (route, body) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+  return {
+    "/topics": (route) => {
+      hits.push("topics");
+      return json(route, {
+        bank: { id: "bank-e2e", name: "E2E Bank", slug: "e2e-bank" },
+        total: 3,
+        topics: [
+          { name: "Cardiology", count: 2, subtopics: [{ name: "Heart failure", count: 1 }, { name: "ECG", count: 1 }] },
+          { name: "Neurology", count: 1, subtopics: [{ name: "Stroke", count: 1 }] },
+        ],
+        difficulties: [{ name: "easy", count: 2 }, { name: "hard", count: 1 }],
+      });
+    },
+    "/questions": (route, url) => {
+      hits.push("questions");
+      const chapters = url.searchParams.getAll("chapter");
+      const picked = questions.filter((q) => chapters.length === 0 || chapters.includes(q.chapter));
+      return json(route, {
+        bank: { id: "bank-e2e", name: "E2E Bank", slug: "e2e-bank" },
+        questions: picked.map((q) => ({ ...q, multiple: false, parentQId: null, questionType: 0, itemIndex: 0 })),
+        total: picked.length, page: 1, limit: 20,
+      });
+    },
+    "/answer": (route) => {
+      hits.push("answer");
+      return json(route, {
+        correct: true, correctAnswers: [0], explanation: "Server explanation for this bank question.",
+        source: { passRate: 65, sample: 1200 }, bankStats: { answered: 1, correct: 1 },
+      });
+    },
+    "/v1/question-banks": (route) => {
+      hits.push("list");
+      return json(route, { banks: [{ id: "bank-e2e", slug: "e2e-bank", name: "E2E Bank", questions: 3, available: true }] });
+    },
+  };
+}
+const d1BankHits = [];
 const noIndexHits = [];
 const pathRefHits = [];
 
@@ -335,6 +382,59 @@ export const qbankSpec = {
   name: "qbank",
   role: "student",
   flows: [
+    {
+      name: "a D1 bank launches from Custom with a topic selector into the quiz view",
+      covers: ["/qbank"],
+      role: "student",
+      route: "/qbank",
+      overrides: d1BankOverrides(d1BankHits),
+      async run({ page }) {
+        const shots = [];
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await page.goto(`${BASE}/qbank/?tab=create`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        const builder = page.locator('[data-slot="d1-custom-builder"]').first();
+        await builder.waitFor({ timeout: 60_000 });
+        await builder.scrollIntoViewIfNeeded().catch(() => {});
+        // Pick the bank: its topic tree loads with counts.
+        await builder.getByRole("checkbox", { name: "E2E Bank" }).click({ timeout: 10_000 });
+        await builder.getByText("Cardiology").first().waitFor({ timeout: 15_000 });
+        const treeText = (await builder.innerText()).replace(/\s+/g, " ");
+        if (!/Cardiology \(2\)/.test(treeText) || !/Neurology \(1\)/.test(treeText)) {
+          throw new Error(`topic counts missing from the selector: ${treeText.slice(0, 300)}`);
+        }
+        // Expand subtopics, then narrow to Cardiology only.
+        await builder.getByRole("button", { name: /subtopics of cardiology/i }).click({ timeout: 5_000 });
+        await builder.getByText("Heart failure").first().waitFor({ timeout: 5_000 });
+        await builder.getByRole("checkbox", { name: "Neurology" }).click({ timeout: 5_000 });
+        await page.waitForTimeout(300);
+        for (const [tag, size] of [["desktop", { width: 1280, height: 900 }], ["phone", { width: 390, height: 844 }]]) {
+          await page.setViewportSize(size);
+          await builder.scrollIntoViewIfNeeded().catch(() => {});
+          await page.waitForTimeout(300);
+          const path = `/tmp/e2e-ui-shots/qbank-d1-custom-${tag}.png`;
+          await page.screenshot({ path }).catch(() => {});
+          shots.push(path);
+        }
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await builder.getByRole("button", { name: /start bank test/i }).click({ timeout: 10_000 });
+        // Normal quiz view, Cardiology only, key-stripped until graded.
+        await page.getByText(/heart failure is most likely|hyperkalaemia/i).first().waitFor({ timeout: 30_000 });
+        const quizText = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+        if (/focal deficit/i.test(quizText)) throw new Error("a Neurology question leaked into a Cardiology-only test");
+        const firstChoice = page.locator('[role="radio"]').first();
+        await firstChoice.click({ timeout: 10_000 });
+        const submit = page.getByRole("button", { name: /^submit/i }).first();
+        if (await submit.count()) await submit.click({ timeout: 5_000 }).catch(() => {});
+        await page.getByText(/65% of other candidates/i).first().waitFor({ timeout: 15_000 });
+        const shotPath = "/tmp/e2e-ui-shots/qbank-d1-quizview-desktop.png";
+        await page.screenshot({ path: shotPath }).catch(() => {});
+        shots.push(shotPath);
+        for (const hit of ["list", "topics", "questions", "answer"]) {
+          if (!d1BankHits.includes(hit)) throw new Error(`the bank ${hit} endpoint was never called (${d1BankHits.join(",")})`);
+        }
+        return `topic selector narrowed to Cardiology, server graded in quiz view; ${shots.join(", ")}`;
+      },
+    },
     {
       name: "the Create tab offers Build from IDs, and says when the instance has no index",
       covers: ["/qbank"],

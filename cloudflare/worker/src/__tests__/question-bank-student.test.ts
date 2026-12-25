@@ -243,3 +243,76 @@ describe("a question withdrawn while the bank stays open", () => {
     expect(Number(attempts?.n)).toBe(0);
   });
 });
+
+describe("the Custom tab topic selector", () => {
+  async function seedTopics() {
+    const rows: [string, string | null, string, string, string][] = [
+      // id, chapter, tags, difficulty, status
+      ["t1", "Cardiology", '["Heart failure","ECG"]', "easy", "published"],
+      ["t2", "Cardiology", '["Heart failure"]', "hard", "published"],
+      ["t3", "Neurology", '["Stroke"]', "easy", "published"],
+      ["t4", null, "[]", "easy", "published"],
+      ["t5", "Cardiology", '["ECG"]', "easy", "draft"],
+    ];
+    for (const [id, chapter, tags, difficulty, status] of rows) {
+      await env.DB.prepare(
+        `INSERT INTO ${openBank.tableName} (id, stem, options, correct, explanation, chapter, tags, difficulty, status, created_at, updated_at)
+         VALUES (?, ?, '["A","B"]', '[0]', 'Because.', ?, ?, ?, ?, 1, 1)`,
+      ).bind(`${openBank.id}-${id}`, `Stem ${id}?`, chapter, tags, difficulty, status).run();
+    }
+  }
+
+  it("serves topics and subtopics with published-only counts, no answer key", async () => {
+    await seedTopics();
+    const res = await call(handleQuestionBankStudentRoutes, "GET", `/v1/question-banks/${openBank.id}/topics`);
+    expect(res?.status).toBe(200);
+    const payload = await res!.json<any>();
+    // The beforeEach seed question is uncategorized too.
+    expect(payload.total).toBe(5);
+    const cardiology = payload.topics.find((topic: any) => topic.name === "Cardiology");
+    expect(cardiology.count).toBe(2);
+    expect(cardiology.subtopics).toContainEqual({ name: "Heart failure", count: 2 });
+    expect(cardiology.subtopics).toContainEqual({ name: "ECG", count: 1 });
+    expect(payload.topics.find((topic: any) => topic.name === "")?.count).toBe(2);
+    expect(payload.difficulties).toContainEqual({ name: "easy", count: 3 });
+    expect(JSON.stringify(payload)).not.toContain("correct");
+  });
+
+  it("filters questions by topic, subtopic and difficulty with a filtered total", async () => {
+    await seedTopics();
+    const byTopic = await (await call(
+      handleQuestionBankStudentRoutes, "GET",
+      `/v1/question-banks/${openBank.id}/questions?chapter=Cardiology`,
+    ))!.json<any>();
+    expect(byTopic.total).toBe(2);
+    expect(byTopic.questions.every((q: any) => q.chapter === "Cardiology")).toBe(true);
+    expect(byTopic.questions[0].tags).toBeDefined();
+    expect(byTopic.questions[0].correct).toBeUndefined();
+
+    const byTag = await (await call(
+      handleQuestionBankStudentRoutes, "GET",
+      `/v1/question-banks/${openBank.id}/questions?chapter=Cardiology&tag=${encodeURIComponent("Heart failure")}&difficulty=hard`,
+    ))!.json<any>();
+    expect(byTag.total).toBe(1);
+
+    const uncategorized = await (await call(
+      handleQuestionBankStudentRoutes, "GET",
+      `/v1/question-banks/${openBank.id}/questions?chapter=`,
+    ))!.json<any>();
+    expect(uncategorized.total).toBe(2);
+
+    // An unknown topic is an empty selection, never the whole bank, and a
+    // quote-shaped value is a bound parameter that matches nothing.
+    const unknown = await (await call(
+      handleQuestionBankStudentRoutes, "GET",
+      `/v1/question-banks/${openBank.id}/questions?chapter=${encodeURIComponent("x' OR '1'='1")}`,
+    ))!.json<any>();
+    expect(unknown.total).toBe(0);
+    expect(unknown.questions).toHaveLength(0);
+  });
+
+  it("keeps a closed bank's topics hidden like its questions", async () => {
+    const res = await call(handleQuestionBankStudentRoutes, "GET", `/v1/question-banks/${closedBank.id}/topics`);
+    expect(res?.status).toBe(404);
+  });
+});

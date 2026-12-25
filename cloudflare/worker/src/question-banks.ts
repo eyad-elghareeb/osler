@@ -1031,6 +1031,7 @@ async function questions(ctx: QuestionBankCtx, id: string, questionId: string | 
  *  version stamp already promises. Failures are not cached: an unavailable
  *  bank must say so on the next load, not for a minute. */
 const bankCountCache = new Map<string, { count: number; at: number }>();
+const bankTopicsCache = new Map<string, { payload: unknown; at: number }>();
 export const BANK_COUNT_CACHE_MS = 60_000;
 
 /** A question write in this isolate drops the cached count at once, so a
@@ -1041,6 +1042,7 @@ export const BANK_COUNT_CACHE_MS = 60_000;
 function invalidateBankCount(dbBinding: string, tableName: string): void {
   bankCountCache.delete(`${dbBinding}:${tableName}`);
   bankCountCache.delete(`${dbBinding}:${tableName}:all`);
+  bankTopicsCache.delete(`${dbBinding}:${tableName}:topics`);
 }
 
 /**
@@ -1118,7 +1120,12 @@ async function openBanksForStudent(ctx: QuestionBankCtx): Promise<Response> {
   return ctx.json({ banks }, 200, ctx.origin, ctx.log);
 }
 
-async function studentQuestions(ctx: QuestionBankCtx, id: string): Promise<Response> {
+type StudentBank = { bank: QuestionBankRow; bankDb: D1Database };
+
+/** Resolve a bank a student may sit, or the refusal to send instead. Shared
+ *  by the questions list and the topic tree so cohort, semester and paid
+ *  gates can never drift between "see the topics" and "sit the questions". */
+async function resolveStudentBank(ctx: QuestionBankCtx, id: string): Promise<StudentBank | Response> {
   const db = questionBankDb(ctx.env, "DB");
   if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const bank = await db.prepare("SELECT * FROM question_banks WHERE id = ? AND status = 'open'").bind(id).first<QuestionBankRow>();
@@ -1129,37 +1136,146 @@ async function studentQuestions(ctx: QuestionBankCtx, id: string): Promise<Respo
   if (!bankDb || !QUESTION_BANK_TABLE_PATTERN.test(bank.table_name)) {
     return ctx.json({ error: "This bank is not available right now", code: "bank_unavailable" }, 503, ctx.origin, ctx.log);
   }
+  return { bank, bankDb };
+}
+
+/** Topic trees change only when questions publish; a five-minute isolate
+ *  cache keeps the Custom tab's selector from rescanning a whole bank on
+ *  every open. Failures are not cached. */
+export const BANK_TOPICS_CACHE_MS = 300_000;
+
+async function studentBankTopics(ctx: QuestionBankCtx, id: string): Promise<Response> {
+  const resolved = await resolveStudentBank(ctx, id);
+  if (resolved instanceof Response) return resolved;
+  const { bank, bankDb } = resolved;
+  const cacheKey = `${bank.db_binding}:${bank.table_name}:topics`;
+  const cached = bankTopicsCache.get(cacheKey);
+  if (cached && ctx.now() - cached.at < BANK_TOPICS_CACHE_MS) {
+    return ctx.json(cached.payload, 200, ctx.origin, ctx.log);
+  }
+  try {
+    // One grouped scan feeds the whole UWorld-style selector: chapter is
+    // the topic, tags are its subtopics, difficulty rides along for the
+    // difficulty pills. Grouping by the tags JSON keeps the row count at
+    // distinct combinations instead of one row per question.
+    const rows = await bankDb
+      .prepare(`SELECT chapter, tags, difficulty, COUNT(*) AS n FROM ${bank.table_name} WHERE status = 'published' GROUP BY chapter, tags, difficulty`)
+      .all<{ chapter: string | null; tags: string | null; difficulty: string | null; n: number }>();
+    const topics = new Map<string, { name: string; count: number; subtopics: Map<string, number> }>();
+    const difficulties = new Map<string, number>();
+    let total = 0;
+    for (const row of rows.results ?? []) {
+      const n = Number(row.n ?? 0);
+      total += n;
+      const name = row.chapter?.trim() ?? "";
+      const topic = topics.get(name) ?? { name, count: 0, subtopics: new Map<string, number>() };
+      topic.count += n;
+      let tags: string[] = [];
+      try {
+        const parsed = JSON.parse(row.tags ?? "[]");
+        if (Array.isArray(parsed)) tags = parsed.map(String).filter(Boolean);
+      } catch { tags = []; }
+      for (const tag of tags) topic.subtopics.set(tag, (topic.subtopics.get(tag) ?? 0) + n);
+      topics.set(name, topic);
+      if (row.difficulty) difficulties.set(row.difficulty, (difficulties.get(row.difficulty) ?? 0) + n);
+    }
+    const payload = {
+      bank: { id: bank.id, name: bank.name, slug: bank.slug },
+      total,
+      topics: [...topics.values()]
+        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+        .map((topic) => ({
+          name: topic.name,
+          count: topic.count,
+          subtopics: [...topic.subtopics.entries()]
+            .map(([name, count]) => ({ name, count }))
+            .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
+        })),
+      difficulties: [...difficulties.entries()].map(([name, count]) => ({ name, count })),
+    };
+    if (bankTopicsCache.size > 200) bankTopicsCache.clear();
+    bankTopicsCache.set(cacheKey, { payload, at: ctx.now() });
+    return ctx.json(payload, 200, ctx.origin, ctx.log);
+  } catch {
+    return ctx.json({ error: "This bank is not available right now", code: "bank_unavailable" }, 503, ctx.origin, ctx.log);
+  }
+}
+
+async function studentQuestions(ctx: QuestionBankCtx, id: string): Promise<Response> {
+  const resolved = await resolveStudentBank(ctx, id);
+  if (resolved instanceof Response) return resolved;
+  const { bank, bankDb } = resolved;
   const page = Math.max(1, Number(ctx.url.searchParams.get("page") ?? 1) || 1);
   const limit = Math.min(50, Math.max(1, Number(ctx.url.searchParams.get("limit") ?? 20) || 20));
+  // Custom-test filters from the topic selector. Repeated params, because
+  // chapter and tag names may themselves contain commas. Bounded so a
+  // crafted URL cannot turn into an unbounded bind list.
+  const chapters = ctx.url.searchParams.getAll("chapter").slice(0, 100);
+  const tags = ctx.url.searchParams.getAll("tag").slice(0, 100);
+  const difficulty = ctx.url.searchParams.get("difficulty");
+  const random = ctx.url.searchParams.get("order") === "random";
+  const clauses = ["status = 'published'"];
+  const binds: unknown[] = [];
+  if (chapters.length > 0) {
+    // The empty string is the selector's "uncategorized" topic.
+    const named = chapters.filter(Boolean);
+    const parts: string[] = [];
+    if (named.length > 0) {
+      parts.push(`chapter IN (${named.map(() => "?").join(", ")})`);
+      binds.push(...named);
+    }
+    if (chapters.includes("")) parts.push("(chapter IS NULL OR TRIM(chapter) = '')");
+    clauses.push(`(${parts.join(" OR ")})`);
+  }
+  if (tags.length > 0) {
+    clauses.push(`EXISTS (SELECT 1 FROM json_each(tags) WHERE value IN (${tags.map(() => "?").join(", ")}))`);
+    binds.push(...tags);
+  }
+  if (difficulty) {
+    clauses.push("difficulty = ?");
+    binds.push(difficulty);
+  }
+  const where = clauses.join(" AND ");
   try {
     // Page and total in one query (window count): the separate COUNT was a
     // second D1 read on every page load for a number this query already
     // walks past. An empty page past the end carries no window row, so
     // only then is the total read on its own.
     const rows = await bankDb
-      .prepare(`SELECT id, stem, options, chapter, difficulty, parent_q_id, question_type, item_index, COUNT(*) OVER () AS total_n FROM ${bank.table_name} WHERE status = 'published' ORDER BY updated_at DESC LIMIT ? OFFSET ?`)
-      .bind(limit, (page - 1) * limit)
+      .prepare(`SELECT id, stem, options, chapter, tags, difficulty, multiple, min_select, max_select, parent_q_id, question_type, item_index, COUNT(*) OVER () AS total_n FROM ${bank.table_name} WHERE ${where} ORDER BY ${random ? "RANDOM()" : "updated_at DESC"} LIMIT ? OFFSET ?`)
+      .bind(...binds, limit, (page - 1) * limit)
       .all<any>();
     const total = rows.results?.length
       ? { n: Number(rows.results[0].total_n ?? 0) }
-      : await bankDb.prepare(`SELECT COUNT(*) AS n FROM ${bank.table_name} WHERE status = 'published'`).first<{ n: number }>();
+      : await bankDb.prepare(`SELECT COUNT(*) AS n FROM ${bank.table_name} WHERE ${where}`).bind(...binds).first<{ n: number }>();
     return ctx.json(
       {
         bank: { id: bank.id, name: bank.name, slug: bank.slug },
         questions: (rows.results ?? []).map((r) => {
           let options: string[] = [];
+          let questionTags: string[] = [];
           try {
             const parsed = JSON.parse(r.options);
             if (Array.isArray(parsed)) options = parsed.map(String);
           } catch {
             options = [];
           }
+          try {
+            const parsed = JSON.parse(r.tags ?? "[]");
+            if (Array.isArray(parsed)) questionTags = parsed.map(String);
+          } catch {
+            questionTags = [];
+          }
           return {
             id: r.id,
             stem: r.stem,
             options,
             chapter: r.chapter,
+            tags: questionTags,
             difficulty: r.difficulty,
+            multiple: !!r.multiple,
+            minSelect: r.min_select ?? undefined,
+            maxSelect: r.max_select ?? undefined,
             parentQId: r.parent_q_id,
             questionType: r.question_type,
             itemIndex: r.item_index,
@@ -1303,6 +1419,8 @@ export async function handleQuestionBankStudentRoutes(ctx: QuestionBankCtx): Pro
   }
   const listMatch = path === "/v1/question-banks" && ctx.request.method === "GET";
   if (listMatch) return openBanksForStudent(ctx);
+  const topicsMatch = path.match(/^\/v1\/question-banks\/([A-Za-z0-9_-]{1,64})\/topics$/);
+  if (topicsMatch && ctx.request.method === "GET") return studentBankTopics(ctx, topicsMatch[1]);
   const questionsMatch = path.match(/^\/v1\/question-banks\/([A-Za-z0-9_-]{1,64})\/questions$/);
   if (questionsMatch && ctx.request.method === "GET") return studentQuestions(ctx, questionsMatch[1]);
   const answerMatch = path.match(/^\/v1\/question-banks\/([A-Za-z0-9_-]{1,64})\/answer$/);

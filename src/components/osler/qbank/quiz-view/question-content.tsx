@@ -7,7 +7,7 @@ import { useQuizSettings } from "@/hooks/use-quiz-settings";
 import { createManualEvaluation, rubricVerdict } from "@/lib/osler/grading";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { MarkdownContent } from "../markdown-content";
-import { choiceLetter, questionAssetBase, imageListOf, ContentImageFigure, SessionData, SessionQuestion, formatMs, readQuestionTimeMs, multiSelectAnswer } from "../shared";
+import { choiceLetter, questionAssetBase, imageListOf, ContentImageFigure, SessionData, SessionQuestion, formatMs, readQuestionTimeMs, multiSelectAnswer, questionIsMcq } from "../shared";
 import { questionIsCorrect } from "../results-analytics";
 import { ExplanationCard } from "../explanation-card";
 import { ExhibitPanel } from "../exhibit-panel";
@@ -96,7 +96,7 @@ export function QuestionContent({
   // Exam payloads are sanitized: `correct` is always -1 (the key never
   // reaches the client), so MCQ-ness falls back to "has choices" — written
   // exam items carry an empty choices array.
-  const qIsMCQ = question.correct >= 0 || (!!session.examAttempt && question.choices.length > 0);
+  const qIsMCQ = questionIsMcq(question, session.examAttempt);
   // Per-question written detection: non-MCQ with rubric or modelAnswer
   // (handles mixed sessions where both quiz and written coexist).
   const qIsWritten = !qIsMCQ && (!!question.rubric?.length || !!question.modelAnswer || !!question.examWritten);

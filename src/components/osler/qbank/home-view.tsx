@@ -22,7 +22,6 @@ import { TestMode, HomeTab, PackEntry, type SessionData, type StartCustomSession
 import { QbankNextActionStrip } from "./next-action-strip";
 import { findResumableWrittenDraft, weakestTopicForFamily } from "@/lib/osler/qbank/next-action";
 import { ContentTab, findFolderChain } from "./content-tab";
-import { D1BanksSection } from "./d1-banks-section";
 import { CreateTestTab } from "./create-test-tab";
 import { TrackerTab } from "./tracker-tab";
 import { ReviewTab, useReviewGate } from "./review-tab";
@@ -538,11 +537,6 @@ export function HomeView({
           >
               {activeTab === "content" && (
                 <div data-walkthrough="qbank-packs" className="flex-1 min-h-0 flex flex-col">
-                  {/* Banks the admin opened on D1: their own surface, above the
-                      pack tree, because a bank is not a file on this device. */}
-                  <div className="shrink-0 w-full max-w-5xl mx-auto px-4 pt-3 md:px-6 lg:px-8">
-                    <D1BanksSection />
-                  </div>
                   <ContentTab
                     data={data}
                     onLoadPack={loadPack}
