@@ -39,7 +39,7 @@ import {
   type ToolSettings,
 } from "@/lib/osler/annotation-tools";
 import { notes as notesStore, settings } from "@/lib/osler/storage";
-import { toolDrawsInk } from "@/lib/osler/ink-input";
+import { DRAW_INPUT_MODE_KEY, readDrawInputMode, toolDrawsInk, type DrawInputMode } from "@/lib/osler/ink-input";
 import { formatPercent } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
 
@@ -119,6 +119,24 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   const onFailedRef = React.useRef(onFailed);
   onFailedRef.current = onFailed;
   const [tool, setTool] = React.useState<BarTool>("none");
+  // Who may work an armed tool: pencil only (a finger moves the page) or
+  // touch drawing (a finger marks it). A preference, remembered like the
+  // pens; touch is the default it has always behaved as.
+  const [inputMode, setInputMode] = React.useState<DrawInputMode>("touch");
+  const inputModeLoaded = React.useRef(false);
+  React.useEffect(() => {
+    let cancelled = false;
+    void settings.get(DRAW_INPUT_MODE_KEY).then((raw) => {
+      if (cancelled) return;
+      inputModeLoaded.current = true;
+      setInputMode(readDrawInputMode(raw));
+    }).catch(() => { inputModeLoaded.current = true; });
+    return () => { cancelled = true; };
+  }, []);
+  const changeInputMode = React.useCallback((mode: DrawInputMode) => {
+    setInputMode(mode);
+    if (inputModeLoaded.current) void settings.set(DRAW_INPUT_MODE_KEY, mode).catch(() => {});
+  }, []);
   // A tool that puts ink on the page holds the page's own horizontal gestures
   // off while it is in the hand: a pencil stroke must never be read as a swipe
   // back. The host owns that gesture, so it is told rather than guessed.
@@ -144,7 +162,6 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
     ? (tool as AnnotationToolId)
     : lastPen;
   const activePen = toolSettings[penInHand];
-  const [inkRevision, setInkRevision] = React.useState(0);
   const [inkSelection, setInkSelection] = React.useState(0);
   const selectionActions = React.useRef<{ remove: () => void; clear: () => void } | null>(null);
   // Whether the list of this document's marks is open.
@@ -191,6 +208,8 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   const inkLoaded = React.useRef(false);
   const [scale, setScale] = React.useState(1);
   const [page, setPage] = React.useState(1);
+  const pageRef = React.useRef(1);
+  pageRef.current = page;
   const [pageCount, setPageCount] = React.useState(0);
   const [fitWidth, setFitWidth] = React.useState(true);
   // Every page's size in PDF points, known before any page rasterises, so
@@ -310,6 +329,32 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
     if (!previous) return;
     restore(previous);
   }, [restore]);
+
+  // Clear the page being read: every stroke, highlight and typed box on
+  // it, as one undo step. The save pass tombstones the ink/highlight
+  // records it no longer sees; typed boxes lose theirs here, the same
+  // way removeTexts does it, so a cleared page stays cleared on reload
+  // and undo brings the records back with the marks.
+  const clearCurrentPage = React.useCallback(() => {
+    const target = pageRef.current;
+    const goneTexts = textsRef.current.filter((mark) => mark.page === target);
+    if (
+      !marksRef.current.some((mark) => mark.page === target) &&
+      !highlightsRef.current.some((mark) => mark.page === target) &&
+      !goneTexts.length
+    ) return;
+    remember();
+    marksRef.current = marksRef.current.filter((mark) => mark.page !== target);
+    highlightsRef.current = highlightsRef.current.filter((mark) => mark.page !== target);
+    textsRef.current = textsRef.current.filter((mark) => mark.page !== target);
+    setInkMarks(marksRef.current);
+    setHighlights(highlightsRef.current);
+    setTexts(textsRef.current);
+    for (const mark of goneTexts) {
+      textBoxes.current.delete(mark.id);
+      void annotationsStore.remove(markRecordId(source, "text", mark.page, mark.id)).catch(() => {});
+    }
+  }, [remember, source]);
 
   // A typed box: placed where the tap was, then typed into. The record is
   // written when the typing stops, and a box left empty is a box thrown away,
@@ -674,22 +719,35 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
         const canvas = el.querySelector<HTMLCanvasElement>("canvas");
         const textEl = el.querySelector<HTMLDivElement>(".textLayer");
         if (!canvas || !textEl) return;
-        canvas.width = Math.floor(viewport.width);
-        canvas.height = Math.floor(viewport.height);
-        const task = proxy.render({ canvas, viewport });
+        // Render offscreen, swap atomically. Setting canvas.width on the
+        // visible canvas blanks it instantly, and pdf.js takes frames to
+        // repaint — that white flash per page, on every zoom commit and
+        // every page scrolled into view, is the flicker. The old raster
+        // (CSS-stretched to the new box) covers the gap instead, and the
+        // resize + drawImage below happen in one task, so no frame ever
+        // shows an empty page. The text layer is built detached for the
+        // same reason: its spans swap in one replaceChildren.
+        const offscreen = document.createElement("canvas");
+        offscreen.width = Math.floor(viewport.width);
+        offscreen.height = Math.floor(viewport.height);
+        const detachedText = document.createElement("div");
+        const task = proxy.render({ canvas: offscreen, viewport });
         const textLayer = new (handle.pdfjs as unknown as { TextLayer: new (options: unknown) => { render(): Promise<unknown>; cancel(): void } }).TextLayer({
           textContentSource: proxy.streamTextContent(),
-          container: textEl,
+          container: detachedText,
           viewport: proxy.getViewport({ scale: wanted }),
         });
         state.cancel = () => {
           try { task.cancel(); } catch { /* already settled */ }
           try { textLayer.cancel(); } catch { /* already settled */ }
         };
-        await Promise.allSettled([task.promise, textLayer.render()]);
-        if (!disposed && renderState.current.get(pageNumber) === state) {
+        const [raster] = await Promise.allSettled([task.promise, textLayer.render()]);
+        if (!disposed && renderState.current.get(pageNumber) === state && raster.status === "fulfilled") {
+          canvas.width = offscreen.width;
+          canvas.height = offscreen.height;
+          canvas.getContext("2d")?.drawImage(offscreen, 0, 0);
+          textEl.replaceChildren(...Array.from(detachedText.childNodes));
           el.dataset.rendered = "1";
-          setInkRevision((n) => n + 1);
         }
       } catch {
         // A cancelled render is the normal path during a fast scroll.
@@ -1012,67 +1070,116 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
     return () => observer.disconnect();
   }, [fitWidth, fitToWidth]);
 
-  // Pinch and ctrl-wheel zoom. The gesture previews on the compositor —
-  // the column is transform-scaled around the focal point, which is free
-  // — and the real scale commits once, when the gesture settles, so
-  // pdf.js re-rasters a handful of pages instead of chasing every frame.
-  // Safari's gesture events are the iPad path (two fingers, no browser
-  // page-zoom); ctrl-wheel is the trackpad path. One finger is never
-  // touched here: it scrolls, natively, with momentum.
-  React.useEffect(() => {
-    if (status !== "ready") return;
+  // Zoom preview/commit, shared by every pinch path: Safari gesture
+  // events (no tool armed, or the pan tool), the ink layer's two-finger
+  // gesture (a tool armed), and ctrl-wheel. During the gesture the
+  // column is transform-scaled/translated around the focal point —
+  // compositor work only, no layout, no raster, no scroll writes — and
+  // the real scale commits exactly once when the gesture ends, so
+  // pdf.js re-rasters a handful of pages instead of chasing every
+  // frame. Committing per step (the ink layer used to, every 2% of
+  // pinch travel) re-laid the whole column and blanked the visible
+  // canvases each time: that was the flicker.
+  const previewRef = React.useRef<{
+    ratio: number;
+    startFocal: { x: number; y: number };
+    focal: { x: number; y: number };
+    contentFocal: { x: number; y: number };
+  } | null>(null);
+
+  const showPreview = React.useCallback((ratio: number, startFocal: { x: number; y: number }, focal: { x: number; y: number }) => {
     const container = containerRef.current;
     const column = columnRef.current;
     if (!container || !column) return;
-    let preview = 1;
-    let focal = { x: 0, y: 0 };
-    let settle: number | null = null;
-
-    const showPreview = () => {
-      const rect = container.getBoundingClientRect();
-      const ox = container.scrollLeft + (focal.x - rect.left);
-      const oy = container.scrollTop + (focal.y - rect.top);
-      column.style.transformOrigin = `${ox}px ${oy}px`;
-      column.style.transform = `scale(${preview})`;
+    const clamped = clampScale(scaleRef.current * ratio) / scaleRef.current;
+    const rect = container.getBoundingClientRect();
+    // The content point under the fingers when they landed stays under
+    // them: origin there, translate by how far the midpoint travelled.
+    const contentFocal = previewRef.current?.contentFocal ?? {
+      x: container.scrollLeft + (startFocal.x - rect.left),
+      y: container.scrollTop + (startFocal.y - rect.top),
     };
-    const commit = () => {
-      settle = null;
+    previewRef.current = { ratio: clamped, startFocal, focal, contentFocal };
+    column.style.willChange = "transform";
+    column.style.transformOrigin = `${contentFocal.x}px ${contentFocal.y}px`;
+    column.style.transform = `translate(${focal.x - startFocal.x}px, ${focal.y - startFocal.y}px) scale(${clamped})`;
+  }, []);
+
+  const commitPreview = React.useCallback(() => {
+    const container = containerRef.current;
+    const column = columnRef.current;
+    const preview = previewRef.current;
+    previewRef.current = null;
+    if (column) {
       column.style.transform = "";
       column.style.transformOrigin = "";
-      if (Math.abs(preview - 1) > 0.001) applyScale(scaleRef.current * preview, focal);
-      preview = 1;
-    };
-    const arm = () => {
+      column.style.willChange = "";
+    }
+    if (!container || !preview) return;
+    const { ratio, focal, contentFocal } = preview;
+    const next = clampScale(scaleRef.current * ratio);
+    const applied = next / scaleRef.current;
+    if (Math.abs(applied - 1) < 0.001 && Math.abs(focal.x - preview.startFocal.x) < 1 && Math.abs(focal.y - preview.startFocal.y) < 1) return;
+    const rect = container.getBoundingClientRect();
+    scaleRef.current = next;
+    setFitWidth(false);
+    setScale(next);
+    // Land the focal content point where the fingers left it. The column
+    // re-lays out at the new scale in the same frame the transform
+    // clears, and the old rasters stretch over the gap until the
+    // offscreen swaps land — no blank page, no jump.
+    requestAnimationFrame(() => {
+      container.scrollLeft = contentFocal.x * applied - (focal.x - rect.left);
+      container.scrollTop = contentFocal.y * applied - (focal.y - rect.top);
+    });
+  }, []);
+
+  React.useEffect(() => {
+    if (status !== "ready") return;
+    const container = containerRef.current;
+    if (!container) return;
+    let settle: number | null = null;
+    let wheelRatio = 1;
+    let wheelFocal = { x: 0, y: 0 };
+    let gestureStart = { x: 0, y: 0 };
+    let gesturing = false;
+
+    const armWheelSettle = () => {
       if (settle !== null) window.clearTimeout(settle);
-      settle = window.setTimeout(commit, 140);
+      settle = window.setTimeout(() => {
+        settle = null;
+        wheelRatio = 1;
+        commitPreview();
+      }, 140);
     };
 
     const onWheel = (event: WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
-      focal = { x: event.clientX, y: event.clientY };
-      preview = clampScale(scaleRef.current * preview * Math.exp(-event.deltaY * 0.01)) / scaleRef.current;
-      showPreview();
-      arm();
+      wheelFocal = { x: event.clientX, y: event.clientY };
+      wheelRatio *= Math.exp(-event.deltaY * 0.01);
+      showPreview(wheelRatio, wheelFocal, wheelFocal);
+      armWheelSettle();
     };
-    let gestureStart = 1;
     const onGestureStart = (event: Event) => {
       event.preventDefault();
       const g = event as Event & { clientX: number; clientY: number };
-      focal = { x: g.clientX, y: g.clientY };
-      gestureStart = preview;
+      gesturing = true;
+      gestureStart = { x: g.clientX, y: g.clientY };
     };
     const onGestureChange = (event: Event) => {
       event.preventDefault();
       const g = event as Event & { scale: number; clientX: number; clientY: number };
-      focal = { x: g.clientX, y: g.clientY };
-      preview = clampScale(scaleRef.current * gestureStart * g.scale) / scaleRef.current;
-      showPreview();
-      arm();
+      // No settle timer here: a pause mid-pinch used to commit under
+      // fingers that were still down, then keep previewing from a stale
+      // origin — a jump on top of the flicker. Gesture end commits.
+      showPreview(g.scale, gestureStart, { x: g.clientX, y: g.clientY });
     };
     const onGestureEnd = (event: Event) => {
       event.preventDefault();
-      arm();
+      if (!gesturing) return;
+      gesturing = false;
+      commitPreview();
     };
 
     container.addEventListener("wheel", onWheel, { passive: false });
@@ -1085,10 +1192,8 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
       container.removeEventListener("gesturechange", onGestureChange);
       container.removeEventListener("gestureend", onGestureEnd);
       if (settle !== null) window.clearTimeout(settle);
-      column.style.transform = "";
-      column.style.transformOrigin = "";
     };
-  }, [status, applyScale]);
+  }, [status, showPreview, commitPreview]);
 
   // Search the document's own text, page by page, in the worker's time
   // rather than the reader's: results stream in as pages answer, and a
@@ -1141,6 +1246,89 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
       await proxy.render({ canvas, viewport }).promise;
     } catch { /* a thumb that fails is a blank tile, not a broken panel */ }
   }, []);
+
+  // Stable props for the memoised ink layer, bar and marks panel: a page
+  // turn while scrolling re-renders this component, and none of those
+  // three has anything to say about it. Inline closures here would
+  // re-render every ink SVG on screen per page crossed.
+  const inkOnMarks = React.useCallback((next: InkMark[]) => commit(next, highlightsRef.current), [commit]);
+  const inkOnHighlights = React.useCallback((next: HighlightMark[]) => commit(marksRef.current, next), [commit]);
+  const inkOnReplace = React.useCallback(
+    (next: { marks: InkMark[]; highlights: HighlightMark[] }) => commit(next.marks, next.highlights),
+    [commit],
+  );
+  const inkOnSelectionActions = React.useCallback(
+    (actions: { remove: () => void; clear: () => void } | null) => { selectionActions.current = actions; },
+    [],
+  );
+  const inkLabels = React.useMemo(() => ({ lassoHint: t("pdf.reader.tool.lasso") }), [t]);
+  const markRowList = React.useMemo(
+    () => markRows(source, inkMarks, highlights, notes, texts),
+    [source, inkMarks, highlights, notes, texts],
+  );
+  const marksLabels = React.useMemo(() => ({
+    title: t("pdf.reader.marks"),
+    empty: t("pdf.reader.marks.empty"),
+    page: t("pdf.reader.marks.page"),
+    ink: t("pdf.reader.marks.ink"),
+    highlight: t("pdf.reader.marks.highlight"),
+    go: t("pdf.reader.marks.go"),
+    remove: t("pdf.reader.marks.remove"),
+    close: t("pdf.reader.marks.close"),
+    note: t("pdf.reader.marks.note"),
+    noteSave: t("pdf.reader.marks.noteSave"),
+    noteCancel: t("pdf.reader.marks.noteCancel"),
+    notePlaceholder: t("pdf.reader.marks.notePlaceholder"),
+    export: t("pdf.reader.marks.export"),
+  }), [t]);
+  const barLabels = React.useMemo(() => ({
+    toolbar: t("pdf.reader.toolbar"),
+    marks: t("pdf.reader.marks"),
+    customColour: t("pdf.reader.customColour"),
+    colours: {
+      ink: t("pdf.reader.colour.ink"),
+      blue: t("pdf.reader.colour.blue"),
+      green: t("pdf.reader.colour.green"),
+      amber: t("pdf.reader.colour.amber"),
+      coral: t("pdf.reader.colour.coral"),
+      violet: t("pdf.reader.colour.violet"),
+    },
+    undo: t("pdf.reader.undo"),
+    weight: t("pdf.reader.weight"),
+    opacity: t("pdf.reader.opacity"),
+    minimise: t("pdf.reader.minimise"),
+    expand: t("pdf.reader.expand"),
+    more: t("pdf.reader.more"),
+    scrollHint: t(inputMode === "pencil-only" ? "pdf.reader.scrollHintPencilOnly" : "pdf.reader.scrollHint"),
+    inputMode: t("pdf.reader.inputMode"),
+    pencilOnly: t("pdf.reader.inputMode.pencilOnly"),
+    touchDrawing: t("pdf.reader.inputMode.touch"),
+    clearPage: t("pdf.reader.clearPage"),
+    clearPageConfirm: t("pdf.reader.clearPageConfirm", { page }),
+    clearPageAction: t("pdf.reader.clearPageAction"),
+    cancel: t("pdf.reader.cancel"),
+    tools: {
+      pen: t("pdf.reader.tool.pen"),
+      chisel: t("pdf.reader.tool.chisel"),
+      mono: t("pdf.reader.tool.mono"),
+      marker: t("pdf.reader.tool.marker"),
+      eraser: t("pdf.reader.tool.eraser"),
+      lasso: t("pdf.reader.tool.lasso"),
+      ruler: t("pdf.reader.tool.ruler"),
+      pan: t("pdf.reader.tool.pan"),
+      text: t("pdf.reader.tool.text"),
+      pencil: t("pdf.reader.tool.pencil"),
+    },
+  }), [t, inputMode, page]);
+  const barToolColours = React.useMemo(
+    () => ({ pen: toolSettings.pen.colour, marker: toolSettings.marker.colour }),
+    [toolSettings.pen.colour, toolSettings.marker.colour],
+  );
+  const toggleMarks = React.useCallback(() => setMarksOpen((was) => !was), []);
+  const canClearPage =
+    inkMarks.some((mark) => mark.page === page) ||
+    highlights.some((mark) => mark.page === page) ||
+    texts.some((mark) => mark.page === page);
 
   return (
     <div className="osler-pdf-reader relative flex flex-1 min-h-0 flex-col bg-muted/40 dark:bg-black/30">
@@ -1222,7 +1410,11 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
           style={{ touchAction: "pan-x pan-y", WebkitOverflowScrolling: "touch" }}
           aria-label={title}
         >
-          <div ref={columnRef} className="relative mx-auto w-fit min-w-full pb-24 pt-1.5 will-change-transform">
+          {/* No permanent will-change: it promoted the whole document
+              column to one giant composited layer the iPad re-tiled on
+              every scroll frame. The zoom preview sets it for the
+              gesture and clears it on commit. */}
+          <div ref={columnRef} className="relative mx-auto w-fit min-w-full pb-24 pt-1.5">
             <div className="pdfViewer flex flex-col items-center">
               {pageSizes.map((size, index) => (
                 <div
@@ -1251,13 +1443,15 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
             </div>
             <InkLayer
             container={container}
-            revision={inkRevision}
+            revision={pageCount * 100000 + Math.round(scale * 1000)}
             tool={INK_TOOLS.includes(tool) ? (tool as LayerTool) : "none"}
             onUndoTap={undo}
             colour={activePen.colour}
             weight={activePen.size}
             opacity={activePen.opacity}
-            onPinchZoom={(ratio, focal) => applyScale(scaleRef.current * ratio, focal)}
+            inputMode={inputMode}
+            onPinchPreview={showPreview}
+            onPinchEnd={commitPreview}
             texts={texts}
             editingText={editingText}
             onPlaceText={placeText}
@@ -1269,13 +1463,13 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
             onTextCommit={commitText}
             nibAngle={activePen.nibAngle}
             marks={inkMarks}
-            onMarks={(next) => commit(next, highlightsRef.current)}
+            onMarks={inkOnMarks}
             highlights={highlights}
-            onHighlights={(next) => commit(marksRef.current, next)}
-            onReplace={(next) => commit(next.marks, next.highlights)}
+            onHighlights={inkOnHighlights}
+            onReplace={inkOnReplace}
             onSelection={setInkSelection}
-            onSelectionActions={(actions) => { selectionActions.current = actions; }}
-            labels={{ lassoHint: t("pdf.reader.tool.lasso") }}
+            onSelectionActions={inkOnSelectionActions}
+            labels={inkLabels}
             />
           </div>
         </div>
@@ -1511,28 +1705,14 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
         )}
         {status === "ready" && (
           <MarksPanel
-            rows={markRows(source, inkMarks, highlights, notes, texts)}
+            rows={markRowList}
             open={marksOpen}
-            onToggle={() => setMarksOpen((was) => !was)}
+            onToggle={toggleMarks}
             onJump={goToPage}
             onDelete={removeMark}
             onNote={writeNote}
             onExport={exportMarks}
-            labels={{
-              title: t("pdf.reader.marks"),
-              empty: t("pdf.reader.marks.empty"),
-              page: t("pdf.reader.marks.page"),
-              ink: t("pdf.reader.marks.ink"),
-              highlight: t("pdf.reader.marks.highlight"),
-              go: t("pdf.reader.marks.go"),
-              remove: t("pdf.reader.marks.remove"),
-              close: t("pdf.reader.marks.close"),
-              note: t("pdf.reader.marks.note"),
-              noteSave: t("pdf.reader.marks.noteSave"),
-              noteCancel: t("pdf.reader.marks.noteCancel"),
-              notePlaceholder: t("pdf.reader.marks.notePlaceholder"),
-              export: t("pdf.reader.marks.export"),
-            }}
+            labels={marksLabels}
           />
         )}
         {saveFailed && status === "ready" && (          <div role="status" className="pointer-events-none absolute inset-x-0 top-2 z-20 flex justify-center">
@@ -1560,45 +1740,15 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
           onTool={setTool}
           settings={activePen}
           onSettings={patchPen}
-          toolColours={{
-            pen: toolSettings.pen.colour,
-            marker: toolSettings.marker.colour,
-          }}
-          onToggleMarks={() => setMarksOpen((was) => !was)}
+          toolColours={barToolColours}
+          onToggleMarks={toggleMarks}
           canUndo={historyDepth.past > 0}
           onUndo={undo}
-          labels={{
-            toolbar: t("pdf.reader.toolbar"),
-            marks: t("pdf.reader.marks"),
-            customColour: t("pdf.reader.customColour"),
-            colours: {
-              ink: t("pdf.reader.colour.ink"),
-              blue: t("pdf.reader.colour.blue"),
-              green: t("pdf.reader.colour.green"),
-              amber: t("pdf.reader.colour.amber"),
-              coral: t("pdf.reader.colour.coral"),
-              violet: t("pdf.reader.colour.violet"),
-            },
-            undo: t("pdf.reader.undo"),
-            weight: t("pdf.reader.weight"),
-            opacity: t("pdf.reader.opacity"),
-            minimise: t("pdf.reader.minimise"),
-            expand: t("pdf.reader.expand"),
-            more: t("pdf.reader.more"),
-            scrollHint: t("pdf.reader.scrollHint"),
-            tools: {
-              pen: t("pdf.reader.tool.pen"),
-              chisel: t("pdf.reader.tool.chisel"),
-              mono: t("pdf.reader.tool.mono"),
-              marker: t("pdf.reader.tool.marker"),
-              eraser: t("pdf.reader.tool.eraser"),
-              lasso: t("pdf.reader.tool.lasso"),
-              ruler: t("pdf.reader.tool.ruler"),
-              pan: t("pdf.reader.tool.pan"),
-              text: t("pdf.reader.tool.text"),
-              pencil: t("pdf.reader.tool.pencil"),
-            },
-          }}
+          inputMode={inputMode}
+          onInputMode={changeInputMode}
+          canClearPage={canClearPage}
+          onClearPage={clearCurrentPage}
+          labels={barLabels}
         />
       )}
     </div>

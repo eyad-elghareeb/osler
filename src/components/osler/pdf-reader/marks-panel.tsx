@@ -50,7 +50,7 @@ export interface MarksPanelProps {
   };
 }
 
-export function MarksPanel({ rows, open, onToggle, onJump, onDelete, onNote, onExport, labels }: MarksPanelProps) {
+export const MarksPanel = React.memo(function MarksPanel({ rows, open, onToggle, onJump, onDelete, onNote, onExport, labels }: MarksPanelProps) {
   // Which row's note is being written, and what has been typed so far. Only one
   // at a time: two open fields on a list this short is a way to lose a sentence.
   const [editing, setEditing] = React.useState<string | null>(null);
@@ -206,4 +206,4 @@ export function MarksPanel({ rows, open, onToggle, onJump, onDelete, onNote, onE
         </div>
     </div>
   );
-}
+});

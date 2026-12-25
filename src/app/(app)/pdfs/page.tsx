@@ -30,6 +30,7 @@ function PdfsView() {
   const params = useSearchParams();
   const article = params.get("article");
   const uid = params.get("uid");
+  const from = params.get("from");
   // A page that is not a page number is not worth an error: open at the top.
   const page = Number.parseInt(params.get("page") ?? "", 10);
   return (
@@ -37,6 +38,7 @@ function PdfsView() {
       initialArticle={article ?? undefined}
       initialPackUid={uid ?? undefined}
       initialPage={Number.isFinite(page) && page > 1 ? page : undefined}
+      initialFrom={from ?? undefined}
     />
   );
 }

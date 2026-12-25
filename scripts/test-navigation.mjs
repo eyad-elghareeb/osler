@@ -36,7 +36,7 @@ runNpx([
 ]);
 
 const requireBundle = createRequire(import.meta.url);
-const { routeFor, directionFor, VIEW_ORDER } = requireBundle("../out/.navigation.cjs");
+const { routeFor, directionFor, VIEW_ORDER, safeReturnPath } = requireBundle("../out/.navigation.cjs");
 
 const failures = [];
 const eq = (actual, expected, label) => {
@@ -77,6 +77,18 @@ eq(routeFor("library", { article: "stemi.md" }), "/library/?article=stemi.md", "
 // --- pdfs ------------------------------------------------------------------
 eq(routeFor("pdfs", { article: "ent/ENT E-book.pdf" }), "/pdfs/?article=ent%2FENT+E-book.pdf", "a PDF path is encoded");
 eq(routeFor("pdfs", { uid: "library-a" }), "/pdfs/?uid=library-a", "a PDF pack uid is carried in the query");
+eq(
+  routeFor("pdfs", { article: "ent/book.pdf", from: "/library/?uid=ent" }),
+  "/pdfs/?article=ent%2Fbook.pdf&from=%2Flibrary%2F%3Fuid%3Dent",
+  "where a PDF was opened from rides along, so leaving returns there",
+);
+eq(routeFor("pdfs", { article: "ent/book.pdf", from: "https://evil.example/" }), "/pdfs/?article=ent%2Fbook.pdf",
+  "an off-site return path is dropped, never an open redirect");
+eq(routeFor("pdfs", { article: "ent/book.pdf", from: "//evil.example/" }), "/pdfs/?article=ent%2Fbook.pdf",
+  "a protocol-relative return path is dropped");
+eq(safeReturnPath("/learn/"), "/learn/", "a same-origin path is a return path");
+eq(safeReturnPath("\\evil.example"), null, "a backslash path is not a return path");
+eq(safeReturnPath(null), null, "no return path is no return path");
 
 // --- qbank -----------------------------------------------------------------
 eq(routeFor("qbank", { uid: "pack-1" }), "/qbank/?uid=pack-1", "a qbank pack uid");
