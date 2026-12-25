@@ -714,9 +714,9 @@ export function AppShell({ children }: AppShellProps) {
                 onClick={() => haptic("selection")}
                 aria-label={t("nav.adminPanel")}
                 title={t("nav.adminPanel")}
-                className="osler-touch-target flex items-center justify-center size-10 rounded-md border border-border bg-muted/40 hover:bg-muted/60 active:bg-muted/80 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
+                className="flex items-center gap-1.5 h-8 px-2 rounded-md border border-border bg-muted/40 hover:bg-muted/60 active:bg-muted/80 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
               >
-                <ShieldCheck className="size-[18px] text-primary" />
+                <ShieldCheck className="size-3.5 text-primary" />
               </Link>
             )}
             {cloudSession && (
@@ -724,7 +724,7 @@ export function AppShell({ children }: AppShellProps) {
                 onClick={() => navigate("settings", { section: "account" })}
                 aria-label={t("settings.account.syncTitle")}
                 title={syncStatus === "synced" ? t("settings.account.syncSynced") : syncStatus === "syncing" ? t("settings.account.syncSyncing") : syncStatus === "error" ? t("settings.account.syncError") : syncStatus === "off" ? t("settings.account.syncOff") : t("settings.account.syncOffline")}
-                className="flex items-center gap-1.5 h-10 px-2.5 rounded-md border border-border bg-muted/40 hover:bg-muted/60 transition-colors shrink-0"
+                className="flex items-center gap-1.5 h-8 px-2 rounded-md border border-border bg-muted/40 hover:bg-muted/60 transition-colors shrink-0"
               >
                 <span className={cn("size-2 rounded-full shrink-0", syncStatus === "synced" ? "bg-success" : syncStatus === "syncing" ? "bg-warning animate-pulse" : syncStatus === "error" ? "bg-destructive" : "bg-muted")} />
                 <Cloud className="size-3.5 text-muted-foreground" />
@@ -1208,7 +1208,7 @@ function MobileScrollAwayBar({
             onClick={() => navigate("settings", { section: "account" })}
             aria-label={t("settings.account.syncTitle")}
             title={syncStatus === "synced" ? t("settings.account.syncSynced") : syncStatus === "syncing" ? t("settings.account.syncSyncing") : syncStatus === "error" ? t("settings.account.syncError") : syncStatus === "off" ? t("settings.account.syncOff") : t("settings.account.syncOffline")}
-            className="hidden sm:flex items-center gap-1.5 h-10 px-3 rounded-full border border-border bg-muted/40 hover:bg-muted/60 transition-colors shrink-0"
+            className="hidden sm:flex items-center gap-1.5 h-8 px-2 rounded-full border border-border bg-muted/40 hover:bg-muted/60 transition-colors shrink-0"
           >
             <span className={cn("size-2 rounded-full shrink-0", syncStatus === "synced" ? "bg-success" : syncStatus === "syncing" ? "bg-warning animate-pulse" : syncStatus === "error" ? "bg-destructive" : "bg-muted")} />
             <Cloud className="size-3.5 text-muted-foreground" />
@@ -1225,9 +1225,9 @@ function MobileScrollAwayBar({
             onClick={() => haptic("selection")}
             aria-label={t("nav.adminPanel")}
             title={t("nav.adminPanel")}
-            className="osler-touch-target flex items-center justify-center size-10 rounded-full border border-border bg-muted/40 hover:bg-muted/60 active:bg-muted/80 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
+            className="flex items-center justify-center size-8 rounded-full border border-border bg-muted/40 hover:bg-muted/60 active:bg-muted/80 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
           >
-            <ShieldCheck className="size-[18px] text-primary" />
+            <ShieldCheck className="size-3.5 text-primary" />
           </Link>
         )}
 
