@@ -4350,14 +4350,27 @@ export default {
         // on the bound params, not on excluded.* which COALESCE in
         // VALUES would make non-null).
         const hasPrefs = body.contentEnabled !== undefined || body.reviewEnabled !== undefined || body.reminderTime !== undefined;
+        const hasReminder = body.reminderTime !== undefined;
         const reminderTime = typeof body.reminderTime === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(body.reminderTime) ? body.reminderTime : null;
         if (body.reminderTime !== undefined && body.reminderTime !== null && body.reminderTime !== "" && !reminderTime) return json({ error: "Invalid reminder time" }, 400, origin, log);
         const contentEnabled = body.contentEnabled === undefined ? null : body.contentEnabled === false ? 0 : 1;
-        const reviewEnabled = body.reviewEnabled === undefined ? null : body.reviewEnabled && reminderTime ? 1 : 0;
+        // Enabling reviews without naming a time keeps the stored time
+        // (the cron still requires one); naming an empty time turns it off.
+        const reviewEnabled = body.reviewEnabled === undefined ? null : body.reviewEnabled && (reminderTime || !hasReminder) ? 1 : 0;
         const timezone = typeof body.timezone === "string" ? body.timezone.slice(0, 64) : null;
         try { if (timezone) new Intl.DateTimeFormat("en", { timeZone: timezone }); } catch { return json({ error: "Invalid timezone" }, 400, origin, log); }
         const language = body.language === "ar" || body.language === "en" ? body.language : null;
         const dueCount = Number.isFinite(body.dueCount) ? Math.max(0, Math.min(100000, Math.floor(body.dueCount))) : null;
+        // No VAPID keys, no write: the flashcard due report fires for
+        // every student who opens the deck, and on an instance without
+        // push that was an hourly D1 write per student for a reminder
+        // that can never send. Same for a due-only report from a
+        // student with no subscribed device.
+        if (!pushConfigured(env)) return json({ ok: true }, 200, origin, log);
+        if (dueCount !== null && !hasPrefs && !timezone && !language) {
+          const sub = await env.DB.prepare("SELECT 1 AS n FROM push_subscriptions WHERE user_id = ? LIMIT 1").bind(session.user.id).first<any>().catch(() => null);
+          if (!sub) return json({ ok: true }, 200, origin, log);
+        }
         const stamp = now();
         await env.DB.prepare(
           `INSERT INTO push_preferences (user_id, content_enabled, review_enabled, reminder_time, timezone, due_count, due_reported_at, language, updated_at)
@@ -4372,7 +4385,7 @@ export default {
              language = COALESCE(excluded.language, push_preferences.language),
              updated_at = excluded.updated_at`,
         ).bind(session.user.id, contentEnabled, reviewEnabled, reminderTime, timezone, dueCount, dueCount === null ? null : stamp, language, stamp,
-               contentEnabled, reviewEnabled, hasPrefs ? 1 : 0, dueCount, dueCount).run();
+               contentEnabled, reviewEnabled, hasReminder ? 1 : 0, dueCount, dueCount).run();
         return json({ ok: true }, 200, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/push/test") {

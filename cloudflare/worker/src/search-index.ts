@@ -1205,7 +1205,6 @@ export async function refreshCategory(
   const nowMs = opts?.nowMs ?? Date.now();
   const ledger = ensureWriteLedger(opts?.ledger ?? ledgerFrom(env), env);
   const writtenAtStart = ledger.rowsWritten ?? 0;
-  let docDelta = 0;
   const dailyCap = planLimits().searchRowsWrittenPerDay;
   const usedToday = await readDailyCounter(env, SEARCH_REFRESH_DAILY_COUNTER, nowMs);
   const remainingToday = dailyCap - usedToday;
@@ -1235,16 +1234,18 @@ export async function refreshCategory(
  * Three endings, kept apart on purpose:
  *   - complete:    every pack indexed, orphans deleted, state clean;
  *   - partial:     the op budget or the D1 write cap ran out. What landed is
- *                  real, the category stays dirty, `doc_count` is what
- *                  actually landed, and `indexed_at` is NOT moved forward —
+ *                  real, the category stays dirty, `doc_count` is the previous
+ *                  count adjusted by this pass's insert/delete delta (no
+ *                  recount — that bills the whole slice in rows read), and
+ *                  `indexed_at` is NOT moved forward —
  *                  saying "indexed just now" when half the category was
  *                  skipped is a lie the admin panel would repeat. The next
  *                  pass diffs against what landed and writes only the rest,
  *                  so a category too large for one pass completes over
  *                  several instead of restarting (and re-billing) each time;
  *   - failed:      an exception. The previous `indexed_at` is preserved, the
- *                  doc count is recounted from the rows that are actually
- *                  there, the error is recorded, and the category stays dirty.
+ *                  doc count keeps the delta that landed before the failure,
+ *                  the error is recorded, and the category stays dirty.
  */
 async function refreshCategoryWithinDailyBudget(
   env: any,
@@ -1509,6 +1510,7 @@ async function refreshCategoryWithinDailyBudget(
           maxDocs: budgetDocs > 0 ? budgetDocs : BATCH_SIZE,
         });
         if (deleted.deleted > 0) result.deletedPacks += 1;
+        docDelta -= deleted.deleted;
         if (deleted.remaining > 0) result.complete = false;
       }
     }
@@ -1556,9 +1558,9 @@ async function refreshCategoryWithinDailyBudget(
       // here: COUNT(*) over the slice bills doc_count rows read (~7.8k on
       // the trial qbank slice) every hour a category stays dirty, which on
       // the free op budget is forever for >~31 packs. The previous count
-      // is the honest partial figure; the complete pass recounts.
-      // Progress first, so the next round resumes from this round's packs
-      // even if the state write below is the thing that fails.
+      // plus this pass's delta is the honest partial figure; the
+      // complete pass recounts. Progress first, so the next round resumes
+      // from this round's packs even if the state write below fails.
       await flushProgress?.();
       await writeState(db, cohort, semester, category, previous?.indexed_at ?? null, Math.max(0, Number(previous?.doc_count ?? 0) + docDelta), "partial", true, previous?.content_version ?? version, result.cappedPacks, ledger, packs.map((pack) => pack.uid));
     }
@@ -1567,12 +1569,14 @@ async function refreshCategoryWithinDailyBudget(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     // The rows that landed are still there, and the next pass diffs against
-    // them. Keep the last complete time and count (a recount bills the
-    // whole slice in rows read), record why this pass did not finish, and
-    // stay dirty. Packs that synced before the failure are recorded as
-    // progress, so the retry resumes past them instead of re-diffing them.
+    // them. Keep the last complete time and the count adjusted by the
+    // delta that landed (a recount bills the whole slice in rows read;
+    // dropping the delta would under-count until a complete pass, since
+    // the next pass diffs those rows as unchanged), record why this
+    // pass did not finish, and stay dirty. Packs that synced before the
+    // failure are recorded as progress, so the retry resumes past them.
     await flushProgress?.().catch(() => {});
-    await writeState(db, cohort, semester, category, previous?.indexed_at ?? null, Number(previous?.doc_count ?? 0), message, true, previous?.content_version ?? null, Number(previous?.capped_packs ?? 0), ledger).catch(() => {});
+    await writeState(db, cohort, semester, category, previous?.indexed_at ?? null, Math.max(0, Number(previous?.doc_count ?? 0) + docDelta), message, true, previous?.content_version ?? null, Number(previous?.capped_packs ?? 0), ledger).catch(() => {});
     return { ...result, complete: false, error: message, rowsWritten: (ledger.rowsWritten ?? 0) - writtenAtStart };
   }
 }
