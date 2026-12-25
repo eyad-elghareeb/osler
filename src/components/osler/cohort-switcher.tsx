@@ -20,9 +20,12 @@
  * of the same cohort is the URL alone: approval opened that content,
  * and the enrolled-semester pointer is the admin's, never this control's.
  *
- * Closed semesters of the student's own cohorts sit in a separate
- * "request another semester" section: asking records a request for an
- * admin to approve; approval opens content only.
+ * Cohorts start collapsed — the active one marked — and expand on
+ * click to reveal their semesters. Closed semesters of the student's
+ * own cohorts sit under their cohort as a "request another semester"
+ * section: asking records a request for an admin to approve; approval
+ * opens content only. Expanding, requesting and picking a semester
+ * all keep the menu open (the pick then hard-navigates to the scope).
  *
  * Visibility: one open choice and nothing to request renders nothing —
  * a dropdown with one option is noise that suggests a choice the
@@ -32,7 +35,7 @@
  * semester to request.
  */
 import * as React from "react";
-import { Clock, GraduationCap, Loader2 } from "lucide-react";
+import { Check, ChevronDown, Clock, GraduationCap, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenuGroup,
@@ -78,6 +81,8 @@ export function CohortMenuSection() {
   const [answer, setAnswer] = React.useState<MyCohorts | null>(null);
   const [switching, setSwitching] = React.useState(false);
   const [requesting, setRequesting] = React.useState<string | null>(null);
+  // Every cohort starts collapsed; the active one is only marked.
+  const [expanded, setExpanded] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -250,122 +255,165 @@ export function CohortMenuSection() {
         >
           {memberships.map((cohort) => {
             const open = openChoices(cohort);
-            if (open.length === 0) return null;
+            const closed = requestableSemesters(cohort);
+            if (open.length === 0 && closed.length === 0) return null;
             const suffix = cohortSuffix(cohort);
+            const isExpanded = expanded === cohort.cohortId;
+            const cohortActive = active?.cohort.cohortId === cohort.cohortId;
+            const legacyOnly = open.length === 1 && open[0].semester === null && closed.length === 0;
             return (
               <DropdownMenuGroup key={cohort.cohortId}>
-                {/* Named semesters group under their cohort; the legacy
-                    cohort-only row names itself, so no header repeats it. */}
-                {open[0].semester !== null && (
-                  <DropdownMenuLabel className="truncate text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    {cohort.label}
-                    {suffix ? ` · ${suffix}` : ""}
-                  </DropdownMenuLabel>
-                )}
-                {open.map((choice) => (
+                {legacyOnly ? (
                   <DropdownMenuRadioItem
-                    key={choice.semester?.id ?? cohort.cohortId}
-                    value={`${cohort.cohortId}/${choice.semester?.id ?? ""}`}
+                    value={`${cohort.cohortId}/`}
                     data-cohort-id={cohort.cohortId}
-                    data-semester-id={choice.semester?.id}
                     disabled={switching}
                     className="min-h-11 cursor-pointer py-2.5 ps-8 pe-2"
                     onSelect={(event) => event.preventDefault()}
                   >
                     <span className="min-w-0 truncate">
-                      {choice.semester
-                        ? choice.semester.name
-                        : `${cohort.label}${suffix ? ` · ${suffix}` : ""}`}
+                      {cohort.label}
+                      {suffix ? ` · ${suffix}` : ""}
                     </span>
-                    {isActive(choice) && (
+                    {cohortActive && (
                       <span className="sr-only">{t("cohort.switcher.current")}</span>
                     )}
                   </DropdownMenuRadioItem>
-                ))}
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      data-cohort-toggle={cohort.cohortId}
+                      className="flex min-h-11 w-full items-center gap-2 rounded-sm px-2 py-2.5 text-start text-sm outline-none transition-colors hover:bg-accent focus-visible:bg-accent"
+                      onClick={() => {
+                        haptic("selection");
+                        setExpanded(isExpanded ? null : cohort.cohortId);
+                      }}
+                    >
+                      <span className="flex size-4 shrink-0 items-center justify-center" aria-hidden>
+                        {cohortActive && <Check className="size-4 text-primary" />}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium">{cohort.label}</span>
+                        {(suffix || (cohortActive && active?.semester)) && (
+                          <span className="block truncate text-xs text-muted-foreground">
+                            {[
+                              cohortActive && active?.semester ? active.semester.name : null,
+                              suffix || null,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </span>
+                        )}
+                      </span>
+                      {cohortActive && (
+                        <span className="sr-only">{t("cohort.switcher.current")}</span>
+                      )}
+                      <ChevronDown
+                        className={cn(
+                          "size-4 shrink-0 text-muted-foreground transition-transform",
+                          isExpanded && "rotate-180",
+                        )}
+                        aria-hidden
+                      />
+                    </button>
+                    {isExpanded && (
+                      <div className="ms-4 border-s border-border ps-1">
+                        {open.map((choice) => (
+                          <DropdownMenuRadioItem
+                            key={choice.semester?.id ?? cohort.cohortId}
+                            value={`${cohort.cohortId}/${choice.semester?.id ?? ""}`}
+                            data-cohort-id={cohort.cohortId}
+                            data-semester-id={choice.semester?.id}
+                            disabled={switching}
+                            className="min-h-11 cursor-pointer py-2.5 ps-8 pe-2"
+                            onSelect={(event) => event.preventDefault()}
+                          >
+                            <span className="min-w-0 truncate">
+                              {choice.semester ? choice.semester.name : cohort.label}
+                            </span>
+                            {isActive(choice) && (
+                              <span className="sr-only">{t("cohort.switcher.current")}</span>
+                            )}
+                          </DropdownMenuRadioItem>
+                        ))}
+                        {closed.length > 0 && (
+                          <>
+                            <DropdownMenuLabel className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                              {t("cohort.switcher.requestSection")}
+                            </DropdownMenuLabel>
+                            {closed.map((semester) => {
+                              const key = `${cohort.cohortId}/${semester.id}`;
+                              const pending = semester.requestStatus === "pending";
+                              const sending = requesting === key;
+                              return (
+                                <div
+                                  key={key}
+                                  className="flex min-h-11 items-center gap-2 px-2 py-1"
+                                  data-request-semester={semester.id}
+                                  data-cohort-id={cohort.cohortId}
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <div className="truncate text-sm">{semester.name}</div>
+                                    {semester.requestStatus === "rejected" && (
+                                      <div className="truncate text-xs text-muted-foreground">
+                                        {t("cohort.switcher.requestRejected")}
+                                      </div>
+                                    )}
+                                  </div>
+                                  {pending || sending ? (
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="sm"
+                                      disabled
+                                      aria-label={t("cohort.switcher.requestPendingFor", {
+                                        semester: semester.name,
+                                        cohort: cohort.label,
+                                      })}
+                                      className="min-h-11 shrink-0 gap-1.5 px-2.5 text-xs text-muted-foreground"
+                                    >
+                                      {sending ? (
+                                        <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                                      ) : (
+                                        <Clock className="size-3.5" aria-hidden />
+                                      )}
+                                      {sending
+                                        ? t("cohort.switcher.requesting")
+                                        : t("cohort.switcher.requestPending")}
+                                    </Button>
+                                  ) : (
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="sm"
+                                      disabled={requesting !== null}
+                                      aria-label={t("cohort.switcher.requestFor", {
+                                        semester: semester.name,
+                                        cohort: cohort.label,
+                                      })}
+                                      className="min-h-11 shrink-0 px-3 text-xs"
+                                      onClick={() => void request(cohort, semester)}
+                                    >
+                                      {semester.requestStatus === "rejected"
+                                        ? t("cohort.switcher.requestAgain")
+                                        : t("cohort.switcher.request")}
+                                    </Button>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
               </DropdownMenuGroup>
             );
           })}
         </DropdownMenuRadioGroup>
-
-          {requestable.length > 0 && (
-            <>
-              {choices.length > 0 && <DropdownMenuSeparator />}
-              <DropdownMenuGroup>
-                <DropdownMenuLabel className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  {t("cohort.switcher.requestSection")}
-                </DropdownMenuLabel>
-                {requestable.map(({ cohort, semester }) => {
-                  const key = `${cohort.cohortId}/${semester.id}`;
-                  const pending = semester.requestStatus === "pending";
-                  const sending = requesting === key;
-                  return (
-                    <div
-                      key={key}
-                      className="flex min-h-11 items-center gap-2 px-2 py-1"
-                      data-request-semester={semester.id}
-                      data-cohort-id={cohort.cohortId}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-sm">{semester.name}</div>
-                        {(memberships.length > 1 ||
-                          semester.requestStatus === "rejected") && (
-                          <div className="truncate text-xs text-muted-foreground">
-                            {[
-                              memberships.length > 1 ? cohort.label : null,
-                              semester.requestStatus === "rejected"
-                                ? t("cohort.switcher.requestRejected")
-                                : null,
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </div>
-                        )}
-                      </div>
-                      {pending || sending ? (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          disabled
-                          aria-label={t("cohort.switcher.requestPendingFor", {
-                            semester: semester.name,
-                            cohort: cohort.label,
-                          })}
-                          className="min-h-11 shrink-0 gap-1.5 px-2.5 text-xs text-muted-foreground"
-                        >
-                          {sending ? (
-                            <Loader2 className="size-3.5 animate-spin" aria-hidden />
-                          ) : (
-                            <Clock className="size-3.5" aria-hidden />
-                          )}
-                          {sending
-                            ? t("cohort.switcher.requesting")
-                            : t("cohort.switcher.requestPending")}
-                        </Button>
-                      ) : (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={requesting !== null}
-                          aria-label={t("cohort.switcher.requestFor", {
-                            semester: semester.name,
-                            cohort: cohort.label,
-                          })}
-                          className="min-h-11 shrink-0 px-3 text-xs"
-                          onClick={() => void request(cohort, semester)}
-                        >
-                          {semester.requestStatus === "rejected"
-                            ? t("cohort.switcher.requestAgain")
-                            : t("cohort.switcher.request")}
-                        </Button>
-                      )}
-                    </div>
-                  );
-                })}
-              </DropdownMenuGroup>
-            </>
-          )}
       </div>
     </>
   );
