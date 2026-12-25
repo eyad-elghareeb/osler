@@ -22,8 +22,10 @@ export const ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4] as const;
 export const MIN_SCALE = 0.25;
 export const MAX_SCALE = 6;
 
-/** Space kept either side of the page when it is fitted to the viewport. */
-export const FIT_PADDING = 32;
+/** Space kept either side of the page when fitted: 6px a side, enough
+ *  for the page shadow and no more. The old 16px a side was width the
+ *  document never got. */
+export const FIT_PADDING = 12;
 
 export function clampScale(scale: number): number {
   if (!Number.isFinite(scale)) return 1;

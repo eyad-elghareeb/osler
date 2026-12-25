@@ -1,17 +1,22 @@
 /**
  * Which pointers may paint.
  *
- * The rule is Eyad's, and it is absolute: the pen writes, the finger
- * scrolls. A touch never annotates — not with a pen, not with the eraser,
- * not with the lasso — because on an iPad the finger and the palm are how
- * the page is held and moved, and any tool a finger can work is a tool a
- * palm can fire by accident. The one exception is the student's own
- * finger-writing toggle, for a device with no pen at all: with it on, a
- * finger works every tool and the page's gestures are held while it does.
- * A touch that arrives while a pencil is down is a palm and is ignored
- * either way. The decision happens before preventDefault: a touch that is
- * not writing is left to the browser, so scrolling and pinching never
- * compete with annotation.
+ * Eyad's rule, settled on the iPad: drawing is touch-exclusive. While a
+ * drawing tool is armed, one finger (or the pencil) works that tool and
+ * nothing else — the page does not scroll under the stroke, because a
+ * stroke that also drags the page is the conflict that made writing feel
+ * broken. Scrolling returns the moment no tool is armed (tap the tool
+ * again to put it down), and two fingers always move and pinch the page,
+ * armed or not, so the student is never trapped in a tool.
+ *
+ * Palm rejection rides on the pencil: a touch that arrives while the
+ * pencil is down, or just after it was seen hovering, is a palm and is
+ * ignored. With no pencil in play a finger is simply the hand that
+ * writes, which is the whole point on a device without one.
+ *
+ * The decision happens before preventDefault: a touch that is not
+ * writing is left to the browser, so scrolling and pinching outside a
+ * tool never compete with annotation.
  */
 
 export type InkPointerType = "pen" | "touch" | "mouse" | (string & {});
@@ -19,7 +24,8 @@ export type InkPointerType = "pen" | "touch" | "mouse" | (string & {});
 /** The tool that moves the page instead of drawing on it. It answers to a
  *  finger through the browser's own pan and pinch, and to a pencil or a mouse
  *  through the layer's own scrolling, so it never holds the page's gestures
- *  off. */
+ *  off. Not in the bar any more — putting the tool down is the scroll
+ *  gesture — but old sessions may still name it. */
 export function toolMovesPage(tool: string): boolean {
   return tool === "pan";
 }
@@ -37,32 +43,27 @@ export function toolDrawsInk(tool: string): boolean {
   return (DRAWING_TOOLS as readonly string[]).includes(tool);
 }
 
-/** Whether the page keeps its own pan and pinch while this tool is armed.
- *  `fingerDraws` is the student's own switch, off unless they turned it on:
- *  with it on, a finger paints, so a drawing tool has to hold the page's
- *  gestures and the page is moved with two fingers instead. */
-export function toolHoldsPageGestures(tool: string, fingerDraws = false): boolean {
-  if (!fingerDraws) return false;
+/** Whether an armed tool holds the page's own pan and pinch off. Every
+ *  armed tool does: one finger belongs to the tool, and the layer itself
+ *  answers the two-finger move/pinch so the page is never stuck. With no
+ *  tool armed the page is the page's own. */
+export function toolHoldsPageGestures(tool: string): boolean {
   return tool !== "pan" && tool !== "none";
 }
 
-/** Whether this pointer starts a stroke. A `pencilDown` of true means another
- *  pointer of the pencil kind is already on the screen. */
+/** Whether this pointer starts a stroke. `pencilDown` means a pencil is
+ *  already on the screen; `penNearby` means one was seen hovering a
+ *  moment ago, so a touch now is the palm that follows it. */
 export function pointerMayPaint(input: {
   pointerType: InkPointerType;
   tool: string;
   pencilDown: boolean;
-  /** The student's "draw with a finger" switch. Off by default: a finger is
-   *  how the page is moved on every device that has one. */
-  fingerDraws?: boolean;
+  penNearby?: boolean;
 }): boolean {
-  const { pointerType, tool, pencilDown, fingerDraws = false } = input;
-  if (toolMovesPage(tool) || toolPlacesText(tool)) return false;
+  const { pointerType, tool, pencilDown, penNearby = false } = input;
+  if (toolMovesPage(tool) || toolPlacesText(tool) || tool === "none") return false;
   if (pointerType === "pen") return true;
-  if (pointerType === "touch") {
-    if (pencilDown) return false;
-    return fingerDraws;
-  }
+  if (pointerType === "touch") return !pencilDown && !penNearby;
   return true;
 }
 

@@ -38,27 +38,23 @@ export interface ToolSettings {
 
 /** Where the record lives. A settings key, so it syncs with the rest of the
  *  student's preferences and never enters the annotations store. */
-/** Whether a finger draws. Off unless the student turns it on: a finger is how
- *  the page is moved on every device that has one. */
-export const FINGER_DRAW_KEY = "osler.annotation.finger";
-
 export const TOOL_SETTINGS_KEY = "annotations:tools:v1";
 
 export const DEFAULT_TOOL_SETTINGS: Record<AnnotationToolId, ToolSettings> = {
-  // The round pen is the one that starts in the hand: pressure on, because a
-  // pen that answers the hand is the reason to draw on a tablet at all, and
-  // full opacity because a translucent pen reads as a lighter one whatever
-  // width it draws.
-  pen: { colour: "#2f6fed", size: 2, opacity: 1, pressure: true, tilt: false, nibAngle: Math.PI / 4 },
-  chisel: { colour: "#1f2329", size: 2, opacity: 0.9, pressure: true, tilt: false, nibAngle: Math.PI / 4 },
+  // The round pen is the one that starts in the hand. Constant width,
+  // settled: pressure never thins a stroke, so the line is the weight
+  // picked. Full opacity, because a translucent pen reads as a lighter
+  // one whatever width it draws.
+  pen: { colour: "#2f6fed", size: 2, opacity: 1, pressure: false, tilt: false, nibAngle: Math.PI / 4 },
+  chisel: { colour: "#1f2329", size: 2, opacity: 0.9, pressure: false, tilt: false, nibAngle: Math.PI / 4 },
   mono: { colour: "#1f2329", size: 2, opacity: 1, pressure: false, tilt: false, nibAngle: Math.PI / 4 },
   marker: { colour: "#f2b01e", size: 3, opacity: 0.45, pressure: false, tilt: false, nibAngle: Math.PI / 4 },
-  pencil: { colour: "#1f2329", size: 1, opacity: 0.75, pressure: true, tilt: false, nibAngle: Math.PI / 4 },
+  pencil: { colour: "#1f2329", size: 1, opacity: 0.75, pressure: false, tilt: false, nibAngle: Math.PI / 4 },
 };
 
 /** The shape of the stored record, so a migration can run exactly once.
  *  2 is the pen that matches the reference ink: full opacity, and no tilt. */
-const TOOL_SETTINGS_VERSION = 2;
+const TOOL_SETTINGS_VERSION = 3;
 
 function clamp(value: number, low: number, high: number): number {
   return Math.min(high, Math.max(low, value));
@@ -119,6 +115,9 @@ export function readToolSettings(raw: string | null): Record<AnnotationToolId, T
   if (settings.pen.opacity === 0.9) settings.pen.opacity = 1;
   // Nothing records tilt any more, so no pen should claim to.
   for (const id of ANNOTATION_TOOL_IDS) settings[id].tilt = false;
+  // Constant width (v3): a stored pressure switch from before must not
+  // resurrect thinning the student no longer has a control for.
+  for (const id of ANNOTATION_TOOL_IDS) settings[id].pressure = false;
   return settings;
 }
 

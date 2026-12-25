@@ -18,7 +18,9 @@
  */
 
 import * as React from "react";
-import { ChevronDown, ChevronUp, LayoutGrid, ListTree, Loader2, Minus, Plus, Rows3, Search, X } from "lucide-react";
+import { Loader2 } from "lucide-react";
+import { ReaderIcon } from "./tool-icons";
+import { setImmersiveMode } from "../immersive-mode";
 import { AnnotationsBar, BAR_MATERIAL, type BarTool } from "./annotations-bar";
 import { InkLayer, type HighlightMark, type InkMark, type LayerTool, type TextMark } from "./ink-layer";
 import { boxHeight, moveTextBox, pageDirection, placeTextBox, readTextBox, type BoxAnchor } from "@/lib/osler/text-box";
@@ -30,7 +32,6 @@ import { canonicalSourcePath, markIdFromRecordId, markRecordId, noteIdFor } from
 import {
   ANNOTATION_TOOL_IDS,
   DEFAULT_TOOL_SETTINGS,
-  FINGER_DRAW_KEY,
   TOOL_SETTINGS_KEY,
   readToolSettings,
   serialiseToolSettings,
@@ -95,9 +96,15 @@ export interface PdfReaderProps {
   /** Told when a tool that puts ink on the page is in the hand, so the host
    *  can hold its own horizontal gestures off while the pencil works. */
   onDrawingChange?: (drawing: boolean) => void;
+  /** Back to wherever the document was opened from. When present the
+   *  reader's floating chrome carries it, and the host needs no header
+   *  bar of its own above the page. */
+  onBack?: () => void;
+  /** Download / open-in-new-tab for the file itself, in the same chrome. */
+  showFileActions?: boolean;
 }
 
-export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawingChange }: PdfReaderProps) {
+export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawingChange, onBack, showFileActions }: PdfReaderProps) {
   // What marks are filed under. Falls back to the URL for a caller that has no
   // path, which the store then canonicalises.
   const source = React.useMemo(() => canonicalSourcePath(sourcePath ?? url) || url, [sourcePath, url]);
@@ -115,7 +122,15 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   // A tool that puts ink on the page holds the page's own horizontal gestures
   // off while it is in the hand: a pencil stroke must never be read as a swipe
   // back. The host owns that gesture, so it is told rather than guessed.
-  const drawingTool = toolDrawsInk(tool);
+  // Reading a PDF hides the app's main bar, the way reading an article
+  // in the Library does — on every form factor, because the iPad is
+  // where the bar costs the most page. The reader's own floating chrome
+  // carries back, page and zoom, so nothing is stranded.
+  React.useEffect(() => {
+    setImmersiveMode(true);
+    return () => setImmersiveMode(false);
+  }, []);
+  const drawingTool = toolDrawsInk(tool) || tool === "eraser" || tool === "text" || tool === "marker";
   React.useEffect(() => {
     onDrawingChange?.(drawingTool);
   }, [drawingTool, onDrawingChange]);
@@ -134,9 +149,6 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   const selectionActions = React.useRef<{ remove: () => void; clear: () => void } | null>(null);
   // Whether the list of this document's marks is open.
   const [marksOpen, setMarksOpen] = React.useState(false);
-  // False until the document's marks have been read: a chip that says zero
-  // while a big document loads reads as "your marks are gone".
-  const [marksReady, setMarksReady] = React.useState(false);
   // The note each mark carries, by the record the mark is stored as. Read from
   // the store rather than kept beside the marks: a note belongs to the record,
   // so it survives a reload, a restore and a merge from another device.
@@ -152,7 +164,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   /** Runs the pending save at once, for when the page is going away. */
   const flushSave = React.useRef<(() => void) | null>(null);
   /** The pdf.js viewer itself, for the raster scale the scroll sets. */
-  // Undo and redo belong to the marks now: pdf.js used to own them, but it no
+  // Undo belongs to the marks now: pdf.js used to own them, but it no
   // longer draws anything, so its history was empty and the bar's buttons did
   // nothing. A snapshot is the whole set of marks, which is small enough that
   // keeping a hundred of them costs less than tracking deltas.
@@ -162,10 +174,9 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   // that has to be fixed by hand, which is worse than not moving it at all.
   type MarksSnapshot = { marks: InkMark[]; highlights: HighlightMark[]; texts: TextMark[]; boxes: Map<string, BoxAnchor> };
   const past = React.useRef<MarksSnapshot[]>([]);
-  const future = React.useRef<MarksSnapshot[]>([]);
   const marksRef = React.useRef<InkMark[]>([]);
   const highlightsRef = React.useRef<HighlightMark[]>([]);
-  const [historyDepth, setHistoryDepth] = React.useState({ past: 0, future: 0 });
+  const [historyDepth, setHistoryDepth] = React.useState({ past: 0 });
   const [container, setContainer] = React.useState<HTMLDivElement | null>(null);
   const [inkMarks, setInkMarks] = React.useState<InkMark[]>([]);
   // Typed boxes: the mark the layer draws, and the anchor in PDF points the
@@ -224,27 +235,6 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
     // they cannot touch a stroke.
     void settings.set(TOOL_SETTINGS_KEY, serialiseToolSettings(toolSettings)).catch(() => {});
   }, [toolSettings]);
-  // A finger that draws is a preference of its own, and it is off until it is
-  // turned on: on a phone or a tablet without a pencil it is the only way to
-  // write, and on one with a pencil it is the palm's way in.
-  const [fingerDraws, setFingerDraws] = React.useState(false);
-  const fingerLoaded = React.useRef(false);
-  React.useEffect(() => {
-    let cancelled = false;
-    void settings
-      .get(FINGER_DRAW_KEY)
-      .then((raw) => {
-        if (cancelled) return;
-        fingerLoaded.current = true;
-        setFingerDraws(raw === "1");
-      })
-      .catch(() => { fingerLoaded.current = true; });
-    return () => { cancelled = true; };
-  }, []);
-  React.useEffect(() => {
-    if (!fingerLoaded.current) return;
-    void settings.set(FINGER_DRAW_KEY, fingerDraws ? "1" : "0").catch(() => {});
-  }, [fingerDraws]);
 
   // The record a typed box is stored as. One function, because three paths
   // write it now: the end of typing, the end of a drag, and an undo that puts
@@ -282,8 +272,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   const remember = React.useCallback(() => {
     past.current.push(snapshotNow());
     if (past.current.length > 100) past.current.shift();
-    future.current = [];
-    setHistoryDepth({ past: past.current.length, future: 0 });
+    setHistoryDepth({ past: past.current.length });
   }, [snapshotNow]);
 
   const commit = React.useCallback((nextMarks: InkMark[], nextHighlights: HighlightMark[]) => {
@@ -312,22 +301,15 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
         .save(textRecord(mark.id, mark, box))
         .catch(() => {});
     }
-    setHistoryDepth({ past: past.current.length, future: future.current.length });
+    setHistoryDepth({ past: past.current.length });
   }, []);
 
+  // Undo only, by Eyad's decision: no redo in the bar, so no redo stack.
   const undo = React.useCallback(() => {
     const previous = past.current.pop();
     if (!previous) return;
-    future.current.push(snapshotNow());
     restore(previous);
-  }, [restore, snapshotNow]);
-
-  const redo = React.useCallback(() => {
-    const next = future.current.pop();
-    if (!next) return;
-    past.current.push(snapshotNow());
-    restore(next);
-  }, [restore, snapshotNow]);
+  }, [restore]);
 
   // A typed box: placed where the tap was, then typed into. The record is
   // written when the typing stops, and a box left empty is a box thrown away,
@@ -624,8 +606,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
       marksRef.current = marks;
       highlightsRef.current = found;
       past.current = [];
-      future.current = [];
-      setHistoryDepth({ past: 0, future: 0 });
+      setHistoryDepth({ past: 0 });
       setInkMarks(marks);
       const boxes: TextMark[] = [];
       for (const item of items) {
@@ -650,7 +631,6 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
       setTexts(boxes);
       setHighlights(found);
       inkLoaded.current = true;
-      setMarksReady(true);
     })();
     return () => {
       cancelled = true;
@@ -984,7 +964,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
     const container = containerRef.current;
     const el = pageEls.current.get(target);
     if (!container || !el) return;
-    container.scrollTo({ top: Math.max(0, el.offsetTop - 12), behavior });
+    container.scrollTo({ top: Math.max(0, el.offsetTop - 6), behavior });
     setPage(target);
   }, []);
   goToPageRef.current = goToPage;
@@ -1169,10 +1149,10 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
            because the document's own ink was composed on white. */
         .osler-pdf-reader .pdfViewer .page {
           position: relative;
-          margin: 14px auto;
+          margin: 6px auto;
           background: #fff;
-          border-radius: 6px;
-          box-shadow: 0 1px 2px rgba(0,0,0,.10), 0 12px 32px rgba(0,0,0,.14);
+          border-radius: 4px;
+          box-shadow: 0 1px 2px rgba(0,0,0,.10), 0 6px 18px rgba(0,0,0,.12);
           overflow: hidden;
           flex: none;
         }
@@ -1242,7 +1222,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
           style={{ touchAction: "pan-x pan-y", WebkitOverflowScrolling: "touch" }}
           aria-label={title}
         >
-          <div ref={columnRef} className="relative mx-auto w-fit min-w-full pb-24 pt-14 will-change-transform">
+          <div ref={columnRef} className="relative mx-auto w-fit min-w-full pb-24 pt-1.5 will-change-transform">
             <div className="pdfViewer flex flex-col items-center">
               {pageSizes.map((size, index) => (
                 <div
@@ -1277,9 +1257,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
             colour={activePen.colour}
             weight={activePen.size}
             opacity={activePen.opacity}
-            pressure={activePen.pressure}
-            tilt={activePen.tilt}
-            fingerDraws={fingerDraws}
+            onPinchZoom={(ratio, focal) => applyScale(scaleRef.current * ratio, focal)}
             texts={texts}
             editingText={editingText}
             onPlaceText={placeText}
@@ -1302,17 +1280,36 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
           </div>
         </div>
         {status === "ready" && (
-          <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex items-start justify-between gap-2 px-3">
-            <div className={cn(BAR_MATERIAL, "pointer-events-auto flex items-center gap-0.5 rounded-full px-1.5 py-1")}>
+          <div
+            className="pointer-events-none absolute inset-x-0 z-20 flex items-start justify-between gap-2 px-2"
+            style={{ top: "calc(var(--osler-top-inset, 0px) + 0.5rem)" }}
+          >
+            <div className={cn(BAR_MATERIAL, "pointer-events-auto flex min-w-0 items-center gap-0.5 rounded-full px-1 py-0.5")}>
+              {onBack && (
+                <button
+                  type="button"
+                  onClick={onBack}
+                  aria-label={t("pdfs.reader.back")}
+                  title={t("pdfs.reader.back")}
+                  className="grid size-10 shrink-0 place-items-center rounded-full text-foreground/70 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring rtl:-scale-x-100"
+                >
+                  <ReaderIcon name="back" size={21} />
+                </button>
+              )}
+              {onBack && (
+                <span className="hidden max-w-44 truncate pe-1 text-[13px] font-semibold min-[640px]:block" title={title}>
+                  <bdi>{title}</bdi>
+                </span>
+              )}
               <button
                 type="button"
                 onClick={() => setPanel(panel === "outline" ? "none" : "outline")}
                 aria-pressed={panel === "outline"}
                 aria-label={t("pdf.reader.outline")}
                 title={t("pdf.reader.outline")}
-                className={cn("grid size-8 place-items-center rounded-full outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring", panel === "outline" ? "bg-foreground/[0.09] text-foreground" : "text-foreground/60")}
+                className={cn("grid size-10 place-items-center rounded-full outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring", panel === "outline" ? "bg-foreground/[0.09] text-foreground" : "text-foreground/60")}
               >
-                <ListTree className="size-4" aria-hidden />
+                <ReaderIcon name="outline" size={20} />
               </button>
               <button
                 type="button"
@@ -1320,9 +1317,9 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
                 aria-pressed={panel === "thumbs"}
                 aria-label={t("pdf.reader.thumbnails")}
                 title={t("pdf.reader.thumbnails")}
-                className={cn("grid size-8 place-items-center rounded-full outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring", panel === "thumbs" ? "bg-foreground/[0.09] text-foreground" : "text-foreground/60")}
+                className={cn("hidden size-10 place-items-center rounded-full outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring min-[560px]:grid", panel === "thumbs" ? "bg-foreground/[0.09] text-foreground" : "text-foreground/60")}
               >
-                <LayoutGrid className="size-4" aria-hidden />
+                <ReaderIcon name="pages" size={20} />
               </button>
               <button
                 type="button"
@@ -1330,23 +1327,23 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
                 aria-pressed={panel === "search"}
                 aria-label={t("pdf.reader.search")}
                 title={t("pdf.reader.search")}
-                className={cn("grid size-8 place-items-center rounded-full outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring", panel === "search" ? "bg-foreground/[0.09] text-foreground" : "text-foreground/60")}
+                className={cn("grid size-10 place-items-center rounded-full outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring", panel === "search" ? "bg-foreground/[0.09] text-foreground" : "text-foreground/60")}
               >
-                <Search className="size-4" aria-hidden />
+                <ReaderIcon name="search" size={20} />
               </button>
             </div>
-            <div className={cn(BAR_MATERIAL, "pointer-events-auto flex items-center gap-0.5 rounded-full px-1.5 py-1 text-xs")}>
+            <div className={cn(BAR_MATERIAL, "pointer-events-auto flex shrink-0 items-center gap-0.5 rounded-full px-1 py-0.5 text-xs")}>
               <button
                 type="button"
                 onClick={() => goToPage(Math.max(1, page - 1))}
                 disabled={page <= 1}
                 aria-label={t("pdf.reader.prevPage")}
                 title={t("pdf.reader.prevPage")}
-                className="hidden size-8 place-items-center rounded-full text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30 min-[560px]:grid"
+                className="hidden size-10 place-items-center rounded-full text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30 min-[560px]:grid"
               >
-                <ChevronUp className="size-4" aria-hidden />
+                <ReaderIcon name="chevron-up" size={20} />
               </button>
-              <span className="min-w-14 text-center font-medium tabular-nums text-foreground/70">
+              <span className="min-w-11 text-center font-medium tabular-nums text-foreground/70 min-[560px]:min-w-14">
                 {t("pdf.reader.pageOf", { page, total: pageCount })}
               </span>
               <button
@@ -1355,9 +1352,9 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
                 disabled={page >= pageCount}
                 aria-label={t("pdf.reader.nextPage")}
                 title={t("pdf.reader.nextPage")}
-                className="hidden size-8 place-items-center rounded-full text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30 min-[560px]:grid"
+                className="hidden size-10 place-items-center rounded-full text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30 min-[560px]:grid"
               >
-                <ChevronDown className="size-4" aria-hidden />
+                <ReaderIcon name="chevron-down" size={20} />
               </button>
               <span className="mx-0.5 h-5 w-px bg-border/80" aria-hidden />
               <button
@@ -1365,34 +1362,60 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
                 onClick={() => applyScale(stepZoom(scale, -1))}
                 aria-label={t("pdf.reader.zoomOut")}
                 title={t("pdf.reader.zoomOut")}
-                className="grid size-8 place-items-center rounded-full text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
+                className="grid size-10 place-items-center rounded-full text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <Minus className="size-4" aria-hidden />
+                <ReaderIcon name="minus" size={20} />
               </button>
               <button
                 type="button"
                 onClick={fitToWidth}
                 aria-label={t("pdf.reader.fitWidth")}
                 title={t("pdf.reader.fitWidth")}
-                className="flex h-8 items-center gap-1 rounded-full px-2 font-medium tabular-nums text-foreground/65 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex h-10 items-center gap-1 rounded-full px-2 font-medium tabular-nums text-foreground/65 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <Rows3 className="size-4" aria-hidden />
-                {fitWidth ? t("pdf.reader.fit") : formatPercent(lang, Math.round(scale * 100))}
+                <ReaderIcon name="fit" size={20} />
+                <span className="hidden min-[560px]:inline">
+                  {fitWidth ? t("pdf.reader.fit") : formatPercent(lang, Math.round(scale * 100))}
+                </span>
               </button>
               <button
                 type="button"
                 onClick={() => applyScale(stepZoom(scale, 1))}
                 aria-label={t("pdf.reader.zoomIn")}
                 title={t("pdf.reader.zoomIn")}
-                className="grid size-8 place-items-center rounded-full text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
+                className="grid size-10 place-items-center rounded-full text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <Plus className="size-4" aria-hidden />
+                <ReaderIcon name="plus" size={20} />
               </button>
+              {showFileActions && (
+                <span className="hidden items-center min-[640px]:flex">
+                  <span className="mx-0.5 h-5 w-px bg-border/80" aria-hidden />
+                  <a
+                    href={url}
+                    download
+                    aria-label={t("library.pdfDownload")}
+                    title={t("library.pdfDownload")}
+                    className="grid size-10 place-items-center rounded-full text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <ReaderIcon name="download" size={20} />
+                  </a>
+                  <a
+                    href={url}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label={t("library.pdfOpen")}
+                    title={t("library.pdfOpen")}
+                    className="grid size-10 place-items-center rounded-full text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <ReaderIcon name="external" size={20} />
+                  </a>
+                </span>
+              )}
             </div>
           </div>
         )}
         {status === "ready" && panel !== "none" && (
-          <div className={cn(BAR_MATERIAL, "absolute start-3 top-16 z-20 flex max-h-[calc(100%-9rem)] w-72 max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-[20px]")}>
+          <div className={cn(BAR_MATERIAL, "absolute start-2 top-14 z-20 flex max-h-[calc(100%-8rem)] w-72 max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-[20px]")}>
             {panel === "search" && (
               <div className="border-b border-border/70 p-2.5">
                 <input
@@ -1462,7 +1485,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
           </div>
         )}
         {inkSelection > 0 && (
-          <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center">
+          <div className="pointer-events-none absolute inset-x-0 top-2 z-20 flex justify-center">
             <div className={cn(BAR_MATERIAL, "pointer-events-auto flex items-center gap-1 rounded-full px-2 py-1 text-[13px]")}>
               <span className="px-1.5 tabular-nums text-foreground/65">
                 {t("pdf.reader.selection", { count: inkSelection })}
@@ -1481,7 +1504,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
                 title={t("pdf.reader.selectionClear")}
                 className="grid size-7 place-items-center rounded-full text-foreground/55 outline-none transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <X className="size-3.5" />
+                <ReaderIcon name="close" size={16} />
               </button>
             </div>
           </div>
@@ -1489,7 +1512,6 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
         {status === "ready" && (
           <MarksPanel
             rows={markRows(source, inkMarks, highlights, notes, texts)}
-            ready={marksReady}
             open={marksOpen}
             onToggle={() => setMarksOpen((was) => !was)}
             onJump={goToPage}
@@ -1513,7 +1535,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
             }}
           />
         )}
-        {saveFailed && status === "ready" && (          <div role="status" className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center">
+        {saveFailed && status === "ready" && (          <div role="status" className="pointer-events-none absolute inset-x-0 top-2 z-20 flex justify-center">
             <p className="rounded-full bg-warning-soft px-3 py-1 text-xs font-medium text-warning">
               {t("pdf.reader.saveFailed")}
             </p>
@@ -1540,23 +1562,13 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
           onSettings={patchPen}
           toolColours={{
             pen: toolSettings.pen.colour,
-            chisel: toolSettings.chisel.colour,
-            mono: toolSettings.mono.colour,
             marker: toolSettings.marker.colour,
-            pencil: toolSettings.pencil.colour,
           }}
-          fingerDraws={fingerDraws}
-          onFingerDraws={setFingerDraws}
           onToggleMarks={() => setMarksOpen((was) => !was)}
           canUndo={historyDepth.past > 0}
-          canRedo={historyDepth.future > 0}
           onUndo={undo}
-          onRedo={redo}
           labels={{
             toolbar: t("pdf.reader.toolbar"),
-            add: t("pdf.reader.add"),
-            addText: t("pdf.reader.addText"),
-            addHighlight: t("pdf.reader.addHighlight"),
             marks: t("pdf.reader.marks"),
             customColour: t("pdf.reader.customColour"),
             colours: {
@@ -1568,18 +1580,12 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
               violet: t("pdf.reader.colour.violet"),
             },
             undo: t("pdf.reader.undo"),
-            redo: t("pdf.reader.redo"),
             weight: t("pdf.reader.weight"),
             opacity: t("pdf.reader.opacity"),
-            pressure: t("pdf.reader.pressure"),
-            tilt: t("pdf.reader.tilt"),
-            nibAngle: t("pdf.reader.nibAngle"),
             minimise: t("pdf.reader.minimise"),
             expand: t("pdf.reader.expand"),
             more: t("pdf.reader.more"),
-            notYet: t("pdf.reader.tool.notYet"),
-            finger: t("pdf.reader.finger"),
-            fingerHint: t("pdf.reader.fingerHint"),
+            scrollHint: t("pdf.reader.scrollHint"),
             tools: {
               pen: t("pdf.reader.tool.pen"),
               chisel: t("pdf.reader.tool.chisel"),
