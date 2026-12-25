@@ -131,7 +131,11 @@ export function UserCohortsChecklist({
                 key={cohort.id}
                 data-checklist-cohort={cohort.id}
                 className={cn(
-                  "flex min-h-11 items-center gap-3 rounded-lg border px-3 py-2",
+                  // min-w-0: a grid item's automatic minimum is its content,
+                  // and one long cohort name (nowrap-truncated) otherwise
+                  // widens the whole column past a phone screen, pushing
+                  // the primary radio off the left edge in RTL.
+                  "flex min-h-11 min-w-0 items-center gap-3 rounded-lg border px-3 py-2",
                   isChecked ? "border-primary/40 bg-primary/5" : "border-border bg-background",
                   archivedNew && "opacity-60",
                 )}
@@ -145,7 +149,7 @@ export function UserCohortsChecklist({
                 />
                 <label htmlFor={`cohort-check-${cohort.id}`} className="min-w-0 flex-1 cursor-pointer">
                   <span className="flex flex-wrap items-center gap-1.5">
-                    <span className="truncate text-sm font-medium">{cohort.label}</span>
+                    <span className="min-w-0 truncate text-sm font-medium">{cohort.label}</span>
                     <Badge variant="outline" dir="ltr" style={{ unicodeBidi: "isolate" }}>{cohort.id}</Badge>
                     {cohort.status === "archived" ? (
                       <Badge variant="secondary">{t("admin.cohorts.archived")}</Badge>
