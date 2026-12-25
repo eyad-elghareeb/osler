@@ -112,7 +112,7 @@ export function UserCohortsChecklist({
       onSaved(answer.memberships, answer.cohortId);
     } catch (err) {
       haptic("error");
-      toast({ title: errText(err), variant: "destructive" });
+      toast({ title: t("admin.userDetail.cohorts.save"), description: errText(err), variant: "destructive" });
     } finally {
       setSaving(false);
     }
