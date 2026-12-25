@@ -12,7 +12,7 @@
 import type { Env } from "./env";
 import { now } from "./core";
 import { json } from "./http";
-import { cohortOf } from "./tenant";
+import { cohortOf, semesterScopedBucket } from "./tenant";
 import { FileMeta, mergeFileMetas, metadataForDataFile } from "./backfill-adopt";
 import { OpLedger, ledgerFrom, listingPageCap, opReserve } from "./backfill-scope";
 import { canonicalCacheKey, coalesceScoped, getCacheFlags, memoScopeId, purgePublishedCache, readWorkerConfig, weakEtagFor } from "./caching";
@@ -686,26 +686,28 @@ export const CONTENT_NOT_FOUND_EDGE_TTL_S = 30;
  *  the whole object — can never become one cache entry. Oversized slices are
  *  still SERVED (from R2); they just aren't stored. */
 export const RANGE_CACHE_MAX_BYTES = 32 * 1024 * 1024;
-let memoryCachedContentVersion: { cohort: string; version: string | null; cachedAt: number } | null = null;
+let memoryCachedContentVersion: { scope: string; version: string | null; cachedAt: number } | null = null;
 
 export async function readContentVersion(env: Env): Promise<string | null> {
   if (!env.CONTENT) return null;
   const now = Date.now();
-  // Keyed by cohort: the stamp lives under the cohort's own prefix, so one
-  // memo per isolate would hand 2027 the version 2026 just published.
-  const cohort = env.COHORT ?? DEFAULT_COHORT;
-  if (memoryCachedContentVersion && memoryCachedContentVersion.cohort === cohort && now - memoryCachedContentVersion.cachedAt < 10_000) {
+  // Keyed by cohort AND semester: the stamp lives under the scope's own
+  // prefix, so one memo per isolate would hand 2027 the version 2026
+  // just published — and a semester publish would move the batch stamp
+  // every other semester polls.
+  const cohort = `${env.COHORT ?? DEFAULT_COHORT}/${env.SEMESTER ?? ""}`;
+  if (memoryCachedContentVersion && memoryCachedContentVersion.scope === cohort && now - memoryCachedContentVersion.cachedAt < 10_000) {
     return memoryCachedContentVersion.version;
   }
   try {
     const obj = await env.CONTENT.get(CONTENT_VERSION_KEY);
     if (!obj) {
-      memoryCachedContentVersion = { cohort, version: null, cachedAt: now };
+      memoryCachedContentVersion = { scope: cohort, version: null, cachedAt: now };
       return null;
     }
     const parsed = JSON.parse(await obj.text()) as { version?: unknown };
     const ver = typeof parsed.version === "string" ? parsed.version : null;
-    memoryCachedContentVersion = { cohort, version: ver, cachedAt: now };
+    memoryCachedContentVersion = { scope: cohort, version: ver, cachedAt: now };
     return ver;
   } catch {
     return null;
@@ -720,7 +722,7 @@ export async function readContentVersion(env: Env): Promise<string | null> {
  *  safety net when either mechanism is unavailable. */
 async function bumpContentVersion(env: Env): Promise<string> {
   const version = `${Date.now()}`;
-  memoryCachedContentVersion = { cohort: env.COHORT ?? DEFAULT_COHORT, version, cachedAt: Date.now() };
+  memoryCachedContentVersion = { scope: `${env.COHORT ?? DEFAULT_COHORT}/${env.SEMESTER ?? ""}`, version, cachedAt: Date.now() };
   if (!env.CONTENT) return version;
   try {
     await env.CONTENT.put(CONTENT_VERSION_KEY, JSON.stringify({ version, updatedAt: Date.now() }), {
@@ -753,9 +755,20 @@ async function propagateContentVersion(env: Env, version: string): Promise<void>
 async function pokeContentVersion(env: Env, version: string): Promise<void> {
   if (!env.USER_SYNC_HUB || !env.DB) return;
   try {
+    // Membership, not home batch: a student active in a group cohort
+    // whose account lives in batch 61 must still hear that the group's
+    // content moved. The legacy home-cohort clause stays for accounts
+    // with no membership row (pre-multi-membership instances).
     const active = await env.DB.prepare(
-      "SELECT DISTINCT s.user_id FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.revoked_at IS NULL AND s.expires_at > ? AND u.cohort_id = ? LIMIT ?",
-    ).bind(Date.now(), cohortOf(env), MAX_REALTIME_POKE_FANOUT).all<{ user_id: string }>();
+      `SELECT DISTINCT s.user_id FROM sessions s JOIN users u ON u.id = s.user_id
+        WHERE s.revoked_at IS NULL AND s.expires_at > ?
+          AND (u.cohort_id = ? OR EXISTS (
+            SELECT 1 FROM user_cohorts uc WHERE uc.user_id = u.id AND uc.cohort_id = ? AND uc.left_at IS NULL))
+        LIMIT ?`,
+    ).bind(Date.now(), cohortOf(env), cohortOf(env), MAX_REALTIME_POKE_FANOUT).all<{ user_id: string }>()
+      .catch(() => env.DB.prepare(
+        "SELECT DISTINCT s.user_id FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.revoked_at IS NULL AND s.expires_at > ? AND u.cohort_id = ? LIMIT ?",
+      ).bind(Date.now(), cohortOf(env), MAX_REALTIME_POKE_FANOUT).all<{ user_id: string }>());
     const ids = (active.results ?? []).map((row) => row.user_id).filter(Boolean);
     // Bound each stub RPC: allSettled waits for the slowest, so without a
     // timeout one hung Durable Object would stall an admin publish response.
@@ -949,6 +962,52 @@ export function applyFolderWeights(roots: any[]): void {
     for (const child of children) walk(child, effective);
   };
   for (const root of roots) walk(root, 0);
+}
+
+/**
+ * A batch-wide manifest write fans out to the cohort's semesters.
+ *
+ * A semester manifest merges the batch-wide objects when IT regenerates,
+ * but a batch-wide publish/withdraw only regenerated the batch manifest:
+ * semester readers kept a stale tree — a new batch pack invisible, a
+ * withdrawn one still listed (its bytes gone, its title present). Each
+ * semester's category is regenerated from the batch bucket view: writes
+ * and listings land under `s/<semester>/`, reads fall back to batch-wide,
+ * exactly the env a semester-scoped request would have carried. Bounded
+ * by the cohort's semester count (a handful); a semester that fails is
+ * logged and skipped, never failing the publish that already landed.
+ * The semester env prevents recursion (SEMESTER is set).
+ */
+async function fanOutManifestToSemesters(env: Env, category: string): Promise<void> {
+  if (env.SEMESTER || !env.COHORT || !env.CONTENT || !env.DB) return;
+  let semesters: string[] = [];
+  try {
+    const rows = await env.DB.prepare("SELECT id FROM semesters WHERE cohort_id = ? ORDER BY sort_order, id")
+      .bind(env.COHORT).all<{ id: string }>();
+    semesters = (rows.results ?? []).map((row) => row.id).filter(Boolean);
+  } catch {
+    return; // no registry (pre-cohort instance): nothing to fan out to
+  }
+  for (const semesterId of semesters) {
+    try {
+      // Only a semester that HAS a manifest can be stale: without one,
+      // its readers fall back to the batch manifest this write just
+      // updated. The head check keeps a batch publish from paying a
+      // full category listing per semester on cohorts that never
+      // publish semester content.
+      const existing = await env.CONTENT.head(`s/${semesterId}/content-manifests/${category}/manifest.json`);
+      if (!existing) continue;
+      const semesterEnv: Env = {
+        ...env,
+        SEMESTER: semesterId,
+        CONTENT: semesterScopedBucket(env.CONTENT, "", `s/${semesterId}/`),
+        CONTENT_SHARED: env.CONTENT,
+      };
+      await regenerateManifestForCategory(semesterEnv, category);
+    } catch (e) {
+      console.error(`semester manifest fanout failed (${env.COHORT}/${semesterId}/${category}):`, e);
+    }
+  }
 }
 
 export async function regenerateManifestForCategory(env: Env, category: string, ledger?: OpLedger): Promise<any> {
@@ -1247,6 +1306,7 @@ export async function regenerateManifestForCategory(env: Env, category: string, 
   await env.CONTENT.put(`content-manifests/${category}/manifest.json`, JSON.stringify(manifest, null, 2), {
     httpMetadata: { contentType: "application/json" },
   });
+  await fanOutManifestToSemesters(env, category);
   // New manifest is durable — now it is safe to evict old entries and poke.
   await propagateContentVersion(env, manifest.version);
   // Hand the new tree to the search index, exactly as persistManifestTree
@@ -1817,6 +1877,7 @@ export async function persistManifestTree(env: Env, category: string, flatNodes:
   await env.CONTENT.put(manifestKey, JSON.stringify(updatedManifest, null, 2), {
     httpMetadata: { contentType: "application/json" },
   });
+  await fanOutManifestToSemesters(env, category);
   await propagateContentVersion(env, updatedManifest.version);
   // Any manifest change is a content change, and this is the one place every
   // publish, unpublish, rename, delete, adopt and backfill passes through.

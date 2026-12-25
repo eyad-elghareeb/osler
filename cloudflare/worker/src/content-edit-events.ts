@@ -34,6 +34,15 @@ function editCohort(env: any): string {
   return raw || DEFAULT_COHORT;
 }
 
+/** The semester a feed row belongs to, or null for a batch-wide publish.
+ *  A semester publish names its pack title and changed stems; serving it
+ *  to the batch's other semesters leaked another semester's content and
+ *  alerted students about a pack they do not have. */
+function editSemester(env: any): string | null {
+  const raw = typeof env?.SEMESTER === "string" ? env.SEMESTER.trim() : "";
+  return raw || null;
+}
+
 export interface QuestionEdit {
   qid: string;
   /** First ~160 chars of the question, for the notification row. */
@@ -321,22 +330,32 @@ export async function recordContentEditEvent(
   },
 ): Promise<void> {
   try {
-    await env.DB.prepare(
-      `INSERT INTO content_edit_events
-        (pack_uid, pack_title, category, content_version, changes_json, changed_total, created_at, cohort_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-      .bind(
-        input.packUid,
-        input.packTitle,
-        input.category,
-        input.contentVersion,
-        JSON.stringify(capEdits(input.edits)),
-        input.changedTotal,
-        Date.now(),
-        editCohort(env),
-      )
-      .run();
+    const values = [
+      input.packUid,
+      input.packTitle,
+      input.category,
+      input.contentVersion,
+      JSON.stringify(capEdits(input.edits)),
+      input.changedTotal,
+      Date.now(),
+      editCohort(env),
+    ];
+    try {
+      await env.DB.prepare(
+        `INSERT INTO content_edit_events
+          (pack_uid, pack_title, category, content_version, changes_json, changed_total, created_at, cohort_id, semester_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(...values, editSemester(env)).run();
+    } catch (e) {
+      // Pre-0060 database: no semester column yet. The row is written
+      // batch-wide, exactly as before the column existed.
+      if (!/no such column/i.test(String((e as Error)?.message ?? e))) throw e;
+      await env.DB.prepare(
+        `INSERT INTO content_edit_events
+          (pack_uid, pack_title, category, content_version, changes_json, changed_total, created_at, cohort_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(...values).run();
+    }
     await env.DB.prepare(
       `DELETE FROM content_edit_events
         WHERE id <= (SELECT COALESCE(MAX(id), 0) - ${MAX_STORED_EVENTS} FROM content_edit_events)`,
@@ -358,13 +377,32 @@ export async function listContentEditEvents(
     // MAX(id) would also make another cohort's publish look like "something
     // changed" to a reader whose own feed did not move.
     const cohort = editCohort(env);
-    const max = await env.DB.prepare("SELECT MAX(id) AS id FROM content_edit_events WHERE cohort_id = ?").bind(cohort).first<{ id: number | null }>();
+    const semester = editSemester(env);
+    // Visible = batch-wide rows plus this semester's own; a reader with
+    // no semester resolved sees batch-wide only (the announcements rule).
+    const visible = semester ? "(semester_id IS NULL OR semester_id = ?)" : "semester_id IS NULL";
+    const scopeBinds = semester ? [semester] : [];
+    let max: { id: number | null } | null;
+    try {
+      max = await env.DB.prepare(`SELECT MAX(id) AS id FROM content_edit_events WHERE cohort_id = ? AND ${visible}`)
+        .bind(cohort, ...scopeBinds).first<{ id: number | null }>();
+    } catch (e) {
+      if (!/no such column/i.test(String((e as Error)?.message ?? e))) throw e;
+      // Pre-0060: every row is batch-wide by construction.
+      max = await env.DB.prepare("SELECT MAX(id) AS id FROM content_edit_events WHERE cohort_id = ?").bind(cohort).first<{ id: number | null }>();
+      const latestId = max?.id ?? since;
+      if (latestId <= since) return { events: [], latestId: since, unchanged: true };
+      const rows = await env.DB.prepare(
+        "SELECT * FROM content_edit_events WHERE id > ? AND cohort_id = ? ORDER BY id ASC LIMIT ?",
+      ).bind(since, cohort, MAX_LIST).all<ContentEditEventRow>();
+      return { events: rows.results ?? [], latestId, unchanged: false };
+    }
     const latestId = max?.id ?? since;
     if (latestId <= since) return { events: [], latestId: since, unchanged: true };
     const rows = await env.DB.prepare(
-      "SELECT * FROM content_edit_events WHERE id > ? AND cohort_id = ? ORDER BY id ASC LIMIT ?",
+      `SELECT * FROM content_edit_events WHERE id > ? AND cohort_id = ? AND ${visible} ORDER BY id ASC LIMIT ?`,
     )
-      .bind(since, cohort, MAX_LIST)
+      .bind(since, cohort, ...scopeBinds, MAX_LIST)
       .all<ContentEditEventRow>();
     return { events: rows.results ?? [], latestId, unchanged: false };
   } catch {

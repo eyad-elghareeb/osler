@@ -261,6 +261,15 @@ export interface EntitlementRow {
   subject_id: string;
   kind: "plan" | "pack";
   item_key: string;
+  /** The batch this grant was sold for, or null for a legacy/instance-wide
+   *  grant. A scoped grant resolves only while the reader acts in that
+   *  cohort: the same pack id published by another batch (or a group
+   *  cohort) is different content and a purchase in one must not open it
+   *  in the other. Null keeps every pre-0060 grant working everywhere. */
+  cohort_id?: string | null;
+  /** The semester inside `cohort_id`, or null for the whole batch. A
+   *  semester grant resolves only in that semester's scope. */
+  semester_id?: string | null;
   source: string;
   note: string | null;
   granted_by: string | null;
@@ -388,21 +397,50 @@ export function voiceLimitsForPlan(
 /* ─────────────────────────────── storage ─────────────────────────────────── */
 
 /**
- * Every live grant that could affect this person: their own, plus their
- * cohort's. One statement, because this runs on request paths that already
- * make a D1 read.
+ * Every live grant that could affect this person in the scope they are
+ * acting in: their own, plus that cohort's, narrowed to grants sold for
+ * this cohort/semester (or sold instance-wide, cohort_id/semester_id
+ * NULL — every grant written before migration 0060). One statement,
+ * because this runs on request paths that already make a D1 read.
+ *
+ * The scope is the RESOLVED request scope (env.COHORT/env.SEMESTER), not
+ * the account's home batch: a student deep-linking into a group cohort
+ * they belong to, or switched into it, is judged by that cohort's
+ * grants — never by their primary batch's, which would both leak the
+ * primary's cohort grant into the group and refuse the group's own.
  */
-export async function readEntitlementsForUser(db: D1Database, userId: string, cohortId: string | null): Promise<EntitlementRow[]> {
+export async function readEntitlementsForUser(
+  db: D1Database,
+  userId: string,
+  cohortId: string | null,
+  semesterId?: string | null,
+): Promise<EntitlementRow[]> {
   const cohort = (cohortId ?? "").trim();
-  const rows = await db
-    .prepare(
-      "SELECT * FROM entitlements WHERE revoked_at IS NULL AND (subject_type = 'user' AND subject_id = ?" +
-        (cohort ? " OR (subject_type = 'cohort' AND subject_id = ?)" : "") +
-        ")",
-    )
-    .bind(...(cohort ? [userId, cohort] : [userId]))
-    .all<EntitlementRow>();
-  return rows.results ?? [];
+  const semester = (semesterId ?? "").trim();
+  const subject = "(subject_type = 'user' AND subject_id = ?" +
+    (cohort ? " OR (subject_type = 'cohort' AND subject_id = ?)" : "") + ")";
+  const binds = cohort ? [userId, cohort] : [userId];
+  try {
+    const rows = await db
+      .prepare(
+        `SELECT * FROM entitlements WHERE revoked_at IS NULL AND ${subject}` +
+          " AND (cohort_id IS NULL OR cohort_id = ?)" +
+          " AND (semester_id IS NULL OR semester_id = ?)",
+      )
+      .bind(...binds, cohort, semester)
+      .all<EntitlementRow>();
+    return rows.results ?? [];
+  } catch (error) {
+    // A database that has not applied 0060 has no scope columns; every
+    // grant there is instance-wide by construction, so the legacy read
+    // is the same answer. Any other failure propagates.
+    if (!/no such column/i.test(error instanceof Error ? error.message : String(error))) throw error;
+    const rows = await db
+      .prepare(`SELECT * FROM entitlements WHERE revoked_at IS NULL AND ${subject}`)
+      .bind(...binds)
+      .all<EntitlementRow>();
+    return rows.results ?? [];
+  }
 }
 
 export interface GrantInput {
@@ -410,9 +448,15 @@ export interface GrantInput {
   subjectId: string;
   kind: "plan" | "pack";
   itemKey: string;
+  /** Cohort the grant is sold for; null = instance-wide (legacy shape). */
+  cohortId: string | null;
+  /** Semester inside cohortId; null = the whole batch. */
+  semesterId: string | null;
   note: string | null;
   expiresAt: number | null;
 }
+
+const SCOPE_SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 export const MAX_GRANT_DAYS = 730;
 
@@ -439,7 +483,25 @@ export function parseGrant(body: unknown, billing: BillingSettings, nowMs: numbe
     expiresAt = nowMs + Math.floor(days * 86_400_000);
   }
   const note = text(raw.note, 200) || null;
-  return { ok: true, value: { subjectType, subjectId, kind, itemKey, note, expiresAt } };
+  // Optional scope: the batch/semester this grant was sold for. A cohort
+  // subject IS its scope, so a cohort grant's cohort is the subject
+  // itself unless the admin narrows it to one semester of it. Slugs only;
+  // the route additionally checks the pair against the registry.
+  const cohortRaw = text(raw.cohortId, 63).toLowerCase();
+  const semesterRaw = text(raw.semesterId, 63).toLowerCase();
+  if (cohortRaw && !SCOPE_SLUG.test(cohortRaw)) return { ok: false, error: "cohortId must be a cohort slug" };
+  if (semesterRaw && !SCOPE_SLUG.test(semesterRaw)) return { ok: false, error: "semesterId must be a semester slug" };
+  if (subjectType === "cohort" && cohortRaw && cohortRaw !== subjectId.toLowerCase()) {
+    return { ok: false, error: "cohortId must match the cohort subject" };
+  }
+  // A cohort subject needs no cohort_id: the subject filter already
+  // scopes it to that batch, and leaving it null keeps the grant
+  // writable on a pre-0060 database. semesterId still narrows it.
+  const cohortId = cohortRaw || null;
+  return {
+    ok: true,
+    value: { subjectType, subjectId, kind, itemKey, cohortId, semesterId: semesterRaw || null, note, expiresAt },
+  };
 }
 
 /**
@@ -456,10 +518,46 @@ export async function grantEntitlement(
   input: GrantInput,
   meta: { id: string; actorId: string; source?: string; nowMs: number },
 ): Promise<{ id: string; extended: boolean }> {
-  const existing = await db
-    .prepare("SELECT id FROM entitlements WHERE subject_type = ? AND subject_id = ? AND kind = ? AND item_key = ? AND revoked_at IS NULL")
-    .bind(input.subjectType, input.subjectId, input.kind, input.itemKey)
-    .first<{ id: string }>();
+  // The live-row identity includes the scope: the same pack sold for two
+  // batches is two purchases, and extending one must not move the other.
+  const scoped = async (): Promise<{ id: string } | null> =>
+    db
+      .prepare(
+        "SELECT id FROM entitlements WHERE subject_type = ? AND subject_id = ? AND kind = ? AND item_key = ?" +
+          " AND COALESCE(cohort_id, '') = ? AND COALESCE(semester_id, '') = ? AND revoked_at IS NULL",
+      )
+      .bind(input.subjectType, input.subjectId, input.kind, input.itemKey, input.cohortId ?? "", input.semesterId ?? "")
+      .first<{ id: string }>();
+  let existing: { id: string } | null;
+  try {
+    existing = await scoped();
+  } catch (error) {
+    if (!/no such column/i.test(error instanceof Error ? error.message : String(error))) throw error;
+    // Pre-0060 database: no scope columns, and a scoped grant cannot be
+    // recorded as scoped. Refuse a scoped grant rather than silently
+    // widening it instance-wide; an unscoped one writes as before.
+    if (input.cohortId || input.semesterId) {
+      throw new Error("entitlement scope needs migration 0060");
+    }
+    existing = await db
+      .prepare("SELECT id FROM entitlements WHERE subject_type = ? AND subject_id = ? AND kind = ? AND item_key = ? AND revoked_at IS NULL")
+      .bind(input.subjectType, input.subjectId, input.kind, input.itemKey)
+      .first<{ id: string }>();
+    if (existing) {
+      await db
+        .prepare("UPDATE entitlements SET expires_at = ?, granted_by = ?, granted_at = ?, note = ? WHERE id = ?")
+        .bind(input.expiresAt, meta.actorId, meta.nowMs, input.note, existing.id)
+        .run();
+      return { id: existing.id, extended: true };
+    }
+    await db
+      .prepare(
+        "INSERT INTO entitlements (id, subject_type, subject_id, kind, item_key, source, note, granted_by, granted_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      )
+      .bind(meta.id, input.subjectType, input.subjectId, input.kind, input.itemKey, meta.source ?? "manual", input.note, meta.actorId, meta.nowMs, input.expiresAt)
+      .run();
+    return { id: meta.id, extended: false };
+  }
   if (existing) {
     await db
       .prepare("UPDATE entitlements SET expires_at = ?, granted_by = ?, granted_at = ?, note = ? WHERE id = ?")
@@ -469,9 +567,9 @@ export async function grantEntitlement(
   }
   await db
     .prepare(
-      "INSERT INTO entitlements (id, subject_type, subject_id, kind, item_key, source, note, granted_by, granted_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO entitlements (id, subject_type, subject_id, kind, item_key, cohort_id, semester_id, source, note, granted_by, granted_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(meta.id, input.subjectType, input.subjectId, input.kind, input.itemKey, meta.source ?? "manual", input.note, meta.actorId, meta.nowMs, input.expiresAt)
+    .bind(meta.id, input.subjectType, input.subjectId, input.kind, input.itemKey, input.cohortId, input.semesterId, meta.source ?? "manual", input.note, meta.actorId, meta.nowMs, input.expiresAt)
     .run();
   return { id: meta.id, extended: false };
 }

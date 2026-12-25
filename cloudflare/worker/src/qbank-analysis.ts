@@ -83,6 +83,7 @@ export interface AnalysisCtx {
   origin: string;
   log: any;
   isAdmin: boolean;
+  actorBatches?: string[] | null;
   userId: string | null;
   json: (payload: unknown, status?: number, origin?: string, log?: any) => Response;
   readJson: (req: Request) => Promise<any>;
@@ -419,8 +420,9 @@ async function loadRun(env: any, id: string): Promise<RunRow | null> {
  * and gets "not found" rather than "forbidden", which would confirm the id.
  */
 async function loadRunInScope(env: any, id: string, scope: CohortScope): Promise<RunRow | null> {
-  const sql = "SELECT r.* FROM qbank_analysis_runs r JOIN question_banks b ON b.id = r.bank_id WHERE r.id = ?" + (scope.all ? "" : " AND b.cohort_id = ?");
-  const stmt = scope.all ? env.DB.prepare(sql).bind(id) : env.DB.prepare(sql).bind(id, scope.cohort);
+  const clause = scope.all ? "" : scope.batches ? ` AND b.cohort_id IN (${scope.batches.map(() => "?").join(", ") || "NULL"})` : " AND b.cohort_id = ?";
+  const sql = "SELECT r.* FROM qbank_analysis_runs r JOIN question_banks b ON b.id = r.bank_id WHERE r.id = ?" + clause;
+  const stmt = env.DB.prepare(sql).bind(id, ...(scope.all ? [] : scope.batches ?? [scope.cohort]));
   const row = await stmt.first();
   return (row as RunRow | null) ?? null;
 }

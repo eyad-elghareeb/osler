@@ -43,6 +43,7 @@ export const CROSS_COHORT_ADMIN_READS = [
   "/v1/admin/users",
   "/v1/admin/invites",
   "/v1/admin/exams",
+  "/v1/admin/staff-grants",
 ] as const;
 
 /** Reads scoped to the cohort the request's host resolved to, parameter or not. */

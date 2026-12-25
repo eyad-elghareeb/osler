@@ -57,6 +57,8 @@ export interface QuestionBankCtx {
   origin: string;
   log: any;
   isAdmin: boolean;
+  /** Batches the actor may administer; null = global. */
+  actorBatches?: string[] | null;
   userId: string | null;
   json: (payload: unknown, status?: number, origin?: string, log?: any) => Response;
   readJson: (req: Request) => Promise<any>;
@@ -118,7 +120,7 @@ export const QUESTION_BANK_STATUSES = ["draft", "open", "closed"] as const;
  * error: the fallback is the restrictive one, so a typo narrows a view instead
  * of widening it.
  */
-export interface CohortScope { all: boolean; cohort: string; clause: string; params: string[] }
+export interface CohortScope { all: boolean; cohort: string; clause: string; params: string[]; batches?: string[] | null; mine?: boolean }
 
 /**
  * Which cohort a question-bank request may see.
@@ -133,18 +135,31 @@ export interface CohortScope { all: boolean; cohort: string; clause: string; par
  * this safe is the role, not the scope: only isAdmin reaches these routes at all
  * (see handleQuestionBankRoutes), and content_admin does not.
  */
-export function bankCohortScope(ctx: { cohort: string; cohortDefault: string; url: URL }, requested?: string | null): CohortScope {
+export function bankCohortScope(ctx: { cohort: string; cohortDefault: string; url: URL; actorBatches?: string[] | null }, requested?: string | null): CohortScope {
   const raw = typeof requested === "string" ? requested.trim().toLowerCase() : "";
   const fallback = normalizeCohort(ctx.cohort) ?? normalizeCohort(ctx.cohortDefault) ?? "default";
+  const batches = ctx.actorBatches ?? null;
+  if (batches) {
+    // Scoped actor: "all" means all of MY batches; another batch narrows to
+    // nothing (by-id reads then 404, never leaking existence).
+    if (!raw || raw === "all") {
+      return { all: false, cohort: fallback, clause: ` AND cohort_id IN (${batches.map(() => "?").join(", ") || "NULL"})`, params: [...batches], batches, mine: true };
+    }
+    const cohort = normalizeCohort(raw) ?? fallback;
+    if (!batches.includes(cohort)) return { all: false, cohort, clause: " AND 1 = 0", params: [], batches };
+    return { all: false, cohort, clause: " AND cohort_id = ?", params: [cohort], batches };
+  }
   if (raw === "all") return { all: true, cohort: fallback, clause: "", params: [] };
   const cohort = normalizeCohort(raw) ?? fallback;
   return { all: false, cohort, clause: " AND cohort_id = ?", params: [cohort] };
 }
 
 /** True when a loaded row may be read or changed under this scope. */
-export function rowInScope(row: { cohort_id?: string | null }, scope: { all: boolean; cohort: string }): boolean {
+export function rowInScope(row: { cohort_id?: string | null }, scope: { all: boolean; cohort: string; batches?: string[] | null; mine?: boolean }): boolean {
+  const rowCohort = normalizeCohort(row.cohort_id) ?? "default";
+  if (scope.batches) return scope.batches.includes(rowCohort) && (!!scope.mine || rowCohort === scope.cohort);
   if (scope.all) return true;
-  return (normalizeCohort(row.cohort_id) ?? "default") === scope.cohort;
+  return rowCohort === scope.cohort;
 }
 
 export function availableD1Bindings(env: any): string[] {

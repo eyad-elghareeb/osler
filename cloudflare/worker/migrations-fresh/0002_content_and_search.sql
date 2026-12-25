@@ -274,6 +274,10 @@ CREATE TABLE entitlements (
   subject_id   TEXT NOT NULL,
   kind         TEXT NOT NULL CHECK (kind IN ('plan', 'pack')),
   item_key     TEXT NOT NULL CHECK (length(item_key) > 0),
+  -- The cohort/semester the grant was sold for; NULL = instance-wide
+  -- (the legacy shape). A scoped grant resolves only in that scope.
+  cohort_id    TEXT REFERENCES cohorts(id) ON DELETE RESTRICT,
+  semester_id  TEXT,
   source       TEXT NOT NULL DEFAULT 'manual'
                CHECK (source IN ('manual', 'invite', 'purchase', 'import')),
   note         TEXT,
@@ -286,7 +290,7 @@ CREATE TABLE entitlements (
 CREATE INDEX entitlements_subject ON entitlements(subject_type, subject_id, kind);
 CREATE INDEX entitlements_item ON entitlements(kind, item_key);
 CREATE UNIQUE INDEX entitlements_live_unique
-  ON entitlements(subject_type, subject_id, kind, item_key)
+  ON entitlements(subject_type, subject_id, kind, item_key, COALESCE(cohort_id, ''), COALESCE(semester_id, ''))
   WHERE revoked_at IS NULL;
 
 CREATE TRIGGER entitlements_subject_exists

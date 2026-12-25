@@ -68,6 +68,8 @@ export function BillingPanel() {
   const [planId, setPlanId] = React.useState("");
   const [packId, setPackId] = React.useState("");
   const [days, setDays] = React.useState("");
+  const [grantCohort, setGrantCohort] = React.useState("");
+  const [grantSemester, setGrantSemester] = React.useState("");
   const [note, setNote] = React.useState("");
   const [granting, setGranting] = React.useState(false);
 
@@ -132,6 +134,8 @@ export function BillingPanel() {
         kind,
         ...(kind === "plan" ? { planId } : { packId: packId.trim() }),
         ...(parsedDays && Number.isFinite(parsedDays) ? { expiresInDays: parsedDays } : {}),
+        ...(subjectType === "user" && grantCohort.trim() ? { cohortId: grantCohort.trim().toLowerCase() } : {}),
+        ...(grantSemester.trim() ? { semesterId: grantSemester.trim() } : {}),
         note: note.trim() || null,
       });
       toast({ title: t("admin.billing.grant.granted") });
@@ -431,6 +435,17 @@ export function BillingPanel() {
             <Label htmlFor="grant-days">{t("admin.billing.grant.days")}</Label>
             <Input id="grant-days" inputMode="numeric" value={days} onChange={(event) => setDays(event.target.value)} />
           </div>
+          {subjectType === "user" ? (
+            <div className="space-y-1">
+              <Label htmlFor="grant-cohort">{t("admin.billing.grant.cohortScope")}</Label>
+              <Input id="grant-cohort" value={grantCohort} placeholder="61" onChange={(event) => setGrantCohort(event.target.value)} />
+            </div>
+          ) : null}
+          <div className="space-y-1">
+            <Label htmlFor="grant-semester">{t("admin.billing.grant.semesterScope")}</Label>
+            <Input id="grant-semester" value={grantSemester} placeholder="61-s10" onChange={(event) => setGrantSemester(event.target.value)} />
+          </div>
+          <p className="text-xs text-muted-foreground sm:col-span-2">{t("admin.billing.grant.scopeHint")}</p>
           <div className="space-y-1">
             <Label htmlFor="grant-note">{t("admin.billing.grant.note")}</Label>
             <Input id="grant-note" value={note} onChange={(event) => setNote(event.target.value)} />
@@ -499,6 +514,9 @@ export function BillingPanel() {
                           {entry.kind === "plan" ? t("admin.billing.grant.plan") : t("admin.billing.grant.pack")}
                           {" · "}
                           {entry.expires_at ? formatDate(entry.expires_at, lang) : t("admin.billing.access.noExpiry")}
+                          {entry.cohort_id || entry.semester_id
+                            ? ` · ${t("admin.billing.access.scope")}: ${[entry.cohort_id, entry.semester_id].filter(Boolean).join(" / ")}`
+                            : ""}
                         </span>
                         {entry.note ? <span className="block text-xs text-muted-foreground">{entry.note}</span> : null}
                       </span>

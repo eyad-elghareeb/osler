@@ -737,7 +737,7 @@ export async function syncGeminiKeyFromCloud(): Promise<void> {
     if (syncBlockedByAccountConflict(readLocal("osler-last-cloud-user-id"), session.user.id)) return;
     const apiUrl = resolvedApiUrl();
     if (!apiUrl) return;
-    const res = await fetch(`${apiUrl}/v1/account/gemini-key`, {
+    const res = await fetch(`${apiUrl}${scopedPath("/v1/account/gemini-key")}`, {
       headers: { authorization: `Bearer ${session.token}` },
     });
     if (!res.ok) return;

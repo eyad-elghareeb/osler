@@ -1,4 +1,5 @@
 import { readCloudSession, resolvedApiUrl } from "./cloud";
+import { scopedPath } from "./scope-path";
 import {
   chatRequestBody,
   deltaFromLine,
@@ -47,7 +48,7 @@ export async function instanceAiReady(): Promise<boolean> {
   if (!base || !session?.token) return false;
   if (availability && Date.now() - availability.at < AVAILABILITY_TTL_MS) return availability.ready;
   try {
-    const res = await fetch(`${base}/v1/ai/keys`, {
+    const res = await fetch(`${base}${scopedPath("/v1/ai/keys")}`, {
       headers: { authorization: `Bearer ${session.token}` },
     });
     if (!res.ok) {
@@ -75,7 +76,7 @@ export async function streamInstanceChat(call: InstanceChatCall): Promise<string
   const session = readCloudSession();
   if (!base || !session?.token) throw new InstanceChatRefusal(instanceErrorFromResponse(403, { code: "ai_off" }));
 
-  const res = await fetch(`${base}/v1/ai/chat`, {
+  const res = await fetch(`${base}${scopedPath("/v1/ai/chat")}`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${session.token}` },
     body: JSON.stringify(chatRequestBody(call.feature, call.messages)),
