@@ -1,6 +1,6 @@
 import * as React from "react";
 import { m as Motion } from "framer-motion";
-import { Check, X, Timer, Eye } from "lucide-react";
+import { Check, X, Timer, Eye, Loader2 } from "lucide-react";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { type WrittenDraft } from "@/lib/osler/storage";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
@@ -555,6 +555,15 @@ export function QuestionContent({
           accurate for any question index.
           Spacing: mt-3 (tight, not mt-6), border-t border-border
           (soft separator), py-3 sm:py-4 (compact on mobile). */}
+      {interactive && !qSubmitted && session.d1Grading?.[qIdx] && (
+        <div className="mt-3 border-t border-border bg-muted/20 py-3 sm:py-4 px-4 sm:px-6 lg:px-8 -me-1 rounded-lg" role="status" aria-live="polite">
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+            {t("qbank.banks.grading")}
+          </div>
+        </div>
+      )}
+
       {interactive && qSubmitted && !useSplitExplanation && (
         <div className="mt-3 border-t border-border bg-muted/20 py-3 sm:py-4 px-4 sm:px-6 lg:px-8 -me-1 rounded-lg">
           <div className={contentAlignClass}>

@@ -91,6 +91,10 @@ export interface QuestionBankCtx {
    *  for a guest credential: guests hold no grants. Distinct from userId,
    *  which keys a guest's tally as `guest:<aid>`. */
   entitlementUserId?: string | null;
+  /** Defer advisory work past the response (the daily ingest counter bump
+   *  on the answer hot path). Absent in tests: the bump is awaited there so
+   *  assertions on the counter stay deterministic. */
+  waitUntil?: (promise: Promise<unknown>) => void;
   /** The semester half of the resolved scope, for scoped grants. */
   entitlementSemester?: string | null;
   /** The cohort entitlement rows are read for (the session's active batch). */
@@ -1326,12 +1330,21 @@ async function answerQuestion(ctx: QuestionBankCtx, id: string): Promise<Respons
   if (ctx.userId && !rateLimitUser(ctx.userId, "bank_answer_user")) {
     return ctx.json({ error: "Too many requests" }, 429, ctx.origin, ctx.log);
   }
-  if (!(await dailyWriteCountOk(ctx.env, "ingest", planLimits().ingestDailyWriteCap))) {
-    return ctx.json({ error: "Daily ingest limit reached", code: "ingest_daily_cap" }, 429, ctx.origin, ctx.log);
-  }
   const db = questionBankDb(ctx.env, "DB");
   if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
-  const bank = await db.prepare("SELECT * FROM question_banks WHERE id = ? AND status = 'open'").bind(id).first<QuestionBankRow>();
+  // Autosubmit grades on the tap, so this route is latency-critical: the
+  // daily-cap read, the registry row and the body parse are independent
+  // and run together instead of as three sequential round-trips. The cap
+  // is only READ here — the bump still happens after a graded answer, so
+  // a refused (unentitled/invalid) answer spends nothing.
+  const [ingestOk, bank, body] = await Promise.all([
+    dailyWriteCountOk(ctx.env, "ingest", planLimits().ingestDailyWriteCap),
+    db.prepare("SELECT * FROM question_banks WHERE id = ? AND status = 'open'").bind(id).first<QuestionBankRow>(),
+    ctx.readJson(ctx.request).catch(() => ({})),
+  ]);
+  if (!ingestOk) {
+    return ctx.json({ error: "Daily ingest limit reached", code: "ingest_daily_cap" }, 429, ctx.origin, ctx.log);
+  }
   if (!bank || !rowInScope(bank, bankCohortScope(ctx)) || !bankVisibleToSemester(bank, ctx)) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
   // Before any grading or attempt write: an unentitled answer must not
   // reach the answer key, and must not spend the daily ingest cap either.
@@ -1341,9 +1354,8 @@ async function answerQuestion(ctx: QuestionBankCtx, id: string): Promise<Respons
   if (!bankDb || !QUESTION_BANK_TABLE_PATTERN.test(bank.table_name)) {
     return ctx.json({ error: "This bank is not available right now", code: "bank_unavailable" }, 503, ctx.origin, ctx.log);
   }
-  const body = ((await ctx.readJson(ctx.request).catch(() => ({}))) ?? {}) as any;
-  const questionId = typeof body?.questionId === "string" ? body.questionId : "";
-  const chosen = Array.isArray(body?.chosen) ? body.chosen.map(Number) : [];
+  const questionId = typeof (body as any)?.questionId === "string" ? (body as any).questionId : "";
+  const chosen = Array.isArray((body as any)?.chosen) ? (body as any).chosen.map(Number) : [];
   if (!questionId) return ctx.json({ error: "questionId is required", code: "invalid_answer" }, 400, ctx.origin, ctx.log);
   if (!chosen.length || chosen.length > MAX_CHOSEN_INDICES || chosen.some((n: number) => !Number.isInteger(n) || n < 0 || n > 10_000)) {
     return ctx.json({ error: "chosen must be a non-empty list of answer indices", code: "invalid_answer" }, 400, ctx.origin, ctx.log);
@@ -1404,7 +1416,12 @@ async function answerQuestion(ctx: QuestionBankCtx, id: string): Promise<Respons
       .bind(ctx.userId ?? "", bank.id)
       .first<{ n: number; ok: number | null }>();
   }
-  await bumpDailyCounter(ctx.env, "ingest", 1);
+  // Advisory ledger only: deferring it past the response takes a whole
+  // D1 round-trip off the autosubmit path. The isolate cache inside
+  // bumpDailyCounter still moves when the bump lands, and the cap check
+  // above reads through that cache, so rapid-fire answers stay counted.
+  if (ctx.waitUntil) ctx.waitUntil(bumpDailyCounter(ctx.env, "ingest", 1));
+  else await bumpDailyCounter(ctx.env, "ingest", 1);
 
   return ctx.json(
     {

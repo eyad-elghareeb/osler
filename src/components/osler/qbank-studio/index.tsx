@@ -578,7 +578,7 @@ export function QBankStudio({
   const persistLiveSession = React.useCallback((s: SessionData | null, force = false) => {
     if (!s || s.isReview || s.completedAt) return;
     if (s.examAttempt) pushExamProgress(force);
-    else sessions.saveActive(s);
+    else sessions.saveActive(s.d1Grading ? { ...s, d1Grading: undefined } : s);
   }, [pushExamProgress]);
 
   // Debounced save on state change
@@ -1423,6 +1423,18 @@ export function QBankStudio({
     async (s: SessionData, indices: number[]): Promise<{ session: SessionData; failed: number }> => {
       const todo = indices.filter((idx) => !d1GradingRef.current.has(`${s.sessionId}:${idx}`));
       todo.forEach((idx) => d1GradingRef.current.add(`${s.sessionId}:${idx}`));
+      // Instant feedback: the tap itself paints the grading state, so a
+      // server-graded answer never feels like the tap was swallowed while
+      // the verdict round-trips. Merged functionally so the just-tapped
+      // answer (queued in the same tick) is never clobbered.
+      if (todo.length > 0) {
+        setSession((live) => {
+          if (!live || live.sessionId !== s.sessionId) return live;
+          const d1Grading = { ...live.d1Grading };
+          todo.forEach((idx) => { d1Grading[idx] = true; });
+          return { ...live, d1Grading };
+        });
+      }
       try {
         const settled = await Promise.allSettled(
           todo.map(async (idx) => {
@@ -1455,7 +1467,9 @@ export function QBankStudio({
         const questions = base.questions.map((q, idx) => (patches.has(idx) ? { ...q, ...patches.get(idx) } : q));
         const revealed = { ...base.revealed };
         patches.forEach((_, idx) => { revealed[idx] = true; });
-        const patched = { ...base, questions, revealed };
+        const d1Grading = { ...base.d1Grading };
+        todo.forEach((idx) => { delete d1Grading[idx]; });
+        const patched = { ...base, questions, revealed, d1Grading };
         if (live && live.sessionId === s.sessionId) {
           sessionRef.current = patched;
           setSession(patched);
@@ -1790,7 +1804,7 @@ export function QBankStudio({
         navigate("qbank");
         return;
       }
-      sessions.saveActive(s);
+      sessions.saveActive(s.d1Grading ? { ...s, d1Grading: undefined } : s);
       // Suppress the auto-pop resume dialog on the immediately-following
       // /qbank navigation — the user just chose to leave, so prompting
       // them to resume right away would be annoying. They can still resume
@@ -1965,6 +1979,10 @@ export function QBankStudio({
           onSelect={(idx) => {
             if (session.isReview) return;
             if (session.revealed[session.current]) return;
+            // A D1 verdict is already in flight for this question: changing
+            // the pick now would grade the old answer and paint it over the
+            // new one. The grading state is on screen; the tap waits.
+            if (session.d1Grading?.[session.current]) return;
             const q = session.questions[session.current];
             const isMCQ = questionIsMcq(q, session.examAttempt);
             const settings = quizSettingsStore.getSync();
@@ -2003,6 +2021,18 @@ export function QBankStudio({
                   return;
                 }
                 recordAnswer(answeredIdx, patched.questions[answeredIdx], patched);
+                // Same auto-advance a local reveal gets, timed from the
+                // verdict landing so the explanation is actually seen.
+                if (settings.autoAdvance) {
+                  const lastIdx = session.questions.length - 1;
+                  window.setTimeout(() => {
+                    setSession((live) => {
+                      if (!live || live.current !== answeredIdx || answeredIdx >= lastIdx) return live;
+                      if (!live.revealed[answeredIdx]) return live;
+                      return { ...live, current: answeredIdx + 1 };
+                    });
+                  }, 1200);
+                }
               });
             } else if (willAutoSubmit && q && isMCQ) {
               // Record progress for the auto-submitted answer.
@@ -2055,6 +2085,7 @@ export function QBankStudio({
             // Timed exams submit the whole attempt only when they finish.
             if (session.mode === "timed" && !session.isReview) return;
             const q = session.questions[session.current];
+            if (session.d1Grading?.[session.current]) return;
             if (q?.d1BankId && q.correct < 0) {
               const answeredIdx = session.current;
               void gradeD1Questions(session, [answeredIdx]).then(({ session: patched, failed }) => {

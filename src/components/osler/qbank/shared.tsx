@@ -236,6 +236,10 @@ export interface SessionData {
   /** Selected index sets for multi-select questions, keyed by question index. */
   multiAnswers?: Record<number, number[]>;
   revealed: Record<number, boolean>;
+  /** D1 bank questions whose server grading is in flight, by index.
+   *  Transient: stripped before the session is persisted, so a refresh
+   *  mid-grade never resumes into a stuck "grading" state. */
+  d1Grading?: Record<number, boolean>;
   flagged: Record<number, boolean>;
   current: number;
   startedAt: number;

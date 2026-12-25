@@ -3898,6 +3898,7 @@ export default {
           entitlementCohort: env.COHORT ?? session?.activeCohortId ?? session?.user?.cohort_id ?? null,
           entitlementSemester: env.SEMESTER ?? null,
           isStaff: isStaffRole(session?.user?.role),
+          waitUntil: (work) => ctx.waitUntil(work),
         };
         return (await handleQuestionBankStudentRoutes(bankStudentCtx)) ?? json({ error: "Not found" }, 404, origin, log);
       }

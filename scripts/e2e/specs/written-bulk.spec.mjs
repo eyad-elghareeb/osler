@@ -65,8 +65,22 @@ export const writtenBulkSpec = {
       async run({ page }) {
         const asked = [];
         await page.route("**/v1/account/gemini/proxy*", async (route) => {
-          // Echo the ids the app asked for, which is what the engine matches on.
           const body = JSON.parse(route.request().postData() || "{}");
+          // Bulk grading runs on Decisions (the default mode): one request
+          // per answer, criterion probabilities + a level back, no prose.
+          // Answer every criterion the app asked about, which is the honest
+          // case the engine matches on.
+          const decisionQuestions = body.body?.questions;
+          if (body.endpoint === "decisions" && decisionQuestions) {
+            asked.push("decisions");
+            const answers = {};
+            for (const key of Object.keys(decisionQuestions)) {
+              answers[key] = key === "score" ? { type: "score", score: 3.2 } : { type: "noul", noul: 0.8 };
+            }
+            await route.fulfill({ json: { answers } });
+            return;
+          }
+          // Text-model modes: echo the ids the app asked for.
           const text = JSON.stringify(body.body ?? body);
           const ids = [...text.matchAll(/id=([A-Za-z0-9_-]+)/g)].map((m) => m[1]);
           asked.push(...ids);
