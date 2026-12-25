@@ -315,11 +315,19 @@ export async function handleAiRoutes(ctx: AiRouteCtx): Promise<Response | null> 
  * paid plans existed. When plans exist this is two indexed reads, on a path
  * that already reads a counter and a session.
  */
-export async function planAccessFor(env: { DB: D1Database }, userId: string): Promise<ResolvedAccess | null> {
+export async function planAccessFor(
+  env: { DB: D1Database; COHORT?: string; SEMESTER?: string | null },
+  userId: string,
+): Promise<ResolvedAccess | null> {
   const billing = billingSettings();
   if (!billing.plans.length) return null;
-  const user = await env.DB.prepare("SELECT cohort_id FROM users WHERE id = ?").bind(userId).first<{ cohort_id: string | null }>();
-  const rows = await readEntitlementsForUser(env.DB, userId, user?.cohort_id ?? null);
+  // The resolved scope's cohort, not the home batch: a plan granted to
+  // the group cohort a student switched into must raise their allowance
+  // there, and the home batch's cohort plan must not follow them in.
+  // Only an env that never went through the seam falls back to the
+  // account's primary cohort.
+  const cohort = env.COHORT ?? (await env.DB.prepare("SELECT cohort_id FROM users WHERE id = ?").bind(userId).first<{ cohort_id: string | null }>())?.cohort_id ?? null;
+  const rows = await readEntitlementsForUser(env.DB, userId, cohort, env.SEMESTER ?? null);
   return resolveAccess(rows, billing, Date.now());
 }
 
@@ -333,14 +341,14 @@ export async function planAccessFor(env: { DB: D1Database }, userId: string): Pr
  * Exported for the test that pins the wording path.
  */
 export async function lapsedPlanFor(
-  env: { DB: D1Database },
+  env: { DB: D1Database; COHORT?: string; SEMESTER?: string | null },
   userId: string,
   nowMs: number = Date.now(),
 ): Promise<{ id: string; name: string; endedAt: number } | null> {
   const billing = billingSettings();
   if (!billing.plans.length) return null;
-  const user = await env.DB.prepare("SELECT cohort_id FROM users WHERE id = ?").bind(userId).first<{ cohort_id: string | null }>();
-  const rows = await readEntitlementsForUser(env.DB, userId, user?.cohort_id ?? null);
+  const cohort = env.COHORT ?? (await env.DB.prepare("SELECT cohort_id FROM users WHERE id = ?").bind(userId).first<{ cohort_id: string | null }>())?.cohort_id ?? null;
+  const rows = await readEntitlementsForUser(env.DB, userId, cohort, env.SEMESTER ?? null);
   const byId = new Map(billing.plans.map((plan) => [plan.id, plan]));
   let best: { id: string; name: string; endedAt: number } | null = null;
   for (const row of rows) {

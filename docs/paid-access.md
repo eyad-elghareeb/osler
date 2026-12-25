@@ -244,7 +244,6 @@ What changed in code, and what is deliberately left as an operator decision:
   is the operator's bill and is not raised by a plan. A plan with no
   `voiceMinutesPerDay` leaves the instance voice defaults exactly as they
   were.
->>>>>>> origin/dev
 
 ## The `.apkg` export builder
 
@@ -467,3 +466,45 @@ grant still unlocks it. Admins set or clear the flag on create or from the
 Question banks panel; both are audited. Importing a paid pack into a bank
 and flagging it with that pack id is now the supported shape — the bank is
 no longer a free door onto paid questions.
+
+
+## Grants are scoped to the cohort/semester they were sold for (2026-12-25)
+
+A pack id is only unique inside a cohort: batch 61's `qbank/cardio` and a
+group cohort's `qbank/cardio` are different content under one id, and a
+grant was instance-wide, so buying one opened the other. Migration 0060
+adds nullable `cohort_id`/`semester_id` to `entitlements`. A grant may
+name the cohort and/or semester it was sold for and then resolves only
+in that scope; `NULL` is the legacy shape and keeps resolving everywhere,
+so no existing purchase breaks. The billing panel's grant form takes the
+optional scope; the Worker validates it against the cohort/semester
+registry (a semester names its cohort) and audits it. The live-row
+unique index includes the scope: the same pack sold for two batches is
+two purchases.
+
+Every verdict is judged against the **resolved request scope**
+(`env.COHORT`/`env.SEMESTER` after the seam), never the reader's active
+cohort or home semester: content, manifests, search, edit events, D1
+banks, MCP student tools, AI/voice plan perks, sync storage, and
+`/v1/me/plan` all pass the scope through. A member deep-linking into a
+group cohort they are not currently active in is served (the seam
+already authorized the membership); the primary batch's cohort grant no
+longer leaks into the group, and the group's own grant opens there.
+`/v1/me/plan` also answers on a paid-packs-only instance (no plans
+configured): owning a pack outright is still owning it.
+
+The same round closed the cohort/semester seams around paid content:
+edit events carry `semester_id` (a semester publish no longer names its
+pack to the batch's other semesters), QBank choice stats are stored
+under a scope-prefixed uid (peer percentages are the reader's own
+cohort/semester), a batch-wide manifest write regenerates the semester
+manifests that merge it, the content-version memo is keyed by
+cohort+semester, the realtime poke follows membership, exams list/start
+follow the resolved cohort, public `/v1/config|curriculum|content-version`
+bind the scope their URL names, and the client sends the scope prefix on
+AI/analytics/gemini/voice/realtime-ticket/config fetches. Migration 0060
+also creates the core `question_item_stats` table `attempts.ts` always
+assumed. Known remaining gap, deliberately not in this round: client
+sync progress documents are keyed by pack uid globally, so the same uid
+in two cohorts shares local progress (server attempt/score tables are
+scoped).

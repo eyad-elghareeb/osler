@@ -24,6 +24,7 @@
 import { readNetworkInfo, subscribeNetworkInfo } from "@/lib/osler/native";
 import { randomId } from "@/lib/osler/random";
 import { isConstrainedDevice, subscribeLowPowerMode } from "@/lib/osler/performance";
+import { scopedPath } from "@/lib/osler/scope-path";
 
 const HEARTBEAT_MS = 45_000;
 // If no frame (pong or poke) arrives within this window the edge silently
@@ -178,7 +179,7 @@ async function connect(): Promise<void> {
   setState("connecting");
   let ticket: string;
   try {
-    const res = await fetch(`${apiUrl}/v1/realtime/ticket`, {
+    const res = await fetch(`${apiUrl}${scopedPath("/v1/realtime/ticket")}`, {
       method: "POST",
       headers: { authorization: `Bearer ${token}` },
       // A hung mint must not wedge the module in "connecting" until the next

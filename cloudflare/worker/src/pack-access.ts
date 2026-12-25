@@ -192,6 +192,36 @@ export function readerCoversCohort(reader: ContentReader, current: string, insta
   return false;
 }
 
+/** The scope a request resolved to (env.COHORT/env.SEMESTER after the
+ *  seam). The reader alone cannot name it: a session reader carries the
+ *  ACTIVE cohort and the HOME semester, while the URL may legitimately
+ *  name another membership/semester the seam already authorized — a
+ *  shared deep link into a group cohort, a past semester's pack. Every
+ *  paid verdict and list filter must judge grants against the resolved
+ *  scope, or the primary batch's cohort grant leaks into the group and
+ *  the group's own grant is refused. */
+export interface ReaderScope {
+  cohortId: string | null;
+  semesterId?: string | null;
+}
+
+/** The reader as the resolved scope sees them. Identity (kind, user,
+ *  role) is the reader's; cohort/semester are the scope's when the
+ *  caller has one. Guest/media claims already equal the scope (the
+ *  seam refused otherwise), so this only moves session readers. */
+export function scopedReader(reader: ContentReader, scope?: ReaderScope | null): ContentReader {
+  if (!scope?.cohortId) return reader;
+  return { ...reader, cohort: scope.cohortId, semester: scope.semesterId ?? null };
+}
+
+/** The resolved scope off a seam-bound env, or null when the env never
+ *  went through withScope (unit tests, cron iterations that scope
+ *  themselves). COHORT_DEFAULT is "" exactly on a seam-bound env. */
+export function scopeOfEnv(env: { COHORT?: string; COHORT_DEFAULT?: string; SEMESTER?: string | null }): ReaderScope | null {
+  if (!env.COHORT || env.COHORT_DEFAULT !== "") return null;
+  return { cohortId: env.COHORT, semesterId: env.SEMESTER ?? null };
+}
+
 /* ─────────────────────────────── the verdict ─────────────────────────────── */
 
 /** What a refused paid request is told. Two codes, because the person holding
@@ -237,6 +267,9 @@ export async function packAccessFor(args: {
   contentPath: string;
   billing?: BillingSettings;
   nowMs?: number;
+  /** The resolved request scope; grants are judged against it, not the
+   *  reader's active/home pointers (see scopedReader). */
+  scope?: ReaderScope | null;
 }): Promise<PackAccess> {
   const billing = args.billing ?? billingSettings();
   if (!billing.paidPacks.length) return OPEN_ACCESS;
@@ -244,7 +277,8 @@ export async function packAccessFor(args: {
   if (!isPaidPack(billing, packId)) return { packId, paid: false, allowed: true };
   if (args.reader.kind === "staff") return { packId, paid: true, allowed: true };
   if (!args.reader.userId) return { packId, paid: true, allowed: false, ...PACK_NEEDS_ACCOUNT };
-  const rows = await readEntitlementsForUser(args.db, args.reader.userId, args.reader.cohort);
+  const reader = scopedReader(args.reader, args.scope);
+  const rows = await readEntitlementsForUser(args.db, reader.userId as string, reader.cohort, reader.semester ?? null);
   const access = resolveAccess(rows, billing, args.nowMs ?? Date.now());
   if (access.packs.has(packId as string)) return { packId, paid: true, allowed: true };
   return { packId, paid: true, allowed: false, ...PACK_REQUIRES_PURCHASE };
@@ -263,12 +297,14 @@ export async function blockedPacksFor(args: {
   reader: ContentReader;
   billing?: BillingSettings;
   nowMs?: number;
+  scope?: ReaderScope | null;
 }): Promise<Set<string>> {
   const billing = args.billing ?? billingSettings();
   if (!billing.paidPacks.length) return new Set();
   if (args.reader.kind === "staff") return new Set();
   if (!args.reader.userId) return new Set(billing.paidPacks);
-  const rows = await readEntitlementsForUser(args.db, args.reader.userId, args.reader.cohort);
+  const reader = scopedReader(args.reader, args.scope);
+  const rows = await readEntitlementsForUser(args.db, reader.userId as string, reader.cohort, reader.semester ?? null);
   const access = resolveAccess(rows, billing, args.nowMs ?? Date.now());
   return new Set(billing.paidPacks.filter((packId) => !access.packs.has(packId)));
 }
@@ -435,6 +471,7 @@ export function paidGuardBucket(
     reader: () => Promise<ContentReader>;
     billing?: BillingSettings;
     nowMs?: () => number;
+    scope?: ReaderScope | null;
   },
 ): R2Bucket {
   const billing = args.billing ?? billingSettings();
@@ -449,7 +486,7 @@ export function paidGuardBucket(
       // Denied-as-missing is for a reader who genuinely holds no grant.
       allowed = args
         .reader()
-        .then((reader) => blockedPacksFor({ db: args.db, reader, billing, nowMs: args.nowMs?.() }));
+        .then((reader) => blockedPacksFor({ db: args.db, reader, billing, nowMs: args.nowMs?.(), scope: args.scope }));
     }
     return allowed;
   };

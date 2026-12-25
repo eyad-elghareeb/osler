@@ -9,7 +9,7 @@
 import type { Env } from "../env";
 import { DEFAULT_COHORT } from "../tenant";
 import { requireUser } from "./session";
-import { readerCoversCohort, requestReader } from "../pack-access";
+import { readerCoversCohort, requestReader, scopeOfEnv } from "../pack-access";
 import { planLimits } from "../plan-limits";
 
 export const UNAUTH_WRITE_SESSION_RESERVE = 7_000;
@@ -43,6 +43,22 @@ export async function contentAccessGranted(request: Request, env: Env, ctx: Exec
   // student they are a guest. It still never opens the gate — the throw
   // happens before any content is served.
   const reader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
+  // On a seam-bound env the scope was already authorized against the
+  // reader's memberships/grants before any route ran — including a URL
+  // naming a group cohort the session is not currently active in, or a
+  // past semester. Re-judging the student against their ACTIVE cohort
+  // here refused exactly those legitimate deep links with a 401 while
+  // every other route served them. Guest/media claims must still equal
+  // the scope (the seam refused a mismatch, but the claim is the whole
+  // credential, so it is checked again where the bytes are).
+  if (scopeOfEnv(env)) {
+    if (reader.kind === "staff" || reader.kind === "student") return true;
+    if (reader.kind === "guest" || reader.kind === "media") {
+      return readerCoversCohort(reader, current, instanceDefault) &&
+        (!env.SEMESTER || (reader.semester ?? null) === env.SEMESTER);
+    }
+    return false;
+  }
   // Staff read across cohorts; a student reads the cohort they belong to;
   // a guest credential belongs to the cohort it was minted for. On the
   // default cohort every student is allowed, exactly as before.

@@ -36,7 +36,7 @@ import { ItemStatsRow, difficultyBand, discriminationBand, itemMetrics } from ".
 import { AE_SAMPLE_AT_RATIO, LearningPoint, aeAnswersSince, aeItemTiming, instanceTag, learningAeEnabled, samplePoints, writeLearningPoints } from "./question-quality-ae";
 import { ItemStatsDeps, QUESTION_QUALITY_SESSIONS_PER_PACK_PER_DAY, QUESTION_QUALITY_SESSIONS_PER_USER_PER_DAY, backfillQuestionItemStats, ingestSessionItemStats, loadPackAnswerKey } from "./question-quality-ingest";
 import { ChoiceCounts, groupChoiceRows, qstatsMinSample, readLiveChoiceRows, toPercentages } from "./question-stats-aggregate";
-import { QBANK_STATS_MAX_BATCH, sanitizeStatsId, writeQuestionStats } from "./question-stats-write";
+import { QBANK_STATS_MAX_BATCH, sanitizeStatsId, scopedStatsUid, writeQuestionStats } from "./question-stats-write";
 import { clampInt } from "./r2-keys";
 import { base64ToBytes, gunzipBytes } from "./sync-docs";
 import { baseKindOfRow, kindRowPredicate, kindRowsPredicate, splitSegmentKind } from "./sync-orchestrator";
@@ -480,7 +480,7 @@ export async function handleQuestionStatsReport(
   }
   try {
     const accepted = await writeQuestionStats(telemetryDb(env), {
-      uid, aid, at: t, day: utcDateString(t), answers,
+      uid: scopedStatsUid(cohortOf(env), env.SEMESTER ?? null, uid), aid, at: t, day: utcDateString(t), answers,
       budgets: [
         ["qstats", planLimits().qbankStatsDailyWriteCap],
         ["unauth", unauthWriteDailyCapFor(!!session)],
@@ -548,8 +548,11 @@ export async function handleQuestionStatsGet(
   ifNoneMatch?: string | null,
 ): Promise<Response> {
   await ensureShardSchema(env, "telemetry");
-  const uid = sanitizeStatsId(url.searchParams.get("uid"));
-  if (!uid) return json({ error: "Missing uid" }, 400, origin, log);
+  const rawUid = sanitizeStatsId(url.searchParams.get("uid"));
+  if (!rawUid) return json({ error: "Missing uid" }, 400, origin, log);
+  // Peer percentages are the resolved scope's own: another cohort's (or
+  // semester's) answers to a same-uid pack are not this reader's peers.
+  const uid = scopedStatsUid(cohortOf(env), env.SEMESTER ?? null, rawUid);
   const memoKey = `${uid}|${qstatsMinSample(env)}`;
   const respond = (entry: { body: string; etag: string }, cacheStatus: string): Response => {
     const headers = {

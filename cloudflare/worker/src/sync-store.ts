@@ -632,6 +632,6 @@ export async function getSyncHead(env: Env, user: SyncUser): Promise<{ timestamp
 export async function userStorageLimit(env: Env, user: { id: string; cohort_id?: string | null }): Promise<number> {
   const billing = billingSettings();
   if (!billing.plans.some((plan) => plan.storageBytes)) return MAX_USER_STORAGE_BYTES;
-  const rows = await readEntitlementsForUser(env.DB, user.id, user.cohort_id ?? null);
+  const rows = await readEntitlementsForUser(env.DB, user.id, env.COHORT ?? user.cohort_id ?? null, env.SEMESTER ?? null);
   return storageLimitFor(MAX_USER_STORAGE_BYTES, resolveAccess(rows, billing, Date.now()));
 }
