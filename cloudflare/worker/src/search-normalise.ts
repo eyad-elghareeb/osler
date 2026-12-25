@@ -255,6 +255,8 @@ export function tokenVariants(token: string): string[] {
  *     and it is conservative: `-ies`→`-y`, `-es` after a sibilant, and a final
  *     `-s` on a word of five letters or more that does not end `-ss`/`-us`/`-is`
  *     (`diabetes`, `status`, `analysis` are not plurals and are left alone).
+ *   - **English verb forms.** `diagnosing`/`treated` also search
+ *     `diagnos`/`diagnose`/`treat` (see the branch below).
  *   - **Arabic conjunction clitics.** The index emits the bare form of
  *     `والسكر` because `ال` is an article, but `وصدر` ("and chest…") carries
  *     only the conjunction `و`, which `tokenVariants` does not strip — so a
@@ -271,6 +273,9 @@ const NON_PLURAL_S = new Set([
   "ascites", "facies", "species", "series",
 ]);
 
+/** Words that end in -ing without being verb forms a stem would help. */
+const NON_VERB_ING = new Set(["during", "morning", "evening", "ceiling"]);
+
 export function queryVariants(token: string): string[] {
   const out = tokenVariants(token);
   const add = (form: string) => {
@@ -280,6 +285,28 @@ export function queryVariants(token: string): string[] {
     if (token.length >= 5 && token.endsWith("ies")) add(`${token.slice(0, -3)}y`);
     else if (token.length >= 5 && /(?:ss|x|z|ch|sh)es$/.test(token)) add(token.slice(0, -2));
     else if (token.length >= 5 && token.endsWith("s") && !/(?:ss|us|is)$/.test(token)) add(token.slice(0, -1));
+    // Verb forms, same one-way logic as the plural: prefix matching
+    // makes `treat` find `treating`, never the reverse, so a student
+    // typing the form they remember (`diagnosing`, `treated`) missed
+    // every document that used the base form. The stem and stem+e are
+    // both offered (`diagnos`/`diagnose`, `treat`); prefix matching
+    // makes the shorter one do most of the work and the +e form keeps
+    // the exact word reachable. Length floors and the exception set
+    // keep `during`/`morning`/`king` from inventing stems, and a
+    // doubled final consonant is also offered undoubled (`stopped`
+    // -> `stopp`/`stop`). Query-side only, like the plural: no
+    // document is rewritten to teach it a verb form.
+    else if (token.length >= 7 && token.endsWith("ing") && !NON_VERB_ING.has(token)) {
+      const stem = token.slice(0, -3);
+      add(stem);
+      add(`${stem}e`);
+      if (/(.)\1$/.test(stem) && !"aeiou".includes(stem[stem.length - 1])) add(stem.slice(0, -1));
+    } else if (token.length >= 6 && token.endsWith("ed") && !token.endsWith("eed")) {
+      const stem = token.slice(0, -2);
+      add(stem);
+      add(`${stem}e`);
+      if (/(.)\1$/.test(stem) && !"aeiou".includes(stem[stem.length - 1])) add(stem.slice(0, -1));
+    }
   } else if (token.length >= 3 && /^[\u0621-\u064a]+$/.test(token) && !/^[وفبكل]/.test(token)) {
     // A token already carrying the article (`الصدر`) needs no clitic form: its
     // bare variant is in the list and the index emits that bare form for
