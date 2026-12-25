@@ -876,6 +876,21 @@ export function answer(route, url, world, role, overrides = {}) {
     return jsonBody(route, 200, JSON.stringify({ providers: [...world.instanceProviders] }));
   }
 
+  // GET /v1/admin/ai/models -> `{models}`: the AI worker catalog the panel
+  // picks feature models from, decision row included with its kind. Without
+  // this stub the panel falls back to its built-in catalog and warns, which
+  // is the no-binding state, not the state these flows exercise.
+  if (path.endsWith("/v1/admin/ai/models")) {
+    return jsonBody(route, 200, JSON.stringify({
+      models: [
+        { id: "google/gemini-3.5-flash-lite", provider: "google", kind: "chat", model: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite", priceIn: 0.3, priceOut: 2.5 },
+        { id: "google/gemini-decision-2", provider: "google", kind: "decision", model: "gemini-decision-2", label: "Gemini Decision 2 (written grading)", priceIn: 0.1, priceOut: 0 },
+        { id: "deepseek/deepseek-flash", provider: "deepseek", kind: "chat", model: "deepseek-flash", label: "DeepSeek Flash", priceIn: 0.15, priceOut: 0.6 },
+        { id: "openai/gpt-6-luna", provider: "openai", kind: "chat", model: "gpt-6-luna", label: "GPT-6 Luna", priceIn: 0.1, priceOut: 0.5 },
+      ],
+    }));
+  }
+
   // GET /v1/admin/ai/caps -> AiCapsState (admin-api.ts:1318): the ceilings
   // plus what has been spent against them. No caps and no spend is the fresh
   // instance, and it agrees with the /v1/ai/usage fixture above - two
