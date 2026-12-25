@@ -662,7 +662,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
             nib: stroke.nib,
             tapered: stroke.tapered,
             width: stroke.width ?? 2 / 612,
-            opacity: 1,
+            opacity: stroke.opacity ?? (stroke.tool === "marker" ? 0.55 : 1),
           });
         }
       }
@@ -867,6 +867,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
             tool: mark.tool,
             tapered: mark.tapered,
             nib: mark.nib,
+            opacity: mark.opacity,
           };
           const id = markRecordId(source, "ink", mark.page, mark.id);
           kept.add(id);

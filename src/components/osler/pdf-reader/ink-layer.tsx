@@ -1477,7 +1477,7 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
                     y={mark.top * box.height}
                     width={mark.width * box.width}
                     height={Math.max(mark.height * box.height, size * 1.35 * 1.2)}
-                    style={{ overflow: "visible", pointerEvents: "auto" }}
+                    style={{ overflow: "visible", pointerEvents: editingText === mark.id || toolPlacesText(tool) ? "auto" : "none" }}
                   >
                     {editingText === mark.id ? (
                       <textarea
