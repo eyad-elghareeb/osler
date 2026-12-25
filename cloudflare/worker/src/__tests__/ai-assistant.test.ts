@@ -64,7 +64,7 @@ describe("assistant tools: derived from the MCP catalogue", () => {
     expect(names).not.toContain("list_content_objects");
   });
 
-  it("keeps the admin-only list in step with the requireAdmin calls in tools.ts", () => {
+  it("keeps the admin-only list in step with the requireAdmin/requirePublish calls in tools.ts", () => {
     // Re-derived from the source at test time: a tool that starts enforcing
     // admin and is forgotten here fails this test rather than slipping into a
     // content admin's assistant.
@@ -74,7 +74,8 @@ describe("assistant tools: derived from the MCP catalogue", () => {
     blocks.forEach((match, index) => {
       const start = match.index ?? 0;
       const end = index + 1 < blocks.length ? (blocks[index + 1].index ?? source.length) : source.length;
-      if (source.slice(start, end).includes("requireAdmin(")) derived.add(match[1]);
+      const block = source.slice(start, end);
+      if (block.includes("requireAdmin(") || block.includes("requirePublish(")) derived.add(match[1]);
     });
     // download_folder enforces admin CONDITIONALLY — only for the
     // content-staging/ tree; published files stay readable by a content

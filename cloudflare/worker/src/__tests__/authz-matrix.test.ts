@@ -502,7 +502,7 @@ describe("MCP surface: a token cannot reach past its scope", () => {
     const out = await mcpCall(token, "publish_content", { id: OBJ_ADMIN });
     console.log("[mcp] publish another author's object:", out.text.slice(0, 1200));
     expect(out.text).not.toMatch(/"publishedAt"|"ok":true/);
-    expect(out.text).toMatch(/requires an API token|not found|forbidden|not yours|owner/i);
+    expect(out.text).toMatch(/requires an API token|not found|forbidden|not yours|owner|publish rights/i);
   });
 
   it("refuses a content_admin token reading a draft from another cohort", async () => {

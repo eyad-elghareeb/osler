@@ -114,10 +114,12 @@ export async function loadActorScope(
   legacyRole: string | null | undefined,
 ): Promise<ActorScope> {
   let grants: StaffGrant[] = [];
+  if (!db || typeof db.prepare !== "function") return actorScopeFrom({ legacyRole, grants });
+  const probe = db.prepare("SELECT cohort_id, role FROM staff_grants WHERE user_id = ? AND revoked_at IS NULL");
+  const bound = probe && typeof probe.bind === "function" ? probe.bind(userId) : null;
+  if (!bound || typeof bound.all !== "function") return actorScopeFrom({ legacyRole, grants });
   try {
-    const rows = await db
-      .prepare("SELECT cohort_id, role FROM staff_grants WHERE user_id = ? AND revoked_at IS NULL")
-      .bind(userId)
+    const rows = await bound
       .all<{ cohort_id: string | null; role: string }>();
     grants = (rows.results ?? []).map((r) => ({
       cohortId: r.cohort_id === null || r.cohort_id === undefined ? null : String(r.cohort_id),

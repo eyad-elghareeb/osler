@@ -142,9 +142,15 @@ async function callError(ctx: McpCtx, name: string, args: any = {}) {
 }
 
 describe("admin tools: scope and the role guard", () => {
-  it("keeps every admin tool away from authoring and student tokens", () => {
-    for (const name of ["list_users", "update_user", "create_invite", "decide_access_request", "undo_publish_batch"]) {
+  it("keeps instance tools admin-only; batch tools reach content_admin scope but grant-gate inside", () => {
+    for (const name of ["undo_publish_batch", "list_publish_batches"]) {
       expect(toolForScope(findTool(name)!, "content_admin")).toBe(false);
+      expect(toolForScope(findTool(name)!, "admin")).toBe(true);
+    }
+    // A batch_admin token carries content_admin scope; requireBatchAdmin
+    // inside each handler is the gate, so the scope must let it through.
+    for (const name of ["list_users", "update_user", "create_invite", "decide_access_request"]) {
+      expect(toolForScope(findTool(name)!, "content_admin")).toBe(true);
       expect(toolForScope(findTool(name)!, "student")).toBe(false);
       expect(toolForScope(findTool(name)!, "admin")).toBe(true);
     }
@@ -270,8 +276,11 @@ describe("access requests", () => {
     expect(r.structuredContent.code).toBeTruthy();
     const insert = writes.find((w) => /INSERT INTO invites/i.test(w.sql))!;
     expect(insert.args).not.toContain(r.structuredContent.code);
-    // Single use is a literal in the approve path's SQL, not an argument.
-    expect(insert.sql).toMatch(/'default', \?, 1, 0, NULL, NULL/);
+    // Single use is a literal in the approve path's SQL, not an argument;
+    // cohort/semester are bound (the approver's batch, never hard-coded).
+    expect(insert.sql).toMatch(/semester_id/);
+    expect(insert.sql).toMatch(/\?, 1, 0, NULL, NULL/);
+    expect(insert.args).toContain("default");
   });
 
   it("refuses a request that is no longer pending instead of minting a second code", async () => {

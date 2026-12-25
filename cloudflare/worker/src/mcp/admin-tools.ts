@@ -51,6 +51,15 @@ function clamp(value: unknown, min: number, max: number, fallback: number): numb
  * before the next write rather than after it.
  */
 async function requireBatchAdmin(ctx: McpCtx): Promise<ActorScope> {
+  // An admin-scoped token only verifies for a global instance admin; the
+  // role row is re-read so a demoted owner loses the tools immediately.
+  if (ctx.scope === "admin") {
+    const row = await ctx.env.DB.prepare("SELECT role FROM users WHERE id = ?").bind(ctx.userId).first<{ role: string }>().catch(() => null);
+    if (!row || row.role !== "admin") {
+      throw new ToolError("This token's owner no longer holds the admin role — the action was refused before anything changed. Mint a new token from the panel if the role was restored.");
+    }
+    return loadActorScope(ctx.env.DB, ctx.userId, "admin");
+  }
   const actor = await loadActorScope(ctx.env.DB, ctx.userId, ctx.role);
   if (!actor.isInstance && !actor.batches.some((c) => actor.canManageBatch(c))) {
     throw new ToolError("This action requires an instance admin or a batch_admin grant.");

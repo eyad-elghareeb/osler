@@ -110,8 +110,6 @@ export const INSTANCE_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "list_tickets",
   "get_ticket",
   "update_ticket",
-  "list_publish_batches",
-  "undo_publish_batch",
 ]);
 
 /** Back-compat union: everything a plain content admin cannot reach. */
