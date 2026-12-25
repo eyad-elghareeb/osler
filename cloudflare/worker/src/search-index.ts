@@ -878,7 +878,11 @@ function writeChunkFits(ledger: OpLedger, writeWall: number, estimate: number): 
  * The unbounded form is withdrawal at publish time (`syncPublishedState`),
  * where leaving a withdrawn stem searchable to save rows is not a trade
  * this code makes. Returns how many documents were deleted and how many
- * remain.
+ * remain — exact for the unbounded form; for the bounded form `remaining`
+ * is only a lower bound (the id lookup is LIMITed to one past the budget,
+ * so a backlog draining over several rounds is not re-scanned whole every
+ * round just to delete a budget-sized slice). Callers that need the exact
+ * remainder already hold it from their GROUP BY count.
  */
 async function deletePackDocs(
   db: D1Database,
@@ -890,9 +894,11 @@ async function deletePackDocs(
 ): Promise<{ deleted: number; remaining: number }> {
   const semesterSql = semester ? "semester_id = ?" : "semester_id IS NULL";
   const semesterBinds = semester ? [semester] : [];
+  const limitSql = opts?.maxDocs == null ? "" : " LIMIT ?";
+  const limitBinds = opts?.maxDocs == null ? [] : [Math.max(0, opts.maxDocs) + 1];
   const ids = await db
-    .prepare(`SELECT id FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ? AND pack_uid = ? ORDER BY id`)
-    .bind(cohort, ...semesterBinds, category, packUid)
+    .prepare(`SELECT id FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ? AND pack_uid = ? ORDER BY id${limitSql}`)
+    .bind(cohort, ...semesterBinds, category, packUid, ...limitBinds)
     .all<{ id: number }>();
   const rows = ids.results ?? [];
   const target = opts?.maxDocs == null ? rows : rows.slice(0, Math.max(0, opts.maxDocs));
@@ -1312,7 +1318,9 @@ async function refreshCategoryWithinDailyBudget(
           maxDocs: budgetDocs > 0 ? budgetDocs : BATCH_SIZE,
         });
         if (deleted.deleted > 0) result.deletedPacks += 1;
-        remainingDocs += deleted.remaining;
+        // Exact remainder from the GROUP BY count above: the bounded
+        // delete's own `remaining` is a lower bound by design.
+        remainingDocs += Math.max(0, Number(row.n ?? 0) - deleted.deleted);
       }
       // The reference index goes with the documents: left behind, it would
       // keep resolving numbers into packs nobody publishes, and no later
