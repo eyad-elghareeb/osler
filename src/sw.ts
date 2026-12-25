@@ -799,6 +799,46 @@ const serwist = new Serwist({
 
 serwist.addEventListeners();
 
+// ── Web Push ──
+// iOS 18.4+ renders the declarative payload itself; every other
+// browser lands here. A push must always show something — Apple
+// revokes a subscription whose push displays nothing — so even an
+// unparseable payload shows the generic notification.
+self.addEventListener("push", (event: PushEvent) => {
+  let title = "Osler";
+  let body = "";
+  let navigate = "/";
+  try {
+    const data = event.data?.json() as { notification?: { title?: string; body?: string; navigate?: string } } | undefined;
+    if (data?.notification) {
+      title = data.notification.title || title;
+      body = data.notification.body || body;
+      if (typeof data.notification.navigate === "string" && data.notification.navigate.startsWith("/") && !data.notification.navigate.startsWith("//") && !data.notification.navigate.startsWith("/\\")) {
+        navigate = data.notification.navigate;
+      }
+    }
+  } catch { /* generic notification below */ }
+  event.waitUntil(self.registration.showNotification(title, { body, data: { navigate } }));
+});
+
+self.addEventListener("notificationclick", (event: NotificationEvent) => {
+  event.notification.close();
+  const navigate = (event.notification.data as { navigate?: string } | undefined)?.navigate;
+  const target = typeof navigate === "string" && navigate.startsWith("/") && !navigate.startsWith("//") && !navigate.startsWith("/\\") ? navigate : "/";
+  event.waitUntil((async () => {
+    const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const existing = clients[0];
+    if (existing) {
+      await existing.focus();
+      await existing.navigate(target).catch(() => {});
+    } else {
+      await self.clients.openWindow(target);
+    }
+  })());
+});
+
+
+
 // Purge long-retired generations, cache the offline document, and bound page
 // generations to two. The previous generation is kept — a client that has
 // not yet been rewarmed still needs its shells — but anything older than one

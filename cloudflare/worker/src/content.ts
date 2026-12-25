@@ -19,6 +19,7 @@ import { canonicalCacheKey, coalesceScoped, getCacheFlags, memoScopeId, purgePub
 import { diffPublishedBodies, recordContentEditEvent } from "./content-edit-events";
 import { AssetCopyResult, copyPackAssets, withMissingReferences } from "./pack-assets";
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex } from "./publish-guard";
+import { queueContentPublished } from "./push";
 import { CATEGORY_TYPE_MAP, ROUNDTRIP_ASSET_FILE_BYTES, ROUNDTRIP_MAX_ASSETS, assertImportAssetShape, assertNoSilentMove, folderNodeTitle, guessImageContentType, isArticleMetaFileName, resolvePublishDestination } from "./r2-keys";
 import { MAX_REALTIME_POKE_FANOUT } from "./realtime-hub";
 import { resyncFromManifest, syncPublishedState } from "./search-index";
@@ -443,6 +444,9 @@ export async function publishContentObject(env: Env, objectId: string, reviewerI
   await env.DB.prepare("UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ?")
     .bind(reviewerId, now(), now(), objectId)
     .run();
+  // Queue the "new content" push event (deduplicated per object per
+  // day, fanned out by the hourly cron once enabled). Best-effort.
+  if (obj.status !== "published" && !opts?.silent) await queueContentPublished(env, { objectId, title: String(obj.title || "New content"), cohortId: obj.cohort_id ?? null });
   return { ok: true, hybridKeys, moved: pub.moved, previousKey: pub.previousKey, publishedKey: pub.publishedKey, assetsCopied: pub.assets.written.length, assetsFailed: pub.assets.failed.length, assetsTruncated: pub.assets.truncated, assetsSkipped: pub.assets.skipped.length, assetsFailedKeys: pub.assets.failed.map((f) => f.key) };
 }
 

@@ -191,6 +191,7 @@ import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type Vital
 import { validWebhookUrl } from "./webhook-url";
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex, syncDraftFromLive } from "./publish-guard";
+import { fanOut, isPushEndpoint, pushConfigured, pushCopy } from "./push";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
 import { measureR2Bytes } from "./r2-size";
 import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong, resolvePublishDestination, assertNoSilentMove, folderNodeTitle, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "./r2-keys";
@@ -4299,6 +4300,84 @@ export default {
         await env.DB.prepare("UPDATE users SET gemini_api_key = NULL, gemini_model = NULL, gemini_max_wait = NULL, updated_at = ? WHERE id = ?").bind(now(), session.user.id).run();
         return json({ ok: true }, 200, origin, log);
       }
+
+      // ── Web Push ──
+      if (request.method === "GET" && url.pathname === "/v1/push/config") {
+        const prefs = await env.DB.prepare("SELECT content_enabled, review_enabled, reminder_time, timezone FROM push_preferences WHERE user_id = ?").bind(session.user.id).first<any>().catch(() => null);
+        const subs = await env.DB.prepare("SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ?").bind(session.user.id).first<any>().catch(() => null);
+        return json({ enabled: pushConfigured(env), publicKey: pushConfigured(env) ? env.VAPID_PUBLIC_KEY : null, subscriptions: Number(subs?.n ?? 0), preferences: prefs ? { contentEnabled: !!prefs.content_enabled, reviewEnabled: !!prefs.review_enabled, reminderTime: prefs.reminder_time, timezone: prefs.timezone } : null }, 200, origin, log);
+      }
+      if (request.method === "POST" && url.pathname === "/v1/push/subscriptions") {
+        if (!pushConfigured(env)) return json({ error: "Push notifications are not configured on this instance" }, 503, origin, log);
+        const body = await readBodyOrNull(request);
+        const endpoint = typeof body?.endpoint === "string" ? body.endpoint.slice(0, 1024) : "";
+        const p256dh = typeof body?.keys?.p256dh === "string" ? body.keys.p256dh.slice(0, 256) : "";
+        const auth = typeof body?.keys?.auth === "string" ? body.keys.auth.slice(0, 256) : "";
+        if (!rateLimit(`user:${session.user.id}`, "push:test")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        const decodedLength = (value: string) => { try { return atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (value.length % 4)) % 4)).length; } catch { return 0; } };
+        if (!isPushEndpoint(endpoint) || decodedLength(p256dh) !== 65 || decodedLength(auth) < 16) return json({ error: "Invalid push subscription" }, 400, origin, log);
+        const existing = await env.DB.prepare("SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ? AND endpoint != ?").bind(session.user.id, endpoint).first<any>().catch(() => null);
+        if (Number(existing?.n ?? 0) >= 10) return json({ error: "Too many devices subscribed" }, 400, origin, log);
+        const stamp = now();
+        await env.DB.prepare(
+          `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, user_agent = excluded.user_agent, updated_at = excluded.updated_at`,
+        ).bind(crypto.randomUUID(), session.user.id, endpoint, p256dh, auth, (request.headers.get("user-agent") || "").slice(0, 256), stamp, stamp).run();
+        await env.DB.prepare("INSERT OR IGNORE INTO push_preferences (user_id, updated_at) VALUES (?, ?)").bind(session.user.id, stamp).run();
+        return json({ ok: true }, 200, origin, log);
+      }
+      if (request.method === "DELETE" && url.pathname === "/v1/push/subscriptions") {
+        const body = await readBodyOrNull(request);
+        const endpoint = typeof body?.endpoint === "string" ? body.endpoint.slice(0, 1024) : "";
+        if (endpoint) await env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?").bind(session.user.id, endpoint).run();
+        else await env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ?").bind(session.user.id).run();
+        return json({ ok: true }, 200, origin, log);
+      }
+      if (request.method === "PUT" && url.pathname === "/v1/push/preferences") {
+        const body = await readBodyOrNull(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
+        // Partial updates: a field that is absent keeps its stored
+        // value. The due-count report sends only {dueCount} and must
+        // never reset the student's choices (bind raw NULLs and guard
+        // on the bound params, not on excluded.* which COALESCE in
+        // VALUES would make non-null).
+        const hasPrefs = body.contentEnabled !== undefined || body.reviewEnabled !== undefined || body.reminderTime !== undefined;
+        const reminderTime = typeof body.reminderTime === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(body.reminderTime) ? body.reminderTime : null;
+        if (body.reminderTime !== undefined && body.reminderTime !== null && body.reminderTime !== "" && !reminderTime) return json({ error: "Invalid reminder time" }, 400, origin, log);
+        const contentEnabled = body.contentEnabled === undefined ? null : body.contentEnabled === false ? 0 : 1;
+        const reviewEnabled = body.reviewEnabled === undefined ? null : body.reviewEnabled && reminderTime ? 1 : 0;
+        const timezone = typeof body.timezone === "string" ? body.timezone.slice(0, 64) : null;
+        try { if (timezone) new Intl.DateTimeFormat("en", { timeZone: timezone }); } catch { return json({ error: "Invalid timezone" }, 400, origin, log); }
+        const language = body.language === "ar" || body.language === "en" ? body.language : null;
+        const dueCount = Number.isFinite(body.dueCount) ? Math.max(0, Math.min(100000, Math.floor(body.dueCount))) : null;
+        const stamp = now();
+        await env.DB.prepare(
+          `INSERT INTO push_preferences (user_id, content_enabled, review_enabled, reminder_time, timezone, due_count, due_reported_at, language, updated_at)
+           VALUES (?, COALESCE(?, 1), COALESCE(?, 0), ?, ?, COALESCE(?, 0), ?, ?, ?)
+           ON CONFLICT(user_id) DO UPDATE SET
+             content_enabled = COALESCE(?, push_preferences.content_enabled),
+             review_enabled = COALESCE(?, push_preferences.review_enabled),
+             reminder_time = CASE WHEN ? THEN excluded.reminder_time ELSE push_preferences.reminder_time END,
+             timezone = COALESCE(excluded.timezone, push_preferences.timezone),
+             due_count = COALESCE(?, push_preferences.due_count),
+             due_reported_at = CASE WHEN ? IS NULL THEN push_preferences.due_reported_at ELSE excluded.due_reported_at END,
+             language = COALESCE(excluded.language, push_preferences.language),
+             updated_at = excluded.updated_at`,
+        ).bind(session.user.id, contentEnabled, reviewEnabled, reminderTime, timezone, dueCount, dueCount === null ? null : stamp, language, stamp,
+               contentEnabled, reviewEnabled, hasPrefs ? 1 : 0, dueCount, dueCount).run();
+        return json({ ok: true }, 200, origin, log);
+      }
+      if (request.method === "POST" && url.pathname === "/v1/push/test") {
+        if (!pushConfigured(env)) return json({ error: "Push notifications are not configured on this instance" }, 503, origin, log);
+        if (!rateLimit(`user:${session.user.id}`, "push:test")) return json({ error: "Too many test notifications" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        const subs = await env.DB.prepare("SELECT id, user_id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ? LIMIT 10").bind(session.user.id).all<any>();
+        const prefs = await env.DB.prepare("SELECT language FROM push_preferences WHERE user_id = ?").bind(session.user.id).first<any>().catch(() => null);
+        const copy = pushCopy(prefs?.language, "test", "");
+        const counts = await fanOut(env, subs.results ?? [], { title: copy.title, body: copy.body, navigate: "/" });
+        return json({ ok: counts.sent > 0, ...counts }, 200, origin, log);
+      }
+
       if (request.method === "POST" && url.pathname === "/v1/account/gemini/proxy") {
         // Every call spends the user's own quota and holds this invocation open
         // for the upstream round trip, so cap it per user and per IP.

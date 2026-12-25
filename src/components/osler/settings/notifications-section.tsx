@@ -1,0 +1,219 @@
+"use client";
+
+/**
+ * Notifications settings — Web Push for iPhone/iPad, Android, desktop.
+ *
+ * Two events: new content/exam published, and a due-review reminder at
+ * a time the student chooses here (there is no default time). The
+ * subscription itself is the browser's; this section asks permission,
+ * subscribes with the instance VAPID key, and posts the subscription
+ * to the Worker. iOS only delivers push to an installed (Home Screen)
+ * app, so a non-standalone iOS browser gets the install hint instead
+ * of a button that cannot work.
+ */
+
+import * as React from "react";
+import { Bell, BellOff, BellRing, Clock3, Newspaper, Smartphone } from "lucide-react";
+import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { useI18n } from "@/components/osler/i18n-provider";
+import { haptic } from "@/lib/osler/native";
+import { pushConfig, pushSavePreferences, pushSubscribe, pushTest, pushUnsubscribe } from "@/lib/osler/cloud";
+import { ToggleSwitch } from "@/components/osler/settings/backup-native-section";
+
+function vapidKeyBytes(base64url: string): Uint8Array {
+  const padded = base64url.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (base64url.length % 4)) % 4);
+  return Uint8Array.from(atob(padded), (c) => c.charCodeAt(0));
+}
+
+export function NotificationsSettingsSection() {
+  const { t } = useI18n();
+  const [state, setState] = React.useState<"loading" | "unsupported" | "ios-install" | "not-configured" | "off" | "on" | "denied">("loading");
+  const [contentEnabled, setContentEnabled] = React.useState(true);
+  const [reviewEnabled, setReviewEnabled] = React.useState(false);
+  const [reminderTime, setReminderTime] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [message, setMessage] = React.useState<string | null>(null);
+
+  const refresh = React.useCallback(async () => {
+    const standalone = window.matchMedia("(display-mode: standalone)").matches
+      || (navigator as { standalone?: boolean }).standalone === true;
+    const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+      setState(ios && !standalone ? "ios-install" : "unsupported");
+      return;
+    }
+    if (ios && !standalone) { setState("ios-install"); return; }
+    try {
+      const config = await pushConfig();
+      if (!config.enabled || !config.publicKey) { setState("not-configured"); return; }
+      if (config.preferences) {
+        setContentEnabled(config.preferences.contentEnabled);
+        setReviewEnabled(config.preferences.reviewEnabled);
+        setReminderTime(config.preferences.reminderTime ?? "");
+      }
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.getSubscription();
+      if (Notification.permission === "denied") setState("denied");
+      else setState(subscription ? "on" : "off");
+    } catch {
+      setState("not-configured");
+    }
+  }, []);
+
+  React.useEffect(() => { void refresh(); }, [refresh]);
+
+  const savePrefs = async (next: { contentEnabled: boolean; reviewEnabled: boolean; reminderTime: string }) => {
+    await pushSavePreferences({
+      contentEnabled: next.contentEnabled,
+      reviewEnabled: next.reviewEnabled && next.reminderTime !== "",
+      reminderTime: next.reminderTime || null,
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      language: document.documentElement.lang === "ar" ? "ar" : "en",
+    }).catch(() => {});
+  };
+
+  const enable = async () => {
+    setBusy(true); setMessage(null);
+    try {
+      const config = await pushConfig();
+      if (!config.publicKey) { setState("not-configured"); return; }
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") { setState(permission === "denied" ? "denied" : "off"); return; }
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: vapidKeyBytes(config.publicKey) as BufferSource,
+      });
+      await pushSubscribe(subscription.toJSON());
+      await savePrefs({ contentEnabled, reviewEnabled, reminderTime });
+      haptic("success");
+      setState("on");
+    } catch {
+      setMessage(t("settings.notifications.failed"));
+    } finally { setBusy(false); }
+  };
+
+  const disable = async () => {
+    setBusy(true);
+    try {
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.getSubscription();
+      if (subscription) await pushUnsubscribe(subscription.endpoint).catch(() => {});
+      await subscription?.unsubscribe().catch(() => {});
+      haptic("selection");
+      setState("off");
+    } finally { setBusy(false); }
+  };
+
+  const sendTest = async () => {
+    setBusy(true); setMessage(null);
+    try {
+      const result = await pushTest();
+      setMessage(result.ok ? t("settings.notifications.testSent") : t("settings.notifications.failed"));
+      haptic(result.ok ? "success" : "error");
+    } catch {
+      setMessage(t("settings.notifications.failed"));
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-3 mb-2">
+        <Bell className="size-5 text-primary" />
+        <div>
+          <h2 className="text-base font-semibold">{t("settings.section.notifications")}</h2>
+          <p className="text-xs text-muted-foreground">{t("settings.section.notifications.desc")}</p>
+        </div>
+      </div>
+
+      <Card className="flex items-start gap-3 p-5">
+        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+          {state === "on" ? <BellRing className="size-4" /> : <BellOff className="size-4" />}
+        </div>
+        <div className="min-w-0 flex-1">
+          <h3 className="text-sm font-semibold">{t("settings.notifications.title")}</h3>
+          <p className="mt-1 text-xs text-muted-foreground">{t("settings.notifications.desc")}</p>
+          {state === "ios-install" && (
+            <p className="mt-3 flex items-start gap-2 text-xs text-muted-foreground">
+              <Smartphone className="mt-0.5 size-4 shrink-0" /> {t("settings.notifications.iosInstall")}
+            </p>
+          )}
+          {state === "unsupported" && <p className="mt-3 text-xs text-muted-foreground">{t("settings.notifications.unsupported")}</p>}
+          {state === "not-configured" && <p className="mt-3 text-xs text-muted-foreground">{t("settings.notifications.notConfigured")}</p>}
+          {state === "denied" && <p className="mt-3 text-xs text-muted-foreground">{t("settings.notifications.denied")}</p>}
+          {message && <p className="mt-3 text-xs text-muted-foreground">{message}</p>}
+          <div className="mt-4 flex flex-wrap gap-2">
+            {(state === "off") && (
+              <Button size="sm" loading={busy} onClick={() => void enable()}>{t("settings.notifications.enable")}</Button>
+            )}
+            {state === "on" && (
+              <>
+                <Button size="sm" variant="outline" loading={busy} onClick={() => void sendTest()}>{t("settings.notifications.test")}</Button>
+                <Button size="sm" variant="ghost" disabled={busy} onClick={() => void disable()}>{t("settings.notifications.disable")}</Button>
+              </>
+            )}
+          </div>
+        </div>
+      </Card>
+
+      {state === "on" && (
+        <>
+          <Card className="flex items-start gap-3 p-5">
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+              <Newspaper className="size-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h3 className="text-sm font-semibold">{t("settings.notifications.content.title")}</h3>
+              <p className="mt-1 text-xs text-muted-foreground">{t("settings.notifications.content.desc")}</p>
+            </div>
+            <ToggleSwitch
+              checked={contentEnabled}
+              label={t("settings.notifications.content.title")}
+              onChange={() => {
+                const next = !contentEnabled;
+                setContentEnabled(next);
+                void savePrefs({ contentEnabled: next, reviewEnabled, reminderTime });
+              }}
+            />
+          </Card>
+
+          <Card className="flex items-start gap-3 p-5">
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+              <Clock3 className="size-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h3 className="text-sm font-semibold">{t("settings.notifications.review.title")}</h3>
+              <p className="mt-1 text-xs text-muted-foreground">{t("settings.notifications.review.desc")}</p>
+              <label className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
+                {t("settings.notifications.review.time")}
+                <input
+                  type="time"
+                  value={reminderTime}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    setReminderTime(next);
+                    if (next) setReviewEnabled(true);
+                    void savePrefs({ contentEnabled, reviewEnabled: next !== "", reminderTime: next });
+                  }}
+                  className="rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground"
+                />
+              </label>
+              {!reminderTime && <p className="mt-2 text-xs text-muted-foreground">{t("settings.notifications.review.pickTime")}</p>}
+            </div>
+            <ToggleSwitch
+              checked={reviewEnabled && reminderTime !== ""}
+              disabled={reminderTime === ""}
+              label={t("settings.notifications.review.title")}
+              onChange={() => {
+                const next = !reviewEnabled;
+                setReviewEnabled(next);
+                void savePrefs({ contentEnabled, reviewEnabled: next, reminderTime });
+              }}
+            />
+          </Card>
+        </>
+      )}
+    </div>
+  );
+}

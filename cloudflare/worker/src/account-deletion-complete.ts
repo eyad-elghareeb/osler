@@ -98,6 +98,8 @@ async function completePersistedAccountDeletionSteps(env: Env, intent: AccountDe
       add("email_log", env.DB.prepare("DELETE FROM email_log WHERE to_address = ?").bind(String(deletion.email ?? "").toLowerCase()));
       add("email_verify_tokens", env.DB.prepare("DELETE FROM email_verify_tokens WHERE user_id = ?").bind(userId));
       add("entitlements", env.DB.prepare("DELETE FROM entitlements WHERE subject_type = 'user' AND subject_id = ?").bind(userId));
+      add("push_subscriptions", env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ?").bind(userId));
+      add("push_preferences", env.DB.prepare("DELETE FROM push_preferences WHERE user_id = ?").bind(userId));
       add("users", env.DB.prepare("DELETE FROM users WHERE id = ?").bind(userId));
       add("account_deletion_intents", env.DB.prepare("UPDATE account_deletion_intents SET state = 'account_deleted' WHERE id = ? AND state = 'attempts_deleted'").bind(deletion.id));
       const results = await env.DB.batch(labelled.map((entry) => entry.stmt));
