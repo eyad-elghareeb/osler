@@ -240,6 +240,12 @@ export function ExplanationCard({
             ))}
           </div>
         )}
+        {q.d1SourceRate && (
+          <p className="mt-3 text-2xs text-muted-foreground">
+            {t("qbank.banks.sourceRate", { n: String(Math.round(q.d1SourceRate.passRate)) })}
+            {q.d1SourceRate.sample != null ? ` · ${t("qbank.banks.sourceSample", { n: String(q.d1SourceRate.sample) })}` : ""}
+          </p>
+        )}
         {q.tags && q.tags.length > 0 && (
           <div className="mt-4 pt-3 border-t border-border flex flex-wrap gap-1.5">
             <Badge variant="secondary" className="text-2xs rounded-md capitalize">{q.difficulty ?? "standard"}</Badge>

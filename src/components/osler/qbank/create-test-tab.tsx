@@ -19,6 +19,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 
 import { TestMode, PackEntry, findNodeByUid, Lightbulb, SummaryRow, countQuestions } from "./shared";
 import { IdBuilder } from "./id-builder";
+import { D1CustomBuilder } from "./d1-custom-builder";
 import type { AutoBlockRun } from "@/lib/osler/session-options";
 import { Switch } from "@/components/ui/switch";
 
@@ -554,6 +555,10 @@ export function CreateTestTab({
             )}
           </Motion.div>
         </OslerCard>
+
+        {/* D1 question banks — same Custom launch, topic selector instead
+            of a pack tree, server-graded in the normal quiz view. */}
+        <D1CustomBuilder testMode={testMode} onStartCustomSession={onStartCustomSession} />
 
         {/* Test Mode */}
         <OslerCard data-walkthrough="qbank-create-mode">

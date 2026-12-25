@@ -3505,6 +3505,18 @@ changed since the preview is refused with `plan_changed` and a fresh preview. A
 successful apply answers
 `{ "applied": { "inserted", "skipped", "failed", "signature" } }`.
 
+Students sit banks from the QBank **Custom** tab (topic selector, then the
+normal quiz view). The student routes are session-or-guest, cohort- and
+semester-scoped, and paid-gated exactly like packs; the answer key is never
+in a list payload.
+
+| Method | Path | Does |
+| --- | --- | --- |
+| `GET` | `/v1/question-banks` | Open banks this student may sit, with published counts |
+| `GET` | `/v1/question-banks/:id/topics` | Topic tree for the selector: chapter topics, tag subtopics, difficulty counts (published only, cached five minutes per isolate) |
+| `GET` | `/v1/question-banks/:id/questions` | Published questions without answers; `?page=`, `?limit=` (max 50), repeated `?chapter=` (empty = uncategorized), repeated `?tag=`, `?difficulty=`, `?order=random` |
+| `POST` | `/v1/question-banks/:id/answer` | Grade `{ questionId, chosen[] }` server-side; returns the verdict, explanation, the source bank's labelled pass rate, and this student's per-bank tally |
+
 #### QBank analysis — `/v1/admin/qbank-analysis`
 
 Runs the decision model over a bank. Reads a bank and the model, nothing else: no

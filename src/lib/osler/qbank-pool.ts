@@ -144,6 +144,13 @@ export interface PoolQuestion {
   sourcePath?: string;
   /** Category folder of the originating pack (qbank / flashcard / osce / …). */
   sourceCategory?: string;
+  /**
+   * Set when this question came from a D1 question bank: the answer key
+   * never reaches the browser (`correct` stays -1 until the server grades
+   * the submitted answer and the verdict is patched in). Grading routes
+   * through the bank answer endpoint, never local comparison.
+   */
+  d1BankId?: string;
 }
 
 export interface ChapterSummary {

@@ -17,7 +17,7 @@ import { ArrowLeft, BarChart3, Clock3, CalendarDays, LayoutTemplate, Moon, Contr
 import { Switch } from "@/components/ui/switch";
 import type { QuizView } from "../quiz-view";
 import { MarkdownContent } from "../markdown-content";
-import { questionAssetBase, questionTimeKey, choiceLetter, imageListOf, ContentImageFigure, multiSelectAnswer } from "../shared";
+import { questionAssetBase, questionTimeKey, choiceLetter, imageListOf, ContentImageFigure, multiSelectAnswer, questionIsMcq } from "../shared";
 import { rubricLabel } from "@/lib/osler/qbank-pool";
 import { questionIsAnswered, questionIsCorrect } from "../results-analytics";
 import { useI18n } from "@/components/osler/i18n-provider";
@@ -253,7 +253,7 @@ export function UWorldQuizView(props: Props) {
   const revealed = !!session.isReview || !!session.revealed[idx];
   // Scheduled exam items are key-stripped (correct: -1) but still carry
   // choices — they must render as MCQs, not as written prompts.
-  const isMCQ = !!q && (q.correct >= 0 || (!!session.examAttempt && q.choices.length > 0));
+  const isMCQ = questionIsMcq(q, session.examAttempt);
   const correct = revealed && (q ? questionIsCorrect(session, q, idx) : false);
   const isTimed = session.mode === "timed";
   const isTutor = session.mode === "tutor";
@@ -539,7 +539,7 @@ export function UWorldQuizView(props: Props) {
   const listItem = (_x: unknown, j: number) => {
     const item = session.questions[j];
     const anRevealed = !!session.isReview || !!session.revealed[j];
-    const rowIsMCQ = item.correct >= 0 || (!!session.examAttempt && item.choices.length > 0);
+    const rowIsMCQ = questionIsMcq(item, session.examAttempt);
     const isCorrect = anRevealed && questionIsCorrect(session, item, j);
     const answered = questionIsAnswered(session, item, j);
     return (

@@ -19,7 +19,7 @@ import { PageHeader, SectionHeading, SegmentedControl, StatTile } from "@/compon
 import { Stagger, StaggerItem } from "@/components/osler/motion-primitives";
 import { MOTION_TRANSITION, disclosureVariants } from "@/lib/osler/motion";
 import { SparkTrend } from "@/components/osler/analytics-spark";
-import { choiceLetter, SessionData, formatTime, formatMs, sessionDurationSec, readQuestionTimeMs, multiSelectAnswer } from "./shared";
+import { choiceLetter, SessionData, formatTime, formatMs, sessionDurationSec, readQuestionTimeMs, multiSelectAnswer, questionIsMcq } from "./shared";
 import {
   difficultyInsights,
   questionIsCorrect,
@@ -825,7 +825,7 @@ export function ResultsView({
                     const correctIdx = q.correctOptions ?? (q.multiple && q.correct >= 0 ? [q.correct] : [q.correct]);
                     const letters = (idxs: number[]) => idxs.filter((n) => n >= 0).map((n) => choiceLetter(n, item.lang)).join(", ");
                     const submittedQ = session.revealed[i];
-                    const isMCQ = q.correct >= 0;
+                    const isMCQ = questionIsMcq(q);
                     const isCorrect = questionIsCorrect(session, q, i);
                     const resultLabel = !submittedQ
                       ? t("qbank.home.unanswered")

@@ -25,6 +25,7 @@ import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import { getConfig } from "./config";
 import { resetPatch } from "./exam-settings";
 import type { EngineType, ProgressResolution } from "./types";
+import type { PoolQuestion } from "./qbank-pool";
 import type { AchievementRecord } from "./achievements";
 import { randomId } from "./random";
 import { sourceCardId } from "./flashcard-card";
@@ -857,6 +858,9 @@ export interface SavedSession {
    * existed.
    */
   questionRefs?: Array<{ id: string; sourceUid: string }>;
+  /** Snapshot of D1 bank questions (no pack file exists to rebuild from),
+   *  verdict included so review can show it; retakes re-strip the key. */
+  bankQuestions?: PoolQuestion[];
   /** All pack uids included in this session (deduped). */
   sources?: string[];
   /** Tag filters that were active when the session was built. */

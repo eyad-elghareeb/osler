@@ -14,7 +14,7 @@ const failures = [];
 const check = (ok, msg) => { if (!ok) failures.push(msg); };
 const src = readFileSync("cloudflare/worker/src/question-banks.ts", "utf8");
 
-const studentSection = src.slice(src.indexOf("async function studentQuestions"), src.indexOf("async function answerQuestion"));
+const studentSection = src.slice(src.indexOf("async function resolveStudentBank"), src.indexOf("/** POST /v1/question-banks/:id/answer"));
 const answerSection = src.slice(src.indexOf("async function answerQuestion"), src.indexOf("export async function handleQuestionBankStudentRoutes"));
 const studentRoutes = src.slice(
   src.indexOf("export async function handleQuestionBankStudentRoutes"),
@@ -23,10 +23,11 @@ const studentRoutes = src.slice(
 
 // ── the list carries no answer and no source rate ──────────────────────────
 check(studentSection.length > 0, "the student question reader must exist");
-const listSelect = studentSection.slice(studentSection.indexOf("SELECT id, stem, options"), studentSection.indexOf("FROM ${bank.table_name} WHERE status = 'published' ORDER BY"));
+const listSelect = studentSection.slice(studentSection.indexOf("SELECT id, stem, options"), studentSection.indexOf("FROM ${bank.table_name} WHERE ${where}"));
 check(!/correct/.test(listSelect), "the list must not select the correct answer");
 check(!/source_pass_rate|ppl_taken|corr_taken/.test(listSelect), "the list must not select the source's numbers");
 check(!/correct:/.test(studentSection), "the list payload must not carry a correct field");
+check(/studentBankTopics/.test(studentSection) && !/SELECT[^`]*correct/.test(studentSection), "the topic tree selects no answer key");
 
 // ── the answer is graded server-side and recorded with its bank ────────────
 check(/const isCorrect = correct\.length === chosen\.length/.test(answerSection), "grading happens on the server");
@@ -49,7 +50,7 @@ check(/bankPaidRefusal/.test(src) && /pack_requires_purchase/.test(src) && /pack
 // ── a read that failed is not a bank that is empty ─────────────────────────
 // The class of bug this catches: a failed count rendered as "0 questions", and
 // a failed question read rendered as "this bank has no questions yet".
-const listSection = src.slice(src.indexOf("async function openBanksForStudent"), src.indexOf("async function studentQuestions"));
+const listSection = src.slice(src.indexOf("async function openBanksForStudent"), src.indexOf("async function resolveStudentBank"));
 check(/let available = false;/.test(listSection), "a bank starts unavailable until its table is counted");
 check(/available = true;/.test(listSection), "the bank is only available once the count succeeded");
 check(!/count = 0;\n\s*\}/.test(listSection), "a failed count must not fall through as 0 questions");
@@ -60,8 +61,8 @@ check(!/questions: \[\], total: 0/.test(studentSection), "a failed question read
 check(/code: "bank_unavailable"/.test(swallow) && /503/.test(swallow), "a failed question read returns 503 bank_unavailable");
 
 // ── the screen shows what the server said ─────────────────────────────────
-const ui = readFileSync("src/components/osler/qbank/d1-banks-section.tsx", "utf8");
-check(/bank\.available\s*\?/.test(ui), "the bank card branches on available");
+const ui = readFileSync("src/components/osler/qbank/d1-custom-builder.tsx", "utf8");
+check(/bank\.available/.test(ui), "the bank checklist branches on available");
 check(/qbank\.banks\.unavailable/.test(ui), "an unavailable bank says so instead of showing a count");
 const en = readFileSync("src/lib/osler/i18n/en.ts", "utf8");
 const ar = readFileSync("src/lib/osler/i18n/ar.ts", "utf8");
@@ -74,7 +75,7 @@ check(/available: boolean;/.test(cloud), "the client type carries available");
 // predates it. The scope is the request's cohort, never one the request
 // names: ?cohort=all is the staff view and must not widen a student.
 check(/bankCohortScope\(ctx\)/.test(listSection), "the bank list is scoped to the request's cohort");
-check((src.match(/rowInScope\(bank, bankCohortScope\(ctx\)\)/g) ?? []).length === 2, "questions and answering both refuse another cohort's bank");
+check((src.match(/rowInScope\(bank, bankCohortScope\(ctx\)\)/g) ?? []).length === 2, "the shared resolver (topics + questions) and answering both refuse another cohort's bank");
 check(!/bankCohortScope\(ctx, ctx\.url\.searchParams/.test(src.slice(src.indexOf("Student read path"))), "the student path never honours a cohort the request names");
 
 if (failures.length) {

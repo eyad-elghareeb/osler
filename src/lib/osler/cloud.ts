@@ -2848,10 +2848,24 @@ export interface D1Question {
   stem: string;
   options: string[];
   chapter: string | null;
+  tags: string[];
   difficulty: string | null;
+  multiple: boolean;
+  minSelect?: number;
+  maxSelect?: number;
   parentQId: string | null;
   questionType: number;
   itemIndex: number;
+}
+
+/** The Custom tab's topic tree for one bank: chapter is the topic, its
+ *  tags are subtopics, counts are published questions. The empty-string
+ *  topic is the uncategorized bucket. */
+export interface D1BankTopics {
+  bank: { id: string; name: string; slug: string };
+  total: number;
+  topics: { name: string; count: number; subtopics: { name: string; count: number }[] }[];
+  difficulties: { name: string; count: number }[];
 }
 
 export interface D1AnswerResult {
@@ -2882,13 +2896,30 @@ export async function listD1Banks(): Promise<{ banks: D1Bank[] }> {
   return requestBank<{ banks: D1Bank[] }>("/v1/question-banks");
 }
 
+export async function listD1BankTopics(bankId: string): Promise<D1BankTopics> {
+  return requestBank<D1BankTopics>(`/v1/question-banks/${encodeURIComponent(bankId)}/topics`);
+}
+
 export async function listD1Questions(
   bankId: string,
-  opts: { page?: number; limit?: number } = {},
+  opts: {
+    page?: number;
+    limit?: number;
+    /** Topic (chapter) names; "" selects uncategorized. Empty = all. */
+    chapters?: string[];
+    /** Subtopic tags. Empty = all. */
+    tags?: string[];
+    difficulty?: string;
+    order?: "sequential" | "random";
+  } = {},
 ): Promise<{ bank: { id: string; name: string; slug: string }; questions: D1Question[]; total: number; page: number; limit: number }> {
   const params = new URLSearchParams();
   if (opts.page) params.set("page", String(opts.page));
   if (opts.limit) params.set("limit", String(opts.limit));
+  for (const chapter of opts.chapters ?? []) params.append("chapter", chapter);
+  for (const tag of opts.tags ?? []) params.append("tag", tag);
+  if (opts.difficulty) params.set("difficulty", opts.difficulty);
+  if (opts.order) params.set("order", opts.order);
   const qs = params.toString();
   return requestBank(`/v1/question-banks/${encodeURIComponent(bankId)}/questions${qs ? `?${qs}` : ""}`);
 }

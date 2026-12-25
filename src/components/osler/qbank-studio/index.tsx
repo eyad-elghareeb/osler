@@ -44,14 +44,14 @@ import { markSessionDismissed, isSessionDismissed, clearSessionDismissed } from 
 import { queueChoiceStat, flushQuestionStats, type QuestionChoiceStats } from "@/lib/osler/question-stats";
 import { useQuestionStats } from "@/hooks/use-question-stats";
 import { loadActiveExam, saveActiveExam, clearActiveExam, examSessionFromState, examSessionToState, examAnswersFromSession, type ActiveExamState } from "@/lib/osler/exams";
-import { fetchExamAttemptResult, saveExamProgress, submitExamAttempt, CloudApiError } from "@/lib/osler/cloud";
+import { answerD1Question, fetchExamAttemptResult, saveExamProgress, submitExamAttempt, CloudApiError } from "@/lib/osler/cloud";
 import { classifyExamWriteFailure } from "@/lib/osler/exam-write-outcome";
 import { examResultReviewSession } from "@/components/osler/exams/exam-result-review";
 import { HomeView } from "../qbank/home-view";
 import { ResultsView } from "@/components/osler/lazy-tools";
 import { UWorldQuizRouter } from "@/components/osler/qbank/uworld/uworld-router";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
-import { nodeFromPack, QuizMode, TestMode, HomeTab, SessionData, SessionQuestion, contentToQuestions, archiveDisplacedActive, saveSession, getLastFolderUid, remapSessionIndexMaps, questionTimeKey, readQuestionTimeMs, rubricScoreRatio, multiSelectScore, multiSelectAnswer, writtenVerdict } from "../qbank/shared";
+import { nodeFromPack, QuizMode, TestMode, HomeTab, SessionData, SessionQuestion, contentToQuestions, archiveDisplacedActive, saveSession, getLastFolderUid, remapSessionIndexMaps, questionTimeKey, readQuestionTimeMs, rubricScoreRatio, multiSelectScore, multiSelectAnswer, writtenVerdict, questionIsMcq } from "../qbank/shared";
 import { useSelfLoadedPack } from "./hooks";
 
 
@@ -894,6 +894,11 @@ export function QBankStudio({
         }
         const pool: PoolQuestion[] = [];
         for (const [sourceUid, ids] of bySource.entries()) {
+          if (sourceUid.startsWith("d1:")) {
+            const byId = new Map((s.bankQuestions ?? []).map((q) => [q.id, q]));
+            for (const id of ids) { const q = byId.get(id); if (q) pool.push(q); }
+            continue;
+          }
           try {
             const content = await loadContentByUid(sourceUid);
             let node: ContentTreeNode | undefined;
@@ -980,7 +985,7 @@ export function QBankStudio({
     if (!ask) return;
     setRetakeAsk(null);
     if (retakeRemember) void quizSettingsStore.save({ progressResolution: retakeResolution });
-    const finalPool = filterPoolByProgress(ask.pool, "wrong", undefined, retakeResolution);
+    const finalPool = filterPoolByProgress(ask.pool.map((q) => q.d1BankId ? { ...q, correct: -1, correctOptions: undefined, explanation: "" } : q), "wrong", undefined, retakeResolution);
     if (finalPool.length === 0) {
       toast({ title: t("qbank.review.noQuestions") });
       return;
@@ -1364,7 +1369,7 @@ export function QBankStudio({
       });
       // Peer stats, same as the reveal path — endSession flushes the buffer
       // right after this, and the worker dedupes per contributor.
-      picked.forEach((choice) => queueChoiceStat(uid, q.id, choice, q.choices.length));
+      if (!q.d1BankId) picked.forEach((choice) => queueChoiceStat(uid, q.id, choice, q.choices.length));
     }
     force();
   };
@@ -1403,10 +1408,93 @@ export function QBankStudio({
     }
   }, [handleExamWriteClosed, navigate, t]);
 
+  // D1 bank questions are key-stripped; the server grades and only then
+  // does the verdict (correct set, explanation, source rate) patch into
+  // the session question, so every normal quiz-view/results surface works
+  // unchanged from that point on. Grading merges into the live session
+  // (never a stale snapshot), is guarded per question against duplicate
+  // submits — the answer endpoint records every call — and keeps partial
+  // successes, so a retry only re-grades what actually failed. A question
+  // withdrawn mid-test (404) is revealed ungraded instead of blocking the
+  // finish forever.
+  const d1GradingRef = React.useRef<Set<string>>(new Set());
+  const recordAnswerRef = React.useRef<(idx: number, q: SessionQuestion, s?: SessionData) => void>(() => {});
+  const gradeD1Questions = React.useCallback(
+    async (s: SessionData, indices: number[]): Promise<{ session: SessionData; failed: number }> => {
+      const todo = indices.filter((idx) => !d1GradingRef.current.has(`${s.sessionId}:${idx}`));
+      todo.forEach((idx) => d1GradingRef.current.add(`${s.sessionId}:${idx}`));
+      try {
+        const settled = await Promise.allSettled(
+          todo.map(async (idx) => {
+            const q = s.questions[idx];
+            const chosen = q.multiple ? multiSelectAnswer(s, idx) : [s.answers[idx]].filter((v) => v !== undefined);
+            const result = await answerD1Question(q.d1BankId!, q.id, chosen);
+            return { idx, result };
+          }),
+        );
+        let failed = indices.length - todo.length;
+        const patches = new Map<number, Partial<SessionQuestion>>();
+        settled.forEach((outcome, i) => {
+          const idx = todo[i];
+          if (outcome.status === "fulfilled") {
+            const { result } = outcome.value;
+            patches.set(idx, {
+              correct: result.correctAnswers[0] ?? -1,
+              correctOptions: result.correctAnswers,
+              explanation: result.explanation ?? "",
+              d1SourceRate: result.source,
+            });
+          } else if (outcome.reason instanceof CloudApiError && outcome.reason.status === 404) {
+            patches.set(idx, { explanation: "", d1SourceRate: null });
+          } else {
+            failed += 1;
+          }
+        });
+        const live = sessionRef.current;
+        const base = live && live.sessionId === s.sessionId ? live : s;
+        const questions = base.questions.map((q, idx) => (patches.has(idx) ? { ...q, ...patches.get(idx) } : q));
+        const revealed = { ...base.revealed };
+        patches.forEach((_, idx) => { revealed[idx] = true; });
+        const patched = { ...base, questions, revealed };
+        if (live && live.sessionId === s.sessionId) {
+          sessionRef.current = patched;
+          setSession(patched);
+        }
+        return { session: patched, failed };
+      } finally {
+        todo.forEach((idx) => d1GradingRef.current.delete(`${s.sessionId}:${idx}`));
+      }
+    },
+    [],
+  );
+
   const endSession = React.useCallback((auto = false) => {
     const preFinish = sessionRef.current;
     if (preFinish?.examAttempt) {
       void finishExamAttempt(preFinish, auto);
+      return;
+    }
+    // Timed D1 session: grade every answered bank question on the server
+    // before results, or the summary would score key-stripped questions
+    // as written. A grading failure keeps the session live for a retry.
+    const pendingD1 = preFinish && !preFinish.isReview && !preFinish.completedAt
+      ? preFinish.questions
+          .map((q, idx) => ({ q, idx }))
+          .filter(({ q, idx }) => q.d1BankId && q.correct < 0 && multiSelectAnswer(preFinish, idx).length > 0)
+          .map(({ idx }) => idx)
+      : [];
+    if (preFinish && pendingD1.length > 0) {
+      void gradeD1Questions(preFinish, pendingD1).then(({ session: patched, failed }) => {
+        if (failed > 0) {
+          toast({ title: t("qbank.banks.runnerFailed"), description: t("qbank.banks.loadFailedBody"), variant: "destructive" });
+          return;
+        }
+        // Tutor answers graded only at the end still record locally.
+        if (patched.mode !== "timed") {
+          pendingD1.forEach((idx) => recordAnswerRef.current(idx, patched.questions[idx], patched));
+        }
+        endSession(auto);
+      });
       return;
     }
     if (preFinish && preFinish.mode === "timed" && !preFinish.isReview && !preFinish.completedAt) {
@@ -1450,7 +1538,7 @@ export function QBankStudio({
       return;
     }
     setMode("results");
-  }, [session?.isReview, finishExamAttempt]);
+  }, [session?.isReview, finishExamAttempt, gradeD1Questions, t]);
 
   // End-of-test confirmation — honors the quiz setting so a stray tap on
   // the last question can't finish the session. Time-up expiry bypasses it.
@@ -1482,6 +1570,8 @@ export function QBankStudio({
     haptic("selection");
     const pool = s.questions.map((q) => ({
       ...q,
+      // A restarted bank question goes back to key-stripped, like retry.
+      ...(q.d1BankId ? { correct: -1, correctOptions: undefined, explanation: "", d1SourceRate: undefined } : {}),
       // Defensive stamp for questions missing sourceUid — custom pools must
       // never fall back to their synthetic custom-<ts> session id.
       sourceUid: q.sourceUid ?? (s.itemId.startsWith("custom-") ? undefined : s.itemId),
@@ -1783,7 +1873,8 @@ export function QBankStudio({
   // instead of the whole QuizView (which would disturb the highlighter).
 
   // Record answers to storage when revealed
-  const recordAnswer = (idx: number, q: SessionQuestion) => {
+  const recordAnswer = (idx: number, q: SessionQuestion, sessionOverride?: SessionData) => {
+    const session = sessionOverride ?? sessionRef.current;
     if (!session) return;
     // P3-1: read-only review mode — no progress writes.
     if (session.isReview) return;
@@ -1818,11 +1909,13 @@ export function QBankStudio({
     });
     // Peer stats: report every answered MCQ — the worker dedupes per
     // contributor, so repeats never inflate the aggregates.
-    if (q.correct >= 0) {
+    if (q.correct >= 0 && !q.d1BankId) {
       picked.forEach((choice) => queueChoiceStat(uid, q.id, choice, q.choices.length));
     }
     force();
   };
+
+  recordAnswerRef.current = recordAnswer;
 
   // Peer choice stats — resolve once per session across the questions'
   // distinct source packs, then flatten to a `${uid}::${qid}` map for
@@ -1831,7 +1924,7 @@ export function QBankStudio({
   const statsUids = React.useMemo(
     () =>
       session && !session.examAttempt
-        ? [...new Set(session.questions.map((q) => q.sourceUid ?? activeItem?.uid ?? session.itemId))]
+        ? [...new Set(session.questions.filter((q) => !q.d1BankId).map((q) => q.sourceUid ?? activeItem?.uid ?? session.itemId))]
         : [],
     [session, activeItem?.uid]
   );
@@ -1873,7 +1966,7 @@ export function QBankStudio({
             if (session.isReview) return;
             if (session.revealed[session.current]) return;
             const q = session.questions[session.current];
-            const isMCQ = !!q && q.correct >= 0;
+            const isMCQ = questionIsMcq(q, session.examAttempt);
             const settings = quizSettingsStore.getSync();
             const willAutoSubmit =
               settings.autoSubmit && session.mode === "tutor" && isMCQ && !q?.multiple;
@@ -1890,7 +1983,7 @@ export function QBankStudio({
                 return { ...s, multiAnswers: { ...s.multiAnswers, [s.current]: picked } };
               }
               const next = { ...s, answers: { ...s.answers, [s.current]: idx } };
-              if (willAutoSubmit && !next.revealed[s.current]) {
+              if (willAutoSubmit && !q?.d1BankId && !next.revealed[s.current]) {
                 next.revealed = { ...next.revealed, [s.current]: true };
               }
               return next;
@@ -1900,7 +1993,18 @@ export function QBankStudio({
             // elapsed time here (tutor mode instead stamps at reveal / submit).
             if (session.mode === "timed") freezeQuestionTime(session.current);
 
-            if (willAutoSubmit && q && isMCQ) {
+            if (willAutoSubmit && q?.d1BankId) {
+              // Server-graded: reveal only when the verdict lands.
+              const answeredIdx = session.current;
+              const answeredSession = { ...session, answers: { ...session.answers, [answeredIdx]: idx } };
+              void gradeD1Questions(answeredSession, [answeredIdx]).then(({ session: patched, failed }) => {
+                if (failed > 0) {
+                  toast({ title: t("qbank.banks.runnerFailed"), description: t("qbank.banks.loadFailedBody"), variant: "destructive" });
+                  return;
+                }
+                recordAnswer(answeredIdx, patched.questions[answeredIdx], patched);
+              });
+            } else if (willAutoSubmit && q && isMCQ) {
               // Record progress for the auto-submitted answer.
               const correct = idx === q.correct;
               // P2-5: route through sourceUid if present (merged/custom sessions).
@@ -1951,6 +2055,17 @@ export function QBankStudio({
             // Timed exams submit the whole attempt only when they finish.
             if (session.mode === "timed" && !session.isReview) return;
             const q = session.questions[session.current];
+            if (q?.d1BankId && q.correct < 0) {
+              const answeredIdx = session.current;
+              void gradeD1Questions(session, [answeredIdx]).then(({ session: patched, failed }) => {
+                if (failed > 0) {
+                  toast({ title: t("qbank.banks.runnerFailed"), description: t("qbank.banks.loadFailedBody"), variant: "destructive" });
+                  return;
+                }
+                recordAnswer(answeredIdx, patched.questions[answeredIdx], patched);
+              });
+              return;
+            }
             const answeredIdx = session.current;
             setSession((s) =>
               s
@@ -2120,6 +2235,8 @@ export function QBankStudio({
               const q = s.questions[s.current];
               const newAnswers = { ...s.answers };
               delete newAnswers[s.current];
+              const newMultiAnswers = { ...s.multiAnswers };
+              delete newMultiAnswers[s.current];
               const newRevealed = { ...s.revealed };
               delete newRevealed[s.current];
               const newRatings = { ...s.ratings };
@@ -2129,9 +2246,16 @@ export function QBankStudio({
               // Clear session-bound highlights for this question on retry
               const newHighlights = { ...s.highlights };
               delete newHighlights[s.current];
+              // A retried D1 question goes back to key-stripped: the
+              // verdict it just showed must not grade the retry locally.
+              const questions = q?.d1BankId
+                ? s.questions.map((item, i) => (i === s.current ? { ...item, correct: -1, correctOptions: undefined, explanation: "", d1SourceRate: undefined } : item))
+                : s.questions;
               return {
                 ...s,
+                questions,
                 answers: newAnswers,
+                multiAnswers: newMultiAnswers,
                 revealed: newRevealed,
                 ratings: newRatings,
                 writtenDrafts: newDrafts,

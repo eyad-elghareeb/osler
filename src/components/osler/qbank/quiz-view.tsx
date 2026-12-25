@@ -32,7 +32,7 @@ import { useTitlebarTheme } from "@/hooks/use-native";
 import { ToolButton, SwipeableSheetContent } from "@/components/osler/ui-primitives";
 import type { StringKey } from "@/lib/osler/i18n";
 import { MarkdownContent } from "./markdown-content";
-import { choiceLetter, matchSingleChordBinding, questionAssetBase, imageListOf, ContentImageFigure, SessionData, SessionQuestion, SessionToolRow, formatTime, formatMs, readQuestionTimeMs, multiSelectAnswer } from "./shared";
+import { choiceLetter, matchSingleChordBinding, questionAssetBase, imageListOf, ContentImageFigure, SessionData, SessionQuestion, SessionToolRow, formatTime, formatMs, readQuestionTimeMs, multiSelectAnswer, questionIsMcq } from "./shared";
 import { QuestionNavigatorSheet } from "./navigator-sheet";
 import { questionIsCorrect, questionIsAnswered } from "./results-analytics";
 import { QBankTimer } from "./qbank-timer";
@@ -274,7 +274,7 @@ export function QuizView({
   const isExamAttempt = !!session.examAttempt && !readonly;
   const submitted = readonly || (!isExamMode && session.revealed[session.current]) || false;
   const selected = multiSelectAnswer(session, session.current);
-  const isMCQ = q ? q.correct >= 0 : false;
+  const isMCQ = questionIsMcq(q, session.examAttempt);
   const canSubmit = isMCQ ? selected.length >= (q?.multiple ? q.minSelect ?? 1 : 1) : true;
   const qIsWritten = q ? (q.correct == null || q.correct < 0) && (!!q.rubric?.length || !!q.modelAnswer || !!q.examWritten) : false;
 
@@ -285,7 +285,7 @@ export function QuizView({
   // theme-color, so it must adopt this bar's tone (restores --background
   // when the session tears down).
   useTitlebarTheme("--primary");
-  const hasMCQ = session.questions.some((q) => q.correct >= 0);
+  const hasMCQ = session.questions.some((q) => questionIsMcq(q, session.examAttempt));
   const hasWritten = session.questions.some((q) => q.correct < 0 && q.rubric && q.rubric.length > 0);
   const isMixedQSession = hasMCQ && hasWritten;
   const engineLabel = isMixedQSession ? t("qbank.session.mixed") : ENGINE_META[session.engine].label;
@@ -518,7 +518,7 @@ export function QuizView({
     ctx.font = canvasFont;
     for (let qIdx = 0; qIdx < session.questions.length; qIdx++) {
       const q = session.questions[qIdx];
-      const isMcq = q.correct >= 0 || (!!session.examAttempt && q.choices.length > 0);
+      const isMcq = questionIsMcq(q, session.examAttempt);
       if (!isMcq || q.choices.length < TWO_COL_MIN_OPTIONS) { map[qIdx] = false; continue; }
       if (q.choiceImages?.some((imgs) => imageListOf(imgs).length > 0)) { map[qIdx] = false; continue; }
       // Chrome inside a cell: px padding (12×2) + border (2×2) + 28px chip + gap 12 + slack.
@@ -1001,7 +1001,7 @@ export function QuizView({
     if (!eq) return null;
     const eqSubmitted = readonly || (!isExamMode && session.revealed[idx]) || false;
     const eqSelected = multiSelectAnswer(session, idx);
-    const eqIsMCQ = eq.correct >= 0;
+    const eqIsMCQ = questionIsMcq(eq, session.examAttempt);
     const eqIsWritten = !eqIsMCQ && (!!eq.rubric?.length || !!eq.modelAnswer || !!eq.examWritten);
     const eqHighlights = session.highlights?.[idx] ?? [];
     // Per-question draft verdict so preview cards match the committed card

@@ -373,6 +373,21 @@ export interface SessionQuestion {
   /** Exam-only marker: a sanitized written item (no rubric/model answer is
    *  ever sent to the browser during an attempt). */
   examWritten?: boolean;
+  /** D1 bank origin: key-stripped like an exam item, graded by the server
+   *  answer endpoint; `correct` is patched in only after grading. */
+  d1BankId?: string;
+  /** Source bank's published pass rate, revealed with the verdict. */
+  d1SourceRate?: { passRate: number; sample: number | null } | null;
+}
+
+/** An MCQ either carries its key locally or is key-stripped and graded by
+ *  the server (scheduled exam, D1 bank). Both render and submit as MCQ. */
+export function questionIsMcq(
+  q: { correct: number; choices: string[]; d1BankId?: string } | undefined | null,
+  examAttempt?: unknown,
+): boolean {
+  if (!q) return false;
+  return q.correct >= 0 || (!!examAttempt && q.choices.length > 0) || (!!q.d1BankId && q.choices.length > 0);
 }
 export type PackEntry = { node: ContentTreeNode; content: AnyContent | null };
 
@@ -402,6 +417,9 @@ export function multiSelectScore(session: SessionData, q: SessionQuestion, idx: 
 
 export function questionIsAnswered(session: SessionData, q: SessionQuestion, idx: number): boolean {
   if (q.multiple) return multiSelectAnswer(session, idx).length > 0;
+  // Key-stripped bank MCQ: only a stored pick counts, never the wholesale
+  // timed-end reveal (a skipped bank question is unanswered, not written).
+  if (q.d1BankId) return session.answers[idx] !== undefined;
   // A stored selection is an answer in every mode — including scheduled exams,
   // whose questions are key-stripped (correct:-1) and never reveal locally.
   if (session.answers[idx] !== undefined) return true;
@@ -720,6 +738,9 @@ export function saveSession(s: SessionData) {
     ratings: s.ratings,
     questionTimes: s.questionTimes,
     questionRefs,
+    bankQuestions: s.questions.some((q) => q.d1BankId)
+      ? s.questions.filter((q) => q.d1BankId)
+      : undefined,
     sources,
     tagsFilter: s.tagsFilter,
     onlyMode: s.onlyMode,
