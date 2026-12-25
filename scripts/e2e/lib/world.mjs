@@ -937,6 +937,17 @@ export function answer(route, url, world, role, overrides = {}) {
     return jsonBody(route, 200, JSON.stringify({ cohorts: [] }));
   }
 
+  // GET /v1/me/cohorts -> MyCohorts (cloud.ts fetchMyCohorts). One
+  // membership, so the top-bar switcher stays hidden in the suite; the
+  // multi-cohort switcher is covered by the cohort unit tests and the
+  // before/after screenshots on the PR.
+  if (path.endsWith("/v1/me/cohorts")) {
+    return jsonBody(route, 200, JSON.stringify({
+      memberships: [{ cohortId: "default", label: "Default", kind: "batch", role: "student", isPrimary: true, semesterId: null }],
+      activeCohortId: "default",
+    }));
+  }
+
   // GET /v1/me/plan -> StudentPlan (admin-api.ts:1713). `plan: null` means the
   // instance sells nothing, which is the state the UI renders as nothing rather
   // than an empty box.
