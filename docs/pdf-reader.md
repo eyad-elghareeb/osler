@@ -28,23 +28,40 @@ Worker-side). `npm run test:pdf-viewer-default` pins the absence.
     download and open ride in the reader's floating top chrome — fit
     keeps 6px a side, pages sit 6px apart, and the first page starts
     under the floating chrome instead of below a reserved band.
-  - Zoom: Safari gesture events (iPad pinch) and ctrl/cmd-wheel preview
-    on the compositor via a transform around the focal point, then commit
-    once when the gesture settles and re-raster the visible pages. Zoom
-    buttons step a ladder; fit-to-width is one tap. Two fingers on the
-    page move and pinch it even while a tool is armed.
+  - Zoom: every pinch path — Safari gesture events, the ink layer's
+    two-finger gesture while a tool is armed, ctrl/cmd-wheel — previews
+    on the compositor via a transform around the focal point and commits
+    the real scale exactly once when the gesture ends, then re-rasters
+    the visible pages. Nothing re-lays out, scrolls or re-rasters per
+    move, and pages render offscreen and swap atomically (the old
+    raster stretches over the gap), so no frame shows a blank page.
+    Committing per pinch step and blanking the visible canvas to
+    re-raster was the iPad flicker. Zoom buttons step a ladder;
+    fit-to-width is one tap. Two fingers on the page move and pinch it
+    even while a tool is armed.
+  - Leaving returns where the PDF was opened from: opening one from
+    another view carries `?from=` (set by `navigate()`), and the
+    reader's back pops history to that view — Library folder, course,
+    tracker, with its scroll memory — instead of landing on the PDFs
+    list. Opened from the shelf, the reader pushes one history entry so
+    browser/PWA back closes it onto the shelf. `from` is validated to a
+    same-origin path (`safeReturnPath`), never an open redirect.
   - Search (document text, streamed results), outline (PDF destinations)
     and thumbnails in one panel; page counter and zoom in the floating
     top chrome in Osler's popover material.
-- `pdf-reader/ink-layer.tsx` — annotation over the pages. **Drawing is
-  touch-exclusive**: while a tool is armed, one finger or the pencil
-  works that tool and the page does not scroll under the stroke; tap
-  the tool again to put it down and scrolling is native again. Two
-  fingers always move/pinch the page (a stroke in progress is
-  abandoned, never committed). A touch while the pencil is down, or
-  just after it hovered, is a palm and is ignored. The eraser takes
-  whole marks — stroke, highlight or text box entire, never pixels.
-  Only pages near the viewport carry an ink SVG.
+- `pdf-reader/ink-layer.tsx` — annotation over the pages. **Two input
+  modes** (`ink-input.ts`, remembered in settings): touch drawing —
+  while a tool is armed, one finger or the pencil works it and the page
+  does not scroll under the stroke; and pencil-only — only the pencil
+  (or a mouse) works the tool, one finger always moves the page with a
+  hand-rolled pan + momentum glide, tool armed or not. The pan tool
+  moves the page in either mode (finger natively, pencil/mouse by
+  hand). Two fingers always move/pinch the page (a stroke in progress
+  is abandoned, never committed). A touch while the pencil is down, or
+  just after it hovered, is a palm and is ignored — it neither paints
+  nor pans. The eraser takes whole marks — stroke, highlight or text
+  box entire, never pixels. Only pages near the viewport that actually
+  carry marks hold an ink SVG.
   - Strokes are constant width, by Eyad's decision: the weight picked
     is the weight from first sample to last; pressure/tilt/speed are
     recorded with the stroke but never rendered. Smoothness comes from
@@ -56,12 +73,14 @@ Worker-side). `npm run test:pdf-viewer-default` pins the absence.
     strokes share the same outline, so nothing changes shape at lift.
     Strokes recorded before constant width keep their recorded profile.
 - `pdf-reader/annotations-bar.tsx` — the mark-up bar: one floating pill
-  at the bottom, in Osler's material, carrying pen, highlighter, eraser
-  and text; undo only (no redo); preset colours plus a custom picker.
-  Second tap on pen/highlighter opens weight/opacity; a third puts the
-  tool down. Compact widths fold the colours behind the current-colour
-  swatch. The marks list opens from the more menu; there is no
-  permanent marks chip over the page.
+  at the bottom, in Osler's material, carrying pan, pen, highlighter,
+  eraser and text; undo only (no redo); preset colours plus a custom
+  picker. Second tap on pen/highlighter opens weight/opacity; a third
+  puts the tool down. Compact widths fold the colours behind the
+  current-colour swatch. The more menu holds the input-mode switch
+  (pencil only / touch drawing), clear-this-page (asked first, one
+  undo step back), and the marks list; there is no permanent marks
+  chip over the page.
 - `pdf-reader/tool-icons.tsx` — the reader's icon set, drawn from
   scratch: one 24 grid, one 1.8 stroke, round caps, `currentColor`
   with the armed ink as the single accent.
@@ -71,9 +90,11 @@ Worker-side). `npm run test:pdf-viewer-default` pins the absence.
 
 ## Rules
 
-- An armed tool owns one finger (`src/lib/osler/ink-input.ts`, pinned
-  by `npm run test:ink-input`); no tool armed means native scroll and
-  pinch, and two fingers move the page in either state.
+- Who owns one finger is the input mode (`src/lib/osler/ink-input.ts`,
+  pinned by `npm run test:ink-input`): touch drawing gives it to the
+  armed tool, pencil-only gives it to the page; the pan tool and no
+  tool mean native scroll, and two fingers move/pinch the page in
+  every state — previewed on the compositor, committed once.
 - Stroke preview and committed stroke use the same perfect-freehand
   outline; per-sample arrays are decimated with one stride so pressure
   stays aligned with points.

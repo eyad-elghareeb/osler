@@ -32,7 +32,8 @@ import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
 import { AnnotationsFromReading } from "./annotations-dock";
 import { useI18n } from "./i18n-provider";
-import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
+import { consumePdfReturn, safeReturnPath, useOslerRouter, routeFor } from "@/lib/osler/navigation";
+import { useRouter } from "next/navigation";
 import { ctxLinkAttrs, syncUrlParam } from "@/lib/osler/deep-link";
 import { NavigationStack } from "./navigation-stack";
 import { PdfViewer } from "./pdf-viewer";
@@ -49,6 +50,9 @@ interface PdfsStudioProps {
   /** The page to open on, from `&page=` — a note made from a mark carries the
    *  page it was made on, and following it back should land there. */
   initialPage?: number;
+  /** Where this PDF was opened from (`?from=`): leaving the reader
+   *  returns there instead of landing on the PDFs list. */
+  initialFrom?: string;
 }
 
 /** Every PDF URL under a display node — the offline cache's unit. */
@@ -58,9 +62,11 @@ function pdfUrlsUnder(node: ContentTreeNode): string[] {
     : node.items.flatMap(pdfUrlsUnder);
 }
 
-export function PdfsStudio({ initialArticle, initialPackUid, initialPage }: PdfsStudioProps = {}) {
+export function PdfsStudio({ initialArticle, initialPackUid, initialPage, initialFrom }: PdfsStudioProps = {}) {
   const { rtl, t, lang } = useI18n();
   const { navigate } = useOslerRouter();
+  const router = useRouter();
+  const returnTo = safeReturnPath(initialFrom);
 
   const [tree, setTree] = React.useState<ContentTreeNode[]>([]);
   const [articles, setArticles] = React.useState<ArticleMeta[]>([]);
@@ -169,16 +175,67 @@ export function PdfsStudio({ initialArticle, initialPackUid, initialPage }: Pdfs
       if (chain.length > 1) setFolderPath(chain.slice(0, -1).map((node) => node.uid));
       setActiveFile(file);
       // The address bar is the share target — a reload reopens the same PDF.
-      syncUrlParam("article", file);
+      // Opening from the shelf also pushes a history entry, so the
+      // browser/PWA back button closes the reader onto the shelf it came
+      // from instead of leaving the PDFs section entirely. A reader
+      // opened from another view already sits on that view's entry; its
+      // back pops there (see closeFile), so no extra entry is pushed.
+      if (!returnTo && typeof window !== "undefined" && window.history.state?.oslerPdf !== file) {
+        const url = new URL(window.location.href);
+        url.searchParams.set("article", file);
+        // Merge, never replace, the history state: Next keeps its own
+        // router state there, and overwriting it reads as a foreign
+        // navigation that remounts the page under the reader.
+        window.history.pushState({ ...window.history.state, oslerPdf: file }, "", `${url.pathname}?${url.searchParams.toString()}${url.hash}`);
+      } else {
+        syncUrlParam("article", file);
+      }
     },
-    [chainFor],
+    [chainFor, returnTo],
   );
 
-  const closeFile = React.useCallback(() => {
-    haptic("selection");
+  const closeFileLocal = React.useCallback(() => {
     setActiveFile(null);
     setActiveArticle(null);
     syncUrlParam("article", null);
+    syncUrlParam("from", null);
+  }, []);
+
+  const closeFile = React.useCallback(() => {
+    haptic("selection");
+    // Opened from somewhere else: leaving returns there. When this tab
+    // pushed the reader over that view, pop history so the view and its
+    // scroll memory come back as they were; a shared link that merely
+    // carries ?from= replaces instead, so back cannot loop into the
+    // reader again.
+    if (returnTo) {
+      if (consumePdfReturn(returnTo) && window.history.length > 1) window.history.back();
+      else router.replace(returnTo);
+      return;
+    }
+    // Opened from the shelf: the entry openFile pushed is popped, and
+    // the popstate listener below closes the reader onto the shelf.
+    if (typeof window !== "undefined" && window.history.state?.oslerPdf) {
+      window.history.back();
+      return;
+    }
+    closeFileLocal();
+  }, [returnTo, router, closeFileLocal]);
+
+  // Browser/PWA back while the reader is open from the shelf: the pushed
+  // entry pops and the reader closes in place. (From another view, back
+  // simply returns there — the router owns that entry.)
+  const activeFileRef = React.useRef<string | null>(null);
+  activeFileRef.current = activeFile;
+  React.useEffect(() => {
+    const onPop = () => {
+      if (activeFileRef.current && !window.history.state?.oslerPdf) {
+        setActiveFile(null);
+        setActiveArticle(null);
+      }
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
   }, []);
 
   React.useEffect(() => {
@@ -211,9 +268,13 @@ export function PdfsStudio({ initialArticle, initialPackUid, initialPage }: Pdfs
     }
   }, [initialArticle, navigate]);
 
-  // `?article=` opens that PDF (and the folder that holds it).
+  // `?article=` opens that PDF (and the folder that holds it). Once:
+  // closing it must not reopen it just because the param is still in
+  // the address bar the page was loaded with.
+  const consumedInitial = React.useRef(false);
   React.useEffect(() => {
-    if (!initialArticle || !isPdfPath(initialArticle) || activeFile) return;
+    if (!initialArticle || !isPdfPath(initialArticle) || activeFile || consumedInitial.current) return;
+    consumedInitial.current = true;
     setActiveFile(initialArticle);
     const chain = chainFor(initialArticle);
     if (chain.length > 1) setFolderPath(chain.slice(0, -1).map((node) => node.uid));
@@ -221,7 +282,8 @@ export function PdfsStudio({ initialArticle, initialPackUid, initialPage }: Pdfs
 
   // `?uid=` is a library PACK — open the PDF filed in it.
   React.useEffect(() => {
-    if (!initialPackUid || activeFile || tree.length === 0) return;
+    if (!initialPackUid || activeFile || tree.length === 0 || consumedInitial.current) return;
+    consumedInitial.current = true;
     const node = findNodeByUid(tree, initialPackUid);
     const file = node?.files?.find((name) => isPdfPath(name));
     if (node && file) openFile(`${node.path}${file}`);

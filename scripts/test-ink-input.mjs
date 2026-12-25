@@ -76,6 +76,36 @@ eq(I.pointerOwnsStroke(8, 7), false, "a second pointer moving does not extend th
 eq(I.pointerOwnsStroke(8, 7), false, "a second pointer lifting does not end the stroke");
 eq(I.pointerOwnsStroke(3, null), true, "with no stroke in progress any pointer may start one");
 
+// ── pencil-only: the pencil draws, a finger moves the page ─────────────────
+for (const tool of ["pen", "chisel", "mono", "marker", "pencil", "eraser", "lasso", "ruler", "text"]) {
+  eq(I.pointerMayPaint({ pointerType: "touch", tool, pencilDown: false, mode: "pencil-only" }), false,
+    `pencil-only: a finger never paints with the armed ${tool}`);
+  eq(I.pointerMayPan({ pointerType: "touch", tool, pencilDown: false, mode: "pencil-only" }), true,
+    `pencil-only: a finger moves the page with the armed ${tool}`);
+}
+eq(I.pointerMayPaint({ pointerType: "pen", tool: "pen", pencilDown: false, mode: "pencil-only" }), true,
+  "pencil-only: the pencil still paints");
+eq(I.pointerMayPaint({ pointerType: "mouse", tool: "pen", pencilDown: false, mode: "pencil-only" }), true,
+  "pencil-only: a mouse still paints on the desktop");
+eq(I.pointerMayPan({ pointerType: "touch", tool: "pen", pencilDown: true, mode: "pencil-only" }), false,
+  "pencil-only: the palm that follows the pencil down does not pan");
+eq(I.pointerMayPan({ pointerType: "pen", tool: "pen", pencilDown: false, mode: "pencil-only" }), false,
+  "pencil-only: the pencil never pans while a drawing tool is armed");
+eq(I.pointerMayPan({ pointerType: "touch", tool: "pen", pencilDown: false, mode: "touch" }), false,
+  "touch drawing: a finger paints, it does not pan");
+eq(I.pointerMayPan({ pointerType: "touch", tool: "pan", pencilDown: false, mode: "touch" }), true,
+  "the pan tool's finger moves the page in touch mode");
+eq(I.pointerMayPan({ pointerType: "touch", tool: "pan", pencilDown: false, mode: "pencil-only" }), true,
+  "the pan tool's finger moves the page in pencil-only mode");
+eq(I.pointerMayPan({ pointerType: "pen", tool: "pan", pencilDown: false, mode: "pencil-only" }), true,
+  "the pan tool's pencil moves the page");
+eq(I.pointerMayPan({ pointerType: "touch", tool: "none", pencilDown: false, mode: "pencil-only" }), false,
+  "no tool armed: the native scroller owns the finger, not the layer");
+eq(I.readDrawInputMode("pencil-only"), "pencil-only", "the saved pencil-only mode reads back");
+eq(I.readDrawInputMode("touch"), "touch", "the saved touch mode reads back");
+eq(I.readDrawInputMode(null), "touch", "no saved mode is touch drawing, as before");
+eq(I.readDrawInputMode("garbage"), "touch", "a corrupt saved mode falls back to touch drawing");
+
 if (failures.length) {
   console.error(`test-ink-input: ${failures.length} failure(s)`);
   for (const failure of failures) console.error(`  - ${failure}`);

@@ -123,6 +123,7 @@ import { ReportTicketDialog } from "@/components/osler/report-ticket-dialog";
 import type { TicketContext } from "@/lib/osler/support";
 
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
+import { readSession, removeSession, writeSession } from "@/lib/osler/local";
 import { ctxLinkAttrs, absoluteDeepLink, syncUrlParam } from "@/lib/osler/deep-link";
 import { findNodeByUid, getCategoryTreeFallback } from "@/lib/osler/content";
 import { FolderGlyph } from "@/components/osler/folder-glyph";
@@ -381,18 +382,36 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
     return () => window.removeEventListener("osler-bookmarks-changed", reload);
   }, []);
 
+  // Forward a PDF link to the shelf exactly once. The reader's back (and
+  // the browser's) lands back on this very URL; without the one-shot flag
+  // the effect below would forward again and trap the student in the
+  // reader. On the return visit the flag is consumed and the forwarding
+  // param comes off the URL, leaving the Library itself.
+  const forwardPdfToShelf = React.useCallback((article: string, param: "article" | "uid") => {
+    const KEY = "osler:pdf-forwarded";
+    if (readSession(KEY) === article) {
+      removeSession(KEY);
+      const url = new URL(window.location.href);
+      url.searchParams.delete(param);
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+      return;
+    }
+    writeSession(KEY, article);
+    navigate("pdfs", { article });
+  }, [navigate]);
+
   // Open initial article. A PDF belongs to the PDFs section now, so a link
   // that still points at one is forwarded there instead of opening a reader
   // this hub no longer shows.
   React.useEffect(() => {
     if (!initialArticleId) return;
     if (isPdfPath(initialArticleId)) {
-      navigate("pdfs", { article: initialArticleId });
+      forwardPdfToShelf(initialArticleId, "article");
       return;
     }
     setActiveFile(initialArticleId);
     setSidebarOpen(false);
-  }, [initialArticleId, navigate]);
+  }, [initialArticleId, forwardPdfToShelf]);
 
   // Open a library PACK (`?uid=`) — the id the content tree, the tracker and
   // the curriculum attach. A pack leaf holds one article file; open it.
@@ -404,13 +423,13 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
     const pdf = files.find((f) => isPdfPath(f));
     if (!node) return;
     if (!file && pdf) {
-      navigate("pdfs", { article: `${node.path}${pdf}` });
+      forwardPdfToShelf(`${node.path}${pdf}`, "uid");
       return;
     }
     if (!file) return;
     setActiveFile(`${node.path}${file}`);
     setSidebarOpen(false);
-  }, [initialPackUid, tree, navigate]);
+  }, [initialPackUid, tree, forwardPdfToShelf]);
 
   const openArticleByFile = React.useCallback((filePath: string) => {
     setActiveFile(filePath);
@@ -969,7 +988,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
                   <Loader2 className="size-6 animate-spin text-muted-foreground" />
                 </div>
               ) : activeArticle.contentType === "pdf" ? (
-                <PdfViewer url={activeArticle.fileUrl!} title={activeArticle.title} />
+                <PdfViewer url={activeArticle.fileUrl!} title={activeArticle.title} sourcePath={activeFile ?? undefined} onBack={closeArticle} showFileActions />
               ) : activeArticle.contentType === "epub" ? (
                 <>
                   <EpubReader
@@ -1608,7 +1627,7 @@ function MobileReader({
             <Loader2 className="size-6 animate-spin text-muted-foreground" />
           </div>
         ) : article.contentType === "pdf" ? (
-          <PdfViewer url={article.fileUrl!} title={article.title} />
+          <PdfViewer url={article.fileUrl!} title={article.title} sourcePath={articlePath} onBack={onBack} showFileActions />
         ) : article.contentType === "epub" ? (
           <EpubReader
             fileUrl={article.fileUrl!}
