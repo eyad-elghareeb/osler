@@ -776,6 +776,7 @@ export const en = {
     "qbank.banks.runnerFailed": "Could not load this bank",
     "qbank.banks.position": "Question {i} of {n}",
     "qbank.banks.submit": "Submit answer",
+    "qbank.banks.grading": "Grading…",
     "qbank.banks.next": "Next question",
     "qbank.banks.finish": "Finish",
     "qbank.banks.correct": "Correct",

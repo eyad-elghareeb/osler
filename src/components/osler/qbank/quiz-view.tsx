@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { m as Motion, AnimatePresence, useMotionValue, useTransform, useSpring, useReducedMotion, animate } from "framer-motion";
-import { ChevronLeft, ChevronRight, Flag, Check, X, Clock, Pause, Play, GraduationCap, RotateCcw, ListChecks, Timer, Sparkles, Calculator as CalcIcon, FlaskConical, BookOpen, NotebookPen, Sliders, Eye, Keyboard, Wrench, LogOut, MessageSquareWarning, PanelRightClose, PanelRightOpen } from "lucide-react";
+import { ChevronLeft, ChevronRight, Flag, Check, X, Clock, Pause, Play, GraduationCap, RotateCcw, ListChecks, Timer, Sparkles, Calculator as CalcIcon, FlaskConical, BookOpen, NotebookPen, Sliders, Eye, Keyboard, Wrench, LogOut, MessageSquareWarning, PanelRightClose, PanelRightOpen, Loader2 } from "lucide-react";
 import { ENGINE_META } from "@/lib/osler/content";
 import { randomId } from "@/lib/osler/random";
 import { toast } from "@/hooks/use-toast";
@@ -1031,8 +1031,10 @@ export function QuizView({
           ) : eqSubmitted ? (
             <ExplanationCard q={eq} selected={eqSelected} nonMcq={!eqIsMCQ} highlights={eqHighlights} packUid={activeItem.uid} questionIdx={idx} lang={activeItem.lang ?? "en"} item={activeItem} instant />
           ) : (
-            <div className="flex items-center justify-center h-full text-sm text-muted-foreground">
-              {eq.multiple ? t("qbank.session.selectMany") : t("qbank.session.selectOne")}
+            <div className="flex items-center justify-center gap-2 h-full text-sm text-muted-foreground" role={session.d1Grading?.[idx] ? "status" : undefined}>
+              {session.d1Grading?.[idx] ? (
+                <><Loader2 className="size-4 animate-spin" aria-hidden="true" />{t("qbank.banks.grading")}</>
+              ) : eq.multiple ? t("qbank.session.selectMany") : t("qbank.session.selectOne")}
             </div>
           )}
       </div>
@@ -2139,8 +2141,10 @@ export function QuizView({
                           )}
                         </div>
                       ) : !submitted ? (
-                        <div className="flex-1 flex items-center justify-center p-6 text-center text-sm text-muted-foreground">
-                          {qIsWritten ? t("qbank.session.writtenHint") : t("qbank.session.selectOne")}
+                        <div className="flex-1 flex items-center justify-center gap-2 p-6 text-center text-sm text-muted-foreground" role={session.d1Grading?.[session.current] ? "status" : undefined}>
+                          {session.d1Grading?.[session.current] ? (
+                            <><Loader2 className="size-4 animate-spin" aria-hidden="true" />{t("qbank.banks.grading")}</>
+                          ) : qIsWritten ? t("qbank.session.writtenHint") : t("qbank.session.selectOne")}
                         </div>
                       ) : (
                         <div className="flex-1 overflow-y-auto osler-scroll">

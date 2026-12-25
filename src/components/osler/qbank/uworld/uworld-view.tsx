@@ -13,7 +13,7 @@
 import { readLocal, writeLocal } from "@/lib/osler/local";
 import { sessionIsExamMode, settingLockedDuringExam } from "@/lib/osler/exam-settings";
 import * as React from "react";
-import { ArrowLeft, BarChart3, Clock3, CalendarDays, LayoutTemplate, Moon, Contrast, Highlighter, List, Timer, Type, BookOpen, Zap, Forward, GraduationCap } from "lucide-react";
+import { ArrowLeft, BarChart3, Clock3, CalendarDays, LayoutTemplate, Moon, Contrast, Highlighter, List, Timer, Type, BookOpen, Zap, Forward, GraduationCap, Loader2 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import type { QuizView } from "../quiz-view";
 import { MarkdownContent } from "../markdown-content";
@@ -601,7 +601,17 @@ export function UWorldQuizView(props: Props) {
     </div>
   ) : null;
 
-  const explanationBlock = revealed ? (
+  const explanationBlock = !revealed && session.d1Grading?.[idx] ? (
+    <>
+      <div className="tab">{t("uworld.explanation")}</div>
+      <div className="expl" role="status" aria-live="polite">
+        <span className="inline-flex items-center gap-2">
+          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+          {t("qbank.banks.grading")}
+        </span>
+      </div>
+    </>
+  ) : revealed ? (
     <>
       <div className="tab">{t("uworld.explanation")}</div>
       <div

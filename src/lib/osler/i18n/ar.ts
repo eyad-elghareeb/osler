@@ -776,6 +776,7 @@ export const ar = {
     "qbank.banks.runnerFailed": "تعذّر تحميل هذا البنك",
     "qbank.banks.position": "السؤال {i} من {n}",
     "qbank.banks.submit": "إرسال الإجابة",
+    "qbank.banks.grading": "جارٍ التصحيح…",
     "qbank.banks.next": "السؤال التالي",
     "qbank.banks.finish": "إنهاء",
     "qbank.banks.correct": "إجابة صحيحة",

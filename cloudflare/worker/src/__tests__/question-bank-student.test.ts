@@ -12,7 +12,7 @@ const adminId = `st-admin-${suffix}`;
 const studentId = `st-student-${suffix}`;
 let clock = Date.now();
 
-async function call(handler: typeof handleQuestionBankRoutes, method: string, path: string, body?: unknown, userId = studentId) {
+async function call(handler: typeof handleQuestionBankRoutes, method: string, path: string, body?: unknown, userId = studentId, extraCtx: Record<string, unknown> = {}) {
   const request = new Request(`https://worker.test${path}`, {
     method,
     headers: body ? { "content-type": "application/json" } : undefined,
@@ -34,6 +34,7 @@ async function call(handler: typeof handleQuestionBankRoutes, method: string, pa
     cohort: "default",
     cohortDefault: "default",
     newId: () => `qb-${crypto.randomUUID()}`,
+    ...extraCtx,
   });
 }
 
@@ -135,6 +136,21 @@ describe("a student sitting a D1 bank", () => {
     const questions = await call(handleQuestionBankStudentRoutes, "GET", `/v1/question-banks/${openBank.id}/questions`);
     expect(questions?.status).toBe(503);
     expect((await questions!.json<any>()).code).toBe("bank_unavailable");
+  });
+
+  it("defers the daily ingest counter past the answer response", async () => {
+    // Autosubmit grades on the tap: the advisory counter bump must ride
+    // waitUntil, not a sequential D1 round-trip before the verdict.
+    const deferred: Promise<unknown>[] = [];
+    const res = await call(
+      handleQuestionBankStudentRoutes, "POST", `/v1/question-banks/${openBank.id}/answer`,
+      { questionId: `${openBank.id}-q1`, chosen: [1] }, studentId,
+      { waitUntil: (work: Promise<unknown>) => { deferred.push(work); } },
+    );
+    expect(res?.status).toBe(200);
+    expect((await res!.json<any>()).correct).toBe(true);
+    expect(deferred).toHaveLength(1);
+    await Promise.all(deferred);
   });
 
   it("refuses an empty answer rather than recording a blank one", async () => {
