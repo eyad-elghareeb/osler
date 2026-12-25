@@ -33,7 +33,10 @@ const SEARCH_OUT = "out/.batch-undo-search.cjs";
 const TENANT_OUT = "out/.batch-undo-tenant.cjs";
 
 runNpx(["esbuild", "cloudflare/worker/src/content-batch-undo.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${UNDO_OUT}`, "--log-level=error"]);
-runNpx(["esbuild", "cloudflare/worker/src/search-index.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${SEARCH_OUT}`, "--log-level=error"]);
+// --loader:.wasm=empty: the optional Rust folding kernel behind
+// SEARCH_INDEX_WASM only loads through wrangler's CompiledWasm rule;
+// empty makes the glue fall back to the TypeScript fold in node.
+runNpx(["esbuild", "cloudflare/worker/src/search-index.ts", "--bundle", "--platform=node", "--format=cjs", "--loader:.wasm=empty", `--outfile=${SEARCH_OUT}`, "--log-level=error"]);
 runNpx(["esbuild", "cloudflare/worker/src/tenant.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${TENANT_OUT}`, "--log-level=error"]);
 
 const undo = await import(`../${UNDO_OUT}`);

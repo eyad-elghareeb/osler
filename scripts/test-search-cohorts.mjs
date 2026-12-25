@@ -33,12 +33,18 @@ import { runNpx } from "./lib/npx.mjs";
 const SEARCH_OUT = "out/.search-cohorts.cjs";
 const TENANT_OUT = "out/.search-cohorts-tenant.cjs";
 
+// --loader:.wasm=empty: search-index imports the optional Rust folding
+// kernel (search-fold-wasm.ts), whose .wasm only wrangler's CompiledWasm
+// rule can load. Empty makes the import undefined here, the glue refuses
+// to instantiate, and indexing runs the TypeScript fold — the same
+// fallback an instance with SEARCH_INDEX_WASM off gets.
 runNpx([
   "esbuild",
   "cloudflare/worker/src/search-index.ts",
   "--bundle",
   "--platform=node",
   "--format=cjs",
+  "--loader:.wasm=empty",
   `--outfile=${SEARCH_OUT}`,
   "--log-level=error",
 ]);
