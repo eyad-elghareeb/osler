@@ -83,16 +83,16 @@ export function CohortSwitcher({ variant = "bar" }: { variant?: "bar" | "mobile"
           aria-label={t("cohort.switcher.label")}
           title={t("cohort.switcher.label")}
           className={cn(
-            "gap-1.5 border-border bg-muted/40 px-2 hover:bg-muted/60",
+            "gap-1.5 border-border bg-muted/40 px-2 hover:bg-muted/60 data-[size=default]:h-10",
             variant === "mobile"
-              ? "h-9 max-w-[7.5rem] rounded-full text-xs"
-              : "h-8 max-w-[11rem] rounded-md text-xs",
+              ? "h-10 max-w-24 sm:max-w-[7.5rem] rounded-full text-xs"
+              : "h-10 max-w-36 lg:max-w-44 rounded-md text-xs",
           )}
         >
           {switching ? (
             <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-hidden />
           ) : (
-            <GraduationCap className="size-3.5 shrink-0 text-primary" aria-hidden />
+            <GraduationCap className="size-4 shrink-0 text-primary" aria-hidden />
           )}
           <span className="min-w-0 truncate">
             <SelectValue />
@@ -100,7 +100,7 @@ export function CohortSwitcher({ variant = "bar" }: { variant?: "bar" | "mobile"
         </SelectTrigger>
         <SelectContent>
           {memberships.map((m) => (
-            <SelectItem key={m.cohortId} value={m.cohortId}>
+            <SelectItem key={m.cohortId} value={m.cohortId} className="min-h-11 py-2.5">
               {m.label}
               {m.kind === "group" ? ` · ${t("cohort.switcher.group")}` : ""}
               {m.isPrimary ? ` · ${t("cohort.switcher.primary")}` : ""}

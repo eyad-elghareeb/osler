@@ -122,7 +122,7 @@ export function UserCohortsChecklist({
     cohorts.length === 0 ? null : (
       <div className="space-y-2">
         <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{title}</h3>
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {cohorts.map((cohort) => {
             const isChecked = checked.includes(cohort.id);
             const archivedNew = cohort.status === "archived" && !initial.ids.includes(cohort.id);
@@ -147,10 +147,10 @@ export function UserCohortsChecklist({
                   onCheckedChange={(value) => toggle(cohort.id, value === true)}
                   aria-label={cohort.label}
                 />
-                <label htmlFor={`cohort-check-${cohort.id}`} className="min-w-0 flex-1 cursor-pointer">
-                  <span className="flex flex-wrap items-center gap-1.5">
-                    <span className="min-w-0 truncate text-sm font-medium">{cohort.label}</span>
-                    <Badge variant="outline" dir="ltr" style={{ unicodeBidi: "isolate" }}>{cohort.id}</Badge>
+                <label htmlFor={`cohort-check-${cohort.id}`} className="-my-2 flex min-h-11 min-w-0 flex-1 cursor-pointer flex-col justify-center py-2">
+                  <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <span className="min-w-0 max-w-full truncate text-sm font-medium">{cohort.label}</span>
+                    <Badge variant="outline" dir="ltr" className="max-w-full truncate" style={{ unicodeBidi: "isolate" }}>{cohort.id}</Badge>
                     {cohort.status === "archived" ? (
                       <Badge variant="secondary">{t("admin.cohorts.archived")}</Badge>
                     ) : null}
@@ -162,14 +162,14 @@ export function UserCohortsChecklist({
                   </span>
                 </label>
                 {isChecked ? (
-                  <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                  <label className="-my-2 flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 px-1 text-xs text-muted-foreground">
                     <input
                       type="radio"
                       name={`cohort-primary-${userId}`}
                       checked={primary === cohort.id}
                       disabled={saving}
                       onChange={() => { haptic("selection"); setPrimary(cohort.id); }}
-                      className="size-4 accent-primary"
+                      className="size-[18px] shrink-0 accent-primary"
                     />
                     {t("admin.userDetail.cohorts.primary")}
                   </label>

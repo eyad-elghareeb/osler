@@ -1724,6 +1724,35 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
   }
 }
 
+/* The same floor on iOS/iPadOS Safari even when a trackpad or mouse makes
+ * the primary pointer "fine" (pointer: coarse above then never matches, and
+ * a finger tap on a 14px field still auto-zooms). -webkit-touch-callout is
+ * the iOS-only @supports probe; macOS Safari and Chromium do not match. */
+@supports (-webkit-touch-callout: none) {
+  input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+  /* Native date/time fields carry a wide intrinsic minimum on iOS and an
+   * empty one renders as a blank box that refuses to shrink — in a
+   * two-column form (exam from/until) that overflows the card on iPhone.
+   * Let the field shrink and align its value with the label side. */
+  input[type="date"],
+  input[type="datetime-local"],
+  input[type="time"],
+  input[type="month"] {
+    min-width: 0;
+    text-align: start;
+  }
+  input[type="date"]::-webkit-date-and-time-value,
+  input[type="datetime-local"]::-webkit-date-and-time-value,
+  input[type="time"]::-webkit-date-and-time-value {
+    text-align: start;
+    margin: 0;
+  }
+}
+
 /* ── Mobile bottom tab bar ────────────────────────────────────────────────
  * Renders below the home indicator on phones. The bar is fully opaque so
  * scrolled content never shows through it; the hairline top border separates
