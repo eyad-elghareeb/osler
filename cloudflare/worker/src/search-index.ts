@@ -983,7 +983,7 @@ async function syncPackDocs(
   ledger: OpLedger,
   writeWall: number,
   useWasm: boolean,
-): Promise<{ documents: number; complete: boolean }> {
+): Promise<{ documents: number; complete: boolean; delta: number }> {
   const semesterSql = semester ? "semester_id = ?" : "semester_id IS NULL";
   const semesterBinds = semester ? [semester] : [];
   const existingRows = await db
@@ -1022,11 +1022,13 @@ async function syncPackDocs(
   }
 
   let applied = unchanged;
+  let delta = 0;
   const runChunks = async <T,>(
     items: T[],
     estimatePerItem: number,
     countAsDocuments: boolean,
     run: (chunk: T[]) => Promise<void>,
+    deltaPerItem = 0,
   ): Promise<boolean> => {
     let i = 0;
     while (i < items.length) {
@@ -1041,6 +1043,7 @@ async function syncPackDocs(
       if (!writeChunkFits(ledger, writeWall, chunk.length * estimatePerItem)) return false;
       await run(chunk);
       if (countAsDocuments) applied += chunk.length;
+      delta += chunk.length * deltaPerItem;
       i += chunk.length;
     }
     return true;
@@ -1053,8 +1056,8 @@ async function syncPackDocs(
     chargeRowsWritten(ledger, ftsResults as any, DOC_DELETE_ESTIMATE);
     const docResults = await db.batch(chunk.map((id) => db.prepare(`DELETE FROM search_docs WHERE id = ?`).bind(id)));
     chargeRowsWritten(ledger, docResults as any, DOC_DELETE_ESTIMATE);
-  });
-  if (!deletesDone) return { documents: applied, complete: false };
+  }, -1);
+  if (!deletesDone) return { documents: applied, complete: false, delta };
 
   const updatesDone = await runChunks(updates, DOC_UPDATE_ESTIMATE, true, async (chunk) => {
     const update = db.prepare(
@@ -1092,7 +1095,7 @@ async function syncPackDocs(
     const failed = [...(docResults as any[]), ...(ftsResults as any[])].find((r) => r && r.success === false);
     if (failed) throw new Error(`search index write failed: ${failed.error ?? "unknown"}`);
   });
-  if (!updatesDone) return { documents: applied, complete: false };
+  if (!updatesDone) return { documents: applied, complete: false, delta };
 
   const insertsDone = await runChunks(inserts, DOC_INSERT_ESTIMATE, true, async (chunk) => {
     const insert = db.prepare(
@@ -1135,8 +1138,8 @@ async function syncPackDocs(
     // and writes only the rest, which is the resume this design is for.
     const failed = [...(results as any[]), ...(ftsResults as any[])].find((r) => r && r.success === false);
     if (failed) throw new Error(`search index write failed: ${failed.error ?? "unknown"}`);
-  });
-  return { documents: applied, complete: insertsDone };
+  }, 1);
+  return { documents: applied, complete: insertsDone, delta };
 }
 
 /** `daily_counters` name for the search refresh's daily write budget. One
@@ -1180,6 +1183,7 @@ export async function refreshCategory(
   const nowMs = opts?.nowMs ?? Date.now();
   const ledger = ensureWriteLedger(opts?.ledger ?? ledgerFrom(env), env);
   const writtenAtStart = ledger.rowsWritten ?? 0;
+  let docDelta = 0;
   const dailyCap = planLimits().searchRowsWrittenPerDay;
   const usedToday = await readDailyCounter(env, SEARCH_REFRESH_DAILY_COUNTER, nowMs);
   const remainingToday = dailyCap - usedToday;
@@ -1232,6 +1236,7 @@ async function refreshCategoryWithinDailyBudget(
   const nowMs = opts?.nowMs ?? Date.now();
   const ledger = ensureWriteLedger(opts?.ledger ?? ledgerFrom(env), env);
   const writtenAtStart = ledger.rowsWritten ?? 0;
+  let docDelta = 0;
   const reserve = opReserve(ledger.cap);
   // How far this pass may spend. The default is the ledger's own wall; a
   // caller sweeping several categories passes a smaller one so a single large
@@ -1377,6 +1382,7 @@ async function refreshCategoryWithinDailyBudget(
       result.packs += 1;
       const synced = await syncPackDocs(db, cohort, semester, category, pack.uid, extracted.docs, nowMs, ledger, writeWall, env?.SEARCH_INDEX_WASM === "true");
       result.documents += synced.documents;
+      docDelta += synced.delta;
       refs.push(...collectQuestionRefs(data, pack.path));
       seen.add(pack.uid);
       if (!synced.complete) {
@@ -1447,7 +1453,7 @@ async function refreshCategoryWithinDailyBudget(
       // the trial qbank slice) every hour a category stays dirty, which on
       // the free op budget is forever for >~31 packs. The previous count
       // is the honest partial figure; the complete pass recounts.
-      await writeState(db, cohort, semester, category, previous?.indexed_at ?? null, Number(previous?.doc_count ?? 0), "partial", true, previous?.content_version ?? version, result.cappedPacks, ledger, packs.map((pack) => pack.uid));
+      await writeState(db, cohort, semester, category, previous?.indexed_at ?? null, Math.max(0, Number(previous?.doc_count ?? 0) + docDelta), "partial", true, previous?.content_version ?? version, result.cappedPacks, ledger, packs.map((pack) => pack.uid));
     }
     result.rowsWritten = (ledger.rowsWritten ?? 0) - writtenAtStart;
     return result;
