@@ -1,36 +1,35 @@
 "use client";
 
 /**
- * The student's active-cohort switcher: one small dropdown in the top bar.
+ * The student's active-cohort switcher, inside the profile menu.
  *
  * A student an admin checked into several cohorts (their batch plus a
- * shared-content group like MRCP) studies in ONE at a time. This control
- * names that one — unmistakably, in the chrome, on every screen — and
- * switching repoints the session server-side, then lands on the scoped
- * home (`/c/<cohort>/`) so the URL, the service-worker cache and every
+ * shared-content group like MRCP) studies in ONE at a time. Keeping the
+ * choice in the profile menu leaves the top bar to search and account
+ * actions instead of squeezing every control on a phone. Switching
+ * repoints the session server-side, then lands on the scoped home
+ * (`/c/<cohort>/`) so the URL, the service-worker cache and every
  * content fetch agree on the cohort by construction. Progress and
  * results are keyed per cohort on the server, so they switch with it.
  *
- * One membership (the ordinary student) renders nothing: a dropdown with
+ * One membership (the ordinary student) renders nothing: a choice with
  * one option is noise that suggests a choice the student does not have.
  * Adding cohorts is the admin's checklist, never this control.
  */
 import * as React from "react";
 import { GraduationCap, Loader2 } from "lucide-react";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { fetchMyCohorts, switchMyCohort, type MyCohortMembership } from "@/lib/osler/cloud";
 import { haptic } from "@/lib/osler/native";
-import { cn } from "@/lib/utils";
 
-export function CohortSwitcher({ variant = "bar" }: { variant?: "bar" | "mobile" }) {
+export function CohortMenuSection() {
   const { t } = useI18n();
   const { toast } = useToast();
   const [memberships, setMemberships] = React.useState<MyCohortMembership[] | null>(null);
@@ -77,37 +76,45 @@ export function CohortSwitcher({ variant = "bar" }: { variant?: "bar" | "mobile"
   };
 
   return (
-    <div className="flex min-w-0 items-center" data-cohort-switcher>
-      <Select value={active} onValueChange={(next) => void choose(next)} disabled={switching}>
-        <SelectTrigger
-          aria-label={t("cohort.switcher.label")}
-          title={t("cohort.switcher.label")}
-          className={cn(
-            "gap-1.5 border-border bg-muted/40 px-2 hover:bg-muted/60 data-[size=default]:h-10",
-            variant === "mobile"
-              ? "h-10 max-w-24 sm:max-w-[7.5rem] rounded-full text-xs"
-              : "h-10 max-w-36 lg:max-w-44 rounded-md text-xs",
-          )}
-        >
+    <>
+      <DropdownMenuSeparator />
+      <div data-cohort-switcher>
+        <DropdownMenuLabel className="flex items-center gap-2 px-2 pb-1 pt-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
           {switching ? (
-            <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-hidden />
+            <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden />
           ) : (
             <GraduationCap className="size-4 shrink-0 text-primary" aria-hidden />
           )}
-          <span className="min-w-0 truncate">
-            <SelectValue />
-          </span>
-        </SelectTrigger>
-        <SelectContent>
+          {t("cohort.switcher.label")}
+        </DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={active}
+          onValueChange={(next) => void choose(next)}
+          aria-label={t("cohort.switcher.label")}
+        >
           {memberships.map((m) => (
-            <SelectItem key={m.cohortId} value={m.cohortId} className="min-h-11 py-2.5">
-              {m.label}
-              {m.kind === "group" ? ` · ${t("cohort.switcher.group")}` : ""}
-              {m.isPrimary ? ` · ${t("cohort.switcher.primary")}` : ""}
-            </SelectItem>
+            <DropdownMenuRadioItem
+              key={m.cohortId}
+              value={m.cohortId}
+              disabled={switching}
+              className="min-h-11 cursor-pointer py-2.5 ps-8 pe-2"
+              onSelect={(event) => event.preventDefault()}
+            >
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate">{m.label}</span>
+                {(m.kind === "group" || m.isPrimary) && (
+                  <span className="text-xs text-muted-foreground">
+                    {[
+                      m.kind === "group" ? t("cohort.switcher.group") : null,
+                      m.isPrimary ? t("cohort.switcher.primary") : null,
+                    ].filter(Boolean).join(" · ")}
+                  </span>
+                )}
+              </span>
+            </DropdownMenuRadioItem>
           ))}
-        </SelectContent>
-      </Select>
-    </div>
+        </DropdownMenuRadioGroup>
+      </div>
+    </>
   );
 }
