@@ -369,17 +369,17 @@ export function GlobalSearchPanel({
             spellCheck={false}
             className={cn(
               "flex-1 bg-transparent outline-none placeholder:text-muted-foreground min-w-0",
-              isSheet ? "text-base" : "text-sm",
+              isSheet ? "text-base" : "text-base lg:text-sm",
             )}
           />
           {query || kindFilter ? (
             <button
               type="button"
               onClick={() => { setQuery(""); setKindFilter(null); }}
-              className="flex size-5 items-center justify-center rounded-full bg-muted text-muted-foreground hover:bg-muted-foreground/20 hover:text-foreground shrink-0 transition-colors"
+              className="flex size-7 -me-1 items-center justify-center rounded-full bg-muted text-muted-foreground hover:bg-muted-foreground/20 hover:text-foreground shrink-0 transition-colors"
               aria-label={t("search.clear")}
             >
-              <X className="size-3" />
+              <X className="size-3.5" />
             </button>
           ) : (
             <kbd className="text-2xs px-1.5 py-0.5 rounded border border-border text-muted-foreground shrink-0 hidden sm:inline-block">
