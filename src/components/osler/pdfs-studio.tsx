@@ -183,7 +183,10 @@ export function PdfsStudio({ initialArticle, initialPackUid, initialPage, initia
       if (!returnTo && typeof window !== "undefined" && window.history.state?.oslerPdf !== file) {
         const url = new URL(window.location.href);
         url.searchParams.set("article", file);
-        window.history.pushState({ oslerPdf: file }, "", `${url.pathname}?${url.searchParams.toString()}${url.hash}`);
+        // Merge, never replace, the history state: Next keeps its own
+        // router state there, and overwriting it reads as a foreign
+        // navigation that remounts the page under the reader.
+        window.history.pushState({ ...window.history.state, oslerPdf: file }, "", `${url.pathname}?${url.searchParams.toString()}${url.hash}`);
       } else {
         syncUrlParam("article", file);
       }
