@@ -10,6 +10,7 @@ import {
 } from "@/lib/osler/native";
 import { warmViewData } from "@/lib/osler/precache";
 import { isConstrainedDevice } from "@/lib/osler/performance";
+import { readSession, removeSession, writeSession } from "@/lib/osler/local";
 
 /**
  * Stable order for top-level Osler views. Used to calculate slide directions.
@@ -221,22 +222,16 @@ const PDF_RETURN_KEY = "osler:pdf-return";
  *  reader's back can pop history (restoring that view and its scroll
  *  memory) instead of pushing a fresh copy of it. */
 export function rememberPdfReturn(from: string): void {
-  try {
-    window.sessionStorage.setItem(PDF_RETURN_KEY, from);
-  } catch {
-    // Private mode: the from param alone still returns, via replace.
-  }
+  // Private mode refuses the write: the from param alone still returns,
+  // via replace.
+  writeSession(PDF_RETURN_KEY, from);
 }
 
 /** Whether this tab's history really has `from` under the reader. */
 export function consumePdfReturn(from: string): boolean {
-  try {
-    const stored = window.sessionStorage.getItem(PDF_RETURN_KEY);
-    window.sessionStorage.removeItem(PDF_RETURN_KEY);
-    return stored === from;
-  } catch {
-    return false;
-  }
+  const stored = readSession(PDF_RETURN_KEY);
+  removeSession(PDF_RETURN_KEY);
+  return stored === from;
 }
 
 /**
