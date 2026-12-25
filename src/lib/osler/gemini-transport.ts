@@ -1,5 +1,6 @@
 import { readCloudSession, resolvedApiUrl } from "./cloud";
 import { geminiApiBase } from "./gemini-url";
+import { scopedPath } from "./scope-path";
 
 /**
  * One transport for every browser-side Gemini call.
@@ -51,7 +52,7 @@ export async function geminiRequest(call: GeminiCall): Promise<Response> {
   const base = resolvedApiUrl();
   const session = readCloudSession();
   if (base && session?.token) {
-    const res = await fetch(`${base}/v1/account/gemini/proxy`, {
+    const res = await fetch(`${base}${scopedPath("/v1/account/gemini/proxy")}`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -132,7 +133,7 @@ export async function voiceSession(input: { model?: string; voice?: string } = {
   const base = resolvedApiUrl();
   const session = readCloudSession();
   if (!base || !session?.token) return null;
-  const res = await fetch(`${base}/v1/ai/voice/session`, {
+  const res = await fetch(`${base}${scopedPath("/v1/ai/voice/session")}`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -173,7 +174,7 @@ export async function reportVoiceUsage(sessionId: string, durationMs: number): P
   const session = readCloudSession();
   if (!base || !session?.token) return;
   try {
-    await fetch(`${base}/v1/ai/voice/${encodeURIComponent(sessionId)}/usage`, {
+    await fetch(`${base}${scopedPath(`/v1/ai/voice/${encodeURIComponent(sessionId)}/usage`)}`, {
       method: "POST",
       headers: {
         "content-type": "application/json",

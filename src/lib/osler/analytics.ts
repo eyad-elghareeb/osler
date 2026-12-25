@@ -54,6 +54,7 @@ import { readLocal, writeLocal } from "@/lib/osler/local";
 import { getConfig } from "@/lib/osler/config";
 import { readCloudSession } from "@/lib/osler/cloud";
 import { ensureGuestCredential, guestCredentialHeaders } from "@/lib/osler/guest-credential";
+import { scopedPath } from "@/lib/osler/scope-path";
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
@@ -492,7 +493,7 @@ export async function flush(): Promise<void> {
       };
 
       try {
-        const res = await fetch(`${base}/v1/analytics/events`, {
+        const res = await fetch(`${base}${scopedPath("/v1/analytics/events")}`, {
           method: "POST",
           headers,
           body: JSON.stringify(batch),

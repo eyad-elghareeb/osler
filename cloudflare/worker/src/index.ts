@@ -250,14 +250,14 @@ import { planCohortMove, type CohortMoveEntitlements } from "./cohort-move";
 import { planViewFor } from "./me-plan";
 import { TOKENS_PER_ANSWER, allowanceForPlan, billingEnabled, grantEntitlement, isPaidPack, listEntitlements, packAllowed, parseBillingSettings, parseGrant, protectionHeaderValue, readEntitlementsForUser, resolveAccess, revokeEntitlement, storageLimitFor } from "./entitlements";
 import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortOf, hostSetOf, mayMintForCohort, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
-import { normalizeCohortId, normalizeSemesterId, pathWithoutCohort, staffScope } from "./cohort-context";
+import { normalizeCohortId, normalizeSemesterId, pathWithoutCohort, scopeFromPath, staffScope } from "./cohort-context";
 import { planCohortSwitch, planSemesterSet } from "./me-scope";
 import { REVIEW_BATCH_MAX, applyReviewBatch, parseReviewItem, type ReviewRequestItem } from "./reviews";
 import { ATTEMPT_BATCH_MAX, MIN_PEER_SET, applyAttemptBatch, parseAttemptItem, percentileFor, readScoreBuckets, type AttemptItemInput } from "./attempts";
 import { clearAnnouncementsRouteMemo, exportAccess, findExportTwin, parseAnnouncementInput, parseExportRequest, planAnnouncementPlacement, readAnnouncementsMemoised } from "./announcements";
 import { blockedSourcePacks, buildApkgExport, type ApkgExportRow } from "./apkg/builder";
 import { loadAccessPolicy, loadAccessSettings, loadAccountScope, refusalResponse, resolveGuestClaim, resolveRequestScope, withScope } from "./request-scope";
-import { PACK_NEEDS_ACCOUNT, PACK_REQUIRES_PURCHASE, blockedPacksFor, filterBlockedEditEvents, filterManifestTree, isStaffRole, packAccessFor, packAccessForUid, paidGuardBucket, readerCoversCohort, requestReader, type ContentReader } from "./pack-access";
+import { PACK_NEEDS_ACCOUNT, PACK_REQUIRES_PURCHASE, blockedPacksFor, filterBlockedEditEvents, filterManifestTree, isStaffRole, packAccessFor, packAccessForUid, paidGuardBucket, readerCoversCohort, requestReader, scopeOfEnv, type ContentReader } from "./pack-access";
 import { effectiveRole, isAdminRole, isMissingScopeTable, isRole, parseScopes, roleWritePlan } from "./roles";
 import { publicConfig } from "./public-config";
 import {
@@ -1224,7 +1224,7 @@ async function paidContentVerdict(
     return { paidPack: null, allowed: true };
   }
   const reader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
-  const verdict = await packAccessFor({ db: env.DB, reader, contentPath, billing });
+  const verdict = await packAccessFor({ db: env.DB, reader, contentPath, billing, scope: scopeOfEnv(env) });
   if (verdict.allowed) return { paidPack: verdict.paid ? verdict.packId : null, allowed: true };
   return { paidPack: verdict.packId, allowed: false, status: verdict.status, code: verdict.code, error: verdict.error };
 }
@@ -1341,6 +1341,22 @@ export default {
     // every key twice.
     const rawEnv = env;
     if (scope.kind === "scoped") env = withScope(env, scope);
+    else {
+      // Public boot metadata is scope-shaped too: /v1/config embeds the
+      // cohort's curriculum, /v1/curriculum is that document, and
+      // /v1/content-version is the cohort's publish stamp. These routes
+      // are public (no credential to resolve a scope from), so a URL
+      // naming a batch/semester binds that scope for the read — the
+      // documents are public projections, and without this a scoped
+      // page silently got the instance curriculum and another batch's
+      // version stamp. Only these three paths: binding a public scope
+      // anywhere else would let an anonymous caller name a tenant.
+      const named = scopeFromPath(url.pathname);
+      const bare = pathWithoutCohort(url.pathname);
+      if (named.cohortId && (bare === "/v1/config" || bare === "/v1/curriculum" || bare === "/v1/content-version")) {
+        env = withScope(env, { cohortId: named.cohortId, semesterId: named.semesterId });
+      }
+    }
     // Route on the path with the scope segments removed, so the route table
     // below sees exactly the paths it always saw. Done for public routes too:
     // a prefixed public URL must still answer.
@@ -1351,6 +1367,7 @@ export default {
         CONTENT: paidGuardBucket(env.CONTENT, {
           db: env.DB,
           reader: () => requestReader({ request, env, url, session: () => requireUser(request, env, ctx) }),
+          scope: scopeOfEnv(env),
         }),
       };
     }
@@ -1459,7 +1476,7 @@ export default {
         // even on an instance that sells nothing.
         const searchReader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
         const blocked = searchBilling.paidPacks.length
-          ? await blockedPacksFor({ db: env.DB, reader: searchReader, billing: searchBilling })
+          ? await blockedPacksFor({ db: env.DB, reader: searchReader, billing: searchBilling, scope: scopeOfEnv(env) })
           : new Set<string>();
         // A typed number is a reference, not text: "1042" is answered by
         // looking it up in both spaces (question, ticket) and labelling each
@@ -1575,7 +1592,7 @@ export default {
         const editBilling = billingSettings();
         if (editBilling.paidPacks.length && result.events.length) {
           const editReader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
-          const editBlocked = await blockedPacksFor({ db: env.DB, reader: editReader, billing: editBilling });
+          const editBlocked = await blockedPacksFor({ db: env.DB, reader: editReader, billing: editBilling, scope: scopeOfEnv(env) });
           if (editBlocked.size) {
             const pathsByCategory = new Map<string, Map<string, string> | null>();
             for (const event of result.events) {
@@ -2188,7 +2205,7 @@ export default {
             return stampServerTiming(new Response(raw.text, { status: 200, headers: paidHeaders as any }), log.startedAt, cacheStatus, origin);
           }
           const reader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
-          const blocked = await blockedPacksFor({ db: env.DB, reader, billing });
+          const blocked = await blockedPacksFor({ db: env.DB, reader, billing, scope: scopeOfEnv(env) });
           const { manifest: visible, filtered } = filterManifestTree(raw.parsed, category, blocked);
           const body = filtered ? JSON.stringify(visible) : raw.text;
           // Reader-scoped validator: the body differs by entitlement, so
@@ -3098,7 +3115,7 @@ export default {
         const packBilling = billingSettings();
         if (!packBilling.paidPacks.length || !packUidArg) return null;
         const packReader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
-        const packBlocked = await blockedPacksFor({ db: env.DB, reader: packReader, billing: packBilling });
+        const packBlocked = await blockedPacksFor({ db: env.DB, reader: packReader, billing: packBilling, scope: scopeOfEnv(env) });
         if (!packBlocked.size) return null;
         const pathsByCategory = new Map<string, Map<string, string> | null>(
           await Promise.all(
@@ -3876,7 +3893,8 @@ export default {
           // content route: a guest holds none, staff read across.
           billing: billingSettings(),
           entitlementUserId: session?.user?.id ?? null,
-          entitlementCohort: session?.activeCohortId ?? session?.user?.cohort_id ?? null,
+          entitlementCohort: env.COHORT ?? session?.activeCohortId ?? session?.user?.cohort_id ?? null,
+          entitlementSemester: env.SEMESTER ?? null,
           isStaff: isStaffRole(session?.user?.role),
         };
         return (await handleQuestionBankStudentRoutes(bankStudentCtx)) ?? json({ error: "Not found" }, 404, origin, log);
@@ -4826,8 +4844,11 @@ export default {
       if (request.method === "GET" && url.pathname === "/v1/me/plan") {
         if (!rateLimitUser(session.user.id, "student_read_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const billing = billingSettings();
-        if (!billing.plans.length) return json({ plan: null, ai: null, storage: null, packs: [] }, 200, origin, log);
-        const rows = await readEntitlementsForUser(env.DB, session.user.id, session.user.cohort_id ?? null);
+        // Paid packs without plans still resolve: a student who bought a
+        // pack outright on an instance that sells no plan owns it, and
+        // this card must not claim otherwise.
+        if (!billingEnabled(billing)) return json({ plan: null, ai: null, storage: null, packs: [] }, 200, origin, log);
+        const rows = await readEntitlementsForUser(env.DB, session.user.id, env.COHORT ?? session.activeCohortId ?? session.user.cohort_id ?? null, env.SEMESTER ?? null);
         const access = resolveAccess(rows, billing, Date.now());
         // Derived from the same ResolvedAccess the content routes enforce, so
         // the card cannot claim the student owns nothing while the pack they

@@ -3910,13 +3910,16 @@ function parseAuditDetail(raw: unknown): unknown {
       : await env.DB.prepare("SELECT id, username, cohort_id FROM users WHERE lower(username) = lower(?)").bind(username).first<{ id: string; username: string; cohort_id: string | null }>();
     if (!user) return json({ error: "Not found" }, 404, origin, log);
     const billing = billingSettings();
-    const rows = await readEntitlementsForUser(env.DB, user.id, user.cohort_id ?? null);
+    const viewCohort = (url.searchParams.get("cohortId") ?? "").trim().toLowerCase() || user.cohort_id || null;
+    const viewSemester = (url.searchParams.get("semesterId") ?? "").trim() || null;
+    const rows = await readEntitlementsForUser(env.DB, user.id, viewCohort, viewSemester);
     const access = resolveAccess(rows, billing, Date.now());
     return json(
       {
         userId: user.id,
         username: user.username,
-        cohortId: user.cohort_id ?? null,
+        cohortId: viewCohort,
+        semesterId: viewSemester,
         plan: access.plan ? { id: access.plan.id, name: access.plan.name, priceLabel: access.plan.priceLabel, expiresAt: access.planExpiresAt } : null,
         packs: [...access.packs],
         entitlements: rows,
@@ -3938,6 +3941,27 @@ function parseAuditDetail(raw: unknown): unknown {
     if (request.method === "POST") {
       const parsed = parseGrant(await readJson(request), billingSettings(), Date.now());
       if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
+      // A scoped grant naming a batch/semester that does not exist would
+      // silently never resolve — the student paid and nothing opens.
+      // Validate against the registry when it is there to validate
+      // against; a semester also names its cohort, so a semester-only
+      // grant inherits it.
+      if (parsed.value.semesterId) {
+        const semester = await env.DB.prepare("SELECT id, cohort_id FROM semesters WHERE id = ?")
+          .bind(parsed.value.semesterId).first<{ id: string; cohort_id: string }>().catch(() => null);
+        if (!semester) return json({ error: "semesterId does not name a known semester" }, 400, origin, log);
+        if (parsed.value.subjectType === "cohort" && semester.cohort_id !== parsed.value.subjectId) {
+          return json({ error: "semesterId belongs to a different cohort than the subject" }, 400, origin, log);
+        }
+        if (parsed.value.cohortId && parsed.value.cohortId !== semester.cohort_id) {
+          return json({ error: "cohortId and semesterId disagree" }, 400, origin, log);
+        }
+        if (!parsed.value.cohortId && parsed.value.subjectType === "user") parsed.value.cohortId = semester.cohort_id;
+      } else if (parsed.value.cohortId) {
+        const cohort = await env.DB.prepare("SELECT id FROM cohorts WHERE id = ?")
+          .bind(parsed.value.cohortId).first().catch(() => undefined);
+        if (cohort === null) return json({ error: "cohortId does not name a known cohort" }, 400, origin, log);
+      }
       const grantId = id();
       const result = await grantEntitlement(env.DB, parsed.value, { id: grantId, actorId: session.user.id, nowMs: now() });
       // A hand grant is a money path: the admin took payment outside the app,
@@ -3947,6 +3971,8 @@ function parseAuditDetail(raw: unknown): unknown {
         subjectType: parsed.value.subjectType,
         kind: parsed.value.kind,
         item: parsed.value.itemKey,
+        cohortId: parsed.value.cohortId,
+        semesterId: parsed.value.semesterId,
         expiresAt: parsed.value.expiresAt,
         note: parsed.value.note,
       }, log);

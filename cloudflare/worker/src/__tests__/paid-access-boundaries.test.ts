@@ -22,6 +22,7 @@ import { clearQuestionStatsMemo } from "../analytics";
 import { invalidateWorkerPlan, __setWorkerPlanForTests } from "../worker-plan";
 import { clearPublishedCache } from "../search-index";
 import { packAccessForUid, paidGuardBucket } from "../pack-access";
+import { scopedStatsUid } from "../question-stats-write";
 import { EMPTY_BILLING, type BillingSettings } from "../entitlements";
 import { ACCESS_OPEN } from "../access";
 import { EMPTY_COHORTS } from "../tenant";
@@ -414,10 +415,11 @@ async function seedChoiceStats(db: D1Database) {
       .prepare("INSERT INTO question_choice_stats (uid, qid, choice, options_count, count, updated_at) VALUES (?, 'q1', ?, 2, ?, ?)")
       .bind(uid, choice, count, Date.now())
       .run();
-  await row(PAID_UID, 0, 9);
-  await row(PAID_UID, 1, 1);
-  await row(FREE_UID, 0, 5);
-  await row(FREE_UID, 1, 5);
+  // Stored under the scope-prefixed key the routes write/read.
+  await row(scopedStatsUid("default", null, PAID_UID), 0, 9);
+  await row(scopedStatsUid("default", null, PAID_UID), 1, 1);
+  await row(scopedStatsUid("default", null, FREE_UID), 0, 5);
+  await row(scopedStatsUid("default", null, FREE_UID), 1, 5);
 }
 
 describe("the qbank stats door onto the same pack", () => {
@@ -492,7 +494,7 @@ describe("the qbank stats door onto the same pack", () => {
       body: JSON.stringify({ uid, answers: [["q1", 1, 2]] }),
     });
   const choiceCount = async (db: D1Database, uid: string, choice: number) =>
-    (await db.prepare("SELECT count FROM question_choice_stats WHERE uid = ? AND qid = 'q1' AND choice = ?").bind(uid, choice).first<{ count: number }>())?.count ?? null;
+    (await db.prepare("SELECT count FROM question_choice_stats WHERE uid = ? AND qid = 'q1' AND choice = ?").bind(scopedStatsUid("default", null, uid), choice).first<{ count: number }>())?.count ?? null;
 
   it("refuses a stats report for the paid pack from a guest and an unentitled student, writing nothing", async () => {
     const { db, env } = await instance();

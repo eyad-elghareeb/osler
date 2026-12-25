@@ -90,6 +90,8 @@ export interface McpCtx {
    *  crashing — which is the deny direction. */
   role?: string | null;
   cohortId?: string | null;
+  /** The resolved scope's semester, for scoped paid grants. */
+  semesterId?: string | null;
   log: McpLog;
   audit(action: string, targetId: string | null, detail: Record<string, unknown> | null): Promise<void>;
   getReviewQueue?(status?: string): Promise<any[]>;

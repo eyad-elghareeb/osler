@@ -33,6 +33,8 @@ export interface McpEnv {
    *  registry rows. Absent only where no scope was bound (tests that build
    *  an env by hand), which reads as the default cohort. */
   COHORT?: string;
+  SEMESTER?: string | null;
+  COHORT_DEFAULT?: string;
   /** Dedicated exams database — optional: every exams MCP tool answers
    *  exams_not_configured when the binding is absent (mirrors the HTTP
    *  routes' strict dedicated-DB contract). */

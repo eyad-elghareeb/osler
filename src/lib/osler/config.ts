@@ -56,6 +56,7 @@ import { resolveSameOriginApiUrl } from "./same-origin";
 import { readLocal, writeLocal } from "./local";
 import type { UiLang, ContentLangFilter } from "./i18n/languages";
 import { BUILTIN_CUSTOM_THEMES, type CustomThemeConfig } from "./themes";
+import { scopedPath } from "./scope-path";
 
 /* The palettes live in `./themes`, not in the config document (see that
  * file's header). Re-exported so existing imports keep working. */
@@ -894,7 +895,7 @@ async function fetchCloudConfigOverlay(bundledRaw: unknown, base: OslerConfig): 
     // Bounded so an unreachable Worker never stalls boot. What stands in while
     // it is unreachable is decided below, and it is NOT the baked copy when a
     // live overlay has been seen before.
-    const res = await fetch(`${apiBase}/v1/config`, {
+    const res = await fetch(`${apiBase}${scopedPath("/v1/config")}`, {
       headers: { accept: "application/json" },
       signal: AbortSignal.timeout(4000),
     });

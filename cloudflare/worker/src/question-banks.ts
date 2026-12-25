@@ -89,6 +89,8 @@ export interface QuestionBankCtx {
    *  for a guest credential: guests hold no grants. Distinct from userId,
    *  which keys a guest's tally as `guest:<aid>`. */
   entitlementUserId?: string | null;
+  /** The semester half of the resolved scope, for scoped grants. */
+  entitlementSemester?: string | null;
   /** The cohort entitlement rows are read for (the session's active batch). */
   entitlementCohort?: string | null;
   /** Staff (admin/content_admin) read paid banks as they read paid packs. */
@@ -1060,7 +1062,7 @@ async function allowedPaidPacks(ctx: QuestionBankCtx, db: D1Database, banks: Que
   if (ctx.isAdmin || ctx.isStaff) return null;
   if (!banks.some((bank) => bank.paid_pack_id)) return null;
   if (!ctx.entitlementUserId) return new Set();
-  const rows = await readEntitlementsForUser(db, ctx.entitlementUserId, ctx.entitlementCohort ?? ctx.cohort);
+  const rows = await readEntitlementsForUser(db, ctx.entitlementUserId, ctx.entitlementCohort ?? ctx.cohort, ctx.entitlementSemester ?? ctx.semester ?? null);
   return resolveAccess(rows, ctx.billing ?? EMPTY_BILLING, ctx.now()).packs;
 }
 

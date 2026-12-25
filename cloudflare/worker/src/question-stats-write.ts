@@ -5,6 +5,20 @@ const QBANK_STATS_ID_MAX_LEN = 160;
 
 type Answer = [qid: string, choice: number, optionsCount: number];
 
+/**
+ * The stored stats key for a pack: scope-prefixed, because a pack uid is
+ * only unique inside its cohort/semester — the same uid published by
+ * batch 61 and by a group cohort is different content, and pooling
+ * their choice counts handed each cohort the other's peer percentages
+ * (and let one cohort's answers move the other's numbers). The prefix
+ * rides in the existing uid column, so the cron cache and the admin
+ * rollup inherit the separation with no schema change; pre-scope rows
+ * are orphaned and the aggregates rebuild from new reports.
+ */
+export function scopedStatsUid(cohort: string, semester: string | null | undefined, uid: string): string {
+  return `${cohort}/${semester ?? ""}/${uid}`;
+}
+
 export function sanitizeStatsId(raw: unknown): string | null {
   if (typeof raw !== "string" || raw.length === 0) return null;
   const v = raw.slice(0, QBANK_STATS_ID_MAX_LEN);
