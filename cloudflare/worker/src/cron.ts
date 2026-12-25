@@ -360,7 +360,7 @@ export async function processScheduledContent(env: Env, _log?: Logger): Promise<
     // Both stamps elapsed: clear them without publishing, otherwise the
     // unpublish pass would flip a manual publish immediately afterwards.
     const elapsed = await env.DB.prepare(
-      "SELECT id FROM content_objects WHERE status = 'draft' AND cohort_id = ? AND scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
+      "SELECT id FROM content_objects INDEXED BY content_objects_scheduled_publish WHERE status = 'draft' AND cohort_id = ? AND scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
       "AND scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ? ORDER BY scheduled_publish_at ASC LIMIT ?"
     ).bind(cohort, t, t, SCHEDULED_CONTENT_PER_RUN).all<{ id: string }>();
     for (const row of elapsed.results || []) {
@@ -369,7 +369,7 @@ export async function processScheduledContent(env: Env, _log?: Logger): Promise<
     // A window already fully elapsed must not be published at all — the
     // unpublish pass below would immediately revert it, flapping every hour.
     const toPublish = await env.DB.prepare(
-      "SELECT * FROM content_objects WHERE cohort_id = ? AND scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
+      "SELECT * FROM content_objects INDEXED BY content_objects_scheduled_publish WHERE cohort_id = ? AND scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
       "AND (scheduled_unpublish_at IS NULL OR scheduled_unpublish_at > ?) AND status = 'draft' ORDER BY scheduled_publish_at ASC LIMIT ?"
     ).bind(cohort, t, t, SCHEDULED_CONTENT_PER_RUN).all<any>();
     await runScheduledBatch(toPublish.results || [], "publish", async (obj) => {
@@ -381,7 +381,7 @@ export async function processScheduledContent(env: Env, _log?: Logger): Promise<
       log.info("scheduled publish", { contentId: obj.id, title: obj.title });
     }, log);
     const toUnpublish = await env.DB.prepare(
-      "SELECT * FROM content_objects WHERE cohort_id = ? AND scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ? AND status = 'published' ORDER BY scheduled_unpublish_at ASC LIMIT ?"
+      "SELECT * FROM content_objects INDEXED BY content_objects_scheduled_unpublish WHERE cohort_id = ? AND scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ? AND status = 'published' ORDER BY scheduled_unpublish_at ASC LIMIT ?"
     ).bind(cohort, t, SCHEDULED_CONTENT_PER_RUN).all<any>();
     await runScheduledBatch(toUnpublish.results || [], "unpublish", async (obj) => {
       await unpublishContentObject(env, obj.id, obj.created_by || "system");
