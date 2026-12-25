@@ -22,6 +22,7 @@ const SECTIONS = [
   "downloads",
   "sync",
   "native",
+  "notifications",
   "privacy",
   "support",
   "backup",
