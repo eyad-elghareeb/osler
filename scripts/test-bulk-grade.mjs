@@ -166,6 +166,37 @@ eq(fetchCalls, 1, "stopping after the first chunk sends no second request");
 eq(landed.length, 10, "what landed before the stop is kept");
 eq(stopped.misses.every((m) => /stopped/.test(m.reason)), true, "the rest are reported as stopped, not as failures");
 
+// Decisions mode: one /decisions call per answer, never the text chunk path.
+{
+  const urls = [];
+  globalThis.fetch = async (url, init) => {
+    urls.push(String(url));
+    return {
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          answers: {
+            c0: { type: "noul", noul: 0.9 },
+            c1: { type: "noul", noul: 0.7 },
+            score: { type: "score", score: 3 },
+          },
+        }),
+    };
+  };
+  const landedDecisions = [];
+  const decisions = await gradePack({
+    items: [item("d1"), item("d2"), item("d3")],
+    mode: "decisions",
+    onVerdict: (v) => landedDecisions.push([v.id, v.evaluation.score, v.evaluation.source]),
+  });
+  eq(urls.length, 3, "decisions bulk is one call per answer");
+  eq(urls.every((u) => u.endsWith("/v1beta/decisions")), true, "and every call is the decisions endpoint");
+  eq(decisions.graded, 3, "all three graded");
+  eq(landedDecisions.map((row) => row[1]).sort(), [80, 80, 80], "rubric-mean mark per answer");
+  eq(landedDecisions.every((row) => /Decisions/.test(row[2])), true, "source names Decisions, not the text model");
+}
+
 if (failures.length) {
   console.error(`test:bulk-grade - ${failures.length} failure(s)`);
   for (const failure of failures) console.error(`  - ${failure}`);

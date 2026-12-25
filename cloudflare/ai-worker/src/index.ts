@@ -487,7 +487,7 @@ async function shapeResponse(
     closed = true;
     const estimated = !usage.input && !usage.output;
     const final = estimated
-      ? { input: meta.inputTokens, output: estimateTokens(String(answerChars)), cachedInput: 0 }
+      ? { input: meta.inputTokens, output: Math.ceil(answerChars / 4), cachedInput: 0 }
       : usage;
     const event: UsageEvent = {
       ...final,
