@@ -25,9 +25,21 @@
 /qbank/__next.:hash.:seg.__PAGE__.txt /qbank/__next.:hash/:seg/__PAGE__.txt 200
 
 # Cohort scope: /c/<batch> and /c/<batch>/s/<semester> are instance data, so
-# only /c/shared is prerendered. Serve that shell for any batch; the client
-# router and scopePrefix() read the real batch/semester from the URL, and the
-# Worker's seam refuses a batch the reader is not in. The __next payload
-# rewrites above keep working because this rule comes last.
+# only /c/shared (and /c/shared/s/shared) is prerendered. Serve that shell
+# for any batch/semester; the client router and scopePrefix() read the real
+# batch/semester from the URL, and the Worker's seam refuses a batch the
+# reader is not in. The __next payload rewrites above keep working because
+# these rules come last.
+#
+# Placeholder rules, never a splat: `/c/* /c/shared/index.html 200` is
+# rejected by Cloudflare as an infinite loop (the destination matches the
+# source), which is how switching cohorts landed on Page Not Found — the
+# rule was dropped at deploy time and no shell was served. A placeholder
+# matches one segment, so the destination's extra segment cannot re-match.
+# On Worker-only hosting the Worker also serves this shell itself
+# (cloudflare/worker/src/static-assets.ts); these rules are the Pages path.
 # NOTE: this assumes the export emits c/shared/index.html (trailingSlash).
-/c/* /c/shared/index.html 200
+/c/:batch/s/:semester /c/shared/s/shared/index.html 200
+/c/:batch/s/:semester/ /c/shared/s/shared/index.html 200
+/c/:batch /c/shared/index.html 200
+/c/:batch/ /c/shared/index.html 200

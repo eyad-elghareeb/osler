@@ -317,8 +317,12 @@ because the thing being proved lives outside this repository:
   and hostname set are provable, and they are.
 - **Static asset behaviour, `_redirects` included.** The app shell answers
   under `/c/<batch>` and `/c/<batch>/s/<semester>`; only the reserved
-  `shared` cohort is prerendered and `public/_redirects` serves that shell
-  for `/c/*`. A local build proves the export emits `c/shared/index.html`
+  `shared` cohort is prerendered. The placeholder rules in
+  `public/_redirects` serve that shell on Pages and the Worker serves it
+  itself on Worker-only hosting (`static-assets.ts`) — the earlier `/c/*`
+  splat rule was rejected by Cloudflare as an infinite loop and switching
+  cohorts landed on Page Not Found. A local build proves the export emits
+  `c/shared/index.html`
   and a local server proves the shell renders there, but only the real
   Pages/Worker-assets edge proves the rewrite, the RSC payload rules above
   it, and the service worker's cache keys behave the same on a real

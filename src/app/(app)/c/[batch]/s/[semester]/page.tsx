@@ -7,8 +7,9 @@
  * with the batch-wide fallback the read clause promises. Semester ids are
  * instance data, so only the reserved `shared` semester of the `shared`
  * cohort is prerendered — `output: "export"` refuses a dynamic route that
- * generates nothing — and the `/c/*` rewrite in public/_redirects serves the
- * shell for any real batch/semester; in `next dev` the route answers
+ * generates nothing — and the placeholder rules in public/_redirects
+ * (Pages) or the Worker itself (static-assets.ts) serve the shell for any
+ * real batch/semester; in `next dev` the route answers
  * directly. The prerendered shell grants nothing: the URL asks, the seam
  * decides.
  */
