@@ -28,7 +28,8 @@ check(!/D1BanksSection/.test(home), "banks no longer mount on the Content tab");
 check(/<D1CustomBuilder/.test(createTab), "the bank builder mounts in the Custom tab");
 check(/listD1BankTopics\(/.test(builder) && /listD1Questions\(/.test(builder), "topics and questions read through the client module");
 check(/subtopics/.test(builder) && /Checkbox/.test(builder), "the selector is a topic/subtopic checklist");
-check(/onStartCustomSession\(pool,/.test(builder), "a bank test starts through the normal custom-session path");
+check(/onSelectionChange/.test(builder) && !/startTest/.test(builder), "banks report selection to the page instead of starting separately");
+check(/d1Summary\.available/.test(createTab) && /onStartCustomSession\(finalPool,/.test(createTab), "the shared summary and Start launch banks with packs in one test");
 
 // ── key-stripped in, server-graded out ─────────────────────────────────────
 check(/correct: -1/.test(builder) && /d1BankId: bank\.id/.test(builder), "bank questions enter the session without the answer key");
@@ -62,7 +63,6 @@ for (const key of [
   "qbank.banks.sourceRate",
   "qbank.banks.customHint",
   "qbank.banks.uncategorized",
-  "qbank.banks.startTest",
 ]) {
   check(DICTS.every((d) => d.includes(`"${key}"`)), `both dictionaries must carry ${key}`);
 }

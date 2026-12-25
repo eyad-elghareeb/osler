@@ -416,7 +416,16 @@ export const qbankSpec = {
           shots.push(path);
         }
         await page.setViewportSize({ width: 1280, height: 900 });
-        await builder.getByRole("button", { name: /start bank test/i }).click({ timeout: 10_000 });
+        // One piece: no separate bank Start — the bank counts in the page
+        // Test Summary and the shared Start button launches it.
+        if (await page.getByRole("button", { name: /start bank test/i }).count()) {
+          throw new Error("a separate Start bank test button still exists");
+        }
+        const summaryText = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+        if (!/Question banks 1/.test(summaryText) || !/Total Available 2/.test(summaryText)) {
+          throw new Error(`bank selection missing from Test Summary: ${summaryText.slice(0, 400)}`);
+        }
+        await page.getByRole("button", { name: /start custom session/i }).click({ timeout: 10_000 });
         // Normal quiz view, Cardiology only, key-stripped until graded.
         await page.getByText(/heart failure is most likely|hyperkalaemia/i).first().waitFor({ timeout: 30_000 });
         const quizText = (await page.locator("body").innerText()).replace(/\s+/g, " ");
