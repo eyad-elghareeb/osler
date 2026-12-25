@@ -40,6 +40,7 @@ import {
 } from "@/lib/osler/annotation-tools";
 import { notes as notesStore, settings } from "@/lib/osler/storage";
 import { DRAW_INPUT_MODE_KEY, readDrawInputMode, toolDrawsInk, type DrawInputMode } from "@/lib/osler/ink-input";
+import { DEFAULT_TOOLBAR_DOCK, TOOLBAR_DOCK_KEY, readToolbarDock, serialiseToolbarDock, type ToolbarDock } from "@/lib/osler/pdf-toolbar-dock";
 import { formatPercent } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
 
@@ -136,6 +137,29 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   const changeInputMode = React.useCallback((mode: DrawInputMode) => {
     setInputMode(mode);
     if (inputModeLoaded.current) void settings.set(DRAW_INPUT_MODE_KEY, mode).catch(() => {});
+  }, []);
+  // Where the mark-up bar is docked: a preference on the account, in
+  // the synced settings store like the pens, so the bar is where the
+  // student left it on the next device. Re-read when a sync merge
+  // lands new settings, so a move made elsewhere arrives here too.
+  const [toolbarDock, setToolbarDock] = React.useState<ToolbarDock>(DEFAULT_TOOLBAR_DOCK);
+  const dockLoaded = React.useRef(false);
+  React.useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      void settings.get(TOOLBAR_DOCK_KEY).then((raw) => {
+        if (cancelled) return;
+        dockLoaded.current = true;
+        setToolbarDock(readToolbarDock(raw));
+      }).catch(() => { dockLoaded.current = true; });
+    };
+    load();
+    window.addEventListener("osler-settings-changed", load);
+    return () => { cancelled = true; window.removeEventListener("osler-settings-changed", load); };
+  }, []);
+  const changeToolbarDock = React.useCallback((dock: ToolbarDock) => {
+    setToolbarDock(dock);
+    if (dockLoaded.current) void settings.set(TOOLBAR_DOCK_KEY, serialiseToolbarDock(dock)).catch(() => {});
   }, []);
   // A tool that puts ink on the page holds the page's own horizontal gestures
   // off while it is in the hand: a pencil stroke must never be read as a swipe
@@ -360,26 +384,21 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   // written when the typing stops, and a box left empty is a box thrown away,
   // so a stray tap does not leave a blank rectangle on the page.
   const placeText = React.useCallback(
-    async (page: number, u: number, v: number) => {
-      const handle = handleRef.current;
-      if (!handle) return;
-      // Only these two questions are asked of the page here, so only these two
-      // are named: the size the box is stored in, and the text that says which
-      // way the page reads.
-      const proxy = (await handle.pdf.getPage(page)) as unknown as {
-        getViewport(options: { scale: number }): { width: number; height: number };
-        getTextContent(): Promise<{ items: Array<{ str?: string }> }>;
-      };
-      const view = proxy.getViewport({ scale: 1 });
-      // The box reads the way the page reads, so an Arabic chapter gets a box
-      // that starts at the right edge and wraps leftwards. The page's own text
-      // says which way that is; a page it cannot be read from stays left to
-      // right, which is what it looked like before.
-      const content = await proxy.getTextContent().catch(() => null);
-      const dir = pageDirection((content?.items ?? []).map((item) => item.str ?? "").join(" "));
+    (page: number, u: number, v: number) => {
+      // Synchronous, on purpose: a tap with the text tool opens
+      // writing at once. The async version awaited the page's text
+      // before placing anything, so the tap landed, nothing appeared,
+      // the keyboard never opened (iOS only opens it inside the
+      // gesture), and the tool read as broken. The page's size is
+      // already known, and its reading direction is on its text layer.
+      const size = pageSizes[page - 1];
+      if (!size) return;
+      const pageEl = pageEls.current.get(page);
+      const pageText = pageEl?.querySelector(".textLayer")?.textContent ?? "";
+      const dir = pageDirection(pageText);
       const box = placeTextBox(
-        { x: u * view.width, y: v * view.height },
-        { widthPt: view.width, heightPt: view.height, page: page - 1 },
+        { x: u * size.width, y: v * size.height },
+        { widthPt: size.width, heightPt: size.height, page: page - 1 },
         dir,
       );
       const id = `t${Date.now().toString(36)}`;
@@ -400,7 +419,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
       setTexts(textsRef.current);
       setEditingText(id);
     },
-    [activePen.colour],
+    [activePen.colour, pageSizes],
   );
 
   const changeText = React.useCallback((id: string, text: string) => {
@@ -1298,6 +1317,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
     opacity: t("pdf.reader.opacity"),
     minimise: t("pdf.reader.minimise"),
     expand: t("pdf.reader.expand"),
+    moveBar: t("pdf.reader.moveBar"),
     more: t("pdf.reader.more"),
     scrollHint: t(inputMode === "pencil-only" ? "pdf.reader.scrollHintPencilOnly" : "pdf.reader.scrollHint"),
     inputMode: t("pdf.reader.inputMode"),
@@ -1748,6 +1768,8 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
           onInputMode={changeInputMode}
           canClearPage={canClearPage}
           onClearPage={clearCurrentPage}
+          dock={toolbarDock}
+          onDock={changeToolbarDock}
           labels={barLabels}
         />
       )}

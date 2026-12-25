@@ -51,7 +51,8 @@ export type ReaderIconName =
   | "expand"
   | "clear-page"
   | "input-pencil"
-  | "input-touch";
+  | "input-touch"
+  | "grip";
 
 const INK = "var(--osler-ink, currentColor)";
 
@@ -207,6 +208,17 @@ const ART: Record<ReaderIconName, ReactNode> = {
     <>
       <path d="M15.8 4.2l4 4L10 18l-4.8 1.2L6.4 14.4z" />
       <path d="M13.7 6.3l4 4" />
+    </>
+  ),
+  // The drag grip: six dots, the handle every dock wears.
+  grip: (
+    <>
+      <circle cx="9" cy="6" r="1.3" fill="currentColor" stroke="none" />
+      <circle cx="15" cy="6" r="1.3" fill="currentColor" stroke="none" />
+      <circle cx="9" cy="12" r="1.3" fill="currentColor" stroke="none" />
+      <circle cx="15" cy="12" r="1.3" fill="currentColor" stroke="none" />
+      <circle cx="9" cy="18" r="1.3" fill="currentColor" stroke="none" />
+      <circle cx="15" cy="18" r="1.3" fill="currentColor" stroke="none" />
     </>
   ),
   // Touch input: a fingertip meeting the page, rings where it lands.

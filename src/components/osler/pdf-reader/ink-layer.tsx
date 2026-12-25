@@ -35,19 +35,20 @@ import {
 import type { InkStroke } from "@/lib/osler/annotations";
 import { pointerMayPaint, pointerMayPan, pointerOwnsStroke, toolHoldsPageGestures, toolMovesPage, toolPlacesText, type DrawInputMode } from "@/lib/osler/ink-input";
 import { getStroke } from "perfect-freehand";
-import { textInRects, type TextSpan } from "@/lib/osler/pdf-text-selection";
 import type { TextDirection } from "@/lib/osler/text-box";
 
-export type InkToolName = "pen" | "chisel" | "mono" | "pencil" | "eraser" | "lasso" | "ruler" | "pan";
+export type InkToolName = "pen" | "chisel" | "mono" | "pencil" | "marker" | "eraser" | "lasso" | "ruler" | "pan";
 
-/** The tools the layer answers for: the six that draw ink, plus the marker,
- *  whose highlights are ours too so the colour dots can reach them. */
-export type LayerTool = InkToolName | "marker" | "none";
+/** The tools the layer answers for. The marker is one of them: a free,
+ *  translucent wide pen, drawn like ink — not a text selection, which
+ *  on the iPad never started and read as a broken tool. Older
+ *  selection highlights still render and erase as before. */
+export type LayerTool = InkToolName | "none";
 
 export interface InkMark extends InkStroke {
   id: string;
   /** Which tool drew it, for its pressure profile. */
-  tool?: "pen" | "pencil" | "mono" | "chisel";
+  tool?: "pen" | "pencil" | "mono" | "chisel" | "marker";
   /** A chisel nib's angle, in radians. */
   nib?: number;
   /** pdf.js page number, 1-based, as it appears in `data-page-number`. */
@@ -199,30 +200,6 @@ function azimuthOf(event: PointerEvent): number {
   return 0;
 }
 
-/** The page's text layer as boxes and words, normalised to the page's own box,
- *  which is the space a highlight's rects are stored in. */
-function textSpansOf(box: PageBox): TextSpan[] {
-  const pageRect = box.element.getBoundingClientRect();
-  if (!pageRect.width || !pageRect.height) return [];
-  const spans: TextSpan[] = [];
-  for (const span of Array.from(box.element.querySelectorAll<HTMLElement>(".textLayer span"))) {
-    const text = span.textContent ?? "";
-    if (!text.trim()) continue;
-    const rect = span.getBoundingClientRect();
-    if (rect.width < 1 || rect.height < 1) continue;
-    spans.push({
-      box: {
-        x: (rect.left - pageRect.left) / pageRect.width,
-        y: (rect.top - pageRect.top) / pageRect.height,
-        w: rect.width / pageRect.width,
-        h: rect.height / pageRect.height,
-      },
-      text,
-    });
-  }
-  return spans;
-}
-
 /** Is the finger inside one of a highlight's boxes? */
 function inHighlight(mark: HighlightMark, point: Point): boolean {
   for (let i = 0; i + 3 < mark.rects.length; i += 4) {
@@ -289,7 +266,9 @@ function widthFraction(tool: InkToolName, weight: number): number {
           ? weight * 1.9
           : tool === "pen"
             ? weight * PEN_WIDTH_SCALE
-            : weight;
+            : tool === "marker"
+              ? 4 + weight * 4
+              : weight;
   return points / 612;
 }
 
@@ -411,7 +390,7 @@ function pathFor(
     );
     return smoothPath(outline.map((point) => [point.x, point.y] as [number, number]));
   }
-  const taper = mark.tool === "pen" || !mark.tool
+  const taper = mark.tool === "pen" || mark.tool === "marker" || !mark.tool
     ? { start: TAPER_START_NIBS, end: TAPER_END_NIBS }
     : OTHER_TAPER_NIBS;
   const outline = getStroke(samples, {
@@ -423,8 +402,11 @@ function pathFor(
     // Smoothing rounds the outline's corners; streamline steadies the
     // hand's tremor without lagging behind it. Together they are the
     // difference between a polygon and ink.
-    smoothing: 0.65,
-    streamline: 0.55,
+    // Balanced, as settled: a smoother outline (0.72) with less
+    // streamline lag (0.42), so the line is calm without trailing
+    // the nib. Denser samples below feed it the real curve.
+    smoothing: 0.72,
+    streamline: 0.42,
     simulatePressure: false,
     // The live stroke is not finished: `last` would taper the tail to a
     // point the hand has not reached yet.
@@ -988,24 +970,6 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
       if (!hit) return;
       const point = { x: hit.u, y: hit.v };
 
-      if (tool === "marker") {
-        const target = highlights.find(
-          (mark) =>
-            mark.page === hit.box.page &&
-            Array.from({ length: mark.rects.length / 4 }, (_, i) => i).some((i) => {
-              const [x, y, w, h] = mark.rects.slice(i * 4, i * 4 + 4);
-              return hit.u >= x && hit.u <= x + w && hit.v >= y && hit.v <= y + h;
-            }),
-        );
-        if (target) {
-          // The dots reach a mark that is already on the page: this is the
-          // thing pdf.js could not do.
-          event.preventDefault();
-          onHighlights(highlights.map((mark) => (mark.id === target.id ? { ...mark, colour } : mark)));
-          return;
-        }
-        return;
-      }
       const pageMarks = marks.filter((mark) => mark.page === hit.box.page);
       const ink: InkStroke[] = pageMarks.map((mark) => ({ points: mark.points, pressures: mark.pressures }));
 
@@ -1060,9 +1024,12 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
         colour,
         // A ruled line is drawn with the pen's profile but must not taper
         // along its length, so it keeps the pen's range and a flat width.
-        tool: tool === "ruler" ? "pen" : (tool as "pen" | "pencil" | "mono" | "chisel"),
+        tool: tool === "ruler" ? "pen" : (tool as "pen" | "pencil" | "mono" | "chisel" | "marker"),
         width: widthFraction(tool as InkToolName, weight),
-        opacity: tool === "pencil" ? Math.min(opacity, 0.75) : tool === "mono" ? 1 : opacity,
+        // The marker is translucent by nature, whatever the slider
+        // was left at: a free highlighter that covers the words is
+        // just a wide pen.
+        opacity: tool === "marker" ? Math.min(opacity, 0.55) : tool === "pencil" ? Math.min(opacity, 0.75) : tool === "mono" ? 1 : opacity,
         tapered: false,
         nib: tool === "chisel" ? nibAngle : undefined,
       };
@@ -1215,7 +1182,7 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
       const lastY = current.points[current.points.length - 1];
       // About half a CSS pixel of travel: denser than that is bytes for
       // nothing, sparser is what made curves come out as chords.
-      if (Math.hypot(u - lastX, v - lastY) < 0.0012) return;
+      if (Math.hypot(u - lastX, v - lastY) < 0.0007) return;
       const next: InkMark = {
         ...current,
         points: [...current.points, u, v],
@@ -1287,70 +1254,6 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
       strokePointerRef.current = null;
       drawing.current = null;
       setRulerGuide(null);
-      if (tool === "marker") {
-        const selection = window.getSelection();
-        if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
-        const boxes = measurePages(container);
-        const perPage = new Map<number, number[]>();
-        const text = selection.toString().replace(/\s+/g, " ").trim();
-        for (const rect of Array.from(selection.getRangeAt(0).getClientRects())) {
-          if (rect.width < 1 || rect.height < 1) continue;
-          // A selection that runs over a page break has rects on both pages,
-          // so each rect is placed on whichever page it actually sits on.
-          const box = boxes.find((candidate) => {
-            const boxRect = candidate.element.getBoundingClientRect();
-            return (
-              rect.left >= boxRect.left - 2 &&
-              rect.left <= boxRect.right + 2 &&
-              rect.top >= boxRect.top - 2 &&
-              rect.top <= boxRect.bottom + 2
-            );
-          });
-          if (!box) continue;
-          const boxRect = box.element.getBoundingClientRect();
-          // A selection that runs over a page break also produces rects for the
-          // blocks between the lines. Clamping to the page and dropping the
-          // ones that are a block rather than a line keeps a highlight the
-          // height of the text it marks instead of flooding the page.
-          const left = Math.max(rect.left, boxRect.left);
-          const top = Math.max(rect.top, boxRect.top);
-          const right = Math.min(rect.right, boxRect.right);
-          const bottom = Math.min(rect.bottom, boxRect.bottom);
-          const width = right - left;
-          const height = bottom - top;
-          if (width < 2 || height < 2) continue;
-          if (height > boxRect.height * 0.12) continue;
-          const list = perPage.get(box.page) ?? [];
-          list.push(
-            (left - boxRect.left) / boxRect.width,
-            (top - boxRect.top) / boxRect.height,
-            width / boxRect.width,
-            height / boxRect.height,
-          );
-          perPage.set(box.page, list);
-        }
-        if (!perPage.size) return;
-        const added: HighlightMark[] = [];
-        for (const [page, rects] of perPage) {
-          // The words under this mark's own boxes, not the whole selection: a
-          // selection that runs over a page break would otherwise quote the
-          // other page's half on both marks.
-          const box = boxes.find((candidate) => candidate.page === page);
-          const spans = box ? textSpansOf(box) : [];
-          const quote = textInRects(spans, rects) || (perPage.size === 1 ? text : "");
-          added.push({
-            id: `hl-${Date.now()}-${page}`,
-            page,
-            rects,
-            colour,
-            opacity: Math.min(opacity, 0.6),
-            quote: quote || undefined,
-          });
-        }
-        onHighlights([...highlights, ...added]);
-        selection.removeAllRanges();
-        return;
-      }
       if (tool === "lasso") {
         const current = lassoRef.current;
         lassoRef.current = null;
@@ -1574,11 +1477,13 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
                     y={mark.top * box.height}
                     width={mark.width * box.width}
                     height={Math.max(mark.height * box.height, size * 1.35 * 1.2)}
-                    style={{ overflow: "visible" }}
+                    style={{ overflow: "visible", pointerEvents: "auto" }}
                   >
                     {editingText === mark.id ? (
                       <textarea
                         autoFocus
+                        ref={(node) => { node?.focus({ preventScroll: true }); }}
+                        onPointerDown={(event) => event.stopPropagation()}
                         value={mark.text}
                         onChange={(e) => onTextChange?.(mark.id, e.target.value)}
                         onBlur={() => onTextCommit?.(mark.id)}
@@ -1600,6 +1505,8 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
                           padding: 0,
                           margin: 0,
                           resize: "none",
+                          pointerEvents: "auto",
+                          touchAction: "auto",
                           outline: "none",
                           textAlign: mark.dir === "rtl" ? "right" : "start",
                         }}

@@ -66,21 +66,37 @@ Worker-side). `npm run test:pdf-viewer-default` pins the absence.
     is the weight from first sample to last; pressure/tilt/speed are
     recorded with the stroke but never rendered. Smoothness comes from
     perfect-freehand (MIT, by the tldraw author — not the tldraw SDK)
-    with smoothing/streamline tuned for handwriting, the outline drawn
+    with smoothing/streamline balanced between calm and responsive
+    (0.72/0.42, denser samples), the outline drawn
     as midpoint quadratic curves rather than straight segments,
     coalesced samples kept, and the wet stroke previewed one predicted
     sample ahead so ink stays attached to the nib. Wet and committed
     strokes share the same outline, so nothing changes shape at lift.
     Strokes recorded before constant width keep their recorded profile.
 - `pdf-reader/annotations-bar.tsx` — the mark-up bar: one floating pill
-  at the bottom, in Osler's material, carrying pan, pen, highlighter,
+  in Osler's material, carrying pan, pen, highlighter,
   eraser and text; undo only (no redo); preset colours plus a custom
   picker. Second tap on pen/highlighter opens weight/opacity; a third
   puts the tool down. Compact widths fold the colours behind the
   current-colour swatch. The more menu holds the input-mode switch
   (pencil only / touch drawing), clear-this-page (asked first, one
   undo step back), and the marks list; there is no permanent marks
-  chip over the page.
+  chip over the page. The bar is adjustable: its grip drags it and it
+  snaps to the nearest of twelve anchors (middle and ends of the four
+  edges, corners included — `src/lib/osler/pdf-toolbar-dock.ts`,
+  pinned by `npm run test:pdf-toolbar-dock`), standing vertical on the
+  left/right and horizontal on the top/bottom. The minimised icon
+  opens on a tap and moves on a drag, snapping the same way. The dock
+  is remembered in the synced settings store, so it follows the
+  account between devices; anchors are named, never pixels.
+  - The highlighter is a free, translucent wide pen (8/12/16pt by
+    weight, opacity capped at 0.55), drawn and stored as ink like the
+    pen. It used to ride the native text selection, which on the iPad
+    never started and read as a broken tool; older selection
+    highlights still render and erase. A tap with the text tool
+    places the box synchronously and opens writing at once, in either
+    input mode — the async placement meant no keyboard and a tool
+    that looked dead.
 - `pdf-reader/tool-icons.tsx` — the reader's icon set, drawn from
   scratch: one 24 grid, one 1.8 stroke, round caps, `currentColor`
   with the armed ink as the single accent.

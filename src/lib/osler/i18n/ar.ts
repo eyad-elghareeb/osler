@@ -1359,6 +1359,7 @@ export const ar = {
     "pdf.reader.nibAngle": "زاوية القلم",
     "pdf.reader.minimise": "صغّر الشريط",
     "pdf.reader.expand": "اعرض الأدوات",
+    "pdf.reader.moveBar": "حرّك الشريط",
     "pdf.reader.more": "المزيد",
     "pdf.reader.zoomIn": "كبّر",
     "pdf.reader.zoomOut": "صغّر",

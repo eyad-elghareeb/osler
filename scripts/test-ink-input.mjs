@@ -77,12 +77,19 @@ eq(I.pointerOwnsStroke(8, 7), false, "a second pointer lifting does not end the 
 eq(I.pointerOwnsStroke(3, null), true, "with no stroke in progress any pointer may start one");
 
 // ── pencil-only: the pencil draws, a finger moves the page ─────────────────
-for (const tool of ["pen", "chisel", "mono", "marker", "pencil", "eraser", "lasso", "ruler", "text"]) {
+for (const tool of ["pen", "chisel", "mono", "marker", "pencil", "eraser", "lasso", "ruler"]) {
   eq(I.pointerMayPaint({ pointerType: "touch", tool, pencilDown: false, mode: "pencil-only" }), false,
     `pencil-only: a finger never paints with the armed ${tool}`);
   eq(I.pointerMayPan({ pointerType: "touch", tool, pencilDown: false, mode: "pencil-only" }), true,
     `pencil-only: a finger moves the page with the armed ${tool}`);
 }
+// The text tool is a tap, not a stroke: a finger places the box and
+// writing opens at once, in either mode. Panning instead was the tool
+// not working at all in pencil-only mode.
+eq(I.pointerMayPan({ pointerType: "touch", tool: "text", pencilDown: false, mode: "pencil-only" }), false,
+  "pencil-only: a finger tap places a text box instead of panning");
+eq(I.pointerMayPan({ pointerType: "touch", tool: "text", pencilDown: false, mode: "touch" }), false,
+  "touch drawing: a finger tap places a text box");
 eq(I.pointerMayPaint({ pointerType: "pen", tool: "pen", pencilDown: false, mode: "pencil-only" }), true,
   "pencil-only: the pencil still paints");
 eq(I.pointerMayPaint({ pointerType: "mouse", tool: "pen", pencilDown: false, mode: "pencil-only" }), true,
