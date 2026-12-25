@@ -6,6 +6,6 @@
  * the import, so it is declared here, once, for every kernel that ships.
  */
 declare module "*.wasm" {
-  const module: WebAssembly.Module;
-  export default module;
+  const wasmModule: WebAssembly.Module;
+  export default wasmModule;
 }
