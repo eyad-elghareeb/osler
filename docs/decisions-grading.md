@@ -15,7 +15,9 @@ Decisions is enabled and is the primary model for written questions
   (`defaults.ai.writtenGradeMode`) and the quiz settings panel, where it is
   listed first. `fast` (manual) and `full` (Flash-Lite or similar) remain
   student choices, and an explicit stored choice is preserved.
-- Bulk grading uses the same mode, so a whole pack grades on Decisions too.
+- Bulk grading uses the same mode: per-answer Decisions calls with bounded
+  concurrency (5), through the same calibration and fallbacks as single
+  grading. (It previously fell into the text chunk path regardless of mode.)
 - The model is catalogued in the AI worker as `google/gemini-decision-2`
   with `kind: "decision"` (`cloudflare/ai-worker/src/catalog.ts`): it cannot
   be selected for a chat feature or as a chat fallback, and no chat model

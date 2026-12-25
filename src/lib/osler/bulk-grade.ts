@@ -14,7 +14,7 @@
  */
 import type { WrittenEvaluation, WrittenGradeMode } from "./storage";
 import { geminiRequest } from "./gemini-transport";
-import { getApiKey, getSelectedModel, parseJsonResponse, normalizeEvaluation } from "./grading";
+import { getApiKey, getSelectedModel, gradeWithAI, parseJsonResponse, normalizeEvaluation } from "./grading";
 import { DEFAULT_GEMINI_MODEL } from "./gemini-models";
 
 /** Answers per request. See the note at the top of this file. */
@@ -179,7 +179,18 @@ async function requestChunk(items: BulkItem[], apiKey: string, model: string, mo
  * ungraded with the reason and the pack carries on. Every verdict is handed to
  * `onVerdict` the moment it is validated, so stopping keeps what landed.
  */
+/** Decisions calls in flight at once in bulk mode. Each is one answer, so
+ *  the bound is what keeps a 100-answer pack from opening 100 sockets - and
+ *  from spending a free-tier key's per-minute quota in one burst. */
+export const BULK_DECISIONS_CONCURRENCY = 5;
+
 export async function gradePack(options: GradePackOptions): Promise<GradePackResult> {
+  // Decisions mode grades per answer through gradeWithAI - the same path,
+  // calibration and fallbacks as single grading. It used to fall into the
+  // text chunk path below regardless of mode, so a Decisions-default student
+  // silently got text-model verdicts in bulk, with a third calibration (no
+  // system prompt) and no fallback.
+  if (options.mode === "decisions") return gradePackWithDecisions(options);
   const apiKey = getApiKey();
   const model = getSelectedModel() || DEFAULT_GEMINI_MODEL;
   const misses: BulkMiss[] = [];
@@ -209,4 +220,43 @@ export async function gradePack(options: GradePackOptions): Promise<GradePackRes
   }
 
   return { graded, total, misses, ignored };
+}
+
+async function gradePackWithDecisions(options: GradePackOptions): Promise<GradePackResult> {
+  const misses: BulkMiss[] = [];
+  let graded = 0;
+  const total = options.items.length;
+  let next = 0;
+  const worker = async () => {
+    while (next < options.items.length) {
+      const item = options.items[next++];
+      if (options.signal?.aborted) {
+        misses.push({ id: item.id, reason: "stopped before this question was graded" });
+        continue;
+      }
+      try {
+        const evaluation = await gradeWithAI({
+          question: item.question,
+          modelAnswer: item.modelAnswer,
+          rubric: item.rubric,
+          userAnswer: item.userAnswer,
+          mode: "decisions",
+          signal: options.signal,
+        });
+        options.onVerdict({ id: item.id, evaluation });
+        graded++;
+      } catch (err) {
+        const reason =
+          (err as Error)?.name === "AbortError"
+            ? "stopped"
+            : `could not be graded: ${(err as Error)?.message ?? "unknown error"}`;
+        misses.push({ id: item.id, reason });
+      }
+      options.onProgress?.({ done: graded, total, misses });
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(BULK_DECISIONS_CONCURRENCY, Math.max(1, total)) }, () => worker()),
+  );
+  return { graded, total, misses, ignored: [] };
 }
