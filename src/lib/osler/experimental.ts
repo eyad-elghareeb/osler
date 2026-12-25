@@ -13,9 +13,9 @@
  */
 import { readLocal, writeLocal } from "@/lib/osler/local";
 
-export type ExperimentalFeature = "annotations";
+export type ExperimentalFeature = "annotations" | "embedpdf";
 
-export const EXPERIMENTAL_FEATURES: ExperimentalFeature[] = ["annotations"];
+export const EXPERIMENTAL_FEATURES: ExperimentalFeature[] = ["annotations", "embedpdf"];
 
 const STORAGE_KEY = "osler-experimental";
 

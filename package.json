@@ -329,6 +329,7 @@
     "test:cohort-memberships": "node scripts/test-cohort-memberships.mjs"
   },
   "dependencies": {
+    "@embedpdf/viewer-react": "3.10.0",
     "@milkdown/crepe": "^7.22.1",
     "@milkdown/kit": "^7.22.1",
     "@milkdown/react": "^7.22.1",
