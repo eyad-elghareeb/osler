@@ -10,6 +10,9 @@
  * catalog kept visible so opening the page cannot drop a saved pack.
  */
 import { runNpx } from "./lib/npx.mjs";
+
+const CLAIM =
+  "runs: packOptionsFromContent and withConfiguredPacks over published-key fixtures, asserting the exact ids the picker offers";
 import { createRequire } from "node:module";
 
 const OUT = "out/.pack-picker.cjs";
@@ -54,4 +57,4 @@ if (failures.length) {
   process.exit(1);
 }
 console.log("test:pack-picker ok: derivation, dedupe, labels, configured ids kept");
-console.log("  runs: packOptionsFromContent and withConfiguredPacks over published-key fixtures, asserting the exact ids the picker offers");
+console.log(`  ${CLAIM}`);
