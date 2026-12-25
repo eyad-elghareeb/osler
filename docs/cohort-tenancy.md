@@ -180,6 +180,26 @@ on the default host, which is where the gate admits them. The refusal is one
 sentence, the same for a guest and a session, so it is not an oracle for which
 cohorts exist.
 
+**A weak credential never shadows a stronger one.** A device can hold both a
+guest credential and a session — a student who browsed as a guest, then signed
+in to a non-default batch — and the stored credential belongs to the batch it
+was minted for, not the member's. Presenting it on the member's batch pages
+read the member as a guest of another batch and refused their own content
+(`cohort_forbidden`, with the bundled demo manifest served instead). So the
+client presents the session whenever the stored credential's claim does not
+cover the page scope, mints the media token through the page scope, and never
+attaches a mismatched claim to a scoped URL; the Worker's reader likewise lets
+a mismatched guest/media claim fall through to the session, and only when
+nothing stronger answers does the mismatched identity stand for the scope
+seam's refusal. Nothing is widened: a guest of one cohort still cannot read
+another, and a session is still judged by its own memberships. The media mint
+stamps the resolved scope's cohort and semester — the batch the seam just
+authorized — not the account's home/active batch, which may name a different
+batch the member also belongs to. And under a non-default batch or semester
+scope, a manifest that is not published (404) is an empty tree and a failed
+manifest is an error: the bundled manifest is the instance's own content and
+must not stand in for another batch's.
+
 **One canonical auth host.** Google redirects to `<WORKER_URL>/v1/auth/google/callback`,
 which is the Worker's own hostname, never a cohort's. The cohort a student came
 from rides the OAuth state as the return URL, which is validated against the

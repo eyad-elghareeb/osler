@@ -35,7 +35,8 @@
 // three call `filterManifestTree` / `blockedPacksFor` explicitly.
 // ---------------------------------------------------------------------------
 
-import { verifyGuestToken, verifyMediaToken, guestTokenFromRequest, mediaTokenFromRequest } from "./guest-credential";
+import { verifyGuestToken, verifyMediaToken, guestTokenFromRequest, mediaTokenFromRequest, type GuestIdentity } from "./guest-credential";
+import { normalizeCohortId, normalizeSemesterId, scopeFromPath } from "./cohort-context";
 import { DEFAULT_COHORT, cohortClaimMatches, studentCohortAllowed } from "./tenant";
 import { billingSettings } from "./worker-plan";
 import { isPaidPack, packIdFromContentPath, readEntitlementsForUser, resolveAccess, type BillingSettings } from "./entitlements";
@@ -82,9 +83,19 @@ export interface ReaderSession {
 /**
  * Resolve the identity behind a request: a guest credential, then a media
  * token, then a session bearer — the same order the content gate has always
- * used, because a guest request never carries a session and a session request
- * never carries a guest token, so the order only decides which one costs a
- * D1 read.
+ * used, because the weak credentials verify with one HMAC and no D1 read.
+ *
+ * The one refinement: a weak credential only wins when its claim covers the
+ * scope the URL named. A device can hold both a guest credential and a
+ * session — a student who browsed as a guest, then signed in to a
+ * non-default batch — and the stored credential is for the batch it was
+ * minted for, not the member's. Letting it shadow the session read the
+ * member as a guest of another batch and refused their own content
+ * (`cohort_forbidden`). So a mismatched guest/media claim falls through to
+ * the next credential, and only when nothing stronger answers does the
+ * mismatched identity stand — the scope seam then refuses it exactly as
+ * before, so a guest of cohort A still cannot read cohort B, and no identity
+ * is ever widened to the batch the URL named.
  *
  * Memoized per Request: the content route, the paid verdict and the bucket
  * guard each need this answer, and a paid content request must not pay three
@@ -112,18 +123,47 @@ export function requestReader(args: {
   return resolved;
 }
 
+/** Does a guest/media claim cover the scope the URL named? The scope seam's
+ *  guest rule, asked early: the claim must name the requested batch, and the
+ *  requested semester when one is named. An unscoped URL names neither, so
+ *  any claim covers it and the credential decides the scope, as before. */
+function claimCoversScope(
+  identity: GuestIdentity,
+  requested: { cohortId: string | null; semesterId: string | null },
+): boolean {
+  if (!requested.cohortId) return true;
+  if (normalizeCohortId(identity.cohort) !== requested.cohortId) return false;
+  return !requested.semesterId || normalizeSemesterId(identity.semester) === requested.semesterId;
+}
+
 async function resolveReader(args: {
   request: Request;
   env: { JWT_SECRET?: string };
   url: URL;
   session: () => Promise<ReaderSession | null>;
 }): Promise<ContentReader> {
+  // Captured synchronously, before any await: fetch() strips the scope
+  // segments from this same URL object once the scope is resolved, and a
+  // reader resolved after that would see an unscoped path and let a
+  // mismatched claim win after all.
+  const requested = scopeFromPath(args.url.pathname);
   const guest = await verifyGuestToken(args.env, guestTokenFromRequest(args.request, args.url));
-  if (guest) return { kind: "guest", userId: null, role: null, cohort: guest.cohort, semester: guest.semester };
+  if (guest && claimCoversScope(guest, requested)) {
+    return { kind: "guest", userId: null, role: null, cohort: guest.cohort, semester: guest.semester };
+  }
   const media = await verifyMediaToken(args.env, mediaTokenFromRequest(args.url));
-  if (media) return { kind: "media", userId: null, role: null, cohort: media.cohort, semester: media.semester };
+  if (media && claimCoversScope(media, requested)) {
+    return { kind: "media", userId: null, role: null, cohort: media.cohort, semester: media.semester };
+  }
   const session = await args.session();
-  if (!session) return ANONYMOUS_READER;
+  if (!session) {
+    // Nothing stronger answered. A mismatched weak identity still stands, so
+    // the scope seam refuses it with cohort_forbidden/semester_forbidden
+    // rather than dressing a known guest as nobody at all.
+    if (guest) return { kind: "guest", userId: null, role: null, cohort: guest.cohort, semester: guest.semester };
+    if (media) return { kind: "media", userId: null, role: null, cohort: media.cohort, semester: media.semester };
+    return ANONYMOUS_READER;
+  }
   const role = session.user.role ?? null;
   return {
     kind: isStaffRole(role) ? "staff" : "student",

@@ -20,6 +20,7 @@
  */
 
 import { contentRequestHeaders, ensureGuestCredential, resolveContentApiUrl } from "./guest-credential";
+import { scopedPath } from "./scope-path";
 import type { SearchResult } from "./search";
 
 export interface RemoteQuestionHit {
@@ -120,7 +121,10 @@ export async function searchQuestions(
   if (typeof fetch === "undefined") return { ok: false, reason: "no-cloud" };
 
   const limit = Math.min(30, Math.max(1, opts?.limit ?? 20));
-  const url = `${baseUrl.replace(/\/$/, "")}/v1/search?q=${encodeURIComponent(trimmed)}&limit=${limit}`;
+  // Scoped to the page batch: unscoped, the credential alone decided the
+  // scope, so a member browsing a batch that is not their active one
+  // searched the wrong batch's index.
+  const url = `${baseUrl.replace(/\/$/, "")}${scopedPath(`/v1/search?q=${encodeURIComponent(trimmed)}&limit=${limit}`)}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   // A caller-supplied signal (a newer keystroke) cancels this one too.

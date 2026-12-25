@@ -21,6 +21,7 @@
 
 import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import { getConfig } from "./config";
+import { pageScope, scopeFromPathname, type PageScope } from "./scope-path";
 
 const STORAGE_KEY = "osler-guest-credential";
 /** Renew this long before expiry, so a student never hits a 401 mid-pack. */
@@ -128,33 +129,82 @@ function sessionBearer(): string | null {
   }
 }
 
+/** The batch/semester claim a guest or media token carries, read WITHOUT
+ *  verifying it. The signature is the Worker's to check; this only decides
+ *  which credential to present, so a forged claim can at most make the client
+ *  present a credential the Worker then refuses — it can never widen access.
+ *  A token that does not decode, or predates cohorts, claims the default
+ *  cohort and no semester, exactly as the Worker reads it. */
+export function credentialScopeClaim(token: string): PageScope {
+  try {
+    const payload = token.slice(0, token.lastIndexOf("."));
+    const decoded = atob(payload.replaceAll("-", "+").replaceAll("_", "/") + "===".slice((payload.length + 3) % 4));
+    const claims = JSON.parse(decoded) as { coh?: unknown; sem?: unknown };
+    return {
+      cohortId: typeof claims?.coh === "string" && claims.coh ? claims.coh : "default",
+      semesterId: typeof claims?.sem === "string" && claims.sem ? claims.sem : null,
+    };
+  } catch {
+    return { cohortId: "default", semesterId: null };
+  }
+}
+
+/** Does this credential's claim cover the scope being read? The Worker's rule
+ *  (resolveCohortContext): a guest/media claim must name the requested batch,
+ *  and the requested semester when one is named. No scope named — an unscoped
+ *  page or URL — is covered by any claim, because the credential itself then
+ *  decides the scope. */
+export function credentialCoversScope(token: string, scope: PageScope | null): boolean {
+  if (!scope) return true;
+  const claim = credentialScopeClaim(token);
+  if (claim.cohortId !== scope.cohortId) return false;
+  return !scope.semesterId || claim.semesterId === scope.semesterId;
+}
+
 /** Headers for a fetch-based content request: the guest credential when this
- *  device holds one, otherwise the session bearer.
+ *  device holds one that covers the page scope, otherwise the session bearer.
  *
- *  Never both. The worker checks the guest credential first, so the pair buys
- *  nothing, and `authorization` is a custom header: sending it turns a simple
- *  cross-origin GET into a preflighted one, which costs an extra request on
- *  every distinct content path. The bearer therefore rides only when it is the
- *  last credential left — a signed-in student whose credential mint failed. */
+ *  Never both: `authorization` is a custom header, and sending it turns a
+ *  simple cross-origin GET into a preflighted one, which costs an extra
+ *  request on every distinct content path — so the cheap guest credential
+ *  stays the presenter whenever it can actually open this page's batch.
+ *
+ *  The exception is the downgrade this once caused: a signed-in member of a
+ *  non-default batch whose device also held a default-cohort guest credential
+ *  presented the guest credential on their own batch's pages, and the Worker
+ *  refused it `cohort_forbidden` — the member was read as a guest of another
+ *  batch. A credential that does not cover the page scope must never shadow
+ *  the session, so there the bearer rides instead. */
 export function contentRequestHeaders(): Record<string, string> {
   const token = guestCredentialToken();
-  if (token) return { "x-osler-guest": token };
+  if (token && credentialCoversScope(token, pageScope())) return { "x-osler-guest": token };
   const bearer = sessionBearer();
-  return bearer ? { authorization: `Bearer ${bearer}` } : {};
+  if (bearer) return { authorization: `Bearer ${bearer}` };
+  return token ? { "x-osler-guest": token } : {};
 }
 
 /** Append the credential to a Worker content URL. Local `/osler-content/`
- *  URLs and other origins are returned untouched. */
+ *  URLs and other origins are returned untouched.
+ *
+ *  A credential whose claim does not cover the URL's scope (or the page's,
+ *  when the URL names none) is never attached, and an existing `g` is
+ *  stripped: it could only earn a `cohort_forbidden`, and left in place it
+ *  would shadow the session header a fetch caller presents instead. */
 export function withGuestCredential(url: string): string {
   const apiUrl = resolveContentApiUrl();
   if (!apiUrl || !url.startsWith(apiUrl)) return url;
   const token = guestCredentialToken();
-  if (!token) return url;
-  // REPLACE an existing `g`, never keep it: the retry after a 401 is handed a
-  // URL built with the credential that just failed, and appending a second one
-  // would leave the stale token first in line.
   try {
     const parsed = new URL(url);
+    const scope = scopeFromPathname(parsed.pathname) ?? pageScope();
+    if (!token || !credentialCoversScope(token, scope)) {
+      if (!parsed.searchParams.has("g")) return url;
+      parsed.searchParams.delete("g");
+      return parsed.toString();
+    }
+    // REPLACE an existing `g`, never keep it: the retry after a 401 is handed
+    // a URL built with the credential that just failed, and appending a second
+    // one would leave the stale token first in line.
     parsed.searchParams.set("g", token);
     return parsed.toString();
   } catch {
