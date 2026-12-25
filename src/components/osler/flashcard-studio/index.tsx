@@ -32,6 +32,7 @@ import {
   Play,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { pushSavePreferences } from "@/lib/osler/cloud";
 import { ENGINE_META, loadContentByUid, collectPackUrls, collectLeafUids, flattenTree, findNodeByUid } from "@/lib/osler/content";
 import type {
   AnyContent,
@@ -283,6 +284,7 @@ function FlashcardStudioInner({
     previous: FlashcardReviewRecord | null;
     previousRating: ReviewRating | null;
   } | null>(null);
+  const lastDueReportedRef = React.useRef<number | null>(null);
   const [stats, setStats] = React.useState({
     new: 0,
     due: 0,
@@ -445,6 +447,13 @@ function FlashcardStudioInner({
           else if (matureUnits === units) matureC += 1;
           else learningC += 1;
         }
+      }
+      // Report the due count for the push review reminder (best-effort,
+      // only when it changed; the Worker ignores it without a chosen
+      // reminder time, and a stale report never reminds).
+      if (lastDueReportedRef.current !== dueC) {
+        lastDueReportedRef.current = dueC;
+        void pushSavePreferences({ dueCount: dueC }).catch(() => {});
       }
       setStats({
         new: newC,

@@ -88,6 +88,9 @@ export interface InkStroke {
   /** The stroke's own colour. Ink is the one kind where two colours sit on the
    *  same page, so the colour belongs to the stroke, not to the page. */
   color?: string;
+  /** Stroke opacity 0-1; the marker is translucent by definition, so
+   *  this must survive reload and sync. Absent = opaque (old records). */
+  opacity?: number;
   /** False for a stroke that must not taper, such as the technical pen's. */
   tapered?: boolean;
   /** Which tool drew it, so its pressure profile survives a reload. */

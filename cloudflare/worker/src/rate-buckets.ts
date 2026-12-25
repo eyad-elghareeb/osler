@@ -220,6 +220,9 @@ export const RATE_LIMIT_MAX = {
   // the route writes an audit row.
   "ai:key": 10,
   "gemini:proxy": 60,
+  // A test push spends a push-service round trip per device; five a
+  // minute is plenty to prove delivery and stops a notification loop.
+  "push:test": 5,
   "gemini:proxy:ip": 60,
   "gemini:live": 60,
   "gemini:live:ip": 60,

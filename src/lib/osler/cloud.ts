@@ -2989,3 +2989,34 @@ export async function answerD1Question(bankId: string, questionId: string, chose
     body: JSON.stringify({ questionId, chosen }),
   });
 }
+
+/** ── Web Push ──
+ * The subscription lives in the browser (PushManager) and its endpoint
+ * on the Worker; these are the only calls the settings UI makes. */
+export interface PushConfig {
+  enabled: boolean;
+  publicKey: string | null;
+  subscriptions: number;
+  preferences: { contentEnabled: boolean; reviewEnabled: boolean; reminderTime: string | null; timezone: string | null } | null;
+}
+export async function pushConfig(): Promise<PushConfig> {
+  return requestWithAuthRetry<PushConfig>("/v1/push/config", { method: "GET" });
+}
+export async function pushSubscribe(subscription: PushSubscriptionJSON): Promise<void> {
+  await requestWithAuthRetry("/v1/push/subscriptions", { method: "POST", body: JSON.stringify(subscription) });
+}
+export async function pushUnsubscribe(endpoint?: string): Promise<void> {
+  await requestWithAuthRetry("/v1/push/subscriptions", { method: "DELETE", body: JSON.stringify({ endpoint }) });
+}
+export async function pushSavePreferences(prefs: {
+  contentEnabled?: boolean;
+  reviewEnabled?: boolean;
+  reminderTime?: string | null;
+  timezone?: string;
+  dueCount?: number;
+}): Promise<void> {
+  await requestWithAuthRetry("/v1/push/preferences", { method: "PUT", body: JSON.stringify(prefs) });
+}
+export async function pushTest(): Promise<{ ok: boolean; sent: number }> {
+  return requestWithAuthRetry("/v1/push/test", { method: "POST" });
+}
