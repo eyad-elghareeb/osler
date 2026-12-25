@@ -212,17 +212,22 @@ async function readAccountScope(
   // now also carry the primary flag and the per-cohort semester pointer,
   // and the history join names each semester's cohort. Both are handfuls
   // of rows for one account, so the D1 read bill does not move.
-  const build = (withMembershipSemester: boolean) => {
+  const build = (level: "full" | "pre-0059" | "legacy") => {
     const statements = [
       env.DB.prepare(
-        `SELECT cohort_id, role, is_primary, ${withMembershipSemester ? "semester_id" : "NULL AS semester_id"}
-           FROM user_cohorts WHERE user_id = ? AND left_at IS NULL
-          ORDER BY is_primary DESC, joined_at, cohort_id`,
+        level === "legacy"
+          ? `SELECT cohort_id, role, 0 AS is_primary, NULL AS semester_id
+               FROM user_cohorts WHERE user_id = ? AND left_at IS NULL`
+          : `SELECT cohort_id, role, is_primary, ${level === "full" ? "semester_id" : "NULL AS semester_id"}
+               FROM user_cohorts WHERE user_id = ? AND left_at IS NULL
+              ORDER BY is_primary DESC, joined_at, cohort_id`,
       ).bind(userId),
       env.DB.prepare("SELECT cohort_id, role FROM staff_grants WHERE user_id = ? AND revoked_at IS NULL").bind(userId),
       env.DB.prepare(
-        `SELECT us.semester_id, s.cohort_id FROM user_semesters us
-           LEFT JOIN semesters s ON s.id = us.semester_id WHERE us.user_id = ?`,
+        level === "legacy"
+          ? "SELECT semester_id, NULL AS cohort_id FROM user_semesters WHERE user_id = ?"
+          : `SELECT us.semester_id, s.cohort_id FROM user_semesters us
+               LEFT JOIN semesters s ON s.id = us.semester_id WHERE us.user_id = ?`,
       ).bind(userId),
     ];
     if (!known) {
@@ -237,13 +242,19 @@ async function readAccountScope(
   };
   let results;
   try {
-    results = await env.DB.batch(build(true));
+    results = await env.DB.batch(build("full"));
   } catch (error) {
-    // A legacy database that has not applied 0059 has no per-membership
-    // semester column. Retry the same batch without it rather than
-    // refusing every scoped request until the migration lands.
-    if (!/no such column/i.test(error instanceof Error ? error.message : String(error))) throw error;
-    results = await env.DB.batch(build(false));
+    // A database that has not applied 0059 has no per-membership semester
+    // column; one that predates 0044 also has no is_primary/joined_at or
+    // semesters table. Retry the same batch at the older shape rather
+    // than refusing every scoped request until migrations land.
+    if (!/no such (column|table)/i.test(error instanceof Error ? error.message : String(error))) throw error;
+    try {
+      results = await env.DB.batch(build("pre-0059"));
+    } catch (retryError) {
+      if (!/no such (column|table)/i.test(retryError instanceof Error ? retryError.message : String(retryError))) throw retryError;
+      results = await env.DB.batch(build("legacy"));
+    }
   }
   const [memberships, grants, semesters, user, session] = results;
   const rowsOf = (result: unknown): Record<string, unknown>[] => ((result as { results?: Record<string, unknown>[] })?.results ?? []);
