@@ -147,9 +147,21 @@ export interface AdminCapabilities {
   manageInstance?: boolean;
 }
 
+/** The staff scope behind this session: global instance admin, or the
+ *  batches a cohort-bound grant covers. Absent on older Workers. */
+export interface AdminScope {
+  global: boolean;
+  instance: boolean;
+  batches: string[];
+  grants: Array<{ role: string; cohortId: string | null }>;
+  cohort: string | null;
+  semester: string | null;
+}
+
 export interface AdminIdentity {
   user: AdminUser;
   capabilities: AdminCapabilities;
+  scope?: AdminScope;
   /**
    * Staff-only instance facts from `GET /v1/admin/me`. `paidPlan` is the
    * one boolean the panel needs from the admin-only `worker.*` config
@@ -665,6 +677,10 @@ export const adminApi = {
   updateCohort:    (id: string, patch: AdminCohortPatch) => req<{ ok: boolean; cohort: AdminCohort | null }>(`/v1/admin/cohorts/${encodeURIComponent(id)}`, "PATCH", patch),
   createSemester:  (cohortId: string, input: AdminSemesterInput) => req<{ ok: boolean; semester: AdminSemester | null }>(`/v1/admin/cohorts/${encodeURIComponent(cohortId)}/semesters`, "POST", input),
   updateSemester:  (id: string, patch: AdminCohortPatch) => req<{ ok: boolean; semester: AdminSemester | null }>(`/v1/admin/semesters/${encodeURIComponent(id)}`, "PATCH", patch),
+  staffGrants:     ()                            => req<{ grants: AdminStaffGrant[]; scope: AdminScope }>("/v1/admin/staff-grants"),
+  grantStaff:      (input: { username: string; role: AdminStaffGrant["role"]; cohortId?: string | null }) =>
+                                                    req<{ ok: boolean; grant: AdminStaffGrant }>("/v1/admin/staff-grants", "POST", input),
+  revokeStaffGrant:(id: string)                  => req<{ ok: boolean }>(`/v1/admin/staff-grants/${encodeURIComponent(id)}`, "DELETE"),
 
   // Stats (admin only)
   stats:           ()                            => req<AdminStats>("/v1/admin/stats"),
@@ -730,15 +746,13 @@ export const adminApi = {
   // audits every one of these calls.
   billingPlans:    ()                            => req<{ billing: AdminBilling }>("/v1/admin/billing/plans"),
   saveBillingPlans: (billing: AdminBilling)      => req<{ ok: boolean; billing: AdminBilling }>("/v1/admin/billing/plans", "PUT", billing),
-  userAccess:      (query: { userId?: string; username?: string; cohortId?: string; semesterId?: string }) => {
+  userAccess:      (query: { userId?: string; username?: string }) => {
     const params = new URLSearchParams();
     if (query.userId) params.set("userId", query.userId);
     if (query.username) params.set("username", query.username);
-    if (query.cohortId) params.set("cohortId", query.cohortId);
-    if (query.semesterId) params.set("semesterId", query.semesterId);
     return req<AdminAccessView>(`/v1/admin/billing/access?${params.toString()}`);
   },
-  grantEntitlement: (input: { subjectType: "user" | "cohort"; subjectId: string; kind: "plan" | "pack"; planId?: string; packId?: string; cohortId?: string | null; semesterId?: string | null; expiresInDays?: number; note?: string | null }) =>
+  grantEntitlement: (input: { subjectType: "user" | "cohort"; subjectId: string; kind: "plan" | "pack"; planId?: string; packId?: string; expiresInDays?: number; note?: string | null }) =>
     req<{ ok: boolean; id: string; extended: boolean }>("/v1/admin/entitlements", "POST", input),
   revokeEntitlement: (id: string) => req<{ ok: boolean }>(`/v1/admin/entitlements/${encodeURIComponent(id)}`, "DELETE"),
   listAccessRequests: (all?: boolean)            => req<{ requests: AdminAccessRequest[] }>(`/v1/admin/access/requests${all ? "?status=all" : ""}`),
@@ -1948,6 +1962,19 @@ export interface AdminCohortsAnswer {
   default: string;
   cohorts: string[];
   registry?: AdminCohort[];
+  scope?: AdminScope;
+}
+
+/** One cohort-bound staff grant, as GET /v1/admin/staff-grants answers. */
+export interface AdminStaffGrant {
+  id: string;
+  userId: string;
+  username: string | null;
+  displayName: string | null;
+  role: "instance_admin" | "batch_admin" | "content_admin";
+  cohortId: string | null;
+  note: string | null;
+  createdAt: number;
 }
 
 export interface AdminCohortInput {
@@ -2065,8 +2092,6 @@ export interface AdminEntitlement {
   item_key: string;
   source: string;
   note: string | null;
-  cohort_id?: string | null;
-  semester_id?: string | null;
   granted_by: string | null;
   granted_at: number;
   expires_at: number | null;

@@ -44,7 +44,7 @@ export function CohortControl({ variant = "bar" }: { variant?: "bar" | "sheet" }
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const [state, setState] = React.useState<{ current: string; cohorts: string[] } | null>(null);
+  const [state, setState] = React.useState<{ current: string; cohorts: string[]; global: boolean } | null>(null);
   const [echo, setEcho] = React.useState<CohortEcho | null>(null);
 
   React.useEffect(() => {
@@ -52,10 +52,10 @@ export function CohortControl({ variant = "bar" }: { variant?: "bar" | "sheet" }
     adminApi
       .cohorts()
       .then((answer) => {
-        if (!cancelled) setState({ current: answer.current, cohorts: answer.cohorts });
+        if (!cancelled) setState({ current: answer.current, cohorts: answer.cohorts, global: answer.scope?.global !== false });
       })
       // No list, no control: a guessed cohort list is worse than none.
-      .catch(() => { if (!cancelled) setState({ current: "", cohorts: [] }); });
+      .catch(() => { if (!cancelled) setState({ current: "", cohorts: [], global: true }); });
     return () => { cancelled = true; };
   }, []);
 
@@ -109,7 +109,7 @@ export function CohortControl({ variant = "bar" }: { variant?: "bar" | "sheet" }
               {cohort === state.current ? `${cohort} (${t("admin.cohort.current")})` : cohort}
             </SelectItem>
           ))}
-          <SelectItem value={ALL}>{t("admin.cohort.all")}</SelectItem>
+          <SelectItem value={ALL}>{state.global ? t("admin.cohort.all") : t("admin.cohort.allMine")}</SelectItem>
         </SelectContent>
       </Select>
       {/* What the screen actually answered for. Separate from the select on

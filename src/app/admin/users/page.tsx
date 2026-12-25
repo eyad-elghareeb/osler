@@ -31,7 +31,7 @@ function AdminUsersView() {
 
   if (id) {
     return (
-      <AdminRouteGuard requireSuperAdmin>
+      <AdminRouteGuard requireBatchAdmin>
         <AdminPageFrame
           title={t("admin.userDetail.title")}
           subtitle={t("admin.userDetail.subtitle")}
@@ -51,7 +51,7 @@ function AdminUsersView() {
   }
 
   return (
-    <AdminRouteGuard requireSuperAdmin>
+    <AdminRouteGuard requireBatchAdmin>
       <AdminPageFrame
         title={t("admin.users.title")}
         subtitle={t("admin.users.subtitle")}

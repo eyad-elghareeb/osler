@@ -18,7 +18,7 @@ export default function AdminCohortsPage() {
   const { t } = useI18n();
 
   return (
-    <AdminRouteGuard requireSuperAdmin>
+    <AdminRouteGuard requireBatchAdmin>
       <RouteReady />
       <AdminPageFrame title={t("admin.nav.cohorts")} subtitle={t("admin.cohorts.subtitle")} inlineIcon={GraduationCap}>
         <CohortsPanel />

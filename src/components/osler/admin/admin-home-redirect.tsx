@@ -17,7 +17,8 @@ const KNOWN_LANDINGS = new Set(["dashboard", "content", "review", "audit", "tick
  *  saved one of these in Settings, or inherited the default, and landed on
  *  an Access Denied screen that bounced them to /admin/content — a two-hop
  *  round trip that looked like a broken login. */
-const SUPER_ADMIN_ONLY = new Set(["dashboard", "review", "audit", "tickets", "users", "analytics", "notifications", "email"]);
+const SUPER_ADMIN_ONLY = new Set(["dashboard", "audit", "tickets", "analytics", "notifications", "email"]);
+const BATCH_ADMIN_OK = new Set(["review", "users"]);
 
 export function AdminHomeRedirect() {
   const router = useRouter();
@@ -25,9 +26,11 @@ export function AdminHomeRedirect() {
   const { settings } = useAdminSettings();
 
   useEffect(() => {
-    const isSuper = isAdminRole(identity.user.role);
+    const caps = identity.capabilities;
+    const isSuper = caps.manageInstance ?? isAdminRole(identity.user.role);
+    const isBatch = isSuper || caps.manageUsers === true;
     const saved = KNOWN_LANDINGS.has(settings.defaultLanding) ? settings.defaultLanding : (isSuper ? "dashboard" : "content");
-    const landing = isSuper || !SUPER_ADMIN_ONLY.has(saved) ? saved : "content";
+    const landing = isSuper || !SUPER_ADMIN_ONLY.has(saved) && (isBatch || !BATCH_ADMIN_OK.has(saved)) ? saved : "content";
     const target = `/admin/${landing}`;
     router.replace(target);
   }, [identity, router, settings.defaultLanding]);

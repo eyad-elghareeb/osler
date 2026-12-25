@@ -174,7 +174,7 @@ function AdminShellInner({ children }: AdminShellProps) {
   // no badges) and returns after these hooks have run - the two requests
   // there were issued and their results never displayed.
   const isConsentRoute = pathname.includes("/mcp-authorize");
-  const isAdminForBadges = isAdminRole(identity?.user.role);
+  const isAdminForBadges = identity?.capabilities.approveContent === true || isAdminRole(identity?.user.role);
   React.useEffect(() => {
     if (!isAdminForBadges || isConsentRoute) return;
     let cancelled = false;
@@ -214,8 +214,10 @@ function AdminShellInner({ children }: AdminShellProps) {
     update("sidebarCollapsed", !settings.sidebarCollapsed);
   }, [settings.sidebarCollapsed, update]);
 
-  const isAdmin = isAdminRole(identity?.user.role);
-  const canAccess = isStaffRole(identity?.user.role);
+  const isAdmin = identity?.capabilities.manageInstance ?? isAdminRole(identity?.user.role);
+  // A cohort-bound grant holder may carry the plain student role; the
+  // capability the Worker computed from live grants is the access truth.
+  const canAccess = isStaffRole(identity?.user.role) || identity?.capabilities.manageContent === true;
   // Content admin is the staff role that is not the full admin. Derived, so a
   // third staff tier would join it without editing this line.
   const isCAdmin = canAccess && !isAdmin;

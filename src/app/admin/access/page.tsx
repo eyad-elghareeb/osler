@@ -19,7 +19,7 @@ export default function AdminAccessPage() {
   const { t } = useI18n();
 
   return (
-    <AdminRouteGuard requireSuperAdmin>
+    <AdminRouteGuard requireBatchAdmin>
       <RouteReady />
       <AdminPageFrame title={t("admin.nav.access")} subtitle={t("admin.access.subtitle")} inlineIcon={KeyRound}>
         <AccessPanel />

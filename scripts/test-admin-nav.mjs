@@ -75,8 +75,15 @@ const hrefs = (nav) => [...nav.work, ...nav.system].map((i) => i.href);
   for (const href of ["/admin/dashboard", "/admin/users", "/admin/audit"]) {
     check(`old worker: full-admin surfaces fall back to manageUsers (${href})`, got.includes(href), got.join(", "));
   }
+  // A batch_admin: manageInstance false, manageUsers true. Their batch
+  // surfaces show; instance surfaces never do.
   const nav2 = buildAdminNav({ manageContent: true, manageInstance: false, manageUsers: true }, { engineEnabled: engineOn });
-  check("an explicit manageInstance:false is honoured over manageUsers", !hrefs(nav2).includes("/admin/users"), hrefs(nav2).join(", "));
+  for (const href of ["/admin/users", "/admin/exams", "/admin/cohorts", "/admin/review", "/admin/access", "/admin/curriculum", "/admin/content"]) {
+    check(`batch admin sees ${href}`, hrefs(nav2).includes(href), hrefs(nav2).join(", "));
+  }
+  for (const href of ["/admin/dashboard", "/admin/audit", "/admin/billing", "/admin/tickets", "/admin/analytics", "/admin/email", "/admin/health", "/admin/pipeline", "/admin/notifications"]) {
+    check(`batch admin does NOT see ${href}`, !hrefs(nav2).includes(href), hrefs(nav2).join(", "));
+  }
 }
 
 // ── The engine gate, the order, and the badges ─────────────────────────────
