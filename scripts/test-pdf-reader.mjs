@@ -123,6 +123,41 @@ for (const needle of writes) {
   if (reader.includes(needle)) failures.push(`the reader should not call \`${needle}\``);
 }
 
+
+// ── the mark-up bar ─────────────────────────────────────────────────────────
+// The bar is the reader's whole chrome, and its failure modes are quiet: a
+// button with no handler looks exactly like one that works, a hardcoded dark
+// slab looks deliberate until the light theme, and a raw colour id read aloud
+// is only wrong in Arabic. Pin the wiring so none of them can come back.
+const bar = read("src/components/osler/pdf-reader/annotations-bar.tsx");
+const marksPanel = read("src/components/osler/pdf-reader/marks-panel.tsx");
+for (const [name, source] of [["annotations-bar", bar], ["marks-panel", marksPanel], ["pdf-reader", reader]]) {
+  ok(!/bg-\[rgba\(28,34,43|bg-\[#20262f\]|bg-\[rgba\(34,40,50/.test(source),
+    `${name} paints no hardcoded dark slab in either theme`);
+  ok(!/text-\[(9|10)px\]/.test(source), `${name} sets no type below 11px`);
+  ok(!/text-white\//.test(source), `${name} colours text from the theme, not from white`);
+}
+ok(/BAR_MATERIAL/.test(bar) && /bg-popover/.test(bar),
+  "the bar's material is the semantic popover surface, so it follows the theme");
+ok(/aria-haspopup="menu"/.test(bar) && /setMenu\(menu === "add"/.test(bar) && /setMenu\(menu === "more"/.test(bar),
+  "add and more both open a menu instead of doing nothing");
+ok(/onToggleMarks/.test(bar) && /onToggleMarks=/.test(reader),
+  "the add menu reaches the marks list");
+ok(!/aria-label=\{c\.id\}/.test(bar) && /labels\.colours\[c\.id\]/.test(bar),
+  "colour dots are named from the dictionary, never by raw id");
+ok(/type="color"/.test(bar), "the colour row ends in a custom colour picker");
+ok(/rtl:-translate-x-4/.test(bar), "the switch knob travels towards the inline end in RTL");
+ok(/--osler-float-bottom/.test(bar),
+  "docked at the bottom, the bar floats above the phone tab capsule");
+ok(/role="toolbar"/.test(bar) && /labels\.toolbar/.test(bar),
+  "the toolbar is named as a toolbar, not as the pen");
+for (const key of ["toolbar", "add", "customColour", "colour.ink", "dock.bottom"]) {
+  for (const lang of ["en", "ar"]) {
+    ok(read(`src/lib/osler/i18n/${lang}.ts`).includes(`"pdf.reader.${key}"`),
+      `pdf.reader.${key} ships in ${lang}`);
+  }
+}
+
 if (failures.length) {
   console.error(`test:pdf-reader - FAILED (${failures.length})`);
   for (const failure of failures) console.error(`  - ${failure}`);
