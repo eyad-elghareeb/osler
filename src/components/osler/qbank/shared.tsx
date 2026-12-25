@@ -417,6 +417,9 @@ export function multiSelectScore(session: SessionData, q: SessionQuestion, idx: 
 
 export function questionIsAnswered(session: SessionData, q: SessionQuestion, idx: number): boolean {
   if (q.multiple) return multiSelectAnswer(session, idx).length > 0;
+  // Key-stripped bank MCQ: only a stored pick counts, never the wholesale
+  // timed-end reveal (a skipped bank question is unanswered, not written).
+  if (q.d1BankId) return session.answers[idx] !== undefined;
   // A stored selection is an answer in every mode — including scheduled exams,
   // whose questions are key-stripped (correct:-1) and never reveal locally.
   if (session.answers[idx] !== undefined) return true;
@@ -735,6 +738,9 @@ export function saveSession(s: SessionData) {
     ratings: s.ratings,
     questionTimes: s.questionTimes,
     questionRefs,
+    bankQuestions: s.questions.some((q) => q.d1BankId)
+      ? s.questions.filter((q) => q.d1BankId)
+      : undefined,
     sources,
     tagsFilter: s.tagsFilter,
     onlyMode: s.onlyMode,

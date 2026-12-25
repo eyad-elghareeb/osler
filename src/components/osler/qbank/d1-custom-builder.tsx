@@ -42,7 +42,9 @@ interface BankSelection {
   topicsFailed: boolean;
   /** Selected topic (chapter) names; "" is uncategorized. */
   chapters: Set<string>;
-  /** Selected subtopic tags; empty means every subtopic of the chapters. */
+  /** Selected subtopics as `${topic}\0${tag}` — scoped to their topic, so
+   *  the same tag name under two topics is two different ticks. Empty for a
+   *  topic means every subtopic of that topic. */
   tags: Set<string>;
   expanded: Set<string>;
 }
@@ -141,12 +143,19 @@ export function D1CustomBuilder({
   const available = selectedBanks.reduce((sum, bank) => {
     const selection = selected.get(bank.id);
     if (!selection?.topics) return sum;
-    return (
-      sum +
-      selection.topics.topics
-        .filter((topic) => selection.chapters.has(topic.name))
-        .reduce((topicSum, topic) => topicSum + topic.count, 0)
-    );
+    let bankAvailable = selection.topics.topics
+      .filter((topic) => selection.chapters.has(topic.name))
+      .reduce((topicSum, topic) => {
+        const picked = topic.subtopics.filter((sub) => selection.tags.has(`${topic.name}\0${sub.name}`));
+        // Subtopics ticked: only those questions match (upper bound — a
+        // question can carry two ticked tags).
+        return topicSum + (picked.length ? Math.min(topic.count, picked.reduce((n, sub) => n + sub.count, 0)) : topic.count);
+      }, 0);
+    if (difficulty) {
+      const cap = selection.topics.difficulties.find((entry) => entry.name === difficulty)?.count ?? 0;
+      bankAvailable = Math.min(bankAvailable, cap);
+    }
+    return sum + bankAvailable;
   }, 0);
   const difficulties = React.useMemo(() => {
     const names = new Set<string>();
@@ -166,17 +175,36 @@ export function D1CustomBuilder({
       const perBank = await Promise.all(
         selectedBanks.map(async (bank) => {
           const selection = selected.get(bank.id)!;
-          const allChapters = selection.topics!.topics.map((topic) => topic.name);
-          const chapters =
-            selection.chapters.size === allChapters.length ? [] : [...selection.chapters];
-          const res = await listD1Questions(bank.id, {
-            limit: desiredCount,
-            chapters,
-            tags: [...selection.tags],
-            difficulty: difficulty || undefined,
-            order,
-          });
-          return res.questions.map(
+          // One fetch per ticked topic when subtopics narrow it, so a tag
+          // only ever matches inside its own topic; topics without ticked
+          // subtopics share one fetch.
+          const groups = new Map<string, { chapters: string[]; tags: string[] }>();
+          for (const topic of selection.topics!.topics) {
+            if (!selection.chapters.has(topic.name)) continue;
+            const picked = topic.subtopics
+              .filter((sub) => selection.tags.has(`${topic.name}\0${sub.name}`))
+              .map((sub) => sub.name);
+            const key = picked.length ? `t:${topic.name}` : "all";
+            const group = groups.get(key) ?? { chapters: [], tags: picked };
+            group.chapters.push(topic.name);
+            groups.set(key, group);
+          }
+          const fetched = await Promise.all(
+            [...groups.values()].map((group) =>
+              listD1Questions(bank.id, {
+                limit: desiredCount,
+                chapters: group.chapters,
+                tags: group.tags,
+                difficulty: difficulty || undefined,
+                order,
+              }),
+            ),
+          );
+          const seen = new Set<string>();
+          const questions = fetched
+            .flatMap((res) => res.questions)
+            .filter((q) => q.options.length >= 2 && !seen.has(q.id) && seen.add(q.id));
+          return questions.map(
             (q): PoolQuestion => ({
               id: q.id,
               stem: q.stem,
@@ -197,7 +225,12 @@ export function D1CustomBuilder({
           );
         }),
       );
-      let pool = perBank.flat();
+      // Interleave banks so sequential order does not let the first bank
+      // fill the whole test.
+      let pool: PoolQuestion[] = [];
+      for (let i = 0; pool.length < desiredCount && perBank.some((list) => i < list.length); i++) {
+        for (const list of perBank) if (list[i]) pool.push(list[i]);
+      }
       if (order === "random") {
         for (let i = pool.length - 1; i > 0; i--) {
           const j = Math.floor(Math.random() * (i + 1));
@@ -278,7 +311,7 @@ export function D1CustomBuilder({
                     : t("qbank.banks.unavailable")}
                 </span>
               </span>
-              <span className="shrink-0 rounded border border-primary/40 bg-primary/10 px-1 text-[9px] font-bold uppercase leading-4 text-primary">D1</span>
+              <span className="shrink-0 rounded border border-primary/40 bg-primary/10 px-1 text-[11px] font-bold uppercase leading-4 text-primary">D1</span>
             </label>
           );
         })}
@@ -353,9 +386,12 @@ export function D1CustomBuilder({
                           onCheckedChange={() => {
                             haptic("light");
                             const chapters = new Set(selection.chapters);
-                            if (topicChecked) chapters.delete(topic.name);
-                            else chapters.add(topic.name);
-                            patchSelection(bank.id, { chapters });
+                            const tags = new Set(selection.tags);
+                            if (topicChecked) {
+                              chapters.delete(topic.name);
+                              for (const key of [...tags]) if (key.startsWith(`${topic.name}\0`)) tags.delete(key);
+                            } else chapters.add(topic.name);
+                            patchSelection(bank.id, { chapters, tags });
                           }}
                           className="size-4 shrink-0"
                         />
@@ -372,7 +408,7 @@ export function D1CustomBuilder({
                               else next.add(topic.name);
                               patchSelection(bank.id, { expanded: next });
                             }}
-                            className="grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                            className="grid size-11 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                           >
                             <ChevronDown className={cn("size-4 transition-transform", expanded && "rotate-180")} />
                           </button>
@@ -381,7 +417,8 @@ export function D1CustomBuilder({
                       {expanded && topic.subtopics.length > 0 && (
                         <div className="ms-6 space-y-0.5 border-s border-border ps-2">
                           {topic.subtopics.map((subtopic) => {
-                            const subChecked = selection.tags.has(subtopic.name);
+                            const subKey = `${topic.name}\0${subtopic.name}`;
+                            const subChecked = selection.tags.has(subKey);
                             return (
                               <label
                                 key={subtopic.name}
@@ -396,8 +433,8 @@ export function D1CustomBuilder({
                                   onCheckedChange={() => {
                                     haptic("light");
                                     const tags = new Set(selection.tags);
-                                    if (subChecked) tags.delete(subtopic.name);
-                                    else tags.add(subtopic.name);
+                                    if (subChecked) tags.delete(subKey);
+                                    else tags.add(subKey);
                                     // Picking a subtopic implies its topic.
                                     const chapters = new Set(selection.chapters);
                                     if (!subChecked) chapters.add(topic.name);

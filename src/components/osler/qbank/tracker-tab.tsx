@@ -765,6 +765,11 @@ export function TrackerTab({
 
       const pool: PoolQuestion[] = [];
       for (const [sourceUid, ids] of bySource.entries()) {
+        if (sourceUid.startsWith("d1:")) {
+          const byId = new Map((s.bankQuestions ?? []).map((q) => [q.id, q]));
+          for (const id of ids) { const q = byId.get(id); if (q) pool.push(q); }
+          continue;
+        }
         try {
           const content = await loadContentByUid(sourceUid);
           // Resolve the originating node so sourcePath/sourceCategory get
@@ -792,7 +797,9 @@ export function TrackerTab({
       }
 
       if (wrongOnly) {
-        return filterPoolByProgress(pool, "wrong", undefined, resolution);
+        // Retake: bank questions go back to key-stripped.
+        const stripped = pool.map((q) => q.d1BankId ? { ...q, correct: -1, correctOptions: undefined, explanation: "" } : q);
+        return filterPoolByProgress(stripped, "wrong", undefined, resolution);
       }
       return pool;
     },

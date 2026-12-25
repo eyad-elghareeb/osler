@@ -1221,7 +1221,7 @@ async function studentQuestions(ctx: QuestionBankCtx, id: string): Promise<Respo
     const named = chapters.filter(Boolean);
     const parts: string[] = [];
     if (named.length > 0) {
-      parts.push(`chapter IN (${named.map(() => "?").join(", ")})`);
+      parts.push(`TRIM(chapter) IN (${named.map(() => "?").join(", ")})`);
       binds.push(...named);
     }
     if (chapters.includes("")) parts.push("(chapter IS NULL OR TRIM(chapter) = '')");
@@ -1232,7 +1232,7 @@ async function studentQuestions(ctx: QuestionBankCtx, id: string): Promise<Respo
     binds.push(...tags);
   }
   if (difficulty) {
-    clauses.push("difficulty = ?");
+    clauses.push("TRIM(difficulty) = ?");
     binds.push(difficulty);
   }
   const where = clauses.join(" AND ");
