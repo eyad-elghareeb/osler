@@ -199,6 +199,13 @@ export function parseReviewState(raw: unknown): ReviewState | null {
   const stability = real(r.stability);
   const difficulty = real(r.difficulty);
   if (dueAt === null || elapsedDays === null || scheduledDays === null || learningStep === null || reps === null || lapses === null) return null;
+  // Counters cannot be negative and intervals cannot be absurd: these go
+  // straight into the scheduling columns, where a negative rep count or a
+  // due date in the year 50000 is a card that never behaves again. FSRS
+  // intervals top out far below a century, so the caps refuse only nonsense.
+  if (elapsedDays < 0 || scheduledDays < 0 || learningStep < 0 || reps < 0 || lapses < 0) return null;
+  if (elapsedDays > 36_500 || scheduledDays > 36_500 || reps > 1_000_000 || lapses > 1_000_000) return null;
+  if (dueAt <= 0 || dueAt > Date.now() + 100 * 365 * 86400_000) return null;
   if (stability === undefined || difficulty === undefined) return null;
   return { state: r.state as ReviewState["state"], dueAt, stability, difficulty, elapsedDays, scheduledDays, learningStep, reps, lapses };
 }
@@ -224,10 +231,15 @@ export function parseReviewItem(raw: unknown): { ok: true; item: ReviewRequestIt
   // the same code for the same input so a caller cannot tell them apart.
   if (!Number.isInteger(r.rating) || (r.rating as number) < 1 || (r.rating as number) > 4) return { ok: false, code: "invalid_rating" };
   if (typeof r.reviewedAt !== "number" || !Number.isFinite(r.reviewedAt) || r.reviewedAt <= 0) return { ok: false, code: "invalid_reviewed_at" };
+  // A review dated far in the future wins the last_review_at comparison
+  // forever, so every honest review after it reads as stale and the card
+  // stops updating. A week of device clock skew is generous; beyond it the
+  // timestamp is refused rather than stored.
+  if (r.reviewedAt > Date.now() + 7 * 86400_000) return { ok: false, code: "invalid_reviewed_at" };
   const state = parseReviewState(r.state);
   if (!state) return { ok: false, code: "invalid_state" };
   const clientReviewId = typeof r.clientReviewId === "string" && r.clientReviewId ? r.clientReviewId.slice(0, 64) : null;
-  const durationMs = typeof r.durationMs === "number" && Number.isFinite(r.durationMs) && r.durationMs >= 0 ? Math.round(r.durationMs) : null;
+  const durationMs = typeof r.durationMs === "number" && Number.isFinite(r.durationMs) && r.durationMs >= 0 && r.durationMs <= 7 * 24 * 3600_000 ? Math.round(r.durationMs) : null;
   return { ok: true, item: { cardId: r.cardId, rating: r.rating as number, reviewedAt: Math.round(r.reviewedAt as number), clientReviewId, durationMs, state } };
 }
 

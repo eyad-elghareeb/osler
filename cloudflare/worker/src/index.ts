@@ -3071,20 +3071,20 @@ export default {
       // feed resolves it. Nothing here runs on an instance that sells nothing,
       // and a reader blocked from nothing (staff, entitled) pays no manifest
       // read. One helper for both methods, so the doors cannot drift apart.
-      const questionStatsUidRefusal = async (statsUid: string | null): Promise<Response | null> => {
-        const statsBilling = billingSettings();
-        if (!statsBilling.paidPacks.length || !statsUid) return null;
-        const statsReader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
-        const statsBlocked = await blockedPacksFor({ db: env.DB, reader: statsReader, billing: statsBilling });
-        if (!statsBlocked.size) return null;
+      const packUidRefusal = async (packUidArg: string | null): Promise<Response | null> => {
+        const packBilling = billingSettings();
+        if (!packBilling.paidPacks.length || !packUidArg) return null;
+        const packReader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
+        const packBlocked = await blockedPacksFor({ db: env.DB, reader: packReader, billing: packBilling });
+        if (!packBlocked.size) return null;
         const pathsByCategory = new Map<string, Map<string, string> | null>(
           await Promise.all(
             BACKFILL_CATEGORIES.map(async (category) => [category, await publishedPackPaths(env, category)] as const),
           ),
         );
-        const verdict = packAccessForUid(statsUid, statsBlocked, pathsByCategory);
+        const verdict = packAccessForUid(packUidArg, packBlocked, pathsByCategory);
         if (verdict.verdict === "blocked") {
-          const refusal = statsReader.userId ? PACK_REQUIRES_PURCHASE : PACK_NEEDS_ACCOUNT;
+          const refusal = packReader.userId ? PACK_REQUIRES_PURCHASE : PACK_NEEDS_ACCOUNT;
           return json({ error: refusal.error, code: refusal.code }, refusal.status, origin, log);
         }
         // A manifest that could not be read means the paid mapping is
@@ -3092,7 +3092,7 @@ export default {
         // accepting percentages that might belong to a pack behind the
         // paywall.
         if (verdict.verdict === "unavailable") {
-          return json({ error: "Choice stats are unavailable right now", code: "qstats_unavailable" }, 503, origin, log);
+          return json({ error: "Pack access is unavailable right now", code: "qstats_unavailable" }, 503, origin, log);
         }
         // No manifest publishes this uid: withdrawn or never a pack. Its
         // counters, if any survive, are not a published pack's to serve on an
@@ -3116,7 +3116,7 @@ export default {
         if (!statsSession && !statsGuest) return json({ error: "Guest credential required" }, 401, origin, log);
         // The uid lives in the body, so the verdict is asked from inside the
         // report handler, once the uid is parsed and before anything writes.
-        return handleQuestionStatsReport(request, env, statsSession, statsGuest, origin, log, questionStatsUidRefusal);
+        return handleQuestionStatsReport(request, env, statsSession, statsGuest, origin, log, packUidRefusal);
       }
       if (request.method === "GET" && url.pathname === "/v1/qbank/stats") {
         if (!rateLimit(ip, "qstats_read")) return json({ error: "Too many requests" }, 429, origin, log);
@@ -3126,7 +3126,7 @@ export default {
         if (!(await questionStatsReadAllowed(request, env, ctx, url))) {
           return json({ error: "Content requires a student session or guest credential" }, 401, origin, log);
         }
-        const refusal = await questionStatsUidRefusal(sanitizeStatsId(url.searchParams.get("uid")));
+        const refusal = await packUidRefusal(sanitizeStatsId(url.searchParams.get("uid")));
         if (refusal) return refusal;
         return handleQuestionStatsGet(url, env, origin, log, request.headers.get("if-none-match"));
       }
@@ -3324,7 +3324,9 @@ export default {
       if (request.method === "GET" && url.pathname.startsWith("/v1/support/threads/")) {
         if (!rateLimit(ip, "ticket_read")) return json({ error: "Too many requests" }, 429, origin, log);
         const ticketSession = await requireUser(request, env, ctx).catch(() => null);
-        const threadId = decodeURIComponent(url.pathname.slice("/v1/support/threads/".length));
+        let threadId: string;
+        try { threadId = decodeURIComponent(url.pathname.slice("/v1/support/threads/".length)); }
+        catch { return json({ error: "Invalid thread" }, 400, origin, log); }
         if (!threadId || threadId.length > 64) return json({ error: "Invalid thread" }, 400, origin, log);
         return handleSupportThreadGet(request, env, ticketSession, threadId, request.headers.get("x-support-token") ?? undefined, origin, log);
       }
@@ -3924,8 +3926,11 @@ export default {
         return json({ error: "Not found" }, 404, origin, log);
       }
 
-      // Admin namespace
-      if (url.pathname.startsWith("/v1/admin")) {
+      // Admin namespace. POST /v1/admin/announcements is registered with the
+      // student announcement read further down, where its placement rule
+      // lives; without the exemption this namespace answered it 404 and the
+      // route could never be reached by anyone.
+      if (url.pathname.startsWith("/v1/admin") && !(request.method === "POST" && url.pathname === "/v1/admin/announcements")) {
         if (!isAdminOrContent(session)) return json({ error: "Forbidden" }, 403, origin, log);
         const adminResponse = await handleAdmin(request, env, session, url, origin, log, ctx);
         if (adminResponse) {
@@ -4427,7 +4432,7 @@ export default {
         const parsed = parseAnnouncementInput(await readJson(request).catch(() => null));
         if (!parsed.ok) return json({ error: parsed.code, code: parsed.code }, 400, origin, log);
         const actorRows = await loadAccountScope(env, session.user.id, session.sessionId, { request, known: { semesterId: session.user.semester_id ? session.user.semester_id : null, emailVerified: session.user.email_verified_at != null, activeCohortId: session.activeCohortId ?? null } });
-        const actorScope = staffScope({ kind: "account", userId: session.user.id, memberships: actorRows.memberships, grants: actorRows.grants, emailVerified: true });
+        const actorScope = staffScope({ kind: "account", userId: session.user.id, memberships: actorRows.memberships, grants: actorRows.grants, emailVerified: actorRows.emailVerified });
         const placement = planAnnouncementPlacement({
           scopeCohort: resolution.cohortId,
           scopeSemester: resolution.semesterId,
@@ -4571,6 +4576,11 @@ export default {
         const packUid = typeof body?.packUid === "string" ? body.packUid : "";
         if (!rawItems || !source || !sessionId || !packUid) return json({ error: "Invalid session", code: "invalid_body" }, 400, origin, log);
         if (rawItems.length > ATTEMPT_BATCH_MAX) return json({ error: `At most ${ATTEMPT_BATCH_MAX} items per request`, code: "batch_too_large" }, 413, origin, log);
+        // Same paid verdict as the qbank-stats doors: an unentitled student
+        // must not move a paid pack's counters (or mint a score that unlocks
+        // its percentile below) for a pack they cannot open.
+        const attemptsRefusal = await packUidRefusal(packUid);
+        if (attemptsRefusal) return attemptsRefusal;
         const items: AttemptItemInput[] = [];
         const refused: { itemId: string; code: string }[] = [];
         for (const raw of rawItems) {
@@ -4609,6 +4619,10 @@ export default {
         const packUid = url.searchParams.get("pack") ?? "";
         if (!cohortId || !semesterId) return json({ error: "Pick a semester first", code: "semester_required" }, 409, origin, log);
         if (!packUid) return json({ error: "pack is required", code: "invalid_body" }, 400, origin, log);
+        // The peer histogram is the paid pack's contents in miniature, the
+        // same reason the qbank-stats read asks this verdict.
+        const percentileRefusal = await packUidRefusal(packUid);
+        if (percentileRefusal) return percentileRefusal;
         const own = await env.DB.prepare(
           "SELECT last_percent FROM pack_scores WHERE user_id = ? AND cohort_id = ? AND semester_id = ? AND pack_uid = ?",
         ).bind(session.user.id, cohortId, semesterId, packUid).first<{ last_percent: number | null }>();
@@ -4730,7 +4744,7 @@ export default {
         const requested = normalizeSemesterId(body?.semester);
         if (!requested) return json({ error: "Invalid semester", code: "semester_unknown" }, 400, origin, log);
         const rows = await loadAccountScope(env, session.user.id, session.sessionId, { request, known: { semesterId: session.user.semester_id ? session.user.semester_id : null, emailVerified: session.user.email_verified_at != null, activeCohortId: session.activeCohortId ?? null } });
-        const actorScope = staffScope({ kind: "account", userId: session.user.id, memberships: rows.memberships, grants: rows.grants, emailVerified: true });
+        const actorScope = staffScope({ kind: "account", userId: session.user.id, memberships: rows.memberships, grants: rows.grants, emailVerified: rows.emailVerified });
         const holdsPeople = actorScope.global || actorScope.batches.some((c) => actorScope.holds("batch_admin", c));
         // Nobody moves their own semester: the invite sets it at enrolment and
         // staff move it after. A student who could move their own pointer could
