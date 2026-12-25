@@ -7,6 +7,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { EmptyState, LoadingState } from "@/components/osler/ui-primitives";
 import { useToast } from "@/hooks/use-toast";
@@ -60,6 +67,7 @@ export function CohortsPanel() {
 
   const [newId, setNewId] = React.useState("");
   const [newLabel, setNewLabel] = React.useState("");
+  const [newKind, setNewKind] = React.useState<"batch" | "group">("batch");
   const [semesterDraft, setSemesterDraft] = React.useState<Record<string, { slug: string; label: string }>>({});
 
   const load = React.useCallback(async () => {
@@ -101,7 +109,7 @@ export function CohortsPanel() {
     void run(
       "create-cohort",
       async () => {
-        await adminApi.createCohort({ id: newId.trim(), label: newLabel.trim() || undefined });
+        await adminApi.createCohort({ id: newId.trim(), label: newLabel.trim() || undefined, kind: newKind });
         setNewId("");
         setNewLabel("");
       },
@@ -141,7 +149,7 @@ export function CohortsPanel() {
     <div className="space-y-6" data-cohorts-panel>
       <section className="rounded-xl border border-border bg-card p-4 md:p-5">
         <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.cohorts.createTitle")}</h2>
-        <div className="mt-4 grid gap-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+        <div className="mt-4 grid gap-4 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-end">
           <div className="space-y-1.5">
             <Label htmlFor="cohort-new-id">{t("admin.cohorts.id")}</Label>
             <Input
@@ -163,6 +171,21 @@ export function CohortsPanel() {
               placeholder={t("admin.cohorts.namePlaceholder")}
             />
           </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="cohort-new-kind">{t("admin.cohorts.kind")}</Label>
+            <Select value={newKind} onValueChange={(value) => setNewKind(value as "batch" | "group")}>
+              <SelectTrigger id="cohort-new-kind" className="min-h-11 w-full" aria-label={t("admin.cohorts.kind")}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="batch">{t("admin.cohorts.kindBatch")}</SelectItem>
+                <SelectItem value="group">{t("admin.cohorts.kindGroup")}</SelectItem>
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground">
+              {newKind === "group" ? t("admin.cohorts.kindGroupHint") : t("admin.cohorts.kindBatchHint")}
+            </p>
+          </div>
           <Button type="button" disabled={!newId.trim() || busy === "create-cohort"} onClick={createCohort} className="min-h-11 gap-1.5">
             {busy === "create-cohort" ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Plus className="size-4" aria-hidden />}
             {t("admin.cohorts.create")}
@@ -179,6 +202,9 @@ export function CohortsPanel() {
               <GraduationCap className="size-5 text-primary" aria-hidden />
               <h2 className="text-base font-semibold">{cohort.label}</h2>
               <Badge variant="outline" dir="ltr" style={{ unicodeBidi: "isolate" }}>{cohort.id}</Badge>
+              <Badge variant={cohort.kind === "group" ? "default" : "secondary"}>
+                {cohort.kind === "group" ? t("admin.cohorts.groupBadge") : t("admin.cohorts.batchBadge")}
+              </Badge>
               {cohort.status === "archived" ? <Badge variant="secondary">{t("admin.cohorts.archived")}</Badge> : null}
               <span className="ms-auto inline-flex items-center gap-1.5 text-sm text-muted-foreground">
                 <Users className="size-4" aria-hidden />

@@ -374,6 +374,55 @@ export async function mintGuestCredential(scope?: { cohort?: string; semester?: 
   }
 }
 
+/** One cohort an admin checked for this student (GET /v1/me/cohorts). */
+export interface MyCohortMembership {
+  cohortId: string;
+  label: string;
+  /** "batch" | "group" — a group is shared content (MRCP) several batches reach. */
+  kind: string;
+  role: "student" | "teacher";
+  isPrimary: boolean;
+  semesterId: string | null;
+  status: string;
+}
+
+export interface MyCohorts {
+  memberships: MyCohortMembership[];
+  activeCohortId: string | null;
+}
+
+/**
+ * The cohorts this student belongs to and which one the session acts in.
+ * Null when signed out, local-only, or the Worker predates the route —
+ * the switcher hides itself rather than guessing a list.
+ */
+export async function fetchMyCohorts(): Promise<MyCohorts | null> {
+  const session = readCloudSession();
+  if (!session?.token) return null;
+  try {
+    const result = await request<MyCohorts>("/v1/me/cohorts", {}, session.token);
+    if (!Array.isArray(result.memberships)) return null;
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Point this session at another checked cohort. The Worker refuses a
+ * cohort the student is not a member of — switching is a pointer, never
+ * a permission, and only an admin changes the checked set.
+ */
+export async function switchMyCohort(cohortId: string): Promise<{ cohort: string; semesterId: string | null }> {
+  const session = readCloudSession();
+  if (!session?.token) throw new CloudApiError(401, "Authentication required");
+  return request<{ ok: boolean; cohort: string; semesterId: string | null }>(
+    "/v1/me/cohort",
+    { method: "PUT", body: JSON.stringify({ cohort: cohortId }) },
+    session.token,
+  );
+}
+
 export async function loginCloudAccount(input: {
   identifier: string;
   password: string;

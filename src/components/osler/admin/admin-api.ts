@@ -79,6 +79,19 @@ export interface AdminUserDetail extends AdminUser {
   }>;
   /** Latest exam attempts (exams DB; empty list on older Workers). */
   examAttempts?: AdminUserExamAttempt[];
+  /** Every live cohort membership, primary first. Absent on older Workers. */
+  memberships?: AdminMembership[];
+}
+
+/** One live cohort membership, as the checklist reads it. */
+export interface AdminMembership {
+  cohortId: string;
+  label: string;
+  kind: string;
+  role: "student" | "teacher";
+  isPrimary: boolean;
+  semesterId: string | null;
+  status: string;
 }
 
 /** One exam attempt row on the admin user-detail view. */
@@ -679,6 +692,12 @@ export const adminApi = {
    *  beside the previous cohort. A move the Worker refuses comes back as an
    *  error whose message names the exam blocking it. */
   updateUser:      (id: string, patch: { role?: string; displayName?: string; cohortId?: string | null; reason?: string }) => req<AdminUser & { cohortMove?: AdminCohortMove }>(`/v1/admin/users/${id}`, "PATCH", patch),
+  /** The membership checklist: set the student's exact cohort set. The
+   *  Worker refuses shared/unknown/archived-new cohorts and a removal
+   *  that would strand an in-progress exam attempt. */
+  setUserCohorts:  (id: string, input: { cohortIds: string[]; primaryId: string }) =>
+    req<{ ok: boolean; cohortId: string; memberships: AdminMembership[]; added: string[]; removed: string[] }>(
+      `/v1/admin/users/${id}/cohorts`, "PUT", input),
   resetUserPassword: (id: string, password: string) => req<{ ok: boolean }>(`/v1/admin/users/${id}/reset-password`, "POST", { password }),
   deleteUser:      (id: string)                  => req<{ ok: boolean }>(`/v1/admin/users/${id}`, "DELETE"),
   getUserProgress: (id: string)                  => req<UserProgressSummary>(`/v1/admin/users/${id}/progress`),

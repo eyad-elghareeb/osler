@@ -65,6 +65,7 @@ import {
   type AdminSession,
 } from "@/components/osler/admin/admin-api";
 import { SectionHeading, LoadingState, EmptyState, StatTile, AnimatedDisclosure } from "@/components/osler/ui-primitives";
+import { UserCohortsChecklist } from "@/components/osler/admin/user-cohorts-checklist";
 import { useToast } from "@/hooks/use-toast";
 import { dateLocale } from "@/lib/osler/i18n";
 import { formatPercent } from "@/lib/number-format";
@@ -120,10 +121,6 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const [deleting, setDeleting] = React.useState(false);
   const [roleConfirm, setRoleConfirm] = React.useState<string | null>(null);
-  const [moveOpen, setMoveOpen] = React.useState(false);
-  const [moveTarget, setMoveTarget] = React.useState("");
-  const [moveReason, setMoveReason] = React.useState("");
-  const [moving, setMoving] = React.useState(false);
   const [reloadSeq, setReloadSeq] = React.useState(0);
   // Lazy-section fetch failures, kept apart from "empty" so the panels can
   // say so and offer a retry.
@@ -158,49 +155,6 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
       toast({ title: t("admin.toast.failedUpdateRole"), description: errText(err), variant: "destructive" });
     } finally {
       setRoleConfirm(null);
-    }
-  }
-
-  /** Move the student to another cohort. The Worker refuses the move while an
-   *  attempt is open on an exam in the current cohort, and its message names
-   *  the exam and what clears it, so the refusal is shown as written rather
-   *  than flattened into "failed". */
-  async function moveCohort() {
-    if (!user || moving) return;
-    const target = moveTarget.trim();
-    if (!target || target === (user.cohortId ?? "default")) { setMoveOpen(false); return; }
-    haptic("warning");
-    setMoving(true);
-    try {
-      const updated = await adminApi.updateUser(user.id, {
-        cohortId: target,
-        reason: moveReason.trim() || undefined,
-      });
-      setUser((prev) => (prev ? { ...prev, cohortId: updated.cohortId ?? target } : prev));
-      const delta = updated.cohortMove;
-      const parts: string[] = [];
-      if (delta) {
-        const free = t("admin.userDetail.cohort.free");
-        if (delta.planFrom !== delta.planTo) {
-          parts.push(t("admin.userDetail.cohort.planChanged", { from: delta.planFrom ?? free, to: delta.planTo ?? free }));
-        }
-        if (delta.packsLost.length > 0) parts.push(t("admin.userDetail.cohort.packsLost", { packs: delta.packsLost.join(", ") }));
-        if (delta.packsGained.length > 0) parts.push(t("admin.userDetail.cohort.packsGained", { packs: delta.packsGained.join(", ") }));
-      }
-      toast({
-        title: t("admin.userDetail.cohort.moved", { cohort: target }),
-        description: parts.length > 0 ? parts.join(" · ") : t("admin.userDetail.cohort.noChange"),
-      });
-      setMoveOpen(false);
-      setMoveReason("");
-    } catch (err) {
-      toast({
-        title: t("admin.userDetail.cohort.moveRefused"),
-        description: errText(err),
-        variant: "destructive",
-      });
-    } finally {
-      setMoving(false);
     }
   }
 
@@ -448,26 +402,28 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
           </div>
           <div className="flex flex-wrap items-center gap-2 text-sm min-w-0">
             <GraduationCap className="size-4 text-muted-foreground" />
-            <span className="text-muted-foreground shrink-0">{t("admin.userDetail.cohort.label")}:</span>
-            <Badge variant="outline" className="text-xs font-mono max-w-full truncate" dir="ltr">
-              {user.cohortId ?? t("admin.userDetail.cohort.default")}
-            </Badge>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-7 text-xs shrink-0"
-              onClick={() => {
-                haptic("light");
-                setMoveTarget(user.cohortId ?? "default");
-                setMoveReason("");
-                setMoveOpen(true);
-              }}
-            >
-              {t("admin.userDetail.cohort.move")}
-            </Button>
+            <span className="text-muted-foreground shrink-0">{t("admin.userDetail.cohorts.title")}:</span>
+            {(user.memberships?.length
+              ? user.memberships
+              : [{ cohortId: user.cohortId ?? "default", label: user.cohortId ?? t("admin.userDetail.cohort.default"), isPrimary: true, kind: "batch" }]
+            ).map((m) => (
+              <Badge key={m.cohortId} variant={m.isPrimary ? "default" : "outline"} className="text-xs max-w-full truncate">
+                {m.label}
+                {m.kind === "group" ? ` · ${t("admin.cohorts.groupBadge")}` : ""}
+              </Badge>
+            ))}
           </div>
         </div>
       </div>
+
+      <UserCohortsChecklist
+        userId={user.id}
+        memberships={user.memberships}
+        fallbackCohortId={user.cohortId}
+        onSaved={(memberships, primaryId) =>
+          setUser((prev) => (prev ? { ...prev, memberships, cohortId: primaryId } : prev))
+        }
+      />
 
       {/* Gemini key — stored-key status plus the non-sensitive preferences
           (model + max wait) so admins can see how the user's AI calls run
@@ -802,53 +758,6 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
           </Button>
         </div>
       </div>
-
-      {/* Cohort move dialog. The reason is optional on purpose: the Worker
-          records it beside the previous cohort, and a move made without one is
-          still a recorded move. */}
-      <AlertDialog open={moveOpen} onOpenChange={(o) => !o && !moving && setMoveOpen(false)}>
-        <AlertDialogContent className="p-4 sm:p-6">
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("admin.userDetail.cohort.title")}</AlertDialogTitle>
-            <AlertDialogDescription>{t("admin.userDetail.cohort.explain")}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="move-cohort">{t("admin.userDetail.cohort.target")}</Label>
-              <Input
-                id="move-cohort"
-                value={moveTarget}
-                onChange={(e) => setMoveTarget(e.target.value)}
-                placeholder="default"
-                dir="ltr"
-                style={{ unicodeBidi: "isolate" }}
-                autoComplete="off"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="move-reason">{t("admin.userDetail.cohort.reason")}</Label>
-              <Input
-                id="move-reason"
-                value={moveReason}
-                onChange={(e) => setMoveReason(e.target.value)}
-                placeholder={t("admin.userDetail.cohort.reasonPlaceholder")}
-                maxLength={200}
-                autoComplete="off"
-              />
-            </div>
-          </div>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={moving}>{t("common.cancel")}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={(e) => { e.preventDefault(); void moveCohort(); }}
-              disabled={moving || !moveTarget.trim()}
-            >
-              {moving ? <Loader2 className="size-3.5 me-1.5 animate-spin" /> : null}
-              {t("admin.userDetail.cohort.confirm")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
 
       {/* Clear key dialog */}
       <AlertDialog open={clearKeyOpen} onOpenChange={(o) => !o && setClearKeyOpen(false)}>
