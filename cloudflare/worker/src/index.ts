@@ -2634,6 +2634,15 @@ export default {
         // This device signs out fully: its refresh token dies too, so a
         // sibling tab can't silently re-authenticate behind the logout.
         const logoutBody = await readJson(request).catch(() => ({}));
+        // This device stops receiving the account's pushes at logout:
+        // on a shared device the next person must not see the previous
+        // student's content titles and due counts on the lock screen.
+        // Scoped to the session user, so an endpoint already reassigned
+        // to a new account on this device is never deleted under them.
+        if (session && typeof logoutBody.pushEndpoint === "string" && logoutBody.pushEndpoint) {
+          await env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?")
+            .bind(session.user.id, logoutBody.pushEndpoint.slice(0, 1024)).run().catch(() => {});
+        }
         if (typeof logoutBody.refreshToken === "string" && logoutBody.refreshToken.length >= 32) {
           await env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL").bind(now(), await sha256(logoutBody.refreshToken)).run();
         }
