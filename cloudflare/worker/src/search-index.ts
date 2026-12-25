@@ -25,6 +25,7 @@
  */
 
 import { foldAligned, foldText, closestTerms, fuzzyAnchor, indexText, parseQuery, queryVariants } from "./search-normalise";
+import { wasmFoldText, wasmIndexText } from "./search-fold-wasm";
 import { buildQidIndex, collectQuestionRefs, qidIndexKey, type QuestionRef } from "./qid-index";
 import { chargeRowsWritten, ensureWriteLedger, ledgerFrom, opReserve, type OpLedger } from "./backfill-scope";
 import { DEFAULT_COHORT } from "./tenant";
@@ -920,12 +921,20 @@ interface PreparedDoc {
   ftsBody: string;
 }
 
-function prepareDoc(cohort: string, semester: string, doc: SearchDocInput): PreparedDoc {
+function prepareDoc(cohort: string, semester: string, doc: SearchDocInput, useWasm: boolean): PreparedDoc {
+  // Batch indexing is the one place the Rust/WASM kernel may run, and only
+  // when the instance opted in (SEARCH_INDEX_WASM, read in
+  // refreshCategoryWithinDailyBudget). A null from the kernel — lone
+  // surrogates, a module that would not instantiate, a trap — is the
+  // TypeScript fold for that document, never an indexing failure. Query
+  // folding and snippets never take this path: they are microseconds
+  // against a D1 query, and search-normalise.ts stays their one behaviour.
+  const body = `${doc.title} ${doc.body}`;
   return {
     doc,
     scopedKey: scopedDocKey(cohort, semester, doc.docKey),
-    titleFold: foldText(doc.title),
-    ftsBody: indexText(`${doc.title} ${doc.body}`),
+    titleFold: (useWasm ? wasmFoldText(doc.title) : null) ?? foldText(doc.title),
+    ftsBody: (useWasm ? wasmIndexText(body) : null) ?? indexText(body),
   };
 }
 
@@ -973,6 +982,7 @@ async function syncPackDocs(
   nowMs: number,
   ledger: OpLedger,
   writeWall: number,
+  useWasm: boolean,
 ): Promise<{ documents: number; complete: boolean }> {
   const semesterSql = semester ? "semester_id = ?" : "semester_id IS NULL";
   const semesterBinds = semester ? [semester] : [];
@@ -993,7 +1003,7 @@ async function syncPackDocs(
   // pack. Last occurrence wins, deterministically.
   const wanted = new Map<string, PreparedDoc>();
   for (const doc of docs) {
-    const prepared = prepareDoc(cohort, semester, doc);
+    const prepared = prepareDoc(cohort, semester, doc, useWasm);
     wanted.set(prepared.scopedKey, prepared);
   }
 
@@ -1260,11 +1270,16 @@ async function refreshCategoryWithinDailyBudget(
       // category's documents in one hourly run is the same quota burn as
       // rebuilding it. What the cap defers stays dirty and the next pass
       // deletes the rest; the query-time publication check keeps withdrawn
-      // packs unsearchable in the meantime.
+      // packs unsearchable in the meantime. "Has the pass written anything"
+      // is measured on the shared ledger's total, as in syncPackDocs — not
+      // from this category's start, or a ledger an earlier category already
+      // spent would still let every later category delete one batch past
+      // the cap. Only a pass that has written nothing at all deletes a
+      // batch anyway, so a cap smaller than a batch still makes progress.
       let remainingDocs = 0;
       for (const row of indexed.results ?? []) {
         const budgetDocs = Math.floor(Math.max(0, writeWall - (ledger.rowsWritten ?? 0)) / DOC_DELETE_ESTIMATE);
-        if (budgetDocs <= 0 && (ledger.rowsWritten ?? 0) > writtenAtStart) {
+        if (budgetDocs <= 0 && (ledger.rowsWritten ?? 0) > 0) {
           remainingDocs += Number(row.n ?? 0);
           continue;
         }
@@ -1360,7 +1375,7 @@ async function refreshCategoryWithinDailyBudget(
       });
       if (extracted.capped) result.cappedPacks += 1;
       result.packs += 1;
-      const synced = await syncPackDocs(db, cohort, semester, category, pack.uid, extracted.docs, nowMs, ledger, writeWall);
+      const synced = await syncPackDocs(db, cohort, semester, category, pack.uid, extracted.docs, nowMs, ledger, writeWall, env?.SEARCH_INDEX_WASM === "true");
       result.documents += synced.documents;
       refs.push(...collectQuestionRefs(data, pack.path));
       seen.add(pack.uid);
@@ -1384,7 +1399,10 @@ async function refreshCategoryWithinDailyBudget(
       // by the same write cap, because an orphan backlog is still billed
       // rows. A deferred orphan keeps the category dirty (partial below),
       // and the next pass reaches it after diffing the published packs to
-      // zero writes.
+      // zero writes. The spent check reads the shared ledger's total, as
+      // in syncPackDocs and the missing-manifest path above: a pass an
+      // earlier category already spent deletes nothing here, and only a
+      // pass that has written nothing at all gets one batch of progress.
       const indexed = await db
         .prepare(`SELECT pack_uid, COUNT(*) AS n FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ? GROUP BY pack_uid`)
         .bind(cohort, ...semesterBinds, category)
@@ -1392,7 +1410,7 @@ async function refreshCategoryWithinDailyBudget(
       for (const row of indexed.results ?? []) {
         if (seen.has(row.pack_uid)) continue;
         const budgetDocs = Math.floor(Math.max(0, writeWall - (ledger.rowsWritten ?? 0)) / DOC_DELETE_ESTIMATE);
-        if (budgetDocs <= 0 && (ledger.rowsWritten ?? 0) > writtenAtStart) {
+        if (budgetDocs <= 0 && (ledger.rowsWritten ?? 0) > 0) {
           result.complete = false;
           continue;
         }
@@ -1789,9 +1807,12 @@ async function publishedSets(env: any, rows: StateRow[]): Promise<PublishedPacks
     .filter((c) => (SEARCH_CATEGORIES as readonly string[]).includes(c));
   if (!categories.length) return { sets: new Map(), paths: new Map() };
   const versionOf = (category: string) => rows.find((r) => r.category === category)?.content_version ?? "";
-  // The cohort is part of the key: one isolate serves every cohort, and their
-  // manifests are different documents.
-  const key = `${cohortOf(env)}|${categories.map((c) => `${c}:${versionOf(c)}`).join("|")}`;
+  // The cohort AND the semester are part of the key: one isolate serves
+  // every cohort and every semester slice, and their manifests are
+  // different documents. The semester half was missing, so two semesters
+  // of one cohort whose version stamps happened to match shared one
+  // published set — semester 8's packs answering semester 7's filter.
+  const key = `${cohortOf(env)}|${semesterOf(env)}|${categories.map((c) => `${c}:${versionOf(c)}`).join("|")}`;
   const versioned = categories.every((c) => Boolean(versionOf(c)));
   if (
     publishedCache &&
@@ -1802,8 +1823,18 @@ async function publishedSets(env: any, rows: StateRow[]): Promise<PublishedPacks
   }
   const sets = new Map<string, Set<string>>();
   const paths = new Map<string, Map<string, string>>();
-  for (const category of categories) {
-    const read = await readObject(env, `content-manifests/${category}/manifest.json`);
+  // The category manifests are independent reads; they used to run one
+  // after another, so a cold isolate (or the first search after a
+  // publish) paid one R2 round trip per category in series. They stay
+  // direct reads, deliberately not the shared R2 JSON memo: this set
+  // is the withdrawal authority, and a manifest rewritten without a
+  // version-stamp bump (a backfill, a manual R2 repair) must be seen
+  // by the next search, not up to a memo TTL later.
+  const reads = await Promise.all(categories.map(async (category) => ({
+    category,
+    read: await readObject(env, `content-manifests/${category}/manifest.json`),
+  })));
+  for (const { category, read } of reads) {
     if (read.status === "error") return null;
     if (read.status === "missing") {
       // Nothing is published in this category. Every one of its rows is
@@ -2067,40 +2098,70 @@ export async function runMatch(
   // `الم صدر`) never does. So, in descending strength: the title is the
   // query, the title starts with the query, the query appears in the title
   // as whole words, and each query token appears in the title as a word
-  // (article and clitic forms included, capped at four tokens so the LIKE
+  // (article and clitic forms included, capped at four tokens so the probe
   // count per candidate row stays bounded). `title_fold` is folded text —
   // alphanumerics and single spaces — so no LIKE metacharacter can arrive
   // through a bind.
-  const boostBinds: string[] = [folded, `${folded}%`, `% ${folded} %`];
+  // CROSS JOIN is load-bearing, not style. With a plain JOIN the planner
+  // drives from the covering index on search_docs(cohort_id, semester_id,
+  // category, pack_uid) — the filter's equality columns — and evaluates
+  // the FTS MATCH once per document row in the cohort (`SCAN search_fts
+  // VIRTUAL TABLE INDEX 0:=M2` in EXPLAIN QUERY PLAN). Measured locally
+  // (SQLite, 8,000 docs, a two-token query matching 7,012): the plain
+  // join did not finish in 60s; CROSS JOIN, which SQLite treats as a
+  // join-order constraint, makes the FTS postings drive and probes
+  // search_docs by primary key — the same count in ~9ms. The wider the
+  // cohort, the worse the plain join gets, and D1 has no ANALYZE stats
+  // to talk the planner out of it.
+  //
+  // The candidate layer carries only id/title_fold/score. The display
+  // columns (title, snippet, pack title) used to ride through the sort
+  // for every match; now the page layer joins search_docs back for the
+  // LIMIT rows only. Same rows, same order, same total — the rank key
+  // is computed once in the middle layer and the outer ORDER BY replays
+  // it, because a join is free to return the page out of order.
+  //
+  // Word-boundary boosts use instr() over the space-padded title_fold
+  // instead of LIKE '% form%': identical semantics on folded text
+  // (alphanumerics and single spaces, so no metacharacter can arrive
+  // through a bind), without LIKE's pattern machinery per candidate row.
+  const boostBinds: string[] = [folded, `${folded}%`, ` ${folded} `];
   const tokenBoosts: string[] = [];
   for (const token of tokens.slice(0, 4)) {
     const forms = new Set(queryVariants(token));
     if (/^[\u0621-\u064a]+$/.test(token) && !token.startsWith("ال")) forms.add(`ال${token}`);
-    const likes = Array.from(forms).slice(0, 5).map((form) => {
-      boostBinds.push(`% ${form}%`);
-      return `(' ' || title_fold || ' ') LIKE ?`;
+    const probes = Array.from(forms).slice(0, 5).map((form) => {
+      boostBinds.push(` ${form}`);
+      return `instr(' ' || title_fold || ' ', ?) > 0`;
     });
-    if (likes.length) tokenBoosts.push(`(CASE WHEN ${likes.join(" OR ")} THEN 0.4 ELSE 0 END)`);
+    if (probes.length) tokenBoosts.push(`(CASE WHEN ${probes.join(" OR ")} THEN 0.4 ELSE 0 END)`);
   }
   const titleBoost = `(CASE
            WHEN title_fold = ? THEN 4.0
            WHEN title_fold LIKE ? THEN 2.0
-           WHEN (' ' || title_fold || ' ') LIKE ? THEN 1.2
+           WHEN instr(' ' || title_fold || ' ', ?) > 0 THEN 1.2
            ELSE 0 END${tokenBoosts.length ? ` + ${tokenBoosts.join(" + ")}` : ""})`;
   const rows = await db
     .prepare(
-      `SELECT *, COUNT(*) OVER () AS total_count FROM (
-         SELECT d.id, d.category, d.kind, d.pack_uid, d.pack_title, d.item_id, d.item_index,
-                d.title, d.title_fold, d.snippet,
-                bm25(search_fts, 8.0, 2.0) AS score
-           FROM search_fts
-           JOIN search_docs d ON d.id = search_fts.rowid
-          WHERE search_fts MATCH ? ${filter.sql}
-       )
-        ORDER BY (score - ${titleBoost}) ASC, id ASC
-        LIMIT ? OFFSET ?`,
+      `SELECT d.id, d.category, d.kind, d.pack_uid, d.pack_title, d.item_id, d.item_index,
+              d.title, d.snippet, p.score AS score, p.total_count AS total_count
+         FROM (
+           SELECT id, score, (score - ${titleBoost}) AS rank, COUNT(*) OVER () AS total_count FROM (
+             SELECT d.id AS id, d.title_fold AS title_fold,
+                    bm25(search_fts, 8.0, 2.0) AS score
+               FROM search_fts
+               CROSS JOIN search_docs d ON d.id = search_fts.rowid
+              WHERE search_fts MATCH ? ${filter.sql}
+           )
+           ORDER BY rank ASC, id ASC
+           LIMIT ? OFFSET ?
+         ) p
+         CROSS JOIN search_docs d ON d.id = p.id
+        ORDER BY p.rank ASC, p.id ASC`,
     )
-    .bind(match, ...filter.binds, ...boostBinds, limit, offset)
+    // Bind order is textual: the boost probes sit in the middle
+    // layer's SELECT, ahead of the MATCH in the layer below it.
+    .bind(...boostBinds, match, ...filter.binds, limit, offset)
     .all<any>();
   const page = rows.results ?? [];
   let total = page.length ? Number(page[0].total_count ?? 0) : 0;
@@ -2110,7 +2171,7 @@ export async function runMatch(
     // pays the standalone count; an empty first page is simply zero.
     const countRow = await db
       .prepare(
-        `SELECT COUNT(*) AS n FROM search_fts JOIN search_docs d ON d.id = search_fts.rowid
+        `SELECT COUNT(*) AS n FROM search_fts CROSS JOIN search_docs d ON d.id = search_fts.rowid
           WHERE search_fts MATCH ? ${filter.sql}`,
       )
       .bind(match, ...filter.binds)

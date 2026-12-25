@@ -229,6 +229,65 @@ describe("bounded, incremental search refresh", () => {
       expect(state.dirty).toBe(result.complete ? 0 : 1);
     }
   }, 30_000);
+
+  it("deletes no orphans once a shared ledger is spent, in any later category", async () => {
+    // Orphan documents waiting in two categories: qbank's manifest is gone
+    // (the missing-manifest path) and flashcard's manifest lists no packs
+    // (the reconcile path). Both delete through the same budget check.
+    await publish([{ uid: "orphan-qbank", data: packData(0, 60) }]);
+    await publish(
+      [{ uid: "orphan-cards", data: { cards: Array.from({ length: 60 }, (_, i) => ({ id: `c${i}`, front: `Card ${i} about rate control`, back: "x" })) } }],
+      "flashcard",
+    );
+    expect((await refreshCategory(env, CATEGORY)).complete).toBe(true);
+    expect((await refreshCategory(env, "flashcard")).complete).toBe(true);
+    const docCount = async (category: string) =>
+      Number((await env.DB.prepare("SELECT COUNT(*) AS n FROM search_docs WHERE category = ?").bind(category).first<any>())?.n ?? 0);
+    expect(await docCount(CATEGORY)).toBe(60);
+    expect(await docCount("flashcard")).toBe(60);
+
+    await env.CONTENT.delete(MANIFEST_KEY);
+    await publish([], "flashcard");
+    await markSearchDirty(env, [CATEGORY, "flashcard"], Date.now());
+
+    // The shared ledger arrives already spent by an earlier category in the
+    // same pass — the admin reindex shape, where each later category's
+    // write wall sits one row past what the pass has written. The orphan
+    // delete must defer in EVERY later category: measuring "has this pass
+    // written anything" from the category's own start let each one delete
+    // a 40-document batch past the cap.
+    const cap = 800;
+    const ledger: OpLedger = { used: 0, cap: 900, rowsWritten: cap, rowsWriteCap: cap };
+    for (const category of [CATEGORY, "flashcard"]) {
+      const result = await refreshCategory(env, category, { ledger, writeWall: (ledger.rowsWritten ?? 0) + 1 });
+      expect(result.complete).toBe(false);
+      expect(result.deletedPacks).toBe(0);
+      expect(await docCount(category)).toBe(60);
+      const state = await stateRow(category);
+      expect(state.dirty).toBe(1);
+    }
+    // Nothing past the cap but the two state rows recording the deferral.
+    expect(ledger.rowsWritten).toBeLessThanOrEqual(cap + 8);
+  }, 30_000);
+
+  it("still deletes one batch on a fresh pass whose cap is smaller than a batch", async () => {
+    // The progress guarantee the budget check exists for: a pass that has
+    // written nothing at all must move, or a cap smaller than one batch
+    // would leave the orphans dirty forever.
+    await publish([{ uid: "fresh-orphan", data: packData(0, 60) }]);
+    expect((await refreshCategory(env, CATEGORY)).complete).toBe(true);
+    await env.CONTENT.delete(MANIFEST_KEY);
+    await markSearchDirty(env, [CATEGORY], Date.now());
+
+    const ledger: OpLedger = { used: 0, cap: 900, rowsWritten: 0, rowsWriteCap: 1 };
+    const result = await refreshCategory(env, CATEGORY, { ledger });
+    expect(result.complete).toBe(false);
+    expect(result.deletedPacks).toBe(1);
+    const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM search_docs WHERE category = ?").bind(CATEGORY).first<any>();
+    expect(Number(row?.n ?? 0)).toBe(20);
+    const state = await stateRow();
+    expect(state.dirty).toBe(1);
+  }, 30_000);
 });
 
 describe("the daily search-refresh cap", () => {

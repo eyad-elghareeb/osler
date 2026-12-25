@@ -256,6 +256,33 @@ export function parseExportRequest(raw: unknown): { ok: true; request: ExportReq
 }
 
 /**
+ * The pending export that already IS this request, if one is queued.
+ *
+ * Scope, ref and media are not the whole identity of the job: the
+ * builder reads the cards of the cohort (and semester) stamped on the
+ * row, so a student who switched cohort and asks again is asking for a
+ * different file. Matching without the scope handed them the other
+ * cohort's pending export — wrong cards, and a paid pack's cards from
+ * a cohort they may no longer be standing in.
+ */
+export function findExportTwin<T extends {
+  scope: string;
+  scope_ref: string | null;
+  include_media: number | null;
+  cohort_id: string;
+  semester_id: string | null;
+}>(pending: T[], request: ExportRequest, cohortId: string, semesterId: string | null): T | undefined {
+  return pending.find(
+    (r) =>
+      r.scope === request.scope &&
+      (r.scope_ref ?? null) === request.scopeRef &&
+      (r.include_media !== 0) === request.includeMedia &&
+      r.cohort_id === cohortId &&
+      (r.semester_id ?? null) === semesterId,
+  );
+}
+
+/**
  * May this reader download this export?
  *
  * An export is a file of someone's cards, so the only rule that matters is

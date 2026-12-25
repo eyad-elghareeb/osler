@@ -186,6 +186,12 @@ describe("the route table", () => {
     // a stub that returns something non-404 for everything.
     const response = await call("/v1/health", "GET");
     expect(response.status).toBe(200);
+    // Public boot metadata carries SWR + stale-if-error so a boot after
+    // max-age answers from the browser copy instead of blocking on a
+    // revalidation round trip (PUBLIC_METADATA_CACHE_CONTROL).
+    expect(response.headers.get("cache-control")).toBe(
+      "public, max-age=60, stale-while-revalidate=300, stale-if-error=3600",
+    );
     expect(await response.json()).toMatchObject({ ok: true });
   });
 

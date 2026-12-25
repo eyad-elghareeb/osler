@@ -204,6 +204,14 @@ ALLOWED_ORIGIN = "http://localhost:3000"
 # free human-verification gate on register/login/reset that distributed
 # attackers cannot parallelize.
 TURNSTILE_ENABLED = "false"
+# Opt-in Rust/WASM Arabic folding kernel for batch search indexing only
+# (src/search-fold-wasm.ts, docs/rust-wasm-candidates.md section 4.2).
+# "true" folds/indexes pack documents through the kernel (~4x less CPU on
+# index refresh, boundary copying included, parity-pinned by the worker
+# suite); anything else — including deleting this var — is the TypeScript
+# fold, which is also the automatic per-document fallback. Query folding
+# always stays in TypeScript.
+SEARCH_INDEX_WASM = "false"
 # The Worker callback base URL. Replace after first deployment.
 WORKER_URL = "http://localhost:8787"
 # Per-invocation subrequest budget for bulk admin work (adopt/backfill/copy/

@@ -81,14 +81,14 @@ import { SYNC_KINDS, RETIRED_SYNC_KINDS, mergeKind, gzipString, gunzipBytes, gun
 import { instanceHealth } from "./instance-health";
 import { reportExamsSchemaDrift } from "./exams-schema";
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
-import { handleRscAssetRequest, serveNotFoundPage } from "./static-assets";
+import { handleCohortShellRequest, handleRscAssetRequest, serveNotFoundPage } from "./static-assets";
 import { validateContent } from "./content-validation";
 import { contentServeDecision } from "./content-serve";
 import { imageDimensions, imageTooLargeMessage } from "./image-probe";
 import { percentile } from "./shared/stats";
 import { SESSION_BEAT_INTERVAL_MS, requireUser, writeSessionHeartbeat } from "./shared/session";
 import { resolveSessionCohort, SessionScopeRefused } from "./session-scope";
-import { syncMembership, syncSemester } from "./scope-sync";
+import { setStudentSemester, syncMembership, syncSemester } from "./scope-sync";
 import { readGuestCohorts, readUserMemberships } from "./cohort-admin";
 import { UNAUTH_WRITE_SESSION_RESERVE, unauthWriteDailyCapFor, guestWriteCounter, contentAccessGranted } from "./shared/access";
 import { r2Get } from "./shared/r2";
@@ -226,6 +226,7 @@ import {
   notModifiedIfMatches,
   quotedEtag,
   servePublicMetadata,
+  PUBLIC_METADATA_CACHE_CONTROL,
   weakEtagFor,
   getCacheFlags,
   invalidateWorkerConfigCache,
@@ -253,7 +254,7 @@ import { normalizeCohortId, normalizeSemesterId, pathWithoutCohort, staffScope }
 import { planCohortSwitch, planSemesterSet } from "./me-scope";
 import { REVIEW_BATCH_MAX, applyReviewBatch, parseReviewItem, type ReviewRequestItem } from "./reviews";
 import { ATTEMPT_BATCH_MAX, MIN_PEER_SET, applyAttemptBatch, parseAttemptItem, percentileFor, readScoreBuckets, type AttemptItemInput } from "./attempts";
-import { clearAnnouncementsRouteMemo, exportAccess, parseAnnouncementInput, parseExportRequest, planAnnouncementPlacement, readAnnouncementsMemoised } from "./announcements";
+import { clearAnnouncementsRouteMemo, exportAccess, findExportTwin, parseAnnouncementInput, parseExportRequest, planAnnouncementPlacement, readAnnouncementsMemoised } from "./announcements";
 import { blockedSourcePacks, buildApkgExport, type ApkgExportRow } from "./apkg/builder";
 import { loadAccessPolicy, loadAccessSettings, loadAccountScope, refusalResponse, resolveGuestClaim, resolveRequestScope, withScope } from "./request-scope";
 import { PACK_NEEDS_ACCOUNT, PACK_REQUIRES_PURCHASE, blockedPacksFor, filterBlockedEditEvents, filterManifestTree, isStaffRole, packAccessFor, packAccessForUid, paidGuardBucket, readerCoversCohort, requestReader, type ContentReader } from "./pack-access";
@@ -1294,8 +1295,14 @@ export default {
     // Worker-only hosting. The asset layer answers every real file before this
     // handler runs, so reaching it means no asset matched — which is the RSC
     // dot-path case Next's client prefetches (dot) but the export writes
-    // (slash). Served before the config checks: a page payload needs no
-    // database, and a half-configured instance should still render its pages.
+    // (slash), or a scoped home (`/c/<batch>/`, where the cohort switcher
+    // lands) whose shell is prerendered only as `/c/shared/`. Both are served
+    // before the config checks and the scope seam: a page shell needs no
+    // database and grants nothing (the seam still decides every API call the
+    // shell makes), and a half-configured instance should still render its
+    // pages. Without the shell serve, switching cohorts was Page Not Found.
+    const cohortShell = await handleCohortShellRequest(request, env);
+    if (cohortShell) return cohortShell;
     const rscAsset = await handleRscAssetRequest(request, env);
     if (rscAsset) return rscAsset;
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(origin) });
@@ -1380,7 +1387,7 @@ export default {
               status: 200,
               headers: {
                 "content-type": "application/json; charset=utf-8",
-                "cache-control": "public, max-age=60",
+                "cache-control": PUBLIC_METADATA_CACHE_CONTROL,
                 etag: weakEtagFor(body),
                 "content-length": String(new TextEncoder().encode(body).length),
                 ...cors(origin),
@@ -1411,7 +1418,7 @@ export default {
               status: 200,
               headers: {
                 "content-type": "application/json; charset=utf-8",
-                "cache-control": "public, max-age=60",
+                "cache-control": PUBLIC_METADATA_CACHE_CONTROL,
                 etag: weakEtagFor(body),
                 "content-length": String(new TextEncoder().encode(body).length),
                 ...cors(origin),
@@ -2070,7 +2077,7 @@ export default {
               status: 200,
               headers: {
                 "content-type": "application/json; charset=utf-8",
-                "cache-control": "public, max-age=60",
+                "cache-control": PUBLIC_METADATA_CACHE_CONTROL,
                 // A validator for the revalidation every boot makes after
                 // max-age: 304 instead of the whole ~277 KB document.
                 etag: weakEtagFor(body),
@@ -4472,10 +4479,10 @@ export default {
         // twice: answer with the row that already exists instead of
         // queueing a twin.
         const pending = await env.DB.prepare(
-          "SELECT id, scope, scope_ref, include_media FROM apkg_exports WHERE user_id = ? AND status IN ('queued', 'building') ORDER BY created_at ASC LIMIT 6",
-        ).bind(session.user.id).all<{ id: string; scope: string; scope_ref: string | null; include_media: number | null }>();
+          "SELECT id, scope, scope_ref, include_media, cohort_id, semester_id FROM apkg_exports WHERE user_id = ? AND status IN ('queued', 'building') ORDER BY created_at ASC LIMIT 6",
+        ).bind(session.user.id).all<{ id: string; scope: string; scope_ref: string | null; include_media: number | null; cohort_id: string; semester_id: string | null }>();
         const pendingRows = pending.results ?? [];
-        const twin = pendingRows.find((r) => r.scope === parsed.request.scope && (r.scope_ref ?? null) === parsed.request.scopeRef && (r.include_media !== 0) === parsed.request.includeMedia);
+        const twin = findExportTwin(pendingRows, parsed.request, resolution.cohortId, resolution.semesterId);
         if (twin) return json({ ok: true, id: twin.id, status: "queued", scope: parsed.request.scope, scopeRef: parsed.request.scopeRef, deduplicated: true }, 202, origin, log);
         if (pendingRows.length >= 5) return json({ error: "Too many exports already queued", code: "export_queue_full" }, 429, origin, log);
         const id = crypto.randomUUID();
@@ -4787,15 +4794,16 @@ export default {
             : "You do not hold that batch";
           return json({ error: message, code: plan.code }, status, origin, log);
         }
-        const at = now();
-        await env.DB.batch([
-          env.DB.prepare("UPDATE users SET semester_id = ?, updated_at = ? WHERE id = ?").bind(plan.semesterId, at, targetUserId),
-          // The history is not a membership: it is what keeps last semester's
-          // content reachable after the pointer moves. Re-picking a semester the
-          // student already had must not duplicate the row.
-          env.DB.prepare("INSERT INTO user_semesters (user_id, semester_id, joined_at) VALUES (?, ?, ?) ON CONFLICT(user_id, semester_id) DO UPDATE SET left_at = NULL")
-            .bind(targetUserId, plan.semesterId, at),
-        ]);
+        // The per-membership pointer is what the seam reads first, and
+        // the global pointer belongs to the primary cohort: both rules
+        // live in setStudentSemester so this route cannot drift from
+        // the checklist writer again.
+        await setStudentSemester(env.DB, {
+          userId: targetUserId,
+          cohortId: plan.cohortId,
+          semesterId: plan.semesterId,
+          nowMs: now(),
+        });
         return json({ ok: true, user: targetUserId, semester: plan.semesterId, cohort: plan.cohortId }, 200, origin, log);
       }
 

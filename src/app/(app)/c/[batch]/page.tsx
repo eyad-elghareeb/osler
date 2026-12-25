@@ -11,7 +11,8 @@
  *
  * Static export: batch ids are instance data, unknown at build time, so only
  * the reserved `shared` cohort is prerendered. Any other `/c/<batch>` is
- * served this shell by the `/c/*` rewrite in public/_redirects and the client
+ * served this shell by the placeholder rules in public/_redirects (Pages)
+ * or by the Worker itself (static-assets.ts) and the client
  * router reads the real batch from the URL. Internal links do not carry the
  * prefix yet — navigating away drops the scope until the shell's routing is
  * rebuilt around it, which is the remaining app-side work, not this route.

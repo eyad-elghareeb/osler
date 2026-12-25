@@ -2015,6 +2015,7 @@ async function sweepScheduledReleases(env: ExamEnv): Promise<void> {
       `SELECT * FROM exams
        WHERE release_at IS NOT NULL AND release_at <= ? AND released_at IS NULL
          AND release_policy = 'manual' AND status != 'converted'
+       ORDER BY release_at ASC
        LIMIT 20`
     ).bind(t).all<any>();
     for (const exam of rows.results ?? []) {
@@ -2038,7 +2039,7 @@ export async function sweepExpiredExamAttempts(env: ExamEnv): Promise<void> {
   await sweepScheduledReleases(env);
   try {
     const rows = await examDb(env).prepare(
-      "SELECT * FROM exam_attempts WHERE status = 'in_progress' AND deadline_at < ? LIMIT 100"
+      "SELECT * FROM exam_attempts WHERE status = 'in_progress' AND deadline_at < ? ORDER BY deadline_at ASC LIMIT 100"
     ).bind(Date.now() - SUBMIT_GRACE_MS).all<any>();
     for (const attempt of rows.results ?? []) {
       try {

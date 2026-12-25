@@ -27,6 +27,7 @@ import {
 import { ensureExamSchema, examDb, clearExamAssetAccessCache } from "./exams";
 import { auditLog, makeAuditEntry } from "./audit";
 import { closeRealtimeSocketsNow } from "./realtime-close";
+import { deleteUserExportObjects } from "./apkg/builder";
 export async function accountRowExists(env: Env, userId: string): Promise<boolean> {
   const row = await env.DB.prepare("SELECT 1 AS present FROM users WHERE id = ?").bind(userId).first<{ present: number }>();
   return Boolean(row?.present);
@@ -64,6 +65,13 @@ async function completePersistedAccountDeletionSteps(env: Env, intent: AccountDe
     },
     deleteAccountAndMark: async (deletion) => {
       const userId = deletion.user_id;
+      // Export files first: their rows cascade with the users row
+      // below, and once the row is gone nothing names the R2 object
+      // for the expiry sweep to find. Best-effort — a bucket failure
+      // must not wedge the deletion itself.
+      await deleteUserExportObjects(env, userId).catch((error) =>
+        console.error("[account-deletion] export object cleanup failed", { userId, error: String(error) }),
+      );
       const actorId = deletion.actor_id;
       // Every statement is labelled so the batch's own change counts can become
       // the record of what was removed. A deletion whose log says "removed: {}"
