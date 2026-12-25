@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS push_preferences (
   timezone TEXT,
   due_count INTEGER NOT NULL DEFAULT 0,
   due_reported_at INTEGER,
+  language TEXT,
   updated_at INTEGER NOT NULL
 );
 

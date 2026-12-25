@@ -3013,6 +3013,7 @@ export async function pushSavePreferences(prefs: {
   reviewEnabled?: boolean;
   reminderTime?: string | null;
   timezone?: string;
+  language?: string;
   dueCount?: number;
 }): Promise<void> {
   await requestWithAuthRetry("/v1/push/preferences", { method: "PUT", body: JSON.stringify(prefs) });
