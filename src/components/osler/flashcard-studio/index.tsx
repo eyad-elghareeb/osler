@@ -285,6 +285,7 @@ function FlashcardStudioInner({
     previousRating: ReviewRating | null;
   } | null>(null);
   const lastDueReportedRef = React.useRef<number | null>(null);
+  const lastDueReportAtRef = React.useRef(0);
   const [stats, setStats] = React.useState({
     new: 0,
     due: 0,
@@ -451,8 +452,9 @@ function FlashcardStudioInner({
       // Report the due count for the push review reminder (best-effort,
       // only when it changed; the Worker ignores it without a chosen
       // reminder time, and a stale report never reminds).
-      if (lastDueReportedRef.current !== dueC) {
+      if (lastDueReportedRef.current !== dueC && Date.now() - lastDueReportAtRef.current > 3600_000) {
         lastDueReportedRef.current = dueC;
+        lastDueReportAtRef.current = Date.now();
         void pushSavePreferences({ dueCount: dueC }).catch(() => {});
       }
       setStats({

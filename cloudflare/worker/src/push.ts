@@ -228,21 +228,46 @@ export async function queueContentPublished(
     .catch(() => {});
 }
 
+export function pushCopy(language: string | null | undefined, kind: "content" | "review" | "test", detail: string): { title: string; body: string } {
+  if (language === "ar") {
+    if (kind === "content") return { title: "محتوى جديد اتنشر", body: detail };
+    if (kind === "review") return { title: "مراجعات مستحقة", body: `${detail} كارت مستني مراجعة.` };
+    return { title: "إشعارات Osler شغالة", body: "ده إشعار تجريبي. المحتوى الجديد وتذكير المراجعة هيوصلوا هنا." };
+  }
+  if (kind === "content") return { title: "New content published", body: detail };
+  if (kind === "review") return { title: "Reviews due", body: `${detail} cards are waiting for review.` };
+  return { title: "Osler notifications are on", body: "This is a test notification. New content and review reminders will arrive here." };
+}
+
 /** The hourly fan-out, run from cron only when PUSH_CRON_ENABLED. */
 export async function runPushCron(env: Env): Promise<{ events: number; reminders: number }> {
   if (!pushConfigured(env) || env.PUSH_CRON_ENABLED !== "true") return { events: 0, reminders: 0 };
   let events = 0;
+  // Events queued during the manual-test phase must not flood out when
+  // the gate opens: anything older than 48h is dropped, not sent.
+  await env.DB.prepare("UPDATE push_events SET sent_at = ? WHERE sent_at IS NULL AND created_at < ?").bind(now(), now() - 48 * 3600 * 1000).run().catch(() => {});
+  await env.DB.prepare("DELETE FROM push_events WHERE sent_at IS NOT NULL AND sent_at < ?").bind(now() - 30 * 24 * 3600 * 1000).run().catch(() => {});
   const pending = await env.DB.prepare(
-    "SELECT event_key, title, body, navigate, cohort_id FROM push_events WHERE sent_at IS NULL ORDER BY created_at ASC LIMIT 20",
+    "SELECT event_key, title, body, navigate, cohort_id FROM push_events WHERE sent_at IS NULL ORDER BY created_at ASC LIMIT 5",
   ).all<{ event_key: string; title: string; body: string; navigate: string; cohort_id: string | null }>().catch(() => null);
   for (const event of pending?.results ?? []) {
+    // Claim atomically so overlapping cron triggers never double-send.
+    const claim = await env.DB.prepare("UPDATE push_events SET sent_at = ? WHERE event_key = ? AND sent_at IS NULL").bind(now(), event.event_key).run().catch(() => null);
+    if (!claim || Number((claim as any).meta?.changes ?? 0) === 0) continue;
+    // Only the cohort the content was published for (NULL = everyone),
+    // and only students who left content alerts on.
     const subs = await env.DB.prepare(
-      `SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth FROM push_subscriptions s
+      `SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, p.language FROM push_subscriptions s
        JOIN push_preferences p ON p.user_id = s.user_id AND p.content_enabled = 1
-       LIMIT 500`,
-    ).all<PushSubscriptionRow>().catch(() => null);
-    await fanOut(env, subs?.results ?? [], { title: event.title, body: event.body, navigate: event.navigate });
-    await env.DB.prepare("UPDATE push_events SET sent_at = ? WHERE event_key = ?").bind(now(), event.event_key).run().catch(() => {});
+       JOIN users u ON u.id = s.user_id
+       WHERE (? IS NULL OR u.cohort_id = ?)
+       ORDER BY s.id LIMIT 200`,
+    ).bind(event.cohort_id, event.cohort_id).all<PushSubscriptionRow & { language: string | null }>().catch(() => null);
+    for (const sub of subs?.results ?? []) {
+      const copy = pushCopy(sub.language, "content", event.body);
+      const result = await sendPush(env, sub, { title: copy.title, body: copy.body, navigate: event.navigate });
+      if (result === "gone") await env.DB.prepare("DELETE FROM push_subscriptions WHERE id = ?").bind(sub.id).run().catch(() => {});
+    }
     events += 1;
   }
   // Due-review reminders: only students who chose a time, whose local
@@ -250,10 +275,10 @@ export async function runPushCron(env: Env): Promise<{ events: number; reminders
   // One per student per local day, deduplicated through push_events.
   let reminders = 0;
   const prefs = await env.DB.prepare(
-    `SELECT user_id, reminder_time, timezone, due_count FROM push_preferences
+    `SELECT user_id, reminder_time, timezone, due_count, language FROM push_preferences
      WHERE review_enabled = 1 AND reminder_time IS NOT NULL AND due_count > 0 AND due_reported_at > ?
      LIMIT 500`,
-  ).bind(now() - 36 * 3600 * 1000).all<{ user_id: string; reminder_time: string; timezone: string | null; due_count: number }>().catch(() => null);
+  ).bind(now() - 36 * 3600 * 1000).all<{ user_id: string; reminder_time: string; timezone: string | null; due_count: number; language: string | null }>().catch(() => null);
   for (const pref of prefs?.results ?? []) {
     let localHour: number;
     let localDay: string;
@@ -268,7 +293,10 @@ export async function runPushCron(env: Env): Promise<{ events: number; reminders
     } catch {
       continue;
     }
-    if (localHour !== Number(pref.reminder_time.slice(0, 2))) continue;
+    // The cron runs hourly: fire at the first run at or after the
+    // chosen time, never before it (19:30 -> the 20:00 run).
+    const chosenMinutes = Number(pref.reminder_time.slice(0, 2)) * 60 + Number(pref.reminder_time.slice(3, 5));
+    if (!(localHour * 60 >= chosenMinutes && localHour * 60 < chosenMinutes + 60)) continue;
     const key = `review:${pref.user_id}:${localDay}`;
     const inserted = await env.DB.prepare(
       "INSERT OR IGNORE INTO push_events (event_key, kind, title, body, navigate, created_at, sent_at) VALUES (?, 'review', ?, ?, '/flashcards/', ?, ?)",
@@ -277,11 +305,8 @@ export async function runPushCron(env: Env): Promise<{ events: number; reminders
     const subs = await env.DB.prepare(
       "SELECT id, user_id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ? LIMIT 10",
     ).bind(pref.user_id).all<PushSubscriptionRow>().catch(() => null);
-    await fanOut(env, subs?.results ?? [], {
-      title: "Reviews due",
-      body: `${pref.due_count} cards are waiting for review.`,
-      navigate: "/flashcards/",
-    });
+    const copy = pushCopy(pref.language, "review", String(pref.due_count));
+    await fanOut(env, subs?.results ?? [], { title: copy.title, body: copy.body, navigate: "/flashcards/" });
     reminders += 1;
   }
   return { events, reminders };
