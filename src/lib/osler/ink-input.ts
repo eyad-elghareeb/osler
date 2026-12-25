@@ -14,10 +14,6 @@
  * compete with annotation.
  */
 
-/** No tool takes a finger by default. Kept as a named empty set so the
- *  rule has one place to change if a tool ever earns an exception. */
-export const FINGER_TOOLS = [] as const;
-
 export type InkPointerType = "pen" | "touch" | "mouse" | (string & {});
 
 /** The tool that moves the page instead of drawing on it. It answers to a
@@ -28,8 +24,7 @@ export function toolMovesPage(tool: string): boolean {
   return tool === "pan";
 }
 
-/** The tool that puts a typed box on the page instead of drawing on it. It
- *  answers to a finger, because a tap is all it takes. */
+/** The tool that puts a typed box on the page instead of drawing on it. */
 export function toolPlacesText(tool: string): boolean {
   return tool === "text";
 }
@@ -37,15 +32,9 @@ export function toolPlacesText(tool: string): boolean {
 /** Whether this tool draws with ink at all, as opposed to moving the page. */
 const DRAWING_TOOLS = ["pen", "chisel", "mono", "marker", "pencil"] as const;
 
-/** Whether this tool answers to a finger without the toggle. None do. */
-/** Whether this tool puts ink on the page: the pens, the marker and the
- *  eraser, which all need the page's own gestures held off while they work. */
+/** Whether this tool puts ink on the page, as opposed to moving it. */
 export function toolDrawsInk(tool: string): boolean {
   return (DRAWING_TOOLS as readonly string[]).includes(tool);
-}
-
-export function toolTakesFinger(tool: string): boolean {
-  return (FINGER_TOOLS as readonly string[]).includes(tool);
 }
 
 /** Whether the page keeps its own pan and pinch while this tool is armed.
