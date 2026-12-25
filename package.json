@@ -60,6 +60,7 @@
     "test:realtime-reconnect": "node scripts/test-realtime-reconnect.mjs",
     "test:ai-cloud-sync": "node scripts/test-ai-cloud-sync.mjs",
     "test:menu-nav": "node scripts/test-menu-nav.mjs",
+    "test:popup-viewport": "node scripts/test-popup-viewport.mjs",
     "test:editor-autosave-single-change": "node scripts/test-editor-autosave-single-change.mjs",
     "test:editor-autosave": "node scripts/test-editor-autosave-flush.mjs",
     "test:load-error-states": "node scripts/test-load-error-states.mjs",
