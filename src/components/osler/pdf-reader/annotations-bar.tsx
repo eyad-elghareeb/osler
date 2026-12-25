@@ -321,6 +321,9 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
     </button>
   );
 
+  // The menu caps at 100vw-5.75rem (edge offset + vertical bar + panel
+  // gap + margin) so it stays on a phone screen when the bar docks on
+  // a side and the panel opens beside it.
   const moreMenu = confirmClear ? (
     <div role="alertdialog" aria-label={labels.clearPage} className="flex w-64 max-w-[calc(100vw-1.5rem)] flex-col gap-2 p-2.5">
       <p className="px-1 text-[13px] font-medium leading-snug text-foreground/90">{labels.clearPageConfirm}</p>
@@ -347,7 +350,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
       </div>
     </div>
   ) : (
-    <div role="menu" aria-label={labels.more} className="flex w-80 max-w-[calc(100vw-1.5rem)] flex-col gap-1 p-1.5">
+    <div role="menu" aria-label={labels.more} className="flex w-80 max-w-[calc(100vw-5.75rem)] flex-col gap-1 p-1.5">
       <p className="px-2.5 pt-1 text-[11px] font-semibold uppercase tracking-wide text-foreground/45">{labels.inputMode}</p>
       <div role="group" aria-label={labels.inputMode} className="flex gap-1 rounded-[12px] bg-foreground/[0.04] p-1">
         {modeButton("pencil-only", "input-pencil", labels.pencilOnly)}
