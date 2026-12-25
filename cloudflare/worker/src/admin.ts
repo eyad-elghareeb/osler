@@ -66,6 +66,17 @@ import { validWebhookUrl } from "./webhook-url";
 
 export function isAdmin(session: SessionRow | null): boolean { return isAdminRole(session?.user?.role); }
 export function isAdminOrContent(session: SessionRow | null): boolean { return isStaffRole(session?.user?.role); }
+
+/** A content_admin stages; only an instance admin publishes. The upload
+ *  routes accept both roles because the panel dropzone stages through them,
+ *  but the key decides what the write IS: content-files/ and
+ *  content-manifests/ are what students read, so writing there is the
+ *  publish/approve act the capabilities in /v1/admin/me reserve to admins.
+ *  Without this, a content_admin could replace a published pack, a manifest
+ *  or the announcements object directly and skip review entirely. */
+function uploadKeyspaceRefusal(session: SessionRow, key: string): boolean {
+  return !isAdmin(session) && !key.startsWith("content-staging/");
+}
 export async function verifyAuditChain(env: Env): Promise<{ valid: boolean; totalRows: number; checkedRows: number; firstBreak: number | null }> {
   const auditKey = env.AUDIT_HMAC_KEY || env.JWT_SECRET;
   // rowid order = insert order; created_at ties must not fork the chain.
@@ -1238,6 +1249,7 @@ function parseAuditDetail(raw: unknown): unknown {
       if (!raw) return json({ error: "body required" }, 400, origin, log);
       const keyError = contentWriteKeyError(key);
       if (keyError) return json({ error: keyError }, 400, origin, log);
+      if (uploadKeyspaceRefusal(session, key)) return json({ error: "Content admins upload to content-staging/ only; publishing is an admin action" }, 403, origin, log);
       let content: any; let ct: string;
       if (raw.startsWith("data:")) {
         // Strip any line-wrapping whitespace — atob throws on newlines, and
@@ -1290,6 +1302,7 @@ function parseAuditDetail(raw: unknown): unknown {
         const key = typeof body.key === "string" ? body.key.trim() : "";
         const keyError = contentWriteKeyError(key);
         if (keyError) return json({ error: keyError }, 400, origin, log);
+        if (uploadKeyspaceRefusal(session, key)) return json({ error: "Content admins upload to content-staging/ only; publishing is an admin action" }, 403, origin, log);
         // Refuse an upload that cannot be completed before any part is staged,
         // rather than letting R2 reject it at `complete` after the whole file
         // has already been uploaded.
@@ -1342,6 +1355,7 @@ function parseAuditDetail(raw: unknown): unknown {
         const partNumber = Number(url.searchParams.get("partNumber"));
         const keyError = contentWriteKeyError(key);
         if (keyError) return json({ error: keyError }, 400, origin, log);
+        if (uploadKeyspaceRefusal(session, key)) return json({ error: "Content admins upload to content-staging/ only; publishing is an admin action" }, 403, origin, log);
         if (!uploadId) return json({ error: "uploadId required" }, 400, origin, log);
         if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > MULTIPART_MAX_PARTS) {
           return json({ error: "partNumber must be an integer between 1 and " + MULTIPART_MAX_PARTS }, 400, origin, log);
@@ -1405,6 +1419,7 @@ function parseAuditDetail(raw: unknown): unknown {
         const uploadId = (url.searchParams.get("uploadId") || "").trim();
         const keyError = contentWriteKeyError(key);
         if (keyError) return json({ error: keyError }, 400, origin, log);
+        if (uploadKeyspaceRefusal(session, key)) return json({ error: "Content admins upload to content-staging/ only; publishing is an admin action" }, 403, origin, log);
         if (!uploadId) return json({ error: "uploadId required" }, 400, origin, log);
         const tracked = await findUploadForAdmin(env.DB, uploadId, session.user.id).catch(() => null);
         if (!tracked) return json({ error: "unknown upload" }, 404, origin, log);
@@ -1431,6 +1446,7 @@ function parseAuditDetail(raw: unknown): unknown {
         const uploadId = typeof body.uploadId === "string" ? body.uploadId : "";
         const keyError = contentWriteKeyError(key);
         if (keyError) return json({ error: keyError }, 400, origin, log);
+        if (uploadKeyspaceRefusal(session, key)) return json({ error: "Content admins upload to content-staging/ only; publishing is an admin action" }, 403, origin, log);
         if (!uploadId) return json({ error: "uploadId required" }, 400, origin, log);
         const parts = Array.isArray(body.parts) ? body.parts : [];
         if (parts.length === 0) return json({ error: "at least one part is required" }, 400, origin, log);

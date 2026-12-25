@@ -105,9 +105,14 @@ export function parseAttemptItem(raw: unknown): { ok: true; item: AttemptItemInp
   const packUid = str(r.packUid);
   const itemId = str(r.itemId);
   if (!sessionId || !packUid || !itemId) return { ok: false, code: "invalid_item" };
-  const int = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v) : null);
-  const itemIndex = int(r.itemIndex);
-  const ms = int(r.ms);
+  // Bounded, not merely finite: these land in INTEGER columns and a running
+  // ms_sum, so an absurd value (1e15) either fails the D1 bind for the whole
+  // batch or permanently skews the pack's timing counters. A week on one
+  // question and a 100k-item pack are already far past any real session, so
+  // past the cap the field is dropped, not the item.
+  const int = (v: unknown, max: number) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= max ? Math.round(v) : null);
+  const itemIndex = int(r.itemIndex, 100_000);
+  const ms = int(r.ms, 7 * 24 * 3600_000);
   return {
     ok: true,
     item: {
