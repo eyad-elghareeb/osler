@@ -3945,6 +3945,74 @@ A deny answers `{ "ok": true, "decision": "deny" }`.
 | `400` | `{"error":"id and decision (approve or deny) are required"}` | Missing field or an unknown decision |
 | `404` | `{"error":"No pending request with that id"}` | Not a pending request |
 
+#### Semester requests — `GET /v1/me/cohorts`, `POST /v1/me/semester-request`, `GET|POST /v1/admin/access/semester-requests`
+
+A student may ask for a semester of a cohort they already belong to that is not
+open to them yet. Approval opens that semester's **content only** (the
+`user_semesters` history row the scope seam reads); it never moves the
+student's home cohort/semester pointers. Schema: migration
+`0061_semester_requests.sql` (fresh chain `0009`); the Worker also self-heals
+the table on a database that has not applied it.
+
+`GET /v1/me/cohorts` (signed-in) answers the student's live memberships,
+primary first, each with its semester choices for the cohort→semester menu,
+plus the active and home pointers:
+
+```json
+{ "memberships": [{ "cohortId": "61", "label": "Batch 61", "kind": "batch",
+    "role": "student", "isPrimary": true, "semesterId": "61-s8", "status": "active",
+    "semesters": [
+      { "id": "61-s8", "slug": "s8", "label": "Semester 8", "status": "active",
+        "sortOrder": 8, "access": "open", "isHome": true, "request": null },
+      { "id": "61-s10", "slug": "s10", "label": "Semester 10", "status": "active",
+        "sortOrder": 10, "access": "requestable", "isHome": false,
+        "request": { "id": "…", "status": "pending", "createdAt": 1766156400000, "decidedAt": null } }
+    ] }],
+  "activeCohortId": "61", "activeSemesterId": "61-s8",
+  "homeCohortId": "61", "homeSemesterId": "61-s8" }
+```
+
+`access: "open"` means the seam already lets them read it; `"requestable"`
+means active + listed in an active cohort they belong to. Semesters that are
+neither (unlisted, archived and never opened) are omitted. `request` carries
+their latest pending/rejected ask, else `null`.
+
+`POST /v1/me/semester-request` with `{ "cohortId", "semesterId" }` files the
+ask. It is idempotent while pending and rate-limited like the other
+self-service mutations; a student may hold at most 10 pending asks.
+
+| Status | Body | When |
+| --- | --- | --- |
+| `201` | `{ "ok": true, "status": "pending", "requestId", "cohortId", "semesterId", "createdAt" }` | Filed |
+| `200` | same with `"alreadyPending": true` | A pending ask already stands |
+| `200` | `{ "ok": true, "status": "open", "alreadyOpen": true, … }` | Already readable; nothing filed |
+| `400` | `code: "cohort_unknown"` / `"semester_unknown"` | Malformed id |
+| `403` | `code: "not_a_member"` / `"cohort_archived"` | Not a live member / cohort archived |
+| `404` | `code: "semester_unknown"` | No such active, listed semester in that cohort |
+| `429` | `code: "too_many_pending_requests"` | 10 pending asks already held |
+
+`GET /v1/admin/access/semester-requests` is the Access-panel queue, oldest
+first, capped at 200: `{ "requests": [{ "id", "userId", "username",
+"displayName", "email", "cohortId", "cohortLabel", "semesterId", "semesterSlug",
+"semesterLabel", "status", "createdAt", "decidedAt", "decidedBy" }],
+"pendingCount", "scope": { "global", "batches", "instance" } }`.
+`?status=all` includes decided rows; `?cohort=<id>` narrows. A `batch_admin`
+sees only their batches, an instance admin all, a `content_admin` none
+(holding people is the gate, as with moving a student's semester).
+
+`POST /v1/admin/access/semester-requests/decide` with
+`{ "id", "decision": "approve" | "reject" }` (`"deny"` is accepted as
+`"reject"`). Approving a student who has left the cohort answers
+`409 code: "not_a_member"` and leaves the ask pending; deciding twice answers
+`409 code: "semester_request_decided"` with the standing `status`. Success
+answers `{ "ok": true, "decision", "request": { … } }` and audits as
+`approve_semester_request` / `reject_semester_request`. After a rejection the
+student may ask again. `GET /v1/admin/badges` also carries
+`semesterRequestCount` (also spelled `semesterRequests`), scoped the same
+way as the queue. The bare spellings `GET /v1/admin/semester-requests` and
+`POST /v1/admin/semester-requests/<id>/approve|reject` are the same queue
+and decision.
+
 #### POST /v1/admin/guest/revoke
 
 The kill switch for guest credentials. Every guest credential and media token

@@ -69,6 +69,8 @@ export const INSTANCE_ADMIN_READS = [
   "/v1/admin/access",
   "/v1/admin/access/preview",
   "/v1/admin/access/requests",
+  "/v1/admin/access/semester-requests",
+  "/v1/admin/semester-requests",
   "/v1/admin/audit",
   "/v1/admin/audit/verify",
   "/v1/admin/email",

@@ -375,8 +375,14 @@ export async function mintGuestCredential(scope?: { cohort?: string; semester?: 
   }
 }
 
-/** One cohort an admin checked for this student (GET /v1/me/cohorts). */
-export type { MyCohortMembership, MyCohorts } from "./cohort-memberships";
+/** One cohort an admin checked for this student (GET /v1/me/cohorts),
+ *  with its open and requestable semesters. */
+export type {
+  MyCohortMembership,
+  MyCohortSemester,
+  MyCohorts,
+  SemesterRequestStatus,
+} from "./cohort-memberships";
 
 /**
  * The cohorts this student belongs to and which one the session acts in.
@@ -442,10 +448,63 @@ export async function switchMyCohort(cohortId: string): Promise<{ cohort: string
   if (myCohortsMemo?.token === session.token) {
     myCohortsMemo = {
       ...myCohortsMemo,
-      value: { ...myCohortsMemo.value, activeCohortId: result.cohort },
+      value: {
+        ...myCohortsMemo.value,
+        activeCohortId: result.cohort,
+        activeSemesterId: result.semesterId,
+      },
     };
   }
   return result;
+}
+
+/**
+ * Ask an admin to open another semester of a cohort this student already
+ * belongs to (POST /v1/me/semester-request). Approval opens that
+ * semester's content to the student; it never moves their enrolled
+ * semester pointer, so this grants nothing by itself — the Worker
+ * records the request and the seam decides once an admin approves.
+ * The memo is updated in place so every mounted switcher (desktop bar
+ * and mobile bar) shows the pending state without a refetch.
+ */
+export async function requestSemesterAccess(
+  cohortId: string,
+  semesterId: string,
+): Promise<{ ok: boolean; requestStatus: string }> {
+  const session = readCloudSession();
+  if (!session?.token) throw new CloudApiError(401, "Authentication required");
+  const result = await request<{ ok: boolean; status?: string; requestStatus?: string }>(
+    "/v1/me/semester-request",
+    { method: "POST", body: JSON.stringify({ cohortId, semesterId }) },
+    session.token,
+  );
+  // "pending" is the standing request (created, or already pending —
+  // the route is idempotent); "open" means an approval landed first
+  // and there was nothing left to ask for.
+  const requestStatus = result.status ?? result.requestStatus ?? "pending";
+  if (myCohortsMemo?.token === session.token) {
+    myCohortsMemo = {
+      ...myCohortsMemo,
+      value: {
+        ...myCohortsMemo.value,
+        memberships: myCohortsMemo.value.memberships.map((m) =>
+          m.cohortId !== cohortId
+            ? m
+            : {
+                ...m,
+                semesters: m.semesters.map((s) =>
+                  s.id !== semesterId
+                    ? s
+                    : requestStatus === "open"
+                      ? { ...s, open: true, requestStatus: "approved" as const }
+                      : { ...s, requestStatus: "pending" as const },
+                ),
+              },
+        ),
+      },
+    };
+  }
+  return { ok: result.ok === true, requestStatus };
 }
 
 export async function loginCloudAccount(input: {

@@ -62,6 +62,7 @@ import { claimUploadSlot, findUploadForAdmin } from "./upload-slots";
 import { billingSettings, cohortSettings, invalidateWorkerPlan, isPaidPlan } from "./worker-plan";
 import { loadAccessSettings } from "./request-scope";
 import { grantView, loadActorScope, parseGrantInput, type ActorScope } from "./staff-scope";
+import { countPendingSemesterRequests, decideSemesterRequest, listSemesterRequests, semesterRequestBatches } from "./semester-requests";
 import { validWebhookUrl } from "./webhook-url";
 // ─── Admin helpers ───────────────────────────────────────────────────────────
 
@@ -907,9 +908,14 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     if (!cohort.ok) return forbidden();
     const row = await env.DB.prepare(adminBadgesSql(cohort.clause)).bind(...cohort.params)
       .first<{ pending_count: number; open_ticket_count: number }>();
+    // Semester requests are a people queue: the count is scoped to the
+    // batches this actor holds people in (semester-requests.ts), so a
+    // scoped admin's badge never counts another batch's asks and a
+    // content_admin — who cannot decide them — sees zero.
+    const semesterRequestCount = await countPendingSemesterRequests(env.DB, semesterRequestBatches(actor));
     // Tickets are an instance surface: a scoped admin's badge must not count
     // another batch's support queue.
-    return json({ pendingCount: Number(row?.pending_count ?? 0), openTicketCount: actor.isInstance ? Number(row?.open_ticket_count ?? 0) : 0 }, 200, origin, log);
+    return json({ pendingCount: Number(row?.pending_count ?? 0), openTicketCount: actor.isInstance ? Number(row?.open_ticket_count ?? 0) : 0, semesterRequestCount, semesterRequests: semesterRequestCount }, 200, origin, log);
   }
 
   /* ── Stats ──
@@ -3982,6 +3988,79 @@ function parseAuditDetail(raw: unknown): unknown {
     await env.DB.prepare("UPDATE access_requests SET status = 'approved', decided_at = ?, decided_by = ?, invite_id = ? WHERE id = ? AND status = 'pending'").bind(now(), session.user.id, inviteId, requestId).run();
     await auditLog(env, session.user.id, "approve_access_request", requestId, { inviteId, cohortId: approveCohort, semesterId: approveSemester }, log);
     return json({ ok: true, decision: "approve", inviteId, code, cohortId: approveCohort, semesterId: approveSemester }, 200, origin, log);
+  }
+
+  /* ── Access: semester requests ──
+   * A student asks for a not-yet-open semester of their own cohort
+   * (POST /v1/me/semester-request); this is the queue staff work in the
+   * Access panel. Approving opens the semester's content only — the
+   * history row the seam reads — and never moves the student's home
+   * cohort/semester (semester-requests.ts). Holding people is the
+   * gate, exactly like moving a student's semester: a batch_admin sees
+   * and decides only their batches, an instance admin all of them, a
+   * content_admin none. The bare `/v1/admin/semester-requests` spelling
+   * is the same queue (the panel's admin-api calls it that); both are
+   * one handler so the scope rule cannot drift between spellings. */
+  if ((path === "/v1/admin/access/semester-requests" || path === "/v1/admin/semester-requests") && request.method === "GET") {
+    const batches = semesterRequestBatches(actor);
+    if (batches !== null && batches.length === 0) return forbidden();
+    const cohortParam = url.searchParams.get("cohort");
+    const cohortId = cohortParam && cohortParam !== "all" ? normalizeCohortId(cohortParam) : null;
+    if (cohortParam && cohortParam !== "all" && (!cohortId || (batches !== null && !batches.includes(cohortId)))) {
+      return forbidden();
+    }
+    const { requests, pendingCount } = await listSemesterRequests(env.DB, {
+      batches,
+      status: url.searchParams.get("status") === "all" ? "all" : "pending",
+      cohortId,
+    });
+    return json({
+      requests,
+      pendingCount,
+      scope: { global: batches === null, batches: batches ?? actor.batches, instance: actor.isInstance },
+    }, 200, origin, log);
+  }
+
+  const semesterDecideAlias = path.match(/^\/v1\/admin\/semester-requests\/([^/]+)\/(approve|reject)$/);
+  if ((path === "/v1/admin/access/semester-requests/decide" || semesterDecideAlias) && request.method === "POST") {
+    const batches = semesterRequestBatches(actor);
+    if (batches !== null && batches.length === 0) return forbidden();
+    const body = await readJson(request).catch(() => null);
+    // Two spellings, one decision: the Access queue's
+    // `{ id, decision }` body, and the panel's per-request
+    // `/semester-requests/<id>/approve|reject`.
+    const requestId = semesterDecideAlias ? decodeURIComponent(semesterDecideAlias[1]) : typeof body?.id === "string" ? body.id : "";
+    const decision = semesterDecideAlias ? (semesterDecideAlias[2] as "approve" | "reject")
+      : body?.decision === "approve" ? "approve"
+      : body?.decision === "reject" || body?.decision === "deny" ? "reject"
+      : "";
+    if (!requestId || !decision) return json({ error: "id and decision (approve or reject) are required" }, 400, origin, log);
+    const result = await decideSemesterRequest(env.DB, {
+      requestId,
+      decision,
+      actorId: session.user.id,
+      nowMs: now(),
+      canManage: (cohortId) => actor.canManageBatch(cohortId),
+    });
+    switch (result.kind) {
+      case "not_found":
+        return json({ error: "No semester request with that id", code: "semester_request_unknown" }, 404, origin, log);
+      case "forbidden":
+        return forbidden();
+      case "already_decided":
+        return json({ error: "That request was already decided", code: "semester_request_decided", status: result.status }, 409, origin, log);
+      case "not_a_member":
+        return json({ error: "That student is no longer in that batch", code: "not_a_member", request: result.request }, 409, origin, log);
+      case "decided": {
+        const { request: decided } = result;
+        await auditLog(env, session.user.id,
+          decision === "approve" ? "approve_semester_request" : "reject_semester_request",
+          decided.id,
+          { userId: decided.userId, cohortId: decided.cohortId, semesterId: decided.semesterId },
+          log);
+        return json({ ok: true, decision, request: decided }, 200, origin, log);
+      }
+    }
   }
 
   /* ── Config ── */
