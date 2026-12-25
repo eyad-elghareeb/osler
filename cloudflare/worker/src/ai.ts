@@ -53,6 +53,7 @@ import { buildProposalPreview, type ProposalPreview } from "./ai-assistant-previ
 import { responseHeaders } from "./http";
 import { createMcpCtx, type McpHost } from "./mcp";
 import { billingSettings } from "./worker-plan";
+import { loadActorScope, type ActorScope } from "./staff-scope";
 import { allowanceForPlan, readEntitlementsForUser, resolveAccess, type ResolvedAccess } from "./entitlements";
 import {
   DEFAULT_VOICE,
@@ -315,19 +316,11 @@ export async function handleAiRoutes(ctx: AiRouteCtx): Promise<Response | null> 
  * paid plans existed. When plans exist this is two indexed reads, on a path
  * that already reads a counter and a session.
  */
-export async function planAccessFor(
-  env: { DB: D1Database; COHORT?: string; SEMESTER?: string | null },
-  userId: string,
-): Promise<ResolvedAccess | null> {
+export async function planAccessFor(env: { DB: D1Database }, userId: string): Promise<ResolvedAccess | null> {
   const billing = billingSettings();
   if (!billing.plans.length) return null;
-  // The resolved scope's cohort, not the home batch: a plan granted to
-  // the group cohort a student switched into must raise their allowance
-  // there, and the home batch's cohort plan must not follow them in.
-  // Only an env that never went through the seam falls back to the
-  // account's primary cohort.
-  const cohort = env.COHORT ?? (await env.DB.prepare("SELECT cohort_id FROM users WHERE id = ?").bind(userId).first<{ cohort_id: string | null }>())?.cohort_id ?? null;
-  const rows = await readEntitlementsForUser(env.DB, userId, cohort, env.SEMESTER ?? null);
+  const user = await env.DB.prepare("SELECT cohort_id FROM users WHERE id = ?").bind(userId).first<{ cohort_id: string | null }>();
+  const rows = await readEntitlementsForUser(env.DB, userId, user?.cohort_id ?? null);
   return resolveAccess(rows, billing, Date.now());
 }
 
@@ -341,14 +334,14 @@ export async function planAccessFor(
  * Exported for the test that pins the wording path.
  */
 export async function lapsedPlanFor(
-  env: { DB: D1Database; COHORT?: string; SEMESTER?: string | null },
+  env: { DB: D1Database },
   userId: string,
   nowMs: number = Date.now(),
 ): Promise<{ id: string; name: string; endedAt: number } | null> {
   const billing = billingSettings();
   if (!billing.plans.length) return null;
-  const cohort = env.COHORT ?? (await env.DB.prepare("SELECT cohort_id FROM users WHERE id = ?").bind(userId).first<{ cohort_id: string | null }>())?.cohort_id ?? null;
-  const rows = await readEntitlementsForUser(env.DB, userId, cohort, env.SEMESTER ?? null);
+  const user = await env.DB.prepare("SELECT cohort_id FROM users WHERE id = ?").bind(userId).first<{ cohort_id: string | null }>();
+  const rows = await readEntitlementsForUser(env.DB, userId, user?.cohort_id ?? null);
   const byId = new Map(billing.plans.map((plan) => [plan.id, plan]));
   let best: { id: string; name: string; endedAt: number } | null = null;
   for (const row of rows) {
@@ -924,9 +917,10 @@ function assistantReadRunner(
   userId: string,
   scope: "admin" | "content_admin",
   mcpCtx: ReturnType<typeof createMcpCtx>,
+  publishTier = false,
 ): (name: string, args: Record<string, unknown>) => Promise<unknown> {
   return async (name, args) => {
-    if (!toolAllowedForScope(name, scope)) throw new Error(`Tool ${name} is not available to you`);
+    if (!toolAllowedForScope(name, scope, { publishTier })) throw new Error(`Tool ${name} is not available to you`);
     const tool = findTool(name);
     if (!tool) throw new Error(`Unknown tool: ${name}`);
     await ctx.auditLog(env, userId, "ai_assistant_tool", null, {
@@ -951,6 +945,7 @@ async function mintUndoProposal(
   input: {
     userId: string;
     scope: "admin" | "content_admin";
+    publishTier?: boolean;
     tool: string;
     args: Record<string, unknown>;
     result: unknown;
@@ -967,7 +962,7 @@ async function mintUndoProposal(
     // checked again here even though the allowlist and the executed call
     // already imply it. An inverse that fails this is not offered.
     if (toolKind(inverse.tool) !== "write") return null;
-    if (!toolAllowedForScope(inverse.tool, input.scope)) return null;
+    if (!toolAllowedForScope(inverse.tool, input.scope, input)) return null;
     const inverseTool = findTool(inverse.tool);
     if (!inverseTool) return null;
 
@@ -997,7 +992,7 @@ async function mintUndoProposal(
     // display only, and a preview failure never costs the undo offer - the
     // card falls back to the raw arguments and says so.
     const preview = await buildProposalPreview(inverse.tool, inverse.args, async (name, readArgs) => {
-      if (toolKind(name) !== "read" || !toolAllowedForScope(name, input.scope)) {
+      if (toolKind(name) !== "read" || !toolAllowedForScope(name, input.scope, input)) {
         throw new Error(`Preview may not run ${name}`);
       }
       const readTool = findTool(name);
@@ -1169,12 +1164,42 @@ async function callAssistantModel(
 
 /* ── Admin ─────────────────────────────────────────────────────────────── */
 
+/** The staff actor behind an admin-AI request: legacy role plus live grants.
+ *  AI settings, keys, caps and usage are instance surfaces; the assistant is
+ *  the one route every staff tier may use, confined to their batches. */
+async function aiActor(ctx: AiRouteCtx): Promise<ActorScope> {
+  const legacy = ctx.isAdmin ? "admin" : ctx.isAdminOrContent ? "content_admin" : String(ctx.session?.user?.role ?? "student");
+  return loadActorScope(ctx.env.DB, String(ctx.session.user.id), legacy);
+}
+
+function assistantIdentity(ctx: AiRouteCtx, actor: ActorScope) {
+  const env = ctx.env;
+  const activeCohort = typeof env.COHORT === "string" ? env.COHORT : null;
+  const scope: "admin" | "content_admin" = actor.isInstance ? "admin" : "content_admin";
+  const publishTier = actor.canPublish(activeCohort ?? "");
+  return {
+    scope,
+    publishTier,
+    activeCohort,
+    identity: {
+      userId: String(ctx.session.user.id),
+      username: String(ctx.session.user.username ?? ""),
+      tokenId: "assistant",
+      scope,
+      role: scope,
+      cohortId: activeCohort,
+      actorBatches: actor.scope.global ? null : actor.batches,
+      publishBatches: actor.scope.global ? null : actor.grants.filter((g) => g.role === "batch_admin").map((g) => g.cohortId as string),
+      isInstance: actor.isInstance,
+    },
+  };
+}
+
 async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
   const { request, env, url, origin, log, json } = ctx;
-  // The assistant is the one admin-AI route a content admin may use: it runs
-  // with their scope, and every admin-only tool is filtered out of it.
+  const actor = await aiActor(ctx);
   const assistantRoute = url.pathname.startsWith("/v1/admin/ai/assistant");
-  const allowed = ctx.isAdmin || (assistantRoute && ctx.isAdminOrContent === true);
+  const allowed = actor.isInstance || (assistantRoute && actor.isStaff);
   if (!allowed) return json({ error: "Forbidden" }, 403, origin, log);
 
   if (request.method === "GET" && url.pathname === "/v1/admin/ai/status") {
@@ -1285,33 +1310,20 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
       return json({ error: "The admin assistant is turned off", code: "ai_off" }, 403, origin, log);
     }
 
-    const scope = ctx.isAdmin ? "admin" : "content_admin";
+    const { scope, publishTier, activeCohort, identity } = assistantIdentity(ctx, actor);
     const userId = String(ctx.session.user.id);
-    const mcpCtx = createMcpCtx({
-      env,
-      log,
-      host: ctx.mcpHost,
-      identity: {
-        userId,
-        username: String(ctx.session.user.username ?? ""),
-        tokenId: "assistant",
-        scope,
-        // The batch the scope seam bound this session to, and the role the
-        // scope came from: without them the tool context read as a
-        // default-cohort caller, so a content admin's assistant was refused
-        // its own batch's packs by authoringCohort — and, once rows are
-        // cohort-checked, would be refused everywhere but 'default'.
-        role: scope,
-        cohortId: typeof env.COHORT === "string" ? env.COHORT : null,
-      },
-    });
+    const mcpCtx = createMcpCtx({ env, log, host: ctx.mcpHost, identity });
+    const scopeLine = actor.scope.global
+      ? `Active cohort: ${activeCohort ?? "default"}${env.SEMESTER ? `, active semester: ${env.SEMESTER}` : ""}. You are a global instance admin.`
+      : `Active cohort: ${activeCohort ?? "default"}${env.SEMESTER ? `, active semester: ${env.SEMESTER}` : ""}. This administrator's batches: ${actor.batches.join(", ") || "none"}. Never read or act on another cohort; new content lands in the active cohort and semester. Call list_cohorts when unsure.`;
 
     const turn = (onStatus?: (event: AssistantStatusEvent) => void) =>
       runAssistant({
         scope,
+        publishTier,
         onStatus,
         messages: [
-          { role: "system", content: ASSISTANT_SYSTEM_PROMPT },
+          { role: "system", content: `${ASSISTANT_SYSTEM_PROMPT}\n\n${scopeLine}` },
           ...incoming
             .filter((message: any) => message && typeof message.content === "string")
             .slice(-20)
@@ -1321,7 +1333,7 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
             })),
         ],
         callModel: (messages, tools) => callAssistantModel(ctx, env, settings, userId, messages, tools),
-        runTool: assistantReadRunner(ctx, env, log, userId, scope, mcpCtx),
+        runTool: assistantReadRunner(ctx, env, log, userId, scope, mcpCtx, publishTier),
         // The same minting path an undo proposal takes after execution:
         // one function, so the two token kinds cannot drift apart.
         signProposal: async (payload) =>
@@ -1430,7 +1442,7 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
       return json({ error: "This action can no longer be confirmed", reason: verified.reason }, 400, origin, log);
     }
     const payload = verified.payload;
-    const scope = ctx.isAdmin ? "admin" : "content_admin";
+    const { scope, publishTier, identity } = assistantIdentity(ctx, actor);
     const userId = String(ctx.session.user.id);
     if (payload.userId !== userId) {
       return json({ error: "That proposal belongs to another administrator" }, 403, origin, log);
@@ -1441,7 +1453,7 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
     if (toolKind(payload.tool) !== "write") {
       return json({ error: "Only a write needs confirming" }, 400, origin, log);
     }
-    if (!toolAllowedForScope(payload.tool, scope)) {
+    if (!toolAllowedForScope(payload.tool, scope, { publishTier })) {
       return json({ error: `This token scope cannot call ${payload.tool}` }, 403, origin, log);
     }
     // The signature covers the arguments; this proves they are the ones shown.
@@ -1519,24 +1531,7 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
       return json({ error: message, reason: consumed.reason }, 409, origin, log);
     }
 
-    const mcpCtx = createMcpCtx({
-      env,
-      log,
-      host: ctx.mcpHost,
-      identity: {
-        userId,
-        username: String(ctx.session.user.username ?? ""),
-        tokenId: "assistant",
-        scope,
-        // The batch the scope seam bound this session to, and the role the
-        // scope came from: without them the tool context read as a
-        // default-cohort caller, so a content admin's assistant was refused
-        // its own batch's packs by authoringCohort — and, once rows are
-        // cohort-checked, would be refused everywhere but 'default'.
-        role: scope,
-        cohortId: typeof env.COHORT === "string" ? env.COHORT : null,
-      },
-    });
+    const mcpCtx = createMcpCtx({ env, log, host: ctx.mcpHost, identity });
     try {
       await ctx.auditLog(env, userId, "ai_assistant_tool", null, {
         assistant: true,
@@ -1565,6 +1560,7 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
       const undo = await mintUndoProposal(env, mcpCtx, {
         userId,
         scope,
+        publishTier,
         tool: payload.tool,
         args: payload.args,
         result,
