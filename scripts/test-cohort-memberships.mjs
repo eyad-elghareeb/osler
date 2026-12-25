@@ -7,13 +7,15 @@
  * a cohort the student no longer belongs to rendered a blank dropdown,
  * duplicated rows duplicated the trigger label (and React keys), and a
  * label-less row showed only "· primary". `normalizeMyCohorts` is the
- * seam that keeps all three from reaching the chrome; this pins it.
+ * seam that keeps all three from reaching the chrome; this pins it. It
+ * also pins the switcher's home in the profile menu, not the top bar.
  *
- * CLAIM: runs: normalizeMyCohorts from src/lib/osler/cohort-memberships.ts, executed on the corrupt answers below.
+ * CLAIM: runs: normalizeMyCohorts from src/lib/osler/cohort-memberships.ts, executed on the corrupt answers below, and the profile-menu placement as source facts.
  */
 const CLAIM = "runs: normalizeMyCohorts from src/lib/osler/cohort-memberships.ts, executed on the corrupt answers below";
 import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
 
 const OUT = "out/.cohort-memberships.cjs";
 runNpx([
@@ -177,6 +179,20 @@ eq(
   ],
   "Worker semester spelling normalises to the same menu state",
 );
+
+// Placement: the cohort choice lives in the profile menu. A top-bar
+// control squeezed search on phones and truncated long cohort labels.
+const shell = readFileSync("src/components/osler/app-shell.tsx", "utf8");
+const switcher = readFileSync("src/components/osler/cohort-switcher.tsx", "utf8");
+if (!shell.includes("{cloudSession && <CohortMenuSection />}")) {
+  failures.push("profile menu must render CohortMenuSection for cloud sessions");
+}
+if (shell.includes("<CohortSwitcher")) {
+  failures.push("top bars must not render a cohort switcher");
+}
+if (!switcher.includes("DropdownMenuRadioGroup") || switcher.includes("SelectTrigger")) {
+  failures.push("cohort choice must be radio items in the profile menu, not a top-bar select");
+}
 
 if (failures.length) {
   console.error(`test-cohort-memberships: ${failures.length} failure(s)\n${failures.join("\n")}`);

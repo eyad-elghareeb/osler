@@ -2,9 +2,10 @@
 
 /**
  * The student's cohort → semester switcher: one dropdown, wherever it is
- * mounted (top bar today, profile menu tomorrow — it owns its data and
- * renders nothing when there is nothing to choose, so the mount point
- * never has to know).
+ * mounted inside the profile menu — it owns its data and renders
+ * nothing when there is nothing to choose, so the mount point never
+ * has to know. Keeping it in the profile menu leaves the top bar to
+ * search and account actions.
  *
  * A student an admin checked into several cohorts (their batch plus a
  * shared-content group like MRCP), or approved into several semesters,
@@ -31,16 +32,14 @@
  * semester to request.
  */
 import * as React from "react";
-import { Check, ChevronDown, Clock, GraduationCap, Loader2 } from "lucide-react";
+import { Clock, GraduationCap, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
   DropdownMenuGroup,
-  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
@@ -73,13 +72,7 @@ function requestableSemesters(cohort: MyCohortMembership): MyCohortSemester[] {
   return cohort.semesters.filter((s) => !s.open);
 }
 
-export function CohortSwitcher({
-  variant = "bar",
-  align = "end",
-}: {
-  variant?: "bar" | "mobile";
-  align?: "start" | "center" | "end";
-}) {
+export function CohortMenuSection() {
   const { t } = useI18n();
   const { toast } = useToast();
   const [answer, setAnswer] = React.useState<MyCohorts | null>(null);
@@ -233,37 +226,28 @@ export function CohortSwitcher({
     }
   };
 
-  const triggerLabel = active
-    ? active.semester
-      ? `${active.cohort.label} · ${active.semester.name}`
-      : active.cohort.label
-    : t("cohort.switcher.requestSection");
-
   return (
-    <div className="flex min-w-0 items-center" data-cohort-switcher>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild disabled={switching}>
-          <button
-            type="button"
-            aria-label={t("cohort.switcher.label")}
-            title={t("cohort.switcher.label")}
-            className={cn(
-              "flex min-h-11 min-w-0 items-center gap-1.5 border border-border bg-muted/40 px-2.5 text-xs text-foreground transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",
-              variant === "mobile"
-                ? "max-w-28 rounded-full sm:max-w-36"
-                : "max-w-44 rounded-md lg:max-w-56",
-            )}
-          >
-            {switching ? (
-              <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-hidden />
-            ) : (
-              <GraduationCap className="size-4 shrink-0 text-primary" aria-hidden />
-            )}
-            <span className="min-w-0 truncate">{triggerLabel}</span>
-            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-          </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align={align} className="w-72">
+    <>
+      <DropdownMenuSeparator />
+      <div data-cohort-switcher>
+        <DropdownMenuLabel className="flex items-center gap-2 px-2 pb-1 pt-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          {switching ? (
+            <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden />
+          ) : (
+            <GraduationCap className="size-4 shrink-0 text-primary" aria-hidden />
+          )}
+          {t("cohort.switcher.label")}
+        </DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={active ? `${active.cohort.cohortId}/${active.semester?.id ?? ""}` : ""}
+          onValueChange={(next) => {
+            const choice = choices.find(
+              (c) => `${c.cohort.cohortId}/${c.semester?.id ?? ""}` === next,
+            );
+            if (choice) void choose(choice);
+          }}
+          aria-label={t("cohort.switcher.label")}
+        >
           {memberships.map((cohort) => {
             const open = openChoices(cohort);
             if (open.length === 0) return null;
@@ -279,17 +263,15 @@ export function CohortSwitcher({
                   </DropdownMenuLabel>
                 )}
                 {open.map((choice) => (
-                  <DropdownMenuItem
+                  <DropdownMenuRadioItem
                     key={choice.semester?.id ?? cohort.cohortId}
+                    value={`${cohort.cohortId}/${choice.semester?.id ?? ""}`}
                     data-cohort-id={cohort.cohortId}
                     data-semester-id={choice.semester?.id}
-                    aria-current={isActive(choice) ? "true" : undefined}
-                    className="min-h-11 py-2.5"
-                    onSelect={() => void choose(choice)}
+                    disabled={switching}
+                    className="min-h-11 cursor-pointer py-2.5 ps-8 pe-2"
+                    onSelect={(event) => event.preventDefault()}
                   >
-                    <span className="flex size-4 shrink-0 items-center justify-center" aria-hidden>
-                      {isActive(choice) && <Check className="size-4 text-primary" />}
-                    </span>
                     <span className="min-w-0 truncate">
                       {choice.semester
                         ? choice.semester.name
@@ -298,11 +280,12 @@ export function CohortSwitcher({
                     {isActive(choice) && (
                       <span className="sr-only">{t("cohort.switcher.current")}</span>
                     )}
-                  </DropdownMenuItem>
+                  </DropdownMenuRadioItem>
                 ))}
               </DropdownMenuGroup>
             );
           })}
+        </DropdownMenuRadioGroup>
 
           {requestable.length > 0 && (
             <>
@@ -383,8 +366,7 @@ export function CohortSwitcher({
               </DropdownMenuGroup>
             </>
           )}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
+      </div>
+    </>
   );
 }

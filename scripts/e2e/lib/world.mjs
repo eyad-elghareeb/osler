@@ -955,7 +955,7 @@ export function answer(route, url, world, role, overrides = {}) {
 
   // GET /v1/me/cohorts -> MyCohorts (cloud.ts fetchMyCohorts). One
   // membership with one open semester and nothing requestable, so the
-  // top-bar switcher stays hidden in the suite; the grouped
+  // profile-menu switcher stays hidden in the suite; the grouped
   // cohort/semester switcher is covered by the cohort unit tests and
   // the before/after screenshots on the PR.
   if (path.endsWith("/v1/me/cohorts")) {

@@ -6,7 +6,7 @@
  * Check every cohort the student belongs to — their batch, plus any
  * shared-content group (MRCP) — and mark one primary (home: fresh
  * sign-ins land there, legacy mirrors read it). The student switches
- * between the checked cohorts themselves with the top-bar dropdown;
+ * between the checked cohorts themselves from the profile menu;
  * only an admin changes this list, and the Worker re-checks every rule
  * (shared refused, archived keep-only, in-progress exam blocks removal)
  * so the panel cannot talk it into a state the seam would refuse.
