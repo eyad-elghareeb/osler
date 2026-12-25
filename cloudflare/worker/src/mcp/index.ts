@@ -139,7 +139,7 @@ export function createMcpCtx(args: {
   env: any & McpEnv;
   log: any;
   host: McpHost;
-  identity: { userId: string; username: string; tokenId: string; scope: TokenScope; role?: string | null; cohortId?: string | null; semesterId?: string | null; syncShard?: number | null };
+  identity: { userId: string; username: string; tokenId: string; scope: TokenScope; role?: string | null; cohortId?: string | null; syncShard?: number | null; actorBatches?: string[] | null; publishBatches?: string[] | null; isInstance?: boolean };
   /** Response shape for this request (from the client's header). Omitted means
    *  the historical shape: text plus structuredContent. */
   responseMode?: McpCtx["responseMode"];
@@ -152,7 +152,6 @@ export function createMcpCtx(args: {
     scope: identity.scope,
     role: identity.role ?? null,
     cohortId: identity.cohortId ?? null,
-    semesterId: identity.semesterId ?? null,
     syncShard: identity.syncShard ?? null,
   };
   const mcpLedger: OpLedger = ledgerFrom(env as any);
@@ -165,7 +164,10 @@ export function createMcpCtx(args: {
     scope: auth.scope,
     role: auth.role,
     cohortId: auth.cohortId,
-    semesterId: auth.semesterId ?? null,
+    actorBatches: identity.actorBatches ?? null,
+    publishBatches: identity.publishBatches ?? null,
+    isInstance: !!identity.isInstance,
+    semesterId: (env as any).SEMESTER ?? null,
     log,
     ledger: mcpLedger,
     audit: (action, targetId, detail) => host.auditLog(env, auth.userId, action, targetId, detail),
@@ -254,14 +256,9 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
   // reason staff sessions are: they read across cohorts by design, and
   // authoring tools already confine a content_admin token to its cohort.
   // The default host admits every student, as it always has.
-  // A seam-bound env (COHORT_DEFAULT "") was already authorized against
-  // the token owner's memberships — including a group cohort that is
-  // not their home batch, which the primary-cohort check below refused.
-  // The check remains for envs built without the seam.
   if (
     auth.scope === "student" &&
     !isStaffRole(auth.role) &&
-    env.COHORT_DEFAULT !== "" &&
     !studentCohortAllowed(auth.cohortId, env.COHORT ?? DEFAULT_COHORT, env.COHORT_DEFAULT ?? DEFAULT_COHORT)
   ) {
     return jsonError(403, "This token belongs to a different cohort than this host. Use your own cohort's host.");
@@ -301,7 +298,6 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
             role: auth.role,
             cohort: auth.cohortId,
           }),
-          scope: env.COHORT ? { cohortId: env.COHORT, semesterId: env.SEMESTER ?? null } : null,
         }),
       }
     : env;
@@ -309,7 +305,7 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
     env: guardedEnv,
     log,
     host,
-    identity: { userId: auth.userId, username: auth.username, tokenId: auth.tokenId, scope: auth.scope, role: auth.role, cohortId: env.COHORT ?? auth.cohortId, semesterId: env.SEMESTER ?? null, syncShard: auth.syncShard },
+    identity: { userId: auth.userId, username: auth.username, tokenId: auth.tokenId, scope: auth.scope, role: auth.role, cohortId: auth.cohortId, syncShard: auth.syncShard, actorBatches: auth.actorBatches, publishBatches: auth.publishBatches, isInstance: auth.isInstance },
     // Opt-in only: a client that sends nothing gets exactly what it got before
     // this existed. An unrecognised value is ignored rather than refused.
     responseMode: headerResponseMode(request),

@@ -48,6 +48,14 @@ function cohortOf(env: { COHORT?: string } | undefined): string {
 function authoringCohort(ctx: McpCtx, actionName: string): string {
   const request = cohortOf(ctx.env as { COHORT?: string });
   if (ctx.scope === "admin") return request;
+  if (ctx.actorBatches) {
+    if (!ctx.actorBatches.includes(request)) {
+      throw new ToolError(
+        `${actionName} is scoped to cohort(s) ${ctx.actorBatches.join(", ") || "none"}; this request resolved to cohort "${request}". Name your own cohort in the path (/c/<cohort>/v1/mcp).`,
+      );
+    }
+    return request;
+  }
   const account = (typeof ctx.cohortId === "string" ? ctx.cohortId.trim() : "") || DEFAULT_COHORT;
   if (account !== request) {
     throw new ToolError(
@@ -55,6 +63,33 @@ function authoringCohort(ctx: McpCtx, actionName: string): string {
     );
   }
   return request;
+}
+
+/** Publish-tier in the request cohort: instance admin, or batch_admin of
+ *  this batch. Config/audit/analytics/tickets stay instance-only. */
+export function canPublishHere(ctx: McpCtx): boolean {
+  if (ctx.scope === "admin") return true;
+  const request = cohortOf(ctx.env as { COHORT?: string });
+  return !!ctx.publishBatches?.includes(request);
+}
+/** The semester a new object lands in: the one named, else the active one
+ *  the seam bound. A named semester must belong to the cohort — a pack
+ *  stamped with another batch's semester is invisible to its own students
+ *  and visible to nobody it should be. */
+export async function resolveSemester(ctx: McpCtx, cohort: string, requested: unknown): Promise<string | null> {
+  const wanted = typeof requested === "string" && requested.trim() ? requested.trim().toLowerCase() : ctx.semesterId ?? null;
+  if (!wanted) return null;
+  const row = await ctx.env.DB.prepare("SELECT id FROM semesters WHERE id = ? AND cohort_id = ? AND status = 'active'")
+    .bind(wanted, cohort).first<any>().catch(() => null);
+  if (!row) throw new ToolError(`No active semester "${wanted}" in cohort "${cohort}". Use list_cohorts to see its semesters.`);
+  return wanted;
+}
+
+export function requirePublish(ctx: McpCtx, actionName: string = "This action") {
+  authoringCohort(ctx, actionName);
+  if (!canPublishHere(ctx)) {
+    throw new ToolError(`${actionName} requires publish rights in this cohort (instance admin or its batch_admin).`);
+  }
 }
 
 export interface McpLog {
@@ -90,7 +125,11 @@ export interface McpCtx {
    *  crashing — which is the deny direction. */
   role?: string | null;
   cohortId?: string | null;
-  /** The resolved scope's semester, for scoped paid grants. */
+  /** Batches the holder may act in; null/absent = global. */
+  actorBatches?: string[] | null;
+  publishBatches?: string[] | null;
+  isInstance?: boolean;
+  /** Active semester bound by the seam, when the request named one. */
   semesterId?: string | null;
   log: McpLog;
   audit(action: string, targetId: string | null, detail: Record<string, unknown> | null): Promise<void>;
@@ -703,6 +742,7 @@ interface PackSpec {
   validateFirst?: unknown;
   submit?: unknown;
   publishImmediately?: unknown;
+  semesterId?: unknown;
 }
 
 async function createPack(ctx: McpCtx, spec: PackSpec) {
@@ -733,10 +773,11 @@ async function createPack(ctx: McpCtx, spec: PackSpec) {
   // prefix. The studio route always stamped cohortOf(env); this path now does
   // the same.
   const cohort = authoringCohort(ctx, "Creating content");
+  const semesterId = await resolveSemester(ctx, cohort, spec?.semesterId);
   await ctx.r2Put(ctx.draftKey(r2Base), body);
   try {
-    await ctx.env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)")
-      .bind(objectId, r2Base, contentType, title, spec?.language === "ar" ? "ar" : "en", targetPath, ctx.userId, now(), now(), cohort)
+    await ctx.env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at, cohort_id, semester_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)")
+      .bind(objectId, r2Base, contentType, title, spec?.language === "ar" ? "ar" : "en", targetPath, ctx.userId, now(), now(), cohort, semesterId)
       .run();
   } catch {
     await ctx.env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)")
@@ -765,7 +806,7 @@ async function createPack(ctx: McpCtx, spec: PackSpec) {
   let publishedKey = "";
   let pubAssets: Record<string, unknown> = {};
   if (spec?.publishImmediately) {
-    requireAdmin(ctx, "publishImmediately");
+    requirePublish(ctx, "publishImmediately");
     if (ctx.publishObject) {
       const pub = await ctx.publishObject(objectId, targetPath, { allowMove: (spec as any)?.allowMove === true });
       finalStatus = "published";
@@ -1475,6 +1516,8 @@ export const TOOLS: ToolDef[] = [
         language: { type: "string", enum: ["en", "ar"], description: "Filter by content language" },
         q: str("Title substring search"),
         mineOnly: { type: "boolean", description: "If true, only return objects created by your user" },
+        cohortId: str("Only this cohort (must be one of your batches)"),
+        semesterId: str("Only this semester, or 'batch' for batch-wide objects"),
         page: { type: "number", description: "1-based page number" },
         limit: { type: "number", description: "Page size, 1-100 (default 50)" },
       },
@@ -1497,9 +1540,22 @@ export const TOOLS: ToolDef[] = [
       // already a map of the answer key the publish path refuses to hand out.
       // Same created_by rule the HTTP list applies. Full admin scope still sees
       // everything.
-      if (ctx.scope !== "admin") {
+      const batchShelf = ctx.scope === "admin" || (ctx.publishBatches?.length ?? 0) > 0;
+      if (!batchShelf && !args?.mineOnly) {
         where.push("co.created_by = ?");
         params.push(ctx.userId);
+      }
+      if (ctx.actorBatches) {
+        where.push(`co.cohort_id IN (${ctx.actorBatches.map(() => "?").join(", ") || "NULL"})`);
+        params.push(...ctx.actorBatches);
+      }
+      if (typeof args?.cohortId === "string" && args.cohortId) {
+        if (ctx.actorBatches && !ctx.actorBatches.includes(args.cohortId)) throw new ToolError("That cohort is outside your batches.");
+        where.push("co.cohort_id = ?"); params.push(args.cohortId);
+      }
+      if (typeof args?.semesterId === "string" && args.semesterId) {
+        if (args.semesterId === "batch") where.push("co.semester_id IS NULL");
+        else { where.push("co.semester_id = ?"); params.push(args.semesterId); }
       }
       if (status) {
         where.push("co.status = ?");
@@ -1520,7 +1576,7 @@ export const TOOLS: ToolDef[] = [
       }
       const whereSql = where.length ? ` WHERE ${where.join(" AND ")}` : "";
       const [rows, total] = await Promise.all([
-        ctx.env.DB.prepare(`SELECT co.id, co.content_type, co.title, co.language, co.status, co.target_path, co.published_r2_key, co.created_by, co.created_at, co.updated_at, co.submitted_at, co.rejection_reason FROM content_objects co${whereSql} ORDER BY co.updated_at DESC LIMIT ? OFFSET ?`)
+        ctx.env.DB.prepare(`SELECT co.id, co.content_type, co.title, co.language, co.status, co.target_path, co.published_r2_key, co.created_by, co.created_at, co.updated_at, co.submitted_at, co.rejection_reason, co.cohort_id, co.semester_id FROM content_objects co${whereSql} ORDER BY co.updated_at DESC LIMIT ? OFFSET ?`)
           .bind(...params, limit, offset)
           .all(),
         ctx.env.DB.prepare(`SELECT COUNT(*) AS n FROM content_objects co${whereSql}`)
@@ -1649,6 +1705,7 @@ export const TOOLS: ToolDef[] = [
         content: str("Optional initial JSON/markdown body"),
         contentUploadId: str("Staged upload id to use as the body instead of inline content (POST /v1/mcp/upload, or the stage_upload tool)"),
         targetPath: str('Optional subfolder path inside the category (e.g. "cardiology/acute-coronary")'),
+        semesterId: str("Semester inside the active cohort (default: the active semester, else batch-wide)"),
       },
       required: ["contentType"],
     },
@@ -1675,10 +1732,11 @@ export const TOOLS: ToolDef[] = [
       const targetPath = sanitizeTargetPath(args?.targetPath);
       // One authority for the row and the bytes (see authoringCohort).
       const cohort = authoringCohort(ctx, "Creating content");
+      const semesterId = await resolveSemester(ctx, cohort, args?.semesterId);
       await ctx.r2Put(ctx.draftKey(r2Base), initial);
       try {
-        await ctx.env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)")
-          .bind(objectId, r2Base, contentType, title, args?.language === "ar" ? "ar" : "en", targetPath, ctx.userId, now(), now(), cohort)
+        await ctx.env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at, cohort_id, semester_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)")
+          .bind(objectId, r2Base, contentType, title, args?.language === "ar" ? "ar" : "en", targetPath, ctx.userId, now(), now(), cohort, semesterId)
           .run();
       } catch {
         await ctx.env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)")
@@ -1686,7 +1744,7 @@ export const TOOLS: ToolDef[] = [
           .run();
       }
       await ctx.audit("mcp_create_content", objectId, { title, contentType, targetPath, via: "mcp" });
-      return { id: objectId, r2KeyBase: r2Base, status: "draft", targetPath: targetPath ?? undefined };
+      return { id: objectId, r2KeyBase: r2Base, status: "draft", cohortId: cohort, semesterId, targetPath: targetPath ?? undefined };
     },
   },
   {
@@ -2509,7 +2567,7 @@ export const TOOLS: ToolDef[] = [
       required: ["id"],
     },
     async run(ctx, args) {
-      requireAdmin(ctx, "publish_content");
+      requirePublish(ctx, "publish_content");
       if (!ctx.publishObject) throw new ToolError("Host publishObject not wired");
       const obj = await loadOwnedObject(ctx, args?.id, true);
       const targetPath = sanitizeTargetPath(args?.targetPath) ?? obj.target_path ?? null;
@@ -2528,7 +2586,7 @@ export const TOOLS: ToolDef[] = [
       required: ["id"],
     },
     async run(ctx, args) {
-      requireAdmin(ctx, "approve_content");
+      requirePublish(ctx, "approve_content");
       return approvePack(ctx, args?.id, args?.targetPath, args?.allowMove, args?.force);
     },
   },
@@ -2551,7 +2609,7 @@ export const TOOLS: ToolDef[] = [
       required: ["items"],
     },
     async run(ctx, args) {
-      requireAdmin(ctx, "bulk_approve_content");
+      requirePublish(ctx, "bulk_approve_content");
       const items: unknown[] = Array.isArray(args?.items) ? args.items : [];
       if (!items.length || items.length > 20) throw new ToolError("items must be an array of 1-20 { id, targetPath? } entries");
       const results = [];
@@ -2571,7 +2629,7 @@ export const TOOLS: ToolDef[] = [
       required: ["id", "reason"],
     },
     async run(ctx, args) {
-      requireAdmin(ctx, "reject_content");
+      requirePublish(ctx, "reject_content");
       return rejectPack(ctx, args?.id, args?.reason);
     },
   },
@@ -2594,7 +2652,7 @@ export const TOOLS: ToolDef[] = [
       required: ["items"],
     },
     async run(ctx, args) {
-      requireAdmin(ctx, "bulk_reject_content");
+      requirePublish(ctx, "bulk_reject_content");
       const items: unknown[] = Array.isArray(args?.items) ? args.items : [];
       if (!items.length || items.length > 20) throw new ToolError("items must be an array of 1-20 { id, reason } entries");
       const results = [];
@@ -2656,7 +2714,7 @@ export const TOOLS: ToolDef[] = [
     description: "Retract a published object back to draft, remove student-facing files, and update manifests. (Admin only).",
     inputSchema: { type: "object", properties: { id: str("Content object id") }, required: ["id"] },
     async run(ctx, args) {
-      requireAdmin(ctx, "unpublish_content");
+      requirePublish(ctx, "unpublish_content");
       const obj = await loadOwnedObject(ctx, args?.id, true);
       if (ctx.unpublishObject) {
         await ctx.unpublishObject(obj.id);
@@ -2776,7 +2834,7 @@ export const TOOLS: ToolDef[] = [
       required: ["key", "body", "expectedCurrentBody"],
     },
     async run(ctx, args) {
-      requireAdmin(ctx, "update_published_content");
+      requirePublish(ctx, "update_published_content");
       const key = checkPublishedKey(args?.key);
       if (typeof args.body !== "string" || !args.body || args.body.length > MAX_PUBLISHED_BODY_BYTES) {
         throw new ToolError(`body must be a non-empty string up to ${MAX_PUBLISHED_BODY_BYTES / 1_000_000} MB`);
@@ -2830,7 +2888,7 @@ export const TOOLS: ToolDef[] = [
       required: ["key", "ops", "expectedCurrentBody"],
     },
     async run(ctx, args) {
-      requireAdmin(ctx, "patch_published_content");
+      requirePublish(ctx, "patch_published_content");
       return applyPublishedBodyEdits(ctx, args, "mcp_patch_published_file");
     },
   },
@@ -2849,7 +2907,7 @@ export const TOOLS: ToolDef[] = [
       required: ["key", "weight", "expectedCurrentBody"],
     },
     async run(ctx, args) {
-      requireAdmin(ctx, "set_review_weight");
+      requirePublish(ctx, "set_review_weight");
       const raw = Number(args?.weight);
       if (!Number.isFinite(raw) || raw < 0 || raw > 100) throw new ToolError("weight must be a number from 0 to 100");
       const weight = Math.round(raw);
@@ -2940,7 +2998,7 @@ export const TOOLS: ToolDef[] = [
       required: ["category"],
     },
     async run(ctx, args) {
-      requireAdmin(ctx, "smart_update_manifest");
+      requirePublish(ctx, "smart_update_manifest");
       const cat = typeof args?.category === "string" ? args.category.trim() : "";
       const paths = Array.isArray(args?.touchedPaths) ? args.touchedPaths.map(String) : undefined;
       const categories = cat === "all" ? [...BACKFILL_CATEGORIES] : [cat];
@@ -2967,7 +3025,7 @@ export const TOOLS: ToolDef[] = [
       required: ["prefix"],
     },
     async run(ctx, args) {
-      requireAdmin(ctx, "verify_prefix");
+      requirePublish(ctx, "verify_prefix");
       // One parser for both surfaces (see copy_prefix): the inline copy used
       // to skip the control-character and length guards.
       let parsed;
@@ -3024,7 +3082,7 @@ export const TOOLS: ToolDef[] = [
       required: ["prefix"],
     },
     async run(ctx, args) {
-      requireAdmin(ctx, "backfill_folder");
+      requirePublish(ctx, "backfill_folder");
       const bucket = requireEnv(ctx);
       // Single parser for both surfaces: the inline copies skipped the
       // control-character and length guards.
@@ -3147,7 +3205,7 @@ export const TOOLS: ToolDef[] = [
       required: ["prefix"],
     },
     async run(ctx, args) {
-      requireAdmin(ctx, "adopt_folder");
+      requirePublish(ctx, "adopt_folder");
       const bucket = requireEnv(ctx);
       if (!ctx.regenerateManifestScope) throw new ToolError("Host scoped manifest rebuilder not wired");
       // Single parser for both surfaces: the inline copies skipped the
@@ -3253,7 +3311,7 @@ export const TOOLS: ToolDef[] = [
       required: ["from", "to"],
     },
     async run(ctx, args) {
-      requireAdmin(ctx, "copy_prefix");
+      requirePublish(ctx, "copy_prefix");
       const bucket = requireEnv(ctx);
       // One parser for both surfaces: the inline copy used to skip the
       // control-character and length guards, so a prefix refused by HTTP was
@@ -3350,7 +3408,7 @@ export const TOOLS: ToolDef[] = [
       required: ["prefix"],
     },
     async run(ctx, args) {
-      requireAdmin(ctx, "regenerate_manifest_folder");
+      requirePublish(ctx, "regenerate_manifest_folder");
       // Single parser for both surfaces: the inline copies skipped the
       // control-character and length guards.
       let parsedScope;
@@ -3418,7 +3476,7 @@ export const TOOLS: ToolDef[] = [
       required: ["path"],
     },
     async run(ctx, args) {
-      requireAdmin(ctx, "update_article_metadata");
+      requirePublish(ctx, "update_article_metadata");
       const rel = typeof args?.path === "string" ? args.path.replace(/^\/+/, "") : "";
       if (!rel || rel.includes("..") || rel.includes("\\")) throw new ToolError("Invalid article path");
       const slash = rel.lastIndexOf("/");

@@ -41,6 +41,7 @@ import type { RateLimitBucket } from "../rate-buckets";
 import { readJsonBody, requestBodyText } from "../http";
 import type { McpEnv } from "./auth";
 import { effectiveRole, parseScopes } from "../roles";
+import { loadActorScope } from "../staff-scope";
 
 const CODE_TTL_MS = 10 * 60 * 1000;
 /** Lifetime of a token minted through OAuth. Hand-minted tokens have no expiry
@@ -404,12 +405,13 @@ export async function handleAuthorizePost(request: Request, env: McpOAuthEnv, or
   if (requested.length > 1 || (requested.length === 1 && !SUPPORTED_SCOPES.includes(requested[0]))) {
     return oauthError(400, "invalid_scope", `Request exactly one scope: ${SUPPORTED_SCOPES.join(", ")}`, origin);
   }
-  let scope = requested[0] ?? (["admin", "content_admin"].includes(session.role) ? "content_admin" : "student");
+  const actor = await loadActorScope(env.DB, session.id, session.role).catch(() => null);
+  let scope = requested[0] ?? (actor?.isStaff ? "content_admin" : "student");
   let downgraded = false;
-  if (scope === "admin" && session.role !== "admin") {
+  if (scope === "admin" && !actor?.isInstance) {
     return oauthError(403, "access_denied", "Only admins can grant full admin access", origin);
   }
-  if (scope === "content_admin" && !["admin", "content_admin"].includes(session.role)) {
+  if (scope === "content_admin" && !actor?.isStaff) {
     scope = "student";
     downgraded = true;
   }
@@ -510,13 +512,14 @@ export async function handleToken(request: Request, env: McpOAuthEnv, origin: st
     return deny(400, "invalid_grant", "Authorizing user no longer exists", "user_invalid", clientId);
   }
   const approverRole = effectiveRole(user.role, parseScopes(user._scopes));
+  const approver = await loadActorScope(env.DB, user.id, approverRole).catch(() => null);
   // The granted scope was role-checked at authorize time; re-check here in
   // case the approver was demoted between approval and exchange, and distrust
   // any scope value outside the supported set. `student` is grantable by any
   // signed-in account; `content_admin` needs staff; `admin` needs admin.
   const grantedScope = String(claimed.scope ?? "content_admin");
-  const staffScope = grantedScope === "content_admin" && !["admin", "content_admin"].includes(approverRole);
-  if (!SUPPORTED_SCOPES.includes(grantedScope) || (grantedScope === "admin" && approverRole !== "admin") || staffScope) {
+  const staffScope = grantedScope === "content_admin" && !approver?.isStaff;
+  if (!SUPPORTED_SCOPES.includes(grantedScope) || (grantedScope === "admin" && !approver?.isInstance) || staffScope) {
     return deny(400, "invalid_grant", "Granted scope is no longer valid for this user", "scope_invalid", clientId);
   }
 

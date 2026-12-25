@@ -26,6 +26,8 @@ import { planUndo, undoCategories, type BatchItemFacts } from "../content-batch-
 import { effectiveRole, parseScopes, ROLES, roleWritePlan, type Role } from "../roles";
 import { syncMembership, syncStaffGrant } from "../scope-sync";
 import { requireConfirmation, ToolError, type McpCtx, type ToolDef } from "./tools";
+import { grantView, loadActorScope, parseGrantInput, type ActorScope } from "../staff-scope";
+import { parseCreateSemester, readCohortRegistry } from "../cohort-admin";
 
 const str = (description: string) => ({ type: "string", description });
 const int = (description: string) => ({ type: "integer", description });
@@ -48,6 +50,27 @@ function clamp(value: unknown, min: number, max: number, fallback: number): numb
  * a snapshot taken at verify time, and this is the check that a demotion lands
  * before the next write rather than after it.
  */
+async function requireBatchAdmin(ctx: McpCtx): Promise<ActorScope> {
+  const actor = await loadActorScope(ctx.env.DB, ctx.userId, ctx.role);
+  if (!actor.isInstance && !actor.batches.some((c) => actor.canManageBatch(c))) {
+    throw new ToolError("This action requires an instance admin or a batch_admin grant.");
+  }
+  return actor;
+}
+function batchesClause(actor: ActorScope, column: string): { clause: string; params: string[] } {
+  if (actor.scope.global) return { clause: "", params: [] };
+  return { clause: ` AND ${column} IN (${actor.batches.map(() => "?").join(", ") || "NULL"})`, params: [...actor.batches] };
+}
+async function targetInBatches(ctx: McpCtx, actor: ActorScope, userId: string): Promise<boolean> {
+  if (actor.isInstance) return true;
+  const row = await ctx.env.DB.prepare(
+    "SELECT 1 AS ok FROM user_cohorts WHERE user_id = ? AND left_at IS NULL AND cohort_id IN (" + (actor.batches.map(() => "?").join(", ") || "NULL") + ") LIMIT 1",
+  ).bind(userId, ...actor.batches).first<any>().catch(() => null);
+  if (row) return true;
+  const legacy = await ctx.env.DB.prepare("SELECT cohort_id FROM users WHERE id = ?").bind(userId).first<any>().catch(() => null);
+  return !!legacy?.cohort_id && actor.canManageBatch(legacy.cohort_id);
+}
+
 async function requireAdminRole(ctx: McpCtx): Promise<void> {
   if (ctx.scope !== "admin") {
     throw new ToolError(`This action requires an API token with 'admin' privilege (current scope: '${ctx.scope}').`);
@@ -85,7 +108,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
   // ─── People ───────────────────────────────────────────────────────────────
   {
     name: "list_users",
-    scopes: ["admin"],
+    scopes: ["admin", "content_admin"],
     description:
       "List the instance's accounts — id, username, display name, role, email, cohort, dates — with the same attribute filters the admin Users screen uses (q over username/display name/email, role, sort). Accounts only: anonymous guests are not people you can administer. Page with page/limit; total is the filtered count. (Admin only).",
     inputSchema: {
@@ -96,10 +119,11 @@ export const ADMIN_TOOLS: ToolDef[] = [
         sort: { type: "string", enum: ["newest", "oldest", "name", "updated"], description: "Order (default newest)" },
         page: int("1-based page (default 1)"),
         limit: int("Page size, 1-100 (default 25)"),
+        cohortId: str("Only accounts in this cohort (must be one of your batches)"),
       },
     },
     async run(ctx, args) {
-      await requireAdminRole(ctx);
+      const actor = await requireBatchAdmin(ctx);
       const page = clamp(args?.page, 1, 100000, 1);
       const limit = clamp(args?.limit, 1, 100, 25);
       const where: string[] = [];
@@ -114,6 +138,12 @@ export const ADMIN_TOOLS: ToolDef[] = [
         where.push("role = ?");
         binds.push(args.role);
       }
+      const scope = batchesClause(actor, "cohort_id");
+      if (scope.clause) { where.push(scope.clause.replace(/^ AND /, "")); binds.push(...scope.params); }
+      if (typeof args?.cohortId === "string" && args.cohortId) {
+        if (!actor.isInstance && !actor.canManageBatch(args.cohortId)) throw new ToolError("That cohort is outside your batches.");
+        where.push("cohort_id = ?"); binds.push(args.cohortId);
+      }
       const whereSql = where.length ? ` WHERE ${where.join(" AND ")}` : "";
       const orderBy =
         args?.sort === "oldest" ? "created_at ASC" : args?.sort === "name" ? "display_name ASC" : args?.sort === "updated" ? "updated_at DESC" : "created_at DESC";
@@ -126,7 +156,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
   },
   {
     name: "get_user",
-    scopes: ["admin"],
+    scopes: ["admin", "content_admin"],
     description:
       "One account in full: profile, whether it has a password, whether it holds a Gemini key, email verification, live session count, and the 25 most recently updated content objects it owns. The orientation call before any people action — role changes and session revocation are refused against an id you have not looked at. (Admin only).",
     inputSchema: {
@@ -135,9 +165,10 @@ export const ADMIN_TOOLS: ToolDef[] = [
       required: ["id"],
     },
     async run(ctx, args) {
-      await requireAdminRole(ctx);
+      const actor = await requireBatchAdmin(ctx);
       const id = String(args?.id ?? "").trim();
       if (!id) throw new ToolError("id is required");
+      if (!(await targetInBatches(ctx, actor, id))) throw new ToolError("User not found");
       const user = await ctx.env.DB.prepare(
         "SELECT u.*, (SELECT group_concat(scope) FROM user_scopes WHERE user_id = u.id) AS _scopes FROM users u WHERE u.id = ?",
       ).bind(id).first<any>();
@@ -160,7 +191,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
   },
   {
     name: "update_user",
-    scopes: ["admin"],
+    scopes: ["admin", "content_admin"],
     description:
       "Change an account's display name, cohort, or role — role limited to student or content_admin. This tool cannot create an admin, promote anyone to admin, or change the role of an account that is already an admin: those stay in the panel, deliberately, so a stolen admin token cannot mint itself successors or lock the real admins out. Refuses to demote the caller. Every change is audited with from → to. (Admin only).",
     inputSchema: {
@@ -174,9 +205,10 @@ export const ADMIN_TOOLS: ToolDef[] = [
       required: ["id"],
     },
     async run(ctx, args) {
-      await requireAdminRole(ctx);
+      const actor = await requireBatchAdmin(ctx);
       const id = String(args?.id ?? "").trim();
       if (!id) throw new ToolError("id is required");
+      if (!(await targetInBatches(ctx, actor, id))) throw new ToolError("User not found");
       const user = await ctx.env.DB.prepare(
         "SELECT u.*, (SELECT group_concat(scope) FROM user_scopes WHERE user_id = u.id) AS _scopes FROM users u WHERE u.id = ?",
       ).bind(id).first<any>();
@@ -216,6 +248,18 @@ export const ADMIN_TOOLS: ToolDef[] = [
         return { ok: true, unchanged: true, user: publicUser(user) };
       }
 
+      if (!actor.isInstance && cohortId !== (user.cohort_id?.trim() || "default") && !(actor.canManageBatch(user.cohort_id?.trim() || "default") && actor.canManageBatch(cohortId))) {
+        throw new ToolError("That cohort move is outside your batches.");
+      }
+      if (!actor.isInstance && newRole === "content_admin" && newRole !== currentRole) {
+        const grantCohort = actor.batches.find((c) => actor.canManageBatch(c))!;
+        await ctx.env.DB.prepare("INSERT INTO staff_grants (id, user_id, cohort_id, role, granted_by, granted_at, note) SELECT ?, ?, ?, 'content_admin', ?, ?, 'granted via MCP update_user' WHERE NOT EXISTS (SELECT 1 FROM staff_grants WHERE user_id = ? AND cohort_id = ? AND role = 'content_admin' AND revoked_at IS NULL)")
+          .bind(ctx.uuid(), id, grantCohort, ctx.userId, Date.now(), id, grantCohort).run();
+        await ctx.audit("mcp_grant_staff", id, { role: "content_admin", cohortId: grantCohort, via: "mcp" });
+        const updatedScoped = await ctx.env.DB.prepare(`SELECT ${USER_COLUMNS} FROM users WHERE id = ?`).bind(id).first<any>();
+        return { ok: true, user: publicUser(updatedScoped), granted: { role: "content_admin", cohortId: grantCohort } };
+      }
+      if (!actor.isInstance && newRole !== currentRole) throw new ToolError("Role changes are instance acts; use grant_staff for a cohort-bound grant.");
       const plan = roleWritePlan(newRole as Role);
       await ctx.env.DB.prepare("UPDATE users SET role = ?, display_name = ?, cohort_id = ?, updated_at = ? WHERE id = ?")
         .bind(plan.storedRole, displayName, cohortId, Date.now(), id)
@@ -236,7 +280,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
   },
   {
     name: "revoke_user_sessions",
-    scopes: ["admin"],
+    scopes: ["admin", "content_admin"],
     description:
       "Sign an account out everywhere: revoke every live session and refresh token. The account and its data stay; it has to sign in again. The offboarding step that follows a role change or a lost device. Audited. (Admin only).",
     inputSchema: {
@@ -245,9 +289,10 @@ export const ADMIN_TOOLS: ToolDef[] = [
       required: ["id"],
     },
     async run(ctx, args) {
-      await requireAdminRole(ctx);
+      const actor = await requireBatchAdmin(ctx);
       const id = String(args?.id ?? "").trim();
       if (!id) throw new ToolError("id is required");
+      if (!(await targetInBatches(ctx, actor, id))) throw new ToolError("User not found");
       const user = await ctx.env.DB.prepare("SELECT id, username FROM users WHERE id = ?").bind(id).first<any>();
       if (!user) throw new ToolError("User not found");
       const stamp = Date.now();
@@ -263,15 +308,18 @@ export const ADMIN_TOOLS: ToolDef[] = [
   // ─── Invites ──────────────────────────────────────────────────────────────
   {
     name: "list_invites",
-    scopes: ["admin"],
+    scopes: ["admin", "content_admin"],
     description:
       "The 200 most recent invite codes as metadata only — id, the last four characters as a hint, cohort, note, uses/maxUses, expiry, revocation, who minted it. The code itself is never stored, so it can never be listed: a lost code is replaced, not recovered. (Admin only).",
     inputSchema: { type: "object", properties: {} },
     async run(ctx) {
-      await requireAdminRole(ctx);
+      const actor = await requireBatchAdmin(ctx);
+      const scope = batchesClause(actor, "cohort_id");
       const rows = await ctx.env.DB.prepare(
-        "SELECT id, code_hint, cohort_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at FROM invites ORDER BY created_at DESC LIMIT 200",
-      ).all<any>();
+        `SELECT id, code_hint, cohort_id, semester_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at FROM invites WHERE 1 = 1${scope.clause} ORDER BY created_at DESC LIMIT 200`,
+      ).bind(...scope.params).all<any>().catch(async () => ctx.env.DB.prepare(
+        `SELECT id, code_hint, cohort_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at FROM invites WHERE 1 = 1${scope.clause} ORDER BY created_at DESC LIMIT 200`,
+      ).bind(...scope.params).all<any>());
       const now = Date.now();
       return {
         invites: (rows.results ?? []).map((r: any) => ({
@@ -292,28 +340,30 @@ export const ADMIN_TOOLS: ToolDef[] = [
   },
   {
     name: "create_invite",
-    scopes: ["admin"],
+    scopes: ["admin", "content_admin"],
     description:
       "Mint an invite code and return it ONCE. The database keeps only its hash, so this is the only time the code exists in readable form — hand it to the person, or lose it and mint another. An invite never carries a role: redeeming one creates a plain account, so this cannot create an admin. cohortId places the account; maxUses 1-500; expiresInDays 1-365. Audited. (Admin only).",
     inputSchema: {
       type: "object",
       properties: {
         cohortId: str("Cohort the redeemed account lands in (default 'default')"),
+        semesterId: str("Semester inside that cohort the account lands in"),
         note: str("Why this invite exists, for the list (≤200 chars)"),
         maxUses: int("Redemptions allowed, 1-500 (default 1)"),
         expiresInDays: int("Days until it stops working, 1-365 (omit for no expiry)"),
       },
     },
     async run(ctx, args) {
-      await requireAdminRole(ctx);
+      const actor = await requireBatchAdmin(ctx);
       const parsed = parseMintInvite(args ?? {}, Date.now());
       if (!parsed.ok) throw new ToolError(parsed.error);
+      if (!actor.canManageBatch(parsed.value.cohortId)) throw new ToolError("That cohort is outside your batches.");
       const code = generateInviteCode();
       const inviteId = ctx.uuid();
       await ctx.env.DB.prepare(
-        "INSERT INTO invites (id, code_hash, code_hint, cohort_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ?)",
+        "INSERT INTO invites (id, code_hash, code_hint, cohort_id, semester_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ?)",
       )
-        .bind(inviteId, await inviteCodeHash(code), code.slice(-4), parsed.value.cohortId, parsed.value.note, parsed.value.maxUses, parsed.value.expiresAt, ctx.userId, Date.now())
+        .bind(inviteId, await inviteCodeHash(code), code.slice(-4), parsed.value.cohortId, parsed.value.semesterId ?? null, parsed.value.note, parsed.value.maxUses, parsed.value.expiresAt, ctx.userId, Date.now())
         .run();
       await ctx.audit("mcp_create_invite", inviteId, { cohortId: parsed.value.cohortId, maxUses: parsed.value.maxUses, expiresAt: parsed.value.expiresAt, via: "mcp" });
       return {
@@ -329,7 +379,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
   },
   {
     name: "revoke_invite",
-    scopes: ["admin"],
+    scopes: ["admin", "content_admin"],
     description:
       "Stop an invite from being redeemed again. Refuses when the id is unknown or the invite is already revoked, so a typo is an error rather than a silent no-op. Audited. (Admin only).",
     inputSchema: {
@@ -338,9 +388,11 @@ export const ADMIN_TOOLS: ToolDef[] = [
       required: ["id"],
     },
     async run(ctx, args) {
-      await requireAdminRole(ctx);
+      const actor = await requireBatchAdmin(ctx);
       const id = String(args?.id ?? "").trim();
       if (!id) throw new ToolError("id is required");
+      const invite = await ctx.env.DB.prepare("SELECT cohort_id FROM invites WHERE id = ?").bind(id).first<any>().catch(() => null);
+      if (invite && !actor.canManageBatch(invite.cohort_id)) throw new ToolError("No such invite, or it is already revoked");
       const result: any = await ctx.env.DB.prepare("UPDATE invites SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(Date.now(), id).run();
       if ((result?.meta?.changes ?? 0) === 0) throw new ToolError("No such invite, or it is already revoked");
       await ctx.audit("mcp_revoke_invite", id, { via: "mcp" });
@@ -351,7 +403,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
   // ─── Access requests ──────────────────────────────────────────────────────
   {
     name: "list_access_requests",
-    scopes: ["admin"],
+    scopes: ["admin", "content_admin"],
     description:
       "Requests to join the instance: who asked, their email, note and when. Pending by default; status 'all' includes decided ones. (Admin only).",
     inputSchema: {
@@ -359,19 +411,20 @@ export const ADMIN_TOOLS: ToolDef[] = [
       properties: { status: { type: "string", enum: ["pending", "all"], description: "Which requests to list (default pending)" } },
     },
     async run(ctx, args) {
-      await requireAdminRole(ctx);
+      const actor = await requireBatchAdmin(ctx);
       const onlyPending = args?.status !== "all";
+      const scope = batchesClause(actor, "cohort_id");
       const rows = await ctx.env.DB.prepare(
         onlyPending
-          ? "SELECT * FROM access_requests WHERE status = 'pending' ORDER BY created_at DESC LIMIT 200"
-          : "SELECT * FROM access_requests ORDER BY created_at DESC LIMIT 200",
-      ).all<any>();
+          ? `SELECT * FROM access_requests WHERE status = 'pending'${scope.clause} ORDER BY created_at DESC LIMIT 200`
+          : `SELECT * FROM access_requests WHERE 1 = 1${scope.clause} ORDER BY created_at DESC LIMIT 200`,
+      ).bind(...scope.params).all<any>();
       return { status: onlyPending ? "pending" : "all", count: rows.results?.length ?? 0, requests: rows.results ?? [] };
     },
   },
   {
     name: "decide_access_request",
-    scopes: ["admin"],
+    scopes: ["admin", "content_admin"],
     description:
       "Approve or deny one pending access request. Denying marks it denied. Approving mints a SINGLE-USE invite in the default cohort and returns its code once, so you can pass it to the person in the reply you are already writing — nothing is emailed from here. Only a pending request can be decided, so a retried call reports the conflict instead of minting a second code. Audited. (Admin only).",
     inputSchema: {
@@ -383,12 +436,15 @@ export const ADMIN_TOOLS: ToolDef[] = [
       required: ["id", "decision"],
     },
     async run(ctx, args) {
-      await requireAdminRole(ctx);
+      const actor = await requireBatchAdmin(ctx);
       const id = String(args?.id ?? "").trim();
       const decision = args?.decision === "approve" ? "approve" : args?.decision === "deny" ? "deny" : "";
       if (!id || !decision) throw new ToolError("id and decision (approve or deny) are required");
-      const row = await ctx.env.DB.prepare("SELECT id, email FROM access_requests WHERE id = ? AND status = 'pending'").bind(id).first<{ id: string; email: string }>();
+      const row = await ctx.env.DB.prepare("SELECT id, email, cohort_id FROM access_requests WHERE id = ? AND status = 'pending'").bind(id).first<{ id: string; email: string; cohort_id?: string | null }>();
       if (!row) throw new ToolError("No pending request with that id — it may already have been decided");
+      const approveCohort = (typeof args?.cohortId === "string" && args.cohortId.trim()) || row.cohort_id || (actor.batches[0] ?? "default");
+      if (!actor.canManageBatch(approveCohort)) throw new ToolError("That cohort is outside your batches.");
+      const approveSemester = typeof args?.semesterId === "string" && args.semesterId.trim() ? args.semesterId.trim() : null;
       const stamp = Date.now();
       if (decision === "deny") {
         await ctx.env.DB.prepare("UPDATE access_requests SET status = 'denied', decided_at = ?, decided_by = ? WHERE id = ? AND status = 'pending'").bind(stamp, ctx.userId, id).run();
@@ -398,13 +454,13 @@ export const ADMIN_TOOLS: ToolDef[] = [
       const code = generateInviteCode();
       const inviteId = ctx.uuid();
       await ctx.env.DB.prepare(
-        "INSERT INTO invites (id, code_hash, code_hint, cohort_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at) VALUES (?, ?, ?, 'default', ?, 1, 0, NULL, NULL, ?, ?)",
+        "INSERT INTO invites (id, code_hash, code_hint, cohort_id, semester_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, 0, NULL, NULL, ?, ?)",
       )
-        .bind(inviteId, await inviteCodeHash(code), code.slice(-4), `access request from ${row.email}`.slice(0, 200), ctx.userId, stamp)
+        .bind(inviteId, await inviteCodeHash(code), code.slice(-4), approveCohort, approveSemester, `access request from ${row.email}`.slice(0, 200), ctx.userId, stamp)
         .run();
       await ctx.env.DB.prepare("UPDATE access_requests SET status = 'approved', decided_at = ?, decided_by = ?, invite_id = ? WHERE id = ? AND status = 'pending'").bind(stamp, ctx.userId, inviteId, id).run();
       await ctx.audit("mcp_approve_access_request", id, { inviteId, via: "mcp" });
-      return { ok: true, decision: "approve", id, inviteId, code, note: "Single use, default cohort. This is the only time the code is readable." };
+      return { ok: true, decision: "approve", id, inviteId, code, cohortId: approveCohort, semesterId: approveSemester, note: "Single use. This is the only time the code is readable." };
     },
   },
 
@@ -555,6 +611,147 @@ export const ADMIN_TOOLS: ToolDef[] = [
         ...(staleCategories.length ? { manifestStale: staleCategories, warning: "The files are back but their manifest could not be rebuilt — republish or regenerate that category before students see a consistent tree." } : {}),
         ...(remaining > 0 ? { note: "Call undo_publish_batch again for the rest; the batch stays open until every file is accounted for." } : {}),
       };
+    },
+  },
+
+  // ─── Cohorts, semesters, staff grants ───────────────────────────────────
+  {
+    name: "list_cohorts",
+    scopes: ["admin", "content_admin"],
+    description:
+      "The cohort/semester registry you may administer: batches with their semesters and member counts. A scoped admin sees only their batches. Also reports your own scope (global or batches) and the active cohort/semester this request resolved to.",
+    inputSchema: { type: "object", properties: {} },
+    async run(ctx) {
+      const actor = await loadActorScope(ctx.env.DB, ctx.userId, ctx.role);
+      if (!actor.isStaff) throw new ToolError("This action requires a staff grant.");
+      const full = await readCohortRegistry(ctx.env.DB);
+      const registry = actor.scope.global ? full : full.filter((c) => actor.covers(c.id));
+      return {
+        cohorts: registry,
+        scope: { global: actor.scope.global, instance: actor.isInstance, batches: actor.batches, grants: actor.grants },
+        activeCohort: (ctx.env as any).COHORT ?? null,
+        activeSemester: ctx.semesterId ?? null,
+      };
+    },
+  },
+  {
+    name: "create_semester",
+    scopes: ["admin", "content_admin"],
+    description:
+      "Create a semester inside a cohort you administer (instance admin or its batch_admin). slug is the short name (s9); the id defaults to <cohort>-<slug>. Audited.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        cohortId: str("Cohort the semester belongs to"),
+        slug: str("Short semester slug, e.g. s9"),
+        label: str("Display label"),
+        listed: { type: "boolean", description: "Show in pickers (default true)" },
+        guestOpen: { type: "boolean", description: "Guests may enter (default true)" },
+      },
+      required: ["cohortId", "slug"],
+    },
+    async run(ctx, args) {
+      const actor = await requireBatchAdmin(ctx);
+      const cohortId = String(args?.cohortId ?? "").trim().toLowerCase();
+      if (!actor.canManageBatch(cohortId)) throw new ToolError("That cohort is outside your batches.");
+      const parsed = parseCreateSemester(args ?? {}, cohortId);
+      if (!parsed.ok) throw new ToolError(parsed.error);
+      const cohort = await ctx.env.DB.prepare("SELECT id, status FROM cohorts WHERE id = ?").bind(cohortId).first<any>().catch(() => null);
+      if (!cohort) throw new ToolError("No such cohort");
+      const clash = await ctx.env.DB.prepare("SELECT id FROM semesters WHERE id = ? OR (cohort_id = ? AND slug = ?)").bind(parsed.value.id, cohortId, parsed.value.slug).first<any>().catch(() => null);
+      if (clash) throw new ToolError("A semester with that id or slug already exists");
+      const at = Date.now();
+      await ctx.env.DB.prepare(
+        "INSERT INTO semesters (id, cohort_id, slug, label, starts_on, ends_on, listed, guest_open, sort_order, created_at, updated_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      ).bind(parsed.value.id, cohortId, parsed.value.slug, parsed.value.label, parsed.value.startsOn, parsed.value.endsOn, parsed.value.listed ? 1 : 0, parsed.value.guestOpen ? 1 : 0, parsed.value.sortOrder, at, at, ctx.userId).run();
+      await ctx.audit("mcp_create_semester", parsed.value.id, { cohortId, slug: parsed.value.slug, via: "mcp" });
+      return { ok: true, semester: { id: parsed.value.id, cohortId, slug: parsed.value.slug, label: parsed.value.label } };
+    },
+  },
+  {
+    name: "list_staff_grants",
+    scopes: ["admin", "content_admin"],
+    description:
+      "Who administers which batch: live staff grants (instance_admin global, batch_admin and content_admin bound to a cohort). Scoped admins see only their batches' grants. Filter with cohortId or userId.",
+    inputSchema: {
+      type: "object",
+      properties: { cohortId: str("Only grants on this cohort"), userId: str("Only grants held by this user") },
+    },
+    async run(ctx, args) {
+      const actor = await loadActorScope(ctx.env.DB, ctx.userId, ctx.role);
+      if (!actor.isStaff) throw new ToolError("This action requires a staff grant.");
+      const requested = typeof args?.cohortId === "string" && args.cohortId ? args.cohortId : null;
+      if (requested && !actor.scope.global && !actor.covers(requested)) throw new ToolError("That cohort is outside your batches.");
+      const scope = batchesClause(actor, "g.cohort_id");
+      const globalClause = actor.isInstance ? " OR g.cohort_id IS NULL" : "";
+      const rows = await ctx.env.DB.prepare(
+        `SELECT g.*, u.username, u.display_name FROM staff_grants g JOIN users u ON u.id = g.user_id
+          WHERE g.revoked_at IS NULL AND (1 = 1${scope.clause}${globalClause})${requested ? " AND g.cohort_id = ?" : ""}${args?.userId ? " AND g.user_id = ?" : ""}
+          ORDER BY g.cohort_id, g.role, u.username LIMIT 500`,
+      ).bind(...scope.params, ...(requested ? [requested] : []), ...(args?.userId ? [String(args.userId)] : [])).all<any>().catch(() => ({ results: [] }));
+      return { grants: (rows.results ?? []).map(grantView) };
+    },
+  },
+  {
+    name: "grant_staff",
+    scopes: ["admin", "content_admin"],
+    description:
+      "Grant a staff role bound to a cohort: batch_admin (people, invites, publishing in that batch) or content_admin (authoring there). Granting is strictly downward: instance admins grant anything, a batch_admin grants content_admin in their own batch, content admins grant nothing. instance_admin is global and panel-deliberate. Audited.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        userId: str("Account receiving the grant"),
+        role: { type: "string", enum: ["batch_admin", "content_admin", "instance_admin"], description: "Role to grant" },
+        cohortId: str("Batch the grant is bound to (required except instance_admin)"),
+        note: str("Why this grant exists"),
+      },
+      required: ["userId", "role"],
+    },
+    async run(ctx, args) {
+      const actor = await loadActorScope(ctx.env.DB, ctx.userId, ctx.role);
+      const parsed = parseGrantInput(args ?? {});
+      if (!parsed.ok) throw new ToolError(parsed.error);
+      if (!actor.mayGrant(parsed.value.role, parsed.value.cohortId)) {
+        throw new ToolError("You cannot grant that role on that cohort — granting is strictly downward inside your batches.");
+      }
+      const target = await ctx.env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(parsed.value.userId).first<any>();
+      if (!target) throw new ToolError("User not found");
+      const existing = await ctx.env.DB.prepare(
+        "SELECT id FROM staff_grants WHERE user_id = ? AND role = ? AND revoked_at IS NULL AND ((cohort_id IS NULL AND ? IS NULL) OR cohort_id = ?)",
+      ).bind(parsed.value.userId, parsed.value.role, parsed.value.cohortId, parsed.value.cohortId).first<any>().catch(() => null);
+      if (existing) return { ok: true, id: existing.id, alreadyGranted: true };
+      const grantId = ctx.uuid();
+      await ctx.env.DB.prepare(
+        "INSERT INTO staff_grants (id, user_id, cohort_id, role, granted_by, granted_at, note) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      ).bind(grantId, parsed.value.userId, parsed.value.cohortId, parsed.value.role, ctx.userId, Date.now(), parsed.value.note).run();
+      if (parsed.value.cohortId) {
+        await ctx.env.DB.prepare("DELETE FROM user_scopes WHERE user_id = ? AND scope = 'content_admin'").bind(parsed.value.userId).run().catch(() => undefined);
+      }
+      await ctx.audit("mcp_grant_staff", parsed.value.userId, { role: parsed.value.role, cohortId: parsed.value.cohortId, via: "mcp" });
+      return { ok: true, id: grantId, role: parsed.value.role, cohortId: parsed.value.cohortId };
+    },
+  },
+  {
+    name: "revoke_staff_grant",
+    scopes: ["admin", "content_admin"],
+    description:
+      "Revoke one staff grant by id (from list_staff_grants). Needs the same reach granting did; you cannot revoke your own instance grant. Audited.",
+    inputSchema: {
+      type: "object",
+      properties: { id: str("Grant id") },
+      required: ["id"],
+    },
+    async run(ctx, args) {
+      const actor = await loadActorScope(ctx.env.DB, ctx.userId, ctx.role);
+      const id = String(args?.id ?? "").trim();
+      if (!id) throw new ToolError("id is required");
+      const row = await ctx.env.DB.prepare("SELECT * FROM staff_grants WHERE id = ? AND revoked_at IS NULL").bind(id).first<any>().catch(() => null);
+      if (!row) throw new ToolError("No such grant");
+      if (row.user_id === ctx.userId && row.role === "instance_admin") throw new ToolError("You cannot revoke your own instance admin grant");
+      if (!actor.isInstance && !actor.mayGrant(row.role, row.cohort_id)) throw new ToolError("That grant is outside your reach.");
+      await ctx.env.DB.prepare("UPDATE staff_grants SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL").bind(Date.now(), ctx.userId, id).run();
+      await ctx.audit("mcp_revoke_staff", row.user_id, { role: row.role, cohortId: row.cohort_id, via: "mcp" });
+      return { ok: true, id };
     },
   },
 ];
