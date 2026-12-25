@@ -9,11 +9,11 @@
  *
  * The rule, in order:
  *
- *   1. Their live membership. There is at most one: the schema allows one live
- *      membership per account, and a move closes the old row rather than adding
- *      a second (`user_cohorts_one_live`). Working across batches is what
- *      `staff_grants` is for, so "which batch am I in" has one answer and it
- *      does not need a preference order to find it.
+ *   1. Their PRIMARY live membership. Since 0059 a student may hold several
+ *      (their batch plus group cohorts an admin checked for them); a fresh
+ *      session lands at home — the primary — and the student switches from
+ *      there. The preference order is the primary flag, then the oldest
+ *      membership, so the answer never depends on row order.
  *   2. Otherwise nothing — which is only legal for someone who answers to the
  *      whole instance (a live global `staff_grants` row). The schema states that
  *      rule in a trigger; this module decides which of the two cases holds.
@@ -47,7 +47,7 @@ export async function resolveSessionCohort(db: D1Database, userId: string): Prom
   const [membership, global] = await db.batch([
     db
       .prepare(
-        "SELECT cohort_id FROM user_cohorts WHERE user_id = ? AND left_at IS NULL LIMIT 1",
+        "SELECT cohort_id FROM user_cohorts WHERE user_id = ? AND left_at IS NULL ORDER BY is_primary DESC, joined_at, cohort_id LIMIT 1",
       )
       .bind(userId),
     db

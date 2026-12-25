@@ -80,9 +80,9 @@ export function planCohortSwitch(input: {
 }): CohortSwitchPlan {
   const member = input.memberships.some((m) => m.cohortId === input.requested);
   if (member) return { ok: true, cohortId: input.requested };
-  // One live membership per account is the norm, so for almost everyone this is
-  // not a switch at all — it is a staff affordance. Saying so gives a client
-  // something to hide a control with, instead of a button that always refuses.
+  // A student an admin checked into one cohort has nothing to switch
+  // between. Saying so gives a client something to hide a control with,
+  // instead of a button that always refuses.
   if (input.memberships.length <= 1) return { ok: false, code: "single_membership" };
   return { ok: false, code: "not_a_member" };
 }

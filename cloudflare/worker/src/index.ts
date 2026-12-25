@@ -89,7 +89,7 @@ import { percentile } from "./shared/stats";
 import { SESSION_BEAT_INTERVAL_MS, requireUser, writeSessionHeartbeat } from "./shared/session";
 import { resolveSessionCohort, SessionScopeRefused } from "./session-scope";
 import { syncMembership, syncSemester } from "./scope-sync";
-import { readGuestCohorts } from "./cohort-admin";
+import { readGuestCohorts, readUserMemberships } from "./cohort-admin";
 import { UNAUTH_WRITE_SESSION_RESERVE, unauthWriteDailyCapFor, guestWriteCounter, contentAccessGranted } from "./shared/access";
 import { r2Get } from "./shared/r2";
 import {
@@ -4698,6 +4698,22 @@ export default {
       // pure functions, so the rule is testable without a database; the schema's
       // triggers refuse the same two things a second time, which makes a plan
       // that disagrees with the rule a loud failure instead of a quiet write.
+      // GET /v1/me/cohorts — the memberships an admin checked for this
+      // student, primary first, and which one this session is acting in.
+      // This is what the student's cohort switcher renders; it grants
+      // nothing by itself (the seam re-checks membership on every
+      // request, and PUT below only moves the pointer among these rows).
+      if (request.method === "GET" && url.pathname === "/v1/me/cohorts") {
+        const session = await requireUser(request, env, ctx);
+        if (!session) return json({ error: "Authentication required" }, 401, origin, log);
+        if (!rateLimitUser(session.user.id, "student_read_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        const memberships = await readUserMemberships(env.DB, session.user.id);
+        const active = session.activeCohortId && memberships.some((m) => m.cohortId === session.activeCohortId)
+          ? session.activeCohortId
+          : memberships.find((m) => m.isPrimary)?.cohortId ?? memberships[0]?.cohortId ?? null;
+        return json({ memberships, activeCohortId: active }, 200, origin, log);
+      }
+
       if (request.method === "PUT" && url.pathname === "/v1/me/cohort") {
         const session = await requireUser(request, env, ctx);
         if (!session) return json({ error: "Authentication required" }, 401, origin, log);
@@ -4711,13 +4727,13 @@ export default {
         const rows = await loadAccountScope(env, session.user.id, session.sessionId, { request, known: { semesterId: session.user.semester_id ? session.user.semester_id : null, emailVerified: session.user.email_verified_at != null, activeCohortId: session.activeCohortId ?? null } });
         const plan = planCohortSwitch({ memberships: rows.memberships, requested });
         if (!plan.ok) {
-          // `single_membership` is the ordinary answer for a student: one live
-          // membership per account means there is no switch to make, so a client
-          // should not offer one. The route says which case it is rather than a
+          // `single_membership` is the ordinary answer for a student checked
+          // into one cohort: there is no switch to make, so a client should
+          // not offer one. The route says which case it is rather than a
           // bare refusal, because a control that always refuses is worse than no
           // control at all.
           const message = plan.code === "single_membership"
-            ? "You belong to one batch; an admin moves you between batches"
+            ? "You belong to one cohort; an admin adds cohorts for you"
             : "You are not a member of that batch";
           return json({ error: message, code: plan.code }, 403, origin, log);
         }
@@ -4731,7 +4747,8 @@ export default {
           const current = await env.DB.prepare("SELECT active_cohort_id FROM sessions WHERE id = ?").bind(session.sessionId).first<{ active_cohort_id: string }>();
           if (current?.active_cohort_id !== plan.cohortId) return json({ error: "You are not a member of that batch", code: "not_a_member" }, 403, origin, log);
         }
-        return json({ ok: true, cohort: plan.cohortId }, 200, origin, log);
+        const membership = rows.memberships.find((m) => m.cohortId === plan.cohortId);
+        return json({ ok: true, cohort: plan.cohortId, semesterId: membership?.semesterId ?? null }, 200, origin, log);
       }
 
       if (request.method === "PUT" && url.pathname === "/v1/me/semester") {

@@ -144,11 +144,12 @@ export function refusalResponse(code: ScopeRefusal["code"], extraHeaders: Record
 
 /** The identity the scope needs, on top of what requestReader already knows. */
 interface AccountScopeRows {
-  memberships: { cohortId: string; role: "student" | "teacher" }[];
+  memberships: { cohortId: string; role: "student" | "teacher"; isPrimary: boolean; semesterId: string | null }[];
   grants: { cohortId: string | null; role: "instance_admin" | "batch_admin" | "content_admin" }[];
   activeCohortId: string | null;
   semesterId: string | null;
   semesterHistory: string[];
+  semesterCohorts: Record<string, string>;
   emailVerified: boolean;
 }
 
@@ -207,25 +208,69 @@ async function readAccountScope(
   sessionId: string | null,
   known?: KnownAccountFields,
 ): Promise<AccountScopeRows> {
-  const statements = [
-    env.DB.prepare("SELECT cohort_id, role FROM user_cohorts WHERE user_id = ? AND left_at IS NULL").bind(userId),
-    env.DB.prepare("SELECT cohort_id, role FROM staff_grants WHERE user_id = ? AND revoked_at IS NULL").bind(userId),
-    env.DB.prepare("SELECT semester_id FROM user_semesters WHERE user_id = ?").bind(userId),
-  ];
-  if (!known) {
-    statements.push(
-      env.DB.prepare("SELECT semester_id, email_verified_at FROM users WHERE id = ?").bind(userId),
-      sessionId
-        ? env.DB.prepare("SELECT active_cohort_id FROM sessions WHERE id = ?").bind(sessionId)
-        : env.DB.prepare("SELECT NULL AS active_cohort_id"),
-    );
+  // Same statement count as before multi-membership: the membership rows
+  // now also carry the primary flag and the per-cohort semester pointer,
+  // and the history join names each semester's cohort. Both are handfuls
+  // of rows for one account, so the D1 read bill does not move.
+  const build = (level: "full" | "pre-0059" | "legacy") => {
+    const statements = [
+      env.DB.prepare(
+        level === "legacy"
+          ? `SELECT cohort_id, role, 0 AS is_primary, NULL AS semester_id
+               FROM user_cohorts WHERE user_id = ? AND left_at IS NULL`
+          : `SELECT cohort_id, role, is_primary, ${level === "full" ? "semester_id" : "NULL AS semester_id"}
+               FROM user_cohorts WHERE user_id = ? AND left_at IS NULL
+              ORDER BY is_primary DESC, joined_at, cohort_id`,
+      ).bind(userId),
+      env.DB.prepare("SELECT cohort_id, role FROM staff_grants WHERE user_id = ? AND revoked_at IS NULL").bind(userId),
+      env.DB.prepare(
+        level === "legacy"
+          ? "SELECT semester_id, NULL AS cohort_id FROM user_semesters WHERE user_id = ?"
+          : `SELECT us.semester_id, s.cohort_id FROM user_semesters us
+               LEFT JOIN semesters s ON s.id = us.semester_id WHERE us.user_id = ?`,
+      ).bind(userId),
+    ];
+    if (!known) {
+      statements.push(
+        env.DB.prepare("SELECT semester_id, email_verified_at FROM users WHERE id = ?").bind(userId),
+        sessionId
+          ? env.DB.prepare("SELECT active_cohort_id FROM sessions WHERE id = ?").bind(sessionId)
+          : env.DB.prepare("SELECT NULL AS active_cohort_id"),
+      );
+    }
+    return statements;
+  };
+  let results;
+  try {
+    results = await env.DB.batch(build("full"));
+  } catch (error) {
+    // A database that has not applied 0059 has no per-membership semester
+    // column; one that predates 0044 also has no is_primary/joined_at or
+    // semesters table. Retry the same batch at the older shape rather
+    // than refusing every scoped request until migrations land.
+    if (!/no such (column|table)/i.test(error instanceof Error ? error.message : String(error))) throw error;
+    try {
+      results = await env.DB.batch(build("pre-0059"));
+    } catch (retryError) {
+      if (!/no such (column|table)/i.test(retryError instanceof Error ? retryError.message : String(retryError))) throw retryError;
+      results = await env.DB.batch(build("legacy"));
+    }
   }
-  const [memberships, grants, semesters, user, session] = await env.DB.batch(statements);
+  const [memberships, grants, semesters, user, session] = results;
   const rowsOf = (result: unknown): Record<string, unknown>[] => ((result as { results?: Record<string, unknown>[] })?.results ?? []);
   const userRow = user ? (rowsOf(user)[0] ?? {}) : {};
   const sessionRow = session ? (rowsOf(session)[0] ?? {}) : {};
+  const semesterCohorts: Record<string, string> = {};
+  for (const r of rowsOf(semesters)) {
+    if (r.cohort_id) semesterCohorts[String(r.semester_id)] = String(r.cohort_id);
+  }
   return {
-    memberships: rowsOf(memberships).map((r) => ({ cohortId: String(r.cohort_id), role: r.role === "teacher" ? "teacher" : "student" })),
+    memberships: rowsOf(memberships).map((r) => ({
+      cohortId: String(r.cohort_id),
+      role: r.role === "teacher" ? "teacher" as const : "student" as const,
+      isPrimary: Number(r.is_primary) === 1,
+      semesterId: r.semester_id ? String(r.semester_id) : null,
+    })),
     grants: rowsOf(grants).map((r) => ({
       cohortId: r.cohort_id === null || r.cohort_id === undefined ? null : String(r.cohort_id),
       role: (r.role === "instance_admin" || r.role === "batch_admin" ? r.role : "content_admin") as AccountScopeRows["grants"][number]["role"],
@@ -233,6 +278,7 @@ async function readAccountScope(
     activeCohortId: known ? known.activeCohortId : sessionRow.active_cohort_id ? String(sessionRow.active_cohort_id) : null,
     semesterId: known ? known.semesterId : userRow.semester_id ? String(userRow.semester_id) : null,
     semesterHistory: rowsOf(semesters).map((r) => String(r.semester_id)),
+    semesterCohorts,
     emailVerified: known ? known.emailVerified : userRow.email_verified_at !== null && userRow.email_verified_at !== undefined,
   };
 }
@@ -361,6 +407,7 @@ async function accountIdentity(
     activeCohortId: rows.activeCohortId,
     semesterId: rows.semesterId,
     semesterHistory: rows.semesterHistory,
+    semesterCohorts: rows.semesterCohorts,
     emailVerified: rows.emailVerified,
   };
 }

@@ -51,11 +51,19 @@ async function ensureCohortRow(db: D1Database, cohortId: string, nowMs: number):
 }
 
 /**
- * One live primary membership, in the named batch. A move closes the old
- * row (history kept, `left_at` stamped) rather than deleting it, and
- * reopens the target row if the account is moving back. Live sessions
- * follow the account: they were minted standing in the old batch, and
- * leaving them there would keep reading it until they expire.
+ * The primary membership, in the named batch — and ONLY the primary.
+ *
+ * Since 0059 a student may hold several live memberships (their batch plus
+ * group cohorts an admin checked for them, MRCP being the shape). The
+ * legacy writes that call this — registration, an invite, the admin panel's
+ * cohort column — name the PRIMARY batch, so this moves the primary flag
+ * and nothing else: closing the other rows here would let a routine role
+ * edit silently strip a student's MRCP access. Removing a membership is
+ * the checklist's job (`setMemberships` below), never a side effect.
+ *
+ * Sessions standing in the OLD primary follow to the new one (they were
+ * minted reading that batch as "home"); a session the student deliberately
+ * switched into a group cohort stays where they put it.
  */
 export async function syncMembership(
   db: D1Database,
@@ -64,10 +72,20 @@ export async function syncMembership(
   const cohortId = membershipCohort(input.cohortId);
   await bestEffortOnMissingTables(async () => {
     await ensureCohortRow(db, cohortId, input.nowMs);
-    await db.batch([
+    // Which cohort is home right now, read before the flag moves: sessions
+    // standing there follow the primary, sessions switched into a group
+    // cohort stay. The membership upsert must land BEFORE the session
+    // update — the fresh chain's trigger refuses a session pointing at a
+    // cohort that is not yet a live membership.
+    const previous = await db
+      .prepare("SELECT cohort_id FROM user_cohorts WHERE user_id = ? AND left_at IS NULL AND is_primary = 1 LIMIT 1")
+      .bind(input.userId)
+      .first<{ cohort_id: string }>()
+      .catch(() => null);
+    const statements = [
       db
-        .prepare("UPDATE user_cohorts SET left_at = ?, is_primary = 0 WHERE user_id = ? AND left_at IS NULL AND cohort_id <> ?")
-        .bind(input.nowMs, input.userId, cohortId),
+        .prepare("UPDATE user_cohorts SET is_primary = 0 WHERE user_id = ? AND left_at IS NULL AND cohort_id <> ?")
+        .bind(input.userId, cohortId),
       db
         .prepare(
           `INSERT INTO user_cohorts (user_id, cohort_id, role, is_primary, source, joined_at, granted_by)
@@ -75,11 +93,104 @@ export async function syncMembership(
            ON CONFLICT(user_id, cohort_id) DO UPDATE SET left_at = NULL, is_primary = 1`,
         )
         .bind(input.userId, cohortId, input.source, input.nowMs, input.grantedBy ?? null),
-      db
-        .prepare("UPDATE sessions SET active_cohort_id = ? WHERE user_id = ? AND revoked_at IS NULL")
-        .bind(cohortId, input.userId),
-    ]);
+    ];
+    if (previous?.cohort_id && previous.cohort_id !== cohortId) {
+      statements.push(
+        db
+          .prepare("UPDATE sessions SET active_cohort_id = ? WHERE user_id = ? AND revoked_at IS NULL AND active_cohort_id = ?")
+          .bind(cohortId, input.userId, previous.cohort_id),
+      );
+    }
+    await db.batch(statements);
   });
+}
+
+/**
+ * Set a student's live memberships to exactly the admin's checklist.
+ *
+ * The caller validated the set (`planMembershipChecklist`: known, active,
+ * primary inside the set, never `shared`). This writes it in one batch:
+ * unchecked rows close with `left_at` (history — attempts, cards and scores
+ * in that cohort stay, access ends), checked rows open or reopen keeping
+ * their role, exactly one primary, and the legacy mirror
+ * (`users.cohort_id`) follows the primary. Sessions standing in a removed
+ * cohort land on the primary rather than pointing at a closed membership
+ * (the fresh chain's trigger would refuse the close otherwise); sessions
+ * anywhere else are untouched, so an admin edit does not yank a student
+ * out of the cohort they are studying in.
+ *
+ * `users.semester_id` is the primary cohort's semester pointer: when the
+ * primary changes or its semester's cohort was unchecked, it is repointed
+ * at the primary membership's own semester (or NULL) so it never names a
+ * semester of a cohort the student just left.
+ */
+export async function setMemberships(
+  db: D1Database,
+  input: { userId: string; cohortIds: string[]; primaryId: string; grantedBy?: string | null; nowMs: number },
+): Promise<void> {
+  const { userId, cohortIds, primaryId, nowMs } = input;
+  const placeholders = cohortIds.map(() => "?").join(", ");
+  // Order is load-bearing (fresh-chain triggers + one_primary):
+  // demote, upsert the checked set, repoint sessions out of removed
+  // cohorts onto the now-live primary, then close the unchecked rows.
+  await db.batch([
+    db
+      .prepare("UPDATE user_cohorts SET is_primary = 0 WHERE user_id = ? AND left_at IS NULL AND cohort_id <> ?")
+      .bind(userId, primaryId),
+    ...cohortIds.map((cohortId) =>
+      db
+        .prepare(
+          `INSERT INTO user_cohorts (user_id, cohort_id, role, is_primary, source, joined_at, granted_by)
+           VALUES (?, ?, 'student', ?, 'manual', ?, ?)
+           ON CONFLICT(user_id, cohort_id) DO UPDATE SET left_at = NULL, is_primary = excluded.is_primary`,
+        )
+        .bind(userId, cohortId, cohortId === primaryId ? 1 : 0, nowMs, input.grantedBy ?? null),
+    ),
+    db
+      .prepare(
+        `UPDATE sessions SET active_cohort_id = ?
+          WHERE user_id = ? AND revoked_at IS NULL AND active_cohort_id IS NOT NULL
+            AND active_cohort_id NOT IN (${placeholders})`,
+      )
+      .bind(primaryId, userId, ...cohortIds),
+    db
+      .prepare(
+        `UPDATE user_cohorts SET left_at = ?, is_primary = 0
+          WHERE user_id = ? AND left_at IS NULL AND cohort_id NOT IN (${placeholders})`,
+      )
+      .bind(nowMs, userId, ...cohortIds),
+  ]);
+  // The legacy mirror follows the primary where the column exists (the
+  // upgraded chain); the fresh chain has no users.cohort_id at all.
+  await db
+    .prepare("UPDATE users SET cohort_id = ?, updated_at = ? WHERE id = ?")
+    .bind(primaryId, nowMs, userId)
+    .run()
+    .catch((error) => {
+      if (!/no such column/i.test(error instanceof Error ? error.message : String(error))) throw error;
+    });
+  // The semester pointer, after the memberships land. Best-effort on the
+  // per-membership column: a pre-0059 legacy database has nowhere to read
+  // the primary's semester from, so the pointer is simply cleared when it
+  // names a cohort that was unchecked.
+  try {
+    await db
+      .prepare(
+        `UPDATE users SET semester_id = (
+           SELECT uc.semester_id FROM user_cohorts uc
+            WHERE uc.user_id = users.id AND uc.cohort_id = ? AND uc.left_at IS NULL
+         ), updated_at = ?
+          WHERE id = ? AND semester_id IS NOT NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM semesters s JOIN user_cohorts uc ON uc.cohort_id = s.cohort_id
+               WHERE s.id = users.semester_id AND uc.user_id = users.id AND uc.left_at IS NULL
+            )`,
+      )
+      .bind(primaryId, nowMs, userId)
+      .run();
+  } catch (error) {
+    if (!/no such column/i.test(error instanceof Error ? error.message : String(error))) throw error;
+  }
 }
 
 /**
@@ -146,6 +257,18 @@ export async function syncSemester(
         )
         .bind(input.userId, semester.id, input.nowMs),
     ]);
+    // The per-membership pointer (0059 / fresh 0001): which semester this
+    // student is in WITHIN this cohort, so switching cohorts reads each
+    // cohort's own semester. A pre-0059 legacy database has no column;
+    // the global pointer above is all it can hold, and the seam falls
+    // back to it only for the cohort it belongs to.
+    await db
+      .prepare("UPDATE user_cohorts SET semester_id = ? WHERE user_id = ? AND cohort_id = ? AND left_at IS NULL")
+      .bind(semester.id, input.userId, membershipCohort(input.cohortId))
+      .run()
+      .catch((error) => {
+        if (!/no such column/i.test(error instanceof Error ? error.message : String(error))) throw error;
+      });
     applied = true;
   });
   return applied;

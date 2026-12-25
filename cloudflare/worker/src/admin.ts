@@ -9,9 +9,9 @@
  */
 import { accessPreview, generateInviteCode, inviteCodeHash, parseMintInvite } from "./access";
 import { effectiveRole, isAdminRole, isMissingScopeTable, isRole, isStaffRole, parseScopes, roleWritePlan } from "./roles";
-import { syncMembership, syncStaffGrant } from "./scope-sync";
+import { setMemberships, syncMembership, syncStaffGrant } from "./scope-sync";
 import { adminCohortScope } from "./admin-cohort";
-import { parseCohortPatch, parseCreateCohort, parseCreateSemester, readCohortRegistry, type CohortPatch } from "./cohort-admin";
+import { parseCohortPatch, parseCreateCohort, parseCreateSemester, planMembershipChecklist, readCohortRegistry, readUserMemberships, type CohortPatch } from "./cohort-admin";
 import { normalizeCohortId, normalizeSemesterId, SHARED_COHORT } from "./cohort-context";
 import { ADMIN_STATS_CONTENT_SQL, ADMIN_STATS_PEOPLE_SQL, ADMIN_STATS_TICKETS_SQL, adminAuditCountQuery, adminAuditTotalCache, adminAuditTotalKey, adminBadgesSql, adminContentCountSql, adminStatsCache, shouldCountContent } from "./admin-reads";
 import { closeRealtimeSockets } from "./realtime-close";
@@ -1118,6 +1118,69 @@ function parseAuditDetail(raw: unknown): unknown {
       for (const kind of SYNC_KINDS) summary[kind] = { recordCount: Object.keys(docs[kind].records).length, updatedAt: docs[kind].updatedAt };
       return json(summary, 200, origin, log);
     }
+    const cohortsMatch = path.match(/^\/v1\/admin\/users\/([^/]+)\/cohorts$/);
+    if (cohortsMatch && request.method === "PUT") {
+      // The membership checklist: the ONLY writer of a student's cohort
+      // set. Students switch between what is checked here; they cannot
+      // add themselves (PUT /v1/me/cohort only moves the session pointer
+      // among live memberships). Instance admins only — the users block
+      // above already refused everyone else.
+      const targetId = cohortsMatch[1];
+      const body = await readBodyOrNull(request);
+      if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
+      const user = await adminUserRow(env, targetId);
+      if (!user) return json({ error: "User not found" }, 404, origin, log);
+      const [registry, current] = await Promise.all([
+        readCohortRegistry(env.DB),
+        readUserMemberships(env.DB, targetId),
+      ]);
+      const plan = planMembershipChecklist({
+        requested: body.cohortIds,
+        primaryId: body.primaryId,
+        registry,
+        current: current.map((m) => m.cohortId),
+      });
+      if (!plan.ok) return json({ error: plan.error, code: plan.code }, 400, origin, log);
+      // Removing a cohort strands an in-progress exam attempt in it the
+      // same way a move did: refuse, naming the exam, changing nothing.
+      if (plan.removed.length > 0 && env.EXAMS_DB) {
+        await ensureExamSchema(env);
+        const rows = await examDb(env)
+          .prepare(
+            `SELECT e.title AS title, e.cohort_id AS cohort_id
+               FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
+              WHERE a.user_id = ? AND a.status = 'in_progress'`,
+          )
+          .bind(targetId)
+          .all<any>()
+          .catch(() => ({ results: [] as any[] }));
+        const blocking = (rows.results ?? []).filter((row: any) => plan.removed.includes(String(row.cohort_id ?? "default")));
+        if (blocking.length > 0) {
+          const named = blocking.slice(0, 3).map((row: any) => String(row.title ?? "an exam")).join(", ");
+          return json({
+            error: `This student has an exam attempt in progress on ${named}, so that cohort cannot be removed yet. Nothing was changed. Ask the student to submit, or wait for the attempt's deadline.`,
+            code: "attempt_in_progress",
+            exams: blocking.map((row: any) => String(row.title ?? "an exam")),
+          }, 409, origin, log);
+        }
+      }
+      await setMemberships(env.DB, {
+        userId: targetId,
+        cohortIds: plan.cohortIds,
+        primaryId: plan.primaryId,
+        grantedBy: session.user.id,
+        nowMs: now(),
+      });
+      await auditLog(env, session.user.id, "change_cohorts", targetId, {
+        username: user.username,
+        cohortIds: plan.cohortIds,
+        primaryId: plan.primaryId,
+        added: plan.added,
+        removed: plan.removed,
+      }, log);
+      const memberships = await readUserMemberships(env.DB, targetId);
+      return json({ ok: true, cohortId: plan.primaryId, memberships, added: plan.added, removed: plan.removed }, 200, origin, log);
+    }
     const userIdMatch = path.match(/^\/v1\/admin\/users\/([^/]+)$/);
     const resetPasswordMatch = path.match(/^\/v1\/admin\/users\/([^/]+)\/reset-password$/);
     const geminiKeyMatch = path.match(/^\/v1\/admin\/users\/([^/]+)\/gemini-key$/);
@@ -1134,7 +1197,10 @@ function parseAuditDetail(raw: unknown): unknown {
         // Latest exam attempts (exams DB; empty list on older Workers or
         // missing tables — never a 500 on the user detail view).
         const examAttempts = await examAttemptsForUser(env, targetId, 10);
-        return json({ ...adminPublicUser(user), hasPassword: !!user.has_password, hasGeminiKey: !!user.gemini_api_key, geminiModel: user.gemini_model ?? null, geminiMaxWait: user.gemini_max_wait ?? null, emailVerified: !!user.email_verified_at && user.email_verified_at > 0, activeSessionCount: (sessions as any)?.n ?? 0, content: (content.results || []).map((c: any) => ({ id: c.id, title: c.title, status: c.status, contentType: c.content_type, updatedAt: c.updated_at })), examAttempts }, 200, origin, log);
+        // Every live membership, primary first: the checklist the panel
+        // edits. `cohortId` above stays the primary (legacy mirror).
+        const memberships = await readUserMemberships(env.DB, targetId);
+        return json({ ...adminPublicUser(user), memberships, hasPassword: !!user.has_password, hasGeminiKey: !!user.gemini_api_key, geminiModel: user.gemini_model ?? null, geminiMaxWait: user.gemini_max_wait ?? null, emailVerified: !!user.email_verified_at && user.email_verified_at > 0, activeSessionCount: (sessions as any)?.n ?? 0, content: (content.results || []).map((c: any) => ({ id: c.id, title: c.title, status: c.status, contentType: c.content_type, updatedAt: c.updated_at })), examAttempts }, 200, origin, log);
       }
       if (request.method === "PATCH") {
         const body = await readBodyOrNull(request);

@@ -448,3 +448,51 @@ Deploy order on an existing instance: apply migrations 0051–0053 before
 or with the Worker that carries them. The bank and content writes heal a
 missing column where they can, but the guards only narrow once the
 columns exist.
+
+## Several cohorts per student: the checklist and the switcher
+
+A student may belong to **several cohorts at once** — their batch plus
+shared-content **group cohorts** an admin checks for them. The shape this
+was built for: MRCP is its own cohort (`kind = 'group'`), and students in
+batch 61 and batch 62 are both checked into it. Each of them studies in
+one **active** cohort at a time and switches with a small dropdown in the
+top bar; content, search, banks, exams and announcements resolve against
+the active cohort (plus the instance-wide `shared` library, as always).
+
+The division of labour is strict:
+
+| who | what they can do |
+| --- | --- |
+| admin | create batch/group cohorts; set a student's exact cohort set with the checklist on the user page (`PUT /v1/admin/users/<id>/cohorts`) |
+| student | switch the active cohort among the ones checked for them (`PUT /v1/me/cohort`); never add or remove one |
+| guest | pick one guest-open batch at the door, as before; group cohorts start closed to guests |
+
+Rules the checklist enforces server-side (`planMembershipChecklist`), not
+just in the panel: at least one cohort, the **primary** is one of the
+checked ones, `shared` is never a membership, unknown ids are refused by
+name, and an archived cohort may be kept but not newly added. Removing a
+cohort with an in-progress exam attempt in it is refused with the exam
+named, exactly like a move. Unchecking closes the membership row
+(`left_at`); the student's attempts, cards and scores in that cohort stay
+as history and access ends.
+
+The primary is the home batch: a fresh session lands there, the legacy
+mirrors (`users.cohort_id`, the admin list filter, entitlement cohort)
+keep reading it, and moving the primary does **not** strip the other
+memberships — only the checklist removes one. Each membership carries its
+own semester pointer (`user_cohorts.semester_id`), so switching into MRCP
+never drags batch 61's semester along, and a URL naming 61's semester
+while acting in MRCP is refused.
+
+**Progress and results are separate per cohort** because they were always
+keyed that way: `attempt_items`, `pack_scores`, `score_buckets`, `cards`
+and exam attempts all carry `cohort_id` (and semester), and every read
+scopes to the active cohort. The same pack studied in 61 and in MRCP
+scores twice, independently. Content is likewise per cohort: publish
+MRCP material once, under the `mrcp` cohort, and both batches reach it by
+switching — no copies, no cross-batch reads.
+
+Schema: migration `0059_multi_cohort_memberships.sql` (fresh chain
+`0008`) drops the one-live-membership index and aligns the per-membership
+semester column. Apply it before or with the Worker; the code tolerates
+its absence (single-membership behaviour) but the checklist needs it.

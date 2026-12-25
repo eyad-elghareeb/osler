@@ -22,7 +22,12 @@
  * one" — in one file instead of spread across the routes.
  *
  * THE MODEL
- *   cohort   = a batch: the tenant and the membership unit. One per account.
+ *   cohort   = a batch (or a shared-content group, kind='group'): the tenant
+ *              and the membership unit. A student may hold several live
+ *              memberships — their batch plus groups an admin checked for
+ *              them (MRCP reached from 61 and 62) — with exactly one primary.
+ *              A request acts in ONE active cohort; switching is the
+ *              student's, adding is the admin's alone.
  *   semester = a content scope inside a batch (year 4 holds 7 and 8). A pointer
  *              on the user, a history in user_semesters, never a membership.
  *   shared   = the reserved cohort that owns instance-wide content.
@@ -194,6 +199,10 @@ export function inviteDecidesCohort(policy: AccessPolicy): boolean {
 export interface CohortMembership {
   cohortId: string;
   role: "student" | "teacher";
+  /** The home batch: where a fresh session lands and legacy mirrors point. */
+  isPrimary?: boolean;
+  /** The semester this student is in within THIS cohort, when known. */
+  semesterId?: string | null;
 }
 
 /** A privilege, bound to one batch or (with a null cohort) to all of them. */
@@ -206,7 +215,7 @@ export interface StaffGrant {
 export interface ReaderIdentity {
   kind: "account" | "guest" | "anonymous";
   userId: string | null;
-  /** Live memberships (left_at IS NULL). One per account on this schema. */
+  /** Live memberships (left_at IS NULL). Several per account since 0059. */
   memberships?: CohortMembership[];
   /** Live staff grants (revoked_at IS NULL). */
   grants?: StaffGrant[];
@@ -216,6 +225,10 @@ export interface ReaderIdentity {
   semesterId?: string | null;
   /** user_semesters — every semester they have been in, for looking back. */
   semesterHistory?: string[];
+  /** Which cohort each history semester belongs to, when the caller read it.
+   *  Lets the seam refuse a semester of batch 61 while acting in MRCP,
+   *  instead of resolving a scope whose writes would fail their FK. */
+  semesterCohorts?: Record<string, string>;
   /** The guest credential's `coh` and `sem` claims. */
   guestCohortId?: string | null;
   guestSemesterId?: string | null;
@@ -375,7 +388,8 @@ export function staffScope(identity: ReaderIdentity): StaffScope {
  *      the picker honest and the cache key correct.
  *   4. Staff → a global grant may read any batch and any semester; a grant on
  *      one batch may read all of that batch's semesters.
- *   5. A student → their one membership, and the semester the URL asks for if
+ *   5. A student → the membership the URL/session names (else the primary),
+ *      and the semester the URL asks for if
  *      it is in their history, otherwise their current one.
  *
  * `requested` values are what the URL said. They are validated, never trusted:
@@ -463,7 +477,10 @@ export function resolveCohortContext(input: {
   if (!memberships.length) return { ok: false, code: "no_membership" };
 
   const membership =
-    (requested ? memberships.find((m) => m.cohortId === requested) : null) ?? activeMembership ?? memberships[0];
+    (requested ? memberships.find((m) => m.cohortId === requested) : null)
+    ?? activeMembership
+    ?? memberships.find((m) => m.isPrimary)
+    ?? memberships[0];
   if (requested && membership.cohortId !== requested) return { ok: false, code: "cohort_forbidden" };
 
   // The semester the URL asks for has to be one this student was actually in.
@@ -471,8 +488,20 @@ export function resolveCohortContext(input: {
   const current = normalizeSemesterId(identity.semesterId);
   const history = [...new Set((identity.semesterHistory ?? []).map((s) => normalizeSemesterId(s)).filter((s): s is string => !!s))];
   if (current && !history.includes(current)) history.push(current);
-  const semesterId = requestedSemester ?? current;
+  // The semester being read belongs to the ACTIVE cohort: the membership's
+  // own pointer first, then the global pointer only when it is not known
+  // to belong to a different membership. Without this, switching into a
+  // group cohort (MRCP) would drag batch 61's semester along and every
+  // attempt written there would be tagged with a foreign semester.
+  const membershipSemester = normalizeSemesterId(membership.semesterId);
+  const globalBelongsElsewhere = current !== null
+    && memberships.some((m) => m.cohortId !== membership.cohortId && normalizeSemesterId(m.semesterId) === current);
+  const semesterId = requestedSemester ?? membershipSemester ?? (globalBelongsElsewhere ? null : current);
   if (requestedSemester && !history.includes(requestedSemester)) return { ok: false, code: "semester_forbidden" };
+  const requestedCohort = requestedSemester ? identity.semesterCohorts?.[requestedSemester] : undefined;
+  if (requestedSemester && requestedCohort && requestedCohort !== membership.cohortId) {
+    return { ok: false, code: "semester_forbidden" };
+  }
 
   return {
     ok: true,
