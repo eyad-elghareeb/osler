@@ -5,6 +5,7 @@
     "dev": "wrangler dev",
     "deploy": "node ../../scripts/verify-gemini-encryption-secret.mjs && node scripts/deploy.mjs",
     "build": "tsc",
+    "build:search-fold": "node scripts/build-search-fold.mjs",
     "db:migrate": "wrangler d1 migrations apply osler-cloud --remote",
     "db:migrate:local": "wrangler d1 migrations apply osler-cloud --local",
     "db:shard": "node scripts/shard-d1.mjs",

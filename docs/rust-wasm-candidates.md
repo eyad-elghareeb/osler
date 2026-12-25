@@ -1,7 +1,11 @@
 # Rust / WASM candidates (deferred)
 
-Status: **deferred, decision record only.** Nothing in this document is
-scheduled, and no migration has started. It records where Rust or
+Status: **deferred, decision record only — with one landed exception.**
+Section 4.2 (Arabic search tokenisation) graduated on 2026-12-25: the
+kernel is wired into batch indexing behind the `SEARCH_INDEX_WASM` Worker
+var (default off, TypeScript fallback per document; see that section).
+Nothing else in this document is scheduled, and no migration has started.
+It records where Rust or
 WebAssembly could plausibly help Osler later, what evidence would justify
 starting each piece, and what would make it a bad idea — so a future
 decision starts from measurements instead of enthusiasm.
@@ -153,11 +157,34 @@ document.
   180 -> 47 ms (3.8x). Per-query folding is already ~4 us, so the value
   is batch indexing only. The normaliser has not changed since
   2026-12-18, so the parity corpus still pins current behaviour.
-  **Not merged:** production wiring is unverified (wrangler
+  **Not merged then:** production wiring was unverified (wrangler
   `CompiledWasm` import, CI wasm32 build step, TS fallback flag per
-  section 2.6, repo parity tests, workerd-shaped timing). Next step is
-  that wiring behind a flag in the batch path only, keeping query
-  folding in TS; merge only if the workerd numbers hold.
+  section 2.6, repo parity tests, workerd-shaped timing).
+- **Wired (2026-12-25, `dev` base `5d82170f`):** the kernel now lives at
+  `cloudflare/worker/src/search-fold/kernel.rs` with the compiled
+  `search-fold.wasm` committed beside it (19,681 B raw / ~7.8 KB gzip;
+  rebuild with `npm run build:search-fold` in `cloudflare/worker`, one
+  rustc invocation, byte-reproducible — so deploys, CI and instance
+  updates need no Rust toolchain, and the file rides the core sync under
+  `cloudflare/worker/src`). The glue (`src/search-fold-wasm.ts`) imports
+  it as a `CompiledWasm` module — no `[[rules]]` block needed, which
+  matters because instance `wrangler.toml` files are protected from core
+  sync — instantiates lazily, and returns null on lone surrogates, a
+  refused module or a trap. `prepareDoc` in `search-index.ts` is the only
+  caller, and only when the Worker var `SEARCH_INDEX_WASM` is exactly
+  `"true"`; absent/`"false"` (the shipped default) and every null are the
+  TypeScript fold, so rollback is deleting one var. Query folding and
+  snippets stay in TypeScript. Parity is pinned in the worker suite
+  (`search-fold-wasm.test.ts`: hand cases + 20,000 deterministic fuzz
+  strings x 2 modes, exact equality, plus a flag-on refresh writing the
+  same rows TypeScript writes). Measured before/after with boundary
+  copying included, interleaved medians: Node 24 against the real repo
+  TypeScript, prepare-batch-40 (fold title + index body) 27.5 -> 5.9 ms
+  (4.7x), 1,000-doc pack 728 -> 191 ms (3.8x); in workerd (vitest pool,
+  two runs), batch-40 30.8/19.4 -> 8.3/5.6 ms (3.7x/3.5x), 1,000-doc pack
+  1,007/835 -> 294/148 ms (3.4x/5.7x). The win survived the boundary and
+  the runtime, so it merged dark: enabling it on an instance is setting
+  `SEARCH_INDEX_WASM = "true"` and redeploying the Worker.
 - **Risks:** normalisation is behaviour, not just speed — a subtle folding
   difference changes what students find. Golden-file parity over Arabic
   corpora is mandatory. Payload copying across the boundary can eat the
