@@ -1260,11 +1260,16 @@ async function refreshCategoryWithinDailyBudget(
       // category's documents in one hourly run is the same quota burn as
       // rebuilding it. What the cap defers stays dirty and the next pass
       // deletes the rest; the query-time publication check keeps withdrawn
-      // packs unsearchable in the meantime.
+      // packs unsearchable in the meantime. "Has the pass written anything"
+      // is measured on the shared ledger's total, as in syncPackDocs — not
+      // from this category's start, or a ledger an earlier category already
+      // spent would still let every later category delete one batch past
+      // the cap. Only a pass that has written nothing at all deletes a
+      // batch anyway, so a cap smaller than a batch still makes progress.
       let remainingDocs = 0;
       for (const row of indexed.results ?? []) {
         const budgetDocs = Math.floor(Math.max(0, writeWall - (ledger.rowsWritten ?? 0)) / DOC_DELETE_ESTIMATE);
-        if (budgetDocs <= 0 && (ledger.rowsWritten ?? 0) > writtenAtStart) {
+        if (budgetDocs <= 0 && (ledger.rowsWritten ?? 0) > 0) {
           remainingDocs += Number(row.n ?? 0);
           continue;
         }
@@ -1384,7 +1389,10 @@ async function refreshCategoryWithinDailyBudget(
       // by the same write cap, because an orphan backlog is still billed
       // rows. A deferred orphan keeps the category dirty (partial below),
       // and the next pass reaches it after diffing the published packs to
-      // zero writes.
+      // zero writes. The spent check reads the shared ledger's total, as
+      // in syncPackDocs and the missing-manifest path above: a pass an
+      // earlier category already spent deletes nothing here, and only a
+      // pass that has written nothing at all gets one batch of progress.
       const indexed = await db
         .prepare(`SELECT pack_uid, COUNT(*) AS n FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ? GROUP BY pack_uid`)
         .bind(cohort, ...semesterBinds, category)
@@ -1392,7 +1400,7 @@ async function refreshCategoryWithinDailyBudget(
       for (const row of indexed.results ?? []) {
         if (seen.has(row.pack_uid)) continue;
         const budgetDocs = Math.floor(Math.max(0, writeWall - (ledger.rowsWritten ?? 0)) / DOC_DELETE_ESTIMATE);
-        if (budgetDocs <= 0 && (ledger.rowsWritten ?? 0) > writtenAtStart) {
+        if (budgetDocs <= 0 && (ledger.rowsWritten ?? 0) > 0) {
           result.complete = false;
           continue;
         }
