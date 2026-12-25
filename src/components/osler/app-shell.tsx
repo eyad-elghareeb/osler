@@ -49,6 +49,7 @@ import {
 import { useOslerTheme } from "./theme-provider";
 import { useI18n } from "./i18n-provider";
 import { MobileTabBar } from "./mobile-tab-bar";
+import { CohortSwitcher } from "./cohort-switcher";
 import { useImmersiveMode } from "./immersive-mode";
 import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
 import { useScrollMemory } from "@/hooks/use-scroll-memory";
@@ -698,6 +699,9 @@ export function AppShell({ children }: AppShellProps) {
 
           {/* Right section: admin shortcut + cloud sync + PWA + user menu */}
           <div className="flex items-center gap-2 shrink-0">
+            {/* Active cohort — only for students an admin checked into
+                several cohorts; renders nothing for everyone else. */}
+            {cloudSession && <CohortSwitcher />}
             {/* Admin panel shortcut — only surfaced to admins/content admins.
              * Access itself is enforced by the admin route guard + the
              * Worker's role checks on every /v1/admin endpoint; this button
@@ -1182,6 +1186,8 @@ function MobileScrollAwayBar({
             </div>
           </div>
         </button>
+
+        {cloudSession && <CohortSwitcher variant="mobile" />}
 
         {/* Search — opens the mobile search sheet. No aria-label: the
             visible placeholder text names the button (an aria-label here
