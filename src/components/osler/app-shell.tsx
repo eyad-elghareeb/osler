@@ -49,7 +49,7 @@ import {
 import { useOslerTheme } from "./theme-provider";
 import { useI18n } from "./i18n-provider";
 import { MobileTabBar } from "./mobile-tab-bar";
-import { CohortSwitcher } from "./cohort-switcher";
+import { CohortMenuSection } from "./cohort-switcher";
 import { useImmersiveMode } from "./immersive-mode";
 import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
 import { useScrollMemory } from "@/hooks/use-scroll-memory";
@@ -699,9 +699,6 @@ export function AppShell({ children }: AppShellProps) {
 
           {/* Right section: admin shortcut + cloud sync + PWA + user menu */}
           <div className="flex items-center gap-2 shrink-0">
-            {/* Active cohort — only for students an admin checked into
-                several cohorts; renders nothing for everyone else. */}
-            {cloudSession && <CohortSwitcher />}
             {/* Admin panel shortcut — only surfaced to admins/content admins.
              * Access itself is enforced by the admin route guard + the
              * Worker's role checks on every /v1/admin endpoint; this button
@@ -979,7 +976,7 @@ function UserMenu({
       <DropdownMenuTrigger asChild>
         <button
           aria-label={`${t("nav.profile")} (${initials})${unread > 0 ? ` — ${unread} ${t("nav.notifications")}` : ""}`}
-          className="relative flex items-center gap-2 h-9 px-2 rounded-md hover:bg-muted/60 transition-colors shrink-0"
+          className="relative flex items-center justify-center gap-1.5 h-10 min-w-11 px-2 rounded-md hover:bg-muted/60 transition-colors shrink-0"
         >
           <div aria-hidden="true" className="size-7 rounded-full bg-gradient-to-br from-primary/80 to-primary/40 flex items-center justify-center text-xs font-semibold text-primary-foreground">
             {initials}
@@ -995,13 +992,14 @@ function UserMenu({
           {!hideChevron && <ChevronDown className="size-3.5 text-muted-foreground" />}
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
+      <DropdownMenuContent align="end" className="w-64 max-w-[calc(100vw-1rem)]">
         <DropdownMenuLabel className="flex flex-col gap-0.5">
           <span className="text-sm font-medium">{cloudSession?.user.displayName || username || "User"}</span>
           <span className="text-xs text-muted-foreground font-normal">
             {cloudSession ? `${cloudSession.user.email || `@${cloudSession.user.username}`} · ${cloudSession.user.role}` : t("nav.localSession")}
           </span>
         </DropdownMenuLabel>
+        {cloudSession && <CohortMenuSection />}
         <DropdownMenuSeparator />
         {/* preventDefault keeps the menu from stealing focus back when the
             dialog opens in the same tick (Radix closes the menu on select). */}
@@ -1188,8 +1186,6 @@ function MobileScrollAwayBar({
             </div>
           </div>
         </button>
-
-        {cloudSession && <CohortSwitcher variant="mobile" />}
 
         {/* Search — opens the mobile search sheet. No aria-label: the
             visible placeholder text names the button (an aria-label here
