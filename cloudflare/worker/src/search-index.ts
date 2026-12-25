@@ -1442,30 +1442,22 @@ async function refreshCategoryWithinDailyBudget(
       await writeState(db, cohort, semester, category, nowMs, Number(finalCount?.n ?? 0), null, false, version, result.cappedPacks, ledger, packs.map((pack) => pack.uid));
     } else {
       // Partial: what landed is real, but the category is still stale and the
-      // last complete index time is the honest one to report. The count is
-      // recounted after the writes, so it is what actually landed — the
-      // stuck-at-zero count was how the unbounded rebuild hid its progress.
-      const landed = await db
-        .prepare(`SELECT COUNT(*) AS n FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ?`)
-        .bind(cohort, ...semesterBinds, category)
-        .first<{ n: number }>()
-        .catch(() => null);
-      await writeState(db, cohort, semester, category, previous?.indexed_at ?? null, Number(landed?.n ?? previous?.doc_count ?? 0), "partial", true, previous?.content_version ?? version, result.cappedPacks, ledger, packs.map((pack) => pack.uid));
+      // last complete index time is the honest one to report. No recount
+      // here: COUNT(*) over the slice bills doc_count rows read (~7.8k on
+      // the trial qbank slice) every hour a category stays dirty, which on
+      // the free op budget is forever for >~31 packs. The previous count
+      // is the honest partial figure; the complete pass recounts.
+      await writeState(db, cohort, semester, category, previous?.indexed_at ?? null, Number(previous?.doc_count ?? 0), "partial", true, previous?.content_version ?? version, result.cappedPacks, ledger, packs.map((pack) => pack.uid));
     }
     result.rowsWritten = (ledger.rowsWritten ?? 0) - writtenAtStart;
     return result;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     // The rows that landed are still there, and the next pass diffs against
-    // them. Keep the last complete time, recount what is actually indexed
-    // (falling back to the previous count only if even the recount fails),
-    // record why this pass did not finish, and stay dirty.
-    const landed = await db
-      .prepare(`SELECT COUNT(*) AS n FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ?`)
-      .bind(cohort, ...semesterBinds, category)
-      .first<{ n: number }>()
-      .catch(() => null);
-    await writeState(db, cohort, semester, category, previous?.indexed_at ?? null, Number(landed?.n ?? previous?.doc_count ?? 0), message, true, previous?.content_version ?? null, Number(previous?.capped_packs ?? 0), ledger).catch(() => {});
+    // them. Keep the last complete time and count (a recount bills the
+    // whole slice in rows read), record why this pass did not finish, and
+    // stay dirty.
+    await writeState(db, cohort, semester, category, previous?.indexed_at ?? null, Number(previous?.doc_count ?? 0), message, true, previous?.content_version ?? null, Number(previous?.capped_packs ?? 0), ledger).catch(() => {});
     return { ...result, complete: false, error: message, rowsWritten: (ledger.rowsWritten ?? 0) - writtenAtStart };
   }
 }
