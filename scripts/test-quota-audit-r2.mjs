@@ -3,6 +3,7 @@
  *
  * Two client-side burns, source-level like the rest of this repo's
  * frontend guards:
+ * CLAIM: source: qbank-studio/index.tsx and notifications.ts contain the unchanged-payload skip and the account-fetch throttle guards named below.
  * 1. Exam autosave PUT the identical answers every 20s while the student
  *    sat thinking (plus a force-send per hide/pagehide/beforeunload) —
  *    each a Worker request and a billed D1 row write. An unchanged
@@ -13,6 +14,8 @@
  *    throttled to a minute. Both account reads share that throttle now.
  */
 import { readFileSync } from "node:fs";
+
+const CLAIM = "source: qbank-studio/index.tsx and notifications.ts contain the unchanged-payload skip and account-fetch throttle guards";
 
 const failures = [];
 const qbank = readFileSync("src/components/osler/qbank-studio/index.tsx", "utf8");
