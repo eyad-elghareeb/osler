@@ -15,6 +15,8 @@ import { GEMINI_ENDPOINTS, geminiEndpointAllowed } from "../ai-policy";
 // Source as text, the same way media-token-scope.test.ts reads it: these are
 // properties of the call site, not of a runtime import.
 import indexSource from "../index.ts?raw";
+import decisionsSource from "../ai-decisions.ts?raw";
+import aiWorkerSource from "../../../ai-worker/src/index.ts?raw";
 
 describe("webhook dispatch does not follow redirects", () => {
   it("passes redirect: \"manual\" to the hook fetch", () => {
@@ -67,22 +69,25 @@ describe("the Gemini proxy endpoint is an allowlist", () => {
     }
   });
 
-  it("routes decisions to its own POST path, not the models list", () => {
-    // The allowlist alone does not reach the upstream: the route's POST guard
-    // decides which endpoints are forwarded and everything else falls into the
+  it("routes decisions to the gateway grading handler, not the models list", () => {
+    // The allowlist alone does not reach the upstream: the route decides
+    // which endpoints are forwarded and everything else falls into the
     // GET /models branch. `decisions` sat on the allowlist while that guard
-    // still excluded it, so a decisions call came back as a model list.
-    expect(indexSource).toContain(
-      "/^(generateContent|streamGenerateContent|countTokens|decisions)$/.test(endpoint)",
-    );
-    expect(indexSource).toContain("`${gatewayBase}/decisions`");
+    // still excluded it, so a decisions call came back as a model list. It
+    // now leaves the proxy entirely, into the admin-configured decisions
+    // feature (funding, caps, ledger), before the models branch can see it.
+    expect(indexSource).toContain('body.endpoint === "decisions"');
+    expect(indexSource).toContain("handleDecisionsGrading({");
+    expect(decisionsSource).toContain('callAiWorker(env, "/decisions"');
   });
 
   it("pins the decisions model server-side, since the body names it", () => {
     // The model regex guards `body.model`, but a decisions call names its
-    // model inside `body.body`, where the regex never looks. The proxy
-    // overwrites it, so the reachable model is the one the app grades with.
-    expect(indexSource).toContain('model: "gemini-decision-2"');
+    // model inside `body.body`, where the regex never looks. The AI worker
+    // overwrites it with the admin-configured catalog model's own name, so
+    // the reachable model is the one the admin chose for grading.
+    expect(aiWorkerSource).toContain("model: entry.model");
+    expect(decisionsSource).toContain('featureConfig(settings, "decisions")');
   });
 
   it("is the check the route actually uses", () => {

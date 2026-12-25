@@ -18,14 +18,17 @@
 
 import {
   callAiWorker,
+  instanceProviders,
   planAccessFor,
   recordVoiceUsage,
+  studentProviders,
   type AiRouteCtx,
 } from "./ai";
 import { voiceLimitsForPlan } from "./entitlements";
 import {
   DEFAULT_VOICE,
   capWindows,
+  effectiveFeature,
   fromMicroUsd,
   readAiSettings,
   toMicroUsd,
@@ -131,48 +134,51 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
 
   if (!voice.enabled) return ctx.json({ error: "Voice is turned off on this instance", code: "voice_off" }, 403, origin, log);
 
-  const body = await ctx.readJson(request);
-  const requestedModel = typeof body?.model === "string" ? body.model.trim() : "";
+  // The body may still carry a student's local model pick; it is read and
+  // ignored. The admin chooses the voice model per instance, whoever pays -
+  // a student-funded session on a different model than the admin configured
+  // is how the panel's model, rate and budget stop describing what runs.
+  await ctx.readJson(request).catch(() => null);
 
-  // ── Who pays, and therefore which provider ──
+  // ── Who pays ──
   //
-  // The instance pays for the model the admin configured, so the provider is
-  // that model's provider - not a fixed one. If the instance has no key for it,
-  // the only fallback is the student's own Google key in the legacy column,
-  // which can only fund a Google session. Anything else is off, rather than
-  // quietly running a different provider than the one the admin selected.
-  const adminProvider = (voice.model.split("/")[0] || "google").trim();
-  const instanceKeyed = await instanceHasProvider(env, adminProvider);
-  let funding: Funding;
-  let model: string;
-  let legacyKey: string | null = null;
-  if (instanceKeyed) {
-    funding = "instance";
-    // A student's local pick must not move the instance's bill onto another
-    // model; the admin's choice wins whenever the instance pays.
-    model = voice.model;
-  } else if (adminProvider === "google" || requestedModel.startsWith("google/")) {
-    legacyKey = await legacyGeminiKey(env, userId);
-    if (!legacyKey) {
-      return ctx.json(
-        { error: "Voice is not available for this account", code: "ai_off", canAddKey: false },
-        403,
-        origin,
-        log,
-      );
-    }
-    // The student's own key, the student's own model.
-    funding = "student";
-    model = requestedModel || voice.model;
-  } else {
+  // The owner's order, the same as every other AI feature: the student's own
+  // key first (a gateway key for the model's provider, or the legacy Gemini
+  // column for a Google model), then the instance's key, then off. Voice
+  // used to run instance-first with the legacy column as a last resort,
+  // which spent the instance's money for students who had brought their own.
+  // The model is the admin's either way, so the provider is that model's
+  // provider - never a fixed one, and never silently another provider than
+  // the one the admin selected.
+  const model = voice.model;
+  const provider = (model.split("/")[0] || "google").trim();
+  const [student, instance, legacy] = await Promise.all([
+    studentProviders(env, userId).catch(() => [] as string[]),
+    instanceProviders(env).catch(() => [] as string[]),
+    provider === "google" ? legacyGeminiKey(env, userId) : Promise.resolve(null),
+  ]);
+  const effective = effectiveFeature({
+    settings,
+    feature: "voice",
+    kind: "voice",
+    enabled: true,
+    model,
+    studentProviders: student,
+    instanceProviders: instance,
+    hasLegacyGeminiKey: !!legacy,
+  });
+  if (effective.funding === "off") {
     return ctx.json(
-      { error: "Voice is not available for this account", code: "ai_off", canAddKey: false },
+      { error: "Voice is not available for this account", code: "ai_off", canAddKey: true },
       403,
       origin,
       log,
     );
   }
-  const provider = (model.split("/")[0] || "google").trim();
+  const funding: Funding = effective.funding;
+  // The legacy plaintext only travels when it is the key being spent; a
+  // gateway student key and the instance key are resolved in the AI worker.
+  const legacyKey = effective.source === "legacy_student_key" ? legacy : null;
 
   if (!(await ctx.rateLimitUser(userId, "ai:voice"))) {
     return ctx.json({ error: "Too many voice sessions" }, 429, origin, log);
@@ -418,16 +424,6 @@ async function closeSession(ctx: AiRouteCtx, id: string): Promise<Response> {
   recordVoiceUsage(ctx, funding, userId, { durationMs, costUsd: fromMicroUsd(costMicros) });
 
   return ctx.json({ ok: true, durationMs, costUsd: fromMicroUsd(costMicros), funding }, 200, origin, log);
-}
-
-/** Whether the instance holds its own Google key, read from the router, which
- *  owns the rows. A null binding answers false, which turns voice off rather
- *  than guessing. */
-async function instanceHasProvider(env: any, provider: string): Promise<boolean> {
-  const response = await callAiWorker(env, "/keys/instance");
-  if (!response?.ok) return false;
-  const body = (await response.json().catch(() => null)) as { providers?: unknown } | null;
-  return Array.isArray(body?.providers) && body.providers.includes(provider);
 }
 
 /** The pre-router key column. Decrypted here because the column is in this

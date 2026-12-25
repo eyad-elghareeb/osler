@@ -213,6 +213,7 @@ import { QBANK_STATS_MAX_BATCH, sanitizeStatsId, writeQuestionStats } from "./qu
 import { RATE_LIMIT_MAX, type RateLimitBucket } from "./rate-buckets";
 import { handleVoiceRoutes } from "./voice";
 import { callAiWorker, handleAiRoutes, resetAiKeyCaches, type AiRouteCtx } from "./ai";
+import { handleDecisionsGrading } from "./ai-decisions";
 import {
   isStagedKey,
   dedupeStagedKeys,
@@ -4306,9 +4307,15 @@ export default {
         }
         const row = await env.DB.prepare("SELECT gemini_api_key, gemini_model, gemini_max_wait FROM users WHERE id = ?").bind(session.user.id).first<any>();
         const decryptedKey = row?.gemini_api_key ? await decryptField(row.gemini_api_key, env.GEMINI_ENCRYPTION_KEY) : null;
-        if (!decryptedKey) return json({ error: "No Gemini API key saved" }, 400, origin, log);
         const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
+        // Decisions grading is the one endpoint that no longer requires the
+        // student's own key: it is an admin-configured AI feature funded
+        // student-key-first, then by the instance, through the gateway
+        // (ai-decisions.ts). Every other endpoint here still spends the
+        // caller's own quota and still refuses without their key.
+        const decisionsEndpoint = geminiEndpointAllowed(body.endpoint) && body.endpoint === "decisions";
+        if (!decryptedKey && !decisionsEndpoint) return json({ error: "No Gemini API key saved" }, 400, origin, log);
         // The endpoint is interpolated into the upstream URL (`models/<m>:<endpoint>`),
         // so it is an allowlist, not free text: an unchecked value lets a caller
         // aim the instance's fetch (and their own key) at any path on the gateway
@@ -4332,6 +4339,27 @@ export default {
         } catch {
           return json({ error: "The configured AI gateway URL must be an https URL" }, 500, origin, log);
         }
+        if (decisionsEndpoint) {
+          const response = await handleDecisionsGrading({
+            env,
+            userId: String(session.user.id),
+            settings: readAiSettings(cfg),
+            body: body.body,
+            legacyKey: decryptedKey,
+            gatewayBase,
+            origin,
+            log,
+            json,
+            readDailyCounter,
+            sumDailyCounters,
+            bumpDailyCounter,
+            waitUntil: (promise) => ctx.waitUntil(promise),
+          });
+          // Same response hardening as every other proxy answer.
+          const headers = new Headers(response.headers);
+          for (const [name, value] of Object.entries({ ...cors(origin), ...SECURITY_HEADERS })) headers.set(name, String(value));
+          return new Response(response.body, { status: response.status, headers });
+        }
         // The user's max-wait setting is an IDLE timeout on the client, so the
         // server's ceiling has to be much longer than it or a healthy long
         // answer gets cut mid-stream: 4x the idle window, floored at 60s and
@@ -4350,29 +4378,17 @@ export default {
         const streamQuery = endpoint === "streamGenerateContent" ? "?alt=sse" : "";
         const upstreamHeaders = {
           "content-type": "application/json",
-          "x-goog-api-key": decryptedKey,
+          // Non-null here: the no-key refusal above covers every endpoint
+          // that reaches this point (decisions returned earlier).
+          "x-goog-api-key": decryptedKey as string,
         };
-        if (!/^(generateContent|streamGenerateContent|countTokens|decisions)$/.test(endpoint)) {
+        if (!/^(generateContent|streamGenerateContent|countTokens)$/.test(endpoint)) {
           const r = await upstream(`${gatewayBase}/models`, { method: "GET", headers: upstreamHeaders });
           if (!r) return json({ error: "Gemini request timed out" }, 504, origin, log);
           return new Response(r.body, { status: r.status, headers: { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });
         }
-        // The Decisions API names the model in the body and lives at its own
-        // path, so it is built here rather than through `models/{model}:verb`.
-        // Everything else - the key, the timeout, the passthrough - is the
-        // same, and the caller's body is forwarded verbatim either way.
-        const url2 = endpoint === "decisions"
-          ? `${gatewayBase}/decisions`
-          : `${gatewayBase}/models/${model}:${endpoint}${streamQuery}`;
-        // The Decisions API names its model in the body, so the model regex
-        // above never sees it. Pin it server-side, the same way the endpoint
-        // is an allowlist: a caller may reach exactly the one decisions model
-        // this app grades with, not any present or future variant their key
-        // happens to unlock. The call spends the caller's own quota either
-        // way; this keeps the reachable upstream surface deliberate.
-        const upstreamBody = endpoint === "decisions" && body.body && typeof body.body === "object" && !Array.isArray(body.body)
-          ? { ...body.body, model: "gemini-decision-2" }
-          : (body.body ?? {});
+        const url2 = `${gatewayBase}/models/${model}:${endpoint}${streamQuery}`;
+        const upstreamBody = body.body ?? {};
         const r = await upstream(url2, { method: "POST", headers: upstreamHeaders, body: JSON.stringify(upstreamBody) });
         if (!r) return json({ error: "Gemini request timed out" }, 504, origin, log);
         return new Response(r.body, { status: r.status, headers: { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });

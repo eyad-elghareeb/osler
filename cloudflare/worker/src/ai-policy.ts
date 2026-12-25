@@ -158,8 +158,75 @@ export interface AiSettings {
 
 /** The features the app actually calls. A name that is not here is refused
  *  rather than invented, so a typo in a client cannot become a model bill. */
-export const AI_FEATURES = ["tutor", "explain", "grade", "osce", "admin"] as const;
+export const AI_FEATURES = ["tutor", "explain", "grade", "osce", "admin", "decisions"] as const;
 export type AiFeature = (typeof AI_FEATURES)[number];
+
+/** What a feature's model must be able to do. `decisions` (written-answer
+ *  grading) is the one non-chat feature: its model returns calibrated
+ *  probabilities from a decisions endpoint and cannot chat, and no chat model
+ *  can answer it. The kind is what stops either being configured for the
+ *  other's job - at save time (validateAiConfig), not at call time. */
+export type AiModelKind = "chat" | "decision";
+export const FEATURE_KIND: Record<AiFeature, AiModelKind> = {
+  tutor: "chat",
+  explain: "chat",
+  grade: "chat",
+  osce: "chat",
+  admin: "chat",
+  decisions: "decision",
+};
+
+/** The model catalog, mirrored from cloudflare/ai-worker/src/catalog.ts.
+ *
+ *  The AI worker owns the real catalog (prices, context, provider shapes);
+ *  this worker cannot import it (its tsconfig rootDir is its own src, and the
+ *  two are separate deployables), but it must be able to refuse a model id
+ *  that does not exist - or exists for the wrong kind of feature - when an
+ *  admin saves the config, instead of saving it happily and failing every
+ *  call afterwards. So the ids, providers and kinds are mirrored here, and a
+ *  test (ai-admin-polish.test.ts) asserts the mirror and the catalog agree,
+ *  so the two cannot drift apart silently. Prices are deliberately absent:
+ *  the AI worker prices every call it makes and reports the cost back; the
+ *  one exception is a decisions call made directly on a student's legacy key
+ *  when no AI worker is bound, which is student-funded and needs a price only
+ *  for the student's own usage row - `priceIn`/`priceOut` carry just enough
+ *  for that. */
+export interface AiCatalogModel {
+  id: string;
+  provider: string;
+  kind: AiModelKind;
+  priceIn: number;
+  priceOut: number;
+}
+export const AI_MODEL_CATALOG: readonly AiCatalogModel[] = [
+  { id: "deepseek/deepseek-flash", provider: "deepseek", kind: "chat", priceIn: 0.15, priceOut: 0.6 },
+  { id: "deepseek/deepseek-v4-pro", provider: "deepseek", kind: "chat", priceIn: 0.66, priceOut: 1.98 },
+  { id: "openai/gpt-6-luna", provider: "openai", kind: "chat", priceIn: 0.1, priceOut: 0.5 },
+  { id: "google/gemini-3.5-flash-lite", provider: "google", kind: "chat", priceIn: 0.3, priceOut: 2.5 },
+  { id: "google/gemini-decision-2", provider: "google", kind: "decision", priceIn: 0.1, priceOut: 0 },
+  { id: "workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1214", provider: "workers-ai", kind: "chat", priceIn: 0.3, priceOut: 1.2 },
+];
+
+/** Providers a key may point at, mirrored from the AI worker's
+ *  SUPPORTED_PROVIDERS (same drift test). */
+export const AI_PROVIDERS: readonly string[] = ["deepseek", "openai", "google", "workers-ai"];
+
+/** Live voice models, mirrored from cloudflare/ai-worker/src/voice.ts
+ *  VOICE_CATALOG (same drift test): an admin saving a voice model the AI
+ *  worker cannot mint is refused at save time like any other bad model. */
+export const AI_VOICE_MODELS: readonly { id: string; provider: string }[] = [
+  { id: "google/gemini-4-live", provider: "google" },
+  { id: "google/gemini-4-live-translate", provider: "google" },
+  { id: "google/gemini-3.8-live", provider: "google" },
+  { id: "google/gemini-3.8-live-extended-thinking", provider: "google" },
+  { id: "google/gemini-3.1-flash-live-preview", provider: "google" },
+  { id: "google/gemini-2.5-flash-native-audio-preview-12-2025", provider: "google" },
+  { id: "openai/gpt-live-1.2", provider: "openai" },
+];
+
+export function catalogModel(id: string): AiCatalogModel | null {
+  return AI_MODEL_CATALOG.find((entry) => entry.id === id) ?? null;
+}
 
 /** Sized against Gemini Flash-Lite's published prices: an explanation is
  *  roughly $0.0004, so a dollar a day per student was ~1,250 explanations. The owner
@@ -179,6 +246,11 @@ export const DEFAULT_FEATURES: Record<string, AiFeatureConfig> = {
   // expensive in input tokens, so it runs on the cheapest model that can call
   // tools, with a small output cap. A long answer here is a bug.
   admin: { enabled: true, model: "google/gemini-3.5-flash-lite", maxTokens: 1_024, temperature: 0.2, cache: false },
+  // Written-answer grading on the Decisions API. Admin-configurable like every
+  // other feature, restricted to kind=decision catalog models; it grades
+  // through the gateway funding rules (student key first, then the
+  // instance's) rather than the student's legacy key alone.
+  decisions: { enabled: true, model: "google/gemini-decision-2", maxTokens: 0, temperature: 0, cache: false },
 };
 
 export const DEFAULT_STUDENT_KEY_RATE_LIMIT = 20;
@@ -509,4 +581,307 @@ export const GEMINI_ENDPOINTS = [
  *  fragment, a query, an absolute URL, a prototype key — is refused. */
 export function geminiEndpointAllowed(endpoint: unknown): endpoint is (typeof GEMINI_ENDPOINTS)[number] {
   return typeof endpoint === "string" && (GEMINI_ENDPOINTS as readonly string[]).includes(endpoint);
+}
+
+/* ── Saving the config: refuse what cannot run ─────────────────────────── */
+
+/** Validate the `ai` section of an instance config document before it is
+ *  stored. `readAiSettings` stays tolerant (a config stored before this check
+ *  existed must still load), but a save is the moment an admin can be told:
+ *  a model id that is not in the catalog, a chat model chosen for Decisions
+ *  grading (or a decision model for chat), a fallback chain naming unknown or
+ *  wrong-kind models, an unknown provider, an unknown feature name. Every one
+ *  of those used to save cleanly and fail at call time, in front of a student.
+ *
+ *  Only fields that are present are checked: the section is partial by design
+ *  (an absent feature takes its default), so `{}` and a section that only
+ *  sets caps are both valid. What is deliberately NOT checked: that a
+ *  feature's provider appears in `providers`. The admin screen lets those two
+ *  be set independently (a provider open only to student keys is a real
+ *  configuration), so refusing the combination would break saves that work
+ *  today; the funding rules report such a feature's source instead. */
+export function validateAiConfig(raw: unknown): { ok: true } | { ok: false; errors: string[] } {
+  const errors: string[] = [];
+  if (raw === undefined || raw === null) return { ok: true };
+  if (typeof raw !== "object" || Array.isArray(raw)) return { ok: false, errors: ["ai must be an object"] };
+  const ai = raw as Record<string, unknown>;
+
+  const providerList = (field: string, value: unknown): void => {
+    if (value === undefined) return;
+    if (!Array.isArray(value)) {
+      errors.push(`ai.${field} must be a list of provider ids`);
+      return;
+    }
+    const seen = new Set<string>();
+    for (const entry of value) {
+      if (typeof entry !== "string" || !AI_PROVIDERS.includes(entry)) {
+        errors.push(`ai.${field}: unknown provider ${JSON.stringify(entry)} (known: ${AI_PROVIDERS.join(", ")})`);
+      } else if (seen.has(entry)) {
+        errors.push(`ai.${field}: provider ${entry} is listed twice`);
+      }
+      if (typeof entry === "string") seen.add(entry);
+    }
+  };
+  providerList("providers", ai.providers);
+  providerList("studentKeyProviders", ai.studentKeyProviders);
+
+  const modelFor = (where: string, kind: AiModelKind, value: unknown): string | null => {
+    if (typeof value !== "string" || !value.trim()) {
+      errors.push(`${where} must be a model id like "google/gemini-3.5-flash-lite"`);
+      return null;
+    }
+    const id = value.trim();
+    const entry = catalogModel(id);
+    if (!entry) {
+      const known = AI_MODEL_CATALOG.filter((m) => m.kind === kind).map((m) => m.id).join(", ");
+      errors.push(`${where}: unknown model "${id}" (known ${kind} models: ${known})`);
+      return null;
+    }
+    if (entry.kind !== kind) {
+      errors.push(
+        kind === "decision"
+          ? `${where}: "${id}" is a chat model and cannot grade on the Decisions API; pick a decision model`
+          : `${where}: "${id}" is a decision model and cannot chat; pick a chat model`,
+      );
+      return null;
+    }
+    return id;
+  };
+
+  if (ai.features !== undefined) {
+    if (!ai.features || typeof ai.features !== "object" || Array.isArray(ai.features)) {
+      errors.push("ai.features must be an object keyed by feature name");
+    } else {
+      for (const [name, rawFeature] of Object.entries(ai.features as Record<string, unknown>)) {
+        if (!(AI_FEATURES as readonly string[]).includes(name)) {
+          errors.push(`ai.features.${name}: unknown feature (known: ${AI_FEATURES.join(", ")})`);
+          continue;
+        }
+        if (!rawFeature || typeof rawFeature !== "object" || Array.isArray(rawFeature)) {
+          errors.push(`ai.features.${name} must be an object`);
+          continue;
+        }
+        const feature = rawFeature as Record<string, unknown>;
+        const kind = FEATURE_KIND[name as AiFeature];
+        const primary = feature.model === undefined ? null : modelFor(`ai.features.${name}.model`, kind, feature.model);
+        if (feature.fallback !== undefined) {
+          if (!Array.isArray(feature.fallback)) {
+            errors.push(`ai.features.${name}.fallback must be a list of model ids`);
+          } else {
+            if (feature.fallback.length > 4) {
+              errors.push(`ai.features.${name}.fallback: at most 4 fallback models`);
+            }
+            const seen = new Set<string>(primary ? [primary] : []);
+            feature.fallback.forEach((entry, index) => {
+              const id = modelFor(`ai.features.${name}.fallback[${index}]`, kind, entry);
+              if (!id) return;
+              if (seen.has(id)) {
+                errors.push(`ai.features.${name}.fallback: "${id}" repeats the primary model or an earlier fallback`);
+              }
+              seen.add(id);
+            });
+          }
+        }
+        if (feature.enabled !== undefined && typeof feature.enabled !== "boolean") {
+          errors.push(`ai.features.${name}.enabled must be true or false`);
+        }
+      }
+    }
+  }
+
+  if (ai.voice !== undefined) {
+    if (!ai.voice || typeof ai.voice !== "object" || Array.isArray(ai.voice)) {
+      errors.push("ai.voice must be an object");
+    } else {
+      const voice = ai.voice as Record<string, unknown>;
+      if (voice.model !== undefined) {
+        const id = typeof voice.model === "string" ? voice.model.trim() : "";
+        if (!AI_VOICE_MODELS.some((entry) => entry.id === id)) {
+          errors.push(
+            `ai.voice.model: unknown voice model ${JSON.stringify(voice.model)} (known: ${AI_VOICE_MODELS.map((m) => m.id).join(", ")})`,
+          );
+        }
+      }
+      if (voice.enabled !== undefined && typeof voice.enabled !== "boolean") {
+        errors.push("ai.voice.enabled must be true or false");
+      }
+    }
+  }
+
+  // Money fields: a negative cap or allowance is never what an admin meant,
+  // and readAiSettings would silently swap it for a default, so the saved
+  // number and the enforced number would disagree. Null/empty stays "no cap".
+  const moneyField = (where: string, value: unknown): void => {
+    if (value === undefined || value === null || value === "") return;
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+      errors.push(`${where} must be a number of dollars, or empty for no cap`);
+    }
+  };
+  if (ai.caps !== undefined) {
+    if (!ai.caps || typeof ai.caps !== "object" || Array.isArray(ai.caps)) {
+      errors.push("ai.caps must be an object");
+    } else {
+      const caps = ai.caps as Record<string, unknown>;
+      moneyField("ai.caps.instanceUsdPerDay", caps.instanceUsdPerDay);
+      moneyField("ai.caps.instanceUsdPerMonth", caps.instanceUsdPerMonth);
+      moneyField("ai.caps.studentUsdPerDay", caps.studentUsdPerDay);
+    }
+  }
+  if (ai.defaultAllowance !== undefined) {
+    if (!ai.defaultAllowance || typeof ai.defaultAllowance !== "object" || Array.isArray(ai.defaultAllowance)) {
+      errors.push("ai.defaultAllowance must be an object");
+    } else {
+      const allowance = ai.defaultAllowance as Record<string, unknown>;
+      moneyField("ai.defaultAllowance.usdPerDay", allowance.usdPerDay);
+      if (
+        allowance.tokensPerDay !== undefined &&
+        (typeof allowance.tokensPerDay !== "number" || !Number.isFinite(allowance.tokensPerDay) || allowance.tokensPerDay < 0)
+      ) {
+        errors.push("ai.defaultAllowance.tokensPerDay must be a number of tokens");
+      }
+    }
+  }
+
+  if (ai.gateway !== undefined && ai.gateway !== null) {
+    const gateway = ai.gateway as Record<string, unknown>;
+    if (
+      typeof ai.gateway !== "object" ||
+      Array.isArray(ai.gateway) ||
+      typeof gateway.accountId !== "string" ||
+      typeof gateway.id !== "string"
+    ) {
+      errors.push("ai.gateway must be null or { accountId, id }");
+    }
+  }
+
+  return errors.length ? { ok: false, errors } : { ok: true };
+}
+
+/* ── The effective model and who pays, per feature ─────────────────────── */
+
+/** Where a feature's next call would be funded from, in the owner's order:
+ *  the student's own key first, then the instance's. `legacy_student_key` is
+ *  the pre-gateway Gemini column, which can only fund a Google model. */
+export type FundingSource = "student_key" | "legacy_student_key" | "instance_key" | "none";
+
+export interface EffectiveFeature {
+  feature: string;
+  kind: AiModelKind | "voice";
+  enabled: boolean;
+  /** The model the admin configured (or the default), `provider/model`. */
+  model: string;
+  provider: string;
+  fallback: string[];
+  /** Who pays for this caller right now, or `off` when no key can. */
+  funding: FundingDecision;
+  source: FundingSource;
+  /** Whether a student key exists that this feature could spend (gateway key
+   *  for the provider, or the legacy column for a Google model). */
+  hasStudentKey: boolean;
+  hasInstanceKey: boolean;
+}
+
+/** One feature's effective funding. The single implementation chat, voice,
+ *  Decisions grading and the status endpoints all read, so the source an
+ *  admin or student is shown is the source the next call actually uses.
+ *
+ *  A student key only counts when the admin allows student keys for that
+ *  provider (`studentKeyProviders`): removing a provider there is how an
+ *  admin stops students spending their own keys on it, and the legacy column
+ *  is gated the same way so the two student-key stores cannot disagree. A
+ *  provider in neither `studentKeyProviders` nor `providers` is off however
+ *  many keys exist - that is the admin saying this instance does not offer
+ *  that provider at all. */
+export function effectiveFeature(input: {
+  settings: AiSettings;
+  feature: string;
+  kind: AiModelKind | "voice";
+  enabled: boolean;
+  model: string;
+  fallback?: string[];
+  studentProviders?: readonly string[];
+  instanceProviders?: readonly string[];
+  hasLegacyGeminiKey?: boolean;
+}): EffectiveFeature {
+  const provider = (input.model.split("/")[0] || "").trim();
+  const studentAllowed = (input.settings.studentKeyProviders ?? []).includes(provider);
+  const gatewayStudentKey = studentAllowed && (input.studentProviders ?? []).includes(provider);
+  const legacyStudentKey = studentAllowed && provider === "google" && input.hasLegacyGeminiKey === true;
+  const hasStudentKey = gatewayStudentKey || legacyStudentKey;
+  const hasInstanceKey = (input.instanceProviders ?? []).includes(provider);
+  const providerOffered = studentAllowed || (input.settings.providers ?? []).includes(provider);
+  const funding: FundingDecision = !input.enabled || !providerOffered
+    ? "off"
+    : hasStudentKey
+      ? "student"
+      : hasInstanceKey
+        ? "instance"
+        : "off";
+  return {
+    feature: input.feature,
+    kind: input.kind,
+    enabled: input.enabled,
+    model: input.model,
+    provider,
+    fallback: input.fallback ?? [],
+    funding,
+    source:
+      funding === "student"
+        ? // The legacy column is spent before a gateway key when both exist:
+          // it is the account the student set up first, and grading/voice
+          // have always billed it.
+          legacyStudentKey
+          ? "legacy_student_key"
+          : "student_key"
+        : funding === "instance"
+          ? "instance_key"
+          : "none",
+    hasStudentKey,
+    hasInstanceKey,
+  };
+}
+
+/** Every feature's effective model and funding source, voice included, for
+ *  one caller. With no student providers (the admin status view) `funding`
+ *  reads as what the instance itself can fund and `hasStudentKey` is false,
+ *  which is the honest admin-side picture: a student key may still win for a
+ *  given student, and the student endpoint says so per student. */
+export function effectiveFeatures(
+  settings: AiSettings,
+  keys: {
+    studentProviders?: readonly string[];
+    instanceProviders?: readonly string[];
+    hasLegacyGeminiKey?: boolean;
+  } = {},
+): EffectiveFeature[] {
+  const studentProviders = keys.studentProviders ?? [];
+  const instanceProviders = keys.instanceProviders ?? [];
+  const out: EffectiveFeature[] = AI_FEATURES.map((name) => {
+    const feature = settings.features?.[name] ?? DEFAULT_FEATURES[name];
+    return effectiveFeature({
+      settings,
+      feature: name,
+      kind: FEATURE_KIND[name],
+      enabled: feature.enabled !== false,
+      model: feature.model ?? DEFAULT_FEATURES[name].model ?? "",
+      fallback: feature.fallback ?? [],
+      studentProviders,
+      instanceProviders,
+      hasLegacyGeminiKey: keys.hasLegacyGeminiKey,
+    });
+  });
+  const voice = settings.voice ?? DEFAULT_VOICE;
+  out.push(
+    effectiveFeature({
+      settings,
+      feature: "voice",
+      kind: "voice",
+      enabled: voice.enabled,
+      model: voice.model,
+      studentProviders,
+      instanceProviders,
+      hasLegacyGeminiKey: keys.hasLegacyGeminiKey,
+    }),
+  );
+  return out;
 }

@@ -19,6 +19,7 @@ import { beginAccountDeletion, completePersistedAccountDeletion, findAccountDele
 import { buildAdminUsersListQuery } from "./admin-users";
 import { handleAnalytics } from "./analytics";
 import { auditLog } from "./audit";
+import { validateAiConfig } from "./ai-policy";
 import { ADOPT_IMAGE_LIMIT, adoptOneBackfillFile } from "./backfill-adopt";
 import { BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, copyPageSize, escapeLike, ledgerFrom, listingPageCap, opReserve, parseBackfillScope, parseCopyPrefix, type OpLedger } from "./backfill-scope";
 import { WORKER_CONFIG_KEY, invalidateWorkerConfigCache, readConfigForRequest, resetCacheFlags } from "./caching";
@@ -4261,6 +4262,15 @@ function parseAuditDetail(raw: unknown): unknown {
         if (!CONFIG_KEYS.has(key)) return json({ error: `Unknown config section: ${key}` }, 400, origin, log);
       }
       if (jsonDepth(text) > 16) return json({ error: "Config is too deeply nested" }, 400, origin, log);
+      // The ai section names models, fallbacks and providers. A wrong one
+      // used to save cleanly and fail at call time, in front of a student;
+      // refuse it here, where the admin who typed it can fix it.
+      if ((body as Record<string, unknown>).ai !== undefined) {
+        const verdict = validateAiConfig((body as Record<string, unknown>).ai);
+        if (!verdict.ok) {
+          return json({ error: verdict.errors[0], errors: verdict.errors, code: "invalid_ai_config" }, 400, origin, log);
+        }
+      }
       // worker.email.provider selects the delivery provider. A typo used to
       // be silently read as "unset", so mail went out through a different
       // provider (and From address) than the operator picked, with no error
