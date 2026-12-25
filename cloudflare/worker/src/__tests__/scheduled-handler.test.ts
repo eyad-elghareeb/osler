@@ -130,11 +130,13 @@ describe("the hourly cron", () => {
     const offDeletes = offHour.seen.map((s) => s.sql).join("\n");
     expect(offDeletes).not.toMatch(/DELETE FROM oauth_states/);
     expect(offDeletes).not.toMatch(/DELETE FROM sessions/);
-    expect(offDeletes).toMatch(/DELETE FROM admin_audit/);
+    // Day-window retention (audit 365d) shares the 6h cadence too.
+    expect(offDeletes).not.toMatch(/DELETE FROM admin_audit/);
     const { seen } = await runCron("0 * * * *", 6);
     const deletes = seen.map((s) => s.sql).join("\n");
     expect(deletes).toMatch(/DELETE FROM oauth_states/);
     expect(deletes).toMatch(/DELETE FROM sessions/);
+    expect(deletes).toMatch(/DELETE FROM admin_audit/);
   });
 
   it("does not run the daily rollup's backfill", async () => {

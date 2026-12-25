@@ -177,6 +177,7 @@ const rootOpen = {
   category: "bug", source: "settings", reply: null, updatedAt: 1_000, version: 1,
 };
 globalThis.__tickets = [rootOpen];
+notifications.invalidateAccountFetchThrottle();
 await notifications.refreshNotifications();
 eq((await list()).length, 0, "first run: no notification flood for existing tickets");
 
@@ -191,6 +192,7 @@ const followUp = {
   category: "bug", source: "settings", reply: null, updatedAt: 3_000, version: 1,
 };
 globalThis.__tickets = [rootResolved, followUp];
+notifications.invalidateAccountFetchThrottle();
 await notifications.refreshNotifications();
 
 const ticketAlerts = await byKind("ticket");
@@ -213,11 +215,13 @@ eq(rePushed, false, "a dismissed id is never pushed again by a re-poll");
 const packA = { uid: "uid-a", title: "ACS", type: "quiz", path: "qbank/acs/", items: [] };
 globalThis.__trees = { quiz: [packA] };
 globalThis.__contentVersion = "v1";
+notifications.invalidateAccountFetchThrottle();
 await notifications.refreshNotifications();
 eq((await byKind("content")).length, 0, "first content pass seeds the roster instead of alerting");
 
 // A fix to a known pack moves the version stamp but adds no pack: silence.
 globalThis.__contentVersion = "v2";
+notifications.invalidateAccountFetchThrottle();
 await notifications.refreshNotifications();
 eq((await byKind("content")).length, 0, "a version move with no new pack raises no alert");
 
@@ -226,6 +230,7 @@ const packB = { uid: "uid-b", title: "Shock", type: "quiz", path: "qbank/cardio/
 const cardiology = { uid: "f1", title: "Cardiology", type: "quiz", path: "qbank/cardio/", items: [packB] };
 globalThis.__trees = { quiz: [packA, cardiology] };
 globalThis.__contentVersion = "v3";
+notifications.invalidateAccountFetchThrottle();
 await notifications.refreshNotifications();
 
 const contentAlerts = await byKind("content");
@@ -236,6 +241,7 @@ eq(contentAlerts[0]?.contentEngines, ["qbank"], "alert names the category folder
 eq(contentAlerts[0]?.contentPacks, [{ engine: "qbank", uid: "uid-b", title: "Shock", folder: "Cardiology" }], "pack ref carries engine, uid, title and parent folder");
 
 // Re-polling the same roster must not duplicate the alert.
+notifications.invalidateAccountFetchThrottle();
 await notifications.refreshNotifications();
 eq((await byKind("content")).length, 1, "re-poll with an unchanged roster adds nothing");
 
@@ -245,6 +251,7 @@ announcementsDoc = [
   { id: "a1", title: "Exam week", body: "Good luck everyone" },
   { id: "a2", title: "Just for you", body: "Private note", targetUsername: "someone-else" },
 ];
+notifications.invalidateAccountFetchThrottle();
 await notifications.refreshNotifications();
 
 const announcements = await byKind("announcement");
@@ -255,6 +262,7 @@ ok(announcements.every((n) => n.id !== "ann-a2"), "an announcement targeted at a
 eq(fetchCalls.filter((u) => u.endsWith("/notifications/settings.json")).length, 1, "the admin settings file is fetched once, then cached");
 
 // A second poll with the same file adds nothing.
+notifications.invalidateAccountFetchThrottle();
 await notifications.refreshNotifications();
 eq((await byKind("announcement")).length, 1, "a seen announcement never re-alerts");
 
@@ -263,11 +271,13 @@ globalThis.__contentVersion = "v4";
 const packC = { uid: "uid-c", title: "Renal", type: "quiz", path: "qbank/renal/", items: [] };
 globalThis.__trees = { quiz: [packA, cardiology, packC] };
 await notifications.setContentMuted(true);
+notifications.invalidateAccountFetchThrottle();
 await notifications.refreshNotifications();
 eq((await byKind("content")).length, 1, "a muted device raises no content alert");
 
 await notifications.setContentMuted(false);
 globalThis.__contentVersion = "v5";
+notifications.invalidateAccountFetchThrottle();
 await notifications.refreshNotifications();
 eq((await byKind("content")).length, 1, "unmuting does not replay the backlog published while muted");
 
