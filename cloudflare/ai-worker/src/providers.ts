@@ -115,3 +115,57 @@ export function estimateTokens(text: string): number {
   if (!text) return 0;
   return Math.ceil(text.length / 4);
 }
+
+/** Delay before retrying one target: exponential with jitter, honouring a
+ *  provider's Retry-After up to a cap. Borrowed from Portkey/LiteLLM's retry
+ *  policy; the cap is ours, because a provider asking for five minutes is
+ *  asking the student to wait five minutes, and the fallback is faster. */
+export const RETRY_BASE_MS = 300;
+export const RETRY_AFTER_CAP_MS = 5_000;
+
+export function retryDelayMs(attempt: number, retryAfterHeader: string | null, random: () => number = Math.random): number {
+  const retryAfterSec = retryAfterHeader ? Number(retryAfterHeader) : Number.NaN;
+  if (Number.isFinite(retryAfterSec) && retryAfterSec > 0) {
+    return Math.min(RETRY_AFTER_CAP_MS, Math.round(retryAfterSec * 1_000));
+  }
+  const backoff = RETRY_BASE_MS * 2 ** Math.max(0, attempt - 1);
+  return Math.round(backoff * (0.5 + random() / 2));
+}
+
+/** Per-target cooldown (circuit breaker, isolate-scoped): a target that
+ *  keeps failing is skipped for a while so one sick provider does not tax
+ *  every call with its timeout before the fallback runs. In-memory only -
+ *  a D1 write per failure is exactly the burn the quotas exist to avoid -
+ *  and short, so a recovered provider is retried within the minute. The
+ *  first call after the cooldown is the probe: success clears the count. */
+export const COOLDOWN_FAILURES = 3;
+export const COOLDOWN_MS = 60_000;
+
+interface TargetHealth { failures: number; cooledUntil: number }
+const targetHealth = new Map<string, TargetHealth>();
+
+export function targetCooledDown(provider: string, model: string, now: number = Date.now()): boolean {
+  const health = targetHealth.get(`${provider}/${model}`);
+  return !!health && health.cooledUntil > now;
+}
+
+export function recordTargetOutcome(provider: string, model: string, ok: boolean, now: number = Date.now()): void {
+  const key = `${provider}/${model}`;
+  if (ok) {
+    targetHealth.delete(key);
+    return;
+  }
+  const health = targetHealth.get(key) ?? { failures: 0, cooledUntil: 0 };
+  health.failures += 1;
+  if (health.failures >= COOLDOWN_FAILURES) {
+    health.cooledUntil = now + COOLDOWN_MS;
+    health.failures = 0;
+  }
+  if (targetHealth.size > 1_000) targetHealth.clear();
+  targetHealth.set(key, health);
+}
+
+/** Test seam: cooldown state is isolate state, and a suite must not leak it. */
+export function resetTargetHealth(): void {
+  targetHealth.clear();
+}

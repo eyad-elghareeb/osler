@@ -5,6 +5,8 @@ import {
   estimateCostUsd,
   findModel,
   isSupportedProvider,
+  modelKind,
+  modelsOfKind,
 } from "../../../ai-worker/src/catalog.ts";
 
 const flash = findModel("deepseek/deepseek-flash")!;
@@ -69,6 +71,17 @@ describe("AI worker: catalog integrity", () => {
 
   it("refuses an unknown model", () => {
     expect(findModel("nobody/nothing")).toBeNull();
+  });
+
+  it("catalogues Gemini Decision 2 as a decision model, not a chat model", () => {
+    const decision = findModel("google/gemini-decision-2")!;
+    expect(decision).not.toBeNull();
+    expect(modelKind(decision)).toBe("decision");
+    expect(decision.priceOut).toBe(0);
+    expect(modelsOfKind("decision")).toEqual([decision]);
+    expect(modelsOfKind("chat")).not.toContain(decision);
+    // ~600 input tokens a written answer, zero output: well under a cent.
+    expect(estimateCostUsd(decision, { input: 600, output: 0, cachedInput: 0 })).toBeCloseTo(0.00006, 9);
   });
 });
 

@@ -305,12 +305,19 @@ export async function gradeWithAI(options: GradeOptions): Promise<WrittenEvaluat
       signal: options.signal,
       localKey: apiKey,
     });
-    if (decision.evaluation) return decision.evaluation;
-    if (decision.failure?.kind !== "unavailable") {
+    if (decision.evaluation && !decision.uncertain) return decision.evaluation;
+    if (
+      !decision.uncertain &&
+      decision.failure?.kind !== "unavailable" &&
+      decision.failure?.kind !== "rate_limited"
+    ) {
       throw new Error(decision.failure?.message ?? "the Decisions API could not grade this answer");
     }
     // Fall through to the text model, in fast mode: the prose would cost more
-    // and the student asked for the cheap path.
+    // and the student asked for the cheap path. Three roads lead here - the
+    // model is unavailable to this account, its quota is exhausted (the text
+    // model has its own), or the rubric mean and the level mark disagreed
+    // widely enough that neither reading should be trusted alone.
   }
   const model = getSelectedModel();
   // Reaching here with mode "decisions" means the Decisions model was

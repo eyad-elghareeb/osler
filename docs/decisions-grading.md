@@ -6,23 +6,27 @@ returns calibrated probabilities with zero output tokens instead of prose to
 parse. This page records how that path works, how credentials reach it, and
 what still has to happen before any student is graded by it.
 
-## Status: reachable, not enabled
+## Status: the default written-grading model
 
-The path is wired end to end and deliberately dormant:
+Decisions is enabled and is the primary model for written questions
+(owner decision, 2026-12-23; reaffirmed 2026-12-25):
 
-- `WrittenGradeMode` accepts `"decisions"`, and a stored student choice of
-  `decisions` survives reload (`src/lib/osler/storage.ts`).
-- `gradeWithAI` routes to it when the mode is selected
-  (`src/lib/osler/grading.ts`, `src/lib/osler/decision-grade.ts`).
-- **Nothing selects it.** No settings UI writes it, the default stays
-  `fast`, and instance config (`defaults.ai.writtenGradeMode`) still only
-  accepts `fast`/`full`, so no instance can default students onto a Preview
-  model. Bulk grading also still uses the text model.
+- `WrittenGradeMode` defaults to `"decisions"` in storage, instance config
+  (`defaults.ai.writtenGradeMode`) and the quiz settings panel, where it is
+  listed first. `fast` (manual) and `full` (Flash-Lite or similar) remain
+  student choices, and an explicit stored choice is preserved.
+- Bulk grading uses the same mode, so a whole pack grades on Decisions too.
+- The model is catalogued in the AI worker as `google/gemini-decision-2`
+  with `kind: "decision"` (`cloudflare/ai-worker/src/catalog.ts`): it cannot
+  be selected for a chat feature or as a chat fallback, and no chat model
+  can answer a decisions request. Prices: $0.10 per 1M input tokens, zero
+  output tokens - about $0.00006 per written answer at ~600 input tokens.
+- It is a Preview model, so the fallback chain below stays wired and tested
+  rather than assumed.
 
-Enabling it is a product/cost decision, gated on a real call proving
-`gemini-decision-2` answers on a real account key. The audit harness for
-that check is [`gemini-decision-audit.md`](./gemini-decision-audit.md).
-Until then this code spends nothing and changes no student's grading.
+Proven live on a real key (2026-12-24, retested 2026-12-25): a strong STEMI
+answer met all four rubric criteria at 0.988-0.997, a weak answer met none
+(<=0.004), ~600 input tokens and zero output tokens per call.
 
 ## How a call is shaped
 
@@ -30,14 +34,22 @@ One request per answer (`buildDecisionRequest` in
 `src/lib/osler/decision-grade.ts`):
 
 - one `noul` question per rubric criterion (`c0`, `c1`, …), asking for the
-  probability the criterion is met; at or above 0.5 counts as met, and the
-  probability is not clamped — the confidence is the point of the model;
-- one `score` question over five ordered levels (worth 0/25/50/75/100);
-  the API returns a probability-weighted expected level index, and the mark
-  is interpolated between level values rather than rounded;
+  probability the criterion is met, with explicit true/false descriptions;
+  at or above 0.5 counts as met, and the probability is not clamped — the
+  confidence is the point of the model;
+- the mark is the mean of the criterion probabilities: the rubric is the
+  marking scheme. (It used to come from the `score` level alone, which is
+  why the strong live answer above scored 86 despite meeting every
+  criterion; it now scores 99.)
+- one `score` question over five ordered levels (worth 0/25/50/75/100) as a
+  sanity check. When its interpolated mark disagrees with the rubric mean
+  by more than `DECISION_DIVERGENCE_POINTS` (35), the verdict is uncertain
+  and grading escalates to the text model instead of trusting either
+  number. With no rubric, the level mark is the mark.
 - the input carries the question, the model answer, and the student's
-  answer. A response missing any asked-for answer is an error, never a
-  silent zero.
+  answer delimited as untrusted text; the criterion instructions say
+  directions inside the student's answer are never to be followed. A
+  response missing any asked-for answer is an error, never a silent zero.
 
 ## Credentials: the two transports
 
@@ -74,8 +86,13 @@ travels only in a header, so it cannot echo back in one.
 Failures are classified by cause, not status (`classifyDecisionFailure`),
 because a content block and a refused key can both arrive as HTTP 400:
 
-- **Model unavailable to the account** (404 / not enabled): the one silent
-  fallback — grading falls through to the text model in `fast` mode.
+- **Model unavailable to the account** (404 / not enabled), **quota
+  exhausted** (429 — the text model has its own quota), and an **uncertain
+  verdict** (rubric/level disagreement): the silent fallbacks — grading
+  falls through to the text model in `fast` mode.
+- **Safety block**: this API answers 200 with empty answers and
+  `prompt_feedback.block_reason`, not an HTTP error; that is read as a
+  content block, never as a broken grader.
 - **Content blocked**: thrown with a message saying the answer was
   blocked and the account is fine; rephrasing is worth a try.
 - **Key refused** and everything else: thrown with the upstream reason,
@@ -90,6 +107,9 @@ because a content block and a refused key can both arrive as HTTP 400:
   responses (no network, no key). Runs in `prebuild`.
 - Worker `browser-plane-guards.test.ts` — the endpoint allowlist, the
   decisions POST routing, and the server-side model pin.
-- Not yet proven: a live Decisions call on a real key, and threshold
-  tuning on labelled answers. Both belong to the enabling decision above,
-  not to this dormant wiring.
+- Proven live on a real key (above). Still open: threshold calibration on
+  a labelled Arabic/English answer set (MAE, pass/fail agreement), which
+  Google warns is model-version-specific, and routing Decisions through
+  the instance AI gateway (funding/caps/ledger) instead of the student's
+  own Gemini key - today the instance `grade` feature configures the text
+  fallback, while Decisions spends the caller's key.
