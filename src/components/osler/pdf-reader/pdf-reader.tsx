@@ -1252,6 +1252,10 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
                     else pageEls.current.delete(index + 1);
                   }}
                   className="page"
+                  // The page is paper, not UI: an RTL interface must not
+                  // hand the canvas a right-to-left text direction, which
+                  // mangles Latin glyph positioning in the raster.
+                  dir="ltr"
                   data-page-number={index + 1}
                   style={{
                     width: Math.round(size.width * scale),
