@@ -1,3 +1,4 @@
+import { normalizeMyCohorts, type MyCohorts } from "./cohort-memberships";
 import { swapLocalWithCloud } from "./cloud-swap";
 import { capturedIdentityMayProceed, syncBlockedByAccountConflict } from "./account-conflict";
 import { scopedPath } from "./scope-path";
@@ -375,26 +376,14 @@ export async function mintGuestCredential(scope?: { cohort?: string; semester?: 
 }
 
 /** One cohort an admin checked for this student (GET /v1/me/cohorts). */
-export interface MyCohortMembership {
-  cohortId: string;
-  label: string;
-  /** "batch" | "group" — a group is shared content (MRCP) several batches reach. */
-  kind: string;
-  role: "student" | "teacher";
-  isPrimary: boolean;
-  semesterId: string | null;
-  status: string;
-}
-
-export interface MyCohorts {
-  memberships: MyCohortMembership[];
-  activeCohortId: string | null;
-}
+export type { MyCohortMembership, MyCohorts } from "./cohort-memberships";
 
 /**
  * The cohorts this student belongs to and which one the session acts in.
  * Null when signed out, local-only, or the Worker predates the route —
- * the switcher hides itself rather than guessing a list.
+ * the switcher hides itself rather than guessing a list. The answer is
+ * normalised (`cohort-memberships.ts`) so a stale active pointer or a
+ * duplicated/label-less row can never render as a blank dropdown.
  */
 /* The switcher mounts twice in the app shell (desktop bar + mobile
  * bar), and each mount fetched the memberships on its own: two
@@ -420,8 +409,8 @@ export async function fetchMyCohorts(): Promise<MyCohorts | null> {
   if (myCohortsInFlight?.token === token) return myCohortsInFlight.promise;
   const promise = (async (): Promise<MyCohorts | null> => {
     try {
-      const result = await request<MyCohorts>("/v1/me/cohorts", {}, token);
-      if (!Array.isArray(result.memberships)) return null;
+      const result = normalizeMyCohorts(await request<unknown>("/v1/me/cohorts", {}, token));
+      if (!result) return null;
       myCohortsMemo = { token, at: Date.now(), value: result };
       return result;
     } catch {

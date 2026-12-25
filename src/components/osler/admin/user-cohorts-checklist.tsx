@@ -131,6 +131,10 @@ export function UserCohortsChecklist({
                 key={cohort.id}
                 data-checklist-cohort={cohort.id}
                 className={cn(
+                  // min-w-0: a grid item's automatic minimum is its content,
+                  // and one long cohort name (nowrap-truncated) otherwise
+                  // widens the whole column past a phone screen, pushing
+                  // the primary radio off the left edge in RTL.
                   "flex min-h-11 min-w-0 items-center gap-3 rounded-lg border px-3 py-2",
                   isChecked ? "border-primary/40 bg-primary/5" : "border-border bg-background",
                   archivedNew && "opacity-60",
