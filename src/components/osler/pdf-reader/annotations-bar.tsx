@@ -264,8 +264,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
   const modeButton = (mode: DrawInputMode, icon: "input-pencil" | "input-touch", label: string) => (
     <button
       type="button"
-      role="radio"
-      aria-checked={inputMode === mode}
+      aria-pressed={inputMode === mode}
       onClick={() => {
         haptic("selection");
         onInputMode(mode);
@@ -310,7 +309,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
   ) : (
     <div role="menu" aria-label={labels.more} className="flex w-80 max-w-[calc(100vw-1.5rem)] flex-col gap-1 p-1.5">
       <p className="px-2.5 pt-1 text-[11px] font-semibold uppercase tracking-wide text-foreground/45">{labels.inputMode}</p>
-      <div role="radiogroup" aria-label={labels.inputMode} className="flex gap-1 rounded-[12px] bg-foreground/[0.04] p-1">
+      <div role="group" aria-label={labels.inputMode} className="flex gap-1 rounded-[12px] bg-foreground/[0.04] p-1">
         {modeButton("pencil-only", "input-pencil", labels.pencilOnly)}
         {modeButton("touch", "input-touch", labels.touchDrawing)}
       </div>

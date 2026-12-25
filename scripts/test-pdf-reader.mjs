@@ -144,7 +144,7 @@ ok(/aria-haspopup="menu"/.test(bar) && /setMenu\(\(was\) => !was\)/.test(bar),
 ok(/const TOOLS: ToolName\[\] = \["pan", "pen", "marker", "eraser", "text"\]/.test(bar),
   "the bar carries pan, pen, highlighter, eraser and text, and nothing else");
 ok(!/onRedo|canRedo|Redo2/.test(bar), "undo only: no redo in the bar");
-ok(/inputMode/.test(bar) && /pencil-only/.test(bar) && /role="radiogroup"/.test(bar),
+ok(/inputMode/.test(bar) && /pencil-only/.test(bar) && /role="group" aria-label=\{labels\.inputMode\}/.test(bar),
   "the pencil-only / touch-drawing switch lives in the more menu");
 ok(/confirmClear/.test(bar) && /onClearPage/.test(bar),
   "clearing the page is asked first, never one tap");
