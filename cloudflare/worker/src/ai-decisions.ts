@@ -1,0 +1,295 @@
+// Decisions grading through the gateway: who pays, what bounds it, and what
+// it cost.
+//
+// Written grading used to bypass the AI layer entirely: the Gemini proxy
+// spent the student's legacy key or nothing, the model was pinned in code,
+// and no allowance, cap or ledger row ever saw the call. Now `decisions` is
+// an admin-configurable feature like any other (kind=decision models only,
+// default google/gemini-decision-2) and this module is its route:
+//
+//   student key first (legacy column, then a gateway key), then the
+//   instance's key, then off - the same order as chat and voice.
+//
+// The browser still posts { endpoint: "decisions", body } to the Gemini
+// proxy; index.ts hands that one endpoint here. The call itself is made by
+// the AI worker (POST /decisions), which is the only place an instance key
+// exists. When no AI worker is bound, a student's legacy key still grades
+// directly, exactly as before - an instance that never wired the gateway
+// keeps working, it just has no instance-funded grading to offer.
+//
+// Refusal shapes are chosen for the client's failure classifier
+// (src/lib/osler/decision-grade.ts): 404 "not enabled" and 429 are the two
+// answers that fall back to the text model, so a disabled feature, a missing
+// key and an exhausted instance budget all answer in one of those shapes
+// rather than failing the student's grading outright. Their messages avoid
+// the words the classifier reads as a refused key ("api key", "credential",
+// "permission"), which it checks before the status. A student-funded upstream
+// refusal passes through untouched: it is their key and their fix. An
+// instance-funded one becomes "unavailable" - the student cannot act on the
+// instance's key, and the text model can still grade the answer.
+
+import {
+  callAiWorker,
+  instanceProviders,
+  planAccessFor,
+  readSpend,
+  recordUsage,
+  studentProviders,
+  type AiRouteCtx,
+} from "./ai";
+import { allowanceForPlan } from "./entitlements";
+import {
+  allowanceFor,
+  catalogModel,
+  effectiveFeature,
+  featureConfig,
+  fromMicroUsd,
+  overAllowance,
+  overCap,
+  targetsFromModels,
+  type AiSettings,
+  type Funding,
+} from "./ai-policy";
+
+export interface DecisionsCtx {
+  env: any;
+  userId: string;
+  settings: AiSettings;
+  /** The Decisions API body the client built (input + questions). Its model
+   *  field is ignored: the admin's configured model is pinned server-side. */
+  body: unknown;
+  /** The student's decrypted legacy Gemini key, or null. */
+  legacyKey: string | null;
+  /** https base for a direct legacy call / the AI worker's upstream. */
+  gatewayBase: string;
+  origin: string;
+  log: any;
+  json: AiRouteCtx["json"];
+  readDailyCounter: AiRouteCtx["readDailyCounter"];
+  sumDailyCounters: AiRouteCtx["sumDailyCounters"];
+  bumpDailyCounter: AiRouteCtx["bumpDailyCounter"];
+  waitUntil: AiRouteCtx["waitUntil"];
+}
+
+/** Rough input-token estimate for a decisions body, for the allowance
+ *  pre-flight and for pricing a call whose usage never arrived. The chat
+ *  estimator only walks content/text fields, which a decisions body does not
+ *  have; chars/2 over the serialized body is the same safe direction. */
+function estimateDecisionsTokens(body: unknown): number {
+  try {
+    return Math.ceil(JSON.stringify(body ?? {}).length / 2);
+  } catch {
+    return 0;
+  }
+}
+
+/** The answer that sends grading to the text model instead of failing it. */
+function unavailable(ctx: DecisionsCtx, message: string): Response {
+  return ctx.json(
+    { error: { code: "decisions_unavailable", message }, code: "ai_off" },
+    404,
+    ctx.origin,
+    ctx.log,
+  );
+}
+
+export async function handleDecisionsGrading(ctx: DecisionsCtx): Promise<Response> {
+  const { env, userId, settings } = ctx;
+  const feature = featureConfig(settings, "decisions");
+  if (!feature || feature.enabled === false) {
+    return unavailable(ctx, "Decisions grading is not enabled on this instance");
+  }
+  if (!ctx.body || typeof ctx.body !== "object" || Array.isArray(ctx.body)) {
+    return ctx.json({ error: "Malformed request body" }, 400, ctx.origin, ctx.log);
+  }
+  const targets = targetsFromModels(feature.model ?? "", feature.fallback);
+  if (!targets.length) return unavailable(ctx, "Decisions grading is not enabled on this instance");
+  const entry = catalogModel(targets[0].model);
+  if (entry && entry.kind !== "decision") {
+    // A config stored before save-time validation: a chat model cannot grade
+    // here, and the student should get the text model, not an error.
+    return unavailable(ctx, "Decisions grading is not enabled on this instance");
+  }
+
+  // ── Who pays ──
+  const [student, instance] = await Promise.all([
+    studentProviders(env, userId).catch(() => [] as string[]),
+    instanceProviders(env).catch(() => [] as string[]),
+  ]);
+  const effective = effectiveFeature({
+    settings,
+    feature: "decisions",
+    kind: "decision",
+    enabled: true,
+    model: targets[0].model,
+    fallback: targets.slice(1).map((t) => t.model),
+    studentProviders: student,
+    instanceProviders: instance,
+    hasLegacyGeminiKey: !!ctx.legacyKey,
+  });
+  if (effective.funding === "off") {
+    return unavailable(ctx, "Decisions grading is not enabled for this account");
+  }
+  const funding: Funding = effective.funding;
+
+  // ── Allowance and caps (instance-funded only, like chat) ──
+  if (funding === "instance") {
+    const access = await planAccessFor(env, userId);
+    const baseAllowance = allowanceFor(funding, feature, settings);
+    const allowance = access?.plan && baseAllowance ? allowanceForPlan(baseAllowance, access) : baseAllowance;
+    if (allowance) {
+      const [tokensToday, microsToday] = await Promise.all([
+        ctx.readDailyCounter(env, `ai_tokens_inst:${userId}`),
+        ctx.readDailyCounter(env, `ai_cost_micros_inst:${userId}`),
+      ]);
+      // Price this request too, as chat does: the rubric + answer body is
+      // the input the provider bills, at zero output tokens.
+      const projected = tokensToday + estimateDecisionsTokens(ctx.body);
+      const verdict = overAllowance({ tokensToday: projected, usdToday: fromMicroUsd(microsToday) }, allowance);
+      if (verdict.over) {
+        return ctx.json(
+          {
+            error: { code: "ai_allowance_reached", message: "Today's AI allowance on this instance is used up" },
+            code: "ai_allowance_reached",
+            reason: verdict.reason,
+            allowance,
+            resetsAt: `${new Date().toISOString().slice(0, 10)}T24:00:00Z`,
+          },
+          429,
+          ctx.origin,
+          ctx.log,
+        );
+      }
+    }
+    const spend = await readSpend(ctx, env, userId);
+    const caps = access?.plan ? { ...settings.caps, studentUsdPerDay: null } : settings.caps;
+    const capVerdict = overCap(funding, spend, caps);
+    if (capVerdict.over) {
+      return ctx.json(
+        {
+          error: { code: "ai_cap_reached", message: "This instance has reached its AI spending cap for now" },
+          code: "ai_cap_reached",
+          reason: capVerdict.reason,
+          capUsd: capVerdict.capUsd,
+          resetsAt: capVerdict.reason === "instance_month" ? spend.windows.monthResetsAt : spend.windows.dayResetsAt,
+        },
+        429,
+        ctx.origin,
+        ctx.log,
+      );
+    }
+  }
+
+  // ── The call, through the AI worker ──
+  let upstream: Response | null = null;
+  try {
+    upstream = await callAiWorker(env, "/decisions", {
+      method: "POST",
+      body: JSON.stringify({
+        contract: 1,
+        userId,
+        funding,
+        feature: "decisions",
+        model: targets[0].model,
+        fallback: targets.slice(1),
+        body: ctx.body,
+        upstreamBase: ctx.gatewayBase,
+        ...(effective.source === "legacy_student_key" && ctx.legacyKey ? { legacyKey: ctx.legacyKey } : {}),
+      }),
+    });
+  } catch {
+    upstream = null;
+  }
+
+  if (!upstream) {
+    // No AI worker bound (or it did not answer): a student's legacy key can
+    // still grade directly, which is the behaviour every instance had before
+    // the gateway. Instance-funded grading has no direct path - the instance
+    // key lives in the AI worker - so it reads as unavailable and the text
+    // model grades instead.
+    if (effective.source === "legacy_student_key" && ctx.legacyKey) {
+      return directLegacyCall(ctx, targets[0].model);
+    }
+    return unavailable(ctx, "Decisions grading is not enabled on this instance");
+  }
+
+  const text = await upstream.text();
+  if (upstream.ok) {
+    const header = upstream.headers.get("x-osler-ai-usage");
+    if (header) {
+      try {
+        recordUsage(ctx, funding, userId, JSON.parse(header));
+      } catch {
+        // An unreadable usage header costs a count, not the grade.
+      }
+    } else {
+      recordUsage(ctx, funding, userId, { input: estimateDecisionsTokens(ctx.body), output: 0, costUsd: 0 });
+    }
+    return new Response(text, {
+      status: upstream.status,
+      headers: { "content-type": upstream.headers.get("content-type") ?? "application/json", "cache-control": "no-store" },
+    });
+  }
+
+  if (funding === "instance") {
+    // The instance's key or quota is the admin's problem; the student gets
+    // the text model rather than a refusal they cannot act on. A 429 keeps
+    // its status (the classifier falls back on it too, and it is the honest
+    // signal), with a message that does not read as their key being refused.
+    if (upstream.status === 429) {
+      return ctx.json(
+        { error: { code: "ai_rate_limited", message: "Decisions grading is rate-limited for now" }, code: "ai_rate_limited" },
+        429,
+        ctx.origin,
+        ctx.log,
+      );
+    }
+    return unavailable(ctx, "Decisions grading is not enabled on this instance");
+  }
+
+  // Student-funded: the upstream answer about their key, untouched.
+  return new Response(text, {
+    status: upstream.status,
+    headers: { "content-type": upstream.headers.get("content-type") ?? "application/json", "cache-control": "no-store" },
+  });
+}
+
+/** The pre-gateway path, kept for instances with no AI worker bound: the
+ *  student's legacy key, the admin's model pinned server-side, and now the
+ *  same ledger row a gateway call writes (student-funded counters only). */
+async function directLegacyCall(ctx: DecisionsCtx, modelId: string): Promise<Response> {
+  const entry = catalogModel(modelId);
+  const model = entry ? modelId.slice(entry.provider.length + 1) : "gemini-decision-2";
+  let response: Response;
+  try {
+    response = await fetch(`${ctx.gatewayBase.replace(/\/+$/, "")}/decisions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": ctx.legacyKey as string },
+      body: JSON.stringify({ ...(ctx.body as Record<string, unknown>), model }),
+      signal: AbortSignal.timeout(90_000),
+    });
+  } catch {
+    return ctx.json({ error: "Gemini request timed out" }, 504, ctx.origin, ctx.log);
+  }
+  const text = await response.text();
+  if (response.ok) {
+    let input = 0;
+    try {
+      const payload = JSON.parse(text) as { usage?: { total_input_tokens?: unknown } };
+      const raw = payload.usage?.total_input_tokens;
+      if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) input = Math.floor(raw);
+    } catch {
+      // Estimated below.
+    }
+    if (!input) input = estimateDecisionsTokens(ctx.body);
+    recordUsage(ctx, "student", ctx.userId, {
+      input,
+      output: 0,
+      costUsd: entry ? (input / 1_000_000) * entry.priceIn : 0,
+    });
+  }
+  return new Response(text, {
+    status: response.status,
+    headers: { "content-type": response.headers.get("content-type") ?? "application/json", "cache-control": "no-store" },
+  });
+}

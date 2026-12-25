@@ -3816,6 +3816,11 @@ export const en = {
     "settings.aiKeys.neverShown": "The key is yours: it is stored encrypted and never shown again, nobody including an administrator can read it back, your provider's terms and costs apply to you rather than to the instance, and you can remove it at any time.",
 
     "settings.aiKeys.capLine": "You have used {used} of your {cap} daily limit on this instance's key. It resets at 00:00 UTC.",
+    "settings.aiKeys.fundingTitle": "Who pays",
+    "settings.aiKeys.fundingStudentThenInstance": "Your key first, then the instance key",
+    "settings.aiKeys.fundingStudent": "Your key",
+    "settings.aiKeys.fundingInstance": "Instance key",
+    "settings.aiKeys.fundingOff": "No key yet, so AI features are off for you. Attach your own key below, or wait for this instance to add one.",
 
     // ── Instance AI (the /v1/ai/chat route) ──
     "ai.instance.capDay": "The instance has reached its daily AI spending cap. It resets at {time}. You can attach your own provider key in Settings → AI → Providers to keep using AI.",

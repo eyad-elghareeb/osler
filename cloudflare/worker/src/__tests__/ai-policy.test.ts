@@ -130,7 +130,11 @@ describe("AI settings parsing", () => {
     const settings = readAiSettings({});
     expect(settings.providers).toEqual(["google"]);
     for (const feature of AI_FEATURES) {
-      expect(featureConfig(settings, feature)?.model).toBe("google/gemini-3.5-flash-lite");
+      // Decisions grading is the one non-chat feature: its Google default is
+      // the decision model, not Flash-Lite.
+      expect(featureConfig(settings, feature)?.model).toBe(
+        feature === "decisions" ? "google/gemini-decision-2" : "google/gemini-3.5-flash-lite",
+      );
     }
     expect(settings.voice?.model).toBe("google/gemini-4-live");
   });

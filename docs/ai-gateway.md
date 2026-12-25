@@ -52,10 +52,18 @@ own clock.
 
 ## Rules, and where each one lives
 
-**Who pays** (`resolveFunding`, `ai-policy.ts`). A student's own key for the
-provider wins. Otherwise the instance's key. Otherwise the feature is off for
-that student. There is no branch in which a missing student key becomes the
-instance's bill.
+**Who pays** (`effectiveFeature`, `ai-policy.ts`). A student's own key for the
+provider wins - a gateway key, or the legacy Gemini column for a Google
+model - then the instance's key, then the feature is off for that student.
+Chat, voice and Decisions grading all resolve through that one function, in
+that order, and the status endpoints report its answer per feature
+(`features[]` on `GET /v1/admin/ai/status` and `GET /v1/ai/keys`, `effective`
+on `GET /v1/admin/ai/voice`): the admin's configured model, its provider and
+fallbacks, and the funding source (`student_key`, `legacy_student_key`,
+`instance_key`, `none`) the next call would actually use. A student key only
+counts for a provider the admin left in `studentKeyProviders`. There is no
+branch in which a missing student key becomes the instance's bill without an
+instance key having been configured.
 
 **A student's key is never the instance's problem** — and never the instance's
 saving. A call funded by a student key is billed to their provider account,
@@ -133,11 +141,14 @@ catalog of live models and the mint live in the AI worker
 (`cloudflare/ai-worker/src/voice.ts`); identity, funding, caps and the ledger
 stay here, exactly like the chat path.
 
-**Who pays.** The instance's own key first, because that is what makes voice
-work for a student who has none. A student's Gemini key in the legacy
-`users.gemini_api_key` column is the fallback, so voice kept working for anyone
-who had set it up before this. That column is the migration path, not the
-destination: it retires into `ai_user_keys`.
+**Who pays.** The student's own key first - a gateway key for the voice
+model's provider, or the legacy `users.gemini_api_key` column for a Google
+model - then the instance's key, the same order as chat and Decisions
+grading. (Voice used to run instance-first with the legacy column as a last
+resort; that spent the instance's money for students who had brought their
+own.) The model is the admin's `ai.voice.model` whoever pays: a student's
+local pick no longer moves a session onto another model. That column is the
+migration path, not the destination: it retires into `ai_user_keys`.
 
 **What bounds it.** The money caps and the per-student minute cap, not the
 token allowance: a budget denominated in tokens has no meaning for a session
@@ -207,12 +218,23 @@ client that never reports a duration must not spend the instance's money.
 
 ## Configuration
 
-The default provider is Google: every feature (tutor, explain, grade, osce,
-admin) defaults to `google/gemini-3.5-flash-lite`, voice to
-`google/gemini-4-live`, and Decisions grading to `gemini-decision-2` — one
-Gemini API key funds the whole instance. An admin can still move any feature
-to another catalog model; the defaults only decide where an unconfigured
-instance starts.
+The default provider is Google: every chat feature (tutor, explain, grade,
+osce, admin) defaults to `google/gemini-3.5-flash-lite`, voice to
+`google/gemini-4-live`, and the `decisions` feature (written-answer grading)
+to `google/gemini-decision-2` — one Gemini API key funds the whole instance.
+An admin can still move any feature to another catalog model of the right
+kind (`decisions` only accepts kind=decision models, chat features only chat
+models); the defaults only decide where an unconfigured instance starts.
+
+Saving the `ai` section validates it (`validateAiConfig`, enforced on
+`PUT /v1/admin/config` and the MCP `update_config` tool): model ids must
+exist in the catalog with the right kind for their feature, fallback chains
+must name valid same-kind models without repeats, providers and feature
+names must be known, and the voice model must be in the voice catalog. A bad
+section is refused with a 400 naming the field, instead of saving cleanly
+and failing at call time. The main worker mirrors the catalog's ids/kinds
+for this check, with a test asserting the mirror and the AI worker's catalog
+agree.
 
 
 The admin screen writes the `ai` section of the instance config document, and
@@ -223,7 +245,10 @@ section on its own, which is what the tests pass). The shape it writes:
 {
   "ai": {
     "providers": ["google"],
-    "features": { "tutor": { "model": "google/gemini-3.5-flash-lite", "enabled": true } },
+    "features": {
+      "tutor": { "model": "google/gemini-3.5-flash-lite", "enabled": true },
+      "decisions": { "model": "google/gemini-decision-2", "enabled": true }
+    },
     "defaultAllowance": { "tokensPerDay": 20000, "usdPerDay": 0.5 },
     "caps": { "instanceUsdPerDay": 2, "instanceUsdPerMonth": 40, "studentUsdPerDay": 0.25 },
     "studentKeyProviders": ["deepseek", "openai", "google", "workers-ai"],
@@ -264,12 +289,12 @@ Main worker (`/v1/ai` for a signed-in student, `/v1/admin/ai` for an admin):
 | `POST /v1/ai/voice/:id/usage` | Close it with the duration it ran; records the spend once |
 | `GET /v1/ai/usage` | Own usage today, the allowance, the caps and own spend against them |
 | `GET/PUT/DELETE /v1/ai/keys` | The caller's provider keys (write-only; `?provider=` on DELETE) |
-| `GET /v1/admin/ai/status` | Binding, reachability, contract version, which instance keys exist |
+| `GET /v1/admin/ai/status` | Binding, reachability, contract version, which instance keys exist, effective model + funding source per feature |
 | `GET /v1/admin/ai/caps` | Caps, allowance, and spend against them |
 | `GET/PUT/DELETE /v1/admin/ai/instance-key` | The instance's own provider key (write-only) |
 
 AI worker, reachable only over the service binding: `GET /health`,
-`POST /chat`, `POST /voice/session`, `GET /models`,
+`POST /chat`, `POST /decisions`, `POST /voice/session`, `GET /models`,
 `GET/PUT/DELETE /keys/instance`, `GET/PUT/DELETE /keys/user`.
 
 The relay upgrade is `GET /v1/ai/voice/:id/stream?ticket=…` on this worker,

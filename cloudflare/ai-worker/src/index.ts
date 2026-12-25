@@ -19,7 +19,7 @@ import {
   type Funding,
   type UsageEvent,
 } from "./contract.ts";
-import { estimateCostUsd, findModel, isSupportedProvider, MODEL_CATALOG, type ModelEntry } from "./catalog.ts";
+import { estimateCostUsd, findModel, isSupportedProvider, modelKind, MODEL_CATALOG, type ModelEntry } from "./catalog.ts";
 import { buildUpstream, CALL_DEADLINE_MS, estimateTokens, isRetryable, MAX_ATTEMPTS_PER_TARGET, ProviderUnsupported, recordTargetOutcome, retryDelayMs, targetCooledDown, targetsFor } from "./providers.ts";
 import { gatewayHeaders } from "./headers.ts";
 import {
@@ -111,6 +111,11 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/chat") return handleChat(request, env);
 
+    // Decisions grading: the same funding seam as chat, a different upstream
+    // shape. The main worker decides who pays and enforces caps/allowance;
+    // this worker resolves that payer's key and makes the call.
+    if (request.method === "POST" && url.pathname === "/decisions") return handleDecisions(request, env);
+
     // The voice seam. One entry point for every live model, so the browser never
     // learns a provider's host, method name or event names.
     if (request.method === "POST" && url.pathname === "/voice/session") return handleVoiceSession(request, env);
@@ -158,6 +163,155 @@ export default {
     return json({ error: "bad_request", message: "Not found" }, 404);
   },
 };
+
+/* ── Decisions grading ─────────────────────────────────────────────────── */
+
+interface DecisionsRequest {
+  userId?: string;
+  funding?: string;
+  feature?: string;
+  model?: string;
+  fallback?: Array<{ provider: string; model: string }>;
+  /** The Decisions API body (input + questions). Its `model` is overwritten
+   *  with the catalog row's model name: the caller names a catalog id, never
+   *  a raw upstream variant. */
+  body?: Record<string, unknown>;
+  /** Migration only, like voice: a student's Gemini key still in the main
+   *  worker's users table. Only honoured for student funding. */
+  legacyKey?: string;
+  /** Optional https base (an AI Gateway the admin configured), replacing
+   *  Google's. Validated https here as well as in the main worker, because
+   *  a provider key is sent to it. */
+  upstreamBase?: string;
+}
+
+const DECISIONS_BASE = "https://generativelanguage.googleapis.com/v1beta";
+
+/** One Decisions call, funded exactly as the main worker decided.
+ *
+ *  Targets are the admin's model then its configured fallbacks, all of
+ *  kind=decision and all under the SAME funding source - a fallback never
+ *  crosses to the other payer's key. A target is only skipped for the next
+ *  when it could not answer (transport, 404 model-unavailable, 5xx); a 400
+ *  is the request or the content, and a key refusal (401/403/402/429) is the
+ *  payer's to hear about, so both stop here and pass through in the
+ *  upstream's own shape, which the client's failure classifier reads. */
+async function handleDecisions(request: Request, env: AiEnv): Promise<Response> {
+  const body = (await readJson(request)) as DecisionsRequest | null;
+  if (!body || typeof body !== "object") return json({ error: "bad_request", message: "Malformed body" }, 400);
+
+  const funding: Funding = body.funding === "student" ? "student" : "instance";
+  const userId = String(body.userId ?? "").trim();
+  const feature = String(body.feature ?? "").trim();
+  if (!userId || !feature) return json({ error: "bad_request", message: "userId and feature are required" }, 400);
+  if (!body.body || typeof body.body !== "object" || Array.isArray(body.body)) {
+    return json({ error: "bad_request", message: "body is required" }, 400);
+  }
+
+  const requested = [String(body.model ?? "").trim(), ...(body.fallback ?? []).map((t) => String(t?.model ?? "").trim())]
+    .filter(Boolean);
+  const targets: ModelEntry[] = [];
+  for (const id of requested) {
+    const entry = findModel(id);
+    // A chat model cannot answer a decisions request. Dropping it (rather
+    // than sending it a decisions body) is the catalog kind doing its job;
+    // config validation refuses the combination at save time, so reaching
+    // here means a config stored before that check.
+    if (entry && modelKind(entry) === "decision" && !targets.some((t) => t.id === entry.id)) targets.push(entry);
+  }
+  if (!targets.length) return json({ error: "provider_unsupported", message: body.model ?? "" }, 400);
+
+  let base = DECISIONS_BASE;
+  if (typeof body.upstreamBase === "string" && body.upstreamBase.trim()) {
+    try {
+      const parsed = new URL(body.upstreamBase.trim());
+      if (parsed.protocol !== "https:") throw new Error("not https");
+      base = parsed.toString().replace(/\/+$/, "");
+    } catch {
+      return json({ error: "bad_request", message: "upstreamBase must be an https URL" }, 400);
+    }
+  }
+
+  const legacyKey = funding === "student" && typeof body.legacyKey === "string" ? body.legacyKey.trim() : "";
+  let lastError: { status: number; text: string } | null = null;
+  for (const entry of targets) {
+    const key = legacyKey && entry.provider === "google"
+      ? legacyKey
+      : (await resolveKey(env, userId, entry.provider, funding)).key;
+    if (!key) continue; // No key for this target under this funding; never borrow the other payer's.
+    let response: Response;
+    try {
+      response = await fetch(`${base}/decisions`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify({ ...body.body, model: entry.model }),
+        signal: AbortSignal.timeout(90_000),
+      });
+    } catch (error) {
+      lastError = { status: 504, text: JSON.stringify({ error: { message: `Transport failure: ${errorText(error)}` } }) };
+      continue;
+    }
+    const text = await response.text();
+    if (response.ok) {
+      // Usage in a header, like a non-streamed chat call, so the main worker
+      // records the ledger without parsing the grading payload.
+      let usage = { input: 0, output: 0, cachedInput: 0 };
+      try {
+        const payload = JSON.parse(text) as { usage?: Record<string, unknown>; usageMetadata?: Record<string, unknown> };
+        const raw = payload.usage ?? payload.usageMetadata ?? {};
+        const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+        usage = {
+          input: num(raw.total_input_tokens) || num(raw.input_tokens) || num(raw.promptTokenCount),
+          output: num(raw.output_tokens) || num(raw.candidatesTokenCount),
+          cachedInput: 0,
+        };
+      } catch {
+        // An unparseable 200 still goes back; the estimate below prices it.
+      }
+      const estimated = !usage.input;
+      const final = estimated ? { ...usage, input: estimateTokens(JSON.stringify(body.body)) } : usage;
+      return new Response(text, {
+        status: response.status,
+        headers: {
+          "content-type": response.headers.get("content-type") ?? "application/json",
+          "cache-control": "no-store",
+          "x-osler-ai-model": entry.id,
+          "x-osler-ai-usage": JSON.stringify({
+            ...final,
+            costUsd: estimateCostUsd(entry, final),
+            ...(estimated ? { estimated: true } : {}),
+          }),
+        },
+      });
+    }
+    const clean = sanitize(text, key);
+    if (funding === "student" && !legacyKey) {
+      const rejected = response.status === 402 ? "out_of_credit"
+        : response.status === 429 ? "rate_limited"
+          : response.status === 401 || response.status === 403 ? "invalid"
+            : null;
+      if (rejected) await markUserKeyStatus(env, userId, entry.provider, rejected).catch(() => undefined);
+    }
+    // Unavailable model or a sick upstream: the configured fallback gets its
+    // turn. Anything else is an answer, and answers pass through untouched.
+    if (response.status === 404 || response.status >= 500) {
+      lastError = { status: response.status, text: clean };
+      continue;
+    }
+    return new Response(clean, {
+      status: response.status,
+      headers: { "content-type": response.headers.get("content-type") ?? "application/json", "cache-control": "no-store" },
+    });
+  }
+
+  if (lastError) {
+    return new Response(lastError.text, {
+      status: lastError.status,
+      headers: { "content-type": "application/json", "cache-control": "no-store" },
+    });
+  }
+  return json({ error: "no_key", message: `No ${funding} key for ${targets[0].provider}`, funding }, 409);
+}
 
 /* ── Voice ─────────────────────────────────────────────────────────────── */
 

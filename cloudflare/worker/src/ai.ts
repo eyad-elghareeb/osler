@@ -59,6 +59,9 @@ import {
   DEFAULT_VOICE,
   allowanceFor,
   capWindows,
+  catalogModel,
+  effectiveFeature,
+  effectiveFeatures,
   estimateMessageTokens,
   cachePolicyFor,
   featureConfig,
@@ -66,7 +69,6 @@ import {
   overAllowance,
   overCap,
   readAiSettings,
-  resolveFunding,
   targetsFromModels,
   toMicroUsd,
   type AiSettings,
@@ -123,6 +125,28 @@ const studentKeyCache = new Map<string, { providers: string[]; at: number }>();
 export function resetAiKeyCaches(): void {
   instanceKeyCache = null;
   studentKeyCache.clear();
+  legacyKeyCache.clear();
+}
+
+/** Presence (never the value) of the pre-gateway Gemini key column, cached
+ *  like the gateway key lists: the status endpoints report it as a funding
+ *  source, and Decisions grading and voice spend it before any other key. */
+const legacyKeyCache = new Map<string, { has: boolean; at: number }>();
+export async function hasLegacyGeminiKey(env: any, userId: string): Promise<boolean> {
+  const cached = legacyKeyCache.get(userId);
+  if (cached && Date.now() - cached.at < KEY_CACHE_TTL_MS) return cached.has;
+  let has = false;
+  try {
+    const row = await env.DB.prepare(
+      "SELECT gemini_api_key IS NOT NULL AND gemini_api_key <> '' AS has_key FROM users WHERE id = ?",
+    ).bind(userId).first();
+    has = !!(row as { has_key?: unknown } | null)?.has_key;
+  } catch {
+    // An instance whose users table predates the column has no legacy key.
+    has = false;
+  }
+  legacyKeyCache.set(userId, { has, at: Date.now() });
+  return has;
 }
 
 function aiBinding(env: any): Fetcher | null {
@@ -141,7 +165,7 @@ export async function callAiWorker(env: any, path: string, init: RequestInit = {
   return binding.fetch(`https://osler-ai${path}`, { ...init, headers });
 }
 
-async function instanceProviders(env: any): Promise<string[]> {
+export async function instanceProviders(env: any): Promise<string[]> {
   if (instanceKeyCache && Date.now() - instanceKeyCache.at < KEY_CACHE_TTL_MS) return instanceKeyCache.providers;
   const response = await callAiWorker(env, "/keys/instance");
   if (!response || !response.ok) return instanceKeyCache?.providers ?? [];
@@ -151,7 +175,7 @@ async function instanceProviders(env: any): Promise<string[]> {
   return providers;
 }
 
-async function studentProviders(env: any, userId: string): Promise<string[]> {
+export async function studentProviders(env: any, userId: string): Promise<string[]> {
   const cached = studentKeyCache.get(userId);
   if (cached && Date.now() - cached.at < KEY_CACHE_TTL_MS) return cached.providers;
   const response = await callAiWorker(env, `/keys/user?userId=${encodeURIComponent(userId)}`);
@@ -186,7 +210,7 @@ function utcDay(): string {
  *  rows, so the instance totals are a sum over that prefix and the student's
  *  own total is the one row. Student-funded spend is in neither: their key,
  *  their bill, and no cap here may refuse it. */
-async function readSpend(ctx: AiRouteCtx, env: any, userId: string): Promise<CapUse & { windows: ReturnType<typeof capWindows> }> {
+export async function readSpend(ctx: Pick<AiRouteCtx, "readDailyCounter" | "sumDailyCounters">, env: any, userId: string): Promise<CapUse & { windows: ReturnType<typeof capWindows> }> {
   const windows = capWindows(new Date());
   const [instanceToday, instanceMonth, studentToday] = await Promise.all([
     ctx.sumDailyCounters(env, "ai_cost_micros_inst:", windows.day, windows.day),
@@ -257,8 +281,30 @@ export async function handleAiRoutes(ctx: AiRouteCtx): Promise<Response | null> 
   if (url.pathname === "/v1/ai/keys") {
     if (request.method === "GET") {
       if (!(await ctx.rateLimitUser(userId, "student_read_user"))) return ctx.json({ error: "Too many requests" }, 429, origin, log);
-      const [student, instance] = await Promise.all([studentProviders(env, userId), instanceProviders(env)]);
-      return ctx.json({ providers: student, instanceProviders: instance }, 200, origin, log);
+      const [student, instance, legacy] = await Promise.all([
+        studentProviders(env, userId),
+        instanceProviders(env),
+        hasLegacyGeminiKey(env, userId),
+      ]);
+      return ctx.json(
+        {
+          providers: student,
+          instanceProviders: instance,
+          hasLegacyGeminiKey: legacy,
+          // The effective model and funding source per feature for THIS
+          // student, from the same resolution the next call uses - so the
+          // screen can say "your key" or "the instance's key" per feature
+          // instead of guessing from the provider lists.
+          features: effectiveFeatures(settings, {
+            studentProviders: student,
+            instanceProviders: instance,
+            hasLegacyGeminiKey: legacy,
+          }),
+        },
+        200,
+        origin,
+        log,
+      );
     }
     const body = await ctx.readJson(request);
     const provider = String(body?.provider ?? "").trim();
@@ -373,6 +419,13 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
   const featureName = String(body.feature ?? "").trim();
   const feature = featureConfig(settings, featureName);
   if (!feature) return json({ error: "Unknown AI feature" }, 400, origin, log);
+  if (featureName === "decisions") {
+    // Decisions grading is not a chat completion: it runs through the
+    // grading proxy (ai-decisions.ts), where the model, funding and ledger
+    // are the decisions feature's own. A chat call naming it is a client bug,
+    // refused plainly instead of reaching a model that cannot chat.
+    return json({ error: "Decisions grading does not run through the chat route", code: "ai_feature_not_chat" }, 400, origin, log);
+  }
   if (feature.enabled === false) return json({ error: "This feature is turned off" }, 403, origin, log);
 
   const messages = Array.isArray(body.messages) ? body.messages : null;
@@ -383,14 +436,32 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
   if (targets.length === 0) return json({ error: "No model is configured for this feature" }, 503, origin, log);
   const provider = targets[0].provider;
 
+  // A model saved before config validation existed can still be the wrong
+  // kind for chat; say so as a configuration error instead of letting the AI
+  // worker drop the target and answer a generic provider failure.
+  const catalogEntry = catalogModel(targets[0].model);
+  if (catalogEntry && catalogEntry.kind !== "chat") {
+    return json(
+      { error: `The ${featureName} feature is configured with a decision model, which cannot chat`, code: "ai_model_misconfigured" },
+      503,
+      origin,
+      log,
+    );
+  }
+
   // ── Who pays ──
+  // The student's key first, then the instance's: effectiveFeature is the one
+  // resolution every feature and status endpoint shares.
   const [student, instance] = await Promise.all([studentProviders(env, userId), instanceProviders(env)]);
-  const funding = resolveFunding({
-    featureEnabled: true,
-    providerAllowed: (settings.studentKeyProviders ?? []).includes(provider) || (settings.providers ?? []).includes(provider),
-    hasStudentKey: student.includes(provider),
-    hasInstanceKey: instance.includes(provider),
-  });
+  const funding = effectiveFeature({
+    settings,
+    feature: featureName,
+    kind: "chat",
+    enabled: true,
+    model: targets[0].model,
+    studentProviders: student,
+    instanceProviders: instance,
+  }).funding;
   if (funding === "off") {
     // Not an error state: with no key anywhere the feature does not exist for
     // this student, and the app hides it. Say so plainly.
@@ -594,7 +665,7 @@ async function drainStream(
 
 /** Write one call's usage into the ledger. The relay and the assistant both go
  *  through this, so the two cannot count differently. */
-function recordUsage(ctx: AiRouteCtx, funding: Funding, userId: string, usage: Partial<UsageEvent> | null): void {
+export function recordUsage(ctx: Pick<AiRouteCtx, "env" | "bumpDailyCounter" | "waitUntil">, funding: Funding, userId: string, usage: Partial<UsageEvent> | null): void {
   if (!usage) return;
   const tokens = Math.max(0, Math.floor((usage.input ?? 0) + (usage.output ?? 0)));
   const micros = toMicroUsd(usage.costUsd ?? 0);
@@ -1053,14 +1124,16 @@ async function callAssistantModel(
   if (targets.length === 0) {
     throw new AssistantRefusal(503, { error: "No model is configured for the admin assistant" });
   }
-  const provider = targets[0].provider;
   const [student, instance] = await Promise.all([studentProviders(env, userId), instanceProviders(env)]);
-  const funding = resolveFunding({
-    featureEnabled: true,
-    providerAllowed: (settings.studentKeyProviders ?? []).includes(provider) || (settings.providers ?? []).includes(provider),
-    hasStudentKey: student.includes(provider),
-    hasInstanceKey: instance.includes(provider),
-  });
+  const funding = effectiveFeature({
+    settings,
+    feature: "admin",
+    kind: "chat",
+    enabled: true,
+    model: targets[0].model,
+    studentProviders: student,
+    instanceProviders: instance,
+  }).funding;
   if (funding === "off") {
     throw new AssistantRefusal(403, { error: "AI is not available for this account", code: "ai_off", canAddKey: true });
   }
@@ -1107,7 +1180,7 @@ async function callAssistantModel(
       userId,
       funding,
       feature: "admin",
-      provider,
+      provider: targets[0].provider,
       model: targets[0].model,
       fallback: targets.slice(1),
       body: {
@@ -1212,9 +1285,20 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
 
   if (request.method === "GET" && url.pathname === "/v1/admin/ai/status") {
     const binding = !!aiBinding(env);
+    const settings = readAiSettings(await ctx.readConfig().catch(() => null));
     if (!binding) {
       return json(
-        { binding: false, contract: null, instanceProviders: [], tokenSet: false, error: "No AI service binding on this Worker" },
+        {
+          binding: false,
+          contract: null,
+          instanceProviders: [],
+          tokenSet: false,
+          error: "No AI service binding on this Worker",
+          // Still the configured model per feature; funding reads `off`
+          // because no instance key can be reached without the binding. A
+          // student's legacy key can still fund Decisions grading directly.
+          features: effectiveFeatures(settings),
+        },
         200,
         origin,
         log,
@@ -1234,6 +1318,11 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
         gatewayToken: healthBody?.gatewayToken ?? false,
         tokenSet: !!env.AI_WORKER_TOKEN,
         instanceProviders: providers,
+        // Effective model + funding source per feature from the instance's
+        // side: `instance_key` where the instance can pay, `none` where only
+        // a student's own key could. The student endpoint resolves the
+        // student-first order per student.
+        features: effectiveFeatures(settings, { instanceProviders: providers }),
         error: health?.ok ? null : (healthBody?.message ?? "The AI worker did not answer"),
       },
       200,
@@ -1264,7 +1353,25 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
         models = body?.models ?? [];
       }
     }
-    return json({ models, settings: settings.voice ?? DEFAULT_VOICE }, 200, origin, log);
+    const instance = await instanceProviders(env).catch(() => []);
+    const voice = settings.voice ?? DEFAULT_VOICE;
+    return json(
+      {
+        models,
+        settings: voice,
+        effective: effectiveFeature({
+          settings,
+          feature: "voice",
+          kind: "voice",
+          enabled: voice.enabled,
+          model: voice.model,
+          instanceProviders: instance,
+        }),
+      },
+      200,
+      origin,
+      log,
+    );
   }
 
   if (request.method === "GET" && url.pathname === "/v1/admin/ai/caps") {

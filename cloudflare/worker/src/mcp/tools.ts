@@ -24,6 +24,7 @@ import { ADMIN_TOOLS } from "./admin-tools";
 import { collectListedObjects, deleteUpload, listUploads, readUpload, stageUpload, type UploadStore } from "./uploads";
 import { imageDimensions, imageTooLargeMessage, imageDisplayAdvisory } from "../image-probe";
 import { DEFAULT_COHORT } from "../tenant";
+import { validateAiConfig } from "../ai-policy";
 
 /** The cohort the calling request belongs to, bound by the scope seam from
  *  the token owner's memberships/grants. The MCP server runs inside the
@@ -3583,6 +3584,12 @@ export const TOOLS: ToolDef[] = [
     async run(ctx, args) {
       requireAdmin(ctx, "update_config");
       if (!args.config || typeof args.config !== "object") throw new ToolError("config must be an object");
+      // Same ai-section validation as the admin config route: a model that
+      // cannot run is refused at save time, whoever is saving.
+      if ((args.config as Record<string, unknown>).ai !== undefined) {
+        const verdict = validateAiConfig((args.config as Record<string, unknown>).ai);
+        if (!verdict.ok) throw new ToolError(`Invalid ai config: ${verdict.errors.join("; ")}`);
+      }
       const serialized = JSON.stringify(args.config, null, 2);
       if (serialized.length > MAX_CONFIG_BYTES) {
         throw new ToolError(`config too large — up to ${MAX_CONFIG_BYTES / 1_000_000} MB serialized`);

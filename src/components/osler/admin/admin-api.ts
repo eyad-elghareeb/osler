@@ -1632,6 +1632,12 @@ export const aiApi = {
   studentPlan: () => authedFetch<StudentPlan>("/v1/me/plan"),
   /** Caps plus what has been spent against them: the panel needs both. */
   caps: () => authedFetch<AiCapsState>("/v1/admin/ai/caps"),
+  /** The model catalog, proxied from the AI worker: every model a feature
+   *  may select, `kind` separating chat from Decisions grading. No AI
+   *  binding answers 200 with `models: []` — the panel falls back to its
+   *  built-in list rather than offering nothing. Rows are untrusted wire
+   *  data; `normalizeAiCatalog` in ai-instance-protocol shapes them. */
+  models: () => authedFetch<{ models: unknown[]; error?: string }>("/v1/admin/ai/models"),
   /** The live-model catalog and the voice settings, so the panel can turn a
    *  dollar cap into stations without keeping a second price list. */
   voice: () =>

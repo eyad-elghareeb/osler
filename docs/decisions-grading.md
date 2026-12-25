@@ -23,6 +23,12 @@ Decisions is enabled and is the primary model for written questions
   be selected for a chat feature or as a chat fallback, and no chat model
   can answer a decisions request. Prices: $0.10 per 1M input tokens, zero
   output tokens - about $0.00006 per written answer at ~600 input tokens.
+- It is an admin-configurable AI feature (`ai.features.decisions`, default
+  `google/gemini-decision-2`, restricted to kind=decision catalog models,
+  fallbacks included) funded through the gateway like chat: the student's
+  own key first (legacy column, then a gateway key), then the instance's
+  key, with the same allowance, spending caps and usage ledger when the
+  instance pays. Saving a chat model for it is refused at config-save time.
 - It is a Preview model, so the fallback chain below stays wired and tested
   rather than assumed.
 
@@ -62,15 +68,26 @@ handling.
 `{ endpoint: "decisions", model, body }` to
 `/v1/account/gemini/proxy` with its session token. The Worker
 (`cloudflare/worker/src/index.ts`) requires the session, rate-limits per
-user and per IP, decrypts the account's own Gemini key server-side, and
-forwards to `POST {gatewayBase}/decisions` with the key in the
-`x-goog-api-key` header — never in a URL, never returned to the browser.
-The endpoint is allowlisted (`GEMINI_ENDPOINTS` in
+user and per IP, and hands this one endpoint to the gateway grading handler
+(`cloudflare/worker/src/ai-decisions.ts`); every other proxy endpoint still
+spends the caller's own key exactly as before. The handler resolves funding
+student-first (the legacy column decrypted server-side, then a gateway
+student key, then the instance key), enforces the allowance and caps when
+the instance pays, and the AI worker (`POST /decisions`) makes the call with
+that payer's key in the `x-goog-api-key` header — never in a URL, never
+returned to the browser — and reports usage back for the ledger. The
+endpoint is allowlisted (`GEMINI_ENDPOINTS` in
 `cloudflare/worker/src/ai-policy.ts`), the gateway base must be https, and
-because the Decisions API names its model in the request body, the proxy
-**pins that model server-side** to `gemini-decision-2`: a caller cannot
-aim their key at another present or future decisions variant through this
-route. The call spends the caller's own quota, as every proxy call does.
+because the Decisions API names its model in the request body, the AI worker
+**pins that model server-side** to the admin-configured catalog model: a
+caller cannot aim a key at another present or future decisions variant
+through this route. With no AI worker bound, a student's legacy key still
+grades directly (admin's model pinned, student-funded ledger row); there is
+simply no instance-funded grading to offer. A disabled feature, a missing
+key, or an exhausted instance budget answers 404/429 in the shapes the
+client classifier falls back to the text model on, and an instance-funded
+upstream refusal does the same; a student-funded refusal passes through
+untouched, because it is their key to fix.
 
 **Direct (device key).** With no proxy session, a key typed on the device
 is sent from the browser straight to `POST {geminiApiBase}/decisions` in
@@ -108,10 +125,15 @@ because a content block and a refused key can both arrive as HTTP 400:
   failure classification, and direct-key transport routing over stubbed
   responses (no network, no key). Runs in `prebuild`.
 - Worker `browser-plane-guards.test.ts` — the endpoint allowlist, the
-  decisions POST routing, and the server-side model pin.
+  decisions routing into the gateway handler, and the server-side model pin.
+- Worker `ai-admin-polish.test.ts` — funding order (legacy student key,
+  gateway student key, instance fallback), ledger rows per payer, the cap
+  refusal before any upstream call, config-save validation (a chat model
+  for `decisions` is rejected), and the AI worker seam pinning the catalog
+  model and pricing usage.
 - Proven live on a real key (above). Still open: threshold calibration on
   a labelled Arabic/English answer set (MAE, pass/fail agreement), which
-  Google warns is model-version-specific, and routing Decisions through
-  the instance AI gateway (funding/caps/ledger) instead of the student's
-  own Gemini key - today the instance `grade` feature configures the text
-  fallback, while Decisions spends the caller's key.
+  Google warns is model-version-specific. The admin panel does not yet show
+  a `decisions` row (the worker exposes it in the status endpoints'
+  `features[]`); the qbank-analysis admin run still spends the admin's own
+  legacy key on the hardcoded model, outside the feature config.
