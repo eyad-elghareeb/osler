@@ -75,6 +75,11 @@ export interface Env {
   AUDIT_HMAC_KEY?: string;
   ALLOWED_ORIGIN: string;
   TURNSTILE_ENABLED?: string;
+  /** Opt-in Rust/WASM Arabic folding kernel for BATCH search indexing only
+   *  (search-fold-wasm.ts). Exactly "true" enables it; absent or anything
+   *  else is the TypeScript fold, which is also the per-document fallback
+   *  when the kernel cannot carry an input. Query folding never uses it. */
+  SEARCH_INDEX_WASM?: string;
   TURNSTILE_SECRET_KEY?: string;
   WORKER_URL: string;
   /** Per-invocation subrequest budget for bulk admin work. Optional — absent

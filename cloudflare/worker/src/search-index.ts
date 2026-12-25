@@ -25,6 +25,7 @@
  */
 
 import { foldAligned, foldText, closestTerms, fuzzyAnchor, indexText, parseQuery, queryVariants } from "./search-normalise";
+import { wasmFoldText, wasmIndexText } from "./search-fold-wasm";
 import { buildQidIndex, collectQuestionRefs, qidIndexKey, type QuestionRef } from "./qid-index";
 import { chargeRowsWritten, ensureWriteLedger, ledgerFrom, opReserve, type OpLedger } from "./backfill-scope";
 import { DEFAULT_COHORT } from "./tenant";
@@ -920,12 +921,20 @@ interface PreparedDoc {
   ftsBody: string;
 }
 
-function prepareDoc(cohort: string, semester: string, doc: SearchDocInput): PreparedDoc {
+function prepareDoc(cohort: string, semester: string, doc: SearchDocInput, useWasm: boolean): PreparedDoc {
+  // Batch indexing is the one place the Rust/WASM kernel may run, and only
+  // when the instance opted in (SEARCH_INDEX_WASM, read in
+  // refreshCategoryWithinDailyBudget). A null from the kernel — lone
+  // surrogates, a module that would not instantiate, a trap — is the
+  // TypeScript fold for that document, never an indexing failure. Query
+  // folding and snippets never take this path: they are microseconds
+  // against a D1 query, and search-normalise.ts stays their one behaviour.
+  const body = `${doc.title} ${doc.body}`;
   return {
     doc,
     scopedKey: scopedDocKey(cohort, semester, doc.docKey),
-    titleFold: foldText(doc.title),
-    ftsBody: indexText(`${doc.title} ${doc.body}`),
+    titleFold: (useWasm ? wasmFoldText(doc.title) : null) ?? foldText(doc.title),
+    ftsBody: (useWasm ? wasmIndexText(body) : null) ?? indexText(body),
   };
 }
 
@@ -973,6 +982,7 @@ async function syncPackDocs(
   nowMs: number,
   ledger: OpLedger,
   writeWall: number,
+  useWasm: boolean,
 ): Promise<{ documents: number; complete: boolean }> {
   const semesterSql = semester ? "semester_id = ?" : "semester_id IS NULL";
   const semesterBinds = semester ? [semester] : [];
@@ -993,7 +1003,7 @@ async function syncPackDocs(
   // pack. Last occurrence wins, deterministically.
   const wanted = new Map<string, PreparedDoc>();
   for (const doc of docs) {
-    const prepared = prepareDoc(cohort, semester, doc);
+    const prepared = prepareDoc(cohort, semester, doc, useWasm);
     wanted.set(prepared.scopedKey, prepared);
   }
 
@@ -1365,7 +1375,7 @@ async function refreshCategoryWithinDailyBudget(
       });
       if (extracted.capped) result.cappedPacks += 1;
       result.packs += 1;
-      const synced = await syncPackDocs(db, cohort, semester, category, pack.uid, extracted.docs, nowMs, ledger, writeWall);
+      const synced = await syncPackDocs(db, cohort, semester, category, pack.uid, extracted.docs, nowMs, ledger, writeWall, env?.SEARCH_INDEX_WASM === "true");
       result.documents += synced.documents;
       refs.push(...collectQuestionRefs(data, pack.path));
       seen.add(pack.uid);
