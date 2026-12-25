@@ -184,6 +184,123 @@ export function instanceErrorFromResponse(
   }
 }
 
+/* ── The model catalog and who pays ──────────────────────────────────────
+ *
+ * `GET /v1/admin/ai/models` proxies the AI worker's catalog: one row per
+ * model a feature may select, `kind` saying whether it chats or grades
+ * through Decisions. The panel used to carry its own copy of that list, so
+ * a model added worker-side was invisible here until someone remembered
+ * this file. These helpers turn whatever the route sent into rows the
+ * panel can render, and say who pays for a feature — the same rule the
+ * worker's `resolveFunding` applies: the student's key first, then the
+ * instance's, otherwise the feature is off for that student. */
+
+export type AiModelKind = "chat" | "decision";
+
+export interface AiCatalogModel {
+  /** `provider/model`, the id the config stores. */
+  id: string;
+  provider: string;
+  label: string;
+  kind: AiModelKind;
+  /** USD per 1M tokens, when the catalog priced the row. */
+  priceIn?: number;
+  priceOut?: number;
+}
+
+/** The catalog as shipped, for when the route cannot answer (no AI binding
+ *  on the instance answers `models: []` with a 200). A panel that cannot
+ *  reach the catalog must still let the admin see and change what is
+ *  configured, so this mirrors `cloudflare/ai-worker/src/catalog.ts` and
+ *  is only ever a fallback, never the source when the route answers. */
+export const FALLBACK_AI_CATALOG: readonly AiCatalogModel[] = [
+  { id: "google/gemini-3.5-flash-lite", provider: "google", label: "Gemini 3.5 Flash-Lite", kind: "chat", priceIn: 0.3, priceOut: 2.5 },
+  { id: "deepseek/deepseek-flash", provider: "deepseek", label: "DeepSeek Flash", kind: "chat", priceIn: 0.15, priceOut: 0.6 },
+  { id: "deepseek/deepseek-v4-pro", provider: "deepseek", label: "DeepSeek V4 Pro", kind: "chat", priceIn: 0.66, priceOut: 1.98 },
+  { id: "openai/gpt-6-luna", provider: "openai", label: "GPT-6 Luna", kind: "chat", priceIn: 0.1, priceOut: 0.5 },
+  { id: "workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1214", provider: "workers-ai", label: "DeepSeek V4.1 Flash (Workers AI)", kind: "chat", priceIn: 0.3, priceOut: 1.2 },
+  { id: "google/gemini-decision-2", provider: "google", label: "Gemini Decision 2 (written grading)", kind: "decision", priceIn: 0.1, priceOut: 0 },
+];
+
+/** Whatever the models route sent, as rows safe to render. A row without a
+ *  `provider/model` id cannot be selected or called, so it is dropped; a
+ *  missing `kind` means chat, like the catalog itself; duplicates keep the
+ *  first row. An empty result means "no catalog", and the caller falls
+ *  back to FALLBACK_AI_CATALOG. */
+export function normalizeAiCatalog(input: unknown): AiCatalogModel[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>();
+  const out: AiCatalogModel[] = [];
+  for (const entry of input) {
+    if (!entry || typeof entry !== "object") continue;
+    const row = entry as Record<string, unknown>;
+    const id = typeof row.id === "string" ? row.id.trim() : "";
+    const slash = id.indexOf("/");
+    if (slash <= 0 || slash === id.length - 1 || seen.has(id)) continue;
+    seen.add(id);
+    const price = (value: unknown) =>
+      typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+    out.push({
+      id,
+      provider: typeof row.provider === "string" && row.provider.trim() ? row.provider.trim() : id.slice(0, slash),
+      label: typeof row.label === "string" && row.label.trim() ? row.label.trim() : id,
+      kind: row.kind === "decision" ? "decision" : "chat",
+      priceIn: price(row.priceIn),
+      priceOut: price(row.priceOut),
+    });
+  }
+  return out;
+}
+
+/** The rows a feature of this kind may select. `current` — the model the
+ *  config already names — is always present even when the catalog no
+ *  longer carries it: a select that cannot show the configured value
+ *  would silently rewrite it on the next save. `inCatalog` says whether
+ *  the catalog vouches for it, so the panel can flag the drift. */
+export function modelsForKind(
+  catalog: readonly AiCatalogModel[],
+  kind: AiModelKind,
+  current: string,
+): { models: AiCatalogModel[]; inCatalog: boolean } {
+  const models = catalog.filter((model) => model.kind === kind);
+  if (!current || models.some((model) => model.id === current)) return { models, inCatalog: true };
+  const slash = current.indexOf("/");
+  return {
+    models: [
+      { id: current, provider: slash > 0 ? current.slice(0, slash) : "", label: current, kind },
+      ...models,
+    ],
+    inCatalog: false,
+  };
+}
+
+/** Who pays for one feature, from the admin's chair. The admin cannot see
+ *  any one student's keys, so `student-then-instance` is the honest
+ *  answer when both routes exist: a student with their own key for the
+ *  model's provider pays, everyone else rides the instance key. Mirrors
+ *  the worker: a provider neither enabled nor open to student keys is
+ *  `off` however many keys exist. */
+export type AiFundingSource = "student-then-instance" | "student-only" | "instance" | "off";
+
+export function fundingSource(input: {
+  enabled: boolean;
+  /** The primary model's provider. */
+  provider: string;
+  /** Providers the admin enabled for instance calls. */
+  enabledProviders: readonly string[];
+  /** Providers a student key may point at. */
+  studentKeyProviders: readonly string[];
+  /** Providers the instance holds a key for. */
+  instanceProviders: readonly string[];
+}): AiFundingSource {
+  if (!input.enabled || !input.provider) return "off";
+  const studentAllowed = input.studentKeyProviders.includes(input.provider);
+  if (!studentAllowed && !input.enabledProviders.includes(input.provider)) return "off";
+  const hasInstanceKey = input.instanceProviders.includes(input.provider);
+  if (hasInstanceKey) return studentAllowed ? "student-then-instance" : "instance";
+  return studentAllowed ? "student-only" : "off";
+}
+
 /** The body the route expects. Kept here so the client test can assert it. */
 export function chatRequestBody(
   feature: string,

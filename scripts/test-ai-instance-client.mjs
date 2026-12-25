@@ -22,7 +22,7 @@
 // around it only hides that. scripts/test-script-path-escape.mjs refuses the
 // pattern, correctly.
 const protocol = await import(new URL("../src/lib/osler/ai-instance-protocol.ts", import.meta.url).href);
-const { deltaFromLine, errorFromLine, splitLines, formatResetTime, instanceErrorFromResponse, chatRequestBody } =
+const { deltaFromLine, errorFromLine, splitLines, formatResetTime, instanceErrorFromResponse, chatRequestBody, normalizeAiCatalog, modelsForKind, fundingSource, FALLBACK_AI_CATALOG } =
   protocol;
 
 const failures = [];
@@ -148,6 +148,53 @@ eq(
   },
   "the request body is feature + stream + OpenAI-shape messages",
 );
+
+
+/* ── 6. The catalog and who pays ──────────────────────────────────────── */
+
+eq(normalizeAiCatalog(null), [], "a non-array catalog is no catalog");
+eq(normalizeAiCatalog([]), [], "the no-binding answer (models: []) is no catalog");
+eq(
+  normalizeAiCatalog([
+    { id: "google/gemini-3.5-flash-lite", provider: "google", label: "Flash-Lite", priceIn: 0.3, priceOut: 2.5 },
+    { id: "google/gemini-decision-2", label: "Decision 2", kind: "decision", priceIn: 0.1, priceOut: 0 },
+    { id: "google/gemini-decision-2", label: "dupe", kind: "decision" },
+    { id: "no-slash", label: "broken" },
+    { label: "no id" },
+    "junk",
+  ]),
+  [
+    { id: "google/gemini-3.5-flash-lite", provider: "google", label: "Flash-Lite", kind: "chat", priceIn: 0.3, priceOut: 2.5 },
+    { id: "google/gemini-decision-2", provider: "google", label: "Decision 2", kind: "decision", priceIn: 0.1, priceOut: 0 },
+  ],
+  "catalog rows are shaped, deduped, and a missing kind means chat",
+);
+check(
+  FALLBACK_AI_CATALOG.some((m) => m.id === "google/gemini-decision-2" && m.kind === "decision"),
+  "the fallback catalog carries the decision model",
+);
+const decisionRows = modelsForKind(FALLBACK_AI_CATALOG, "decision", "google/gemini-decision-2");
+check(decisionRows.inCatalog && decisionRows.models.every((m) => m.kind === "decision"),
+  "decisions selects decision rows only");
+const drifted = modelsForKind(FALLBACK_AI_CATALOG, "chat", "acme/gone-1");
+check(!drifted.inCatalog && drifted.models[0].id === "acme/gone-1",
+  "a configured model missing from the catalog stays visible and is flagged");
+
+const fundingBase = {
+  enabled: true,
+  provider: "google",
+  enabledProviders: ["google"],
+  studentKeyProviders: ["google", "deepseek"],
+  instanceProviders: ["google"],
+};
+check(fundingSource(fundingBase) === "student-then-instance", "student key first, then instance");
+check(fundingSource({ ...fundingBase, instanceProviders: [] }) === "student-only", "no instance key: student only");
+check(fundingSource({ ...fundingBase, studentKeyProviders: [] }) === "instance", "student keys closed: instance pays");
+check(fundingSource({ ...fundingBase, instanceProviders: [], studentKeyProviders: [] }) === "off",
+  "provider neither enabled for students nor keyed by the instance is off");
+check(fundingSource({ ...fundingBase, enabled: false }) === "off", "a disabled feature is off");
+check(fundingSource({ ...fundingBase, provider: "openai", enabledProviders: [], studentKeyProviders: [], instanceProviders: ["openai"] }) === "off",
+  "an instance key for a provider the admin never enabled is still off");
 
 /* ── Report ───────────────────────────────────────────────────────────── */
 

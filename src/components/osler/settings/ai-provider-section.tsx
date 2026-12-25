@@ -18,7 +18,8 @@
 // it is stored encrypted by the AI worker and reaches it through the Worker.
 
 import * as React from "react";
-import { Bot, Check, Loader2, RefreshCw, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Bot, Check, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,29 +37,59 @@ import { aiApi, type AiCapsState } from "@/components/osler/admin/admin-api";
 import { formatUsd, voiceBudgetSentence, voiceBudgetView, type VoiceModelRow } from "@/lib/osler/voice-budget";
 import { AiUsageChart, type UsageDay } from "@/components/osler/admin/ai-usage-chart";
 import { resetInstanceAiAvailability } from "@/lib/osler/ai-instance";
+import {
+  FALLBACK_AI_CATALOG,
+  fundingSource,
+  modelsForKind,
+  normalizeAiCatalog,
+  type AiCatalogModel,
+  type AiFundingSource,
+  type AiModelKind,
+} from "@/lib/osler/ai-instance-protocol";
+import { haptic } from "@/lib/osler/native";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
 export const AI_PROVIDERS = ["google", "deepseek", "openai", "workers-ai"] as const;
 
-/** The chat models the AI worker's catalog ships. Kept in step with
- *  cloudflare/ai-worker/src/catalog.ts: a model that is not there cannot be
- *  called, so offering it here would be a lie. The decision model
- *  (google/gemini-decision-2) is deliberately absent: it grades written
- *  answers through its own endpoint and cannot chat, so no feature here may
- *  select it. */
-export const AI_MODELS = [
-  "google/gemini-3.5-flash-lite",
-  "deepseek/deepseek-flash",
-  "deepseek/deepseek-v4-pro",
-  "openai/gpt-6-luna",
-  "workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1214",
-] as const;
+/** The chat models in the built-in fallback catalog, for anything that
+ *  needs the ids without a fetch. The panel itself asks
+ *  `GET /v1/admin/ai/models` and only falls back to this list when the
+ *  route cannot answer (no AI binding: 200 with `models: []`). */
+export const AI_MODELS = FALLBACK_AI_CATALOG.filter((model) => model.kind === "chat").map((model) => model.id);
 
-const FEATURES = ["tutor", "explain", "grade", "osce", "admin"] as const;
+/** Every feature the admin picks a model for. `decisions` grades written
+ *  answers through the Decisions endpoint, so it selects from the
+ *  catalog's decision rows only — a chat model cannot answer it, and the
+ *  decision model cannot chat. Defaults mirror the worker's
+ *  DEFAULT_FEATURES, shown until the config names a model. */
+const FEATURES: ReadonlyArray<{
+  name: "tutor" | "explain" | "grade" | "decisions" | "osce" | "admin";
+  kind: AiModelKind;
+  defaultModel: string;
+}> = [
+  { name: "tutor", kind: "chat", defaultModel: "google/gemini-3.5-flash-lite" },
+  { name: "explain", kind: "chat", defaultModel: "google/gemini-3.5-flash-lite" },
+  { name: "grade", kind: "chat", defaultModel: "google/gemini-3.5-flash-lite" },
+  { name: "decisions", kind: "decision", defaultModel: "google/gemini-decision-2" },
+  { name: "osce", kind: "chat", defaultModel: "google/gemini-3.5-flash-lite" },
+  { name: "admin", kind: "chat", defaultModel: "google/gemini-3.5-flash-lite" },
+];
+
+/** Providers a student key may point at when the config does not say,
+ *  mirroring the worker's default. */
+const DEFAULT_STUDENT_KEY_PROVIDERS = ["deepseek", "openai", "google", "workers-ai"];
 
 type InstanceConfig = Record<string, unknown>;
-type FeatureSettings = { enabled?: boolean; model?: string; cache?: boolean; prompt?: string };
+type FeatureSettings = {
+  enabled?: boolean;
+  model?: string;
+  /** Ordered fallback model ids, tried in order under the same funding
+   *  source as the primary. Absent means no fallback. */
+  fallback?: string[];
+  cache?: boolean;
+  prompt?: string;
+};
 type AiConfig = {
   providers?: string[];
   features?: Record<string, FeatureSettings>;
@@ -116,6 +147,55 @@ function money(value: number): string {
   return `$${value.toFixed(2)}`;
 }
 
+/** Who pays for a feature, as a badge the admin can scan down the list.
+ *  `unknown` is its own state: the instance-keys read failed, and calling
+ *  that "off" would describe a different instance than the one billing. */
+function FundingBadge({ source }: { source: AiFundingSource | "unknown" }) {
+  const { t } = useI18n();
+  const label =
+    source === "student-then-instance"
+      ? t("admin.ai.funding.studentThenInstance")
+      : source === "student-only"
+        ? t("admin.ai.funding.studentOnly")
+        : source === "instance"
+          ? t("admin.ai.funding.instance")
+          : source === "unknown"
+            ? t("admin.ai.funding.unknown")
+            : t("admin.ai.funding.off");
+  return (
+    <Badge
+      variant="outline"
+      className={cn(
+        "whitespace-normal text-start",
+        source === "off" && "border-destructive/40 bg-destructive-soft text-destructive",
+        source === "unknown" && "border-warning/40 bg-warning-soft text-warning",
+        source !== "off" && source !== "unknown" && "border-success/40 bg-success-soft text-success",
+      )}
+    >
+      {label}
+    </Badge>
+  );
+}
+
+/** One catalog row in a model select: the label an admin recognises, the
+ *  id the config stores, and what a million tokens cost when priced. */
+function ModelOption({ model }: { model: AiCatalogModel }) {
+  const { t } = useI18n();
+  return (
+    <span className="flex min-w-0 flex-col">
+      <span className="truncate">
+        <bdi dir="ltr">{model.label}</bdi>
+      </span>
+      <span className="truncate text-[11px] text-muted-foreground">
+        <bdi dir="ltr">{model.id}</bdi>
+        {model.priceIn !== undefined && model.priceOut !== undefined
+          ? ` · ${t("admin.ai.model.price", { input: money(model.priceIn), output: money(model.priceOut) })}`
+          : null}
+      </span>
+    </span>
+  );
+}
+
 /* ── Admin ─────────────────────────────────────────────────────────────── */
 
 export function AiProviderSettingsSection() {
@@ -138,6 +218,12 @@ export function AiProviderSettingsSection() {
   const [error, setError] = React.useState<string | null>(null);
   const [voiceModels, setVoiceModels] = React.useState<VoiceModelRow[]>([]);
   const [voiceModelsFailed, setVoiceModelsFailed] = React.useState(false);
+  /** The model catalog from the server; the built-in list until it answers,
+   *  and again if it cannot (no binding answers `models: []`). */
+  const [catalog, setCatalog] = React.useState<readonly AiCatalogModel[]>(FALLBACK_AI_CATALOG);
+  const [catalogFallback, setCatalogFallback] = React.useState(false);
+  /** The fallback model each feature's add-row currently points at. */
+  const [fallbackDraft, setFallbackDraft] = React.useState<Record<string, string>>({});
   /** The ai section as the server last confirmed it, for the dirty check. */
   const [baseline, setBaseline] = React.useState<string>("");
 
@@ -145,12 +231,13 @@ export function AiProviderSettingsSection() {
     let cancelled = false;
     (async () => {
       try {
-        const [cfg, keys, capsState, daily, voiceCatalog] = await Promise.all([
+        const [cfg, keys, capsState, daily, voiceCatalog, modelCatalog] = await Promise.all([
           aiApi.getConfig(),
           aiApi.instanceKeys().then((value) => ({ ok: true as const, value })).catch(() => ({ ok: false as const })),
           aiApi.caps().catch(() => null),
           aiApi.usageDaily(14).then((value) => ({ ok: true as const, value })).catch(() => ({ ok: false as const })),
           aiApi.voice().then((value) => ({ ok: true as const, value })).catch(() => ({ ok: false as const })),
+          aiApi.models().then((value) => ({ ok: true as const, value })).catch(() => ({ ok: false as const })),
         ]);
         if (cancelled) return;
         setConfig(cfg);
@@ -169,6 +256,9 @@ export function AiProviderSettingsSection() {
         setBaseline(stableJson(loaded));
         if (voiceCatalog.ok) setVoiceModels(voiceCatalog.value.models ?? []);
         setVoiceModelsFailed(!voiceCatalog.ok);
+        const liveCatalog = modelCatalog.ok ? normalizeAiCatalog(modelCatalog.value.models) : [];
+        setCatalog(liveCatalog.length ? liveCatalog : FALLBACK_AI_CATALOG);
+        setCatalogFallback(liveCatalog.length === 0);
         setInstanceKeysFailed(!keys.ok);
         if (keys.ok) setInstanceProviders(keys.value.providers ?? []);
         setCapState(capsState);
@@ -187,6 +277,10 @@ export function AiProviderSettingsSection() {
   }, [reloadKey]);
 
   const order = ai.providers?.length ? ai.providers : ["google"];
+  /** Every provider the panel can name: the known four, plus any the live
+   *  catalog or the saved config carries that this build predates. */
+  const providerRows = [...new Set<string>([...AI_PROVIDERS, ...catalog.map((model) => model.provider), ...order])];
+  const studentKeyProviders = ai.studentKeyProviders?.length ? ai.studentKeyProviders : DEFAULT_STUDENT_KEY_PROVIDERS;
   /** True when the screen holds something the server has not confirmed. */
   const dirty = baseline !== "" && stableJson(ai) !== baseline;
 
@@ -199,11 +293,13 @@ export function AiProviderSettingsSection() {
 
   const save = async () => {
     if (!config) return;
+    haptic("light");
     setSaving(true);
     setError(null);
     const updated: InstanceConfig = { ...config, ai };
     try {
       await aiApi.putConfig(updated);
+      haptic("success");
       setConfig(updated);
       setBaseline(stableJson(ai));
       toast({ title: t("admin.ai.saved") });
@@ -260,7 +356,7 @@ export function AiProviderSettingsSection() {
         <p className="text-xs text-muted-foreground">{t("admin.ai.providers.desc")}</p>
         <div className="space-y-2">
           <Label>{t("admin.ai.providers.order")}</Label>
-          {AI_PROVIDERS.map((provider) => {
+          {providerRows.map((provider) => {
             const enabled = order.includes(provider);
             return (
               <label key={provider} className="flex items-center justify-between gap-3 rounded-lg border border-border/60 px-3 py-2">
@@ -285,47 +381,195 @@ export function AiProviderSettingsSection() {
       <Card className="p-6 space-y-4">
         <h3 className="text-sm font-semibold">{t("admin.ai.features.title")}</h3>
         <p className="text-xs text-muted-foreground">{t("admin.ai.features.desc")}</p>
-        {FEATURES.map((feature) => {
+        {catalogFallback ? (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning">
+            <span>{t("admin.ai.catalog.unavailable")}</span>
+            <Button variant="outline" size="sm" onClick={() => setReloadKey((k) => k + 1)} className="gap-1.5 text-xs">
+              <RefreshCw className="size-3.5" />
+              {t("common.retry")}
+            </Button>
+          </div>
+        ) : null}
+        {FEATURES.map(({ name: feature, kind, defaultModel }) => {
           const current = ai.features?.[feature] ?? {};
+          const model = current.model ?? defaultModel;
+          const { models, inCatalog } = modelsForKind(catalog, kind, model);
+          const fallback = (current.fallback ?? []).filter((id) => id !== model);
+          const candidates = models.filter((entry) => entry.id !== model && !fallback.includes(entry.id));
+          const draft = candidates.some((entry) => entry.id === fallbackDraft[feature])
+            ? fallbackDraft[feature]
+            : (candidates[0]?.id ?? "");
+          const setFallback = (next: string[]) =>
+            setFeature(feature, { fallback: next.length ? next : undefined });
+          const moveFallback = (index: number, delta: number) => {
+            const next = [...fallback];
+            const [moved] = next.splice(index, 1);
+            next.splice(index + delta, 0, moved);
+            haptic("selection");
+            setFallback(next);
+          };
+          const funding = instanceKeysFailed
+            ? ("unknown" as const)
+            : fundingSource({
+                enabled: current.enabled !== false,
+                provider: model.slice(0, model.indexOf("/")),
+                enabledProviders: order,
+                studentKeyProviders,
+                instanceProviders,
+              });
           return (
-            <div key={feature} className="grid gap-2 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
-              <div className="text-sm font-medium">{t(`admin.ai.feature.${feature}`)}</div>
-              <div>
-                <Select
-                  aria-label={t(`admin.ai.feature.${feature}`)}
-                  value={current.model ?? "google/gemini-3.5-flash-lite"}
-                  onValueChange={(value) => setFeature(feature, { model: value })}
-                >
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {AI_MODELS.map((model) => (
-                      <SelectItem key={model} value={model}>{model}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                <input
-                  type="checkbox"
-                  className="h-4 w-4"
-                  checked={current.enabled !== false}
-                  onChange={(event) => setFeature(feature, { enabled: event.target.checked })}
-                />
-                {t("admin.ai.feature.enabled")}
-              </label>
-              <div className="sm:col-span-3">
-                <FormField label={t("admin.ai.feature.prompt")} htmlFor={`ai-feature-prompt-${feature}`}>
-                  <textarea
-                    id={`ai-feature-prompt-${feature}`}
-                    className="min-h-[64px] w-full rounded-md border border-input bg-background p-2 text-sm"
-                    dir="auto"
-                    value={current.prompt ?? ""}
-                    placeholder={t("admin.ai.feature.promptPlaceholder")}
-                    onChange={(event) => setFeature(feature, { prompt: event.target.value })}
+            <div key={feature} className="space-y-2 rounded-lg border border-border/60 p-3">
+              <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+                <div className="space-y-1">
+                  <div className="text-sm font-medium">{t(`admin.ai.feature.${feature}`)}</div>
+                  <FundingBadge source={funding} />
+                </div>
+                <div className="min-w-0">
+                  <Select
+                    aria-label={t(`admin.ai.feature.${feature}`)}
+                    value={model}
+                    onValueChange={(value) => {
+                      haptic("selection");
+                      // A model cannot fall back to itself; the router
+                      // dedupes, but the list here should not claim it does.
+                      setFeature(feature, {
+                        model: value,
+                        fallback: fallback.filter((id) => id !== value).length
+                          ? fallback.filter((id) => id !== value)
+                          : undefined,
+                      });
+                    }}
+                  >
+                    <SelectTrigger className="w-full min-w-0"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {models.map((entry) => (
+                        <SelectItem key={entry.id} value={entry.id}><ModelOption model={entry} /></SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {!inCatalog ? (
+                    <p className="mt-1 text-[11px] text-warning">{t("admin.ai.feature.modelNotInCatalog")}</p>
+                  ) : null}
+                </div>
+                <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4"
+                    checked={current.enabled !== false}
+                    onChange={(event) => setFeature(feature, { enabled: event.target.checked })}
                   />
-                </FormField>
-                <p className="mt-1 text-[11px] text-muted-foreground">{t("admin.ai.feature.promptNote")}</p>
+                  {t("admin.ai.feature.enabled")}
+                </label>
               </div>
+              {feature === "decisions" ? (
+                <p className="text-[11px] text-muted-foreground">{t("admin.ai.feature.decisionsNote")}</p>
+              ) : null}
+              <div className="space-y-1.5">
+                <div className="text-xs font-medium">{t("admin.ai.feature.fallback.title")}</div>
+                <p className="text-[11px] text-muted-foreground">{t("admin.ai.feature.fallback.desc")}</p>
+                {fallback.length === 0 ? (
+                  <p className="text-[11px] text-muted-foreground">{t("admin.ai.feature.fallback.none")}</p>
+                ) : (
+                  <ol className="space-y-1.5">
+                    {fallback.map((id, index) => {
+                      const entry = catalog.find((candidate) => candidate.id === id);
+                      return (
+                        <li key={id} className="flex items-center gap-2 rounded-md border border-border/60 px-2 py-1.5">
+                          <span className="text-[11px] font-medium tabular-nums text-muted-foreground">{index + 1}</span>
+                          <span className="min-w-0 flex-1 truncate text-xs">
+                            <bdi dir="ltr">{entry?.label ?? id}</bdi>
+                            {entry && entry.label !== id ? (
+                              <span className="text-muted-foreground"> · <bdi dir="ltr">{id}</bdi></span>
+                            ) : null}
+                          </span>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="size-7 shrink-0"
+                            disabled={index === 0}
+                            aria-label={t("admin.ai.feature.fallback.moveUp")}
+                            onClick={() => moveFallback(index, -1)}
+                          >
+                            <ArrowUp className="size-3.5" />
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="size-7 shrink-0"
+                            disabled={index === fallback.length - 1}
+                            aria-label={t("admin.ai.feature.fallback.moveDown")}
+                            onClick={() => moveFallback(index, 1)}
+                          >
+                            <ArrowDown className="size-3.5" />
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
+                            aria-label={t("admin.ai.feature.fallback.remove")}
+                            onClick={() => {
+                              haptic("light");
+                              setFallback(fallback.filter((entryId) => entryId !== id));
+                            }}
+                          >
+                            <Trash2 className="size-3.5" />
+                          </Button>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                )}
+                {candidates.length === 0 ? (
+                  <p className="text-[11px] text-muted-foreground">{t("admin.ai.feature.fallback.noCandidates")}</p>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Select
+                      aria-label={t("admin.ai.feature.fallback.add")}
+                      value={draft}
+                      onValueChange={(value) => setFallbackDraft((prev) => ({ ...prev, [feature]: value }))}
+                    >
+                      <SelectTrigger className="min-w-0 flex-1 sm:max-w-xs"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {candidates.map((entry) => (
+                          <SelectItem key={entry.id} value={entry.id}><ModelOption model={entry} /></SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={!draft}
+                      onClick={() => {
+                        haptic("light");
+                        setFallback([...fallback, draft]);
+                      }}
+                      className="gap-1.5 text-xs"
+                    >
+                      <Plus className="size-3.5" />
+                      {t("admin.ai.feature.fallback.add")}
+                    </Button>
+                  </div>
+                )}
+              </div>
+              {kind === "chat" ? (
+                <div>
+                  <FormField label={t("admin.ai.feature.prompt")} htmlFor={`ai-feature-prompt-${feature}`}>
+                    <textarea
+                      id={`ai-feature-prompt-${feature}`}
+                      className="min-h-[64px] w-full rounded-md border border-input bg-background p-2 text-sm"
+                      dir="auto"
+                      value={current.prompt ?? ""}
+                      placeholder={t("admin.ai.feature.promptPlaceholder")}
+                      onChange={(event) => setFeature(feature, { prompt: event.target.value })}
+                    />
+                  </FormField>
+                  <p className="mt-1 text-[11px] text-muted-foreground">{t("admin.ai.feature.promptNote")}</p>
+                </div>
+              ) : null}
             </div>
           );
         })}
@@ -792,6 +1036,7 @@ export function AiKeySettingsSection() {
   const attach = async () => {
     const key = draft.trim();
     if (!key) return;
+    haptic("light");
     setBusy(true);
     setError(null);
     try {
@@ -892,6 +1137,29 @@ export function AiKeySettingsSection() {
                 </button>
               </span>
             ))}
+        </div>
+        {/* Who pays, per provider: the student's key is always tried first,
+            the instance key only when they have none for that provider.
+            Per-feature models are the admin's config and are not published
+            to students, so this is as specific as the data allows. */}
+        <div className="space-y-1.5">
+          <div className="text-xs font-medium">{t("settings.aiKeys.fundingTitle")}</div>
+          {[...new Set([...keys.providers, ...keys.instanceProviders])].length === 0 ? (
+            <p className="text-xs text-muted-foreground">{t("settings.aiKeys.fundingOff")}</p>
+          ) : (
+            [...new Set([...keys.providers, ...keys.instanceProviders])].map((name) => (
+              <div key={name} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 px-3 py-2">
+                <span className="text-sm">{providerLabel(name)}</span>
+                <Badge variant="outline" className="whitespace-normal border-success/40 bg-success-soft text-start text-success">
+                  {keys.providers.includes(name)
+                    ? keys.instanceProviders.includes(name)
+                      ? t("settings.aiKeys.fundingStudentThenInstance")
+                      : t("settings.aiKeys.fundingStudent")
+                    : t("settings.aiKeys.fundingInstance")}
+                </Badge>
+              </div>
+            ))
+          )}
         </div>
         <div className="grid gap-3 sm:grid-cols-[minmax(0,160px)_1fr_auto] sm:items-end">
           <FormField label={t("settings.aiKeys.provider")} htmlFor="ai-keys-provider">
