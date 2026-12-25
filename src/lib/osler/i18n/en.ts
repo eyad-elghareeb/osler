@@ -1359,6 +1359,7 @@ export const en = {
     "pdf.reader.nibAngle": "Nib angle",
     "pdf.reader.minimise": "Minimise the bar",
     "pdf.reader.expand": "Show the tools",
+    "pdf.reader.moveBar": "Move the bar",
     "pdf.reader.more": "More",
     "pdf.reader.zoomIn": "Zoom in",
     "pdf.reader.zoomOut": "Zoom out",

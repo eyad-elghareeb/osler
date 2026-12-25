@@ -104,6 +104,10 @@ export function pointerMayPan(input: {
 }): boolean {
   const { pointerType, tool, pencilDown, mode = "touch" } = input;
   if (tool === "none") return false;
+  // A tap with the text tool places the box and opens writing, in
+  // either mode: it is a tap, not a stroke, and a finger that panned
+  // instead was the text tool simply not working in pencil-only mode.
+  if (toolPlacesText(tool)) return false;
   if (toolMovesPage(tool)) return true;
   if (mode !== "pencil-only") return false;
   return pointerType === "touch" && !pencilDown;

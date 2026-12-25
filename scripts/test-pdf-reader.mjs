@@ -161,9 +161,18 @@ ok(!/aria-label=\{c\.id\}/.test(bar) && /labels\.colours\[c\.id\]/.test(bar),
 ok(/type="color"/.test(bar), "the colour row ends in a custom colour picker");
 ok(/--osler-float-bottom/.test(bar),
   "docked at the bottom, the bar floats above the phone tab capsule");
+ok(/snapToolbarDock/.test(bar) && /data-osler-dock/.test(bar) && /isVerticalDock/.test(bar),
+  "the bar drags and snaps to an edge, standing vertical on the sides");
+ok(/TOOLBAR_DOCK_KEY/.test(reader) && /osler-settings-changed/.test(reader),
+  "the dock is remembered in synced settings, so it follows the account");
+const inkLayer = read("src/components/osler/pdf-reader/ink-layer.tsx");
+ok(!/window\.getSelection/.test(inkLayer) && /tool === "marker" \? Math\.min\(opacity, 0\.55\)/.test(inkLayer),
+  "the highlighter is a free translucent wide pen, not a text selection");
+ok(/pointerEvents: "auto"/.test(inkLayer),
+  "a placed text box takes the pointer, so it can be typed into");
 ok(/role="toolbar"/.test(bar) && /labels\.toolbar/.test(bar),
   "the toolbar is named as a toolbar, not as the pen");
-for (const key of ["toolbar", "customColour", "colour.ink", "search", "scrollHint", "scrollHintPencilOnly", "inputMode", "inputMode.pencilOnly", "inputMode.touch", "clearPage", "clearPageConfirm", "clearPageAction", "cancel"]) {
+for (const key of ["toolbar", "customColour", "colour.ink", "search", "scrollHint", "scrollHintPencilOnly", "inputMode", "inputMode.pencilOnly", "inputMode.touch", "clearPage", "clearPageConfirm", "clearPageAction", "cancel", "moveBar"]) {
   for (const lang of ["en", "ar"]) {
     ok(read(`src/lib/osler/i18n/${lang}.ts`).includes(`"pdf.reader.${key}"`),
       `pdf.reader.${key} ships in ${lang}`);
