@@ -3,15 +3,18 @@
 /**
  * The mark-up bar: one floating pill at the bottom of the page, in
  * Osler's popover material, carrying exactly what Eyad settled on —
- * pen, highlighter, eraser, text; undo (no redo); preset colours plus a
- * custom picker. It floats over the document and never takes layout
- * from it: the page scrolls under it and the bar is the only chrome at
- * the bottom.
+ * pan, pen, highlighter, eraser, text; undo (no redo); preset colours
+ * plus a custom picker. It floats over the document and never takes
+ * layout from it: the page scrolls under it and the bar is the only
+ * chrome at the bottom.
  *
- * Drawing is touch-exclusive while a tool is armed, so the bar is also
- * the scroll switch: tap the armed tool again to put it down and the
- * finger scrolls again. The hint in the more menu says so, because a
- * gesture nobody is told about is a gesture nobody finds.
+ * The pan tool is explicit because "put the tool down to scroll" was a
+ * gesture nobody found: the hand is right there, one finger moves the
+ * page, and tapping it again hands the page back. The more menu holds
+ * the two settings that are not tools — who may draw (pencil only, or
+ * a finger too) and clearing the page — and the hint that explains the
+ * mode in force, because a gesture nobody is told about is a gesture
+ * nobody finds.
  */
 
 import * as React from "react";
@@ -20,6 +23,7 @@ import { formatPercent } from "@/lib/number-format";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
+import type { DrawInputMode } from "@/lib/osler/ink-input";
 
 export type BarTool = "none" | ToolName;
 
@@ -45,8 +49,9 @@ export const BAR_COLOURS: BarColour[] = [
   { id: "violet", hex: "#8b5cf6" },
 ];
 
-/** The four tools, in the order a hand reaches for them. */
-const TOOLS: ToolName[] = ["pen", "marker", "eraser", "text"];
+/** The five tools, in the order a hand reaches for them: move the page
+ *  first, then the things that mark it. */
+const TOOLS: ToolName[] = ["pan", "pen", "marker", "eraser", "text"];
 /** Tools with weight/opacity options behind a second tap. */
 const OPTION_TOOLS: ToolName[] = ["pen", "marker"];
 
@@ -65,6 +70,13 @@ interface AnnotationsBarProps {
   canUndo: boolean;
   onUndo: () => void;
   onToggleMarks?: () => void;
+  /** Who may work an armed tool, and the switch for it. */
+  inputMode: DrawInputMode;
+  onInputMode: (mode: DrawInputMode) => void;
+  /** Clear every mark on the page being read. Offered only when the
+   *  page has marks; the bar asks first, the reader does it. */
+  canClearPage: boolean;
+  onClearPage: () => void;
   labels: {
     toolbar: string;
     undo: string;
@@ -77,19 +89,31 @@ interface AnnotationsBarProps {
     customColour: string;
     colours: Record<string, string>;
     scrollHint: string;
+    inputMode: string;
+    pencilOnly: string;
+    touchDrawing: string;
+    clearPage: string;
+    clearPageConfirm: string;
+    clearPageAction: string;
+    cancel: string;
     tools: Record<ToolName, string>;
   };
 }
 
-export function AnnotationsBar(props: AnnotationsBarProps) {
+/** Memoised: the reader re-renders on every page turn while scrolling,
+ *  and the bar has nothing to say about that. */
+export const AnnotationsBar = React.memo(function AnnotationsBar(props: AnnotationsBarProps) {
   const { lang } = useI18n();
-  const { tool, onTool, settings, onSettings, toolColours, canUndo, onUndo, onToggleMarks, labels } = props;
+  const { tool, onTool, settings, onSettings, toolColours, canUndo, onUndo, onToggleMarks, inputMode, onInputMode, canClearPage, onClearPage, labels } = props;
   const { colour, size, opacity } = settings;
 
   const [minimised, setMinimised] = React.useState(false);
   const [popover, setPopover] = React.useState(false);
   const [menu, setMenu] = React.useState(false);
   const [palette, setPalette] = React.useState(false);
+  // Clearing a page is asked, not done: the menu turns into the question
+  // and only the explicit action clears. Undo is the way back either way.
+  const [confirmClear, setConfirmClear] = React.useState(false);
   const [compact, setCompact] = React.useState(false);
   const stageRef = React.useRef<HTMLDivElement>(null);
   const toolRefs = React.useRef<Partial<Record<ToolName, HTMLButtonElement | null>>>({});
@@ -112,6 +136,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
         setMenu(false);
         setPopover(false);
         setPalette(false);
+        setConfirmClear(false);
       }
     };
     const onKey = (event: KeyboardEvent) => {
@@ -119,6 +144,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
         setMenu(false);
         setPopover(false);
         setPalette(false);
+        setConfirmClear(false);
       }
     };
     document.addEventListener("pointerdown", onDown);
@@ -235,14 +261,68 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
     </button>
   );
 
-  const moreMenu = (
-    <div role="menu" aria-label={labels.more} className="flex w-64 max-w-[calc(100vw-1.5rem)] flex-col gap-1 p-1.5">
+  const modeButton = (mode: DrawInputMode, icon: "input-pencil" | "input-touch", label: string) => (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={inputMode === mode}
+      onClick={() => {
+        haptic("selection");
+        onInputMode(mode);
+      }}
+      className={cn(
+        "flex min-h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-[10px] px-2 text-[12.5px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+        inputMode === mode
+          ? "bg-primary/14 text-foreground shadow-[inset_0_0_0_1px_var(--border-strong,rgba(0,0,0,.12))]"
+          : "text-foreground/60 hover:bg-foreground/[0.06] hover:text-foreground",
+      )}
+    >
+      <ReaderIcon name={icon} size={18} />
+      <span className="truncate">{label}</span>
+    </button>
+  );
+
+  const moreMenu = confirmClear ? (
+    <div role="alertdialog" aria-label={labels.clearPage} className="flex w-64 max-w-[calc(100vw-1.5rem)] flex-col gap-2 p-2.5">
+      <p className="px-1 text-[13px] font-medium leading-snug text-foreground/90">{labels.clearPageConfirm}</p>
+      <div className="flex gap-1.5">
+        <button
+          type="button"
+          onClick={() => setConfirmClear(false)}
+          className="min-h-11 flex-1 rounded-[10px] bg-foreground/[0.06] px-3 text-[13px] font-medium text-foreground/85 outline-none transition-colors hover:bg-foreground/[0.1] focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {labels.cancel}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            haptic("warning");
+            setConfirmClear(false);
+            setMenu(false);
+            onClearPage();
+          }}
+          className="min-h-11 flex-1 rounded-[10px] bg-destructive px-3 text-[13px] font-medium text-white outline-none transition-transform focus-visible:ring-2 focus-visible:ring-ring active:scale-95 motion-reduce:transition-none"
+        >
+          {labels.clearPageAction}
+        </button>
+      </div>
+    </div>
+  ) : (
+    <div role="menu" aria-label={labels.more} className="flex w-80 max-w-[calc(100vw-1.5rem)] flex-col gap-1 p-1.5">
+      <p className="px-2.5 pt-1 text-[11px] font-semibold uppercase tracking-wide text-foreground/45">{labels.inputMode}</p>
+      <div role="radiogroup" aria-label={labels.inputMode} className="flex gap-1 rounded-[12px] bg-foreground/[0.04] p-1">
+        {modeButton("pencil-only", "input-pencil", labels.pencilOnly)}
+        {modeButton("touch", "input-touch", labels.touchDrawing)}
+      </div>
       <p className="px-2.5 py-1 text-[11px] leading-snug text-foreground/50">{labels.scrollHint}</p>
       {onToggleMarks
         ? menuRow("marks", <ReaderIcon name="marks" size={18} />, labels.marks, () => {
             setMenu(false);
             onToggleMarks();
           })
+        : null}
+      {canClearPage
+        ? menuRow("clear-page", <ReaderIcon name="clear-page" size={18} />, labels.clearPage, () => setConfirmClear(true))
         : null}
       <div className="border-t border-border/70 pt-1">
         {menuRow("minimise", <ReaderIcon name="minimise" size={18} />, labels.minimise, () => {
@@ -447,4 +527,4 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
       </div>
     </div>
   );
-}
+});

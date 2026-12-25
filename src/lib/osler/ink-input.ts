@@ -1,13 +1,20 @@
 /**
  * Which pointers may paint.
  *
- * Eyad's rule, settled on the iPad: drawing is touch-exclusive. While a
- * drawing tool is armed, one finger (or the pencil) works that tool and
- * nothing else — the page does not scroll under the stroke, because a
- * stroke that also drags the page is the conflict that made writing feel
- * broken. Scrolling returns the moment no tool is armed (tap the tool
- * again to put it down), and two fingers always move and pinch the page,
- * armed or not, so the student is never trapped in a tool.
+ * Two input modes, the student's choice, remembered:
+ *
+ * - "touch" (touch drawing): while a drawing tool is armed, one finger
+ *   (or the pencil) works that tool and nothing else — the page does not
+ *   scroll under the stroke, because a stroke that also drags the page
+ *   is the conflict that made writing feel broken. Scrolling returns the
+ *   moment no tool is armed, or with the pan tool.
+ * - "pencil-only": only the pencil (or a mouse) works the armed tool.
+ *   One finger always moves the page, tool armed or not, the way
+ *   GoodNotes' pen mode behaves — the hand that scrolls and the hand
+ *   that writes never compete.
+ *
+ * Two fingers always move and pinch the page in either mode, armed or
+ * not, so the student is never trapped in a tool.
  *
  * Palm rejection rides on the pencil: a touch that arrives while the
  * pencil is down, or just after it was seen hovering, is a palm and is
@@ -20,6 +27,16 @@
  */
 
 export type InkPointerType = "pen" | "touch" | "mouse" | (string & {});
+
+/** Who may work an armed tool: the pencil alone, or a finger too. */
+export type DrawInputMode = "pencil-only" | "touch";
+
+/** The settings record the mode is remembered in. */
+export const DRAW_INPUT_MODE_KEY = "annotations:draw-input-mode:v1";
+
+export function readDrawInputMode(raw: string | null | undefined): DrawInputMode {
+  return raw === "pencil-only" ? "pencil-only" : "touch";
+}
 
 /** The tool that moves the page instead of drawing on it. It answers to a
  *  finger through the browser's own pan and pinch, and to a pencil or a mouse
@@ -59,12 +76,37 @@ export function pointerMayPaint(input: {
   tool: string;
   pencilDown: boolean;
   penNearby?: boolean;
+  /** Defaults to touch drawing, the behaviour before the toggle. */
+  mode?: DrawInputMode;
 }): boolean {
-  const { pointerType, tool, pencilDown, penNearby = false } = input;
+  const { pointerType, tool, pencilDown, penNearby = false, mode = "touch" } = input;
   if (toolMovesPage(tool) || toolPlacesText(tool) || tool === "none") return false;
   if (pointerType === "pen") return true;
-  if (pointerType === "touch") return !pencilDown && !penNearby;
+  if (pointerType === "touch") {
+    // Pencil-only: a finger is for moving the page, never for painting —
+    // not even a careful one, and not even with no pencil in sight.
+    if (mode === "pencil-only") return false;
+    return !pencilDown && !penNearby;
+  }
   return true;
+}
+
+/** Whether this pointer moves the page with one finger while a tool is
+ *  armed: in pencil-only mode a finger does (unless it is the palm that
+ *  follows the pencil down), and the pan tool's finger does in either
+ *  mode. A pencil never pans while a drawing tool is armed — it is the
+ *  thing that writes. */
+export function pointerMayPan(input: {
+  pointerType: InkPointerType;
+  tool: string;
+  pencilDown: boolean;
+  mode?: DrawInputMode;
+}): boolean {
+  const { pointerType, tool, pencilDown, mode = "touch" } = input;
+  if (tool === "none") return false;
+  if (toolMovesPage(tool)) return true;
+  if (mode !== "pencil-only") return false;
+  return pointerType === "touch" && !pencilDown;
 }
 
 /** Whether this pointer is the one that owns the stroke in progress. A second

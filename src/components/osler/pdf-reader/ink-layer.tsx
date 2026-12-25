@@ -33,7 +33,7 @@ import {
   type VelocityState,
 } from "@/lib/osler/ink-geometry";
 import type { InkStroke } from "@/lib/osler/annotations";
-import { pointerMayPaint, pointerOwnsStroke, toolHoldsPageGestures, toolMovesPage, toolPlacesText } from "@/lib/osler/ink-input";
+import { pointerMayPaint, pointerMayPan, pointerOwnsStroke, toolHoldsPageGestures, toolMovesPage, toolPlacesText, type DrawInputMode } from "@/lib/osler/ink-input";
 import { getStroke } from "perfect-freehand";
 import { textInRects, type TextSpan } from "@/lib/osler/pdf-text-selection";
 import type { TextDirection } from "@/lib/osler/text-box";
@@ -97,10 +97,19 @@ export interface InkLayerProps {
   /** The weight slider, in points; converted to a page fraction on the way in. */
   weight: number;
   opacity: number;
-  /** Two fingers moved on the page while a tool was armed: the ratio they
-   *  pinched by and where, so the reader can zoom around them. One finger
-   *  belongs to the tool; two belong to the page. */
-  onPinchZoom?: (ratio: number, focal: { x: number; y: number }) => void;
+  /** Who may work the armed tool. Pencil-only hands one finger back to
+   *  the page even while a tool is armed. */
+  inputMode: DrawInputMode;
+  /** Two fingers are moving on the page while a tool is armed: preview
+   *  only — the cumulative ratio since they landed and where their
+   *  midpoint started and is now. The reader transform-scales the
+   *  column (compositor work, no re-layout, no re-raster) and commits
+   *  the real scale once, on `onPinchEnd`. Committing per move is what
+   *  made pinch flicker: every step re-laid the column, tore the
+   *  renderer down and blanked the visible canvases. */
+  onPinchPreview?: (ratio: number, startFocal: { x: number; y: number }, focal: { x: number; y: number }) => void;
+  /** The pinch ended (or was cancelled): commit the previewed scale. */
+  onPinchEnd?: () => void;
   /** The chisel nib's angle in radians, for new strokes. */
   nibAngle: number;
   /** The strokes themselves. The reader owns them: they are what gets saved. */
@@ -485,16 +494,21 @@ export function InkStrokePreview({
  */
 const MarkPath = React.memo(function MarkPath({
   mark,
-  box,
+  width,
+  height,
   nibAngle,
   selected,
 }: {
   mark: InkMark;
-  box: PageBox;
+  // Numbers, not the box object: a re-measure hands every page a fresh
+  // box even when nothing moved, and the memo must survive that or
+  // every scroll frame recomputes every outline on screen.
+  width: number;
+  height: number;
   nibAngle: number;
   selected: boolean;
 }) {
-  const d = React.useMemo(() => pathFor(mark, box, nibAngle), [mark, box, nibAngle]);
+  const d = React.useMemo(() => pathFor(mark, { width, height }, nibAngle), [mark, width, height, nibAngle]);
   return (
     <path
       d={d}
@@ -506,8 +520,10 @@ const MarkPath = React.memo(function MarkPath({
   );
 });
 
-export function InkLayer(props: InkLayerProps) {
-  const { container, revision, tool, colour, weight, opacity, nibAngle, onPinchZoom, marks, onMarks, highlights, onHighlights, onReplace, onSelection, onSelectionActions, labels, texts = [], onPlaceText, onEditText, onMoveText, onTextMoved, onRemoveTexts, onTextChange, onTextCommit, editingText = null, onUndoTap } = props;
+/** Memoised: page turns while scrolling re-render the reader, and the
+ *  ink on screen has not changed. The reader keeps its props stable. */
+export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
+  const { container, revision, tool, colour, weight, opacity, nibAngle, inputMode, onPinchPreview, onPinchEnd, marks, onMarks, highlights, onHighlights, onReplace, onSelection, onSelectionActions, labels, texts = [], onPlaceText, onEditText, onMoveText, onTextMoved, onRemoveTexts, onTextChange, onTextCommit, editingText = null, onUndoTap } = props;
   const [pages, setPages] = React.useState<PageBox[]>([]);
   // Only pages near the viewport carry an SVG. A 60-page document with a
   // layer per page is 60 composited surfaces the scroller drags along;
@@ -520,8 +536,16 @@ export function InkLayer(props: InkLayerProps) {
   // still be a palm afterwards.
   const pencilsRef = React.useRef<Set<number>>(new Set());
   const strokePointerRef = React.useRef<number | null>(null);
-  /** Where the page was grabbed, while the pan tool has it. */
-  const panRef = React.useRef<{ id: number; x: number; y: number } | null>(null);
+  /** Where the page was grabbed, while a pan has it — the pan tool's
+   *  pencil/mouse, or one finger in pencil-only mode. Velocity is kept
+   *  so a finger flick keeps gliding after it lifts, the way the native
+   *  scroller it stands in for would. */
+  const panRef = React.useRef<{ id: number; x: number; y: number; vx: number; vy: number; t: number; glide: boolean } | null>(null);
+  const momentumRef = React.useRef<number | null>(null);
+  const stopMomentum = React.useCallback(() => {
+    if (momentumRef.current !== null) cancelAnimationFrame(momentumRef.current);
+    momentumRef.current = null;
+  }, []);
   const [draft, setDraft] = React.useState<InkMark | null>(null);
   const [lasso, setLasso] = React.useState<{ page: number; points: number[] } | null>(null);
   /** A box under the finger: where the press started, and whether it has moved
@@ -572,8 +596,10 @@ export function InkLayer(props: InkLayerProps) {
   const touchesRef = React.useRef(new Map<number, { x: number; y: number }>());
   const gestureRef = React.useRef<{
     ids: Map<number, { x: number; y: number }>;
-    mid: { x: number; y: number };
-    dist: number;
+    /** Where the pair landed: the preview is cumulative from here, so
+     *  the reader never has to commit a step to know the next one. */
+    startMid: { x: number; y: number };
+    startDist: number;
   } | null>(null);
   const nibAngleRef = React.useRef(nibAngle);
   nibAngleRef.current = nibAngle;
@@ -654,7 +680,17 @@ export function InkLayer(props: InkLayerProps) {
   // tells us when: pdf.js writes inline styles. Measuring on the revision the
   // reader bumps, and on resize, covers both.
   React.useEffect(() => {
-    const measure = () => setPages(measurePages(container));
+    const measure = () =>
+      setPages((was) => {
+        const next = measurePages(container);
+        // Same boxes, same array: a re-measure that changed nothing must
+        // not re-render every ink SVG on screen mid-scroll.
+        if (
+          was.length === next.length &&
+          was.every((box, i) => box.page === next[i].page && box.left === next[i].left && box.top === next[i].top && box.width === next[i].width && box.height === next[i].height && box.element === next[i].element)
+        ) return was;
+        return next;
+      });
     measure();
     if (!container || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
@@ -740,11 +776,15 @@ export function InkLayer(props: InkLayerProps) {
     // gesture later.
     const pencilsDown = pencilsRef.current;
     const owns = () => strokePointerRef.current;
-    // Touch-exclusive: while a tool is armed one finger belongs to the
-    // tool, so the browser's own pan/pinch stand down and the layer
-    // answers two fingers itself. No tool, no hold: the page scrolls
-    // natively with momentum.
+    // While a tool is armed the browser's own pan/pinch stand down and
+    // the layer answers fingers itself: in touch mode one finger works
+    // the tool, in pencil-only mode one finger pans the page by hand
+    // (below) — either way a native scroll mid-stroke or mid-pinch is
+    // the conflict that made writing feel broken. The pan tool and no
+    // tool keep the native scroller, momentum and all.
     if (toolHoldsPageGestures(tool)) style.touchAction = "none";
+    const previousCursor = style.cursor;
+    if (toolMovesPage(tool)) style.cursor = "grab";
 
     /** How long one tap may last, and how far either finger may travel before
      *  it is a pinch or a scroll instead of a tap. A finger that rests on glass
@@ -832,28 +872,44 @@ export function InkLayer(props: InkLayerProps) {
     };
 
     const down = (event: PointerEvent) => {
-      if (event.pointerType === "pen") penSeenAtRef.current = performance.now();
+      if (event.pointerType === "pen") {
+        penSeenAtRef.current = performance.now();
+        // The pencil is here to write: a finger pan that started before
+        // it (a palm settling) ends now, not under the stroke.
+        if (panRef.current?.glide) panRef.current = null;
+        stopMomentum();
+      }
       // A second finger means the page, not the tool: whatever stroke the
       // first finger started is abandoned (never committed), and the pair
       // moves/pinches the page until they lift. This is the escape hatch
       // that touch-exclusive drawing owes the student.
+      if (event.pointerType === "touch" && toolMovesPage(tool)) {
+        // The pan tool leaves two fingers to the browser and the
+        // reader's gesture preview; a manual gesture here would fight
+        // the native scroll the first finger already started.
+        touchesRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        noteTapDown(event);
+        return;
+      }
       if (event.pointerType === "touch" && (gestureRef.current || touchesRef.current.size >= 1)) {
+        stopMomentum();
+        panRef.current = null;
         const gesture = gestureRef.current ?? {
           ids: new Map<number, { x: number; y: number }>(),
-          mid: { x: event.clientX, y: event.clientY },
-          dist: 0,
+          startMid: { x: event.clientX, y: event.clientY },
+          startDist: 0,
         };
         if (!gesture.ids.size) {
           for (const [id, point] of touchesRef.current) gesture.ids.set(id, point);
         }
         gesture.ids.set(event.pointerId, { x: event.clientX, y: event.clientY });
         const points = Array.from(gesture.ids.values());
-        if (points.length >= 2) {
-          gesture.mid = {
+        if (points.length >= 2 && !gesture.startDist) {
+          gesture.startMid = {
             x: (points[0].x + points[1].x) / 2,
             y: (points[0].y + points[1].y) / 2,
           };
-          gesture.dist = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+          gesture.startDist = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
         }
         gestureRef.current = gesture;
         touchesRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -875,9 +931,21 @@ export function InkLayer(props: InkLayerProps) {
       }
       noteTapDown(event);
       if (event.button !== 0 && event.pointerType === "mouse") return;
-      // The pan tool moves the page instead of drawing on it. A finger is the
-      // browser's own pan and pinch, so the layer stays out of the way; a
-      // pencil and a mouse do not pan a page by themselves, so it drives them.
+      stopMomentum();
+      // One pointer moves the page instead of marking it: the pan tool
+      // (pencil/mouse by hand here, a finger natively), or — pencil-only
+      // mode — one finger while any tool is armed. The palm that follows
+      // the pencil down is not that finger.
+      if (pointerMayPan({ pointerType: event.pointerType, tool, pencilDown: pencilsDown.size > 0, mode: inputMode })) {
+        if (toolMovesPage(tool) && event.pointerType === "touch") return;
+        panRef.current = {
+          id: event.pointerId, x: event.clientX, y: event.clientY,
+          vx: 0, vy: 0, t: event.timeStamp,
+          glide: event.pointerType === "touch",
+        };
+        event.preventDefault();
+        return;
+      }
       if (toolPlacesText(tool)) {
         // Placing a box is annotating, and an armed tool owns the touch:
         // a finger places the box, exactly as it would draw. A palm that
@@ -901,12 +969,6 @@ export function InkLayer(props: InkLayerProps) {
         else onPlaceText?.(hit.box.page, hit.u, hit.v);
         return;
       }
-      if (toolMovesPage(tool)) {
-        if (event.pointerType === "touch") return;
-        panRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
-        event.preventDefault();
-        return;
-      }
       const pencilDown = pencilsDown.size > 0;
       if (event.pointerType === "pen") pencilsDown.add(event.pointerId);
       // A finger moves the page, and a palm is a finger that arrives while the
@@ -917,6 +979,7 @@ export function InkLayer(props: InkLayerProps) {
         tool,
         pencilDown,
         penNearby: performance.now() - penSeenAtRef.current < 1500,
+        mode: inputMode,
       })) return;
       strokePointerRef.current = event.pointerId;
       const boxes = measurePages(container);
@@ -1035,13 +1098,14 @@ export function InkLayer(props: InkLayerProps) {
             y: (points[0].y + points[1].y) / 2,
           };
           const dist = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
-          container.scrollLeft -= mid.x - gesture.mid.x;
-          container.scrollTop -= mid.y - gesture.mid.y;
-          if (gesture.dist > 24 && dist > 24 && Math.abs(dist / gesture.dist - 1) > 0.02) {
-            onPinchZoom?.(dist / gesture.dist, mid);
-            gesture.dist = dist;
-          }
-          gesture.mid = mid;
+          // Preview only, cumulative from where the pair landed: the
+          // reader transform-scales the column and nothing re-lays out,
+          // re-rasters or scrolls until the fingers lift. The old path
+          // committed a new scale every 2% of travel — a full column
+          // re-layout and a blanked canvas per step, which is the
+          // flicker Eyad saw on the iPad.
+          const ratio = gesture.startDist > 24 && dist > 24 ? dist / gesture.startDist : 1;
+          onPinchPreview?.(ratio, gesture.startMid, mid);
         }
         event.preventDefault();
         return;
@@ -1049,10 +1113,17 @@ export function InkLayer(props: InkLayerProps) {
       noteTapMove(event);
       const pan = panRef.current;
       if (pan && pan.id === event.pointerId) {
-        container.scrollLeft -= event.clientX - pan.x;
-        container.scrollTop -= event.clientY - pan.y;
+        const dx = event.clientX - pan.x;
+        const dy = event.clientY - pan.y;
+        container.scrollLeft -= dx;
+        container.scrollTop -= dy;
+        const dt = Math.max(1, event.timeStamp - pan.t);
+        // Smoothed, so one jittery sample does not launch the page.
+        pan.vx = pan.vx * 0.7 + (dx / dt) * 0.3;
+        pan.vy = pan.vy * 0.7 + (dy / dt) * 0.3;
         pan.x = event.clientX;
         pan.y = event.clientY;
+        pan.t = event.timeStamp;
         return;
       }
       // A pen reports faster than the screen paints, so its movement arrives in
@@ -1175,14 +1246,38 @@ export function InkLayer(props: InkLayerProps) {
       const gesture = gestureRef.current;
       if (gesture && event.pointerType === "touch" && gesture.ids.has(event.pointerId)) {
         gesture.ids.delete(event.pointerId);
-        if (gesture.ids.size < 2) gestureRef.current = null;
+        if (gesture.ids.size < 2) {
+          gestureRef.current = null;
+          // One commit for the whole pinch, now the fingers are done.
+          onPinchEnd?.();
+        }
         if (event.type === "pointercancel") tapRef.current = null;
         else if (noteTapUp(event) === "undo") onUndoTap?.();
         return;
       }
       if (event.type === "pointercancel") tapRef.current = null;
       else if (!drawing.current && noteTapUp(event) === "undo") onUndoTap?.();
-      if (panRef.current && panRef.current.id === event.pointerId) panRef.current = null;
+      if (panRef.current && panRef.current.id === event.pointerId) {
+        const pan = panRef.current;
+        panRef.current = null;
+        // A finger flick glides: the manual pan stands in for the native
+        // scroller in pencil-only mode, and a page that stops dead at
+        // lift is the tell that it is not one. Decays per frame; any new
+        // touch, pencil or pinch stops it (see down()).
+        const speed = Math.hypot(pan.vx, pan.vy);
+        if (pan.glide && event.type === "pointerup" && speed > 0.25) {
+          let vx = pan.vx * 16;
+          let vy = pan.vy * 16;
+          const step = () => {
+            container.scrollLeft -= vx;
+            container.scrollTop -= vy;
+            vx *= 0.94;
+            vy *= 0.94;
+            momentumRef.current = Math.hypot(vx, vy) > 0.4 ? requestAnimationFrame(step) : null;
+          };
+          momentumRef.current = requestAnimationFrame(step);
+        }
+      }
       if (event.pointerType === "pen") pencilsDown.delete(event.pointerId);
       // Only the pointer that owns the stroke may end it. A finger lifting
       // while the pencil was still down used to clear the wet stroke here, so
@@ -1304,13 +1399,30 @@ export function InkLayer(props: InkLayerProps) {
     container.addEventListener("pointercancel", up);
     return () => {
       style.touchAction = previous;
+      style.cursor = previousCursor;
+      // Not stopMomentum / gesture commit here: this effect re-subscribes
+      // on every render that touches its deps (a stroke starting, a page
+      // re-measure), and killing the gesture in cleanup is killing the
+      // pinch the student is in the middle of. Unmount commits, below.
       container.removeEventListener("click", learnDoubleTapWindow);
       container.removeEventListener("pointerdown", down);
       container.removeEventListener("pointermove", move);
       container.removeEventListener("pointerup", up);
       container.removeEventListener("pointercancel", up);
     };
-  }, [container, active, tool, colour, weight, opacity, nibAngle, onPinchZoom, marks, highlights, onMarks, onHighlights, pages, onSelection, eraseAt, onUndoTap]);
+  }, [container, active, tool, colour, weight, opacity, nibAngle, inputMode, onPinchPreview, onPinchEnd, marks, highlights, onMarks, onHighlights, pages, onSelection, eraseAt, onUndoTap, stopMomentum]);
+
+  // Unmount only: a pinch or glide in flight when the reader closes
+  // still commits/stops exactly once.
+  const onPinchEndRef = React.useRef(onPinchEnd);
+  onPinchEndRef.current = onPinchEnd;
+  React.useEffect(() => () => {
+    stopMomentum();
+    if (gestureRef.current) {
+      gestureRef.current = null;
+      onPinchEndRef.current?.();
+    }
+  }, [stopMomentum]);
 
   // Removing a selection: the Delete key on a keyboard, and the same action
   // handed up so a touch device has a way to do it too.
@@ -1363,6 +1475,14 @@ export function InkLayer(props: InkLayerProps) {
       {pages.filter((box) => !nearPages || nearPages.has(box.page) || draft?.page === box.page).map((box) => {
         const onPage = marks.filter((mark) => mark.page === box.page);
         const highlightsOnPage = highlights.filter((mark) => mark.page === box.page);
+        const textsOnPage = texts.filter((mark) => mark.page === box.page);
+        // A page with nothing on it carries no SVG at all. Mounting and
+        // unmounting an empty composited surface per page as it crosses
+        // the near window is scroll work for a layer nobody can see.
+        const hasInk =
+          onPage.length > 0 || highlightsOnPage.length > 0 || textsOnPage.length > 0 ||
+          draft?.page === box.page || lasso?.page === box.page || rulerGuide?.page === box.page;
+        if (!hasInk) return null;
         return (
           <svg
             key={box.page}
@@ -1392,7 +1512,8 @@ export function InkLayer(props: InkLayerProps) {
               <MarkPath
                 key={mark.id}
                 mark={mark}
-                box={box}
+                width={box.width}
+                height={box.height}
                 nibAngle={nibAngle}
                 selected={selected.includes(mark.id)}
               />
@@ -1444,9 +1565,7 @@ export function InkLayer(props: InkLayerProps) {
                 strokeDasharray="4 4"
               />
             )}
-            {texts
-              .filter((mark) => mark.page === box.page)
-              .map((mark) => {
+            {textsOnPage.map((mark) => {
                 const size = mark.size * box.height;
                 return (
                   <foreignObject
@@ -1559,4 +1678,4 @@ export function InkLayer(props: InkLayerProps) {
       })}
     </div>
   );
-}
+});

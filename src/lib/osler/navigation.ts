@@ -100,6 +100,11 @@ export interface OslerRouteParams {
   article?: string;
   /** A PDF opened at a page, so a note made from a mark lands where it was made. */
   page?: number;
+  /** Where a PDF was opened FROM (a same-origin path), so leaving the
+   *  reader returns there — the Library folder, the course, the tracker
+   *  — instead of dropping the student on the PDFs list. Set
+   *  automatically by navigate() when a PDF opens from another view. */
+  from?: string;
   video?: string;
   section?: string;
   thread?: string;
@@ -164,6 +169,8 @@ export function routeFor(
       if (params?.article) q.set("article", params.article);
       // `page` = the page to open on. A note made from a mark links back here.
       if (params?.page) q.set("page", String(params.page));
+      const from = safeReturnPath(params?.from);
+      if (from) q.set("from", from);
       return q.size > 0 ? `/pdfs/?${q.toString()}` : "/pdfs/";
     }
     case "osce":
@@ -196,6 +203,39 @@ export function routeFor(
     }
     default:
       return "/";
+  }
+}
+
+/** A return path is only ever a same-origin absolute path. Anything
+ *  else — a scheme, a protocol-relative host, a backslash trick — is
+ *  not a place inside Osler and is dropped, so a shared `?from=` link
+ *  cannot turn the reader's back button into an open redirect. */
+export function safeReturnPath(raw: string | null | undefined): string | null {
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return null;
+  return raw;
+}
+
+const PDF_RETURN_KEY = "osler:pdf-return";
+
+/** Remember that this tab pushed the reader on top of `from`, so the
+ *  reader's back can pop history (restoring that view and its scroll
+ *  memory) instead of pushing a fresh copy of it. */
+export function rememberPdfReturn(from: string): void {
+  try {
+    window.sessionStorage.setItem(PDF_RETURN_KEY, from);
+  } catch {
+    // Private mode: the from param alone still returns, via replace.
+  }
+}
+
+/** Whether this tab's history really has `from` under the reader. */
+export function consumePdfReturn(from: string): boolean {
+  try {
+    const stored = window.sessionStorage.getItem(PDF_RETURN_KEY);
+    window.sessionStorage.removeItem(PDF_RETURN_KEY);
+    return stored === from;
+  } catch {
+    return false;
   }
 }
 
@@ -242,7 +282,20 @@ export function useOslerRouter() {
 
   const navigate = React.useCallback(
     (view: OslerView, params?: OslerRouteParams, opts?: { viaTab?: boolean }) => {
-      const targetPath = routeFor(view, params);
+      // Opening a PDF from another view remembers where it was opened
+      // from. Without this the reader's back closed onto the PDFs list
+      // no matter where the student actually was — Library folder,
+      // course, tracker — which is the bug Eyad reported.
+      let effective = params;
+      if (
+        view === "pdfs" && (params?.article || params?.uid) && !params?.from &&
+        currentView !== "pdfs" && typeof window !== "undefined"
+      ) {
+        const from = `${window.location.pathname}${window.location.search}`;
+        effective = { ...params, from };
+        rememberPdfReturn(from);
+      }
+      const targetPath = routeFor(view, effective);
       const ordered = directionFor(currentView, view);
 
       haptic("selection");

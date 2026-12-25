@@ -969,7 +969,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
                   <Loader2 className="size-6 animate-spin text-muted-foreground" />
                 </div>
               ) : activeArticle.contentType === "pdf" ? (
-                <PdfViewer url={activeArticle.fileUrl!} title={activeArticle.title} />
+                <PdfViewer url={activeArticle.fileUrl!} title={activeArticle.title} sourcePath={activeFile ?? undefined} onBack={closeArticle} showFileActions />
               ) : activeArticle.contentType === "epub" ? (
                 <>
                   <EpubReader
@@ -1608,7 +1608,7 @@ function MobileReader({
             <Loader2 className="size-6 animate-spin text-muted-foreground" />
           </div>
         ) : article.contentType === "pdf" ? (
-          <PdfViewer url={article.fileUrl!} title={article.title} />
+          <PdfViewer url={article.fileUrl!} title={article.title} sourcePath={articlePath} onBack={onBack} showFileActions />
         ) : article.contentType === "epub" ? (
           <EpubReader
             fileUrl={article.fileUrl!}

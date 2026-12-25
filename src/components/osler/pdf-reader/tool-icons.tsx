@@ -5,14 +5,16 @@ import type { ReactNode } from "react";
 /**
  * The PDF reader's icon set, drawn from scratch for this surface.
  *
- * One grid (24), one stroke (1.8), round caps and joins everywhere, so a
- * pen, an eraser and a zoom button read as one family at any size and in
- * either theme. Colour comes from `currentColor`; the one accent in a
- * drawing (the pen's ink, the marker's band) takes `--osler-ink`, which
- * the bar sets to the armed colour, so the tool in the hand shows the ink
- * it will lay down. No gradients, no materials, no emoji: the previous
- * tray of shaded pens read as clip-art next to Osler's flat chrome and
- * each tool was a different visual weight.
+ * One grid (24), one stroke (1.8), round caps and joins everywhere, and
+ * one optical size: every tool fills the same 4..20 box, so a pen, a
+ * hand and an eraser read as one family at any size and in either
+ * theme. Each tool is a different silhouette first and a drawing
+ * second — a nib, a chisel band, a block, a T, an open hand — because
+ * at 23px on a floating bar the silhouette is what the eye picks.
+ * Colour comes from `currentColor`; the one accent in a drawing (the
+ * pen's ink line, the marker's band) takes `--osler-ink`, which the bar
+ * sets to the armed colour, so the tool in the hand shows the ink it
+ * will lay down. No gradients, no materials, no emoji.
  */
 
 export type ToolName =
@@ -46,20 +48,22 @@ export type ReaderIconName =
   | "chevron-up"
   | "chevron-down"
   | "minimise"
-  | "expand";
+  | "expand"
+  | "clear-page"
+  | "input-pencil"
+  | "input-touch";
 
 const INK = "var(--osler-ink, currentColor)";
 
 /** Stroke-only drawings; accents opt into fill explicitly. */
 const ART: Record<ReaderIconName, ReactNode> = {
-  // A fountain nib on the diagonal, ink pooled at the tip, and the line
-  // it just drew underneath.
+  // A nib on the diagonal, one ink line under the tip. Nothing else:
+  // at bar size the earlier pooled-ink dot and collar read as noise.
   pen: (
     <>
-      <path d="M14.5 3.5l6 6L11 19l-4.6 1.1L7.5 15.5z" />
-      <path d="M12.8 5.2l6 6" />
-      <circle cx="10.6" cy="13.4" r="1.15" fill={INK} stroke="none" />
-      <path d="M4 21.2c2.8-1 5.6-1 8.4 0" stroke={INK} />
+      <path d="M15.5 4.5l4 4L10 18l-4.8 1.2L6.4 14.4z" />
+      <path d="M13.4 6.6l4 4" />
+      <path d="M4 21h8" stroke={INK} />
     </>
   ),
   // The same pen, slimmer, for the legacy tools old marks may name.
@@ -83,21 +87,21 @@ const ART: Record<ReaderIconName, ReactNode> = {
       <path d="M4.5 19.5l2.2-2.2" />
     </>
   ),
-  // A highlighter: chisel tip, barrel, and the translucent band it lays.
+  // A highlighter: a wide chisel tip and the translucent band it lays,
+  // wider and flatter than the pen so the two never read as one tool.
   marker: (
     <>
-      <path d="M13.5 3.8l6.7 6.7-5.4 5.4-6.7-6.7z" />
-      <path d="M11 6.3l6.7 6.7" />
-      <path d="M8.1 9.2L4.6 15l3.9 3.9 2.5-3.5" />
-      <path d="M3.5 21.3h10" stroke={INK} strokeWidth="3.2" opacity="0.45" />
+      <path d="M14.5 4l5.5 5.5-4.6 4.6-5.5-5.5z" />
+      <path d="M9.9 8.6L5 14.5l4.5 4.5 5.9-4.9" />
+      <path d="M3.5 21h11" stroke={INK} strokeWidth="3.4" opacity="0.45" />
     </>
   ),
-  // A block eraser, tilted, with the line it is about to take away.
+  // A block eraser, one diagonal split, resting on its line.
   eraser: (
     <>
-      <path d="M7.2 20.5h13.3" />
-      <path d="M5.6 15.6L14.9 4.4a2 2 0 0 1 2.8-.3l2.4 2a2 2 0 0 1 .3 2.8l-6.9 9.6a2 2 0 0 1-1.6.8H8.2a2 2 0 0 1-1.6-.8l-1-1.3a2 2 0 0 1 0-1.6z" />
-      <path d="M9.4 18.5l6.9-9.6" />
+      <path d="M6.5 20.5h13" />
+      <path d="M5 15.5L14.6 4.9a2 2 0 0 1 2.8-.2l1.9 1.7a2 2 0 0 1 .2 2.8L13 17.5a2 2 0 0 1-1.6.8H7.6a2 2 0 0 1-1.5-.7L5 16.4a1.6 1.6 0 0 1 0-1.5z" />
+      <path d="M9 18.3l6.5-8.9" />
     </>
   ),
   lasso: (
@@ -112,18 +116,14 @@ const ART: Record<ReaderIconName, ReactNode> = {
       <path d="M7 8v3M11 8v4M15 8v3M19 8v4" />
     </>
   ),
+  // An open hand, palm to the page: the tool that moves it. Four
+  // fingers and a thumb, no cuff — a cuff made it read as a glove.
   pan: (
-    <>
-      <path d="M8.5 11.5V6a1.6 1.6 0 0 1 3.2 0v4.5V4.8a1.6 1.6 0 0 1 3.2 0v5.7V6a1.6 1.6 0 0 1 3.2 0v6.5c0 4.4-2.6 7.5-6.4 7.5-3 0-4.6-1.4-6.3-4.4L3.7 12c-.5-1 .1-2 1-2.3.8-.2 1.6.2 2.1 1l1.7 2.3" />
-    </>
+    <path d="M9 11.2V5.4a1.5 1.5 0 0 1 3 0v4.8V4.6a1.5 1.5 0 0 1 3 0v5.6V5.8a1.5 1.5 0 0 1 3 0v7.4c0 4.2-2.5 6.8-6 6.8-2.8 0-4.3-1.3-5.9-4.1L4 12.6c-.5-.9 0-1.9.9-2.2.8-.2 1.5.1 2 1l2.1 2.8" />
   ),
-  // A text box: the T, and the box it will sit in.
-  text: (
-    <>
-      <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" strokeDasharray="3.4 2.8" opacity="0.55" />
-      <path d="M8 8.5h8M12 8.5V16M9.8 16h4.4" />
-    </>
-  ),
+  // A T, alone. The dashed box around it made it the busiest icon in
+  // the bar and the hardest to tell from the others at a glance.
+  text: <path d="M5 5.5h14M12 5.5V19M9 19h6" />,
   undo: (
     <>
       <path d="M8.5 5.5L4.5 9.5l4 4" />
@@ -193,6 +193,31 @@ const ART: Record<ReaderIconName, ReactNode> = {
   "chevron-down": <path d="M5.5 9.5L12 16l6.5-6.5" />,
   minimise: <path d="M5.5 9.5L12 16l6.5-6.5" />,
   expand: <path d="M5.5 14.5L12 8l6.5 6.5" />,
+  // A page with its marks swept off: the sheet, and the cross that
+  // clears it. Not a bin — the page stays, the marks go.
+  "clear-page": (
+    <>
+      <path d="M7 3.5h7l4 4v13H7z" />
+      <path d="M14 3.5v4h4" />
+      <path d="M10 12l4.5 4.5M14.5 12L10 16.5" />
+    </>
+  ),
+  // Pencil-only input: the pencil, upright, writing its line.
+  "input-pencil": (
+    <>
+      <path d="M15.8 4.2l4 4L10 18l-4.8 1.2L6.4 14.4z" />
+      <path d="M13.7 6.3l4 4" />
+    </>
+  ),
+  // Touch input: a fingertip meeting the page, rings where it lands.
+  "input-touch": (
+    <>
+      <path d="M10.2 20.5v-8.7a1.8 1.8 0 0 1 3.6 0v8.7" />
+      <path d="M7.2 20.5h9.6" />
+      <path d="M6.4 12.6a6.4 6.4 0 0 1 11.2 0" opacity="0.55" />
+      <path d="M8.6 9.4a4.2 4.2 0 0 1 6.8 0" opacity="0.55" />
+    </>
+  ),
 };
 
 export function ReaderIcon({

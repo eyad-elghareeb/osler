@@ -141,10 +141,17 @@ ok(/BAR_MATERIAL/.test(bar) && /bg-popover/.test(bar),
   "the bar's material is the semantic popover surface, so it follows the theme");
 ok(/aria-haspopup="menu"/.test(bar) && /setMenu\(\(was\) => !was\)/.test(bar),
   "more opens a menu instead of doing nothing");
-ok(/const TOOLS: ToolName\[\] = \["pen", "marker", "eraser", "text"\]/.test(bar),
-  "the bar carries pen, highlighter, eraser and text, and nothing else");
+ok(/const TOOLS: ToolName\[\] = \["pan", "pen", "marker", "eraser", "text"\]/.test(bar),
+  "the bar carries pan, pen, highlighter, eraser and text, and nothing else");
 ok(!/onRedo|canRedo|Redo2/.test(bar), "undo only: no redo in the bar");
-ok(!/fingerDraws|Fingerprint/.test(bar), "no finger-writing toggle: an armed tool owns the touch");
+ok(/inputMode/.test(bar) && /pencil-only/.test(bar) && /role="radiogroup"/.test(bar),
+  "the pencil-only / touch-drawing switch lives in the more menu");
+ok(/confirmClear/.test(bar) && /onClearPage/.test(bar),
+  "clearing the page is asked first, never one tap");
+ok(/onPinchPreview/.test(reader) && /commitPreview/.test(reader) && !/onPinchZoom/.test(reader),
+  "pinch previews on the compositor and commits once, never per move");
+ok(/offscreen/.test(reader) && /drawImage\(offscreen/.test(reader),
+  "pages render offscreen and swap atomically, so no frame is blank");
 ok(/type="color"/.test(bar) && /BAR_COLOURS\.map/.test(bar),
   "preset colours plus a custom picker");
 ok(/onToggleMarks/.test(bar) && /onToggleMarks=/.test(reader),
@@ -156,7 +163,7 @@ ok(/--osler-float-bottom/.test(bar),
   "docked at the bottom, the bar floats above the phone tab capsule");
 ok(/role="toolbar"/.test(bar) && /labels\.toolbar/.test(bar),
   "the toolbar is named as a toolbar, not as the pen");
-for (const key of ["toolbar", "customColour", "colour.ink", "search", "scrollHint"]) {
+for (const key of ["toolbar", "customColour", "colour.ink", "search", "scrollHint", "scrollHintPencilOnly", "inputMode", "inputMode.pencilOnly", "inputMode.touch", "clearPage", "clearPageConfirm", "clearPageAction", "cancel"]) {
   for (const lang of ["en", "ar"]) {
     ok(read(`src/lib/osler/i18n/${lang}.ts`).includes(`"pdf.reader.${key}"`),
       `pdf.reader.${key} ships in ${lang}`);
