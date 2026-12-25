@@ -26,6 +26,7 @@ import { UPLOAD_EXPIRY_MS } from "./upload-multipart";
 import { LOGIN_LOCKOUT_MS } from "./rate-limit";
 import { reportExamsSchemaDrift } from "./exams-schema";
 import { cleanupExpiredApkgExports, processApkgExports } from "./apkg/builder";
+import { runPushCron } from "./push";
 const AUDIT_RETENTION_MS = 365 * 24 * 60 * 60 * 1000;
 // Contributor dedup: each (contributor, question) pair increments the
 // aggregate counters exactly once, ever. Respondent rows are pruned after
@@ -509,6 +510,10 @@ export async function runScheduled(event: ScheduledEvent, env: Env, ctx: Executi
     // Exam mode: grade in-progress attempts whose deadline passed without
     // an explicit submit (their last autosaved answers become the verdict).
     ctx.waitUntil(sweepExpiredExamAttempts(env));
+    // Web Push fan-out (content events + due-review reminders). Gated
+    // inside runPushCron on PUSH_CRON_ENABLED: manual test sends come
+    // first, the hourly fan-out only after a real device received one.
+    ctx.waitUntil(runPushCron(env).catch((error) => console.error("push cron failed", error)));
     // Precompute student-facing answer stats on the daily rollup as well: the
     // twice-daily window is still honoured on the hourly trigger for instances
     // that deploy only one cron expression (older instances).
