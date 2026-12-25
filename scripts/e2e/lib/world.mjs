@@ -1038,6 +1038,10 @@ export function answer(route, url, world, role, overrides = {}) {
 
   // GET /v1/account/mcp-tokens -> `{items: AdminApiToken[]}` (admin-api.ts:2124).
   if (path.endsWith("/v1/account/mcp-tokens")) return jsonBody(route, 200, JSON.stringify({ items: [] }));
+  // Web Push: config reports the feature off in the stub world; the
+  // due-count report from the flashcard hub is accepted and ignored.
+  if (path.endsWith("/v1/push/config")) return jsonBody(route, 200, JSON.stringify({ enabled: false, publicKey: null, subscriptions: 0, preferences: null }));
+  if (path.includes("/v1/push/")) return jsonBody(route, 200, JSON.stringify({ ok: true }));
 
   // GET /v1/account/gemini-key -> GeminiKeyInfo (admin-api.ts:1907). No key is
   // the honest state for a fresh account, and `hasKey: false` is what the
