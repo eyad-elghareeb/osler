@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Archive, ArchiveRestore, GraduationCap, Loader2, Plus, Users } from "lucide-react";
+import { Archive, ArchiveRestore, GraduationCap, Loader2, Plus, ShieldCheck, Trash2, Users } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,7 +23,9 @@ import {
   adminApi,
   errText,
   type AdminCohort,
+  type AdminScope,
   type AdminSemester,
+  type AdminStaffGrant,
 } from "@/components/osler/admin/admin-api";
 
 /**
@@ -63,7 +65,12 @@ export function CohortsPanel() {
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [registry, setRegistry] = React.useState<AdminCohort[]>([]);
+  const [scope, setScope] = React.useState<AdminScope | null>(null);
+  const [grants, setGrants] = React.useState<AdminStaffGrant[]>([]);
   const [busy, setBusy] = React.useState<string | null>(null);
+  const [grantUsername, setGrantUsername] = React.useState("");
+  const [grantRole, setGrantRole] = React.useState<AdminStaffGrant["role"]>("content_admin");
+  const [grantCohort, setGrantCohort] = React.useState("");
 
   const [newId, setNewId] = React.useState("");
   const [newLabel, setNewLabel] = React.useState("");
@@ -75,6 +82,12 @@ export function CohortsPanel() {
     try {
       const answer = await adminApi.cohorts();
       setRegistry(answer.registry ?? []);
+      setScope(answer.scope ?? null);
+      const staff = await adminApi.staffGrants().catch(() => null);
+      if (staff) {
+        setGrants(staff.grants);
+        setScope(staff.scope);
+      }
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -87,7 +100,7 @@ export function CohortsPanel() {
   }, [load]);
 
   const run = React.useCallback(
-    async (key: string, action: () => Promise<void>, successKey: "admin.cohorts.created" | "admin.cohorts.semesterCreated" | "admin.cohorts.updated") => {
+    async (key: string, action: () => Promise<void>, successKey: "admin.cohorts.created" | "admin.cohorts.semesterCreated" | "admin.cohorts.updated" | "admin.staff.granted" | "admin.staff.revoked") => {
       setBusy(key);
       try {
         await action();
@@ -144,9 +157,40 @@ export function CohortsPanel() {
 
   const batches = registry.filter((c) => c.kind !== "instance");
   const shared = registry.find((c) => c.kind === "instance");
+  const isInstance = scope?.instance !== false;
+  const publishBatches = new Set(
+    (scope?.grants ?? []).filter((g) => g.role === "batch_admin" && g.cohortId).map((g) => g.cohortId as string),
+  );
+  const canManageBatch = (id: string) => isInstance || publishBatches.has(id);
+  const canGrant = isInstance || publishBatches.size > 0;
+  const grantableBatches = batches.filter((c) => canManageBatch(c.id));
+  const effectiveGrantCohort = grantCohort || grantableBatches[0]?.id || "";
+
+  const submitGrant = () =>
+    void run(
+      "grant-staff",
+      async () => {
+        await adminApi.grantStaff({
+          username: grantUsername.trim(),
+          role: grantRole,
+          cohortId: grantRole === "instance_admin" ? null : effectiveGrantCohort,
+        });
+        setGrantUsername("");
+      },
+      "admin.staff.granted",
+    );
 
   return (
     <div className="space-y-6" data-cohorts-panel>
+      {scope ? (
+        <p className="text-sm text-muted-foreground" data-staff-scope>
+          {t("admin.staff.yourScope", {
+            scope: scope.global ? t("admin.staff.scopeGlobal") : t("admin.staff.scopeBatches", { batches: scope.batches.join(", ") }),
+          })}
+          {scope.cohort ? <> · <span dir="ltr" style={{ unicodeBidi: "isolate" }}>{scope.cohort}{scope.semester ? ` / ${scope.semester}` : ""}</span></> : null}
+        </p>
+      ) : null}
+      {isInstance ? (
       <section className="rounded-xl border border-border bg-card p-4 md:p-5">
         <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.cohorts.createTitle")}</h2>
         <div className="mt-4 grid gap-4 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-end">
@@ -192,6 +236,7 @@ export function CohortsPanel() {
           </Button>
         </div>
       </section>
+      ) : null}
 
       {batches.length === 0 ? (
         <EmptyState title={t("admin.cohorts.empty")} />
@@ -225,6 +270,7 @@ export function CohortsPanel() {
                 disabled={busy === cohort.id}
                 onChange={(guestOpen) => void run(cohort.id, async () => { await adminApi.updateCohort(cohort.id, { guestOpen }); }, "admin.cohorts.updated")}
               />
+              {isInstance ? (
               <Button
                 type="button"
                 variant="ghost"
@@ -244,6 +290,7 @@ export function CohortsPanel() {
                 {cohort.status === "archived" ? <ArchiveRestore className="size-4" aria-hidden /> : <Archive className="size-4" aria-hidden />}
                 {cohort.status === "archived" ? t("admin.cohorts.restore") : t("admin.cohorts.archive")}
               </Button>
+              ) : null}
             </div>
 
             <div className="mt-4 space-y-2">
@@ -301,6 +348,7 @@ export function CohortsPanel() {
               )}
             </div>
 
+            {canManageBatch(cohort.id) ? (
             <div className="mt-4 grid gap-3 border-t border-border pt-4 sm:grid-cols-[10rem_1fr_auto] sm:items-end">
               <div className="space-y-1.5">
                 <Label htmlFor={`semester-slug-${cohort.id}`}>{t("admin.cohorts.semesterSlug")}</Label>
@@ -338,9 +386,72 @@ export function CohortsPanel() {
                 {t("admin.cohorts.addSemester")}
               </Button>
             </div>
+            ) : null}
           </section>
         ))
       )}
+
+      <section className="rounded-xl border border-border bg-card p-4 md:p-5" data-staff-grants>
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="size-5 text-primary" aria-hidden />
+          <h2 className="text-base font-semibold">{t("admin.staff.title")}</h2>
+        </div>
+        <p className="mt-1 text-sm text-muted-foreground">{t("admin.staff.subtitle")}</p>
+        {canGrant ? (
+          <div className="mt-4 grid gap-4 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-end">
+            <div className="space-y-1.5">
+              <Label htmlFor="staff-grant-username">{t("admin.staff.username")}</Label>
+              <Input id="staff-grant-username" value={grantUsername} onChange={(e) => setGrantUsername(e.target.value)} dir="ltr" style={{ unicodeBidi: "isolate" }} />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="staff-grant-role">{t("admin.staff.role")}</Label>
+              <Select value={grantRole} onValueChange={(value) => setGrantRole(value as AdminStaffGrant["role"])}>
+                <SelectTrigger id="staff-grant-role" className="min-h-11 w-full" aria-label={t("admin.staff.role")}><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="content_admin">{t("admin.staff.roleContentAdmin")}</SelectItem>
+                  {isInstance ? <SelectItem value="batch_admin">{t("admin.staff.roleBatchAdmin")}</SelectItem> : null}
+                  {isInstance ? <SelectItem value="instance_admin">{t("admin.staff.roleInstanceAdmin")}</SelectItem> : null}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="staff-grant-cohort">{t("admin.staff.batch")}</Label>
+              <Select value={effectiveGrantCohort} onValueChange={setGrantCohort} disabled={grantRole === "instance_admin"}>
+                <SelectTrigger id="staff-grant-cohort" className="min-h-11 w-full" aria-label={t("admin.staff.batch")}><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {grantableBatches.map((c) => (<SelectItem key={c.id} value={c.id}>{c.label} ({c.id})</SelectItem>))}
+                </SelectContent>
+              </Select>
+            </div>
+            <Button type="button" disabled={!grantUsername.trim() || (grantRole !== "instance_admin" && !effectiveGrantCohort) || busy === "grant-staff"} onClick={submitGrant} className="min-h-11 gap-1.5">
+              {busy === "grant-staff" ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Plus className="size-4" aria-hidden />}
+              {t("admin.staff.grant")}
+            </Button>
+          </div>
+        ) : null}
+        <div className="mt-4 space-y-2">
+          {grants.length === 0 ? (
+            <p className="text-sm text-muted-foreground">{t("admin.staff.empty")}</p>
+          ) : (
+            grants.map((grant) => (
+              <div key={grant.id} data-staff-grant={grant.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-background px-3 py-2">
+                <span className="font-medium">{grant.displayName || grant.username || grant.userId}</span>
+                {grant.username ? <Badge variant="outline"><bdi>@{grant.username}</bdi></Badge> : null}
+                <Badge variant="secondary">
+                  {grant.role === "instance_admin" ? t("admin.staff.roleInstanceAdmin") : grant.role === "batch_admin" ? t("admin.staff.roleBatchAdmin") : t("admin.staff.roleContentAdmin")}
+                </Badge>
+                <Badge variant="outline" dir="ltr" style={{ unicodeBidi: "isolate" }}>{grant.cohortId ?? t("admin.staff.global")}</Badge>
+                {canGrant && (isInstance || (grant.cohortId && publishBatches.has(grant.cohortId))) ? (
+                  <Button type="button" variant="ghost" size="sm" className="ms-auto min-h-11 gap-1.5" disabled={busy === grant.id}
+                    onClick={() => void run(grant.id, async () => { await adminApi.revokeStaffGrant(grant.id); }, "admin.staff.revoked")}>
+                    <Trash2 className="size-4" aria-hidden />{t("admin.staff.revoke")}
+                  </Button>
+                ) : null}
+              </div>
+            ))
+          )}
+        </div>
+      </section>
 
       {shared ? <p className="text-xs text-muted-foreground">{t("admin.cohorts.sharedNote")}</p> : null}
     </div>

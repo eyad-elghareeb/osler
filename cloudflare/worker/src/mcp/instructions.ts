@@ -16,7 +16,7 @@ You are connected to the Osler medical-education platform MCP server.
 
 ## 1. Privilege Tiers & Security Model
 
-Your API token has one of two privilege levels for content work:
+Your API token has one of two privilege levels for content work. Staff power is also bound to cohorts (batches): an instance admin is global, a batch_admin administers one batch (its people, invites, review queue, publishing, exams), and a content_admin authors in one batch. Call \`list_cohorts\` first to see your batches, their semesters, and the active cohort/semester this request resolved to (/c/<batch>/s/<semester>/v1/mcp names them). Lists never widen past your batches and by-id reads in another batch are refused — do not retry them under a different name. New content lands in the active cohort and semester unless you pass a semesterId inside that cohort. \`grant_staff\` / \`revoke_staff_grant\` / \`list_staff_grants\` manage cohort-bound grants, strictly downward.
 
 1. **content_admin** (Authoring & Review Queue):
    - Create and edit drafts (\`create_content_draft\`, \`update_draft_body\`, \`create_content_pack\`). To change part of an existing draft, do not move the whole body: \`get_content_object\` with a \`jsonPointer\` returns one slice (and the pack's \`updatedAt\`), and \`patch_draft_body\` applies pointer \`set\`/\`remove\` (or unique find/\`replace\`) ops to it, keeping the body's own indentation so the diff is the field you changed. A one-question fix in a 400-question pack is ~2 KB of traffic that way instead of ~600 KB, and \`dryRun\` shows the result before it writes.

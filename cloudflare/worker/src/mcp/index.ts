@@ -139,7 +139,7 @@ export function createMcpCtx(args: {
   env: any & McpEnv;
   log: any;
   host: McpHost;
-  identity: { userId: string; username: string; tokenId: string; scope: TokenScope; role?: string | null; cohortId?: string | null; semesterId?: string | null; syncShard?: number | null };
+  identity: { userId: string; username: string; tokenId: string; scope: TokenScope; role?: string | null; cohortId?: string | null; semesterId?: string | null; syncShard?: number | null; actorBatches?: string[] | null; publishBatches?: string[] | null; isInstance?: boolean };
   /** Response shape for this request (from the client's header). Omitted means
    *  the historical shape: text plus structuredContent. */
   responseMode?: McpCtx["responseMode"];
@@ -165,7 +165,10 @@ export function createMcpCtx(args: {
     scope: auth.scope,
     role: auth.role,
     cohortId: auth.cohortId,
-    semesterId: auth.semesterId ?? null,
+    actorBatches: identity.actorBatches ?? null,
+    publishBatches: identity.publishBatches ?? null,
+    isInstance: !!identity.isInstance,
+    semesterId: auth.semesterId ?? (env as any).SEMESTER ?? null,
     log,
     ledger: mcpLedger,
     audit: (action, targetId, detail) => host.auditLog(env, auth.userId, action, targetId, detail),
@@ -309,7 +312,7 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
     env: guardedEnv,
     log,
     host,
-    identity: { userId: auth.userId, username: auth.username, tokenId: auth.tokenId, scope: auth.scope, role: auth.role, cohortId: env.COHORT ?? auth.cohortId, semesterId: env.SEMESTER ?? null, syncShard: auth.syncShard },
+    identity: { userId: auth.userId, username: auth.username, tokenId: auth.tokenId, scope: auth.scope, role: auth.role, cohortId: env.COHORT ?? auth.cohortId, semesterId: env.SEMESTER ?? null, syncShard: auth.syncShard, actorBatches: auth.actorBatches, publishBatches: auth.publishBatches, isInstance: auth.isInstance },
     // Opt-in only: a client that sends nothing gets exactly what it got before
     // this existed. An unrecognised value is ignored rather than refused.
     responseMode: headerResponseMode(request),

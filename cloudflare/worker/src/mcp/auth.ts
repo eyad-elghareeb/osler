@@ -10,6 +10,7 @@
  */
 
 import { effectiveRole, isStaffRole, parseScopes } from "../roles";
+import { loadActorScope } from "../staff-scope";
 
 export const TOKEN_PREFIX = "osler_mcp_";
 
@@ -78,6 +79,11 @@ export interface TokenAuthResult {
    *  land in the same shard the app pushes to (no extra user lookup). */
   syncShard: number | null;
   scope: TokenScope;
+  /** Batches the holder may act in; null = global (legacy/instance). */
+  actorBatches: string[] | null;
+  /** Batches where the holder is publish-tier (batch_admin/instance). */
+  publishBatches: string[] | null;
+  isInstance: boolean;
 }
 
 function b64url(bytes: ArrayBuffer | Uint8Array): string {
@@ -138,16 +144,19 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
   // A "student" token is self-service: any cloud-account holder may mint one
   // on themselves, and it can only ever read/organize their OWN data — so the
   // admin-role gate below deliberately does not apply to this scope.
+  const actor = await loadActorScope(env.DB, row.id, role).catch(() => null);
+  const actorBatches = actor && !actor.scope.global ? actor.batches : null;
+  const publishBatches = actor && !actor.scope.global ? actor.batches.filter((c) => actor.canPublish(c)) : null;
   if (row.scopes === "student") {
-    return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role, cohortId: row.membership_cohort_id ?? row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope: "student" };
+    return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role, cohortId: row.membership_cohort_id ?? row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope: "student", actorBatches, publishBatches, isInstance: !!actor?.isInstance };
   }
-  if (!isStaffRole(role)) return null;
-
+  // Authoring needs staff power NOW: legacy tier or a live cohort grant.
+  // A batch_admin's token is content_admin scope confined to their batch;
+  // only a global instance admin holds the admin scope.
+  if (!actor?.isStaff) return null;
   const scope: "admin" | "content_admin" =
-    role === "admin" && (row.scopes === "admin" || row.scopes === "full_admin")
-      ? "admin"
-      : "content_admin";
-  return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role, cohortId: row.membership_cohort_id ?? row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope };
+    actor.isInstance && (row.scopes === "admin" || row.scopes === "full_admin") ? "admin" : "content_admin";
+  return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role, cohortId: row.membership_cohort_id ?? row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope, actorBatches, publishBatches, isInstance: actor.isInstance };
 }
 
 const nowMs = () => Date.now();

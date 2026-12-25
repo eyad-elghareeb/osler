@@ -116,7 +116,8 @@ test("the Worker projects one boolean to staff, and worker stays unprojected", (
   // The announcements POST is exempted from the namespace gate (its own
   // placement rule lives with the student read); everything else under
   // /v1/admin is staff-gated before handleAdmin runs.
-  assert.match(index, /url\.pathname\.startsWith\("\/v1\/admin"\)(?: && !\(request\.method === "POST" && url\.pathname === "\/v1\/admin\/announcements"\))?\) \{\s*\n\s*if \(!isAdminOrContent\(session\)\) return json\(\{ error: "Forbidden" \}, 403/);
+  // Legacy staff, or a cohort-bound staff grant resolved from staff_grants.
+  assert.match(index, /url\.pathname\.startsWith\("\/v1\/admin"\)(?: && !\(request\.method === "POST" && url\.pathname === "\/v1\/admin\/announcements"\))?\) \{[\s\S]{0,400}?if \(!isAdminOrContent\(session\)\) \{[\s\S]{0,300}?loadActorScope[\s\S]{0,200}?if \(!actor\?\.isStaff\) return json\(\{ error: "Forbidden" \}, 403/);
   // The public projection allowlist must not gain `worker`.
   const fields = read("cloudflare/worker/src/public-config-fields.ts");
   assert.doesNotMatch(fields, /"worker"/);

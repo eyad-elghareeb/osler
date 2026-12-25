@@ -11,20 +11,28 @@ import { useToast } from "@/hooks/use-toast";
 import { LoadingState } from "@/components/osler/ui-primitives";
 
 interface AdminRouteGuardProps {
-  /** When true, only users with role `admin` may view this page. */
+  /** Instance-admin surfaces only (capabilities.manageInstance). */
   requireSuperAdmin?: boolean;
+  /** Instance or batch_admin surfaces (capabilities.manageUsers); the Worker
+   *  confines a batch_admin to their batches on every read/write. */
+  requireBatchAdmin?: boolean;
   children: React.ReactNode;
 }
 
 export function AdminRouteGuard({
   requireSuperAdmin = false,
+  requireBatchAdmin = false,
   children,
 }: AdminRouteGuardProps) {
   const { t } = useI18n();
   const router = useRouter();
   const { toast } = useToast();
   const identity = useAdminIdentity();
-  const allowed = !requireSuperAdmin || isAdminRole(identity.user.role);
+  const caps = identity.capabilities;
+  const instanceAdmin = caps.manageInstance ?? (caps.manageUsers && isAdminRole(identity.user.role));
+  const allowed =
+    (!requireSuperAdmin || instanceAdmin) &&
+    (!requireBatchAdmin || instanceAdmin || caps.manageUsers === true);
 
   // Redirect from an effect, not from render: side-effects during render
   // double-fire under StrictMode dev and warn in concurrent mode. The deny

@@ -306,6 +306,7 @@ import { emailEnv, validEmail, validPassword, validUsername } from "./request-he
 import { reportExamsSchemaDriftCron, runScheduled } from "./cron";
 import { closeRealtimeSockets, closeRealtimeSocketsNow } from "./realtime-close";
 import { handleAdmin, isAdmin, isAdminOrContent } from "./admin";
+import { loadActorScope } from "./staff-scope";
 import { MAX_USER_STORAGE_BYTES, applySyncPush, getAllDocuments, getDocumentsBatch, getSelectedDocuments, getSyncHead, splitValidPushKinds, SyncPushError, toSyncPushBody, userStorageLimit, type SyncPushResponse, type SyncUser } from "./sync-store";
 import { CATEGORY_TYPE_TO_TYPE, ANNOUNCEMENTS_R2_KEY, announcementsEtag, announcementsForReader, readAnnouncementsRaw, COHORT_CREDENTIAL_REFUSED, CONTENT_NOT_FOUND_EDGE_TTL_S, CONTENT_VERSION_EDGE_TTL_MS, COPY_MARKER_FILE, DAILY_ROLLUP_CRON, GUEST_CHAIN_EXHAUSTED_MESSAGE, MANIFEST_UNVERSIONED_EDGE_TTL_MS, PACK_ASSET_FOLDERS, RANGE_CACHE_MAX_BYTES, UNVERSIONED_JSON_EDGE_TTL_MS, adoptInsertStmt, countInserted, deleteContentObject, deleteManagedBase, hybridPublish, lastAssetCopyReports, propagateContentWrite, publishContentObject, r2Draft, r2Pending, r2Published, r2Put, readContentVersion, regenerateManifestForCategory, regenerateManifestForScope, repointPublishedKeys, staleManifestFolders, unpublishContentObject, updateManifestIncremental, writeImportAssetsHttp } from "./content";
 // Durable Object classes must be reachable from the entry module for the
@@ -3972,7 +3973,13 @@ export default {
       // lives; without the exemption this namespace answered it 404 and the
       // route could never be reached by anyone.
       if (url.pathname.startsWith("/v1/admin") && !(request.method === "POST" && url.pathname === "/v1/admin/announcements")) {
-        if (!isAdminOrContent(session)) return json({ error: "Forbidden" }, 403, origin, log);
+        // Legacy staff, or a cohort-bound staff grant (batch_admin /
+        // scoped content_admin): the panel is theirs too, confined by
+        // staff-scope.ts inside handleAdmin.
+        if (!isAdminOrContent(session)) {
+          const actor = await loadActorScope(env.DB, session.user.id, session.user.role).catch(() => null);
+          if (!actor?.isStaff) return json({ error: "Forbidden" }, 403, origin, log);
+        }
         const adminResponse = await handleAdmin(request, env, session, url, origin, log, ctx);
         if (adminResponse) {
           // What this read answered for, not what it was asked for (see

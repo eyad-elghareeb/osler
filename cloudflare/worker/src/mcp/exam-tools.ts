@@ -38,7 +38,11 @@ function examRouteCtx(ctx: McpCtx, request: Request): ExamRouteCtx {
     url,
     origin: ctx.origin ?? url.origin,
     log: { requestId: ctx.tokenId },
-    isAdmin: ctx.scope === "admin",
+    // Publish-tier in the active cohort: a batch_admin runs their batch's
+    // exams; actorBatches confines every list/by-id read to those batches.
+    isAdmin: ctx.scope === "admin" || (ctx.publishBatches?.includes((ctx.env as any).COHORT ?? "") ?? false),
+    actorBatches: ctx.actorBatches ?? null,
+    cohort: (ctx.env as any).COHORT ?? undefined,
     json: (body, status = 200) => Response.json(body, { status }),
     readJson: (req) => req.json(),
     r2Get: (_env, key) => ctx.r2Get(key),

@@ -69,13 +69,18 @@ export const READ_TOOLS: ReadonlySet<string> = new Set([
   "list_tickets",
   "get_ticket",
   "get_content_version",
+  "list_cohorts",
+  "list_staff_grants",
+  "list_users",
+  "get_user",
+  "list_invites",
+  "list_access_requests",
+  "list_publish_batches",
 ]);
 
-/** Tools whose own handler calls requireAdmin. A content admin's assistant must
- *  not reach them, whether the model asks for a read or a write. The list
- *  mirrors the requireAdmin calls in mcp/tools.ts, and a test re-derives it
- *  from that file so the two cannot drift. */
-export const ADMIN_ONLY_TOOLS: ReadonlySet<string> = new Set([
+/** Publish-tier tools: instance admin, or the batch_admin of the active
+ *  cohort. A plain content admin's assistant must not reach them. */
+export const PUBLISH_TOOLS: ReadonlySet<string> = new Set([
   "publish_content",
   "approve_content",
   "bulk_approve_content",
@@ -92,6 +97,11 @@ export const ADMIN_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "copy_prefix",
   "regenerate_manifest_folder",
   "update_article_metadata",
+]);
+
+/** Instance-only tools: config, audit, analytics, tickets. No batch grant
+ *  reaches these, in the assistant or over MCP. */
+export const INSTANCE_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "read_config",
   "update_config",
   "get_audit_trail",
@@ -102,14 +112,23 @@ export const ADMIN_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "update_ticket",
 ]);
 
+/** Back-compat union: everything a plain content admin cannot reach. */
+export const ADMIN_ONLY_TOOLS: ReadonlySet<string> = new Set([...PUBLISH_TOOLS, ...INSTANCE_ONLY_TOOLS]);
+
 /** Whether this scope may use this tool at all. Both layers are checked on
  *  every call, not once per conversation: the tool's declared scope, and the
  *  admin requirement its own handler enforces. */
-export function toolAllowedForScope(name: string, scope: TokenScope): boolean {
+export function toolAllowedForScope(
+  name: string,
+  scope: TokenScope,
+  opts: { publishTier?: boolean } = {},
+): boolean {
   const tool = findTool(name);
   if (!tool) return false;
   if (!toolForScope(tool, scope)) return false;
-  if (scope !== "admin" && ADMIN_ONLY_TOOLS.has(name)) return false;
+  if (scope === "admin") return true;
+  if (INSTANCE_ONLY_TOOLS.has(name)) return false;
+  if (PUBLISH_TOOLS.has(name) && !opts.publishTier) return false;
   return true;
 }
 
@@ -121,11 +140,11 @@ export function toolKind(name: string): ToolKind {
 
 /** The tool schema the model sees: the MCP definitions themselves, in the
  *  OpenAI function shape, filtered to what this scope may call. */
-export function assistantTools(scope: TokenScope): Array<{
+export function assistantTools(scope: TokenScope, opts: { publishTier?: boolean } = {}): Array<{
   type: "function";
   function: { name: string; description: string; parameters: ToolDef["inputSchema"] };
 }> {
-  return TOOLS.filter((tool) => toolAllowedForScope(tool.name, scope)).map((tool) => ({
+  return TOOLS.filter((tool) => toolAllowedForScope(tool.name, scope, opts)).map((tool) => ({
     type: "function" as const,
     function: { name: tool.name, description: tool.description, parameters: tool.inputSchema },
   }));
@@ -221,6 +240,8 @@ export type AssistantStatusEvent =
 
 export interface RunAssistantOptions {
   scope: TokenScope;
+  /** Batch_admin of the active cohort: publish-tier tools included. */
+  publishTier?: boolean;
   messages: Array<Record<string, unknown>>;
   /** One model turn. Injected so the loop can be tested without a provider. */
   callModel: (messages: Array<Record<string, unknown>>, tools: ReturnType<typeof assistantTools>) => Promise<ModelReply>;
@@ -305,7 +326,7 @@ export async function runAssistant(options: RunAssistantOptions): Promise<Assist
   const maxSteps = options.maxSteps ?? 4;
   let readsRun = 0;
   const messages = [...options.messages];
-  const tools = assistantTools(options.scope);
+  const tools = assistantTools(options.scope, options);
   const used: Array<{ name: string; kind: ToolKind; ok: boolean }> = [];
   // A status listener is decoration on the turn, never part of it: one that
   // throws (a closed stream, a gone client) must not fail the answer.
@@ -333,7 +354,7 @@ export async function runAssistant(options: RunAssistantOptions): Promise<Assist
     if (write) {
       const tool = findTool(write.name);
       if (!tool) return { kind: "refused", reason: `Unknown tool: ${write.name}`, tool: write.name };
-      if (!toolAllowedForScope(write.name, options.scope)) {
+      if (!toolAllowedForScope(write.name, options.scope, options)) {
         return { kind: "refused", reason: `This token scope cannot call ${write.name}`, tool: write.name };
       }
       const preview = await guardedProposalPreview(write.name, write.args, options.scope, options.runTool, (name) =>
@@ -372,7 +393,7 @@ export async function runAssistant(options: RunAssistantOptions): Promise<Assist
       }
       readsRun += 1;
       const tool = findTool(call.name);
-      if (!tool || !toolAllowedForScope(call.name, options.scope)) {
+      if (!tool || !toolAllowedForScope(call.name, options.scope, options)) {
         used.push({ name: call.name, kind: toolKind(call.name), ok: false });
         messages.push(toolResultMessage(call.id, call.name, { error: `Tool ${call.name} is not available to you` }));
         continue;

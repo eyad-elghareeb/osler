@@ -147,9 +147,21 @@ export interface AdminCapabilities {
   manageInstance?: boolean;
 }
 
+/** The staff scope behind this session: global instance admin, or the
+ *  batches a cohort-bound grant covers. Absent on older Workers. */
+export interface AdminScope {
+  global: boolean;
+  instance: boolean;
+  batches: string[];
+  grants: Array<{ role: string; cohortId: string | null }>;
+  cohort: string | null;
+  semester: string | null;
+}
+
 export interface AdminIdentity {
   user: AdminUser;
   capabilities: AdminCapabilities;
+  scope?: AdminScope;
   /**
    * Staff-only instance facts from `GET /v1/admin/me`. `paidPlan` is the
    * one boolean the panel needs from the admin-only `worker.*` config
@@ -665,6 +677,10 @@ export const adminApi = {
   updateCohort:    (id: string, patch: AdminCohortPatch) => req<{ ok: boolean; cohort: AdminCohort | null }>(`/v1/admin/cohorts/${encodeURIComponent(id)}`, "PATCH", patch),
   createSemester:  (cohortId: string, input: AdminSemesterInput) => req<{ ok: boolean; semester: AdminSemester | null }>(`/v1/admin/cohorts/${encodeURIComponent(cohortId)}/semesters`, "POST", input),
   updateSemester:  (id: string, patch: AdminCohortPatch) => req<{ ok: boolean; semester: AdminSemester | null }>(`/v1/admin/semesters/${encodeURIComponent(id)}`, "PATCH", patch),
+  staffGrants:     ()                            => req<{ grants: AdminStaffGrant[]; scope: AdminScope }>("/v1/admin/staff-grants"),
+  grantStaff:      (input: { username: string; role: AdminStaffGrant["role"]; cohortId?: string | null }) =>
+                                                    req<{ ok: boolean; grant: AdminStaffGrant }>("/v1/admin/staff-grants", "POST", input),
+  revokeStaffGrant:(id: string)                  => req<{ ok: boolean }>(`/v1/admin/staff-grants/${encodeURIComponent(id)}`, "DELETE"),
 
   // Stats (admin only)
   stats:           ()                            => req<AdminStats>("/v1/admin/stats"),
@@ -1948,6 +1964,19 @@ export interface AdminCohortsAnswer {
   default: string;
   cohorts: string[];
   registry?: AdminCohort[];
+  scope?: AdminScope;
+}
+
+/** One cohort-bound staff grant, as GET /v1/admin/staff-grants answers. */
+export interface AdminStaffGrant {
+  id: string;
+  userId: string;
+  username: string | null;
+  displayName: string | null;
+  role: "instance_admin" | "batch_admin" | "content_admin";
+  cohortId: string | null;
+  note: string | null;
+  createdAt: number;
 }
 
 export interface AdminCohortInput {

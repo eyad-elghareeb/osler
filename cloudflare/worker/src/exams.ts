@@ -137,6 +137,8 @@ export interface ExamRouteCtx {
   origin: string;
   log: ExamLogger;
   isAdmin: boolean;
+  /** Batches the actor may administer; null/absent = global. */
+  actorBatches?: string[] | null;
   json: (body: unknown, status?: number, origin?: string, options?: any) => Response;
   readJson: (request: Request) => Promise<any>;
   r2Get: (env: any, key: string) => Promise<string | null>;
@@ -2121,9 +2123,11 @@ async function gradebookCsv(ctx: ExamRouteCtx): Promise<Response> {
        GROUP BY exam_id, user_id
        LIMIT 10000`
     ).all<any>(),
-    db.prepare("SELECT id, title, status, passing_percent, released_at, release_at, created_at FROM exams LIMIT 2000").all<any>(),
+    ctx.actorBatches
+      ? db.prepare(`SELECT id, title, status, passing_percent, released_at, release_at, created_at FROM exams WHERE cohort_id IN (${ctx.actorBatches.map(() => "?").join(", ") || "NULL"}) LIMIT 2000`).bind(...ctx.actorBatches).all<any>()
+      : db.prepare("SELECT id, title, status, passing_percent, released_at, release_at, created_at FROM exams LIMIT 2000").all<any>(),
   ]);
-  const aggs = aggRows.results ?? [];
+  const aggs = (aggRows.results ?? []).filter((r: any) => !ctx.actorBatches || (examRows.results ?? []).some((e: any) => e.id === r.exam_id));
   const examById = new Map((examRows.results ?? []).map((e: any) => [e.id, e]));
   const users = await usersById(ctx.env, aggs.map((r: any) => r.user_id), "with_email");
   // Same ordering the JOINed version used: newest exam first, then username.
@@ -2720,6 +2724,10 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     // and `?cohort=` only ever narrows it. The student list is a different
     // query and keeps its own session-cohort rule untouched.
     const cohort = adminCohortScope(ctx.cohort ?? "default", ctx.url.searchParams.get("cohort"), "e.cohort_id");
+    if (ctx.actorBatches) {
+      cohort.clause += ` AND e.cohort_id IN (${ctx.actorBatches.map(() => "?").join(", ") || "NULL"})`;
+      cohort.params.push(...ctx.actorBatches);
+    }
     const rows = await db.prepare(
       "SELECT e.*, f.name AS folder_name FROM exams e LEFT JOIN exam_folders f ON f.id = e.folder_id WHERE 1 = 1" + cohort.clause + " ORDER BY e.created_at DESC LIMIT 500"
     ).bind(...cohort.params).all<any>();
@@ -2756,6 +2764,8 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     const examId = ctx.id();
     const cohort = parseCohortId(body.cohortId);
     if (!cohort.ok) return json({ error: cohort.error }, 400, origin, log);
+    if (ctx.actorBatches && !ctx.actorBatches.includes(cohort.value)) return json({ error: "Forbidden", code: "cohort_forbidden" }, 403, origin, log);
+    if (obj.cohort_id && ctx.actorBatches && !ctx.actorBatches.includes(String(obj.cohort_id))) return json({ error: "Forbidden", code: "cohort_forbidden" }, 403, origin, log);
     await examDb(env).prepare(
       `INSERT INTO exams (id, content_id, title, duration_minutes, attempts_policy, max_attempts, available_from, available_until,
         release_policy, release_at, notify_email, show_answers, passing_percent, shuffle_questions, shuffle_choices, question_count, language, folder_id, cohort_id, status, created_by, created_at, updated_at)
@@ -2894,9 +2904,9 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
               a.answers, a.answers_compressed, a.question_results, a.question_results_compressed,
               e.title AS exam_title
        FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
-       WHERE a.grading_status = 'pending' AND a.status IN ('submitted','expired')
+       WHERE a.grading_status = 'pending' AND a.status IN ('submitted','expired')${ctx.actorBatches ? ` AND e.cohort_id IN (${ctx.actorBatches.map(() => "?").join(", ") || "NULL"})` : ""}
        ORDER BY a.submitted_at ASC LIMIT 100`
-    ).all<any>();
+    ).bind(...(ctx.actorBatches ?? [])).all<any>();
     const attempts = rows.results ?? [];
     const users = await usersById(ctx.env, attempts.map((a: any) => a.user_id));
     const packByExam = new Map<string, ExamItem[]>();
@@ -3074,7 +3084,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
   const scoresCsvMatch = path.match(/^\/v1\/admin\/exams\/([^/]+)\/scores\.csv$/);
   if (request.method === "GET" && scoresCsvMatch) {
     const exam = await getExam(ctx, scoresCsvMatch[1]);
-    if (!exam) return json({ error: "Exam not found" }, 404, origin, log);
+    if (!exam || (ctx.actorBatches && !ctx.actorBatches.includes(String(exam.cohort_id ?? "default")))) return json({ error: "Exam not found" }, 404, origin, log);
     return examScoresCsv(ctx, exam);
   }
 
@@ -3084,7 +3094,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
   const examId = idMatch ? idMatch[1] : attemptMatch![1];
   const action = idMatch ? idMatch[2] : undefined;
   const exam = await getExam(ctx, examId);
-  if (!exam) return json({ error: "Exam not found" }, 404, origin, log);
+  if (!exam || (ctx.actorBatches && !ctx.actorBatches.includes(String(exam.cohort_id ?? "default")))) return json({ error: "Exam not found" }, 404, origin, log);
 
   /* PATCH /v1/admin/exams/:id — config edits (affect NEW attempts only). */
   if (request.method === "PATCH" && !action) {
@@ -3103,6 +3113,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     // re-filing PATCH must not re-dirty the exam's config columns.
     const onlyFolder = body.folderId !== undefined && Object.keys(body).every((k) => k === "folderId");
     const cohort = body.cohortId === undefined ? { ok: true as const, value: exam.cohort_id?.trim() || "default" } : parseCohortId(body.cohortId);
+    if (ctx.actorBatches && cohort.ok && !ctx.actorBatches.includes(cohort.value)) return json({ error: "Forbidden", code: "cohort_forbidden" }, 403, origin, log);
     if (!cohort.ok) return json({ error: cohort.error }, 400, origin, log);
     let folderId: string | null = null;
     if (body.folderId !== undefined) {

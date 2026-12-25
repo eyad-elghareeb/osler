@@ -1,0 +1,186 @@
+/**
+ * Who a staff member is, and which batches that reaches — resolved once.
+ *
+ * Three tiers, and the batch is part of the grant, not decoration:
+ *
+ *   instance_admin  global (cohort_id NULL): every batch, instance surfaces
+ *   batch_admin     one batch: its people, invites, review queue, publishing
+ *   content_admin   one batch (or global, the legacy tier): authoring there
+ *
+ * The legacy mirrors still count, because instances in the field hold them:
+ * `users.role = 'admin'` is a global instance_admin and a `user_scopes`
+ * content_admin row is a GLOBAL content_admin (the old chain had nowhere to
+ * bind it). A cohort-bound row in `staff_grants` is the scoped form, and it
+ * is the only form the panel now mints for a batch.
+ *
+ * Every admin/MCP/AI surface asks THIS object. A route that checks the role
+ * and forgets the batch is exactly how a scoped admin leaks another batch:
+ * the list looks right, the by-id read is the hole. `filterFor` answers the
+ * list half; `covers`/`canPublish` answer the by-id half. An actor with no
+ * batches gets `1 = 0`, never an unfiltered query.
+ */
+import { normalizeCohortId, SHARED_COHORT, staffScope, type StaffGrant, type StaffScope } from "./cohort-context";
+
+export type StaffRole = StaffGrant["role"];
+
+export interface ActorScope {
+  /** The underlying grant scope (covers/holds/filterClause/mayGrant). */
+  scope: StaffScope;
+  grants: StaffGrant[];
+  /** Global instance_admin: instance surfaces, every batch. */
+  isInstance: boolean;
+  /** Any staff power at all (legacy tier or a live grant). */
+  isStaff: boolean;
+  /** Batches this actor may act in; empty when global (see isInstance). */
+  batches: string[];
+  /** May act in this batch at all (any tier). */
+  covers(cohortId: string | null | undefined): boolean;
+  /** May author content in this batch. */
+  canAuthor(cohortId: string | null | undefined): boolean;
+  /** May publish/approve/reject/unpublish in this batch. */
+  canPublish(cohortId: string | null | undefined): boolean;
+  /** May manage people/invites/semesters in this batch. */
+  canManageBatch(cohortId: string | null | undefined): boolean;
+  /** The roles held in one batch (or globally). */
+  rolesIn(cohortId: string): StaffRole[];
+  /** May this actor grant `role` on `cohortId`? Never wider than their own. */
+  mayGrant(role: StaffRole, cohortId: string | null): boolean;
+  /**
+   * The cohort filter for a list read, honouring `?cohort=` without ever
+   * widening past the actor: a global actor keeps the historical behaviour
+   * (absent/`all` = every row, an id narrows, a malformed id narrows to the
+   * request cohort); a scoped actor asking for another batch is FORBIDDEN,
+   * and absent/`all` means "all of MY batches", spelled as an IN clause.
+   */
+  filterFor(column: string, requested: string | null | undefined, requestCohort: string):
+    | { ok: true; clause: string; params: string[]; cohort: string }
+    | { ok: false };
+}
+
+export function actorScopeFrom(input: {
+  /** Effective legacy role: admin | content_admin | student. */
+  legacyRole: string | null | undefined;
+  grants: readonly StaffGrant[];
+}): ActorScope {
+  const grants: StaffGrant[] = [...input.grants];
+  if (input.legacyRole === "admin" && !grants.some((g) => g.cohortId === null && g.role === "instance_admin")) {
+    grants.push({ cohortId: null, role: "instance_admin" });
+  }
+  if (input.legacyRole === "content_admin" && !grants.some((g) => g.cohortId === null)) {
+    grants.push({ cohortId: null, role: "content_admin" });
+  }
+  const scope = staffScope({ kind: "account", userId: null, grants });
+  const isInstance = grants.some((g) => g.cohortId === null && g.role === "instance_admin");
+  const covers = (cohortId: string | null | undefined) =>
+    typeof cohortId === "string" && cohortId.length > 0 && scope.covers(cohortId);
+  return {
+    scope,
+    grants,
+    isInstance,
+    isStaff: grants.length > 0,
+    batches: scope.batches,
+    covers,
+    canAuthor: covers,
+    canPublish: (cohortId) =>
+      typeof cohortId === "string" && (scope.holds("instance_admin", cohortId) || scope.holds("batch_admin", cohortId)),
+    canManageBatch: (cohortId) =>
+      typeof cohortId === "string" && (scope.holds("instance_admin", cohortId) || scope.holds("batch_admin", cohortId)),
+    rolesIn: (cohortId) => scope.rolesIn(cohortId),
+    mayGrant: (role, cohortId) => scope.mayGrant(role, cohortId),
+    filterFor: (column, requested, requestCohort) => {
+      const raw = (requested ?? "").trim().toLowerCase();
+      if (scope.global) {
+        if (!raw || raw === "all") return { ok: true, clause: "", params: [], cohort: "all" };
+        const cohort = normalizeCohortId(raw) ?? requestCohort;
+        return { ok: true, clause: ` AND ${column} = ?`, params: [cohort], cohort };
+      }
+      if (raw && raw !== "all") {
+        const cohort = normalizeCohortId(raw);
+        if (!cohort || !scope.covers(cohort)) return { ok: false };
+        return { ok: true, clause: ` AND ${column} = ?`, params: [cohort], cohort };
+      }
+      const clause = scope.filterClause(column);
+      return { ok: true, clause: ` AND ${clause.sql}`, params: clause.params, cohort: "all" };
+    },
+  };
+}
+
+/** The actor's live grants, one read. A database that predates 0044 has no
+ *  table: that reads as no grants (the legacy tier still answers), never an
+ *  error on the path of every admin request. */
+export async function loadActorScope(
+  db: D1Database,
+  userId: string,
+  legacyRole: string | null | undefined,
+): Promise<ActorScope> {
+  let grants: StaffGrant[] = [];
+  if (!db || typeof db.prepare !== "function") return actorScopeFrom({ legacyRole, grants });
+  const probe = db.prepare("SELECT cohort_id, role FROM staff_grants WHERE user_id = ? AND revoked_at IS NULL");
+  const bound = probe && typeof probe.bind === "function" ? probe.bind(userId) : null;
+  if (!bound || typeof bound.all !== "function") return actorScopeFrom({ legacyRole, grants });
+  try {
+    const rows = await bound
+      .all<{ cohort_id: string | null; role: string }>();
+    grants = (rows.results ?? []).map((r) => ({
+      cohortId: r.cohort_id === null || r.cohort_id === undefined ? null : String(r.cohort_id),
+      role: (r.role === "instance_admin" || r.role === "batch_admin" ? r.role : "content_admin") as StaffRole,
+    }));
+  } catch (error) {
+    if (!/no such table:\s*staff_grants\b/i.test(error instanceof Error ? error.message : String(error))) throw error;
+  }
+  return actorScopeFrom({ legacyRole, grants });
+}
+
+/* ─────────────────────────── granting ─────────────────────────── */
+
+export interface GrantInput {
+  userId: string;
+  role: StaffRole;
+  cohortId: string | null;
+  note: string | null;
+}
+
+type Parsed<T> = { ok: true; value: T } | { ok: false; error: string; code: string };
+
+/** A grant as the panel/MCP asks for it. `instance_admin` is global by
+ *  definition (the schema CHECK says so too); the other tiers must name the
+ *  batch they are bound to, or say `cohortId: null` for the legacy global
+ *  content tier — which only an instance admin may mint (mayGrant). */
+export function parseGrantInput(body: unknown): Parsed<GrantInput> {
+  const raw = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  const userId = (typeof raw.userId === "string" ? raw.userId : typeof raw.username === "string" ? raw.username : "").trim();
+  if (!userId || userId.length > 128) return { ok: false, error: "userId is required", code: "grant_user_required" };
+  const role = raw.role;
+  if (role !== "instance_admin" && role !== "batch_admin" && role !== "content_admin") {
+    return { ok: false, error: "role must be instance_admin, batch_admin or content_admin", code: "grant_role_invalid" };
+  }
+  let cohortId: string | null = null;
+  if (raw.cohortId !== undefined && raw.cohortId !== null && raw.cohortId !== "") {
+    cohortId = normalizeCohortId(raw.cohortId);
+    if (!cohortId) return { ok: false, error: "cohortId must be a cohort slug", code: "grant_cohort_invalid" };
+    if (cohortId === SHARED_COHORT) return { ok: false, error: "shared is the instance library, not a batch to administer", code: "grant_cohort_shared" };
+  }
+  if (role === "instance_admin" && cohortId !== null) {
+    return { ok: false, error: "instance_admin is global; it cannot be bound to one cohort", code: "grant_instance_global" };
+  }
+  if (role === "batch_admin" && cohortId === null) {
+    return { ok: false, error: "batch_admin must name its cohort", code: "grant_cohort_required" };
+  }
+  const note = typeof raw.note === "string" ? raw.note.trim().slice(0, 200) || null : null;
+  return { ok: true, value: { userId, role, cohortId, note } };
+}
+
+/** The public shape of one grant row, with the holder named. */
+export function grantView(row: Record<string, unknown>) {
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    username: typeof row.username === "string" ? row.username : null,
+    displayName: typeof row.display_name === "string" ? row.display_name : null,
+    cohortId: row.cohort_id === null || row.cohort_id === undefined ? null : String(row.cohort_id),
+    role: String(row.role),
+    grantedBy: row.granted_by === null || row.granted_by === undefined ? null : String(row.granted_by),
+    grantedAt: Number(row.granted_at ?? 0),
+    note: typeof row.note === "string" ? row.note : null,
+  };
+}

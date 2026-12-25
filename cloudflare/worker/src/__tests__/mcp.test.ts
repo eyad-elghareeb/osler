@@ -244,7 +244,7 @@ describe("MCP bulk tools", () => {
 describe("MCP observability tools", () => {
   it("get_analytics_overview is admin-only", async () => {
     const r = await call(makeCtx(), "tools/call", { name: "get_analytics_overview", arguments: { days: 7 } });
-    expect(JSON.stringify(r.result.content[0].text)).toMatch(/'admin' privilege/);
+    expect(JSON.stringify(r.result.content[0].text)).toMatch(/'admin' privilege|publish rights/);
   });
 
   it("get_analytics_overview reports unwired hosts", async () => {
@@ -261,7 +261,7 @@ describe("MCP observability tools", () => {
 
   it("get_js_errors is admin-only and returns groups when wired", async () => {
     const denied = await call(makeCtx(), "tools/call", { name: "get_js_errors", arguments: {} });
-    expect(JSON.stringify(denied.result.content[0].text)).toMatch(/'admin' privilege/);
+    expect(JSON.stringify(denied.result.content[0].text)).toMatch(/'admin' privilege|publish rights/);
     const ctx = makeCtx({ scope: "admin", getJsErrors: async () => [{ message: "boom", count: 2 }] });
     const r = await call(ctx, "tools/call", { name: "get_js_errors", arguments: { days: 1 } });
     expect(r.result.structuredContent.count).toBe(1);
@@ -402,7 +402,7 @@ describe("MCP review triage tools", () => {
 
   it("bulk_approve_content is admin-only", async () => {
     const r = await call(makeCtx(), "tools/call", { name: "bulk_approve_content", arguments: { items: [{ id: ID_A }] } });
-    expect(JSON.stringify(r.result.content[0].text)).toMatch(/'admin' privilege/);
+    expect(JSON.stringify(r.result.content[0].text)).toMatch(/'admin' privilege|publish rights/);
   });
 
   it("bulk_approve_content publishes pending items when wired", async () => {

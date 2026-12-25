@@ -24,7 +24,7 @@ export default function AdminExamsPage() {
 function AdminExamsView() {
   if (!isEngineEnabled("exam")) return <ExamsAdminNotConfigured />;
   return (
-    <AdminRouteGuard requireSuperAdmin>
+    <AdminRouteGuard requireBatchAdmin>
       <ExamsAdmin />
     </AdminRouteGuard>
   );

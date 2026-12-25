@@ -95,7 +95,7 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
   // Read from the shell rather than passed in: the provider sits inside
   // AdminShell in the layout, which is what keeps it alive across pages.
   const identity = useAdminIdentity();
-  const isAdmin = isAdminRole(identity.user.role);
+  const isAdmin = identity.capabilities.manageInstance ?? isAdminRole(identity.user.role);
   const [messages, setMessages] = React.useState<AssistantMessage[]>([]);
   const [proposal, setProposal] = React.useState<AssistantProposal | null>(null);
   const [undo, setUndo] = React.useState<AssistantUndoProposal | null>(null);

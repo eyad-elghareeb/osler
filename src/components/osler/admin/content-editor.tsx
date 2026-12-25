@@ -134,7 +134,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   const isRawMode = !id && !!rawR2Key;
 
   const [obj, setObj] = React.useState<ContentObject | null>(null);
-  const canEdit = isAdminRole(identity.user.role) || (!isRawMode && !!obj && obj.created_by === identity.user.id);
+  const canEdit = identity.capabilities.approveContent || isAdminRole(identity.user.role) || (!isRawMode && !!obj && obj.created_by === identity.user.id);
   const [loading, setLoading] = React.useState(true);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   /** Bumped by the retry action to re-run the load effect. */
@@ -2270,7 +2270,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
           {/* The review queue is super-admin-only. A content_admin who
               submitted this would have clicked into a route that bounces
               straight back here, so the link is only offered to reviewers. */}
-          {isAdminRole(identity.user.role) && (
+          {identity.capabilities.approveContent && (
             <Button variant="outline" size="xs" onClick={() => router.push("/admin/review")}>
               {t("admin.content.goToReview")}
             </Button>

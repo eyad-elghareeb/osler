@@ -31,7 +31,7 @@ function AdminReviewView() {
 
   if (id) {
     return (
-      <AdminRouteGuard requireSuperAdmin>
+      <AdminRouteGuard requireBatchAdmin>
         <div className="h-full">
           <ContentDiff id={id} />
         </div>
@@ -40,7 +40,7 @@ function AdminReviewView() {
   }
 
   return (
-    <AdminRouteGuard requireSuperAdmin>
+    <AdminRouteGuard requireBatchAdmin>
       <AdminPageFrame
         title={t("admin.review.title")}
         subtitle={t("admin.review.subtitle")}

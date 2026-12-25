@@ -194,7 +194,7 @@ export function AdminAssistantWindow() {
   const matchRefs = React.useRef(new Map<number, HTMLElement>());
   const searchOpenRef = React.useRef(false);
   searchOpenRef.current = searchOpen;
-  const isAdmin = isAdminRole(identity.user.role);
+  const isAdmin = identity.capabilities.manageInstance ?? isAdminRole(identity.user.role);
 
   // Proactive alerts: fetched once, the first time the window opens in
   // this browser session - never polled, never pushed outside the window.
@@ -447,6 +447,12 @@ export function AdminAssistantWindow() {
       <div className="flex items-center gap-2 border-b border-border px-3 py-2">
         <Bot className="size-4 text-primary" />
         <span className="text-sm font-semibold">{t("admin.assistant.title")}</span>
+        {identity.scope && !identity.scope.global ? (
+          <span className="truncate rounded-full border border-border px-2 py-0.5 text-2xs text-muted-foreground" data-assistant-scope>
+            {t("admin.staff.scopeBatches", { batches: identity.scope.batches.join(", ") })}
+            {identity.scope.cohort ? <> · <span dir="ltr" style={{ unicodeBidi: "isolate" }}>{identity.scope.cohort}{identity.scope.semester ? ` / ${identity.scope.semester}` : ""}</span></> : null}
+          </span>
+        ) : null}
         <div className="ms-auto flex items-center gap-1">
           <Button
             ref={searchButtonRef}
