@@ -80,6 +80,15 @@ export interface Env {
    *  else is the TypeScript fold, which is also the per-document fallback
    *  when the kernel cannot carry an input. Query folding never uses it. */
   SEARCH_INDEX_WASM?: string;
+  /** Web Push VAPID keys: secrets, set with `wrangler secret put`,
+   *  never in wrangler.toml or the repo. Absent = push disabled. */
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
+  /** Exactly "true" enables the hourly push fan-out cron. Manual test
+   *  sends work without it; enable only after a real device received
+   *  a test push. */
+  PUSH_CRON_ENABLED?: string;
   TURNSTILE_SECRET_KEY?: string;
   WORKER_URL: string;
   /** Per-invocation subrequest budget for bulk admin work. Optional — absent
