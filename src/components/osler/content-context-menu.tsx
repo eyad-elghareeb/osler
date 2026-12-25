@@ -277,15 +277,19 @@ export function ContentContextMenu() {
     };
   }, [open, close]);
 
-  // Refine the clamped position once the real menu size is known.
+  // Refine the clamped position once the real menu size is known. The
+  // download item resolves async and grows the menu after it opens, so
+  // re-clamp when the item count changes too - otherwise a menu opened at
+  // the bottom edge gains a row that paints off-screen.
   React.useEffect(() => {
     if (!open || !menuRef.current) return;
     const rect = menuRef.current.getBoundingClientRect();
-    setPos((p) => ({
-      x: Math.max(8, Math.min(p.x, window.innerWidth - rect.width - 8)),
-      y: Math.max(8, Math.min(p.y, window.innerHeight - rect.height - 8)),
-    }));
-  }, [open]);
+    setPos((p) => {
+      const x = Math.max(8, Math.min(p.x, window.innerWidth - rect.width - 8));
+      const y = Math.max(8, Math.min(p.y, window.innerHeight - rect.height - 8));
+      return x === p.x && y === p.y ? p : { x, y };
+    });
+  }, [open, downloadNode, hasSelection]);
 
   const runAction = async (action: () => Promise<void> | void, successKey?: StringKey) => {
     close();
@@ -397,7 +401,7 @@ export function ContentContextMenu() {
           animate={{ opacity: 1, scale: 1 }}
           exit={{ opacity: 0, scale: 0.96 }}
           transition={MOTION_TRANSITION.fast}
-          className="fixed z-[100] min-w-[210px] rounded-xl border border-border bg-popover text-popover-foreground shadow-e4 p-1.5"
+          className="fixed z-[100] min-w-[210px] max-w-[calc(100vw-1rem)] rounded-xl border border-border bg-popover text-popover-foreground shadow-e4 p-1.5"
           style={{ left: pos.x, top: pos.y, transformOrigin: rtl ? "top right" : "top left" }}
           role="menu"
           aria-label={t("contextMenu.label")}
@@ -419,7 +423,7 @@ export function ContentContextMenu() {
               )}
             >
               <item.icon className="size-4 text-muted-foreground" />
-              <span className="flex-1">{item.label}</span>
+              <span className="min-w-0 flex-1 truncate">{item.label}</span>
             </button>
           ))}
         </Motion.div>
