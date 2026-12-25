@@ -673,8 +673,8 @@ export function AppShell({ children }: AppShellProps) {
           <div className="flex-1 flex justify-center px-2 min-w-0">
             <Popover open={searchOpen && !isMobile} onOpenChange={(o) => setSearchOpen(o)}>
               <PopoverTrigger asChild>
-                <button className="flex items-center gap-2 h-9 px-3 w-full max-w-md rounded-md border border-border bg-muted/40 hover:bg-muted/60 transition-colors text-sm text-muted-foreground">
-                  <Search className="size-3.5 shrink-0" />
+                <button className="flex items-center gap-2 h-10 px-3 w-full min-w-28 max-w-md rounded-md border border-border bg-muted/40 hover:bg-muted/60 transition-colors text-sm text-muted-foreground">
+                  <Search className="size-4 shrink-0" />
                   <span className="flex-1 text-start truncate min-w-0">
                     {searchPlaceholder}
                   </span>
@@ -717,9 +717,9 @@ export function AppShell({ children }: AppShellProps) {
                 onClick={() => haptic("selection")}
                 aria-label={t("nav.adminPanel")}
                 title={t("nav.adminPanel")}
-                className="osler-touch-target flex items-center justify-center gap-1.5 h-8 px-2 rounded-md border border-border bg-muted/40 hover:bg-muted/60 transition-colors shrink-0"
+                className="osler-touch-target flex items-center justify-center size-10 rounded-md border border-border bg-muted/40 hover:bg-muted/60 active:bg-muted/80 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
               >
-                <ShieldCheck className="size-3.5 text-primary" />
+                <ShieldCheck className="size-[18px] text-primary" />
               </Link>
             )}
             {cloudSession && (
@@ -727,7 +727,7 @@ export function AppShell({ children }: AppShellProps) {
                 onClick={() => navigate("settings", { section: "account" })}
                 aria-label={t("settings.account.syncTitle")}
                 title={syncStatus === "synced" ? t("settings.account.syncSynced") : syncStatus === "syncing" ? t("settings.account.syncSyncing") : syncStatus === "error" ? t("settings.account.syncError") : syncStatus === "off" ? t("settings.account.syncOff") : t("settings.account.syncOffline")}
-                className="flex items-center gap-1.5 h-8 px-2 rounded-md border border-border bg-muted/40 hover:bg-muted/60 transition-colors shrink-0"
+                className="flex items-center gap-1.5 h-10 px-2.5 rounded-md border border-border bg-muted/40 hover:bg-muted/60 transition-colors shrink-0"
               >
                 <span className={cn("size-2 rounded-full shrink-0", syncStatus === "synced" ? "bg-success" : syncStatus === "syncing" ? "bg-warning animate-pulse" : syncStatus === "error" ? "bg-destructive" : "bg-muted")} />
                 <Cloud className="size-3.5 text-muted-foreground" />
@@ -765,7 +765,7 @@ export function AppShell({ children }: AppShellProps) {
               btn.focus();
             }
           }}
-          className="h-[85dvh] p-0"
+          className="h-[min(85dvh,calc(100dvh-var(--osler-keyboard-height,0px)))] p-0"
         >
           <SheetHeader className="sr-only">
             <SheetTitle>{t("common.search")}</SheetTitle>
@@ -918,6 +918,8 @@ function NavButton({
     <Link
       href={href}
       aria-current={active ? "page" : undefined}
+      aria-label={label}
+      title={label}
       onClick={(e) => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button === 1) return;
         e.preventDefault();
@@ -927,14 +929,14 @@ function NavButton({
       onTouchStart={onPrefetch}
       onFocus={onPrefetch}
       className={cn(
-        "relative h-9 px-3 rounded-md text-sm font-medium transition-colors flex items-center gap-2 active:scale-[0.97]",
+        "relative h-10 px-2.5 lg:px-3 rounded-md text-sm font-medium transition-colors flex items-center gap-2 active:scale-[0.97]",
         active
           ? "text-primary-bright"
           : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
       )}
     >
       <Icon className="size-4" />
-      <span className="hidden md:inline">{label}</span>
+      <span className="hidden lg:inline">{label}</span>
       {active && (
         <Motion.div
           layoutId={layoutId}
@@ -1198,7 +1200,7 @@ function MobileScrollAwayBar({
           // Stadium inside a stadium: the search pill's radius is the
           // capsule's minus its vertical inset, so the two curves stay
           // concentric instead of a rounded rect rattling in a pill.
-          className="flex items-center gap-2 h-9 px-3.5 flex-1 min-w-0 rounded-full border border-border bg-muted/40 hover:bg-muted/60 transition-colors text-sm text-muted-foreground"
+          className="flex items-center gap-2 h-10 px-3.5 flex-1 min-w-11 rounded-full border border-border bg-muted/40 hover:bg-muted/60 transition-colors text-sm text-muted-foreground"
         >
           <Search className="size-3.5 shrink-0" />
           <span className="flex-1 text-start truncate">{t("common.search")}…</span>
@@ -1210,7 +1212,7 @@ function MobileScrollAwayBar({
             onClick={() => navigate("settings", { section: "account" })}
             aria-label={t("settings.account.syncTitle")}
             title={syncStatus === "synced" ? t("settings.account.syncSynced") : syncStatus === "syncing" ? t("settings.account.syncSyncing") : syncStatus === "error" ? t("settings.account.syncError") : syncStatus === "off" ? t("settings.account.syncOff") : t("settings.account.syncOffline")}
-            className="hidden sm:flex items-center gap-1.5 h-8 px-2.5 rounded-full border border-border bg-muted/40 hover:bg-muted/60 transition-colors shrink-0"
+            className="hidden sm:flex items-center gap-1.5 h-10 px-3 rounded-full border border-border bg-muted/40 hover:bg-muted/60 transition-colors shrink-0"
           >
             <span className={cn("size-2 rounded-full shrink-0", syncStatus === "synced" ? "bg-success" : syncStatus === "syncing" ? "bg-warning animate-pulse" : syncStatus === "error" ? "bg-destructive" : "bg-muted")} />
             <Cloud className="size-3.5 text-muted-foreground" />
@@ -1227,9 +1229,9 @@ function MobileScrollAwayBar({
             onClick={() => haptic("selection")}
             aria-label={t("nav.adminPanel")}
             title={t("nav.adminPanel")}
-            className="osler-touch-target flex items-center justify-center size-8 rounded-full border border-border bg-muted/40 hover:bg-muted/60 active:bg-muted/80 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
+            className="osler-touch-target flex items-center justify-center size-10 rounded-full border border-border bg-muted/40 hover:bg-muted/60 active:bg-muted/80 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
           >
-            <ShieldCheck className="size-3.5 text-primary" />
+            <ShieldCheck className="size-[18px] text-primary" />
           </Link>
         )}
 
