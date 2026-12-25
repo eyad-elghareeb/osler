@@ -3834,8 +3834,10 @@ function parseAuditDetail(raw: unknown): unknown {
       if (!name || name.length > 80) return json({ error: "Token name required (max 80 chars)" }, 400, origin, log);
       const days = Number(body.expiresInDays);
       const expiresInDays = Number.isFinite(days) && days > 0 ? Math.min(3650, Math.floor(days)) : null;
-      const requestedScope = body.scope === "admin" ? "admin" : body.scope === "student" ? "student" : "content_admin";
-      if (requestedScope === "admin" && !actor.isInstance) return forbidden();
+      // Asking above your tier downgrades, never escalates: a scoped staff
+      // member asking for admin gets the content_admin token their grants
+      // confine, exactly as the legacy content tier always did.
+      const requestedScope = body.scope === "admin" && actor.isInstance ? "admin" : body.scope === "student" ? "student" : "content_admin";
       if (requestedScope === "content_admin" && !actor.isStaff) return forbidden();
       const mintRole = actor.isInstance ? "admin" : actor.isStaff ? "content_admin" : session.user.role;
       const { token, view } = await mintApiToken(env, session.user.id, mintRole, name, expiresInDays, requestedScope);
