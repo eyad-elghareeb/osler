@@ -372,11 +372,12 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   /** File a batch of notes into a folder (null = unfile). */
   const fileNotes = React.useCallback(
     async (ids: string[], dest: string | null) => {
-      for (const id of ids) {
-        const n = allNotes.find((x) => x.id === id);
-        if (!n || (n.folderId ?? null) === dest) continue;
-        await notesStore.save({ ...n, folderId: dest });
-      }
+      const byId = new Map(allNotes.map((n) => [n.id, n]));
+      const moved = ids
+        .map((id) => byId.get(id))
+        .filter((n): n is NoteRecord => !!n && (n.folderId ?? null) !== dest)
+        .map((n) => ({ ...n, folderId: dest }));
+      await notesStore.saveMany(moved);
     },
     [allNotes],
   );
@@ -393,7 +394,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
 
   const deleteSelected = React.useCallback(async () => {
     haptic("warning");
-    for (const id of selectedIds) await notesStore.delete(id);
+    await notesStore.deleteMany(selectedIds);
     setSelectedIds([]);
     setConfirmBulkDelete(false);
   }, [selectedIds]);
