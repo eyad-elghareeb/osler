@@ -28,7 +28,7 @@ function vapidKeyBytes(base64url: string): Uint8Array {
 
 export function NotificationsSettingsSection() {
   const { t } = useI18n();
-  const [state, setState] = React.useState<"loading" | "unsupported" | "ios-install" | "not-configured" | "off" | "on" | "denied">("loading");
+  const [state, setState] = React.useState<"loading" | "unsupported" | "ios-install" | "not-configured" | "error" | "off" | "on" | "denied">("loading");
   const [contentEnabled, setContentEnabled] = React.useState(true);
   const [reviewEnabled, setReviewEnabled] = React.useState(false);
   const [reminderTime, setReminderTime] = React.useState("");
@@ -57,7 +57,9 @@ export function NotificationsSettingsSection() {
       if (Notification.permission === "denied") setState("denied");
       else setState(subscription ? "on" : "off");
     } catch {
-      setState("not-configured");
+      // Offline or a Worker error is not "not set up on this instance":
+      // say it failed and offer a retry instead of a dead end.
+      setState("error");
     }
   }, []);
 
@@ -127,7 +129,7 @@ export function NotificationsSettingsSection() {
         </div>
       </div>
 
-      <Card className="flex items-start gap-3 p-5">
+      <Card className="flex flex-row items-start gap-3 p-5">
         <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
           {state === "on" ? <BellRing className="size-4" /> : <BellOff className="size-4" />}
         </div>
@@ -142,15 +144,20 @@ export function NotificationsSettingsSection() {
           {state === "unsupported" && <p className="mt-3 text-xs text-muted-foreground">{t("settings.notifications.unsupported")}</p>}
           {state === "not-configured" && <p className="mt-3 text-xs text-muted-foreground">{t("settings.notifications.notConfigured")}</p>}
           {state === "denied" && <p className="mt-3 text-xs text-muted-foreground">{t("settings.notifications.denied")}</p>}
-          {message && <p className="mt-3 text-xs text-muted-foreground">{message}</p>}
+          {state === "error" && <p className="mt-3 text-xs text-muted-foreground">{t("settings.notifications.failed")}</p>}
+          {state === "loading" && <p className="mt-3 text-xs text-muted-foreground" role="status">{t("common.loading")}</p>}
+          {message && <p className="mt-3 text-xs text-muted-foreground" role="status">{message}</p>}
           <div className="mt-4 flex flex-wrap gap-2">
             {(state === "off") && (
-              <Button size="sm" loading={busy} onClick={() => void enable()}>{t("settings.notifications.enable")}</Button>
+              <Button size="sm" className="min-h-11" loading={busy} onClick={() => void enable()}>{t("settings.notifications.enable")}</Button>
+            )}
+            {(state === "error" || state === "denied") && (
+              <Button size="sm" variant="outline" className="min-h-11" onClick={() => void refresh()}>{t("notif.retry")}</Button>
             )}
             {state === "on" && (
               <>
-                <Button size="sm" variant="outline" loading={busy} onClick={() => void sendTest()}>{t("settings.notifications.test")}</Button>
-                <Button size="sm" variant="ghost" disabled={busy} onClick={() => void disable()}>{t("settings.notifications.disable")}</Button>
+                <Button size="sm" variant="outline" className="min-h-11 flex-1" loading={busy} onClick={() => void sendTest()}>{t("settings.notifications.test")}</Button>
+                <Button size="sm" variant="ghost" className="min-h-11 flex-1" disabled={busy} onClick={() => void disable()}>{t("settings.notifications.disable")}</Button>
               </>
             )}
           </div>
@@ -159,7 +166,7 @@ export function NotificationsSettingsSection() {
 
       {state === "on" && (
         <>
-          <Card className="flex items-start gap-3 p-5">
+          <Card className="flex flex-row items-start gap-3 p-5">
             <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
               <Newspaper className="size-4" />
             </div>
@@ -178,7 +185,7 @@ export function NotificationsSettingsSection() {
             />
           </Card>
 
-          <Card className="flex items-start gap-3 p-5">
+          <Card className="flex flex-row items-start gap-3 p-5">
             <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
               <Clock3 className="size-4" />
             </div>
@@ -196,7 +203,7 @@ export function NotificationsSettingsSection() {
                     if (next) setReviewEnabled(true);
                     void savePrefs({ contentEnabled, reviewEnabled: next !== "", reminderTime: next });
                   }}
-                  className="rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground"
+                  className="min-h-11 rounded-md border border-border bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 />
               </label>
               {!reminderTime && <p className="mt-2 text-xs text-muted-foreground">{t("settings.notifications.review.pickTime")}</p>}
