@@ -54,7 +54,10 @@ export const studioSpec = {
           timeout: 120_000,
         });
         // EmbedPDF's counter reads "2 / 2"; the pdf.js fallback reads "2 of 2".
-        const indicator = page.getByText(/\b2\s+(?:of|\/)\s+\d+\b/).first();
+        // Only the EmbedPDF form passes: accepting the fallback here is how a
+        // CSP that refused the reader's WASM shipped green while every
+        // deployed instance silently showed the old reader.
+        const indicator = page.getByText(/\b2\s+\/\s+\d+\b/).first();
         const landed = await indicator
           .waitFor({ timeout: 60_000 })
           .then(() => true)
@@ -73,7 +76,7 @@ export const studioSpec = {
           );
         }
         const label = (await indicator.innerText()).replace(/\s+/g, " ");
-        const total = Number((label.match(/(?:of|\/)\s*(\d+)/) || [])[1]);
+        const total = Number((label.match(/\/\s*(\d+)/) || [])[1]);
         if (total !== 2) throw new Error(`the page indicator reads "${label}", but the fixture PDF has 2 pages`);
         return `opened on ${label}`;
       },

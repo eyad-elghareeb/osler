@@ -170,7 +170,11 @@ export function EmbedPdfReader({ url, title, startPage, sourcePath, onFailed, on
       };
 
       unsubscribes.push(
-        viewer.documents.onOpenFailed(() => {
+        viewer.documents.onOpenFailed((event) => {
+          // Never silent: a default reader that cannot open (the CSP once
+          // refused its WASM on every deployed instance) must leave a trace,
+          // not just quietly show the old surface.
+          console.error("[osler/embedpdf-reader] could not open the document", event);
           if (!disposed) onFailedRef.current?.();
         }),
       );
