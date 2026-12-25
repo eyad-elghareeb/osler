@@ -11,6 +11,7 @@ import {
 import { warmViewData } from "@/lib/osler/precache";
 import { isConstrainedDevice } from "@/lib/osler/performance";
 import { readSession, removeSession, writeSession } from "@/lib/osler/local";
+import { isPdfPath } from "@/lib/osler/pdf-file";
 
 /**
  * Stable order for top-level Osler views. Used to calculate slide directions.
@@ -286,7 +287,13 @@ export function useOslerRouter() {
         view === "pdfs" && (params?.article || params?.uid) && !params?.from &&
         currentView !== "pdfs" && typeof window !== "undefined"
       ) {
-        const from = `${window.location.pathname}${window.location.search}`;
+        // The Library forwards its own ?article=<file>.pdf links here;
+        // remembering that URL verbatim would send back to a page whose
+        // only job is forwarding again. The place the student was is the
+        // Library itself, so the pdf article param comes off the return.
+        const here = new URL(window.location.href);
+        if (isPdfPath(here.searchParams.get("article"))) here.searchParams.delete("article");
+        const from = `${here.pathname}${here.search}`;
         effective = { ...params, from };
         rememberPdfReturn(from);
       }
