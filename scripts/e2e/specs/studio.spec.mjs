@@ -53,26 +53,27 @@ export const studioSpec = {
           waitUntil: "domcontentloaded",
           timeout: 120_000,
         });
-        const indicator = page.getByText(/\b2\s+of\s+\d+\b/).first();
+        // EmbedPDF's counter reads "2 / 2"; the pdf.js fallback reads "2 of 2".
+        const indicator = page.getByText(/\b2\s+(?:of|\/)\s+\d+\b/).first();
         const landed = await indicator
           .waitFor({ timeout: 60_000 })
           .then(() => true)
           .catch(() => false);
         if (!landed) {
           const shown = await page.evaluate(() => {
-            const reader = document.querySelector(".osler-pdf-reader");
+            const reader = document.querySelector("[data-testid=embedpdf-reader], .osler-pdf-reader");
             return {
               reader: Boolean(reader),
               text: (reader || document.body).innerText.replace(/\s+/g, " ").slice(0, 200),
             };
           });
           throw new Error(
-            `the reader did not open the fixture PDF on page 2: no "2 of N" page indicator within 60s. ` +
+            `the reader did not open the fixture PDF on page 2: no "2 / N" page indicator within 60s. ` +
               `Reader mounted: ${shown.reader}. Screen: ${shown.text}`,
           );
         }
         const label = (await indicator.innerText()).replace(/\s+/g, " ");
-        const total = Number((label.match(/of\s+(\d+)/) || [])[1]);
+        const total = Number((label.match(/(?:of|\/)\s*(\d+)/) || [])[1]);
         if (total !== 2) throw new Error(`the page indicator reads "${label}", but the fixture PDF has 2 pages`);
         return `opened on ${label}`;
       },
