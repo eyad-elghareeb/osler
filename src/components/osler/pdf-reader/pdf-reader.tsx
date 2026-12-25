@@ -1338,7 +1338,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
                 disabled={page <= 1}
                 aria-label={t("pdf.reader.prevPage")}
                 title={t("pdf.reader.prevPage")}
-                className="grid size-8 place-items-center rounded-full text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30"
+                className="hidden size-8 place-items-center rounded-full text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30 min-[560px]:grid"
               >
                 <ChevronUp className="size-4" aria-hidden />
               </button>
@@ -1351,7 +1351,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
                 disabled={page >= pageCount}
                 aria-label={t("pdf.reader.nextPage")}
                 title={t("pdf.reader.nextPage")}
-                className="grid size-8 place-items-center rounded-full text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30"
+                className="hidden size-8 place-items-center rounded-full text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30 min-[560px]:grid"
               >
                 <ChevronDown className="size-4" aria-hidden />
               </button>

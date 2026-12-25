@@ -89,7 +89,7 @@ export function MarksPanel({ rows, ready, open, onToggle, onJump, onDelete, onNo
   };
 
   return (
-    <div className="pointer-events-none absolute inset-y-3 end-3 z-20 flex flex-col items-end gap-2">
+    <div className="pointer-events-none absolute bottom-3 end-3 top-16 z-20 flex flex-col items-end gap-2">
       <button
         type="button"
         onClick={onToggle}
