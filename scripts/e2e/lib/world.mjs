@@ -589,7 +589,12 @@ export function answer(route, url, world, role, overrides = {}) {
   }
   if (path.endsWith("/admin/invites")) return jsonBody(route, 200, JSON.stringify({ invites: [], total: 0 }));
   if (path.endsWith("/admin/cards")) return jsonBody(route, 200, JSON.stringify({ cards: [], total: 0 }));
-  if (path.endsWith("/admin/billing/plans")) return jsonBody(route, 200, JSON.stringify({ plans: [] }));
+  // GET /v1/admin/billing/plans -> `{billing}` (admin-api.ts billingPlans).
+  if (path.endsWith("/admin/billing/plans")) {
+    return jsonBody(route, 200, JSON.stringify({
+      billing: { plans: [], paidPacks: [], protection: { blockCopy: true, blockPrint: true, blockSelect: true, blockContextMenu: true } },
+    }));
+  }
   if (path.endsWith("/admin/email")) return jsonBody(route, 200, JSON.stringify({ ok: true, configured: false }));
   // The declared shape is AdminInstanceHealth in admin-api.ts: version,
   // database{ok,users,invites}, storage{ok,bound}, now. The page reads

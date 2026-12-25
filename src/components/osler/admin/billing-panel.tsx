@@ -16,7 +16,14 @@ import {
   type AdminAccessView,
   type AdminBilling,
   type AdminBillingPlan,
+  type AdminCohort,
 } from "@/components/osler/admin/admin-api";
+import { PackPicker } from "@/components/osler/admin/pack-picker";
+import {
+  packOptionsFromContent,
+  withConfiguredPacks,
+  type PackOption,
+} from "@/lib/osler/pack-options";
 
 /**
  * Paid access, the admin surface.
@@ -73,6 +80,15 @@ export function BillingPanel() {
   const [note, setNote] = React.useState("");
   const [granting, setGranting] = React.useState(false);
 
+  // The pickable catalog: every published pack, plus the cohort registry
+  // the grant scopes pick from. Both load beside the billing settings and
+  // fail soft — the picker still accepts a typed category/pack, and the
+  // scope selects fall back to "everywhere".
+  const [catalog, setCatalog] = React.useState<PackOption[]>([]);
+  const [catalogLoading, setCatalogLoading] = React.useState(true);
+  const [catalogFailed, setCatalogFailed] = React.useState(false);
+  const [cohorts, setCohorts] = React.useState<AdminCohort[]>([]);
+
   const [lookup, setLookup] = React.useState("");
   const [access, setAccess] = React.useState<AdminAccessView | null>(null);
   const [lookingUp, setLookingUp] = React.useState(false);
@@ -88,10 +104,51 @@ export function BillingPanel() {
       .finally(() => {
         if (alive) setLoading(false);
       });
+    adminApi
+      .listAllContent("published")
+      .then((items) => {
+        if (alive) setCatalog(packOptionsFromContent(items));
+      })
+      .catch(() => {
+        if (alive) setCatalogFailed(true);
+      })
+      .finally(() => {
+        if (alive) setCatalogLoading(false);
+      });
+    adminApi
+      .cohorts()
+      .then((res) => {
+        if (alive) setCohorts((res.registry ?? []).filter((cohort) => cohort.status === "active"));
+      })
+      .catch(() => {});
     return () => {
       alive = false;
     };
   }, [t, toast]);
+
+  // Configured ids stay pickable even when the catalog does not list them
+  // (a D1 bank's paid id, a pack since unpublished), so opening this page
+  // can never silently drop a saved pack.
+  const packOptions = React.useMemo(
+    () =>
+      withConfiguredPacks(catalog, [
+        ...billing.paidPacks,
+        ...billing.plans.flatMap((plan) => plan.packIds ?? []),
+        packId,
+      ]),
+    [catalog, billing, packId],
+  );
+  const scopeSemesters = React.useMemo(
+    () =>
+      cohorts
+        .filter((cohort) => !grantCohort || cohort.id === grantCohort)
+        .flatMap((cohort) =>
+          cohort.semesters
+            .filter((semester) => semester.status === "active")
+            .map((semester) => ({ ...semester, cohortLabel: cohort.label || cohort.id })),
+        ),
+    [cohorts, grantCohort],
+  );
 
   const patchPlan = (index: number, patch: Partial<AdminBillingPlan>) => {
     setBilling((current) => ({
@@ -279,18 +336,14 @@ export function BillingPanel() {
                   </div>
                   <div className="space-y-1 sm:col-span-2">
                     <Label htmlFor={`plan-packs-${index}`}>{t("admin.billing.plan.packs")}</Label>
-                    <Input
+                    <PackPicker
                       id={`plan-packs-${index}`}
-                      value={(plan.packIds ?? []).join(", ")}
-                      placeholder="qbank/2027"
-                      onChange={(event) =>
-                        patchPlan(index, {
-                          packIds: event.target.value
-                            .split(",")
-                            .map((entry) => entry.trim())
-                            .filter(Boolean),
-                        })
-                      }
+                      options={packOptions}
+                      value={plan.packIds ?? []}
+                      loading={catalogLoading}
+                      failed={catalogFailed}
+                      ariaLabel={t("admin.billing.plan.packs")}
+                      onChange={(packIds) => patchPlan(index, { packIds })}
                     />
                   </div>
                 </div>
@@ -308,33 +361,14 @@ export function BillingPanel() {
         <div className="rounded-lg border p-4">
           <h4 className="text-sm font-semibold">{t("admin.billing.packs.title")}</h4>
           <p className="mb-3 text-sm text-muted-foreground">{t("admin.billing.packs.desc")}</p>
-          <div className="space-y-2">
-            {billing.paidPacks.map((pack, index) => (
-              <div key={index} className="flex gap-2">
-                <Input aria-label={t("admin.billing.packs.title")}
-                  value={pack}
-                  placeholder="qbank/2026-cardio"
-                  onChange={(event) =>
-                    setBilling((current) => ({
-                      ...current,
-                      paidPacks: current.paidPacks.map((entry, i) => (i === index ? event.target.value : entry)),
-                    }))
-                  }
-                />
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={t("admin.billing.packs.remove")}
-                  onClick={() => setBilling((current) => ({ ...current, paidPacks: current.paidPacks.filter((_, i) => i !== index) }))}
-                >
-                  <Trash2 className="h-4 w-4" />
-                </Button>
-              </div>
-            ))}
-          </div>
-          <Button variant="outline" size="sm" className="mt-2" onClick={() => setBilling((current) => ({ ...current, paidPacks: [...current.paidPacks, ""] }))}>
-            <Plus className="me-1 h-4 w-4" /> {t("admin.billing.packs.add")}
-          </Button>
+          <PackPicker
+            options={packOptions}
+            value={billing.paidPacks}
+            loading={catalogLoading}
+            failed={catalogFailed}
+            ariaLabel={t("admin.billing.packs.title")}
+            onChange={(paidPacks) => setBilling((current) => ({ ...current, paidPacks }))}
+          />
         </div>
 
         {/* Copy protection */}
@@ -391,7 +425,23 @@ export function BillingPanel() {
           </div>
           <div className="space-y-1">
             <Label htmlFor="grant-subject-id">{t("admin.billing.grant.subjectId")}</Label>
-            <Input id="grant-subject-id" value={subjectId} onChange={(event) => setSubjectId(event.target.value)} />
+            {subjectType === "cohort" && cohorts.length > 0 ? (
+              <select
+                id="grant-subject-id"
+                className="h-11 w-full rounded-md border bg-background px-2 text-sm sm:h-9"
+                value={subjectId}
+                onChange={(event) => setSubjectId(event.target.value)}
+              >
+                <option value="">{t("admin.billing.grant.pickCohort")}</option>
+                {cohorts.map((cohort) => (
+                  <option key={cohort.id} value={cohort.id}>
+                    {cohort.label || cohort.id}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <Input id="grant-subject-id" value={subjectId} onChange={(event) => setSubjectId(event.target.value)} />
+            )}
           </div>
           <div className="space-y-1">
             <Label htmlFor="grant-kind">{t("admin.billing.grant.kind")}</Label>
@@ -428,7 +478,16 @@ export function BillingPanel() {
           ) : (
             <div className="space-y-1">
               <Label htmlFor="grant-pack">{t("admin.billing.grant.packId")}</Label>
-              <Input id="grant-pack" value={packId} placeholder="qbank/2026-cardio" onChange={(event) => setPackId(event.target.value)} />
+              <PackPicker
+                id="grant-pack"
+                multiple={false}
+                options={packOptions}
+                value={packId ? [packId] : []}
+                loading={catalogLoading}
+                failed={catalogFailed}
+                ariaLabel={t("admin.billing.grant.packId")}
+                onChange={(next) => setPackId(next[0] ?? "")}
+              />
             </div>
           )}
           <div className="space-y-1">
@@ -438,12 +497,48 @@ export function BillingPanel() {
           {subjectType === "user" ? (
             <div className="space-y-1">
               <Label htmlFor="grant-cohort">{t("admin.billing.grant.cohortScope")}</Label>
-              <Input id="grant-cohort" value={grantCohort} placeholder="61" onChange={(event) => setGrantCohort(event.target.value)} />
+              {cohorts.length > 0 ? (
+                <select
+                  id="grant-cohort"
+                  className="h-11 w-full rounded-md border bg-background px-2 text-sm sm:h-9"
+                  value={grantCohort}
+                  onChange={(event) => {
+                    setGrantCohort(event.target.value);
+                    // A semester from another cohort no longer applies.
+                    setGrantSemester("");
+                  }}
+                >
+                  <option value="">{t("admin.billing.grant.everywhere")}</option>
+                  {cohorts.map((cohort) => (
+                    <option key={cohort.id} value={cohort.id}>
+                      {cohort.label || cohort.id}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <Input id="grant-cohort" value={grantCohort} placeholder="61" onChange={(event) => setGrantCohort(event.target.value)} />
+              )}
             </div>
           ) : null}
           <div className="space-y-1">
             <Label htmlFor="grant-semester">{t("admin.billing.grant.semesterScope")}</Label>
-            <Input id="grant-semester" value={grantSemester} placeholder="61-s10" onChange={(event) => setGrantSemester(event.target.value)} />
+            {scopeSemesters.length > 0 ? (
+              <select
+                id="grant-semester"
+                className="h-11 w-full rounded-md border bg-background px-2 text-sm sm:h-9"
+                value={grantSemester}
+                onChange={(event) => setGrantSemester(event.target.value)}
+              >
+                <option value="">{t("admin.billing.grant.everywhere")}</option>
+                {scopeSemesters.map((semester) => (
+                  <option key={semester.id} value={semester.id}>
+                    {grantCohort ? semester.label || semester.id : `${semester.cohortLabel} · ${semester.label || semester.id}`}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <Input id="grant-semester" value={grantSemester} placeholder="61-s10" onChange={(event) => setGrantSemester(event.target.value)} />
+            )}
           </div>
           <p className="text-xs text-muted-foreground sm:col-span-2">{t("admin.billing.grant.scopeHint")}</p>
           <div className="space-y-1">
