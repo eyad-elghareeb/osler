@@ -19,8 +19,8 @@
  */
 
 import * as React from "react";
-import { Minus, Plus, Rows3, X } from "lucide-react";
-import { AnnotationsBar, type BarTool } from "./annotations-bar";
+import { Loader2, Minus, Plus, Rows3, X } from "lucide-react";
+import { AnnotationsBar, BAR_MATERIAL, type BarTool } from "./annotations-bar";
 import { InkLayer, type HighlightMark, type InkMark, type LayerTool, type TextMark } from "./ink-layer";
 import { boxHeight, moveTextBox, pageDirection, placeTextBox, readTextBox, type BoxAnchor } from "@/lib/osler/text-box";
 import { MarksPanel } from "./marks-panel";
@@ -41,6 +41,7 @@ import {
 import { notes as notesStore, settings } from "@/lib/osler/storage";
 import { toolDrawsInk } from "@/lib/osler/ink-input";
 import { formatPercent } from "@/lib/number-format";
+import { cn } from "@/lib/utils";
 
 import type { InkAnchor, InkStroke } from "@/lib/osler/annotations";
 import { useI18n } from "../i18n-provider";
@@ -998,7 +999,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   }, [fitWidth, fitToWidth]);
 
   return (
-    <div className="osler-pdf-reader relative flex flex-1 min-h-0 flex-col bg-muted/20">
+    <div className="osler-pdf-reader relative flex flex-1 min-h-0 flex-col bg-muted/40 dark:bg-black/30">
       <style>{`
         /* pdf.js brings its own editor toolbar and floating button. Ours is the
            only chrome the student should see, so its chrome is hidden here
@@ -1010,10 +1011,10 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
           display: none !important;
         }
         .osler-pdf-reader .pdfViewer .page {
-          margin: 10px auto;
+          margin: 12px auto;
           border: none;
-          border-radius: 10px;
-          box-shadow: 0 1px 2px rgba(0,0,0,.18), 0 8px 24px rgba(0,0,0,.12);
+          border-radius: 12px;
+          box-shadow: 0 1px 2px rgba(0,0,0,.10), 0 12px 32px rgba(0,0,0,.14);
           overflow: hidden;
         }
         /* A finished highlight is flat colour. pdf.js leaves the editor it
@@ -1111,14 +1112,14 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
         </div>
         {inkSelection > 0 && (
           <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center">
-            <div className="pointer-events-auto flex items-center gap-1 rounded-full bg-[rgba(28,34,43,.94)] px-2 py-1 text-xs text-white/85 shadow-[0_8px_24px_rgba(0,0,0,.35)] backdrop-blur">
-              <span className="px-1 tabular-nums text-white/60">
+            <div className={cn(BAR_MATERIAL, "pointer-events-auto flex items-center gap-1 rounded-full px-2 py-1 text-[13px]")}>
+              <span className="px-1.5 tabular-nums text-foreground/65">
                 {t("pdf.reader.selection", { count: inkSelection })}
               </span>
               <button
                 type="button"
                 onClick={() => selectionActions.current?.remove()}
-                className="rounded-full bg-[#e2564b] px-2.5 py-1 text-[11px] font-medium text-white"
+                className="rounded-full bg-destructive px-3 py-1 text-xs font-medium text-white outline-none transition-transform focus-visible:ring-2 focus-visible:ring-ring active:scale-95"
               >
                 {t("pdf.reader.selectionDelete")}
               </button>
@@ -1127,7 +1128,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
                 onClick={() => selectionActions.current?.clear()}
                 aria-label={t("pdf.reader.selectionClear")}
                 title={t("pdf.reader.selectionClear")}
-                className="grid size-6 place-items-center rounded-full text-white/50 hover:text-white/80"
+                className="grid size-7 place-items-center rounded-full text-foreground/55 outline-none transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <X className="size-3.5" />
               </button>
@@ -1169,7 +1170,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
         )}
         {status === "loading" && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <p className="text-xs text-muted-foreground">{t("pdf.reader.loading")}</p>
+            <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden />{t("pdf.reader.loading")}</p>
           </div>
         )}
         {status === "failed" && (
@@ -1195,11 +1196,33 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
           }}
           fingerDraws={fingerDraws}
           onFingerDraws={setFingerDraws}
+          onToggleMarks={() => setMarksOpen((was) => !was)}
           canUndo={historyDepth.past > 0}
           canRedo={historyDepth.future > 0}
           onUndo={undo}
           onRedo={redo}
           labels={{
+            toolbar: t("pdf.reader.toolbar"),
+            add: t("pdf.reader.add"),
+            addText: t("pdf.reader.addText"),
+            addHighlight: t("pdf.reader.addHighlight"),
+            marks: t("pdf.reader.marks"),
+            customColour: t("pdf.reader.customColour"),
+            colours: {
+              ink: t("pdf.reader.colour.ink"),
+              blue: t("pdf.reader.colour.blue"),
+              green: t("pdf.reader.colour.green"),
+              amber: t("pdf.reader.colour.amber"),
+              coral: t("pdf.reader.colour.coral"),
+              violet: t("pdf.reader.colour.violet"),
+            },
+            barPosition: t("pdf.reader.barPosition"),
+            dock: {
+              bottom: t("pdf.reader.dock.bottom"),
+              top: t("pdf.reader.dock.top"),
+              left: t("pdf.reader.dock.left"),
+              right: t("pdf.reader.dock.right"),
+            },
             undo: t("pdf.reader.undo"),
             redo: t("pdf.reader.redo"),
             weight: t("pdf.reader.weight"),
@@ -1233,7 +1256,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
                 onClick={() => applyScale(stepZoom(scale, -1))}
                 aria-label={t("pdf.reader.zoomOut")}
                 title={t("pdf.reader.zoomOut")}
-                className="grid size-8 place-items-center rounded-xl text-white/55"
+                className="grid size-9 place-items-center rounded-xl text-foreground/60 outline-none transition-[background-color,color,transform] duration-150 hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring active:scale-95 motion-reduce:transition-none"
               >
                 <Minus className="size-4" />
               </button>
@@ -1242,7 +1265,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
                 onClick={fitToWidth}
                 aria-label={t("pdf.reader.fitWidth")}
                 title={t("pdf.reader.fitWidth")}
-                className="flex h-8 items-center gap-1 rounded-xl px-1.5 text-[11px] font-medium tabular-nums text-white/60"
+                className="flex h-9 items-center gap-1 rounded-xl px-2 text-xs font-medium tabular-nums text-foreground/65 outline-none transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Rows3 className="size-4" />
                 {fitWidth ? t("pdf.reader.fit") : formatPercent(lang, Math.round(scale * 100))}
@@ -1252,11 +1275,11 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
                 onClick={() => applyScale(stepZoom(scale, 1))}
                 aria-label={t("pdf.reader.zoomIn")}
                 title={t("pdf.reader.zoomIn")}
-                className="grid size-8 place-items-center rounded-xl text-white/55"
+                className="grid size-9 place-items-center rounded-xl text-foreground/60 outline-none transition-[background-color,color,transform] duration-150 hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring active:scale-95 motion-reduce:transition-none"
               >
                 <Plus className="size-4" />
               </button>
-              <span className="px-1 text-[11px] font-medium tabular-nums text-white/45">
+              <span className="px-1.5 text-xs font-medium tabular-nums text-foreground/55">
                 {t("pdf.reader.pageOf", { page, total: pageCount })}
               </span>
             </>

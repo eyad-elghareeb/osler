@@ -234,7 +234,7 @@ const ART: Record<ToolName, Art> = {
     h: 13.5,
     body: (
       <>
-<g stroke="#96969c" strokeWidth="1.1" fill="none" strokeLinecap="round">
+<g stroke="currentColor" strokeWidth="1.1" fill="none" strokeLinecap="round">
     <rect x="0.55" y="0.55" width="9.4" height="12.4" rx="1.6"/>
     <path d="M0.55 8.4 L9.95 8.4"/>
   </g>
@@ -247,7 +247,7 @@ const ART: Record<ToolName, Art> = {
     h: 13.5,
     body: (
       <>
-<g stroke="#96969c" strokeWidth="1.1" fill="none" strokeLinecap="round">
+<g stroke="currentColor" strokeWidth="1.1" fill="none" strokeLinecap="round">
     <ellipse cx="5.25" cy="4.0" rx="4.7" ry="3.45"/>
     <path d="M7.6 7.1 C8.9 8.4 7.9 10.6 8.9 13.5" strokeWidth="0.85"/>
   </g>
@@ -260,7 +260,7 @@ const ART: Record<ToolName, Art> = {
     h: 13.5,
     body: (
       <>
-<g stroke="#96969c" strokeWidth="1.1" fill="none" strokeLinecap="round" strokeLinejoin="round">
+<g stroke="currentColor" strokeWidth="1.1" fill="none" strokeLinecap="round" strokeLinejoin="round">
     <path d="M2.15 3.1 L8.35 3.1"/>
     <path d="M5.25 3.1 L5.25 11.5"/>
     <path d="M3.75 11.5 L6.75 11.5"/>
@@ -274,7 +274,7 @@ const ART: Record<ToolName, Art> = {
     h: 13.5,
     body: (
       <>
-<g stroke="#96969c" strokeWidth="1.1" fill="none" strokeLinecap="round" strokeLinejoin="round">
+<g stroke="currentColor" strokeWidth="1.1" fill="none" strokeLinecap="round" strokeLinejoin="round">
   <path d="M2.15 12.95 L2.15 9.35 C 1.60 9.3 0.90 8.6 1.15 7.9 C 1.40 7.2 2.25 7.25 2.60 7.95 C 2.75 8.2 2.75 8.75 2.75 9.15 L2.15 3.90 C 2.15 2.76 3.90 2.76 3.90 3.90 L3.90 5.90 L5.40 5.90 L5.40 2.90 C 5.40 1.76 7.15 1.76 7.15 2.90 L7.15 6.10 L8.65 6.10 L8.65 3.60 C 8.65 2.46 10.40 2.46 10.40 3.60 L10.40 6.20 L10.40 9.9 C 10.40 11.7 8.50 12.95 7.50 12.95 Z"/>
 </g>
       </>
@@ -286,7 +286,7 @@ const ART: Record<ToolName, Art> = {
     h: 13.5,
     body: (
       <>
-<g stroke="#96969c" fill="none" strokeLinecap="round">
+<g stroke="currentColor" fill="none" strokeLinecap="round">
     <rect x="0.55" y="0.55" width="9.4" height="12.4" rx="1.2" strokeWidth="1.1"/>
     <path d="M4.65 0.55 L4.65 12.95" strokeWidth="1.1"/>
     <g strokeWidth="1"><path d="M0.55 2.00 L4.60 2.00"/><path d="M0.55 4.00 L3.10 4.00"/><path d="M0.55 6.00 L4.60 6.00"/><path d="M0.55 8.00 L3.10 8.00"/><path d="M0.55 10.00 L4.60 10.00"/><path d="M0.55 12.00 L3.10 12.00"/></g>

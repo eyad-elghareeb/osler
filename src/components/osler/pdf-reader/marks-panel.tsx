@@ -18,6 +18,8 @@ import * as React from "react";
 import { X } from "lucide-react";
 
 import type { MarkRow } from "@/lib/osler/annotation-marks";
+import { BAR_MATERIAL } from "./annotations-bar";
+import { cn } from "@/lib/utils";
 
 export type { MarkRow };
 
@@ -92,21 +94,21 @@ export function MarksPanel({ rows, ready, open, onToggle, onJump, onDelete, onNo
         type="button"
         onClick={onToggle}
         aria-expanded={open}
-        className="pointer-events-auto flex items-center gap-1.5 rounded-full bg-[rgba(28,34,43,.9)] px-3 py-1.5 text-xs font-medium text-[#cfe0ff] shadow-[0_8px_24px_rgba(0,0,0,.35)] backdrop-blur"
+        className={cn(BAR_MATERIAL, "pointer-events-auto flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[13px] font-medium text-foreground/80 outline-none transition-transform duration-150 focus-visible:ring-2 focus-visible:ring-ring active:scale-95 motion-reduce:transition-none")}
       >
         {labels.title}
         {ready ? (
-          <span className="rounded-full bg-white/10 px-1.5 py-0.5 text-[10px] tabular-nums text-white/70">
+          <span className="rounded-full bg-foreground/10 px-1.5 py-0.5 text-[11px] tabular-nums text-foreground/70">
             {count}
           </span>
         ) : (
-          <span className="h-1 w-4 animate-pulse rounded-full bg-white/20" aria-hidden />
+          <span className="h-1 w-4 animate-pulse rounded-full bg-foreground/20" aria-hidden />
         )}
       </button>
       {open && (
-        <div className="pointer-events-auto flex max-h-[70vh] w-72 flex-col overflow-hidden rounded-2xl bg-[rgba(28,34,43,.96)] shadow-[0_14px_34px_rgba(0,0,0,.45)] backdrop-blur">
+        <div className={cn(BAR_MATERIAL, "pointer-events-auto flex max-h-[70vh] w-72 max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-[20px]")}>
           <div className="flex items-center justify-between px-3 py-2">
-            <span className="text-[11px] font-medium uppercase tracking-wide text-white/45">
+            <span className="text-xs font-semibold uppercase tracking-wide text-foreground/50">
               {labels.title}
             </span>
             <div className="flex items-center gap-1">
@@ -114,7 +116,7 @@ export function MarksPanel({ rows, ready, open, onToggle, onJump, onDelete, onNo
                 <button
                   type="button"
                   onClick={onExport}
-                  className="rounded-lg px-1.5 py-0.5 text-[10px] text-white/45 hover:text-white/80"
+                  className="rounded-lg px-2 py-1 text-xs font-medium text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   {labels.export}
                 </button>
@@ -124,20 +126,20 @@ export function MarksPanel({ rows, ready, open, onToggle, onJump, onDelete, onNo
                 onClick={onToggle}
                 aria-label={labels.close}
                 title={labels.close}
-                className="grid size-6 place-items-center rounded-lg text-white/45"
+                className="grid size-7 place-items-center rounded-lg text-foreground/50 outline-none transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <X className="size-3.5" />
               </button>
             </div>
           </div>
           {count === 0 ? (
-            <p className="px-3 pb-3 text-[11px] text-white/45">{labels.empty}</p>
+            <p className="px-3 pb-3 text-xs leading-relaxed text-foreground/55">{labels.empty}</p>
           ) : (
             <ul className="flex flex-col overflow-y-auto px-1 pb-2 [scrollbar-width:thin]">
               {shown.map((row) => (
                 <li
                   key={`${row.kind}:${row.id}`}
-                  className="group flex items-start gap-2 rounded-xl px-2 py-1.5 hover:bg-white/5"
+                  className="group flex items-start gap-2 rounded-xl px-2 py-2 hover:bg-foreground/[0.05]"
                 >
                   <span
                     className="mt-1 size-2.5 shrink-0 rounded-full"
@@ -151,10 +153,10 @@ export function MarksPanel({ rows, ready, open, onToggle, onJump, onDelete, onNo
                       title={labels.go}
                       className="block w-full text-start"
                     >
-                      <span className="block text-[11px] tabular-nums text-white/50">
+                      <span className="block text-xs tabular-nums text-foreground/55">
                         {labels.page.replace("{page}", String(row.page))}
                       </span>
-                      <span className="block truncate text-xs text-white/85">
+                      <span className="block truncate text-[13px] text-foreground/90">
                         {row.quote || (row.kind === "ink" ? labels.ink : labels.highlight)}
                       </span>
                     </button>
@@ -166,20 +168,20 @@ export function MarksPanel({ rows, ready, open, onToggle, onJump, onDelete, onNo
                           placeholder={labels.notePlaceholder}
                           rows={2}
                           autoFocus
-                          className="w-full resize-none rounded-lg bg-white/10 px-2 py-1 text-[11px] text-white/90 placeholder:text-white/30"
+                          className="w-full resize-none rounded-lg bg-foreground/[0.06] px-2.5 py-1.5 text-[13px] text-foreground outline-none placeholder:text-foreground/40 focus-visible:ring-2 focus-visible:ring-ring"
                         />
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
                             onClick={() => saveNote(row)}
-                            className="rounded-lg bg-[#4f8cff] px-2 py-0.5 text-[10px] font-medium text-white"
+                            className="rounded-lg bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground outline-none transition-transform focus-visible:ring-2 focus-visible:ring-ring active:scale-95"
                           >
                             {labels.noteSave}
                           </button>
                           <button
                             type="button"
                             onClick={() => { setEditing(null); setDraft(""); }}
-                            className="rounded-lg px-2 py-0.5 text-[10px] text-white/50"
+                            className="rounded-lg px-2.5 py-1 text-xs font-medium text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
                           >
                             {labels.noteCancel}
                           </button>
@@ -189,7 +191,7 @@ export function MarksPanel({ rows, ready, open, onToggle, onJump, onDelete, onNo
                       <button
                         type="button"
                         onClick={() => startNote(row)}
-                        className="mt-0.5 block w-full truncate text-start text-[11px] italic text-white/60"
+                        className="mt-0.5 block w-full truncate text-start text-xs italic text-foreground/65"
                       >
                         {row.note}
                       </button>
@@ -197,7 +199,7 @@ export function MarksPanel({ rows, ready, open, onToggle, onJump, onDelete, onNo
                       <button
                         type="button"
                         onClick={() => startNote(row)}
-                        className="mt-0.5 text-[10px] text-white/30 hover:text-white/60"
+                        className="mt-0.5 text-xs text-foreground/45 outline-none transition-colors hover:text-foreground/75 focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         {labels.note}
                       </button>
@@ -208,7 +210,7 @@ export function MarksPanel({ rows, ready, open, onToggle, onJump, onDelete, onNo
                     onClick={() => onDelete(row)}
                     aria-label={labels.remove}
                     title={labels.remove}
-                    className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-lg text-white/30 hover:text-white/70"
+                    className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg text-foreground/40 outline-none transition-colors hover:bg-foreground/[0.06] hover:text-foreground/80 focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <X className="size-3.5" />
                   </button>
