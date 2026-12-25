@@ -928,6 +928,16 @@ export function answer(route, url, world, role, overrides = {}) {
     return jsonBody(route, 200, JSON.stringify({ current: "default", default: "default", cohorts: ["default"] }));
   }
 
+  // GET /v1/admin/staff-grants -> `{grants, scope}` (admin-api.ts staffGrants).
+  // The cohorts panel's Batch staff section reads it on mount; a fresh
+  // instance has no cohort-bound grants and a global scope.
+  if (path.endsWith("/v1/admin/staff-grants")) {
+    return jsonBody(route, 200, JSON.stringify({
+      grants: [],
+      scope: { global: true, instance: true, batches: [], grants: [], cohort: "default", semester: null },
+    }));
+  }
+
   // GET /v1/cohorts -> `{cohorts: [{id, label, semesters: [{id, slug,
   // label}]}]}` (worker index.ts guest picker, readGuestCohorts). The
   // seeded world has no listed guest-open batch, so the honest answer is
