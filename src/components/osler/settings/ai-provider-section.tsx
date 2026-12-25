@@ -52,12 +52,6 @@ import { cn } from "@/lib/utils";
 
 export const AI_PROVIDERS = ["google", "deepseek", "openai", "workers-ai"] as const;
 
-/** The chat models in the built-in fallback catalog, for anything that
- *  needs the ids without a fetch. The panel itself asks
- *  `GET /v1/admin/ai/models` and only falls back to this list when the
- *  route cannot answer (no AI binding: 200 with `models: []`). */
-export const AI_MODELS = FALLBACK_AI_CATALOG.filter((model) => model.kind === "chat").map((model) => model.id);
-
 /** Every feature the admin picks a model for. `decisions` grades written
  *  answers through the Decisions endpoint, so it selects from the
  *  catalog's decision rows only — a chat model cannot answer it, and the
