@@ -129,50 +129,56 @@ function FolderCard({ node, stats, onOpen }: {
   return (
     <div
       data-ctx-export={node.uid}
-      className="group relative flex flex-col gap-3 rounded-xl border border-border bg-card p-5 text-start transition-[border-color,box-shadow,background-color,transform] hover:border-primary/40 hover:shadow-e2 active:scale-[0.98]"
+      className="group relative flex h-full flex-col gap-2 rounded-xl border border-border bg-card p-4 text-start transition-[border-color,box-shadow,background-color,transform] hover:border-primary/40 hover:shadow-e2 motion-safe:active:scale-[0.98]"
     >
-      <div className="flex items-center gap-3.5">
+      {/* Header row carries only chrome (icon, count, actions). The title
+          gets the full card width below it: sharing this row squeezed it
+          between the icon and the 44px touch targets, truncating most
+          pack names on tablet widths. */}
+      <div className="flex items-center gap-2.5">
         <div
-          className="flex size-12 shrink-0 items-center justify-center rounded-xl"
+          className="flex size-10 shrink-0 items-center justify-center rounded-lg"
           style={{ backgroundColor: `color-mix(in oklch, ${meta.color} 12%, transparent)`, color: meta.color }}
         >
-          <FolderGlyph name={node.icon} className="size-6" />
+          <FolderGlyph name={node.icon} className="size-5" />
         </div>
-        <div className="min-w-0 flex-1">
-          <h2 dir="auto" className="truncate text-sm font-semibold leading-snug text-foreground" title={node.title}>
-            <button
-              type="button"
-              dir="auto"
-              onClick={() => { haptic("light"); onOpen(); }}
-              aria-label={`${node.title} — ${(stats.packs === 1 ? t("qbank.home.packsCountOne") : t("qbank.home.packsCount", { n: stats.packs }))}, ${(stats.questions === 1 ? t("qbank.home.questionsOne") : t("qbank.home.questions", { n: stats.questions }))}`}
-              className="block max-w-full truncate text-start after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary/40"
-            >
-              {node.title}
-            </button>
-          </h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">{(stats.packs === 1 ? t("qbank.home.packsCountOne") : t("qbank.home.packsCount", { n: stats.packs }))}</p>
+        <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{(stats.packs === 1 ? t("qbank.home.packsCountOne") : t("qbank.home.packsCount", { n: stats.packs }))}</p>
+        <div className="-me-1.5 shrink-0">
+          <CardMenuButton title={node.title} />
         </div>
-        <CardMenuButton title={node.title} />
       </div>
-      <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground/80">
-        {(stats.questions === 1 ? t("qbank.home.questionsOne") : t("qbank.home.questions", { n: stats.questions }))}
-        {stats.attempted > 0 && (
+      <h2 dir="auto" className="min-w-0 text-sm font-semibold leading-snug text-foreground" title={node.title}>
+        <button
+          type="button"
+          dir="auto"
+          onClick={() => { haptic("light"); onOpen(); }}
+          aria-label={`${node.title} — ${(stats.packs === 1 ? t("qbank.home.packsCountOne") : t("qbank.home.packsCount", { n: stats.packs }))}, ${(stats.questions === 1 ? t("qbank.home.questionsOne") : t("qbank.home.questions", { n: stats.questions }))}`}
+          className="line-clamp-2 w-full break-words text-start after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary/40"
+        >
+          {node.title}
+        </button>
+      </h2>
+      {stats.attempted > 0 && (
+        <p className="text-xs leading-normal text-muted-foreground/80">
           <span className="font-medium text-foreground">
-            {" · "}{formatPercent(lang, acc)} {t("qbank.tracker.accuracy").toLowerCase()}
+            {formatPercent(lang, acc)} {t("qbank.tracker.accuracy").toLowerCase()}
           </span>
-        )}
-      </p>
-      <div className="flex min-h-7 items-center justify-between gap-3">
+        </p>
+      )}
+      <div className="mt-auto flex min-h-7 items-center justify-between gap-3">
         {stats.attempted > 0 ? (
           <div className="min-w-0 flex-1">
             <div className="mb-1 flex items-center justify-between text-xs">
-              <span className="text-muted-foreground">{t("osce.home.progress")}</span>
+              <span className="min-w-0 truncate text-muted-foreground">{t("osce.home.progress")}{" · "}{(stats.questions === 1 ? t("qbank.home.questionsOne") : t("qbank.home.questions", { n: stats.questions }))}</span>
               <span className="font-semibold tabular-nums text-primary">{formatPercent(lang, pct)}</span>
             </div>
             <MetricBar value={pct} color="primary" label={t("osce.home.progress")} />
           </div>
         ) : (
-          <span className="text-xs font-medium text-muted-foreground">{t("qbank.home.browse")}</span>
+          <span className="min-w-0 truncate text-xs font-medium text-muted-foreground">
+            {t("qbank.home.browse")}
+            <span className="font-normal">{" · "}{(stats.questions === 1 ? t("qbank.home.questionsOne") : t("qbank.home.questions", { n: stats.questions }))}</span>
+          </span>
         )}
         <ChevronRight className={cn("size-4 shrink-0 text-muted-foreground/40 transition-colors group-hover:text-primary", rtl && "rtl-flip-x")} />
       </div>
@@ -219,71 +225,74 @@ export const PackCard = React.memo(function PackCard({
       // whole card for an Arabic pack broke the grid: icon/actions swapped
       // sides, the chevron pointed back into the card, and the English
       // title truncated against the badge (QC round 5).
-      className="relative text-start bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow,background-color,transform] active:scale-[0.98] group flex flex-col gap-3"
+      className="relative text-start bg-card border border-border rounded-xl p-4 hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow,background-color,transform] motion-safe:active:scale-[0.98] group flex h-full flex-col gap-2"
       
     >
-      {/* Top row: icon + title + cache button */}
-      <div className="flex items-center gap-3.5">
+      {/* Header row carries only chrome (icon, badges, actions). The title
+          gets the full card width below it: sharing this row squeezed it
+          between the icon, the language badge and two 44px touch targets,
+          truncating most pack names ("Arabic Adv…") on tablet widths. */}
+      <div className="flex items-center gap-2.5">
         <div
-          className="size-12 rounded-xl flex items-center justify-center shrink-0"
+          className="size-10 rounded-lg flex items-center justify-center shrink-0"
           style={{ backgroundColor: `color-mix(in oklch, ${meta.color} 12%, transparent)`, color: meta.color }}
         >
-          <Icon className="size-6" />
+          <Icon className="size-5" />
         </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <h2 dir="auto" lang={isAr ? "ar" : undefined} className={cn("min-w-0 font-semibold text-sm truncate text-foreground leading-snug", isAr && "osler-ar-text")} title={node.title}>
-              <button
-                type="button"
-                dir="auto"
-                onClick={handleCardClick}
-                className="block max-w-full truncate text-start after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary/40"
-              >
-                {node.title}
-              </button>
-            </h2>
-            {isAr && (
-              <span className="text-2xs px-1.5 py-0.5 rounded bg-primary/15 text-primary-bright font-semibold shrink-0">
-                {t("lang.badge.ar")}
-              </span>
-            )}
-          </div>
-          <p className="text-xs text-muted-foreground mt-0.5 flex items-center gap-1.5 whitespace-nowrap">
-            {(count === 1 ? t("qbank.home.questionsOne") : t("qbank.home.questions", { n: count }))}
-            <span
-              className="text-2xs px-1.5 py-0.5 rounded font-semibold whitespace-nowrap shrink-0"
-              style={{ backgroundColor: `color-mix(in oklch, ${meta.color} 12%, transparent)`, color: meta.color }}
-            >
-              {t(`engine.${node.type}` as any)}
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <span
+            className="text-2xs px-1.5 py-0.5 rounded font-semibold whitespace-nowrap"
+            style={{ backgroundColor: `color-mix(in oklch, ${meta.color} 12%, transparent)`, color: meta.color }}
+          >
+            {t(`engine.${node.type}` as any)}
+          </span>
+          {isAr && (
+            <span className="text-2xs px-1.5 py-0.5 rounded bg-primary/15 text-primary-bright font-semibold whitespace-nowrap">
+              {t("lang.badge.ar")}
             </span>
-          </p>
+          )}
         </div>
-        <div className="relative z-10 flex shrink-0 items-center">
+        <div className="relative z-10 -me-1.5 flex shrink-0 items-center">
           <ContentCacheButton packId={node.uid} urls={packUrls} />
           <CardMenuButton title={node.title} />
         </div>
       </div>
 
-      {/* Description — always reserve two lines so late leaf-content
-          hydration never grows the card and shifts the grid (CLS). */}
-      <p dir="auto" lang={isAr ? "ar" : undefined} className={cn(
-        "text-xs leading-relaxed line-clamp-2 min-h-8 text-start",
-        isAr && "osler-ar-text",
-        (content?.meta.description ?? node.description)
-          ? "text-muted-foreground/80"
-          : "invisible",
-      )} aria-hidden={!(content?.meta.description ?? node.description)}>
-        {(content?.meta.description ?? node.description) ?? " "}
-      </p>
+      <h2 dir="auto" lang={isAr ? "ar" : undefined} className={cn("min-w-0 font-semibold text-sm text-foreground leading-snug", isAr && "osler-ar-text")} title={node.title}>
+        <button
+          type="button"
+          dir="auto"
+          onClick={handleCardClick}
+          className="line-clamp-2 w-full break-words text-start after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary/40"
+        >
+          {node.title}
+        </button>
+      </h2>
+
+      {/* Description only when the pack has one. Reserving two invisible
+          lines on every card left a tall band of dead space on the packs
+          without one; the grid row stretches to its tallest card and the
+          footer is mt-auto, so rows still align. A description that only
+          exists in leaf content (not the manifest) can grow its row when
+          that pack is first opened and the student returns — the same
+          trade the flashcard deck cards already make. */}
+      {(content?.meta.description ?? node.description) && (
+        <p dir="auto" lang={isAr ? "ar" : undefined} className={cn(
+          "text-xs leading-normal line-clamp-2 text-start text-muted-foreground/80",
+          isAr && "osler-ar-text",
+        )}>
+          {content?.meta.description ?? node.description}
+        </p>
+      )}
 
       {/* Footer: completion bar or start prompt. min-h reserves the taller
           progress branch so hydrating progress post-paint never grows the
           card (storage rehydration lands after first paint). */}
-      <div className="flex items-center justify-between gap-3 min-h-7">
+      <div className="mt-auto flex items-center justify-between gap-3 min-h-7">
         {packProgress.attempted > 0 ? (
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between text-xs mb-1">
-              <span className="text-muted-foreground">{t("osce.home.progress")}</span>
+              <span className="min-w-0 truncate text-muted-foreground">{t("osce.home.progress")}{" · "}{(count === 1 ? t("qbank.home.questionsOne") : t("qbank.home.questions", { n: count }))}</span>
               <span className="text-primary font-semibold tabular-nums">
                 {formatPercent(lang, pct)}
               </span>
@@ -296,7 +305,10 @@ export const PackCard = React.memo(function PackCard({
             />
           </div>
         ) : (
-          <span className="text-xs font-medium text-muted-foreground">{t("qbank.home.start")}</span>
+          <span className="min-w-0 truncate text-xs font-medium text-muted-foreground">
+            {t("qbank.home.start")}
+            <span className="font-normal">{" · "}{(count === 1 ? t("qbank.home.questionsOne") : t("qbank.home.questions", { n: count }))}</span>
+          </span>
         )}
         <ChevronRight className={cn("size-4 text-muted-foreground/40 group-hover:text-primary transition-colors shrink-0", rtl && "rtl-flip-x")} />
       </div>
@@ -443,7 +455,7 @@ export function ContentTab({
         <div className="osler-page__inner">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {Array.from({ length: 6 }).map((_, i) => (
-              <SkeletonCard key={i} lines={2} />
+              <SkeletonCard key={i} lines={2} className="min-h-[140px]" />
             ))}
           </div>
         </div>
@@ -531,7 +543,7 @@ export function ContentTab({
     return (
       <div key={folder.uid} className="max-w-5xl mx-auto px-4 md:px-6 lg:px-8 py-4 md:py-6">
         {/* Header with back button */}
-        <div className="mb-6">
+        <div className="mb-4">
           <button
             onClick={() => setSelectedFolders((folders) => folders.slice(0, depth))}
             className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors mb-3"

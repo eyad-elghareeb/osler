@@ -89,7 +89,7 @@ export function D1BanksSection() {
             aria-describedby={bank.available ? undefined : `bank-unavailable-${bank.id}`}
           >
             <Card className="gap-1 px-3 py-2 transition-colors hover:border-primary/40">
-              <p className="truncate text-xs font-semibold">{bank.name}</p>
+              <p className="line-clamp-2 break-words text-xs font-semibold" title={bank.name}>{bank.name}</p>
               <p id={bank.available ? undefined : `bank-unavailable-${bank.id}`} className="text-2xs text-muted-foreground">
                 {bank.available
                   ? t(bank.questions === 1 ? "qbank.banks.questionOne" : "qbank.banks.questionMany", { n: String(bank.questions) })
