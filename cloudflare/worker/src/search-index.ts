@@ -234,10 +234,26 @@ export async function ensureSearchSchema(db: D1Database): Promise<void> {
       )`,
     )
     .run();
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS search_refresh_progress (
+        cohort_id TEXT NOT NULL DEFAULT 'default',
+        semester_id TEXT NOT NULL DEFAULT '',
+        category TEXT NOT NULL,
+        pack_key TEXT NOT NULL,
+        content_version TEXT NOT NULL,
+        documents INTEGER NOT NULL DEFAULT 0,
+        capped INTEGER NOT NULL DEFAULT 0,
+        refs TEXT NOT NULL DEFAULT '[]',
+        PRIMARY KEY (cohort_id, semester_id, category, pack_key)
+      )`,
+    )
+    .run();
   // The table may have just been created with the column; anything cached
   // before that is now wrong.
   CAP_COLUMN.delete(db as unknown as object);
   PUBLISHED_COLUMN.delete(db as unknown as object);
+  PROGRESS_TABLE.delete(db as unknown as object);
 }
 
 /* ─────────────────────── publication bookkeeping ───────────────────────── */
@@ -1254,6 +1270,9 @@ async function refreshCategoryWithinDailyBudget(
   const semesterSql = semester ? "semester_id = ?" : "semester_id IS NULL";
   const semesterBinds = semester ? [semester] : [];
   const previous = await readStateRow(db, cohort, semester, category);
+  // Set once the manifest is read and progress loaded; the partial and
+  // error endings flush through it (see the pack loop).
+  let flushProgress: (() => Promise<void>) | null = null;
 
   try {
     ledger.used += 1;
@@ -1304,6 +1323,11 @@ async function refreshCategoryWithinDailyBudget(
       // category dirty and the next sweep retries.
       ledger.used += 1;
       await clearQidIndex(env, category);
+      // Resume progress goes too, even on a partial delete: it claims packs
+      // are synced, and this branch is deleting their documents. A manifest
+      // that reappears with the same version must re-diff, not skip packs
+      // whose rows this pass removed.
+      await clearRefreshProgress(db, cohort, semester, category, ledger);
       result.refs = 0;
       result.rowsWritten = (ledger.rowsWritten ?? 0) - writtenAtStart;
       if (remainingDocs > 0) {
@@ -1325,28 +1349,74 @@ async function refreshCategoryWithinDailyBudget(
     const packs = manifestPacks(manifest, category);
     const seen = new Set<string>();
     // Question references for the category's qid index, collected from the
-    // pack bodies this pass reads anyway (see qid-index.ts).
+    // pack bodies this pass reads anyway (see qid-index.ts). Packs skipped
+    // via resume progress contribute the refs stored when they synced.
     const refs: QuestionRef[] = [];
+    const version = typeof manifest?.version === "number" || typeof manifest?.version === "string" ? String(manifest.version) : null;
+
+    // Resume where the last round stopped. A slice too big for one pass
+    // (write cap or op wall) stays dirty for several rounds, and every
+    // round used to re-read every pack body from R2 and re-run the
+    // per-pack document diff — a SELECT of each already-indexed document
+    // plus its FTS row — for packs that were fully synced, just to
+    // discover they were unchanged. The writes were delta-only; the reads
+    // were not. Measured locally on a 20-pack × 100-document slice under
+    // an 800-row write cap: 11 passes, 24,231 rows read and 130 pack-body
+    // reads to index 20 packs. Progress is persisted per pack (migration
+    // 0064) keyed by the manifest version plus a fingerprint of the pack
+    // list, so any publish invalidates it and the next sweep diffs in
+    // full, while rounds against an unchanged manifest skip done packs
+    // for the price of one small SELECT. Null means the table is not
+    // there yet (migration unapplied): the pass behaves as it did before.
+    const progressKey = refreshProgressKey(version, packs);
+    const progress = await loadRefreshProgress(db, cohort, semester, category, progressKey);
+    const skippedKeys: string[] = [];
+    // Packs this pass syncs are buffered, not written one by one: progress
+    // only earns its rows when the pass ends partial (or fails), because a
+    // pass that completes clears it again — recording then clearing would
+    // bill two rows per pack on every steady-state refresh, the idle burn
+    // this whole path exists to avoid. A hard isolate kill mid-pass loses
+    // the buffer and the next round re-diffs, which is the old behaviour.
+    const pendingProgress: Array<{ pack: PackFile; documents: number; capped: boolean; refs: QuestionRef[] }> = [];
+    // Progress rows are writes too, so the document sync stops one row per
+    // pack short of the wall: recording (partial ending) or clearing
+    // (complete ending) the progress then stays inside the same cap the
+    // documents obey, instead of billing past it by the pack count.
+    const docWriteWall = progress ? writeWall - packs.length : writeWall;
+    flushProgress = async () => {
+      if (!progress || !pendingProgress.length) return;
+      const entries = pendingProgress.splice(0, pendingProgress.length);
+      await recordRefreshProgress(db, cohort, semester, category, progressKey, entries, ledger);
+    };
 
     // The op budget is a hard wall — 40 subrequests on the free plan — so a
     // category with more packs than one pass can read would re-read the same
-    // head every hour, never reach the tail, and never finish: the index stays
-    // permanently partial, dirty stays set, and the packs past the wall are
-    // never searchable. Rotate the starting point by the hour so successive
-    // runs cover different packs and the category converges over a few runs.
-    // The order carries no meaning, and a pack outside the window keeps the
-    // rows its last pass wrote.
-    // Only when the pass cannot reach the end: a category that fits keeps the
-    // manifest's own order, so a failing pack still fails on the same run as
-    // its neighbours and nothing about a normal refresh changes.
+    // head every hour, never reach the tail, and never finish. Resume
+    // progress is the fix: done packs cost no op, so each round advances.
+    // Rotation by the hour remains only for an instance without the
+    // progress table, where it is still the difference between converging
+    // over a few runs and never finishing.
     const capacity = Math.max(0, wall - ledger.used);
-    if (packs.length > capacity && packs.length > 1) {
+    if (!progress && packs.length > capacity && packs.length > 1) {
       const hour = Math.floor(nowMs / 3_600_000);
       const offset = (((hour * 7) % packs.length) + packs.length) % packs.length;
       if (offset > 0) packs.push(...packs.splice(0, offset));
     }
 
     for (const pack of packs) {
+      const done = progress?.get(packProgressKey(pack));
+      if (done) {
+        // Synced by an earlier round against this exact manifest: no R2
+        // read, no document diff, no op spent. It still counts toward the
+        // sweep's packs/documents/capped totals and toward `seen`, so the
+        // reconcile does not mistake it for a withdrawn pack.
+        seen.add(pack.uid);
+        skippedKeys.push(packProgressKey(pack));
+        result.packs += 1;
+        result.documents += done.documents;
+        if (done.capped) result.cappedPacks += 1;
+        continue;
+      }
       if (ledger.used >= wall) {
         result.complete = false;
         break;
@@ -1380,11 +1450,18 @@ async function refreshCategoryWithinDailyBudget(
       });
       if (extracted.capped) result.cappedPacks += 1;
       result.packs += 1;
-      const synced = await syncPackDocs(db, cohort, semester, category, pack.uid, extracted.docs, nowMs, ledger, writeWall, env?.SEARCH_INDEX_WASM === "true");
+      const synced = await syncPackDocs(db, cohort, semester, category, pack.uid, extracted.docs, nowMs, ledger, docWriteWall, env?.SEARCH_INDEX_WASM === "true");
       result.documents += synced.documents;
       docDelta += synced.delta;
-      refs.push(...collectQuestionRefs(data, pack.path));
+      const packRefs = collectQuestionRefs(data, pack.path);
+      refs.push(...packRefs);
       seen.add(pack.uid);
+      if (synced.complete && progress) {
+        // Buffered for the partial/error endings (see flushProgress). A
+        // pack the cap stopped short is NOT recorded: its remainder is
+        // exactly what the next round must re-diff.
+        pendingProgress.push({ pack, documents: synced.documents, capped: extracted.capped, refs: packRefs });
+      }
       if (!synced.complete) {
         // The write cap stopped this pack short. Stop the pass here rather
         // than reading further packs whose writes would also be refused:
@@ -1395,7 +1472,6 @@ async function refreshCategoryWithinDailyBudget(
       }
     }
 
-    const version = typeof manifest?.version === "number" || typeof manifest?.version === "string" ? String(manifest.version) : null;
     // No pre-reconcile COUNT(*): it scanned the whole slice (rows_read =
     // doc_count, ~7,800 on the trial shape) and its only consumer was a
     // fallback for the partial path's own recount below.
@@ -1428,6 +1504,22 @@ async function refreshCategoryWithinDailyBudget(
         if (deleted.remaining > 0) result.complete = false;
       }
     }
+    if (result.complete && skippedKeys.length) {
+      // The qid index is built from every pack's refs, and the skipped
+      // packs' bodies were not read this pass — their refs come from the
+      // progress rows written when they synced. If those cannot be read
+      // back whole, writing the index anyway would publish one that
+      // answers "not found" for questions that exist; instead the slice
+      // stays dirty and those progress rows are dropped, so the next
+      // round re-syncs the packs and the sweep heals itself.
+      const storedRefs = await loadRefreshProgressRefs(db, cohort, semester, category, progressKey, skippedKeys);
+      if (storedRefs) {
+        refs.push(...storedRefs);
+      } else {
+        await deleteRefreshProgressKeys(db, cohort, semester, category, skippedKeys, ledger);
+        result.complete = false;
+      }
+    }
     if (result.complete) {
       const finalCount = await db
         .prepare(`SELECT COUNT(*) AS n FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ?`)
@@ -1446,6 +1538,10 @@ async function refreshCategoryWithinDailyBudget(
       });
       result.refs = Object.keys(index.entries).length;
       await writeState(db, cohort, semester, category, nowMs, Number(finalCount?.n ?? 0), null, false, version, result.cappedPacks, ledger, packs.map((pack) => pack.uid));
+      // The sweep is done; its progress has no next round to serve. Clearing
+      // it means the next dirty mark — even against an unchanged manifest,
+      // an admin reindex — diffs in full rather than trusting a stale skip.
+      if (progress) await clearRefreshProgress(db, cohort, semester, category, ledger);
     } else {
       // Partial: what landed is real, but the category is still stale and the
       // last complete index time is the honest one to report. No recount
@@ -1453,6 +1549,9 @@ async function refreshCategoryWithinDailyBudget(
       // the trial qbank slice) every hour a category stays dirty, which on
       // the free op budget is forever for >~31 packs. The previous count
       // is the honest partial figure; the complete pass recounts.
+      // Progress first, so the next round resumes from this round's packs
+      // even if the state write below is the thing that fails.
+      await flushProgress?.();
       await writeState(db, cohort, semester, category, previous?.indexed_at ?? null, Math.max(0, Number(previous?.doc_count ?? 0) + docDelta), "partial", true, previous?.content_version ?? version, result.cappedPacks, ledger, packs.map((pack) => pack.uid));
     }
     result.rowsWritten = (ledger.rowsWritten ?? 0) - writtenAtStart;
@@ -1462,7 +1561,9 @@ async function refreshCategoryWithinDailyBudget(
     // The rows that landed are still there, and the next pass diffs against
     // them. Keep the last complete time and count (a recount bills the
     // whole slice in rows read), record why this pass did not finish, and
-    // stay dirty.
+    // stay dirty. Packs that synced before the failure are recorded as
+    // progress, so the retry resumes past them instead of re-diffing them.
+    await flushProgress?.().catch(() => {});
     await writeState(db, cohort, semester, category, previous?.indexed_at ?? null, Number(previous?.doc_count ?? 0), message, true, previous?.content_version ?? null, Number(previous?.capped_packs ?? 0), ledger).catch(() => {});
     return { ...result, complete: false, error: message, rowsWritten: (ledger.rowsWritten ?? 0) - writtenAtStart };
   }
@@ -1538,6 +1639,242 @@ export async function searchStateHasPublishedUids(db: D1Database): Promise<boole
   })();
   PUBLISHED_COLUMN.set(key, probe);
   return probe;
+}
+
+/* ──────────────────────── refresh resume progress ────────────────────────
+ *
+ * One row per pack a partial sweep has fully synced, keyed by the slice
+ * (cohort, semester, category) the state row already uses. The next round
+ * skips those packs entirely — no R2 body read, no per-pack document diff
+ * SELECT — instead of re-proving every round that they are unchanged.
+ *
+ * A row is only honoured against the exact manifest it synced under: the
+ * stored key is the manifest version plus a fingerprint of the pack list,
+ * and every publish bumps the version, so a content change invalidates
+ * the whole sweep's progress and the next pass diffs in full. The one
+ * edit this cannot see is a pack body rewritten in R2 with no manifest
+ * write at all, mid-sweep; that was only ever picked up incidentally
+ * (a dirty mark from something else), and the completing pass clears the
+ * progress, so the next publish or reindex diffs it.
+ *
+ * The pack's question refs ride the row because the qid index is built
+ * from every pack's refs on the completing pass, and a skipped pack's
+ * body is not read again to collect them. Refs are per pack, so no single
+ * row grows with the category.
+ *
+ * Everything here is best-effort: progress is an optimisation, and a
+ * missing table (migration 0064 unapplied) or a failed write degrades to
+ * the old full-diff rounds, never to a failed refresh.
+ */
+const PROGRESS_TABLE = new WeakMap<object, Promise<boolean>>();
+
+export async function searchProgressTableExists(db: D1Database): Promise<boolean> {
+  const key = db as unknown as object;
+  const hit = PROGRESS_TABLE.get(key);
+  if (hit) return hit;
+  const probe = (async () => {
+    try {
+      const rows = await db.prepare(`SELECT name FROM pragma_table_info('search_refresh_progress')`).all<{ name: string }>();
+      const names = (rows?.results ?? []).map((r) => String(r?.name ?? ""));
+      return names.includes("pack_key") && names.includes("refs");
+    } catch {
+      // Assume current schema, like the column probes: the statements below
+      // catch their own failure and fall back to no progress.
+      return true;
+    }
+  })();
+  PROGRESS_TABLE.set(key, probe);
+  return probe;
+}
+
+/** Identity of one pack file within a slice. A pack uid can own several
+ *  files, each synced separately, so the file is part of the key. */
+function packProgressKey(pack: PackFile): string {
+  return `${pack.uid}\u0000${pack.path}${pack.file}`;
+}
+
+/** The manifest identity progress is valid against. The pack-list
+ *  fingerprint covers manifests with no version and pack lists edited
+ *  without a version bump; 64-bit FNV-1a over every field the sync reads
+ *  from the manifest (uid, path, file, title, lang). */
+function refreshProgressKey(version: string | null, packs: PackFile[]): string {
+  let hash = 0xcbf29ce484222325n;
+  const mix = (text: string) => {
+    for (let i = 0; i < text.length; i++) {
+      hash ^= BigInt(text.charCodeAt(i));
+      hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
+    }
+    hash ^= 0xffn;
+    hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
+  };
+  for (const pack of packs) {
+    mix(pack.uid);
+    mix(pack.path);
+    mix(pack.file);
+    mix(pack.title);
+    mix(pack.lang ?? "");
+  }
+  return `${version ?? ""}|${hash.toString(16)}`;
+}
+
+interface PackProgress {
+  documents: number;
+  capped: boolean;
+}
+
+/** Done packs for this slice under this manifest, or null when progress
+ *  is unavailable and the pass must diff everything. Rows read is the
+ *  done-pack count — packs, not documents, which is the saving. */
+async function loadRefreshProgress(
+  db: D1Database,
+  cohort: string,
+  semester: string,
+  category: string,
+  progressKey: string,
+): Promise<Map<string, PackProgress> | null> {
+  if (!(await searchProgressTableExists(db).catch(() => false))) return null;
+  try {
+    const rows = await db
+      .prepare(
+        `SELECT pack_key, documents, capped FROM search_refresh_progress
+         WHERE cohort_id = ? AND semester_id = ? AND category = ? AND content_version = ?`,
+      )
+      .bind(cohort, semester, category, progressKey)
+      .all<{ pack_key: string; documents: number; capped: number }>();
+    const done = new Map<string, PackProgress>();
+    for (const row of rows.results ?? []) {
+      done.set(row.pack_key, { documents: Number(row.documents ?? 0), capped: Number(row.capped ?? 0) === 1 });
+    }
+    return done;
+  } catch {
+    return null;
+  }
+}
+
+/** Persist the packs a partial/failed pass synced, one row each, charged
+ *  to the ledger like every other write in the pass. Each row buys the
+ *  next round a skip of that pack's R2 read and its whole document diff. */
+async function recordRefreshProgress(
+  db: D1Database,
+  cohort: string,
+  semester: string,
+  category: string,
+  progressKey: string,
+  entries: Array<{ pack: PackFile; documents: number; capped: boolean; refs: QuestionRef[] }>,
+  ledger: OpLedger,
+): Promise<void> {
+  try {
+    const insert = db.prepare(
+      `INSERT INTO search_refresh_progress (cohort_id, semester_id, category, pack_key, content_version, documents, capped, refs)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(cohort_id, semester_id, category, pack_key) DO UPDATE SET
+         content_version = excluded.content_version,
+         documents = excluded.documents,
+         capped = excluded.capped,
+         refs = excluded.refs`,
+    );
+    for (let i = 0; i < entries.length; i += BATCH_SIZE) {
+      const written = await db.batch(
+        entries.slice(i, i + BATCH_SIZE).map(({ pack, documents, capped, refs }) =>
+          insert.bind(cohort, semester, category, packProgressKey(pack), progressKey, documents, capped ? 1 : 0, JSON.stringify(refs.map((r) => [r.ref, r.path, r.id]))),
+        ),
+      );
+      chargeRowsWritten(ledger, written as any[]);
+    }
+  } catch {
+    // Best-effort: the next round re-diffs these packs, which is the old
+    // behaviour, not an error the refresh should fail on.
+  }
+}
+
+/** Refs stored for the packs this pass skipped, or null when they cannot
+ *  be read back whole (a row missing or corrupt) and the caller must not
+ *  publish a qid index built without them. */
+async function loadRefreshProgressRefs(
+  db: D1Database,
+  cohort: string,
+  semester: string,
+  category: string,
+  progressKey: string,
+  packKeys: string[],
+): Promise<QuestionRef[] | null> {
+  try {
+    // Chunked: D1 caps bound parameters per statement, and a large
+    // category can skip more packs than one IN list may name.
+    const byKey = new Map<string, string>();
+    for (let i = 0; i < packKeys.length; i += 50) {
+      const chunk = packKeys.slice(i, i + 50);
+      const rows = await db
+        .prepare(
+          `SELECT pack_key, refs FROM search_refresh_progress
+           WHERE cohort_id = ? AND semester_id = ? AND category = ? AND content_version = ?
+             AND pack_key IN (${chunk.map(() => "?").join(",")})`,
+        )
+        .bind(cohort, semester, category, progressKey, ...chunk)
+        .all<{ pack_key: string; refs: string }>();
+      for (const row of rows.results ?? []) byKey.set(row.pack_key, row.refs);
+    }
+    const refs: QuestionRef[] = [];
+    for (const key of packKeys) {
+      const raw = byKey.get(key);
+      if (typeof raw !== "string") return null;
+      const parsed = JSON.parse(raw) as unknown;
+      if (!Array.isArray(parsed)) return null;
+      for (const entry of parsed) {
+        if (!Array.isArray(entry) || entry.length !== 3 || entry.some((v) => typeof v !== "string")) return null;
+        refs.push({ ref: entry[0], path: entry[1], id: entry[2] });
+      }
+    }
+    return refs;
+  } catch {
+    return null;
+  }
+}
+
+async function deleteRefreshProgressKeys(
+  db: D1Database,
+  cohort: string,
+  semester: string,
+  category: string,
+  packKeys: string[],
+  ledger: OpLedger,
+): Promise<void> {
+  try {
+    for (let i = 0; i < packKeys.length; i += 50) {
+      const chunk = packKeys.slice(i, i + 50);
+      const written = await db
+        .prepare(
+          `DELETE FROM search_refresh_progress
+           WHERE cohort_id = ? AND semester_id = ? AND category = ?
+             AND pack_key IN (${chunk.map(() => "?").join(",")})`,
+        )
+        .bind(cohort, semester, category, ...chunk)
+        .run();
+      chargeRowsWritten(ledger, [written as any]);
+    }
+  } catch {
+    // The rows stay and the next completing pass retries the same heal.
+  }
+}
+
+async function clearRefreshProgress(
+  db: D1Database,
+  cohort: string,
+  semester: string,
+  category: string,
+  ledger: OpLedger,
+): Promise<void> {
+  if (!(await searchProgressTableExists(db).catch(() => false))) return;
+  try {
+    const written = await db
+      .prepare(`DELETE FROM search_refresh_progress WHERE cohort_id = ? AND semester_id = ? AND category = ?`)
+      .bind(cohort, semester, category)
+      .run();
+    chargeRowsWritten(ledger, [written as any]);
+  } catch {
+    // Stale progress is keyed to its manifest; the next publish's version
+    // bump invalidates it even if this delete never lands.
+  }
 }
 
 async function writeState(

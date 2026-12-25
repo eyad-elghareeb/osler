@@ -328,6 +328,9 @@ export function ToggleSwitch({
   return (
     <button
       type="button"
+      // The knob travels with a physical translate-x; in RTL it would
+      // start at the inline-end and slide out of the pill.
+      dir="ltr"
       role="switch"
       aria-checked={checked}
       aria-label={label}

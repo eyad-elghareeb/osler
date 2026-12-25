@@ -127,7 +127,7 @@ export function NotificationsSettingsSection() {
         </div>
       </div>
 
-      <Card className="flex items-start gap-3 p-5">
+      <Card className="flex flex-row items-start gap-3 p-5">
         <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
           {state === "on" ? <BellRing className="size-4" /> : <BellOff className="size-4" />}
         </div>
@@ -159,7 +159,7 @@ export function NotificationsSettingsSection() {
 
       {state === "on" && (
         <>
-          <Card className="flex items-start gap-3 p-5">
+          <Card className="flex flex-row items-start gap-3 p-5">
             <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
               <Newspaper className="size-4" />
             </div>
@@ -178,7 +178,7 @@ export function NotificationsSettingsSection() {
             />
           </Card>
 
-          <Card className="flex items-start gap-3 p-5">
+          <Card className="flex flex-row items-start gap-3 p-5">
             <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
               <Clock3 className="size-4" />
             </div>
