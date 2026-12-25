@@ -14,7 +14,8 @@ import { type ChoiceCountRow, groupChoiceRows, qstatsMinSample, toPercentages } 
 import { ANALYTICS_RETENTION_MS, QUESTION_QUALITY_SOURCE_RETENTION_MS, backfillStoredSessionQuality } from "./analytics";
 import { cohortOf, withCohort } from "./tenant";
 import { cohortSettings, refreshWorkerPlan } from "./worker-plan";
-import { refreshDirtyCategories } from "./search-index";
+import { refreshDirtyCategories, type RefreshResult } from "./search-index";
+import { ledgerFrom } from "./backfill-scope";
 import { sweepExpiredExamAttempts } from "./exams";
 import { DAILY_ROLLUP_CRON, publishContentObject, unpublishContentObject } from "./content";
 import { auditLog } from "./audit";
@@ -361,6 +362,60 @@ export async function processScheduledContent(env: Env, _log?: Logger): Promise<
 
 
 /**
+ * One hourly sweep over every cohort: search refresh, then scheduled
+ * publish/unpublish, per cohort.
+ *
+ * The search refresh runs on ONE ledger for the whole invocation, created
+ * here and handed to every cohort. It used to be created inside
+ * `refreshDirtyCategories`, once per cohort, so the per-pass D1 write cap
+ * (`searchRowsWrittenPerPass`) was multiplied by the cohort count — and
+ * with 24 hourly runs and no daily ceiling, a backlog could bill
+ * 24 × cap × cohorts rows a day against a 100K free-tier budget. The
+ * subrequest budget is likewise one invocation's, not one per cohort.
+ * What the shared ledger defers stays dirty; the daily counter in
+ * `refreshCategory` (`searchRowsWrittenPerDay`) is the second wall.
+ */
+export async function refreshSearchAndScheduledForCohorts(
+  env: Env,
+  cohortIds: Iterable<string>,
+  scheduledTimeMs: number = Date.now(),
+): Promise<Array<{ cohort: string; results: RefreshResult[] }>> {
+  const ledger = ledgerFrom(env);
+  const swept: Array<{ cohort: string; results: RefreshResult[] }> = [];
+  // Rotate the starting cohort by the hour: the shared ledger means the
+  // first cohort with a backlog can spend a whole pass (and, over four
+  // passes, the whole daily budget), so a fixed order would leave the last
+  // cohort's index stale for days behind a large first cohort. Rotation
+  // gives every cohort the head of the queue in turn; the caps themselves
+  // do not move.
+  const ids = [...cohortIds];
+  const offset = ids.length > 1 ? Math.floor(scheduledTimeMs / 3_600_000) % ids.length : 0;
+  const ordered = offset > 0 ? [...ids.slice(offset), ...ids.slice(0, offset)] : ids;
+  for (const cohort of ordered) {
+    // Every cohort is prefixed, default included — the same binding
+    // withScope hands a request. The legacy bare-key layout is the
+    // operational copy step in docs/cohort-tenancy.md, not a second
+    // namespace the cron keeps writing into.
+    const scoped = withCohort(env, cohort, { defaultCohort: "", hosts: {}, ids: [cohort] });
+    let results: RefreshResult[] = [];
+    try {
+      results = await refreshDirtyCategories(scoped, { ledger, nowMs: scheduledTimeMs });
+      const failed = results.filter((r) => r.error);
+      if (failed.length) console.error("search index refresh incomplete", { cohort, failed });
+    } catch (e) {
+      console.error("search index refresh failed", { cohort, error: e });
+    }
+    swept.push({ cohort, results });
+    try {
+      await processScheduledContent(scoped);
+    } catch (e) {
+      console.error("scheduled content failed", { cohort, error: e });
+    }
+  }
+  return swept;
+}
+
+/**
  * The scheduled entry point. Branches on the cron expression, because two
  * triggers share it: the hourly maintenance and the daily rollup. The rollup
  * must not repeat the cleanup, publish or exam sweeps.
@@ -407,25 +462,7 @@ export async function runScheduled(event: ScheduledEvent, env: Env, ctx: Executi
         ).all<{ id: string }>();
         for (const row of rows.results ?? []) cohortIds.add(row.id);
       } catch { /* pre-0044: config cohorts only */ }
-      for (const cohort of cohortIds) {
-        // Every cohort is prefixed, default included — the same binding
-        // withScope hands a request. The legacy bare-key layout is the
-        // operational copy step in docs/cohort-tenancy.md, not a second
-        // namespace the cron keeps writing into.
-        const scoped = withCohort(env, cohort, { defaultCohort: "", hosts: {}, ids: [cohort] });
-        try {
-          const results = await refreshDirtyCategories(scoped);
-          const failed = results.filter((r) => r.error);
-          if (failed.length) console.error("search index refresh incomplete", { cohort, failed });
-        } catch (e) {
-          console.error("search index refresh failed", { cohort, error: e });
-        }
-        try {
-          await processScheduledContent(scoped);
-        } catch (e) {
-          console.error("scheduled content failed", { cohort, error: e });
-        }
-      }
+      await refreshSearchAndScheduledForCohorts(env, cohortIds, event.scheduledTime);
     })());
     ctx.waitUntil(cleanupStale(env, event.scheduledTime));
     // .apkg exports: claim queued builds the request-time attempt could not

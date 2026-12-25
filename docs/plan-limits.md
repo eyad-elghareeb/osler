@@ -19,6 +19,15 @@ same knobs to what the paid tier actually carries:
   is what hard-fails, so the flag fails in the safe direction.
 - **Nothing here narrows a limit on paid.** Every paid value is greater than or
   equal to its free value.
+- **`paidPlan: true` on a free Cloudflare account opens ceilings the account
+  does not have.** The flag describes the account's actual Cloudflare plan; it
+  is not a feature toggle. Set it only when the account is really on the paid
+  plan — on a free account the paid column (25,000 search rows per pass,
+  900 subrequests, 300,000 ingest rows a day) spends against a 100,000-row
+  daily D1 write budget that hard-fails every query once it is gone. Testing
+  paid-only behaviour belongs on a paid account, or behind the per-pass
+  `SEARCH_ROWS_WRITTEN_PER_PASS` override clamped down, never by flipping this
+  flag on a free account.
 - Where to set it: the admin app's **Configure** screen, the **Worker** section,
   the **Paid Cloudflare plan** switch. It is written into the instance config the
   same way the other worker settings are, so it can also be set with the config
@@ -59,6 +68,7 @@ decision is `shouldAutoPrime` in
 | `staleUploadAbortLimit` | Abandoned multipart uploads aborted per cron run | 100 | 400 |
 | `pruneRowsPerRun` | Rows each retention sweep deletes per cron run, per table | 500 | 2,000 |
 | `searchRowsWrittenPerPass` | Billed D1 rows one search-index refresh pass may write | 3,000/pass | 25,000/pass |
+| `searchRowsWrittenPerDay` | Billed D1 rows search-index refresh may write per UTC day, all cohorts and callers | 12,000/day | 100,000/day |
 | `bankBackfillRowsWrittenPerPass` | Billed D1 rows one question-bank backfill apply may write | 3,000/pass | 25,000/pass |
 
 ## Why these numbers
@@ -70,14 +80,14 @@ notice (login, sync, content):
 - Free tier: 100,000 rows **written** per day (billed, so index maintenance
   counts — a row with two secondary indexes bills about four), 5M rows read per
   day, 100,000 Worker invocations per day. Counted at face value the free
-  daily caps sum to 113,000 logical rows, but several overlap — the
+  daily caps sum to 125,000 logical rows, but several overlap — the
   unauthenticated backstop contains choice stats and guest presence, and
   `js_error` rows sit inside the analytics cap — so the real worst case is
   below that sum, with the core flows (login, sync, content) still outside
   every cap. The caps shed telemetry and ingest first; they never shed a
   login.
 - Paid tier: roughly 1.6M rows written per day (50M/month). The paid daily caps
-  sum to 1,130,000 logical rows at face value (same overlaps), inside that
+  sum to 1,230,000 logical rows at face value (same overlaps), inside that
   budget with room for the rest of the app.
 - `opBudget` is the per-invocation subrequest ledger. 40 is free-safe; 900 is the
   paid ceiling the worker already clamps to, because above about 1,000
@@ -94,6 +104,18 @@ notice (login, sync, content):
   repeated the same rebuild the next hour without ever completing.
   `SEARCH_ROWS_WRITTEN_PER_PASS` in wrangler `[vars]` overrides the plan value
   (clamped to 100–100,000).
+- `searchRowsWrittenPerDay` is the same bound over a UTC day, counted in
+  `daily_counters` under `search_refresh` and charged each category's real
+  billed rows after it lands. The per-pass cap alone does not bound a day:
+  the cron runs hourly, so 24 passes at the paid per-pass cap is 600,000
+  rows, and the cron once created a fresh ledger per cohort, multiplying the
+  per-pass cap by the cohort count on top of that. Now one ledger is shared
+  across every cohort in a cron run, the daily counter is shared across
+  cohorts, categories and callers (the admin reindex button charges it too),
+  and an exhausted day leaves categories dirty to resume from the delta
+  tomorrow. Four full passes a day is the pace: a first build completes over
+  hours on paid, over days on free, and never at the expense of login, sync
+  and content.
 - `bankBackfillRowsWrittenPerPass` is the same bound for one question-bank
   backfill apply, at the same numbers. The apply used to insert row by row
   with no bound: a 7,800-question pack billed ~39K rows in one click and
