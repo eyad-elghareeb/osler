@@ -130,6 +130,7 @@ export interface McpCtx {
   publishBatches?: string[] | null;
   isInstance?: boolean;
   /** Active semester bound by the seam, when the request named one. */
+  /** The resolved scope's semester, for scoped paid grants. */
   semesterId?: string | null;
   log: McpLog;
   audit(action: string, targetId: string | null, detail: Record<string, unknown> | null): Promise<void>;

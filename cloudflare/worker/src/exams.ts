@@ -103,6 +103,10 @@ export interface ExamEnv extends EmailEnv {
    *  when it is not bound, exam routes answer 503 exams_not_configured. */
   EXAMS_DB?: D1Database;
   CONTENT?: R2Bucket;
+  /** The resolved request scope (seam-bound env). Exams belong to the
+   *  cohort the reader is acting in, not their home batch. */
+  COHORT?: string;
+  SEMESTER?: string | null;
   USER_SYNC_HUB?: DurableObjectNamespace<UserSyncHub>;
   JWT_SECRET: string;
   /** Always set on the worker — used for cron-path email links where no
@@ -922,8 +926,14 @@ function examPublic(row: any, my: { attempts: number; active: any | null; best: 
   };
 }
 
-export function hasExamCohortAccess(exam: { cohort_id?: string | null }, user: { cohort_id?: string | null }): boolean {
-  const userCohort = user.cohort_id?.trim() || "default";
+export function hasExamCohortAccess(
+  exam: { cohort_id?: string | null },
+  user: { cohort_id?: string | null },
+  /** The resolved scope cohort; the seam already authorized membership
+   *  in it, so it wins over the account's home batch. */
+  scopeCohort?: string | null,
+): boolean {
+  const userCohort = scopeCohort?.trim() || user.cohort_id?.trim() || "default";
   const examCohort = exam.cohort_id?.trim() || "default";
   return examCohort === userCohort;
 }
@@ -1434,7 +1444,7 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
   if (request.method === "GET" && path === "/v1/exams") {
     const rows = await examDb(env).prepare(
       "SELECT e.*, f.name AS folder_name FROM exams e LEFT JOIN exam_folders f ON f.id = e.folder_id WHERE e.status IN ('active','closed') AND (COALESCE(NULLIF(trim(e.cohort_id), ''), 'default') = ? OR e.id IN (SELECT exam_id FROM exam_attempts WHERE user_id = ?)) ORDER BY e.created_at DESC LIMIT 200"
-    ).bind(session.user.cohort_id?.trim() || "default", session.user.id).all<any>();
+    ).bind(env.COHORT?.trim() || session.user.cohort_id?.trim() || "default", session.user.id).all<any>();
     const exams = rows.results ?? [];
     let mine: any[] = [];
     if (exams.length > 0) {
@@ -1525,7 +1535,7 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
   const startMatch = path.match(/^\/v1\/exams\/([^/]+)\/start$/);
   if (request.method === "POST" && startMatch) {
     const exam = await getExam(ctx, startMatch[1]);
-    if (!exam || !hasExamCohortAccess(exam, session.user)) return json({ error: "Exam not found" }, 404, origin, log);
+    if (!exam || !hasExamCohortAccess(exam, session.user, env.COHORT)) return json({ error: "Exam not found" }, 404, origin, log);
     const t = ctx.now();
     const loaded = await loadExamPack(ctx, exam);
     if (!loaded) return json({ error: "The exam pack is unavailable or invalid" }, 503, origin, log);
