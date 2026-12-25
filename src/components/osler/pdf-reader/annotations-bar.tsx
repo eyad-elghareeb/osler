@@ -130,9 +130,11 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
   const dragRef = React.useRef<{ id: number; x: number; y: number; moved: boolean; centreDx: number; centreDy: number } | null>(null);
   const [dragOffset, setDragOffset] = React.useState<{ x: number; y: number } | null>(null);
   const vertical = isVerticalDock(dock);
-  // On a phone the 44px bar is ~433px wide and More falls off-screen;
-  // compact horizontal uses 40px targets so every control stays visible.
-  const barButton = compact && !vertical ? cn(BAR_BUTTON, "size-10") : BAR_BUTTON;
+  // On a phone nine 44px targets cannot fit (396px before padding), so
+  // compact horizontal keeps the full 44px height at 40px wide and drops
+  // the dividers and gaps: 24 (grip) + 8x40 + padding = ~352px, inside a
+  // 360px phone with the grip still on-screen in RTL.
+  const barButton = compact && !vertical ? cn(BAR_BUTTON, "h-11 w-10") : BAR_BUTTON;
 
   React.useEffect(() => {
     const el = stageRef.current;
@@ -219,8 +221,15 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
     );
   };
 
-  const colourDots = (
-    <div className="flex shrink-0 items-center gap-1.5 px-1" role="group" aria-label={labels.customColour}>
+  // The dot stays 24px; its hit area grows around it — 44px in the
+  // palette popover, 32px inline where seven 44px dots would push the
+  // bar off a small tablet.
+  const colourDots = (large: boolean) => (
+    <div
+      className={cn("flex shrink-0 items-center", large ? "gap-0.5 px-0.5" : "gap-0", large && vertical && "flex-col")}
+      role="group"
+      aria-label={labels.customColour}
+    >
       {BAR_COLOURS.map((c) => {
         const selected = colour.toLowerCase() === c.hex.toLowerCase();
         const name = labels.colours[c.id] ?? c.id;
@@ -236,19 +245,35 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
             title={name}
             aria-pressed={selected}
             className={cn(
-              "size-6 shrink-0 rounded-full outline-none transition-transform duration-150 focus-visible:ring-2 focus-visible:ring-ring active:scale-90 motion-reduce:transition-none",
-              selected && "ring-2 ring-foreground/70 ring-offset-2 ring-offset-[var(--popover)]",
+              "grid shrink-0 place-items-center rounded-full outline-none transition-transform duration-150 focus-visible:ring-2 focus-visible:ring-ring active:scale-90 motion-reduce:transition-none",
+              large ? "size-11" : "size-8",
             )}
-            style={{ background: c.hex }}
-          />
+          >
+            <span
+              aria-hidden
+              className={cn(
+                "size-6 rounded-full",
+                selected && "ring-2 ring-foreground/70 ring-offset-2 ring-offset-[var(--popover)]",
+              )}
+              style={{ background: c.hex }}
+            />
+          </button>
         );
       })}
       <label
         title={labels.customColour}
-        className="relative grid size-6 shrink-0 cursor-pointer place-items-center rounded-full text-white outline-none transition-transform duration-150 focus-within:ring-2 focus-within:ring-ring active:scale-90 motion-reduce:transition-none"
-        style={{ background: "conic-gradient(#e2564b,#f2b01e,#1f9d55,#2f6fed,#8b5cf6,#e2564b)" }}
+        className={cn(
+          "relative grid shrink-0 cursor-pointer place-items-center rounded-full text-white outline-none transition-transform duration-150 focus-within:ring-2 focus-within:ring-ring active:scale-90 motion-reduce:transition-none",
+          large ? "size-11" : "size-8",
+        )}
       >
-        <ReaderIcon name="plus" size={13} />
+        <span
+          aria-hidden
+          className="grid size-6 place-items-center rounded-full"
+          style={{ background: "conic-gradient(#e2564b,#f2b01e,#1f9d55,#2f6fed,#8b5cf6,#e2564b)" }}
+        >
+          <ReaderIcon name="plus" size={13} />
+        </span>
         <input
           type="color"
           aria-label={labels.customColour}
@@ -269,7 +294,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
         haptic("light");
         action();
       }}
-      className="flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-start text-[13px] font-medium text-foreground/85 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
+      className="flex min-h-11 w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-start text-[13px] font-medium text-foreground/85 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
     >
       <span className="grid size-5 shrink-0 place-items-center text-foreground/55">{icon}</span>
       <span className="min-w-0 flex-1 truncate">{label}</span>
@@ -435,7 +460,9 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
 
   const divider = vertical
     ? <span className="my-0.5 h-px w-6 shrink-0 bg-border/80" aria-hidden />
-    : <span className="mx-0.5 h-6 w-px shrink-0 bg-border/80" aria-hidden />;
+    : compact
+      ? null
+      : <span className="mx-0.5 h-6 w-px shrink-0 bg-border/80" aria-hidden />;
 
   // Where the dock sits on the stage. Edges are physical (left is the
   // page's left in either language: a bar the hand put on the right
@@ -522,7 +549,9 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
                 "pointer-events-auto relative z-10 flex items-center gap-0.5 rounded-[20px]",
                 vertical
                   ? "max-h-[calc(100dvh-7rem)] flex-col overflow-y-auto px-1 py-1.5"
-                  : "max-w-[calc(100vw-1rem)] px-1.5 py-1",
+                  : compact
+                    ? "max-w-[calc(100vw-1rem)] gap-0 px-1 py-1"
+                    : "max-w-[calc(100vw-1rem)] px-1.5 py-1",
               )}
             >
               <button
@@ -535,7 +564,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
                 }}
                 aria-label={labels.moveBar}
                 title={labels.moveBar}
-                className={cn(barButton, "cursor-grab active:cursor-grabbing", vertical ? "h-8" : compact ? "w-7" : "w-8")}
+                className={cn(barButton, "cursor-grab active:cursor-grabbing", !vertical && (compact ? "w-6" : "w-8"))}
               >
                 <ReaderIcon name="grip" size={20} className={vertical ? "rotate-90" : undefined} />
               </button>
@@ -566,7 +595,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
                   />
                 </button>
               ) : (
-                colourDots
+                colourDots(false)
               )}
               <button
                 type="button"
@@ -599,9 +628,9 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
               <div
                 data-osler-bar-ui=""
                 style={panelStyle(10)}
-                className={cn(BAR_MATERIAL, "pointer-events-auto absolute z-30 rounded-[20px] px-2 py-2.5")}
+                className={cn(BAR_MATERIAL, "pointer-events-auto absolute z-30 rounded-[20px] px-1.5 py-1.5")}
               >
-                {colourDots}
+                {colourDots(true)}
               </div>
             )}
 
@@ -632,7 +661,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
                       aria-label={`${labels.weight} ${w}`}
                       aria-pressed={size === w}
                       className={cn(
-                        "grid h-9 place-items-center rounded-[10px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                        "grid h-11 place-items-center rounded-[10px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
                         size === w ? "bg-foreground/[0.1]" : "hover:bg-foreground/[0.05]",
                       )}
                     >
@@ -654,7 +683,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
                     value={Math.round(opacity * 100)}
                     onChange={(e) => onSettings({ opacity: Number(e.target.value) / 100 })}
                     aria-label={labels.opacity}
-                    className="h-1.5 min-w-0 flex-1 accent-primary"
+                    className="h-11 min-w-0 flex-1 accent-primary"
                   />
                 </label>
               </div>

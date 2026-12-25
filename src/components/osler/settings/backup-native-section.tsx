@@ -328,13 +328,18 @@ export function ToggleSwitch({
   return (
     <button
       type="button"
+      // The track is physical: in RTL the thumb starts at the inline
+      // start (the right) and translate-x pushes it out of the track.
+      dir="ltr"
       role="switch"
       aria-checked={checked}
       aria-label={label}
       disabled={disabled}
       onClick={onChange}
       className={cn(
-        "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors",
+        // Visual track stays 36x20; the pseudo-element widens the hit
+        // area to 44x44 without moving anything around it.
+        "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full outline-none transition-colors after:absolute after:-inset-x-1 after:-inset-y-3 after:content-[''] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
         checked ? "bg-primary" : "bg-muted",
         disabled && "opacity-50 cursor-not-allowed",
       )}
