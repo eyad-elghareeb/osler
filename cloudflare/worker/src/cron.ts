@@ -375,7 +375,11 @@ export async function processScheduledContent(env: Env, _log?: Logger): Promise<
     await runScheduledBatch(toPublish.results || [], "publish", async (obj) => {
       // Bare status updates never reached R2 or the manifest, so students
       // could not see scheduled content. Use the real publish path.
-      await publishContentObject(env, obj.id, obj.created_by || "system", null, { silent: true });
+      // A scheduled publish is a real publish at the chosen time:
+      // students who opted into content alerts are told (push event
+      // queued by publishContentObject), exactly like a manual
+      // non-silent publish. There is no per-schedule silent choice.
+      await publishContentObject(env, obj.id, obj.created_by || "system", null);
       await env.DB.prepare("UPDATE content_objects SET scheduled_publish_at = NULL WHERE id = ?").bind(obj.id).run();
       await auditLog(env, obj.created_by, "scheduled_publish", obj.id, { title: obj.title }, log);
       log.info("scheduled publish", { contentId: obj.id, title: obj.title });

@@ -38,7 +38,17 @@ export interface PushPayload {
   navigate: string;
 }
 
-export function pushConfigured(env: Env): boolean {
+/** Structural slice the push helpers need, so exams.ts (which carries
+ *  its own ExamEnv) can queue events without importing the full Env. */
+export interface PushEnv {
+  DB: D1Database;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
+  PUSH_CRON_ENABLED?: string;
+}
+
+export function pushConfigured(env: PushEnv): boolean {
   return Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY);
 }
 
@@ -82,7 +92,7 @@ function bytesToB64url(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-async function vapidJwt(env: Env, endpoint: string): Promise<string> {
+async function vapidJwt(env: PushEnv, endpoint: string): Promise<string> {
   const audience = new URL(endpoint).origin;
   const header = bytesToB64url(new TextEncoder().encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
   const claims = bytesToB64url(
@@ -163,7 +173,7 @@ export type SendResult = "sent" | "gone" | "failed";
 /** Send one notification to one subscription. 404/410 mean the
  *  subscription is dead; the caller deletes the row. */
 export async function sendPush(
-  env: Env,
+  env: PushEnv,
   sub: PushSubscriptionRow,
   payload: PushPayload,
   fetchFn: typeof fetch = fetch,
@@ -195,7 +205,7 @@ export async function sendPush(
 
 /** Fan one payload out to a set of subscriptions, deleting the dead. */
 export async function fanOut(
-  env: Env,
+  env: PushEnv,
   subs: PushSubscriptionRow[],
   payload: PushPayload,
 ): Promise<{ sent: number; gone: number; failed: number }> {
@@ -215,7 +225,7 @@ export async function fanOut(
  *  same day does not notify twice. Best-effort: publishing must never
  *  fail because notifications did. */
 export async function queueContentPublished(
-  env: Env,
+  env: PushEnv,
   event: { objectId: string; title: string; cohortId?: string | null },
 ): Promise<void> {
   if (!pushConfigured(env)) return;
@@ -228,19 +238,85 @@ export async function queueContentPublished(
     .catch(() => {});
 }
 
-export function pushCopy(language: string | null | undefined, kind: "content" | "review" | "test", detail: string): { title: string; body: string } {
+/** Queue a new-exam event. Exams are created already "active" (there is
+ *  no publish step for the exam row, and exam packs are refused by the
+ *  content publish routes), so creation is the publish moment. An exam
+ *  scheduled to open later carries its open instant as created_at and
+ *  the fan-out only picks up events whose created_at has arrived, so
+ *  students are told when it opens, not when the admin scheduled it.
+ *  Deduplicated by exam id: one announcement per exam, ever. */
+export async function queueExamPublished(
+  env: PushEnv,
+  event: { examId: string; title: string; cohortId?: string | null; availableFrom?: number | null },
+): Promise<void> {
+  if (!pushConfigured(env)) return;
+  const at = Math.max(now(), Number(event.availableFrom) || 0);
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO push_events (event_key, kind, title, body, navigate, cohort_id, created_at) VALUES (?, 'exam', ?, ?, ?, ?, ?)",
+  )
+    .bind(
+      `exam:${event.examId}`,
+      "New exam published",
+      event.title.slice(0, 160),
+      `/qbank/?tab=exams&exam=${encodeURIComponent(event.examId)}`,
+      event.cohortId ?? null,
+      at,
+    )
+    .run()
+    .catch(() => {});
+}
+
+/** Keep a not-yet-sent exam announcement in step with admin edits
+ *  (title, cohort, open instant). A sent event is history and is never
+ *  rewritten; a missing event (push was unconfigured at creation) is
+ *  queued fresh so configuring VAPID before the exam opens still
+ *  announces it. */
+export async function syncExamPublished(
+  env: PushEnv,
+  event: { examId: string; title: string; cohortId?: string | null; availableFrom?: number | null },
+): Promise<void> {
+  if (!pushConfigured(env)) return;
+  const opensAt = Number(event.availableFrom) || 0;
+  // Only a future open instant moves created_at. Preserving the
+  // original stamp for an already-open exam keeps the fan-out's 48h
+  // stale-drop honest: editing an old exam while the cron gate is
+  // off must not revive its announcement as fresh.
+  const updated = await env.DB.prepare(
+    "UPDATE push_events SET body = ?, cohort_id = ?, created_at = CASE WHEN ? > ? THEN ? ELSE created_at END WHERE event_key = ? AND sent_at IS NULL",
+  ).bind(event.title.slice(0, 160), event.cohortId ?? null, opensAt, now(), opensAt, `exam:${event.examId}`).run().catch(() => null);
+  if (!updated || Number((updated as any).meta?.changes ?? 0) === 0) {
+    // No pending row: either already sent (queueExamPublished's
+    // INSERT OR IGNORE then no-ops on the surviving key) or never
+    // queued. Only queue when the exam has not opened yet or opened
+    // within the fan-out's 48h freshness window, so editing an old
+    // exam never announces it as new.
+    if (opensAt > now() - 48 * 3600 * 1000) await queueExamPublished(env, event);
+  }
+}
+
+/** Drop a not-yet-sent exam announcement (exam closed/converted before
+ *  the fan-out ran). */
+export async function dropExamPublished(env: PushEnv, examId: string): Promise<void> {
+  if (!pushConfigured(env)) return;
+  await env.DB.prepare("DELETE FROM push_events WHERE event_key = ? AND sent_at IS NULL")
+    .bind(`exam:${examId}`).run().catch(() => {});
+}
+
+export function pushCopy(language: string | null | undefined, kind: "content" | "exam" | "review" | "test", detail: string): { title: string; body: string } {
   if (language === "ar") {
     if (kind === "content") return { title: "محتوى جديد اتنشر", body: detail };
+    if (kind === "exam") return { title: "امتحان جديد اتنشر", body: detail };
     if (kind === "review") return { title: "مراجعات مستحقة", body: `${detail} كارت مستني مراجعة.` };
     return { title: "إشعارات Osler شغالة", body: "ده إشعار تجريبي. المحتوى الجديد وتذكير المراجعة هيوصلوا هنا." };
   }
   if (kind === "content") return { title: "New content published", body: detail };
+  if (kind === "exam") return { title: "New exam published", body: detail };
   if (kind === "review") return { title: "Reviews due", body: `${detail} cards are waiting for review.` };
   return { title: "Osler notifications are on", body: "This is a test notification. New content and review reminders will arrive here." };
 }
 
 /** The hourly fan-out, run from cron only when PUSH_CRON_ENABLED. */
-export async function runPushCron(env: Env): Promise<{ events: number; reminders: number }> {
+export async function runPushCron(env: PushEnv): Promise<{ events: number; reminders: number }> {
   if (!pushConfigured(env) || env.PUSH_CRON_ENABLED !== "true") return { events: 0, reminders: 0 };
   let events = 0;
   // Events queued during the manual-test phase must not flood out when
@@ -248,23 +324,35 @@ export async function runPushCron(env: Env): Promise<{ events: number; reminders
   await env.DB.prepare("UPDATE push_events SET sent_at = ? WHERE sent_at IS NULL AND created_at < ?").bind(now(), now() - 48 * 3600 * 1000).run().catch(() => {});
   await env.DB.prepare("DELETE FROM push_events WHERE sent_at IS NOT NULL AND sent_at < ?").bind(now() - 30 * 24 * 3600 * 1000).run().catch(() => {});
   const pending = await env.DB.prepare(
-    "SELECT event_key, title, body, navigate, cohort_id FROM push_events WHERE sent_at IS NULL ORDER BY created_at ASC LIMIT 5",
-  ).all<{ event_key: string; title: string; body: string; navigate: string; cohort_id: string | null }>().catch(() => null);
+    "SELECT event_key, kind, title, body, navigate, cohort_id FROM push_events WHERE sent_at IS NULL AND created_at <= ? ORDER BY created_at ASC LIMIT 5",
+  ).bind(now()).all<{ event_key: string; kind: string; title: string; body: string; navigate: string; cohort_id: string | null }>().catch(() => null);
   for (const event of pending?.results ?? []) {
     // Claim atomically so overlapping cron triggers never double-send.
     const claim = await env.DB.prepare("UPDATE push_events SET sent_at = ? WHERE event_key = ? AND sent_at IS NULL").bind(now(), event.event_key).run().catch(() => null);
     if (!claim || Number((claim as any).meta?.changes ?? 0) === 0) continue;
     // Only the cohort the content was published for (NULL = everyone),
     // and only students who left content alerts on.
-    const subs = await env.DB.prepare(
+    // Membership, not home batch: a student in the cohort through
+    // user_cohorts (multi-membership) is eligible even when their
+    // account's home cohort is another batch — same rule as the
+    // realtime content poke. The home-cohort clause stays for
+    // accounts with no membership row; the fallback query covers
+    // instances where user_cohorts does not exist yet.
+    const subsQuery = (membership: boolean) => env.DB.prepare(
       `SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, p.language FROM push_subscriptions s
        JOIN push_preferences p ON p.user_id = s.user_id AND p.content_enabled = 1
        JOIN users u ON u.id = s.user_id
-       WHERE (? IS NULL OR u.cohort_id = ?)
+       WHERE (? IS NULL OR u.cohort_id = ?${membership ? `
+          OR EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = u.id AND uc.cohort_id = ? AND uc.left_at IS NULL)` : ""})
        ORDER BY s.id LIMIT 200`,
-    ).bind(event.cohort_id, event.cohort_id).all<PushSubscriptionRow & { language: string | null }>().catch(() => null);
+    );
+    const subs = await subsQuery(true)
+      .bind(event.cohort_id, event.cohort_id, event.cohort_id)
+      .all<PushSubscriptionRow & { language: string | null }>()
+      .catch(() => subsQuery(false).bind(event.cohort_id, event.cohort_id)
+        .all<PushSubscriptionRow & { language: string | null }>().catch(() => null));
     for (const sub of subs?.results ?? []) {
-      const copy = pushCopy(sub.language, "content", event.body);
+      const copy = pushCopy(sub.language, event.kind === "exam" ? "exam" : "content", event.body);
       const result = await sendPush(env, sub, { title: copy.title, body: copy.body, navigate: event.navigate });
       if (result === "gone") await env.DB.prepare("DELETE FROM push_subscriptions WHERE id = ?").bind(sub.id).run().catch(() => {});
     }

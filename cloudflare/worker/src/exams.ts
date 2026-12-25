@@ -87,6 +87,7 @@ import { contentServeDecision } from "./content-serve";
 import { parseHttpRange } from "./http-range";
 import { getObjectMeta, setObjectMeta } from "./media-meta";
 import { mintExamAssetTicket, verifyExamAssetTicket } from "./exam-asset-ticket";
+import { dropExamPublished, queueExamPublished, syncExamPublished } from "./push";
 
 // The asset ticket itself lives in exam-asset-ticket.ts: the scope seam
 // verifies it too, and neither side may grow its own copy. Re-exported here
@@ -112,6 +113,11 @@ export interface ExamEnv extends EmailEnv {
   /** Always set on the worker — used for cron-path email links where no
    *  request origin exists. */
   ALLOWED_ORIGIN?: string;
+  /** Web Push (core DB push_events): creating an exam queues its
+   *  announcement; absent keys = push off, queueing no-ops. */
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
 }
 
 /** Structural slice of an authenticated session (see requireUser in index.ts). */
@@ -2781,6 +2787,11 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       session.user.id, t, t,
     ).run();
     await ctx.auditLog(env, session.user.id, "exam_create", examId, { title, contentId, attemptsPolicy: config.values.attemptsPolicy, durationMinutes: config.values.durationMinutes, releaseAt: config.values.releaseAt, folderId: folder.id, cohortId: cohort.value }, log);
+    // Creation is the exam's publish moment (status starts 'active';
+    // exam packs never go through content publish). Queue the push
+    // announcement for the cohort; a future availableFrom defers the
+    // fan-out until the exam opens. Best-effort, never fails creation.
+    await queueExamPublished(env, { examId, title, cohortId: cohort.value, availableFrom: config.values.availableFrom as number | null });
     const exam = await getExam(ctx, examId);
     return json({ exam: adminExamPublic(exam, { attempts: 0, users: 0, submitted: 0, in_progress: 0, pending_grading: 0, avg_score: null }) }, 201, origin, log);
   }
@@ -3137,6 +3148,9 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       await examDb(env).prepare("UPDATE exams SET folder_id = ?, updated_at = ? WHERE id = ?").bind(folderId, ctx.now(), examId).run();
     }
     await ctx.auditLog(env, session.user.id, "exam_update", examId, { title, releaseAt: config.values.releaseAt, notifyEmail: config.values.notifyEmail, folderId: body.folderId !== undefined ? folderId : undefined, cohortId: body.cohortId !== undefined ? cohort.value : undefined }, log);
+    if (!onlyFolder) {
+      await syncExamPublished(env, { examId, title, cohortId: cohort.value, availableFrom: config.values.availableFrom as number | null });
+    }
     const updated = await getExam(ctx, examId);
     return json({ exam: adminExamPublic(updated, null) }, 200, origin, log);
   }
@@ -3144,6 +3158,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
   /* POST /v1/admin/exams/:id/close — stop accepting new attempts. */
   if (request.method === "POST" && action === "close") {
     await examDb(env).prepare("UPDATE exams SET status = 'closed', closed_at = ?, updated_at = ? WHERE id = ?").bind(ctx.now(), ctx.now(), examId).run();
+    await dropExamPublished(env, examId);
     await ctx.auditLog(env, session.user.id, "exam_close", examId, { title: exam.title }, log);
     return json({ ok: true }, 200, origin, log);
   }
@@ -3363,6 +3378,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     invalidateExamPackCache(draftKey);
     await env.DB.prepare("UPDATE content_objects SET content_type = ?, updated_at = ? WHERE id = ?").bind(targetType, ctx.now(), obj.id).run();
     await examDb(env).prepare("UPDATE exams SET status = 'converted', converted_at = ?, updated_at = ? WHERE id = ?").bind(ctx.now(), ctx.now(), examId).run();
+    await dropExamPublished(env, examId);
     await pokeExamUsers(ctx, examId);
     await ctx.auditLog(env, session.user.id, "exam_convert", examId, { title: exam.title, contentType: targetType, contentId: obj.id }, log);
     return json({ ok: true, contentId: obj.id, contentType: targetType, nextStep: "publish" }, 200, origin, log);

@@ -2,9 +2,17 @@
 
 Web Push for iPhone/iPad, Android, and desktop. Two events only:
 
-1. **New content / exam published** — queued by `publishContentObject`
-   into `push_events` (deduplicated per object per day) and fanned out
-   by the hourly cron to students who left content alerts on.
+1. **New content / exam published** — content is queued by
+   `publishContentObject` (deduplicated per object per day; a manual
+   silent publish and a re-publish queue nothing, a scheduled publish
+   queues like a manual one). Exams have no publish step — creation is
+   the publish moment — so `POST /v1/admin/exams` queues the event
+   (one per exam; an exam scheduled to open later is announced when it
+   opens, and closing/converting before the fan-out drops it). Events
+   land in `push_events` and the hourly cron fans them out to students
+   who left content alerts on and belong to the event's cohort
+   (home cohort or any live `user_cohorts` membership; no cohort =
+   everyone).
 2. **Due-review reminder** — one a day at a time the student chooses
    in Settings → Notifications. There is no default time; the toggle
    stays off until they pick one. The client reports its due count
