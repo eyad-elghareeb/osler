@@ -15,7 +15,7 @@
  */
 
 import * as React from "react";
-import { X } from "lucide-react";
+import { ReaderIcon } from "./tool-icons";
 
 import type { MarkRow } from "@/lib/osler/annotation-marks";
 import { BAR_MATERIAL } from "./annotations-bar";
@@ -25,9 +25,6 @@ export type { MarkRow };
 
 export interface MarksPanelProps {
   rows: MarkRow[];
-  /** False until this document's marks have been read off the disk, so the chip
-   *  does not say "0" for the second or two a big document takes to load. */
-  ready: boolean;
   open: boolean;
   onToggle: () => void;
   onJump: (page: number) => void;
@@ -53,7 +50,7 @@ export interface MarksPanelProps {
   };
 }
 
-export function MarksPanel({ rows, ready, open, onToggle, onJump, onDelete, onNote, onExport, labels }: MarksPanelProps) {
+export function MarksPanel({ rows, open, onToggle, onJump, onDelete, onNote, onExport, labels }: MarksPanelProps) {
   // Which row's note is being written, and what has been typed so far. Only one
   // at a time: two open fields on a list this short is a way to lose a sentence.
   const [editing, setEditing] = React.useState<string | null>(null);
@@ -88,25 +85,13 @@ export function MarksPanel({ rows, ready, open, onToggle, onJump, onDelete, onNo
     setDraft("");
   };
 
+  // No chip of its own: the bar's more menu opens this, and a permanent
+  // "Marks 0" pill over the page was chrome the page paid for. The panel
+  // floats above the bar, at the inline end.
+  if (!open) return null;
   return (
-    <div className="pointer-events-none absolute bottom-3 end-3 top-16 z-20 flex flex-col items-end gap-2">
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={open}
-        className={cn(BAR_MATERIAL, "pointer-events-auto flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[13px] font-medium text-foreground/80 outline-none transition-transform duration-150 focus-visible:ring-2 focus-visible:ring-ring active:scale-95 motion-reduce:transition-none")}
-      >
-        {labels.title}
-        {ready ? (
-          <span className="rounded-full bg-foreground/10 px-1.5 py-0.5 text-[11px] tabular-nums text-foreground/70">
-            {count}
-          </span>
-        ) : (
-          <span className="h-1 w-4 animate-pulse rounded-full bg-foreground/20" aria-hidden />
-        )}
-      </button>
-      {open && (
-        <div className={cn(BAR_MATERIAL, "pointer-events-auto flex max-h-[70vh] w-72 max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-[20px]")}>
+    <div className="pointer-events-none absolute bottom-20 end-2 z-20 flex flex-col items-end gap-2">
+      <div className={cn(BAR_MATERIAL, "pointer-events-auto flex max-h-[70vh] w-72 max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-[20px]")}>
           <div className="flex items-center justify-between px-3 py-2">
             <span className="text-xs font-semibold uppercase tracking-wide text-foreground/50">
               {labels.title}
@@ -128,7 +113,7 @@ export function MarksPanel({ rows, ready, open, onToggle, onJump, onDelete, onNo
                 title={labels.close}
                 className="grid size-7 place-items-center rounded-lg text-foreground/50 outline-none transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <X className="size-3.5" />
+                <ReaderIcon name="close" size={16} />
               </button>
             </div>
           </div>
@@ -212,14 +197,13 @@ export function MarksPanel({ rows, ready, open, onToggle, onJump, onDelete, onNo
                     title={labels.remove}
                     className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg text-foreground/40 outline-none transition-colors hover:bg-foreground/[0.06] hover:text-foreground/80 focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <X className="size-3.5" />
+                    <ReaderIcon name="close" size={16} />
                   </button>
                 </li>
               ))}
             </ul>
           )}
         </div>
-      )}
     </div>
   );
 }

@@ -21,10 +21,6 @@
 
 import * as React from "react";
 import {
-  CHISEL_ANGLE,
-  DEFAULT_FIRST_PRESSURE,
-  PRESSURE_PROFILES,
-  beginVelocity,
   constrainToLine,
   distanceToStroke,
   pointInPolygon,
@@ -33,7 +29,6 @@ import {
   strokeUnder,
   tiltWidthFactor,
   strokesInPolygon,
-  velocityPressure,
   type Point,
   type VelocityState,
 } from "@/lib/osler/ink-geometry";
@@ -102,15 +97,10 @@ export interface InkLayerProps {
   /** The weight slider, in points; converted to a page fraction on the way in. */
   weight: number;
   opacity: number;
-  /** Whether the pen's pressure changes the width of a stroke. */
-  pressure: boolean;
-  /** Whether the pen's tilt is recorded with the stroke. */
-  tilt: boolean;
-  /** The student's own switch: with it on a finger paints with the armed tool
-   *  and the page holds its gestures, so the page is moved with the pan tool.
-   *  Off by default, because on every device with a finger the finger is how
-   *  the page moves. */
-  fingerDraws?: boolean;
+  /** Two fingers moved on the page while a tool was armed: the ratio they
+   *  pinched by and where, so the reader can zoom around them. One finger
+   *  belongs to the tool; two belong to the page. */
+  onPinchZoom?: (ratio: number, focal: { x: number; y: number }) => void;
   /** The chisel nib's angle in radians, for new strokes. */
   nibAngle: number;
   /** The strokes themselves. The reader owns them: they are what gets saved. */
@@ -332,7 +322,34 @@ const OTHER_TAPER_NIBS = { start: 0.35, end: 1.0 };
  *  tool is untouched. */
 const PEN_WIDTH_SCALE = 1.2;
 
-function pathFor(mark: InkMark, box: { width: number; height: number }, nibAngle: number): string {
+/** A closed outline as a smooth path: quadratic curves through the
+ *  midpoints of consecutive outline points, each outline point the
+ *  control. Straight segments between outline points are what made the
+ *  writing look faceted — a polygon pretending to be ink. This is the
+ *  same midpoint-curve construction every smooth freehand renderer
+ *  uses, written here for our outline. */
+function smoothPath(outline: Array<[number, number]>): string {
+  if (outline.length < 3) return "";
+  const mid = (a: [number, number], b: [number, number]): [number, number] => [
+    (a[0] + b[0]) / 2,
+    (a[1] + b[1]) / 2,
+  ];
+  let d = `M ${mid(outline[outline.length - 1], outline[0])[0].toFixed(2)} ${mid(outline[outline.length - 1], outline[0])[1].toFixed(2)} `;
+  for (let i = 0; i < outline.length; i += 1) {
+    const point = outline[i];
+    const next = outline[(i + 1) % outline.length];
+    const m = mid(point, next);
+    d += `Q ${point[0].toFixed(2)} ${point[1].toFixed(2)} ${m[0].toFixed(2)} ${m[1].toFixed(2)} `;
+  }
+  return `${d}Z`;
+}
+
+function pathFor(
+  mark: InkMark,
+  box: { width: number; height: number },
+  nibAngle: number,
+  live = false,
+): string {
   const { points, pressures } = mark;
   const count = Math.floor(points.length / 2);
   if (!count) return "";
@@ -354,7 +371,11 @@ function pathFor(mark: InkMark, box: { width: number; height: number }, nibAngle
     const pressure = pressures && pressures.length > i ? pressures[i] : 0.5;
     // Speed thins the body, not only the ends: a fast sample is a lighter one.
     const speed = mark.speeds && mark.speeds.length > i ? mark.speeds[i] : 0;
-    const width = Math.min(1, Math.max(0.02, pressure * speedWidthFactor(speed) * tiltAt(i)));
+    // A constant-width stroke (every stroke drawn now) takes none of the
+    // multipliers: pressure, speed and tilt are recorded, never rendered.
+    const width = mark.tapered === false
+      ? 0.5
+      : Math.min(1, Math.max(0.02, pressure * speedWidthFactor(speed) * tiltAt(i)));
     samples.push([points[i * 2] * box.width, points[i * 2 + 1] * box.height, width]);
     pointsOut.push({ x: points[i * 2] * box.width, y: points[i * 2 + 1] * box.height });
     pressuresOut.push(width);
@@ -379,32 +400,33 @@ function pathFor(mark: InkMark, box: { width: number; height: number }, nibAngle
       mark.tilts,
       0,
     );
-    if (outline.length < 3) return "";
-    let d = `M ${outline[0].x.toFixed(2)} ${outline[0].y.toFixed(2)} `;
-    for (let i = 1; i < outline.length; i += 1) d += `L ${outline[i].x.toFixed(2)} ${outline[i].y.toFixed(2)} `;
-    return `${d}Z`;
+    return smoothPath(outline.map((point) => [point.x, point.y] as [number, number]));
   }
   const taper = mark.tool === "pen" || !mark.tool
     ? { start: TAPER_START_NIBS, end: TAPER_END_NIBS }
     : OTHER_TAPER_NIBS;
   const outline = getStroke(samples, {
     size,
-    // 0.58 against the reference pen's 0.55: the same hand, the same ink.
-    thinning: mark.tapered === false ? 0 : 0.58,
-    smoothing: 0.6,
-    // 0.40 follows the hand a little more closely than 0.45 did.
-    streamline: 0.4,
-    simulatePressure: !pressures || pressures.length === 0,
+    // Constant width is the settled behaviour: no pressure thinning, so
+    // the line is the weight the student picked from start to finish.
+    // Strokes recorded before that keep the profile they were drawn with.
+    thinning: mark.tapered === false ? 0 : 0.5,
+    // Smoothing rounds the outline's corners; streamline steadies the
+    // hand's tremor without lagging behind it. Together they are the
+    // difference between a polygon and ink.
+    smoothing: 0.65,
+    streamline: 0.55,
+    simulatePressure: false,
+    // The live stroke is not finished: `last` would taper the tail to a
+    // point the hand has not reached yet.
+    last: !live,
     // How far the ends narrow, in multiples of the nib's own width: the pen
     // flat at both ends, every other tool as before. Bigger values drew a
     // calligraphic tail that reads as a brush pen.
     start: { taper: size * taper.start, cap: true },
     end: { taper: size * taper.end, cap: true },
   });
-  if (outline.length < 3) return "";
-  let d = `M ${outline[0][0].toFixed(2)} ${outline[0][1].toFixed(2)} `;
-  for (let i = 1; i < outline.length; i += 1) d += `L ${outline[i][0].toFixed(2)} ${outline[i][1].toFixed(2)} `;
-  return `${d}Z`;
+  return smoothPath(outline as Array<[number, number]>);
 }
 
 /**
@@ -477,9 +499,7 @@ const MarkPath = React.memo(function MarkPath({
     <path
       d={d}
       fill={mark.colour}
-      stroke={mark.colour}
-      strokeWidth={0.75}
-      strokeLinejoin="round"
+      stroke="none"
       opacity={mark.opacity}
       className={selected ? "osler-ink-selected" : undefined}
     />
@@ -487,7 +507,7 @@ const MarkPath = React.memo(function MarkPath({
 });
 
 export function InkLayer(props: InkLayerProps) {
-  const { container, revision, tool, colour, weight, opacity, pressure, tilt, nibAngle, fingerDraws, marks, onMarks, highlights, onHighlights, onReplace, onSelection, onSelectionActions, labels, texts = [], onPlaceText, onEditText, onMoveText, onTextMoved, onRemoveTexts, onTextChange, onTextCommit, editingText = null, onUndoTap } = props;
+  const { container, revision, tool, colour, weight, opacity, nibAngle, onPinchZoom, marks, onMarks, highlights, onHighlights, onReplace, onSelection, onSelectionActions, labels, texts = [], onPlaceText, onEditText, onMoveText, onTextMoved, onRemoveTexts, onTextChange, onTextCommit, editingText = null, onUndoTap } = props;
   const [pages, setPages] = React.useState<PageBox[]>([]);
   // Only pages near the viewport carry an SVG. A 60-page document with a
   // layer per page is 60 composited surfaces the scroller drags along;
@@ -539,6 +559,22 @@ export function InkLayer(props: InkLayerProps) {
   const wetRefs = React.useRef(new Map<number, SVGPathElement>());
   const wet = React.useRef<{ page: number; d: string; x: number; y: number; width: number } | null>(null);
   const wetFrame = React.useRef<number | null>(null);
+  /** The browser's predicted next sample, for the wet stroke only: drawing
+   *  one frame ahead of the hand is what makes ink feel attached to the
+   *  nib instead of trailing it. Never stored. */
+  const predictedRef = React.useRef<{ u: number; v: number } | null>(null);
+  /** When a pencil was last seen (hover or down): a touch right after it
+   *  is the palm, not a finger that means to write. */
+  const penSeenAtRef = React.useRef(0);
+  /** Two touches on the page: they move and pinch it, tool armed or not. */
+  /** Every touch currently down, so the second one is recognised as a
+   *  page gesture whatever the armed tool was doing with the first. */
+  const touchesRef = React.useRef(new Map<number, { x: number; y: number }>());
+  const gestureRef = React.useRef<{
+    ids: Map<number, { x: number; y: number }>;
+    mid: { x: number; y: number };
+    dist: number;
+  } | null>(null);
   const nibAngleRef = React.useRef(nibAngle);
   nibAngleRef.current = nibAngle;
 
@@ -562,14 +598,13 @@ export function InkLayer(props: InkLayerProps) {
     // samples so far. It has to be: a line drawn one way while the pencil is
     // down and another way when it lifts makes every stroke change shape at
     // pointerup, which reads as broken even at 60fps.
-    // The preview is drawn from every other sample: with smoothing on, the
-    // difference is invisible, and it halves the per-frame cost of the one
-    // thing that has to keep up with the pencil.
-    // One stride for every per-sample array: points are pairs, the rest
-    // are singles, and a preview whose pressures no longer line up with
-    // its points draws a stroke that changes shape when it commits.
-    const stride = current.points.length > 96 ? 2 : 1;
-    const preview: InkMark = stride === 1
+    // The whole outline, every frame: decimating it made the wet stroke a
+    // coarser shape than the committed one, and the change at lift read
+    // as a glitch. Only a very long stroke strides, and it keeps its last
+    // sample so the nib never lags. One stride for every per-sample
+    // array, so pressures stay aligned with points.
+    const stride = current.points.length > 1600 ? 2 : 1;
+    let preview: InkMark = stride === 1
       ? current
       : {
           ...current,
@@ -579,7 +614,16 @@ export function InkLayer(props: InkLayerProps) {
           azimuths: current.azimuths?.filter((_, index) => index % stride === 0),
           speeds: current.speeds?.filter((_, index) => index % stride === 0),
         };
-    path.setAttribute("d", pathFor(preview, box, nibAngleRef.current));
+    const predicted = predictedRef.current;
+    if (predicted) {
+      preview = {
+        ...preview,
+        points: [...preview.points, predicted.u, predicted.v],
+        pressures: [...(preview.pressures ?? []), 0.5],
+        speeds: [...(preview.speeds ?? []), 0],
+      };
+    }
+    path.setAttribute("d", pathFor(preview, box, nibAngleRef.current, true));
     path.setAttribute("fill", current.colour);
     // No stroke: the committed mark is a filled outline with no outline of its
     // own, and a 0.75px stroke on the wet path made a stroke look heavier while
@@ -650,6 +694,19 @@ export function InkLayer(props: InkLayerProps) {
   /** Take the nearest stroke to a point on a page, if the finger is on one. */
   const eraseAt = React.useCallback(
     (page: number, point: Point, width: number) => {
+      // Whole-mark eraser: a typed box goes entire, like a stroke.
+      const boxHere = texts.find(
+        (mark) =>
+          mark.page === page &&
+          point.x >= mark.left &&
+          point.x <= mark.left + mark.width &&
+          point.y >= mark.top &&
+          point.y <= mark.top + mark.height,
+      );
+      if (boxHere) {
+        onRemoveTexts?.([boxHere.id]);
+        return;
+      }
       // One family of marks, one gesture: a highlight goes the same way a
       // stroke does, and it wins when the finger is inside one.
       const highlightHere = highlights.find((mark) => mark.page === page && inHighlight(mark, point));
@@ -667,7 +724,7 @@ export function InkLayer(props: InkLayerProps) {
       if (index < 0) return;
       onMarks(marks.filter((mark) => mark.id !== onPage[index].id));
     },
-    [marks, highlights, onMarks, onHighlights],
+    [marks, highlights, texts, onMarks, onHighlights, onRemoveTexts],
   );
 
   // The pointer belongs to the layer only while a tool that draws is armed.
@@ -683,9 +740,11 @@ export function InkLayer(props: InkLayerProps) {
     // gesture later.
     const pencilsDown = pencilsRef.current;
     const owns = () => strokePointerRef.current;
-    // Only the tools a finger works need the page's own gestures held off. With
-    // a pen armed the page keeps its pan and pinch, so a hand can still scroll.
-    if (toolHoldsPageGestures(tool, fingerDraws)) style.touchAction = "none";
+    // Touch-exclusive: while a tool is armed one finger belongs to the
+    // tool, so the browser's own pan/pinch stand down and the layer
+    // answers two fingers itself. No tool, no hold: the page scrolls
+    // natively with momentum.
+    if (toolHoldsPageGestures(tool)) style.touchAction = "none";
 
     /** How long one tap may last, and how far either finger may travel before
      *  it is a pinch or a scroll instead of a tap. A finger that rests on glass
@@ -773,16 +832,57 @@ export function InkLayer(props: InkLayerProps) {
     };
 
     const down = (event: PointerEvent) => {
+      if (event.pointerType === "pen") penSeenAtRef.current = performance.now();
+      // A second finger means the page, not the tool: whatever stroke the
+      // first finger started is abandoned (never committed), and the pair
+      // moves/pinches the page until they lift. This is the escape hatch
+      // that touch-exclusive drawing owes the student.
+      if (event.pointerType === "touch" && (gestureRef.current || touchesRef.current.size >= 1)) {
+        const gesture = gestureRef.current ?? {
+          ids: new Map<number, { x: number; y: number }>(),
+          mid: { x: event.clientX, y: event.clientY },
+          dist: 0,
+        };
+        if (!gesture.ids.size) {
+          for (const [id, point] of touchesRef.current) gesture.ids.set(id, point);
+        }
+        gesture.ids.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        const points = Array.from(gesture.ids.values());
+        if (points.length >= 2) {
+          gesture.mid = {
+            x: (points[0].x + points[1].x) / 2,
+            y: (points[0].y + points[1].y) / 2,
+          };
+          gesture.dist = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+        }
+        gestureRef.current = gesture;
+        touchesRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        if (drawing.current) {
+          drawing.current = null;
+          draftRef.current = null;
+          setDraft(null);
+          lassoRef.current = null;
+          setLasso(null);
+          setRulerGuide(null);
+          clearWet();
+          strokePointerRef.current = null;
+        }
+        event.preventDefault();
+        return;
+      }
+      if (event.pointerType === "touch") {
+        touchesRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      }
       noteTapDown(event);
       if (event.button !== 0 && event.pointerType === "mouse") return;
       // The pan tool moves the page instead of drawing on it. A finger is the
       // browser's own pan and pinch, so the layer stays out of the way; a
       // pencil and a mouse do not pan a page by themselves, so it drives them.
       if (toolPlacesText(tool)) {
-        // Placing a box is annotating: pen or mouse, or a finger only
-        // when the finger-writing toggle is on. Otherwise the touch is
-        // the scroller's and is left alone.
-        if (event.pointerType === "touch" && !fingerDraws) return;
+        // Placing a box is annotating, and an armed tool owns the touch:
+        // a finger places the box, exactly as it would draw. A palm that
+        // follows a hovering pencil is still ignored.
+        if (event.pointerType === "touch" && (pencilsDown.size > 0 || performance.now() - penSeenAtRef.current < 1500)) return;
         // A press that landed on a box belongs to the box: it decides for
         // itself whether it was a tap (open the editor) or a drag (move it).
         // This listener sits on the layer, so it runs before the box's own
@@ -812,7 +912,12 @@ export function InkLayer(props: InkLayerProps) {
       // A finger moves the page, and a palm is a finger that arrives while the
       // pencil is already down. Neither is a stroke, and neither is ours to
       // preventDefault: leaving it alone is what keeps the page scrolling.
-      if (!pointerMayPaint({ pointerType: event.pointerType, tool, pencilDown, fingerDraws })) return;
+      if (!pointerMayPaint({
+        pointerType: event.pointerType,
+        tool,
+        pencilDown,
+        penNearby: performance.now() - penSeenAtRef.current < 1500,
+      })) return;
       strokePointerRef.current = event.pointerId;
       const boxes = measurePages(container);
       setPages(boxes);
@@ -865,20 +970,16 @@ export function InkLayer(props: InkLayerProps) {
       }
 
       event.preventDefault();
-      // A pen that reports pressure owns the width. A finger, a trackpad and a
-      // mouse report a flat 0.5, so on those the width comes from how fast the
-      // hand moves instead: the two round pens draw broad when slow and fine
-      // when flicked. The chisel takes its width from the nib's angle and the
-      // technical pen draws one weight on purpose, so neither simulates.
-      const fromPen = event.pointerType === "pen" && event.pressure > 0;
+      // Constant width, settled: the weight the student picked is the
+      // weight from the first sample to the last, whatever the pressure,
+      // speed or lean of the hand. Pressure and tilt are still recorded
+      // with the stroke, so the data is there if the rule ever changes.
       const nib = Math.max(1, widthFraction(tool as InkToolName, weight) * hit.box.width);
-      const simulated = pressure && !fromPen && (tool === "pen" || tool === "pencil");
-      const first = simulated ? beginVelocity(event.clientX, event.clientY, event.timeStamp) : null;
       drawing.current = {
         page: hit.box.page,
         width: hit.box.width,
         height: hit.box.height,
-        velocity: first,
+        velocity: null,
         nib,
         last: { t: event.timeStamp, u: hit.u, v: hit.v },
       };
@@ -889,17 +990,17 @@ export function InkLayer(props: InkLayerProps) {
         // A tool with pressure or tilt switched off records neither: the switch
         // is about what the stroke carries, not only about how it looks while
         // it is being drawn.
-        pressures: pressure ? [first ? first.pressure : event.pressure || DEFAULT_FIRST_PRESSURE] : [],
+        pressures: [event.pressure || 0.5],
         speeds: [0],
-        tilts: tilt ? [altitudeOf(event)] : [],
-        azimuths: tilt ? [azimuthOf(event)] : [],
+        tilts: [altitudeOf(event)],
+        azimuths: [azimuthOf(event)],
         colour,
         // A ruled line is drawn with the pen's profile but must not taper
         // along its length, so it keeps the pen's range and a flat width.
         tool: tool === "ruler" ? "pen" : (tool as "pen" | "pencil" | "mono" | "chisel"),
         width: widthFraction(tool as InkToolName, weight),
         opacity: tool === "pencil" ? Math.min(opacity, 0.75) : tool === "mono" ? 1 : opacity,
-        tapered: tool === "ruler" || !pressure ? false : undefined,
+        tapered: false,
         nib: tool === "chisel" ? nibAngle : undefined,
       };
       draftRef.current = next;
@@ -920,6 +1021,31 @@ export function InkLayer(props: InkLayerProps) {
     };
 
     const move = (event: PointerEvent) => {
+      if (event.pointerType === "pen") penSeenAtRef.current = performance.now();
+      if (event.pointerType === "touch" && touchesRef.current.has(event.pointerId)) {
+        touchesRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      }
+      const gesture = gestureRef.current;
+      if (gesture && event.pointerType === "touch" && gesture.ids.has(event.pointerId)) {
+        gesture.ids.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        const points = Array.from(gesture.ids.values());
+        if (points.length >= 2) {
+          const mid = {
+            x: (points[0].x + points[1].x) / 2,
+            y: (points[0].y + points[1].y) / 2,
+          };
+          const dist = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+          container.scrollLeft -= mid.x - gesture.mid.x;
+          container.scrollTop -= mid.y - gesture.mid.y;
+          if (gesture.dist > 24 && dist > 24 && Math.abs(dist / gesture.dist - 1) > 0.02) {
+            onPinchZoom?.(dist / gesture.dist, mid);
+            gesture.dist = dist;
+          }
+          gesture.mid = mid;
+        }
+        event.preventDefault();
+        return;
+      }
       noteTapMove(event);
       const pan = panRef.current;
       if (pan && pan.id === event.pointerId) {
@@ -939,9 +1065,27 @@ export function InkLayer(props: InkLayerProps) {
       const coalesced = typeof event.getCoalescedEvents === "function" ? event.getCoalescedEvents() : [];
       if (coalesced.length > 1) {
         for (const sample of coalesced) addSample(sample);
-        return;
+      } else {
+        addSample(event);
       }
-      addSample(event);
+      // One predicted sample ahead for the wet stroke only.
+      const predicted =
+        typeof event.getPredictedEvents === "function" ? event.getPredictedEvents() : [];
+      const next = predicted[predicted.length - 1];
+      const box = drawing.current;
+      if (next && box && draftRef.current) {
+        const page = pages.find((candidate) => candidate.page === box.page);
+        if (page) {
+          const rect = page.element.getBoundingClientRect();
+          predictedRef.current = {
+            u: (next.clientX - rect.left) / rect.width,
+            v: (next.clientY - rect.top) / rect.height,
+          };
+          scheduleWet();
+        }
+      } else {
+        predictedRef.current = null;
+      }
     };
 
     const addSample = (event: PointerEvent) => {
@@ -956,14 +1100,7 @@ export function InkLayer(props: InkLayerProps) {
       const rect = page.element.getBoundingClientRect();
       const u = (event.clientX - rect.left) / rect.width;
       const v = (event.clientY - rect.top) / rect.height;
-      // A simulated stroke follows the hand's speed, and every pointer event
-      // advances it, including the ones too close together to keep: velocity is
-      // a property of the movement, not of the samples we store. A pen that
-      // reports its own pressure is never simulated.
-      if (box.velocity) {
-        box.velocity = velocityPressure(box.velocity, event.clientX, event.clientY, event.timeStamp, box.nib);
-      }
-      const samplePressure = box.velocity ? box.velocity.pressure : event.pressure || 0.5;
+      const samplePressure = event.pressure || 0.5;
 
       if (tool === "eraser") {
         eraseAt(page.page, { x: u, y: v }, page.width);
@@ -1005,16 +1142,16 @@ export function InkLayer(props: InkLayerProps) {
       }
       const lastX = current.points[current.points.length - 2];
       const lastY = current.points[current.points.length - 1];
-      // One sample per CSS pixel of travel is already finer than the eye;
-      // more than that is bytes for nothing.
-      if (Math.hypot(u - lastX, v - lastY) < 0.0025) return;
+      // About half a CSS pixel of travel: denser than that is bytes for
+      // nothing, sparser is what made curves come out as chords.
+      if (Math.hypot(u - lastX, v - lastY) < 0.0012) return;
       const next: InkMark = {
         ...current,
         points: [...current.points, u, v],
-        pressures: pressure ? [...(current.pressures ?? []), samplePressure] : [],
-        speeds: [...(current.speeds ?? []), box.velocity ? 0 : speedOf(event, u, v)],
-        tilts: tilt ? [...(current.tilts ?? []), altitudeOf(event)] : [],
-        azimuths: tilt ? [...(current.azimuths ?? []), azimuthOf(event)] : [],
+        pressures: [...(current.pressures ?? []), samplePressure],
+        speeds: [...(current.speeds ?? []), speedOf(event, u, v)],
+        tilts: [...(current.tilts ?? []), altitudeOf(event)],
+        azimuths: [...(current.azimuths ?? []), azimuthOf(event)],
       };
       draftRef.current = next;
       scheduleWet();
@@ -1033,6 +1170,16 @@ export function InkLayer(props: InkLayerProps) {
     };
 
     const up = (event: PointerEvent) => {
+      predictedRef.current = null;
+      if (event.pointerType === "touch") touchesRef.current.delete(event.pointerId);
+      const gesture = gestureRef.current;
+      if (gesture && event.pointerType === "touch" && gesture.ids.has(event.pointerId)) {
+        gesture.ids.delete(event.pointerId);
+        if (gesture.ids.size < 2) gestureRef.current = null;
+        if (event.type === "pointercancel") tapRef.current = null;
+        else if (noteTapUp(event) === "undo") onUndoTap?.();
+        return;
+      }
       if (event.type === "pointercancel") tapRef.current = null;
       else if (!drawing.current && noteTapUp(event) === "undo") onUndoTap?.();
       if (panRef.current && panRef.current.id === event.pointerId) panRef.current = null;
@@ -1163,7 +1310,7 @@ export function InkLayer(props: InkLayerProps) {
       container.removeEventListener("pointerup", up);
       container.removeEventListener("pointercancel", up);
     };
-  }, [container, active, tool, colour, weight, opacity, nibAngle, fingerDraws, marks, highlights, onMarks, onHighlights, pages, onSelection, eraseAt, onUndoTap]);
+  }, [container, active, tool, colour, weight, opacity, nibAngle, onPinchZoom, marks, highlights, onMarks, onHighlights, pages, onSelection, eraseAt, onUndoTap]);
 
   // Removing a selection: the Delete key on a keyboard, and the same action
   // handed up so a touch device has a way to do it too.

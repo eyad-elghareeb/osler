@@ -3,21 +3,16 @@
 import type { ReactNode } from "react";
 
 /**
- * The artwork for one tool in the mark-up bar.
+ * The PDF reader's icon set, drawn from scratch for this surface.
  *
- * Each tool is one vector drawing, inlined here so its tip can take the ink
- * colour: the tip path is filled with `currentColor` and the slot hands it the
- * armed colour through CSS, which an <img> could not do. Everything else in a
- * drawing keeps its own material. Gradient ids are prefixed per tool so all
- * eight can sit on one page without colliding.
- *
- * Two ways to draw the same artwork:
- *
- *  - `tray` is the tool standing in the bar. It is drawn at its full length,
- *    anchored by its tip, and the bar's own edge cuts its foot off, so a row of
- *    tools reads as held in a tray rather than as seven small icons.
- *  - otherwise the tool is drawn complete at `size`, which is what the armed
- *    copy that rises out of the bar uses.
+ * One grid (24), one stroke (1.8), round caps and joins everywhere, so a
+ * pen, an eraser and a zoom button read as one family at any size and in
+ * either theme. Colour comes from `currentColor`; the one accent in a
+ * drawing (the pen's ink, the marker's band) takes `--osler-ink`, which
+ * the bar sets to the armed colour, so the tool in the hand shows the ink
+ * it will lay down. No gradients, no materials, no emoji: the previous
+ * tray of shaded pens read as clip-art next to Osler's flat chrome and
+ * each tool was a different visual weight.
  */
 
 export type ToolName =
@@ -32,345 +27,204 @@ export type ToolName =
   | "text"
   | "pencil";
 
-type Art = { box: string; w: number; h: number; body: ReactNode };
+export type ReaderIconName =
+  | ToolName
+  | "undo"
+  | "plus"
+  | "minus"
+  | "more"
+  | "check"
+  | "marks"
+  | "outline"
+  | "pages"
+  | "search"
+  | "fit"
+  | "close"
+  | "back"
+  | "download"
+  | "external"
+  | "chevron-up"
+  | "chevron-down"
+  | "minimise"
+  | "expand";
 
-/** Every drawing is laid out as fractions of its own length and width, so the
- *  shapes can be compared with the reference bar number for number: 0 is the
- *  tip, 1 is the foot, and a width of 1 is the widest point of the tool. */
-const TIP_Y = 0.35;
-const TIP_L = 15.65;
-const ART_W = 5.3;
-const py = (f: number) => +(TIP_Y + f * TIP_L).toFixed(3);
-const px = (half: number) => +(ART_W / 2 - half).toFixed(3);
-const px2 = (half: number) => +(ART_W / 2 + half).toFixed(3);
-const halfW = (f: number) => (f * ART_W) / 2;
+const INK = "var(--osler-ink, currentColor)";
 
-/** A tapered barrel through the given [length, width] points, flat at both ends. */
-function taper(points: Array<[number, number]>) {
-  const first = points[0];
-  const last = points[points.length - 1];
-  const left = [`M${px(halfW(first[1]))} ${py(first[0])}`];
-  for (const p of points.slice(1)) left.push(`L${px(halfW(p[1]))} ${py(p[0])}`);
-  const right = [`L${px2(halfW(last[1]))} ${py(last[0])}`];
-  for (const p of points.slice(0, -1).reverse()) right.push(`L${px2(halfW(p[1]))} ${py(p[0])}`);
-  return [...left, ...right, "Z"].join(" ");
-}
-
-/** A nib: a narrow column that opens in the first few pixels and then runs
- *  nearly parallel before it meets the neck. A triangle here reads as a cap
- *  sitting on a cone, which is exactly what the reference does not do. */
-function nib(points: Array<[number, number]>) {
-  return taper(points);
-}
-
-/** A flat blade: the chisel and the highlighter tips, cut on a slant. */
-function tipBlade(from: number, to: number, topWidth: number, bottomWidth: number) {
-  return `M${px(halfW(topWidth))} ${py(from + (to - from) * 0.28)} L${px2(halfW(topWidth))} ${py(from)} L${px2(halfW(bottomWidth))} ${py(to)} L${px(halfW(bottomWidth))} ${py(to)} Z`;
-}
-
-/** A flat tip cut on a slant: the reference's chisel and highlighter blades both
- *  run up to one corner rather than ending in a level edge. */
-function blade(from: number, to: number, topWidth: number, bottomWidth: number, slant: number) {
-  return [
-    `M${px(halfW(topWidth))} ${py(from) + slant}`,
-    `L${px2(halfW(topWidth))} ${py(from)}`,
-    `L${px2(halfW(bottomWidth))} ${py(to)}`,
-    `L${px(halfW(bottomWidth))} ${py(to)}`,
-    "Z",
-  ].join(" ");
-}
-
-/** The band round the barrel: it takes the barrel's width at its top and bottom
- *  edges and bulges slightly in between, with the ends rounded off, so it reads
- *  as a ring round the pen rather than a painted stripe. */
-function bandPath(from: number, to: number, topWidth: number, bottomWidth: number) {
-  const y0 = py(from);
-  const y1 = py(to);
-  // The ring sits inside the barrel's own edge rather than on it, and its ends
-  // are rounded, so it reads as a band round the pen and not as a stripe painted
-  // across it.
-  const w = Math.max(0.05, Math.min(topWidth, bottomWidth) - 0.04);
-  const half = halfW(w);
-  const l = px(half);
-  const r = px2(half);
-  const rad = Math.min((y1 - y0) * 0.34, half * 1.6);
-  return [
-    `M${l} ${y0 + rad}`,
-    `Q${l} ${y0} ${l + rad} ${y0}`,
-    `L${r - rad} ${y0}`,
-    `Q${r} ${y0} ${r} ${y0 + rad}`,
-    `L${r} ${y1 - rad}`,
-    `Q${r} ${y1} ${r - rad} ${y1}`,
-    `L${l + rad} ${y1}`,
-    `Q${l} ${y1} ${l} ${y1 - rad}`,
-    "Z",
-  ].join(" ");
-}
-
-/** The material every pen is cut from: a dark barrel with a soft sheen down the
- *  left, and a band that takes the ink colour with a little roundness on it so
- *  it reads as a ring round the barrel rather than a painted stripe. */
-function penDefs(id: string, w: number, bandFrom = 0.62, bandTo = 1) {
-  return (
+/** Stroke-only drawings; accents opt into fill explicitly. */
+const ART: Record<ReaderIconName, ReactNode> = {
+  // A fountain nib on the diagonal, ink pooled at the tip, and the line
+  // it just drew underneath.
+  pen: (
     <>
-      <linearGradient id={`${id}-body`} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2={w} y2="0">
-        <stop offset="0" stopColor="#4c4c56" />
-        <stop offset="0.09" stopColor="#33333a" />
-        <stop offset="0.42" stopColor="#24242a" />
-        <stop offset="0.76" stopColor="#1b1b20" />
-        <stop offset="0.96" stopColor="#131318" />
-        <stop offset="1" stopColor="#26262c" />
-      </linearGradient>
-      <linearGradient id={`${id}-sheen`} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2={w * 0.62} y2="0">
-        <stop offset="0" stopColor="#ffffff" stopOpacity="0.26" />
-        <stop offset="0.14" stopColor="#ffffff" stopOpacity="0.10" />
-        <stop offset="0.42" stopColor="#ffffff" stopOpacity="0.02" />
-        <stop offset="1" stopColor="#000000" stopOpacity="0.18" />
-      </linearGradient>
-      <linearGradient id={`${id}-band`} gradientUnits="userSpaceOnUse" x1="0" y1={py(bandFrom)} x2="0" y2={py(bandTo)}>
-        <stop offset="0" stopColor="#ffffff" stopOpacity="0.26" />
-        <stop offset="0.30" stopColor="#ffffff" stopOpacity="0.02" />
-        <stop offset="0.72" stopColor="#000000" stopOpacity="0.06" />
-        <stop offset="1" stopColor="#000000" stopOpacity="0.26" />
-      </linearGradient>
+      <path d="M14.5 3.5l6 6L11 19l-4.6 1.1L7.5 15.5z" />
+      <path d="M12.8 5.2l6 6" />
+      <circle cx="10.6" cy="13.4" r="1.15" fill={INK} stroke="none" />
+      <path d="M4 21.2c2.8-1 5.6-1 8.4 0" stroke={INK} />
     </>
-  );
-}
-
-/** The technical pen is the one tool that is not a plain taper: a long needle
- *  that narrows to a collar, then a barrel that flares out under it. The neck is
- *  what makes it read as a technical pen rather than a slim cone. */
-const MONO_NEEDLE: Array<[number, number]> = [[0, 0.02], [0.04, 0.12], [0.10, 0.140], [0.32, 0.103], [0.52, 0.066]];
-const MONO_BARREL: Array<[number, number]> = [[0.52, 0.066], [0.60, 0.20], [0.68, 0.34], [0.75, 0.45], [0.81, 0.52]];
-
-const ART: Record<ToolName, Art> = {
-  pen: {
-    box: "0 0 5.3 16",
-    w: 5.3,
-    h: 16.0,
-    body: (
-      <>
-        <defs>{penDefs("pen", 5.3, 0.56, 0.66)}</defs>
-        <path d={nib([[0, 0.02], [0.04, 0.17], [0.10, 0.25]])} fill="currentColor" />
-        <path d={nib([[0, 0.02], [0.04, 0.17], [0.10, 0.25]])} fill="url(#pen-sheen)" />
-        <path d={taper([[0.10, 0.25], [0.13, 0.09], [0.18, 0.075], [0.30, 0.075], [0.34, 0.22], [0.39, 0.52], [0.44, 0.60], [0.49, 0.68], [0.53, 0.78], [0.56, 0.88]])} fill="url(#pen-body)" />
-        <path d={taper([[0.10, 0.25], [0.13, 0.09], [0.18, 0.075], [0.30, 0.075], [0.34, 0.22], [0.39, 0.52], [0.44, 0.60], [0.49, 0.68], [0.53, 0.78], [0.56, 0.88]])} fill="url(#pen-sheen)" />
-        <path d={bandPath(0.56, 0.66, 0.88, 0.90)} fill="currentColor" />
-        <path d={bandPath(0.56, 0.66, 0.88, 0.90)} fill="url(#pen-band)" />
-        <path d={taper([[0.65, 0.74], [1.0, 0.74]])} fill="url(#pen-body)" />
-      </>
-    ),
-  },
-  chisel: {
-    box: "0 0 5.3 16",
-    w: 5.3,
-    h: 16.0,
-    body: (
-      <>
-        <defs>{penDefs("chisel", 5.3, 0.75, 0.95)}</defs>
-        <path d={blade(0.0, 0.16, 0.13, 0.26, 0.30)} fill="currentColor" />
-        <path d={blade(0.0, 0.16, 0.13, 0.26, 0.30)} fill="url(#chisel-sheen)" />
-        <path d={taper([[0.16, 0.26], [0.24, 0.28], [0.35, 0.30], [0.46, 0.33], [0.58, 0.40], [0.68, 0.52], [0.75, 0.66]])} fill="url(#chisel-body)" />
-        <path d={taper([[0.16, 0.26], [0.24, 0.28], [0.35, 0.30], [0.46, 0.33], [0.58, 0.40], [0.68, 0.52], [0.75, 0.66]])} fill="url(#chisel-sheen)" />
-        <path d={bandPath(0.75, 0.95, 0.66, 0.70)} fill="currentColor" />
-        <path d={bandPath(0.75, 0.95, 0.66, 0.70)} fill="url(#chisel-band)" />
-        <path d={taper([[0.95, 0.88], [1.0, 0.88]])} fill="url(#chisel-body)" />
-      </>
-    ),
-  },
-  mono: {
-    box: "0 0 5.3 16",
-    w: 5.3,
-    h: 16.0,
-    body: (
-      <>
-        <defs>{penDefs("mono", 5.3, 0.81, 1.0)}</defs>
-        <path d={taper(MONO_NEEDLE)} fill="currentColor" />
-        <path d={taper(MONO_NEEDLE)} fill="url(#mono-sheen)" />
-        <path d={taper(MONO_BARREL)} fill="url(#mono-body)" />
-        <path d={taper(MONO_BARREL)} fill="url(#mono-sheen)" />
-        <path d={bandPath(0.81, 1.0, 0.52, 0.56)} fill="currentColor" />
-        <path d={bandPath(0.81, 1.0, 0.52, 0.56)} fill="url(#mono-band)" />
-      </>
-    ),
-  },
-  marker: {
-    box: "0 0 5.3 16",
-    w: 5.3,
-    h: 16.0,
-    body: (
-      <>
-        <defs>{penDefs("marker", 5.3, 0.75, 1.0)}</defs>
-        <path d={blade(0.0, 0.25, 0.28, 0.52, 0.50)} fill="currentColor" />
-        <path d={blade(0.0, 0.25, 0.28, 0.52, 0.50)} fill="url(#marker-sheen)" />
-        <path d={taper([[0.25, 0.52], [0.38, 0.44], [0.52, 0.42], [0.62, 0.50], [0.70, 0.62], [0.75, 0.72]])} fill="url(#marker-body)" />
-        <path d={taper([[0.25, 0.52], [0.38, 0.44], [0.52, 0.42], [0.62, 0.50], [0.70, 0.62], [0.75, 0.72]])} fill="url(#marker-sheen)" />
-        <path d={bandPath(0.75, 1.0, 0.72, 0.76)} fill="currentColor" />
-        <path d={bandPath(0.75, 1.0, 0.72, 0.76)} fill="url(#marker-band)" />
-      </>
-    ),
-  },
-  pencil: {
-    box: "0 0 5.3 16",
-    w: 5.3,
-    h: 16.0,
-    body: (
-      <>
-        <defs>{penDefs("pencil", 5.3, 0.72, 0.88)}</defs>
-        <path d={nib([[0, 0.01], [0.04, 0.18], [0.13, 0.20]])} fill="#111115" />
-        <path d={taper([[0.13, 0.20], [0.26, 0.52]])} fill="#43434c" />
-        <path d={taper([[0.13, 0.20], [0.26, 0.52]])} fill="url(#pencil-sheen)" />
-        <path d={taper([[0.26, 0.52], [0.34, 0.52]])} fill="url(#pencil-body)" />
-        <path d={taper([[0.34, 0.52], [1.0, 0.58]])} fill="url(#pencil-body)" />
-        <path d={taper([[0.34, 0.52], [1.0, 0.58]])} fill="url(#pencil-sheen)" />
-        <path d={bandPath(0.72, 0.88, 0.57, 0.57)} fill="currentColor" />
-        <path d={bandPath(0.72, 0.88, 0.57, 0.57)} fill="url(#pencil-band)" />
-      </>
-    ),
-  },
-  eraser: {
-    box: "0 0 10.5 13.5",
-    w: 10.5,
-    h: 13.5,
-    body: (
-      <>
-<g stroke="currentColor" strokeWidth="1.1" fill="none" strokeLinecap="round">
-    <rect x="0.55" y="0.55" width="9.4" height="12.4" rx="1.6"/>
-    <path d="M0.55 8.4 L9.95 8.4"/>
-  </g>
-      </>
-    ),
-  },
-  lasso: {
-    box: "0 0 10.5 13.5",
-    w: 10.5,
-    h: 13.5,
-    body: (
-      <>
-<g stroke="currentColor" strokeWidth="1.1" fill="none" strokeLinecap="round">
-    <ellipse cx="5.25" cy="4.0" rx="4.7" ry="3.45"/>
-    <path d="M7.6 7.1 C8.9 8.4 7.9 10.6 8.9 13.5" strokeWidth="0.85"/>
-  </g>
-      </>
-    ),
-  },
-  text: {
-    box: "0 0 10.5 13.5",
-    w: 10.5,
-    h: 13.5,
-    body: (
-      <>
-<g stroke="currentColor" strokeWidth="1.1" fill="none" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M2.15 3.1 L8.35 3.1"/>
-    <path d="M5.25 3.1 L5.25 11.5"/>
-    <path d="M3.75 11.5 L6.75 11.5"/>
-  </g>
-      </>
-    ),
-  },
-  pan: {
-    box: "0 0 10.5 13.5",
-    w: 10.5,
-    h: 13.5,
-    body: (
-      <>
-<g stroke="currentColor" strokeWidth="1.1" fill="none" strokeLinecap="round" strokeLinejoin="round">
-  <path d="M2.15 12.95 L2.15 9.35 C 1.60 9.3 0.90 8.6 1.15 7.9 C 1.40 7.2 2.25 7.25 2.60 7.95 C 2.75 8.2 2.75 8.75 2.75 9.15 L2.15 3.90 C 2.15 2.76 3.90 2.76 3.90 3.90 L3.90 5.90 L5.40 5.90 L5.40 2.90 C 5.40 1.76 7.15 1.76 7.15 2.90 L7.15 6.10 L8.65 6.10 L8.65 3.60 C 8.65 2.46 10.40 2.46 10.40 3.60 L10.40 6.20 L10.40 9.9 C 10.40 11.7 8.50 12.95 7.50 12.95 Z"/>
-</g>
-      </>
-    ),
-  },
-  ruler: {
-    box: "0 0 10.5 13.5",
-    w: 10.5,
-    h: 13.5,
-    body: (
-      <>
-<g stroke="currentColor" fill="none" strokeLinecap="round">
-    <rect x="0.55" y="0.55" width="9.4" height="12.4" rx="1.2" strokeWidth="1.1"/>
-    <path d="M4.65 0.55 L4.65 12.95" strokeWidth="1.1"/>
-    <g strokeWidth="1"><path d="M0.55 2.00 L4.60 2.00"/><path d="M0.55 4.00 L3.10 4.00"/><path d="M0.55 6.00 L4.60 6.00"/><path d="M0.55 8.00 L3.10 8.00"/><path d="M0.55 10.00 L4.60 10.00"/><path d="M0.55 12.00 L3.10 12.00"/></g>
-  </g>
-      </>
-    ),
-  },
+  ),
+  // The same pen, slimmer, for the legacy tools old marks may name.
+  chisel: (
+    <>
+      <path d="M15 3.5l5.5 5.5L11 18.5H6.5V14z" />
+      <path d="M13.2 5.3l5.5 5.5" />
+      <path d="M4 21.2h9" stroke={INK} />
+    </>
+  ),
+  mono: (
+    <>
+      <path d="M16.5 3l4.5 4.5L10 18.5l-4.8 1.3L6.5 15z" />
+      <circle cx="9.4" cy="14.6" r="1" fill={INK} stroke="none" />
+    </>
+  ),
+  pencil: (
+    <>
+      <path d="M14.8 4.2l5 5L9.5 19.5H4.5v-5z" />
+      <path d="M13 6l5 5" />
+      <path d="M4.5 19.5l2.2-2.2" />
+    </>
+  ),
+  // A highlighter: chisel tip, barrel, and the translucent band it lays.
+  marker: (
+    <>
+      <path d="M13.5 3.8l6.7 6.7-5.4 5.4-6.7-6.7z" />
+      <path d="M11 6.3l6.7 6.7" />
+      <path d="M8.1 9.2L4.6 15l3.9 3.9 2.5-3.5" />
+      <path d="M3.5 21.3h10" stroke={INK} strokeWidth="3.2" opacity="0.45" />
+    </>
+  ),
+  // A block eraser, tilted, with the line it is about to take away.
+  eraser: (
+    <>
+      <path d="M7.2 20.5h13.3" />
+      <path d="M5.6 15.6L14.9 4.4a2 2 0 0 1 2.8-.3l2.4 2a2 2 0 0 1 .3 2.8l-6.9 9.6a2 2 0 0 1-1.6.8H8.2a2 2 0 0 1-1.6-.8l-1-1.3a2 2 0 0 1 0-1.6z" />
+      <path d="M9.4 18.5l6.9-9.6" />
+    </>
+  ),
+  lasso: (
+    <>
+      <ellipse cx="10.5" cy="9" rx="7" ry="5.5" strokeDasharray="3.2 2.6" />
+      <path d="M15.5 13.5c2 2.2 1 4.8 2.6 7" />
+    </>
+  ),
+  ruler: (
+    <>
+      <rect x="3" y="8" width="18" height="8" rx="1.6" />
+      <path d="M7 8v3M11 8v4M15 8v3M19 8v4" />
+    </>
+  ),
+  pan: (
+    <>
+      <path d="M8.5 11.5V6a1.6 1.6 0 0 1 3.2 0v4.5V4.8a1.6 1.6 0 0 1 3.2 0v5.7V6a1.6 1.6 0 0 1 3.2 0v6.5c0 4.4-2.6 7.5-6.4 7.5-3 0-4.6-1.4-6.3-4.4L3.7 12c-.5-1 .1-2 1-2.3.8-.2 1.6.2 2.1 1l1.7 2.3" />
+    </>
+  ),
+  // A text box: the T, and the box it will sit in.
+  text: (
+    <>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" strokeDasharray="3.4 2.8" opacity="0.55" />
+      <path d="M8 8.5h8M12 8.5V16M9.8 16h4.4" />
+    </>
+  ),
+  undo: (
+    <>
+      <path d="M8.5 5.5L4.5 9.5l4 4" />
+      <path d="M4.8 9.5H15a4.8 4.8 0 0 1 0 9.6h-4" />
+    </>
+  ),
+  plus: <path d="M12 5v14M5 12h14" />,
+  minus: <path d="M5 12h14" />,
+  more: (
+    <>
+      <circle cx="5" cy="12" r="1.3" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none" />
+      <circle cx="19" cy="12" r="1.3" fill="currentColor" stroke="none" />
+    </>
+  ),
+  check: <path d="M4.5 12.5l5 5L19.5 7" />,
+  marks: (
+    <>
+      <path d="M9 6h11M9 12h11M9 18h11" />
+      <circle cx="4.6" cy="6" r="1.2" fill={INK} stroke="none" />
+      <circle cx="4.6" cy="12" r="1.2" fill={INK} stroke="none" />
+      <circle cx="4.6" cy="18" r="1.2" fill={INK} stroke="none" />
+    </>
+  ),
+  outline: (
+    <>
+      <path d="M8 5.5h12M8 12h12M8 18.5h12" />
+      <path d="M3.8 5.5h.01M3.8 12h.01M3.8 18.5h.01" strokeWidth="2.6" />
+    </>
+  ),
+  pages: (
+    <>
+      <rect x="4" y="4" width="7" height="7" rx="1.8" />
+      <rect x="13" y="4" width="7" height="7" rx="1.8" />
+      <rect x="4" y="13" width="7" height="7" rx="1.8" />
+      <rect x="13" y="13" width="7" height="7" rx="1.8" />
+    </>
+  ),
+  search: (
+    <>
+      <circle cx="10.8" cy="10.8" r="6.3" />
+      <path d="M15.5 15.5L20.5 20.5" />
+    </>
+  ),
+  // Fit-to-width: the page, with arrows meeting its edges.
+  fit: (
+    <>
+      <path d="M9 4.5H6.5A1.5 1.5 0 0 0 5 6v12a1.5 1.5 0 0 0 1.5 1.5H9M15 4.5h2.5A1.5 1.5 0 0 1 19 6v12a1.5 1.5 0 0 1-1.5 1.5H15" />
+      <path d="M8.5 12h7M10.2 9.8L8 12l2.2 2.2M13.8 9.8L16 12l-2.2 2.2" />
+    </>
+  ),
+  close: <path d="M6 6l12 12M18 6L6 18" />,
+  back: <path d="M14.5 5L8 12l6.5 7" />,
+  download: (
+    <>
+      <path d="M12 4v11M7.5 11L12 15.5L16.5 11" />
+      <path d="M4.5 19.5h15" />
+    </>
+  ),
+  external: (
+    <>
+      <path d="M10 5H6.5A1.5 1.5 0 0 0 5 6.5v11A1.5 1.5 0 0 0 6.5 19h11a1.5 1.5 0 0 0 1.5-1.5V14" />
+      <path d="M13.5 4.5H19.5v6M19.2 4.8L11.5 12.5" />
+    </>
+  ),
+  "chevron-up": <path d="M5.5 14.5L12 8l6.5 6.5" />,
+  "chevron-down": <path d="M5.5 9.5L12 16l6.5-6.5" />,
+  minimise: <path d="M5.5 9.5L12 16l6.5-6.5" />,
+  expand: <path d="M5.5 14.5L12 8l6.5 6.5" />,
 };
 
-/** How long a tool is drawn standing in the bar, in CSS pixels. Longer than the
- *  bar is tall: the bar crops it, which is what makes the row read as a tray. */
-export const TRAY_LENGTH = 76;
-/** The height of one slot in the bar. */
-export const ROW_HEIGHT = 34;
-/** How far a standing tool is lifted above its slot, so its tip sits just under
- *  the bar's top edge and its foot just above the bottom one, as in the
- *  reference: the whole tool is on show rather than cropped by the bar. */
-export const TRAY_TOP = -6.5;
-
-/** The design height the drawings are cut against: the pens and the pencil are
- *  26 units tall, and the flat tools are cut to a fraction of that in their own
- *  viewBoxes, so every drawing is scaled by its own height rather than sharing
- *  one length. */
-const ROW_UNIT = 26;
-
-/** How long the icon tools are drawn: a step shorter than the pens, so the
- *  group on the right of the tray reads as a different kind of control. */
-export const ICON_TRAY_LENGTH = 46;
-
-/** How wide a tool stands in the tray at a given drawn length. Read from the
- *  drawing's own viewBox, so a re-cut drawing with a bigger tip or a slimmer
- *  body sizes itself. */
-export function toolSlotWidthAt(name: ToolName, length: number) {
-  const art = ART[name];
-  return (art.w * length) / ROW_UNIT;
+export function ReaderIcon({
+  name,
+  size = 22,
+  className,
+}: {
+  name: ReaderIconName;
+  size?: number;
+  className?: string;
+}) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden
+      focusable="false"
+    >
+      {ART[name]}
+    </svg>
+  );
 }
 
-export function ToolArt({
-  name,
-  size = 26,
-  tray = false,
-  trayLength = TRAY_LENGTH,
-}: {
-  name: ToolName;
-  size?: number;
-  tray?: boolean;
-  /** How long the tool is drawn where it stands in the tray. */
-  trayLength?: number;
-}) {
-  const art = ART[name];
-  const length = ((tray ? trayLength : size) * art.h) / ROW_UNIT;
-  const width = (length * art.w) / art.h;
-  // A long tool stands on the bar's floor with its tip up and the bar crops its
-  // foot. A drawing shorter than the row is whole, so it sits centred in it.
-  const standing = tray && length > ROW_HEIGHT;
-  return (
-    <span
-      className="osler-tool-slot"
-      aria-hidden
-      style={{
-        width: tray ? width : size,
-        height: size,
-        position: tray ? "relative" : undefined,
-        overflow: tray ? "visible" : undefined,
-        // The tip paths are filled with currentColor: this is where the armed
-        // ink colour reaches them.
-        color: "var(--osler-ink)",
-      }}
-    >
-      <svg
-        viewBox={art.box}
-        width={width}
-        height={length}
-        fill="none"
-        style={
-          !tray
-            ? { display: "block" }
-            : standing
-              ? { position: "absolute", top: TRAY_TOP, left: "50%", transform: "translateX(-50%)", display: "block" }
-              : { position: "absolute", top: "50%", left: "50%", transform: "translate(-50%, -50%)", display: "block" }
-        }
-      >
-        {art.body}
-      </svg>
-    </span>
-  );
+/** The tool in the bar, at the bar's one icon size. Kept as its own name
+ *  because the bar thinks in tools, not icons. */
+export function ToolArt({ name, size = 22 }: { name: ToolName; size?: number }) {
+  return <ReaderIcon name={name} size={size} />;
 }

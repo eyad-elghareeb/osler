@@ -17,7 +17,7 @@
 
 import * as React from "react";
 import { m as Motion } from "framer-motion";
-import { ArrowLeft, ChevronRight, Download, ExternalLink, FileText, Folder, Loader2 } from "lucide-react";
+import { ArrowLeft, ChevronRight, FileText, Folder, Loader2 } from "lucide-react";
 import {
   articlesFromManifestTree,
   loadPdfContent,
@@ -37,7 +37,6 @@ import { ctxLinkAttrs, syncUrlParam } from "@/lib/osler/deep-link";
 import { NavigationStack } from "./navigation-stack";
 import { PdfViewer } from "./pdf-viewer";
 import { ContentCacheButton } from "./content-cache-button";
-import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { contentFileUrl } from "@/lib/osler/content-url";
 import { ContentUnavailableState, EmptyState, HubSkeleton, PageHeader, StaleTreeBanner } from "./ui-primitives";
@@ -523,7 +522,10 @@ function ShelfCard({
   );
 }
 
-/** The open PDF: a back bar that names the document, then the reader itself. */
+/** The open PDF: the reader itself, full height. There is no header bar
+ *  above it any more — back, title, download and open ride in the
+ *  reader's floating chrome, and the reader hides the app's main bar
+ *  while it is open, so the page gets the whole screen. */
 export function PdfReaderLayer({
   title,
   filePath,
@@ -540,74 +542,16 @@ export function PdfReaderLayer({
   /** A drawing tool is in the hand: the swipe-back gesture stands down. */
   onDrawingChange?: (drawing: boolean) => void;
 }) {
-  const { t } = useI18n();
-  // The bar leaves on the way down and comes back on the way up, through the
-  // same shared controller the Q-Bank hub header and the app bar use: one
-  // gesture decides for all of them, so the reader never hides on its own
-  // rhythm. reservePx is the bar's own height, which is the layout the page
-  // gets back when it collapses.
-  const headerHidden = useHideOnScroll(filePath, { reservePx: 56 });
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
-      {/* Collapsed with a grid row rather than a Motion height tween: animating
-          height between "auto" and 0 needs a measured pixel value, and with
-          "auto" Motion left the bar at its full height while the class said it
-          was hidden - the bar never actually left. A 1fr -> 0fr row animates
-          with no measurement and collapses to exactly nothing. */}
-      <header
-        className={cn(
-          "grid shrink-0 grid-rows-[1fr] transition-[grid-template-rows] duration-200 ease-out border-b border-border bg-background [contain:layout_paint] safe-pt",
-          // The hairline goes with the bar: a 1px border left at the top edge
-          // over the document reads as a bar that half-hid.
-          headerHidden && "pointer-events-none grid-rows-[0fr] border-b-0",
-        )}
-      >
-        <div className="min-h-0 overflow-hidden">
-        {/* One row: where you are, and the two ways to the file itself. The
-            folder line and the offline-cache button that used to sit here were
-            both repeats of what the shelf already says. */}
-        <div className="mx-auto flex w-full max-w-7xl items-center gap-2 px-4 pb-2 pt-3 md:px-6 md:pt-4 lg:px-8">
-          <button
-            onClick={onBack}
-            aria-label={t("pdfs.reader.back")}
-            title={t("pdfs.reader.back")}
-            className="osler-icon-btn flex size-9 shrink-0 items-center justify-center"
-          >
-            <ArrowLeft className="size-4 rtl-flip-x" />
-          </button>
-          <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" title={title}>
-            <bdi>{title}</bdi>
-          </h2>
-          <div className="flex shrink-0 items-center gap-1">
-            <a
-              href={url}
-              download
-              className="osler-icon-btn flex size-9 items-center justify-center"
-              title={t("library.pdfDownload")}
-              aria-label={t("library.pdfDownload")}
-            >
-              <Download className="size-4" />
-            </a>
-            <a
-              href={url}
-              target="_blank"
-              rel="noreferrer"
-              className="osler-icon-btn flex size-9 items-center justify-center"
-              title={t("library.pdfOpen")}
-              aria-label={t("library.pdfOpen")}
-            >
-              <ExternalLink className="size-4" />
-            </a>
-          </div>
-        </div>
-        </div>
-      </header>
       <PdfViewer
         url={url}
         title={title}
         startPage={startPage}
         sourcePath={filePath}
         onDrawingChange={onDrawingChange}
+        onBack={onBack}
+        showFileActions
       />
     </div>
   );

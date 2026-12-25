@@ -32,12 +32,17 @@ export function PdfViewer({
   startPage,
   sourcePath,
   onDrawingChange,
+  onBack,
+  showFileActions,
 }: {
   url: string;
   title: string;
   startPage?: number;
   sourcePath?: string;
   onDrawingChange?: (drawing: boolean) => void;
+  /** Carried by the reader's floating chrome; the host needs no header. */
+  onBack?: () => void;
+  showFileActions?: boolean;
 }) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
@@ -57,6 +62,8 @@ export function PdfViewer({
         sourcePath={sourcePath}
         onFailed={() => setFailedFor(url)}
         onDrawingChange={onDrawingChange}
+        onBack={onBack}
+        showFileActions={showFileActions}
       />
     );
   }

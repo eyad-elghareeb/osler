@@ -46,7 +46,8 @@ const ok = (value, label) => {
 
 // ── fitting the page to the space ───────────────────────────────────────────
 const a4 = { width: 595, height: 842 };
-eq(S.fitScale(a4, 627), 1, "a viewport exactly the page width plus padding fits at 100%");
+eq(S.fitScale(a4, 607), 1, "a viewport exactly the page width plus padding fits at 100%");
+eq(S.FIT_PADDING, 12, "fit keeps 6px a side and no more: width belongs to the document");
 ok(S.fitScale(a4, 400) < 1, "a narrower viewport scales the page down");
 ok(S.fitScale(a4, 1200) > 1, "a wider viewport scales the page up");
 ok(
@@ -138,19 +139,24 @@ for (const [name, source] of [["annotations-bar", bar], ["marks-panel", marksPan
 }
 ok(/BAR_MATERIAL/.test(bar) && /bg-popover/.test(bar),
   "the bar's material is the semantic popover surface, so it follows the theme");
-ok(/aria-haspopup="menu"/.test(bar) && /setMenu\(menu === "add"/.test(bar) && /setMenu\(menu === "more"/.test(bar),
-  "add and more both open a menu instead of doing nothing");
+ok(/aria-haspopup="menu"/.test(bar) && /setMenu\(\(was\) => !was\)/.test(bar),
+  "more opens a menu instead of doing nothing");
+ok(/const TOOLS: ToolName\[\] = \["pen", "marker", "eraser", "text"\]/.test(bar),
+  "the bar carries pen, highlighter, eraser and text, and nothing else");
+ok(!/onRedo|canRedo|Redo2/.test(bar), "undo only: no redo in the bar");
+ok(!/fingerDraws|Fingerprint/.test(bar), "no finger-writing toggle: an armed tool owns the touch");
+ok(/type="color"/.test(bar) && /BAR_COLOURS\.map/.test(bar),
+  "preset colours plus a custom picker");
 ok(/onToggleMarks/.test(bar) && /onToggleMarks=/.test(reader),
-  "the add menu reaches the marks list");
+  "the more menu reaches the marks list");
 ok(!/aria-label=\{c\.id\}/.test(bar) && /labels\.colours\[c\.id\]/.test(bar),
   "colour dots are named from the dictionary, never by raw id");
 ok(/type="color"/.test(bar), "the colour row ends in a custom colour picker");
-ok(/rtl:-translate-x-4/.test(bar), "the switch knob travels towards the inline end in RTL");
 ok(/--osler-float-bottom/.test(bar),
   "docked at the bottom, the bar floats above the phone tab capsule");
 ok(/role="toolbar"/.test(bar) && /labels\.toolbar/.test(bar),
   "the toolbar is named as a toolbar, not as the pen");
-for (const key of ["toolbar", "add", "customColour", "colour.ink", "search"]) {
+for (const key of ["toolbar", "customColour", "colour.ink", "search", "scrollHint"]) {
   for (const lang of ["en", "ar"]) {
     ok(read(`src/lib/osler/i18n/${lang}.ts`).includes(`"pdf.reader.${key}"`),
       `pdf.reader.${key} ships in ${lang}`);
@@ -163,3 +169,4 @@ if (failures.length) {
   process.exit(1);
 }
 console.log("test:pdf-reader - ok");
+
