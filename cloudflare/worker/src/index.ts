@@ -252,6 +252,7 @@ import { TOKENS_PER_ANSWER, allowanceForPlan, billingEnabled, grantEntitlement, 
 import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortOf, hostSetOf, mayMintForCohort, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
 import { normalizeCohortId, normalizeSemesterId, pathWithoutCohort, scopeFromPath, staffScope } from "./cohort-context";
 import { planCohortSwitch, planSemesterSet } from "./me-scope";
+import { createSemesterRequest, readMySemesterChoices } from "./semester-requests";
 import { REVIEW_BATCH_MAX, applyReviewBatch, parseReviewItem, type ReviewRequestItem } from "./reviews";
 import { ATTEMPT_BATCH_MAX, MIN_PEER_SET, applyAttemptBatch, parseAttemptItem, percentileFor, readScoreBuckets, type AttemptItemInput } from "./attempts";
 import { clearAnnouncementsRouteMemo, exportAccess, findExportTwin, parseAnnouncementInput, parseExportRequest, planAnnouncementPlacement, readAnnouncementsMemoised } from "./announcements";
@@ -4751,6 +4752,15 @@ export default {
       // This is what the student's cohort switcher renders; it grants
       // nothing by itself (the seam re-checks membership on every
       // request, and PUT below only moves the pointer among these rows).
+      //
+      // Each membership also carries its `semesters`: the choices inside
+      // that cohort for the one cohort→semester menu — `open` ones the
+      // seam already lets them read, `requestable` ones they may ask
+      // for (with their latest request's status), home flagged. The
+      // top level names the active cohort+semester (what this session
+      // is reading) and the home cohort+semester (where enrolment put
+      // them; approval never moves it). All additive: the membership
+      // rows keep every field they had.
       if (request.method === "GET" && url.pathname === "/v1/me/cohorts") {
         const session = await requireUser(request, env, ctx);
         if (!session) return json({ error: "Authentication required" }, 401, origin, log);
@@ -4759,7 +4769,73 @@ export default {
         const active = session.activeCohortId && memberships.some((m) => m.cohortId === session.activeCohortId)
           ? session.activeCohortId
           : memberships.find((m) => m.isPrimary)?.cohortId ?? memberships[0]?.cohortId ?? null;
-        return json({ memberships, activeCohortId: active }, 200, origin, log);
+        const homeSemesterId = session.user.semester_id ? session.user.semester_id : null;
+        const choices = await readMySemesterChoices(env.DB, {
+          userId: session.user.id,
+          memberships,
+          homeSemesterId,
+        });
+        const primary = memberships.find((m) => m.isPrimary) ?? memberships[0] ?? null;
+        const activeMembership = memberships.find((m) => m.cohortId === active) ?? null;
+        // The semester this request resolved to, when it resolved inside
+        // the active cohort (a `/c/<cohort>/s/<semester>/` read); else
+        // the active membership's own pointer, then the home pointer
+        // when it belongs to the active cohort.
+        const activeSemesterId =
+          scope.ok && scope.kind === "scoped" && scope.cohortId === active
+            ? scope.semesterId
+            : activeMembership?.semesterId ??
+              (activeMembership?.isPrimary ? homeSemesterId : null);
+        return json({
+          memberships: memberships.map((m) => ({ ...m, semesters: choices.get(m.cohortId) ?? [] })),
+          activeCohortId: active,
+          activeSemesterId,
+          homeCohortId: primary?.cohortId ?? null,
+          homeSemesterId: primary?.semesterId ?? homeSemesterId,
+        }, 200, origin, log);
+      }
+
+      // POST /v1/me/semester-request — ask staff to open a semester of a
+      // cohort this student already belongs to. The ask grants nothing;
+      // approval (Access panel) writes the history row that opens the
+      // content, without moving the student's home cohort/semester.
+      // Idempotent while pending, so a double press or a retry answers
+      // with the standing request instead of queueing a second one.
+      if (request.method === "POST" && url.pathname === "/v1/me/semester-request") {
+        const session = await requireUser(request, env, ctx);
+        if (!session) return json({ error: "Authentication required" }, 401, origin, log);
+        // A queue a human works through: the same deliberate
+        // self-service budget as the cohort/semester pointer writes.
+        if (!rateLimitUser(session.user.id, "account:mutation")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        const body = await readJson(request).catch(() => null);
+        const cohortId = normalizeCohortId(body?.cohortId);
+        if (!cohortId) return json({ error: "Invalid batch", code: "cohort_unknown" }, 400, origin, log);
+        const semesterId = normalizeSemesterId(body?.semesterId);
+        if (!semesterId) return json({ error: "Invalid semester", code: "semester_unknown" }, 400, origin, log);
+        const result = await createSemesterRequest(env.DB, {
+          userId: session.user.id,
+          cohortId,
+          semesterId,
+          homeSemesterId: session.user.semester_id ? session.user.semester_id : null,
+          nowMs: now(),
+          newId: () => id(),
+        });
+        switch (result.kind) {
+          case "created":
+            return json({ ok: true, status: "pending", requestId: result.requestId, cohortId, semesterId, createdAt: result.createdAt }, 201, origin, log);
+          case "already_pending":
+            return json({ ok: true, status: "pending", requestId: result.requestId, cohortId, semesterId, createdAt: result.createdAt, alreadyPending: true }, 200, origin, log);
+          case "already_open":
+            return json({ ok: true, status: "open", cohortId, semesterId, alreadyOpen: true }, 200, origin, log);
+          case "not_a_member":
+            return json({ error: "You are not a member of that batch", code: "not_a_member" }, 403, origin, log);
+          case "cohort_archived":
+            return json({ error: "That batch is archived", code: "cohort_archived" }, 403, origin, log);
+          case "semester_unknown":
+            return json({ error: "No such semester in that batch", code: "semester_unknown" }, 404, origin, log);
+          case "too_many_pending":
+            return json({ error: "Too many pending semester requests", code: "too_many_pending_requests" }, 429, origin, log);
+        }
       }
 
       if (request.method === "PUT" && url.pathname === "/v1/me/cohort") {

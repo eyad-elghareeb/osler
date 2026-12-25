@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Check, Copy, KeyRound, Loader2, Mail, ShieldAlert, ShieldCheck, X } from "lucide-react";
+import { Check, Copy, GraduationCap, KeyRound, Loader2, Mail, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,6 +10,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { dateLocale } from "@/lib/osler/i18n";
 import { EmptyState, LoadingState } from "@/components/osler/ui-primitives";
 import { useToast } from "@/hooks/use-toast";
+import { haptic } from "@/lib/osler/native";
 import {
   adminApi,
   errText,
@@ -17,13 +18,16 @@ import {
   type AdminAccessRequest,
   type AdminCohort,
   type AdminInvite,
+  type AdminSemesterRequest,
 } from "@/components/osler/admin/admin-api";
 
 /**
  * Invite-only mode, the admin surface.
  *
- * Two lists and one form: the keys that exist (mint, revoke), and the people
- * asking for one (approve, deny). The mode itself is a config value, not a
+ * Three lists and one form: the students asking for another semester's
+ * content to be opened (approve, reject — approval opens content only, it
+ * never moves the student), the keys that exist (mint, revoke), and the
+ * people asking for one (approve, deny). The mode itself is a config value, not a
  * switch here — turning it on changes who can join the instance, so it stays
  * with the rest of the instance config and this panel only reports what the
  * dry run says about it.
@@ -117,6 +121,8 @@ export function AccessPanel() {
   const [preview, setPreview] = React.useState<AdminAccessPreview | null>(null);
   const [invites, setInvites] = React.useState<AdminInvite[]>([]);
   const [requests, setRequests] = React.useState<AdminAccessRequest[]>([]);
+  const [semesterRequests, setSemesterRequests] = React.useState<AdminSemesterRequest[]>([]);
+  const [semesterError, setSemesterError] = React.useState<string | null>(null);
   const [mintedCode, setMintedCode] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState<string | null>(null);
   const [showHistory, setShowHistory] = React.useState(false);
@@ -129,6 +135,25 @@ export function AccessPanel() {
   const [expiresInDays, setExpiresInDays] = React.useState("");
   const [note, setNote] = React.useState("");
 
+  // The semester queue loads on its own: a Worker that predates the route
+  // (or a scoped read that fails) must not take the whole access panel down
+  // with it — the section reports its own error with a retry instead. The
+  // Worker scopes the list to the caller's batches; render what it returns.
+  // `silent` is the post-decision refresh, where the optimistic list is
+  // already right and a failed re-read should not replace it with an error.
+  const loadSemesterRequests = React.useCallback(async (silent = false): Promise<boolean> => {
+    try {
+      const result = await adminApi.listSemesterRequests();
+      setSemesterRequests(result.requests.filter((request) => request.status === "pending"));
+      setSemesterError(null);
+      return true;
+    } catch (e) {
+      console.error("admin action failed", e);
+      if (!silent) setSemesterError(errText(e));
+      return false;
+    }
+  }, []);
+
   const load = React.useCallback(async () => {
     setError(null);
     try {
@@ -139,6 +164,7 @@ export function AccessPanel() {
         // The registry drives the batch/semester pickers; an older worker
         // without it leaves the free-text cohort field as the fallback.
         adminApi.cohorts().catch(() => null),
+        loadSemesterRequests(),
       ]);
       setPreview(p);
       setInvites(i.invites ?? []);
@@ -153,7 +179,7 @@ export function AccessPanel() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [loadSemesterRequests]);
 
   React.useEffect(() => {
     void load();
@@ -214,6 +240,42 @@ export function AccessPanel() {
       setBusy(null);
     }
   }, [load, toast]);
+
+  // Same direct approve/deny the access queue uses — no confirm step. The
+  // row leaves optimistically and comes back in place if the Worker refuses,
+  // so a double-click or a stale row cannot silently lose a request.
+  const decideSemesterRequest = React.useCallback(async (request: AdminSemesterRequest, decision: "approve" | "reject") => {
+    if (busy?.startsWith(`semester:${request.id}:`)) return;
+    const index = semesterRequests.findIndex((row) => row.id === request.id);
+    setBusy(`semester:${request.id}:${decision}`);
+    setSemesterRequests((prev) => prev.filter((row) => row.id !== request.id));
+    try {
+      if (decision === "approve") await adminApi.approveSemesterRequest(request.id);
+      else await adminApi.rejectSemesterRequest(request.id);
+      haptic("success");
+      toast({
+        title: t(decision === "approve"
+          ? "admin.access.semesterRequests.approvedToast"
+          : "admin.access.semesterRequests.rejectedToast"),
+      });
+      void loadSemesterRequests(true);
+    } catch (e) {
+      console.error("admin action failed", e);
+      setSemesterRequests((prev) => {
+        if (prev.some((row) => row.id === request.id)) return prev;
+        const at = Math.min(Math.max(index, 0), prev.length);
+        return [...prev.slice(0, at), request, ...prev.slice(at)];
+      });
+      haptic("error");
+      toast({
+        title: t("admin.access.semesterRequests.errorToast"),
+        description: errText(e),
+        variant: "destructive",
+      });
+    } finally {
+      setBusy(null);
+    }
+  }, [busy, semesterRequests, loadSemesterRequests, t, toast]);
 
   const nowMs = Date.now();
   const visibleRequests = showHistory ? requests : requests.filter((r) => r.status === "pending");
@@ -282,6 +344,113 @@ export function AccessPanel() {
       </section>
 
       {mintedCode ? <CodeCard code={mintedCode} onDismiss={() => setMintedCode(null)} /> : null}
+
+      {/* Semester-open requests: approving opens that semester's content for
+          the student only — it does not move them. The list is whatever the
+          Worker scoped to this admin; no client-side filtering by cohort. */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="text-sm font-semibold">{t("admin.access.semesterRequests.title")}</h3>
+          {semesterRequests.length > 0 ? (
+            <Badge
+              variant="outline"
+              className="border-warning/30 bg-warning-soft text-warning tabular-nums"
+              aria-label={t("admin.access.semesterRequests.pendingCount", { n: semesterRequests.length })}
+            >
+              {semesterRequests.length}
+            </Badge>
+          ) : null}
+        </div>
+        <p className="text-sm text-muted-foreground">{t("admin.access.semesterRequests.hint")}</p>
+        {semesterError ? (
+          <EmptyState
+            icon={ShieldAlert}
+            title={t("admin.access.semesterRequests.loadError")}
+            description={semesterError}
+            actions={(
+              <Button
+                variant="outline"
+                className="h-11 sm:h-10"
+                onClick={() => void loadSemesterRequests().then((ok) => {
+                  if (!ok) {
+                    haptic("error");
+                    toast({ title: t("admin.access.semesterRequests.loadError"), variant: "destructive" });
+                  }
+                })}
+              >
+                {t("admin.access.retry")}
+              </Button>
+            )}
+          />
+        ) : semesterRequests.length === 0 ? (
+          <EmptyState
+            icon={GraduationCap}
+            title={t("admin.access.semesterRequests.empty")}
+            description={t("admin.access.semesterRequests.emptyHint")}
+          />
+        ) : (
+          <ul className="space-y-2">
+            {semesterRequests.map((request) => {
+              const student = request.displayName ?? request.username ?? request.email ?? request.userId ?? "—";
+              const secondary = [request.username, request.email]
+                .filter((value): value is string => Boolean(value) && value !== student)
+                .join(" · ");
+              const cohort = request.cohortLabel
+                ?? registry.find((row) => row.id === request.cohortId)?.label
+                ?? request.cohortId;
+              const semester = request.semesterLabel
+                ?? registry.flatMap((row) => row.semesters).find((row) => row.id === request.semesterId)?.label
+                ?? request.semesterSlug
+                ?? request.semesterId;
+              const target = [cohort, semester].filter(Boolean).join(" · ");
+              const rowBusy = busy?.startsWith(`semester:${request.id}:`) ?? false;
+              return (
+                <li key={request.id} className="rounded-lg border border-border p-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium">{student}</p>
+                      {secondary ? (
+                        <p className="text-xs text-muted-foreground" dir="ltr" style={{ unicodeBidi: "isolate" }}>{secondary}</p>
+                      ) : null}
+                      {target ? <p className="mt-1 text-sm">{target}</p> : null}
+                      {request.createdAt ? (
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {t("admin.access.semesterRequests.requested", { date: formatDate(request.createdAt, lang) })}
+                        </p>
+                      ) : null}
+                    </div>
+                    <div className="flex w-full gap-2 sm:w-auto">
+                      <Button
+                        size="sm"
+                        className="h-11 flex-1 gap-1.5 sm:h-8 sm:flex-none"
+                        onClick={() => void decideSemesterRequest(request, "approve")}
+                        disabled={rowBusy}
+                      >
+                        {busy === `semester:${request.id}:approve`
+                          ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                          : <Check className="h-3.5 w-3.5" aria-hidden />}
+                        {t("admin.access.approve")}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-11 flex-1 gap-1.5 sm:h-8 sm:flex-none"
+                        onClick={() => void decideSemesterRequest(request, "reject")}
+                        disabled={rowBusy}
+                      >
+                        {busy === `semester:${request.id}:reject`
+                          ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                          : null}
+                        {t("admin.access.semesterRequests.reject")}
+                      </Button>
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
 
       {/* Mint */}
       <section className="space-y-3">

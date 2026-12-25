@@ -555,7 +555,13 @@ export type BankQuestionInput = {
 // read. Mutations that move a count (approve/reject/submit, ticket
 // update/delete) invalidate the cache and notify the shell, so the badge
 // refreshes immediately rather than at the next navigation.
-export interface AdminBadges { pendingCount: number; openTicketCount: number }
+export interface AdminBadges {
+  pendingCount: number;
+  openTicketCount: number;
+  /** Pending semester-open requests in the caller's scope. Absent on a
+   *  Worker that predates the semester-request queue. */
+  semesterRequests?: number;
+}
 export const ADMIN_BADGES_TTL_MS = 45_000;
 export const ADMIN_BADGES_STALE_EVENT = "osler:admin-badges-stale";
 let badgesCache: { at: number; value: AdminBadges } | null = null;
@@ -585,7 +591,7 @@ function fetchAdminBadges(force: boolean): Promise<AdminBadges> {
         req<{ items: unknown[] }>("/v1/admin/content/pending"),
         req<{ openCount: number }>("/v1/admin/tickets?page=1&status=open"),
       ]);
-      return { pendingCount: pending.items.length, openTicketCount: tickets.openCount };
+      return { pendingCount: pending.items.length, openTicketCount: tickets.openCount, semesterRequests: 0 };
     })
     .then((value) => {
       badgesCache = { at: Date.now(), value };
@@ -593,6 +599,55 @@ function fetchAdminBadges(force: boolean): Promise<AdminBadges> {
     })
     .finally(() => { badgesInFlight = null; });
   return badgesInFlight;
+}
+
+/** The semester-request queue, normalized: the Worker answers the access
+ *  queue in snake_case and the cohort registry in camelCase, so this read
+ *  accepts either spelling (and either envelope) and hands the panel one
+ *  shape. Labels are optional — the panel resolves ids against the cohort
+ *  registry it already loaded when the Worker sends ids only. */
+function normalizeSemesterRequests(raw: unknown): AdminSemesterRequest[] {
+  const rows = Array.isArray(raw)
+    ? raw
+    : Array.isArray((raw as { requests?: unknown })?.requests)
+      ? (raw as { requests: unknown[] }).requests
+      : Array.isArray((raw as { items?: unknown })?.items)
+        ? (raw as { items: unknown[] }).items
+        : [];
+  const str = (row: Record<string, unknown>, ...keys: string[]): string | null => {
+    for (const key of keys) {
+      const value = row[key];
+      if (typeof value === "string" && value) return value;
+    }
+    return null;
+  };
+  const num = (row: Record<string, unknown>, ...keys: string[]): number | null => {
+    for (const key of keys) {
+      const value = row[key];
+      if (typeof value === "number" && Number.isFinite(value)) return value;
+    }
+    return null;
+  };
+  return rows.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const row = entry as Record<string, unknown>;
+    const id = str(row, "id");
+    if (!id) return [];
+    return [{
+      id,
+      userId: str(row, "userId", "user_id"),
+      username: str(row, "username"),
+      displayName: str(row, "displayName", "display_name", "name"),
+      email: str(row, "email"),
+      cohortId: str(row, "cohortId", "cohort_id"),
+      cohortLabel: str(row, "cohortLabel", "cohort_label"),
+      semesterId: str(row, "semesterId", "semester_id"),
+      semesterLabel: str(row, "semesterLabel", "semester_label"),
+      semesterSlug: str(row, "semesterSlug", "semester_slug"),
+      status: str(row, "status") ?? "pending",
+      createdAt: num(row, "createdAt", "created_at", "requestedAt", "requested_at"),
+    }];
+  });
 }
 
 export const adminApi = {
@@ -759,6 +814,18 @@ export const adminApi = {
   revokeEntitlement: (id: string) => req<{ ok: boolean }>(`/v1/admin/entitlements/${encodeURIComponent(id)}`, "DELETE"),
   listAccessRequests: (all?: boolean)            => req<{ requests: AdminAccessRequest[] }>(`/v1/admin/access/requests${all ? "?status=all" : ""}`),
   decideAccessRequest: (id: string, decision: "approve" | "deny", target?: { cohortId?: string; semesterId?: string | null }) => req<AdminAccessDecision>("/v1/admin/access/requests/decide", "POST", { id, decision, ...target }),
+
+  // Semester-open requests (scoped admin): a student asks for another
+  // semester's content to be opened for them. The Worker scopes the list to
+  // the caller's batches, so the panel renders exactly what comes back.
+  // Approving opens that semester's content only — it never moves the
+  // student to another cohort or semester.
+  listSemesterRequests: () => req<unknown>("/v1/admin/semester-requests")
+    .then((raw) => ({ requests: normalizeSemesterRequests(raw) })),
+  approveSemesterRequest: (id: string) => req<{ ok: boolean }>(`/v1/admin/semester-requests/${encodeURIComponent(id)}/approve`, "POST", {})
+    .then((r) => { invalidateAdminBadges(); return r; }),
+  rejectSemesterRequest: (id: string) => req<{ ok: boolean }>(`/v1/admin/semester-requests/${encodeURIComponent(id)}/reject`, "POST", {})
+    .then((r) => { invalidateAdminBadges(); return r; }),
 
   // Site config (admin only) — full-envelope reads and writes of
   // `_osler.config.json` in R2. The Worker validates top-level keys and
@@ -2041,6 +2108,24 @@ export interface AdminAccessDecision {
   decision: "approve" | "deny";
   inviteId?: string;
   code?: string;
+}
+
+/** One pending semester-open request, normalized by
+ *  `normalizeSemesterRequests`. Every label is nullable: the panel falls
+ *  back to the cohort registry, then to the raw id. */
+export interface AdminSemesterRequest {
+  id: string;
+  userId: string | null;
+  username: string | null;
+  displayName: string | null;
+  email: string | null;
+  cohortId: string | null;
+  cohortLabel: string | null;
+  semesterId: string | null;
+  semesterLabel: string | null;
+  semesterSlug: string | null;
+  status: string;
+  createdAt: number | null;
 }
 
 /** What GET /v1/admin/health answers. Codes and counts only: no content, no

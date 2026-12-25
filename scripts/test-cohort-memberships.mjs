@@ -31,13 +31,13 @@ const eq = (actual, expected, label) => {
 
 const row = (cohortId, extra = {}) => ({
   cohortId, label: cohortId, kind: "batch", role: "student",
-  isPrimary: false, semesterId: null, status: "active", ...extra,
+  isPrimary: false, semesterId: null, status: "active", semesters: [], ...extra,
 });
 
 // A clean answer passes through untouched.
 eq(
   normalizeMyCohorts({ memberships: [row("batch-61", { isPrimary: true }), row("mrcp", { kind: "group" })], activeCohortId: "mrcp" }),
-  { memberships: [row("batch-61", { isPrimary: true }), row("mrcp", { kind: "group" })], activeCohortId: "mrcp" },
+  { memberships: [row("batch-61", { isPrimary: true }), row("mrcp", { kind: "group" })], activeCohortId: "mrcp", activeSemesterId: null },
   "clean answer unchanged",
 );
 
@@ -79,7 +79,104 @@ eq(
 );
 eq(normalizeMyCohorts(null), null, "null answer is null");
 eq(normalizeMyCohorts({ memberships: null, activeCohortId: null }), null, "null memberships is null");
-eq(normalizeMyCohorts({ memberships: [], activeCohortId: "ghost" }), { memberships: [], activeCohortId: null }, "empty list has no active cohort");
+eq(normalizeMyCohorts({ memberships: [], activeCohortId: "ghost" }), { memberships: [], activeCohortId: null, activeSemesterId: null }, "empty list has no active cohort");
+
+// Semesters: open and requestable rows pass through cleaned — duplicate
+// and id-less rows drop, a nameless semester is named by its id, an
+// unknown request status reads as never-asked, and an approved request
+// opens the semester even when the open flag lags it.
+eq(
+  normalizeMyCohorts({
+    memberships: [row("batch-61", {
+      isPrimary: true,
+      semesterId: "sem-9",
+      semesters: [
+        { id: "sem-9", name: "Semester 9", open: true, requestStatus: "approved" },
+        { id: "sem-10", open: false, requestStatus: "approved" },
+        { id: "sem-11", label: "Semester 11", open: false, requestStatus: "pending" },
+        { id: "sem-12", name: "Semester 12", open: false, requestStatus: "weird" },
+        { id: "sem-9", name: "Duplicate", open: true, requestStatus: "approved" },
+        { name: "No id", open: true },
+        null,
+      ],
+    })],
+    activeCohortId: "batch-61",
+    activeSemesterId: "sem-10",
+  }),
+  {
+    memberships: [row("batch-61", {
+      isPrimary: true,
+      semesterId: "sem-9",
+      semesters: [
+        { id: "sem-9", name: "Semester 9", open: true, requestStatus: "approved" },
+        { id: "sem-10", name: "sem-10", open: true, requestStatus: "approved" },
+        { id: "sem-11", name: "Semester 11", open: false, requestStatus: "pending" },
+        { id: "sem-12", name: "Semester 12", open: false, requestStatus: "none" },
+      ],
+    })],
+    activeCohortId: "batch-61",
+    activeSemesterId: "sem-10",
+  },
+  "semester list is cleaned and an approved request opens its semester",
+);
+
+// A claimed active semester that is closed (or not listed) falls back to
+// the enrolled semester; a pre-semester Worker answer (no list at all)
+// keeps the cohort-only shape the switcher already handled.
+eq(
+  normalizeMyCohorts({
+    memberships: [row("batch-61", {
+      isPrimary: true,
+      semesterId: "sem-9",
+      semesters: [
+        { id: "sem-9", name: "Semester 9", open: true, requestStatus: "approved" },
+        { id: "sem-10", name: "Semester 10", open: false, requestStatus: "pending" },
+      ],
+    })],
+    activeCohortId: "batch-61",
+    activeSemesterId: "sem-10",
+  }).activeSemesterId,
+  "sem-9",
+  "closed claimed active semester falls back to the enrolled semester",
+);
+eq(
+  normalizeMyCohorts({
+    memberships: [{ cohortId: "batch-61", label: "Batch 61", isPrimary: true, semesterId: "sem-9" }],
+    activeCohortId: "batch-61",
+  }),
+  {
+    memberships: [row("batch-61", { label: "Batch 61", isPrimary: true, semesterId: "sem-9" })],
+    activeCohortId: "batch-61",
+    activeSemesterId: "sem-9",
+  },
+  "legacy answer without semesters keeps the cohort-only shape",
+);
+
+// The Worker's own spelling — {label, access, request:{status}} — reads
+// as the same menu state as the flat spelling above.
+eq(
+  normalizeMyCohorts({
+    memberships: [row("batch-61", {
+      isPrimary: true,
+      semesterId: "sem-9",
+      semesters: [
+        { id: "sem-9", slug: "sem-9", label: "Semester 9", status: "active", sortOrder: 9, access: "open", isHome: true, request: null },
+        { id: "sem-10", slug: "sem-10", label: "Semester 10", status: "active", sortOrder: 10, access: "requestable", isHome: false, request: { id: "r1", status: "rejected", createdAt: 1, decidedAt: 2 } },
+        { id: "sem-11", slug: "sem-11", label: "Semester 11", status: "active", sortOrder: 11, access: "requestable", isHome: false, request: null },
+      ],
+    })],
+    activeCohortId: "batch-61",
+    activeSemesterId: "sem-9",
+    homeCohortId: "batch-61",
+    homeSemesterId: "sem-9",
+  }).memberships[0].semesters,
+  [
+    { id: "sem-9", name: "Semester 9", open: true, requestStatus: "none" },
+    { id: "sem-10", name: "Semester 10", open: false, requestStatus: "rejected" },
+    { id: "sem-11", name: "Semester 11", open: false, requestStatus: "none" },
+  ],
+  "Worker semester spelling normalises to the same menu state",
+);
 
 if (failures.length) {
   console.error(`test-cohort-memberships: ${failures.length} failure(s)\n${failures.join("\n")}`);

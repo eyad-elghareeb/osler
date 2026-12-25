@@ -437,7 +437,7 @@ export function answer(route, url, world, role, overrides = {}) {
   // ── Identity ──
   if (path.endsWith("/admin/me")) return jsonBody(route, 200, JSON.stringify(world.meFor(role)));
   // GET /v1/admin/badges -> AdminBadges (admin-api.ts): nav badge counts.
-  if (path.endsWith("/admin/badges")) return jsonBody(route, 200, JSON.stringify({ pendingCount: 0, openTicketCount: 0 }));
+  if (path.endsWith("/admin/badges")) return jsonBody(route, 200, JSON.stringify({ pendingCount: 0, openTicketCount: 0, semesterRequests: 0 }));
   if (path.endsWith("/auth/login") || path.endsWith("/auth/register") || path.endsWith("/auth/refresh")) {
     return jsonBody(route, 200, JSON.stringify(world.sessionFor(role)));
   }
@@ -577,6 +577,12 @@ export function answer(route, url, world, role, overrides = {}) {
   }));
   if (path.endsWith("/admin/curriculum")) return jsonBody(route, 200, JSON.stringify({ items: [], total: 0 }));
   if (path.endsWith("/admin/access/requests")) return jsonBody(route, 200, JSON.stringify({ requests: [], total: 0 }));
+  // GET /v1/admin/semester-requests -> {requests} (admin-api.ts
+  // listSemesterRequests); the access panel's semester queue reads it on
+  // mount, and approve/reject POST to /:id/approve|reject under it.
+  if (path.includes("/admin/semester-requests")) {
+    return jsonBody(route, 200, JSON.stringify(method === "GET" ? { requests: [], total: 0 } : { ok: true }));
+  }
   // The access page reads its preview separately; answering only the request
   // list left the preview on the 404 path and the page logged the failure.
   if (path.endsWith("/admin/access/preview")) {
@@ -948,14 +954,33 @@ export function answer(route, url, world, role, overrides = {}) {
   }
 
   // GET /v1/me/cohorts -> MyCohorts (cloud.ts fetchMyCohorts). One
-  // membership, so the top-bar switcher stays hidden in the suite; the
-  // multi-cohort switcher is covered by the cohort unit tests and the
-  // before/after screenshots on the PR.
+  // membership with one open semester and nothing requestable, so the
+  // top-bar switcher stays hidden in the suite; the grouped
+  // cohort/semester switcher is covered by the cohort unit tests and
+  // the before/after screenshots on the PR.
   if (path.endsWith("/v1/me/cohorts")) {
     return jsonBody(route, 200, JSON.stringify({
-      memberships: [{ cohortId: "default", label: "Default", kind: "batch", role: "student", isPrimary: true, semesterId: null }],
+      memberships: [{
+        cohortId: "default", label: "Default", kind: "batch", role: "student",
+        isPrimary: true, semesterId: "semester-1", status: "active",
+        semesters: [{
+          id: "semester-1", slug: "semester-1", label: "Semester 1", status: "active",
+          sortOrder: 1, access: "open", isHome: true, request: null,
+        }],
+      }],
       activeCohortId: "default",
+      activeSemesterId: "semester-1",
+      homeCohortId: "default",
+      homeSemesterId: "semester-1",
     }));
+  }
+
+  // POST /v1/me/semester-request -> `{ok, status}` (cloud.ts
+  // requestSemesterAccess). The seeded world offers nothing to request,
+  // so no flow sends this; stubbed so a stray call answers like the
+  // Worker instead of failing the apiMisses gate.
+  if (path.endsWith("/v1/me/semester-request")) {
+    return jsonBody(route, 200, JSON.stringify({ ok: true, status: "pending" }));
   }
 
   // GET /v1/me/plan -> StudentPlan (admin-api.ts:1713). `plan: null` means the

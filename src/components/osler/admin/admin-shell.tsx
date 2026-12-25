@@ -90,6 +90,7 @@ function AdminShellInner({ children }: AdminShellProps) {
   const [loading, setLoading] = React.useState(true);
   const [pendingCount, setPendingCount] = React.useState(0);
   const [openTicketCount, setOpenTicketCount] = React.useState(0);
+  const [semesterRequestCount, setSemesterRequestCount] = React.useState(0);
   const [mobileNavOpen, setMobileNavOpen] = React.useState(false);
   const [paletteOpen, setPaletteOpen] = React.useState(false);
 
@@ -185,6 +186,7 @@ function AdminShellInner({ children }: AdminShellProps) {
           if (cancelled) return;
           setPendingCount(r.pendingCount);
           setOpenTicketCount(r.openTicketCount);
+          setSemesterRequestCount(r.semesterRequests ?? 0);
         })
         .catch(() => {});
     };
@@ -285,13 +287,14 @@ function AdminShellInner({ children }: AdminShellProps) {
   // exams...), `content` means the staff-wide content surfaces. The capability
   // comes from /v1/admin/me, so the nav cannot disagree with what the routes
   // will actually allow.
-  // The two entries that carry a count. Kept out of the table because the
+  // The entries that carry a count. Kept out of the table because the
   // counts are state, and the table is constant.
   const nav = buildAdminNav(identity.capabilities, {
     engineEnabled: isEngineEnabled,
     badges: {
       "/admin/review": { count: pendingCount, tone: "warning" },
       "/admin/tickets": { count: openTicketCount, tone: "info" },
+      "/admin/access": { count: semesterRequestCount, tone: "warning" },
     },
   });
   const workItems: NavItemDef[] = nav.work;

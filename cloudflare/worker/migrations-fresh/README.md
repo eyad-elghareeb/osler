@@ -24,6 +24,8 @@ Order matters (later files reference earlier tables):
 | `0005_sync.sql` | `progress_documents` keyed by (user, cohort, kind) |
 | `0006_media.sql` | `media_assets` (R2 or Cloudflare Stream), Stream webhook ledger |
 | `0007_modules.sql` | `module_installs` — the module set this instance was built with, and what it has ever run |
+| `0008_multi_cohort_memberships.sql` | several live memberships per student (fresh half of `migrations/0059`) |
+| `0009_semester_requests.sql` | student asks for a not-yet-open semester; staff approve/reject (fresh half of `migrations/0061`) |
 
 Two rules this chain follows:
 
