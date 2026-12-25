@@ -87,6 +87,8 @@ const SPENT: RateLimitBucket[] = [
   "access:request",
   "qstats_user",
   "analytics_user",
+  "push:test",
+  "push:write",
 ];
 
 describe("rate-limit bucket table", () => {

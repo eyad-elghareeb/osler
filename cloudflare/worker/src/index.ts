@@ -4303,6 +4303,7 @@ export default {
 
       // ── Web Push ──
       if (request.method === "GET" && url.pathname === "/v1/push/config") {
+        if (!rateLimitUser(session.user.id, "student_read_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const prefs = await env.DB.prepare("SELECT content_enabled, review_enabled, reminder_time, timezone FROM push_preferences WHERE user_id = ?").bind(session.user.id).first<any>().catch(() => null);
         const subs = await env.DB.prepare("SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ?").bind(session.user.id).first<any>().catch(() => null);
         return json({ enabled: pushConfigured(env), publicKey: pushConfigured(env) ? env.VAPID_PUBLIC_KEY : null, subscriptions: Number(subs?.n ?? 0), preferences: prefs ? { contentEnabled: !!prefs.content_enabled, reviewEnabled: !!prefs.review_enabled, reminderTime: prefs.reminder_time, timezone: prefs.timezone } : null }, 200, origin, log);
@@ -4328,6 +4329,7 @@ export default {
         return json({ ok: true }, 200, origin, log);
       }
       if (request.method === "DELETE" && url.pathname === "/v1/push/subscriptions") {
+        if (!rateLimitUser(session.user.id, "push:write")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const body = await readBodyOrNull(request);
         const endpoint = typeof body?.endpoint === "string" ? body.endpoint.slice(0, 1024) : "";
         if (endpoint) await env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?").bind(session.user.id, endpoint).run();
@@ -4335,6 +4337,11 @@ export default {
         return json({ ok: true }, 200, origin, log);
       }
       if (request.method === "PUT" && url.pathname === "/v1/push/preferences") {
+        // Without VAPID keys the feature is off: refuse before the
+        // write, or the client's hourly due-count report spends a D1
+        // row per student forever on instances that never send a push.
+        if (!pushConfigured(env)) return json({ error: "Push notifications are not configured on this instance" }, 503, origin, log);
+        if (!rateLimitUser(session.user.id, "push:write")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         // Partial updates: a field that is absent keeps its stored

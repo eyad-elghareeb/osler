@@ -60,4 +60,5 @@ Web Push for iPhone/iPad, Android, and desktop. Two events only:
 
 Without VAPID keys the feature is off and every surface says so
 plainly: the settings section shows "not set up on this instance
-yet" and the subscribe/test routes return 503.
+yet" and the subscribe/test/preferences routes return 503 (so the
+client's hourly due-count report writes no D1 rows either).

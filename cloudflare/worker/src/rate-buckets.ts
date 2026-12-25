@@ -223,6 +223,12 @@ export const RATE_LIMIT_MAX = {
   // A test push spends a push-service round trip per device; five a
   // minute is plenty to prove delivery and stops a notification loop.
   "push:test": 5,
+  // Push preference saves (incl. the hourly due-count report) and
+  // subscription deletes each write a D1 row. They were unmetered, so
+  // one signed-in account could loop PUT /v1/push/preferences and
+  // spend the instance's whole daily D1 write budget; twelve a minute
+  // is far above a settings page plus an hourly report.
+  "push:write": 12,
   "gemini:proxy:ip": 60,
   "gemini:live": 60,
   "gemini:live:ip": 60,

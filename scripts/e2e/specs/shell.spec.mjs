@@ -108,7 +108,12 @@ export const shellSpec = {
         if (!(await panel.count())) throw new Error("the search opened no panel");
         const rows = panel.locator("button[data-idx]");
         const optionRows = panel.getByRole("option");
-        const result = (await rows.count()) ? rows.first() : optionRows.first();
+        // Ranking is not the contract here: a video lecture can outrank
+        // the fixture question for "cardio" (and did, after the search
+        // ranking round). Click the row that names the fixture hit the
+        // assertion below checks for, wherever it ranks.
+        const fixtureRow = rows.filter({ hasText: /UI Fixture|which artery supplies/i }).first();
+        const result = (await fixtureRow.count()) ? fixtureRow : (await rows.count()) ? rows.first() : optionRows.first();
         if (!(await result.count())) {
           const shown = await panel.evaluate((root) =>
             [...root.querySelectorAll("button")].map((b) => (b.textContent || "").replace(/\s+/g, " ").trim().slice(0, 30)).filter(Boolean).slice(0, 12),

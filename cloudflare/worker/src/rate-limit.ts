@@ -80,6 +80,9 @@ export const PLAN_FIXED_BUCKETS = new Set<RateLimitBucket>([
   "gemini:proxy",
   "gemini:proxy:ip",
   "push:test",
+  // A D1-write ceiling, not capacity: a paid plan must not widen how
+  // fast one account can burn rows through preference saves.
+  "push:write",
   "gemini:live",
   "gemini:live:ip",
   // OAuth client registration, authorize and token exchange mint
