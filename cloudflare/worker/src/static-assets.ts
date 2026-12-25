@@ -3,7 +3,7 @@
  * this same Worker, so an instance is one deployment and one origin instead
  * of a Pages project plus a Worker.
  *
- * Two things the asset layer cannot do on its own live here.
+ * Three things the asset layer cannot do on its own live here.
  *
  * 1. The RSC dot-path rewrite. Next's static export writes route payloads to
  *    `/<seg>/__next.<hash>/<seg>.txt` (slash) but the client prefetches
@@ -12,12 +12,24 @@
  *    here the Worker is invoked precisely because no asset matched, which is
  *    exactly the dot-path case.
  *
- * 2. A real 404. The export ships `404.html`; a navigation to a path that
+ * 2. The cohort shell. Batch and semester ids are instance data, so only
+ *    `/c/shared` (and `/c/shared/s/shared`) is prerendered; a navigation to
+ *    any other `/c/<batch>` — which is where the cohort switcher lands the
+ *    student — matches no asset. The old `/c/*` rule in `public/_redirects`
+ *    was meant to serve the shell there, but Cloudflare rejects it as an
+ *    infinite loop (the destination matches the source), so the rule never
+ *    shipped and switching cohorts landed on Page Not Found. The placeholder
+ *    rules in `_redirects` now cover Pages; this handler covers the Worker,
+ *    whose asset layer runs `_redirects` only for requests the Worker does
+ *    not handle — and a scoped navigation is one it must answer itself,
+ *    before the scope seam can refuse it as an unknown route.
+ *
+ * 3. A real 404. The export ships `404.html`; a navigation to a path that
  *    does not exist gets that page with a 404 status, while API and XHR
  *    misses keep the JSON body the client already understands.
  *
- * Both are no-ops when `ASSETS` is not bound, so an instance that still hosts
- * the frontend on Pages behaves exactly as before.
+ * All three are no-ops when `ASSETS` is not bound, so an instance that still
+ * hosts the frontend on Pages behaves exactly as before.
  */
 
 /**
@@ -79,6 +91,66 @@ export async function handleRscAssetRequest(request: Request, env: StaticAssetEn
   // Visible in `curl -I` and in the instance's logs, so a rewrite can be told
   // apart from a plain asset hit without reading code.
   headers.set("x-osler-rsc-rewrite", "1");
+  return new Response(asset.body, { status: asset.status, headers });
+}
+
+/**
+ * Map a scoped home (or its own RSC payload) onto the prerendered `shared`
+ * shell, or null when the path is not one of those.
+ *
+ *   /c/<batch>[/]                       → /c/shared/
+ *   /c/<batch>/s/<semester>[/]          → /c/shared/s/shared/
+ *   /c/<batch>/index.txt                → /c/shared/index.txt
+ *   /c/<batch>/__next.<…>.txt           → /c/shared/__next.<…>.txt
+ *
+ * Only the shell itself maps. Everything else under a scope — `/v1/…` above
+ * all — is the API's, and the seam decides it; the shell grants nothing, the
+ * URL asks and `scopePrefix()` on the client reads the real batch/semester
+ * back out of the address bar. The prerendered `shared` paths return null:
+ * the asset layer serves those itself, so reaching the Worker with one is a
+ * miss that should stay a miss.
+ */
+export function cohortShellPath(pathname: string): string | null {
+  const match = /^\/c\/([^/]+)(?:\/s\/([^/]+))?(\/.*)?$/.exec(pathname);
+  if (!match) return null;
+  const [, batch, semester, rest] = match;
+  if (batch === "shared" && (semester === undefined || semester === "shared")) return null;
+  const shell = semester === undefined ? "/c/shared" : "/c/shared/s/shared";
+  if (rest === undefined || rest === "/") return `${shell}/`;
+  if (rest === "/index.txt") return `${shell}/index.txt`;
+  // The export writes the shell's payloads as flat files beside its
+  // index.html (`__next.!KGFwcCk.c.$d$batch.__PAGE__.txt`), so the payload
+  // name carries across unchanged — only the scope segments swap.
+  if (rest.startsWith("/__next.") && rest.endsWith(".txt") && !rest.slice(1).includes("/")) {
+    return `${shell}${rest}`;
+  }
+  return null;
+}
+
+/**
+ * Serve the cohort shell at the scoped address the student navigated to.
+ *
+ * Returns null when the path is not a scoped home, when there is no asset
+ * store, or when the shell is not there either — the caller then continues
+ * to its normal handling, so a deploy without a build still ends in the
+ * honest 404 rather than a fabricated page.
+ */
+export async function handleCohortShellRequest(request: Request, env: StaticAssetEnv): Promise<Response | null> {
+  if (request.method !== "GET" && request.method !== "HEAD") return null;
+  if (!env.ASSETS) return null;
+  const url = new URL(request.url);
+  const target = cohortShellPath(url.pathname);
+  if (!target) return null;
+  const assetUrl = new URL(target + url.search, url.origin);
+  const asset = await env.ASSETS.fetch(new Request(assetUrl.toString(), request));
+  if (!asset.ok) return null;
+  const headers = new Headers(asset.headers);
+  // The shell is the app: revalidate like every other page payload, never
+  // cache blind, because its content changes with the build.
+  headers.set("cache-control", "public, max-age=0, must-revalidate");
+  // Visible in `curl -I` and in the instance's logs, so a shell serve can be
+  // told apart from a plain asset hit without reading code.
+  headers.set("x-osler-cohort-shell", "1");
   return new Response(asset.body, { status: asset.status, headers });
 }
 

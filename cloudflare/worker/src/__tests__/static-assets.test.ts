@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { handleRscAssetRequest, rscDotToSlashPath, serveNotFoundPage } from "../static-assets";
+import { cohortShellPath, handleCohortShellRequest, handleRscAssetRequest, rscDotToSlashPath, serveNotFoundPage } from "../static-assets";
 
-// Worker-only hosting means this Worker serves the static export, so two
+// Worker-only hosting means this Worker serves the static export, so three
 // things that used to be Cloudflare's job are now code: rewriting the RSC
-// dot-path the client prefetches onto the slash-path the export wrote, and
-// answering a missing page with the export's own 404. Both are tested here
+// dot-path the client prefetches onto the slash-path the export wrote,
+// serving the prerendered cohort shell under any batch/semester scope, and
+// answering a missing page with the export's own 404. All are tested here
 // against a stub asset store, because the real one needs a Next build.
 
 /** Minimal stand-in for the ASSETS binding: serves exactly the given paths. */
@@ -131,5 +132,97 @@ describe("serveNotFoundPage", () => {
   it("does nothing without an assets binding (Pages-hosted instances)", async () => {
     const response = await serveNotFoundPage(new Request("https://osler.example/nope/", { headers: { accept: "text/html" } }), {});
     expect(response).toBeNull();
+  });
+});
+
+describe("cohortShellPath", () => {
+  it("maps any batch home onto the prerendered shared shell", () => {
+    // Switching cohorts hard-navigates to /c/<batch>/; only c/shared is
+    // prerendered, so without this mapping the navigation is a 404.
+    expect(cohortShellPath("/c/default/")).toBe("/c/shared/");
+    expect(cohortShellPath("/c/2027")).toBe("/c/shared/");
+    expect(cohortShellPath("/c/mrcp/")).toBe("/c/shared/");
+  });
+
+  it("maps any semester home onto the prerendered shared semester shell", () => {
+    expect(cohortShellPath("/c/default/s/sem-9/")).toBe("/c/shared/s/shared/");
+    expect(cohortShellPath("/c/2027/s/7")).toBe("/c/shared/s/shared/");
+  });
+
+  it("maps the shell's own RSC payloads, keeping the payload name", () => {
+    expect(cohortShellPath("/c/default/index.txt")).toBe("/c/shared/index.txt");
+    expect(cohortShellPath("/c/default/__next._tree.txt")).toBe("/c/shared/__next._tree.txt");
+    expect(cohortShellPath("/c/default/s/sem-9/__next._full.txt")).toBe("/c/shared/s/shared/__next._full.txt");
+    // Payload files are flat beside the shell's index.html, so the name
+    // carries across unchanged; only the scope segments swap.
+    expect(cohortShellPath("/c/default/__next.!KGFwcCk.c.$d$batch.__PAGE__.txt")).toBe(
+      "/c/shared/__next.!KGFwcCk.c.$d$batch.__PAGE__.txt",
+    );
+  });
+
+  it("leaves the API and everything else under a scope alone", () => {
+    for (const pathname of [
+      "/c/default/v1/health",
+      "/c/default/s/sem-9/v1/content/qbank/x.json",
+      "/c/default/qbank/",
+      "/c/",
+      "/c",
+      "/qbank/",
+      "/",
+    ]) {
+      expect(cohortShellPath(pathname)).toBeNull();
+    }
+  });
+
+  it("leaves the prerendered shared shell to the asset layer", () => {
+    expect(cohortShellPath("/c/shared/")).toBeNull();
+    expect(cohortShellPath("/c/shared/s/shared/")).toBeNull();
+  });
+});
+
+describe("handleCohortShellRequest", () => {
+  it("serves the shared shell at the scoped address, revalidating", async () => {
+    const assets = stubAssets({ "/c/shared/": "<h1>dashboard</h1>" });
+    const response = await handleCohortShellRequest(
+      new Request("https://osler.example/c/default/", { headers: { accept: "text/html" } }),
+      { ASSETS: assets.binding },
+    );
+    expect(response).not.toBeNull();
+    expect(response!.status).toBe(200);
+    expect(await response!.text()).toBe("<h1>dashboard</h1>");
+    expect(response!.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
+    expect(response!.headers.get("x-osler-cohort-shell")).toBe("1");
+    expect(assets.calls).toEqual(["/c/shared/"]);
+  });
+
+  it("serves the semester shell for a semester scope", async () => {
+    const assets = stubAssets({ "/c/shared/s/shared/": "<h1>semester</h1>" });
+    const response = await handleCohortShellRequest(
+      new Request("https://osler.example/c/default/s/sem-10/"),
+      { ASSETS: assets.binding },
+    );
+    expect(response!.status).toBe(200);
+    expect(assets.calls).toEqual(["/c/shared/s/shared/"]);
+  });
+
+  it("stays out of the way when the shell is missing too", async () => {
+    const assets = stubAssets({});
+    const response = await handleCohortShellRequest(new Request("https://osler.example/c/default/"), { ASSETS: assets.binding });
+    expect(response).toBeNull();
+  });
+
+  it("does nothing without an assets binding (Pages-hosted instances)", async () => {
+    const response = await handleCohortShellRequest(new Request("https://osler.example/c/default/"), {});
+    expect(response).toBeNull();
+  });
+
+  it("only answers GET and HEAD", async () => {
+    const assets = stubAssets({ "/c/shared/": "<h1>dashboard</h1>" });
+    const response = await handleCohortShellRequest(
+      new Request("https://osler.example/c/default/", { method: "POST" }),
+      { ASSETS: assets.binding },
+    );
+    expect(response).toBeNull();
+    expect(assets.calls).toEqual([]);
   });
 });

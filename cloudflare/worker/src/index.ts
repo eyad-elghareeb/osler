@@ -81,7 +81,7 @@ import { SYNC_KINDS, RETIRED_SYNC_KINDS, mergeKind, gzipString, gunzipBytes, gun
 import { instanceHealth } from "./instance-health";
 import { reportExamsSchemaDrift } from "./exams-schema";
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
-import { handleRscAssetRequest, serveNotFoundPage } from "./static-assets";
+import { handleCohortShellRequest, handleRscAssetRequest, serveNotFoundPage } from "./static-assets";
 import { validateContent } from "./content-validation";
 import { contentServeDecision } from "./content-serve";
 import { imageDimensions, imageTooLargeMessage } from "./image-probe";
@@ -1294,8 +1294,14 @@ export default {
     // Worker-only hosting. The asset layer answers every real file before this
     // handler runs, so reaching it means no asset matched — which is the RSC
     // dot-path case Next's client prefetches (dot) but the export writes
-    // (slash). Served before the config checks: a page payload needs no
-    // database, and a half-configured instance should still render its pages.
+    // (slash), or a scoped home (`/c/<batch>/`, where the cohort switcher
+    // lands) whose shell is prerendered only as `/c/shared/`. Both are served
+    // before the config checks and the scope seam: a page shell needs no
+    // database and grants nothing (the seam still decides every API call the
+    // shell makes), and a half-configured instance should still render its
+    // pages. Without the shell serve, switching cohorts was Page Not Found.
+    const cohortShell = await handleCohortShellRequest(request, env);
+    if (cohortShell) return cohortShell;
     const rscAsset = await handleRscAssetRequest(request, env);
     if (rscAsset) return rscAsset;
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(origin) });
