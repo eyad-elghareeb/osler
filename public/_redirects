@@ -35,11 +35,18 @@
 # rejected by Cloudflare as an infinite loop (the destination matches the
 # source), which is how switching cohorts landed on Page Not Found — the
 # rule was dropped at deploy time and no shell was served. A placeholder
-# matches one segment, so the destination's extra segment cannot re-match.
-# On Worker-only hosting the Worker also serves this shell itself
-# (cloudflare/worker/src/static-assets.ts); these rules are the Pages path.
+# matches one segment, so the destination cannot re-match the source.
+#
+# Two shapes were proven invalid against wrangler's own parser locally, so
+# neither is written here: a trailing-slash source (`/c/:batch/ …`) loops
+# once `.html`/`/index` is stripped from the destination, and an
+# `index.html` destination is answered by the asset layer with a 307 to
+# `/c/shared/`, dropping the batch from the address bar. The directory
+# destination below proxies the shell at the scoped address as written.
+# The trailing-slash address itself (`/c/<batch>/`, where the switcher
+# lands) is served by the Worker on Worker-only hosting
+# (cloudflare/worker/src/static-assets.ts); these rules are the Pages path
+# and the no-slash address on both.
 # NOTE: this assumes the export emits c/shared/index.html (trailingSlash).
-/c/:batch/s/:semester /c/shared/s/shared/index.html 200
-/c/:batch/s/:semester/ /c/shared/s/shared/index.html 200
-/c/:batch /c/shared/index.html 200
-/c/:batch/ /c/shared/index.html 200
+/c/:batch/s/:semester /c/shared/s/shared/ 200
+/c/:batch /c/shared/ 200
