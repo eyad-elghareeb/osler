@@ -1,54 +1,47 @@
-# EmbedPDF spike — findings and migration plan
+# EmbedPDF reader — default surface, findings and annotation bridge
 
-Status: spike on branch `spike/embedpdf-viewer`, flag-gated, **not merged to
-`dev`**. Eyad approved evaluating EmbedPDF v3 (`@embedpdf/viewer-react`,
-Apache-2.0) as a possible replacement for the pdf.js reader, with the
-condition that it must read as part of Osler's own interface — Osler theme
-(colours, fonts, radius, dark/light, RTL), toolbars and panels consistent
-with the rest of the page, foreign EmbedPDF elements hidden or recoloured,
-and screenshots proving one piece of interface, not a separate embed.
+Status: **the default PDF reader** on `dev`. Eyad approved the ~8 MB
+first-open cost (7.99 MB WASM, 3.25 MB gzipped, plus worker and viewer JS)
+as the default, with the condition that it reads as part of Osler's own
+interface — Osler theme (colours, fonts, radius, dark/light, RTL), toolbars
+and panels consistent with the rest of the page, foreign EmbedPDF elements
+hidden or recoloured. The spike that proved that (flag-gated `/pdf-spike`
+route, screenshots 1280/390 Arabic/English dark/light) is recorded below;
+the route and flag are gone now that the reader itself ships.
 
-## Verdict
+How it is wired:
 
-**Conditional GO for the next phase; NO-GO for replacing the reader yet.**
+- `src/components/osler/pdf-viewer.tsx` mounts
+  `pdf-reader/embedpdf-reader.tsx` first (dynamic import, so no article
+  page pays for the engine), falls back to the pdf.js reader when EmbedPDF
+  reports an open failure, and to the browser viewer / open-download pair
+  behind that.
+- The WASM and worker land under `/_next/static/`, which the service worker
+  already runtime-caches CacheFirst and `_headers` serves immutable — first
+  open online caches them, later opens work offline. Paid/no-store bytes
+  are never cached by that path (`isNeverStore` in `src/sw.ts`).
+- Marks are Osler records, projected on open and written back on edit
+  through `src/lib/osler/embedpdf-bridge.ts` (tested by
+  `npm run test:embedpdf-bridge`). Identity rides in the annotation name:
+  `osler:<record id>` projected, `osler-new:` stamped on marks created in
+  the reader, so publisher annotations inside a PDF are never stored as
+  the student's. An untouched round-trip writes nothing — no `updatedAt`
+  churn, and ink pressure/tilt that only the stored record holds is not
+  flattened by merely opening the document. Records the bridge cannot
+  represent (blob-backed ink, article anchors) are left untouched.
+- Mark kinds the bridge cannot store (underline/strikeout markup, sticky
+  notes, link creation) and every document-editor feature (signatures,
+  forms, stamps, shapes, print, page editing, tabs) are switched off.
 
-The integration condition is met: the viewer sits in an Osler card under an
-Osler `PageHeader` inside the app shell, its colours/radius/font are aliased
-to Osler tokens (so custom palettes recolour it for free), dark/light follows
-the app's `<html>` class, Arabic is built in and mirrors the bars, and the
-editor features a student reader should not offer (signatures, forms, stamps,
-shapes, opening other documents, tabs, print, page editing) are switched off
-so only View / Annotate remain. Annotate (highlight, draw, ink highlighter,
-text, comment, undo/redo), search with highlighted results, thumbnails and
-the comments panel all work in a real Chromium run, on desktop and on a
-390px phone, in Arabic and English, dark and light.
+Known limits, accepted with the decision: the whole PDF downloads before
+the document opens (no Range streaming — a 47.5 MB fixture arrived in one
+request), and ink drawn in the reader is flat-pressure standard PDF ink;
+existing pressure ink keeps its character in the store and renders at
+uniform width in this reader. Safari/Firefox WASM/CSP behaviour was not
+measured in the spike; the pdf.js fallback covers a reader that will not
+open.
 
-What blocks a straight replacement is not the look, it is the weight and the
-annotation bridge:
-
-1. **7.99 MB of WebAssembly** (3.25 MB gzipped) plus a 1.01 MB worker and
-   ~4.30 MB of viewer JS chunks (uncompressed, chunks containing EmbedPDF
-   code) are fetched the first time the experiment opens. That is a
-   deliberate, flag-gated download today; as the default reader it is a
-   first-open tax every student pays, and it must be precached or
-   runtime-cached by the service worker or offline reading regresses.
-2. **The whole PDF downloads before the document opens.** Measured: a
-   47.5 MB / 120-page scanned fixture was fetched in one request with no
-   `Range` header, all 47,554,894 bytes sent. pdf.js range-loads. On a slow
-   connection a large chapter would wait for the full file.
-3. **Annotations are not wired to Osler's store.** Marks made in the spike
-   live in the viewer's memory and die with the tab. The migration below is
-   designed but not built, and ink fidelity (pressure/tilt/per-point width)
-   does not survive a round trip through standard PDF ink.
-
-So: keep the spike branch, and if Eyad says go, the next phase is (a) mount
-it in the real `/pdfs` reader behind the same flag, (b) build the annotation
-bridge, (c) decide the caching story for the WASM, and only then compare
-against pdf.js with students' real files. Merging this branch to `dev` as-is
-would ship a second reader nobody can reach without the flag and a 8 MB
-asset in every deploy; that is why it stays a branch with a draft PR.
-
-## What was built
+## What the spike built (historical)
 
 - `embedpdf` added to the existing experiment flags
   (`src/lib/osler/experimental.ts`): `?exp=embedpdf` turns it on for one
@@ -128,7 +121,7 @@ Other checks:
   acceptable in the screenshots and fixable via `icons` and tool defaults
   if Eyad wants them closer.
 
-## Annotation migration plan (old marks → EmbedPDF)
+## Annotation migration plan (as designed in the spike, since built)
 
 Osler's marks live in `src/lib/osler/annotations.ts` +
 `annotations-store.ts`: IndexedDB records synced as the `annotations` kind,
@@ -167,7 +160,7 @@ Direction of travel matters more than the table:
    cohort, pdf.js reader kept as fallback until ink fidelity is accepted
    by Eyad on a real pen.
 
-## Open questions for Eyad
+## Open questions from the spike (answered: 8 MB accepted as default)
 
 1. Is an ~8 MB first-open download (3.25 MB gzipped WASM + worker + JS),
    cached after that, acceptable for the default reader — or only as an
