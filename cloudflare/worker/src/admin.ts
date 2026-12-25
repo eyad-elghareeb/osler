@@ -486,7 +486,13 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       if (!parsed.ok) return json({ error: parsed.error, code: parsed.code }, 400, origin, log);
       const grant = parsed.value;
       if (!actor.mayGrant(grant.role, grant.cohortId)) return forbidden();
-      const target = await adminUserRow(env, grant.userId);
+      // The panel names a username; API callers may name the id. Either
+      // resolves to the same row, and the grant always stores the id.
+      let target = await adminUserRow(env, grant.userId);
+      if (!target) {
+        const byName = await env.DB.prepare("SELECT id FROM users WHERE username = ?").bind(grant.userId).first<{ id: string }>().catch(() => null);
+        if (byName) { grant.userId = byName.id; target = await adminUserRow(env, grant.userId); }
+      }
       if (!target) return json({ error: "User not found" }, 404, origin, log);
       if (grant.cohortId) {
         const cohortRow = await env.DB.prepare("SELECT id, status FROM cohorts WHERE id = ?").bind(grant.cohortId).first<{ id: string; status: string }>().catch(() => null);
@@ -496,7 +502,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       const existing = await env.DB.prepare(
         "SELECT id FROM staff_grants WHERE user_id = ? AND role = ? AND revoked_at IS NULL AND ((cohort_id IS NULL AND ? IS NULL) OR cohort_id = ?)",
       ).bind(grant.userId, grant.role, grant.cohortId, grant.cohortId).first<{ id: string }>().catch(() => null);
-      if (existing) return json({ ok: true, id: existing.id, alreadyGranted: true }, 200, origin, log);
+      if (existing) return json({ ok: true, id: existing.id, alreadyGranted: true, grant: grantView({ id: existing.id, user_id: grant.userId, username: target.username, display_name: target.display_name, role: grant.role, cohort_id: grant.cohortId, note: grant.note, granted_at: now() }) }, 200, origin, log);
       const grantId = id();
       await env.DB.prepare(
         "INSERT INTO staff_grants (id, user_id, cohort_id, role, granted_by, granted_at, note) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -514,7 +520,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
         }
       }
       await auditLog(env, session.user.id, "grant_staff", grant.userId, { role: grant.role, cohortId: grant.cohortId, clearedLegacyGlobal: clearedLegacy }, log);
-      return json({ ok: true, id: grantId, clearedLegacyGlobal: clearedLegacy }, 201, origin, log);
+      return json({ ok: true, id: grantId, clearedLegacyGlobal: clearedLegacy, grant: grantView({ id: grantId, user_id: grant.userId, username: target.username, display_name: target.display_name, role: grant.role, cohort_id: grant.cohortId, note: grant.note, granted_at: now() }) }, 201, origin, log);
     }
     const revokeMatch = path.match(/^\/v1\/admin\/staff-grants\/([^/]+)$/);
     if (request.method === "DELETE" && revokeMatch) {

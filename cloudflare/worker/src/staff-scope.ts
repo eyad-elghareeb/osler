@@ -146,7 +146,7 @@ type Parsed<T> = { ok: true; value: T } | { ok: false; error: string; code: stri
  *  content tier — which only an instance admin may mint (mayGrant). */
 export function parseGrantInput(body: unknown): Parsed<GrantInput> {
   const raw = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
-  const userId = typeof raw.userId === "string" ? raw.userId.trim() : "";
+  const userId = (typeof raw.userId === "string" ? raw.userId : typeof raw.username === "string" ? raw.username : "").trim();
   if (!userId || userId.length > 128) return { ok: false, error: "userId is required", code: "grant_user_required" };
   const role = raw.role;
   if (role !== "instance_admin" && role !== "batch_admin" && role !== "content_admin") {
