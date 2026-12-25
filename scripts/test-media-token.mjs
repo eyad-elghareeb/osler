@@ -40,12 +40,18 @@ export function withGuestCredential(url) {
   u.searchParams.set("g", "guest-credential");
   return u.toString();
 }
+// This harness runs on an unscoped page, where every claim covers the scope;
+// the scoped claim rules are pinned by test:cohort-identity against the real
+// module.
+export function credentialCoversScope() { return true; }
 `,
 );
 
 // The module imports "./guest-credential" by relative path, so the stub has to
-// sit next to a copy of the source rather than be aliased.
+// sit next to a copy of the source rather than be aliased. "./scope-path" is
+// the real module: it has no dependencies of its own.
 writeFileSync(path.join(out, "media-token.ts"), readFileSync("src/lib/osler/media-token.ts"));
+writeFileSync(path.join(out, "scope-path.ts"), readFileSync("src/lib/osler/scope-path.ts"));
 const bundle = path.join(out, "media-token.cjs");
 runNpx([
   "esbuild", path.join(out, "media-token.ts"),

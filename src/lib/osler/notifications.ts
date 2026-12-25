@@ -25,6 +25,7 @@ import { readLocal, writeLocal } from "@/lib/osler/local";
 import { getConfig, enabledEngines } from "@/lib/osler/config";
 import { readCloudSession } from "@/lib/osler/cloud";
 import { ensureGuestCredential, contentRequestHeaders } from "@/lib/osler/guest-credential";
+import { scopedPath } from "@/lib/osler/scope-path";
 import { currentContentVersion, onContentVersionChange } from "@/lib/osler/content-version";
 import {
   fetchContentEditEvents,
@@ -399,11 +400,11 @@ export async function fetchNotificationSettings(): Promise<NotificationSettings>
   if (Date.now() < notifSettingsMissingUntil) return { contentAlertsEnabled: true };
   try {
     const rel = NOTIF_SETTINGS_R2_KEY.replace(/^content-files\//, "");
-    let res = await fetch(`${apiUrl}/v1/content/${rel}`, { cache: "no-store", headers: contentRequestHeaders() });
+    let res = await fetch(`${apiUrl}${scopedPath(`/v1/content/${rel}`)}`, { cache: "no-store", headers: contentRequestHeaders() });
     // 401 = no guest credential yet (content is for students only). Mint one
     // and ask again; the announcement feed is best-effort past that.
     if (res.status === 401 && (await ensureGuestCredential(true))) {
-      res = await fetch(`${apiUrl}/v1/content/${rel}`, { cache: "no-store", headers: contentRequestHeaders() });
+      res = await fetch(`${apiUrl}${scopedPath(`/v1/content/${rel}`)}`, { cache: "no-store", headers: contentRequestHeaders() });
     }
     if (res.status === 404) {
       notifSettingsMissingUntil = Date.now() + ANNOUNCEMENTS_MISSING_COOLDOWN_MS;
@@ -593,7 +594,7 @@ export async function fetchAnnouncements(): Promise<Announcement[]> {  const api
     // 60s max-age come from the browser HTTP cache with zero network, and
     // revalidation past that sends If-None-Match — the worker answers 304
     // with no body when the broadcast hasn't changed.
-    const requestAnnouncements = () => fetch(`${apiUrl}/v1/content/${rel}`, {
+    const requestAnnouncements = () => fetch(`${apiUrl}${scopedPath(`/v1/content/${rel}`)}`, {
       headers: { ...contentRequestHeaders(), ...(announcementsLastEtag ? { "If-None-Match": announcementsLastEtag } : {}) },
     });
     let res = await requestAnnouncements();

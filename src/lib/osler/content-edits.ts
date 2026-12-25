@@ -9,6 +9,7 @@
  */
 
 import { contentRequestHeaders, ensureGuestCredential } from "./guest-credential";
+import { scopedPath } from "./scope-path";
 
 export type ContentEditField =
   | "stem"
@@ -123,7 +124,7 @@ export async function fetchContentEditEvents(
 ): Promise<ContentEditFeed | null> {
   if (!baseUrl || typeof fetch === "undefined") return null;
   try {
-    const url = `${baseUrl.replace(/\/$/, "")}/v1/content/edit-events?since=${encodeURIComponent(String(since))}`;
+    const url = `${baseUrl.replace(/\/$/, "")}${scopedPath(`/v1/content/edit-events?since=${encodeURIComponent(String(since))}`)}`;
     // Replay the last validator for this exact cursor: the common poll
     // (nothing new) then answers a bodyless 304 instead of the same tiny
     // JSON body on every focus/timer refresh.

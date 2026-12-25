@@ -41,6 +41,7 @@ import {
 import { notePaidResponse } from "./paid-protection";
 import { ensureGuestCredential, contentRequestHeaders } from "./guest-credential";
 import { ensureMediaToken, withMediaToken } from "./media-token";
+import { pageScope } from "./scope-path";
 
 export { fetchWithLocalFallback as fetchWithLocalFallback };
 
@@ -110,7 +111,11 @@ interface FallbackFetchResult {
   primaryFailure: PrimaryFailure | null;
 }
 
-async function fetchWithLocalFallbackDetailed(primaryUrl: string, fallbackUrl: string): Promise<FallbackFetchResult> {
+async function fetchWithLocalFallbackDetailed(
+  primaryUrl: string,
+  fallbackUrl: string,
+  allowLocalFallback = true,
+): Promise<FallbackFetchResult> {
   // First attempt primaryUrl. When offline or online, the Service Worker intercepts
   // and checks CONTENT_CACHE (explicit downloads) and CONTENT_RUNTIME_CACHE.
   // Both attempts are stall-bounded (see fetchWithStallBound) so a wedged
@@ -122,9 +127,11 @@ async function fetchWithLocalFallbackDetailed(primaryUrl: string, fallbackUrl: s
     // after the first call; one POST per 12 minutes per tab otherwise. If it
     // fails, withMediaToken falls back to the guest credential in the URL.
     await ensureMediaToken();
-    // contentRequestHeaders() is empty whenever the URL already carries a
-    // credential, so these requests stay simple and preflight-free; it carries
-    // the session bearer only when the device holds no credential at all.
+    // contentRequestHeaders() presents the guest credential whenever it covers
+    // the page scope, so these requests stay simple and preflight-free; it
+    // carries the session bearer when there is no usable guest credential for
+    // this batch — including a signed-in member whose stored credential is
+    // for another cohort.
     let response = await fetchWithStallBound(withMediaToken(primaryUrl), CONTENT_FETCH_STALL_MS, contentRequestHeaders());
     // A 401 means the credential in the URL is missing or expired (content is
     // for students only). Two can be stale: the week-long guest credential and
@@ -137,17 +144,17 @@ async function fetchWithLocalFallbackDetailed(primaryUrl: string, fallbackUrl: s
     }
     if (response.ok) { notePaidResponse(response); return { response, primaryFailure: null }; }
     // If primary returned a non-ok status (e.g. 404) and fallback is distinct, try fallback
-    if (primaryUrl !== fallbackUrl) {
+    if (allowLocalFallback && primaryUrl !== fallbackUrl) {
       const fallbackRes = await fetchWithStallBound(fallbackUrl, CONTENT_FETCH_STALL_MS, contentRequestHeaders());
       if (fallbackRes.ok) {
         notePaidResponse(fallbackRes);
         return { response: fallbackRes, primaryFailure: { status: response.status } };
       }
     }
-    return { response, primaryFailure: null };
+    return { response, primaryFailure: allowLocalFallback ? null : { status: response.status } };
   } catch (error) {
     // Network failure (offline, DNS, timeout, WebKit stall). If fallbackUrl is different, try it.
-    if (primaryUrl !== fallbackUrl) {
+    if (allowLocalFallback && primaryUrl !== fallbackUrl) {
       try {
         const fallbackRes = await fetchWithStallBound(fallbackUrl, CONTENT_FETCH_STALL_MS, contentRequestHeaders());
         if (fallbackRes.ok) {
@@ -284,7 +291,19 @@ export function isFolderNotPublished(error: unknown): boolean {
  * answer (see isFolderNotPublished), and the bundled tree is then the
  * instance's content by design, not a stale stand-in. A non-cloud instance
  * never records either — its primary URL already is the local manifest.
+ *
+ * That bundled-by-design reading only holds unscoped (or on the default
+ * cohort with no semester named): the bundled tree is the instance's own
+ * content. Under a non-default batch or a semester scope it is another
+ * scope's content — on TEST it was the demo packs, shown as a batch's Q-Bank
+ * when that batch had nothing published. There the substitution does not
+ * happen at all: a 404 is an empty not-published tree, and any other failure
+ * is the hub's error state, never demo content wearing the batch's name.
  */
+function bundledManifestMaySubstitute(): boolean {
+  const scope = pageScope();
+  return !scope || (scope.cohortId === "default" && !scope.semesterId);
+}
 const manifestFallbackByFolder = new Map<string, PrimaryFailure>();
 
 /** Folder-keyed twin of `getCategoryTreeFallback`, for categories that are
@@ -315,8 +334,21 @@ export async function loadManifestTree(
     const primaryUrl = manifestUrl(folder);
     const fallbackUrl = localManifestUrl(folder);
     const isRemotePrimary = primaryUrl.includes("/v1/content-manifests/");
-    const { response: res, primaryFailure } = await fetchWithLocalFallbackDetailed(primaryUrl, fallbackUrl);
+    const maySubstituteBundled = bundledManifestMaySubstitute();
+    const { response: res, primaryFailure } = await fetchWithLocalFallbackDetailed(
+      primaryUrl,
+      fallbackUrl,
+      maySubstituteBundled,
+    );
     if (!res.ok) {
+      // Scoped and not published: an empty tree is the answer every hub
+      // already renders as its empty state. Throwing the 404 instead would
+      // read as a load failure in the hubs that do not special-case it.
+      if (isRemotePrimary && !maySubstituteBundled && res.status === 404) {
+        manifestFallbackByFolder.delete(folder);
+        manifestTreeSyncCache.set(folder, []);
+        return [];
+      }
       const error = new Error(`Failed to load ${folder}/manifest.json: ${res.status}`) as ManifestLoadError;
       error.status = res.status;
       throw error;
@@ -332,7 +364,9 @@ export async function loadManifestTree(
       // though a usable bundled manifest sat beside it — the one failure
       // the fallback never got a chance at. Give it that chance; if the
       // local copy is unusable too, the original error is the honest one.
-      if (failure || primaryUrl === fallbackUrl) throw parseError;
+      // Under a scope the bundled tree may not substitute for (above), the
+      // parse error is the honest one from the start.
+      if (failure || primaryUrl === fallbackUrl || !maySubstituteBundled) throw parseError;
       const fallbackRes = await fetchWithStallBound(fallbackUrl, CONTENT_FETCH_STALL_MS, contentRequestHeaders())
         .catch(() => null);
       if (!fallbackRes?.ok) throw parseError;

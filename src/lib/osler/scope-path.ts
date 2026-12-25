@@ -19,11 +19,32 @@
 
 const SCOPE = /^\/c\/([^/]+)(?:\/s\/([^/]+))?/;
 
+/** A batch, and the semester inside it when one is named. */
+export interface PageScope {
+  cohortId: string;
+  semesterId: string | null;
+}
+
+/** The scope a pathname names, or null when it names none. The same parse
+ *  serves the address bar and a content URL being built: both carry the scope
+ *  in the same segments, and a credential check that parsed them differently
+ *  would disagree with the Worker about which batch a URL is for. */
+export function scopeFromPathname(pathname: string): PageScope | null {
+  const match = SCOPE.exec(pathname);
+  if (!match) return null;
+  return { cohortId: match[1], semesterId: match[2] ?? null };
+}
+
+/** The scope the page is being served under, or null when it is not served
+ *  under one (the single-cohort shape, and server-side rendering). */
+export function pageScope(): PageScope | null {
+  return scopeFromPathname(typeof location === "undefined" ? "" : location.pathname);
+}
+
 export function scopePrefix(): string {
-  const path = typeof location === "undefined" ? "" : location.pathname;
-  const match = SCOPE.exec(path);
-  if (!match) return "";
-  return match[2] ? `/c/${match[1]}/s/${match[2]}` : `/c/${match[1]}`;
+  const scope = pageScope();
+  if (!scope) return "";
+  return scope.semesterId ? `/c/${scope.cohortId}/s/${scope.semesterId}` : `/c/${scope.cohortId}`;
 }
 
 /** Prefix an absolute API path with the scope the page is being served under.

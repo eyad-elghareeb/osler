@@ -23,10 +23,12 @@
 
 import {
   contentRequestHeaders,
+  credentialCoversScope,
   ensureGuestCredential,
   resolveContentApiUrl,
   withGuestCredential,
 } from "./guest-credential";
+import { pageScope, scopeFromPathname, scopedPath, type PageScope } from "./scope-path";
 
 /** Re-mint this far into the token's life. The worker's TTL is 15 minutes; 12
  *  leaves three minutes of slack for a slow mint and a tab that was throttled. */
@@ -50,9 +52,14 @@ let listening = false;
 let errorRetryInstalled = false;
 
 /** The token to put in a URL right now, or null when there is none worth
- *  sending. Synchronous on purpose: URL builders run during render. */
+ *  sending. Synchronous on purpose: URL builders run during render.
+ *
+ *  A cached token minted for another batch is not worth sending on this page:
+ *  the Worker refuses its claim on this scope, and offering it here would
+ *  also stop `ensureMediaToken` re-minting one that covers the page. */
 export function mediaTokenValue(): string | null {
   if (!cached || cached.expiresAt - USABLE_MARGIN_MS <= Date.now()) return null;
+  if (!credentialCoversScope(cached.token, pageScope())) return null;
   return cached.token;
 }
 
@@ -62,8 +69,9 @@ export function mediaTokenValue(): string | null {
  *  put the long credential back in URLs for half a minute out of every fifteen,
  *  which is the whole thing this module exists to avoid. A token that is still
  *  valid works; if it expires mid-flight, the 401 path mints and retries. */
-function mediaTokenForUrl(): string | null {
+function mediaTokenForUrl(scope: PageScope | null = pageScope()): string | null {
   if (!cached || cached.expiresAt <= Date.now()) return null;
+  if (!credentialCoversScope(cached.token, scope)) return null;
   return cached.token;
 }
 
@@ -86,8 +94,13 @@ export async function ensureMediaToken(force = false): Promise<string | null> {
   lastMintAt = Date.now();
   inFlight = (async () => {
     try {
+      // Mint through the page scope, like every content URL: the Worker stamps
+      // the token with the scope it resolved, so an unscoped mint from a
+      // member browsing a batch that is not their active one produced a token
+      // for the wrong batch — refused on the very URLs it was minted for.
+      const mintUrl = `${apiUrl}${scopedPath("/v1/media/token")}`;
       let headers = contentRequestHeaders();
-      let res = await fetch(`${apiUrl}/v1/media/token`, { method: "POST", headers, credentials: "omit" });
+      let res = await fetch(mintUrl, { method: "POST", headers, credentials: "omit" });
       if (res.status === 401) {
         // No usable credential: the media token is minted FROM one, so get
         // the week-long guest credential first and ask again. This must run
@@ -98,7 +111,7 @@ export async function ensureMediaToken(force = false): Promise<string | null> {
         // own guest-credential retry.
         await ensureGuestCredential(true);
         headers = contentRequestHeaders();
-        res = await fetch(`${apiUrl}/v1/media/token`, { method: "POST", headers, credentials: "omit" });
+        res = await fetch(mintUrl, { method: "POST", headers, credentials: "omit" });
       }
       if (!res.ok) return null;
       const body = (await res.json()) as { token?: unknown; expiresAt?: unknown };
@@ -119,17 +132,26 @@ export async function ensureMediaToken(force = false): Promise<string | null> {
 
 /** Put the media token on a Worker content URL, replacing any guest credential
  *  already there. Falls back to the guest credential when no media token has
- *  been minted yet, so a first render still loads. */
+ *  been minted yet, so a first render still loads.
+ *
+ *  A token whose claim does not cover the URL's scope is never attached, and
+ *  an existing `m` is stripped: left in place it would shadow the session
+ *  header a fetch caller presents, for a refusal the URL asked for itself. */
 export function withMediaToken(url: string): string {
   const apiUrl = resolveContentApiUrl();
   if (!apiUrl || !url.startsWith(apiUrl)) return url;
-  const token = mediaTokenForUrl();
-  if (!token) {
-    warmMediaToken();
-    return withGuestCredential(url);
-  }
   try {
     const parsed = new URL(url);
+    const scope = scopeFromPathname(parsed.pathname) ?? pageScope();
+    const token = mediaTokenForUrl(scope);
+    if (!token) {
+      warmMediaToken();
+      if (parsed.searchParams.has("m")) {
+        parsed.searchParams.delete("m");
+        return withGuestCredential(parsed.toString());
+      }
+      return withGuestCredential(url);
+    }
     parsed.searchParams.delete("g");
     parsed.searchParams.set("m", token);
     return parsed.toString();

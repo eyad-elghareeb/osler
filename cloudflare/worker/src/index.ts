@@ -2930,39 +2930,55 @@ export default {
       // open tab roughly every 12 minutes, so this must stay one HMAC.
       if (request.method === "POST" && url.pathname === "/v1/media/token") {
         if (!rateLimit(ip, "media:token")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
-        const mediaGuest = await verifyGuestToken(env, guestTokenFromRequest(request, url));
+        const presentedGuest = await verifyGuestToken(env, guestTokenFromRequest(request, url));
+        // A guest credential for another batch does not shadow the session
+        // here either: the scope seam already resolved this request through
+        // the session (the guest claim alone would have been refused), so
+        // minting from the guest would stamp the wrong identity's aid and
+        // semester onto the token.
+        const guestCoversScope = !!presentedGuest && (!env.COHORT || (
+          normalizeCohortId(presentedGuest.cohort) === normalizeCohortId(env.COHORT)
+          && (!env.SEMESTER || normalizeSemesterId(presentedGuest.semester) === normalizeSemesterId(env.SEMESTER))
+        ));
+        const mediaGuest = guestCoversScope ? presentedGuest : null;
         const mediaSession = mediaGuest ? null : await requireUser(request, env, ctx).catch(() => null);
         if (!mediaGuest && !mediaSession) return json({ error: "Authentication required" }, 401, origin, log);
-        // Same rule as the guest mint: the token is stamped with this host's
-        // cohort, and the content gate accepts a media token on that claim
-        // alone — so a token minted here has to be one this identity could have
-        // read with. Without this, a student signed in to one cohort could mint
-        // a media token on another cohort's host and read it.
-        // The token carries the identity's OWN batch, not the instance's: a
-        // guest may be reading a batch that is not the default one, and a
-        // media token stamped with the instance batch would be refused by the
-        // content gate on the very URL it was minted for.
-        // `?? env.COHORT` is the case the old code always took: a credential
-        // with no cohort claim, or a session on a schema that predates
-        // `active_cohort_id`, means the instance's own batch.
-        const mediaIdentityCohort = (mediaGuest ? mediaGuest.cohort : (mediaSession!.activeCohortId ?? mediaSession!.user.cohort_id))
-          ?? env.COHORT ?? DEFAULT_COHORT;
+        // The token is stamped with the RESOLVED scope's cohort
+        // (`env.COHORT`, bound by the scope seam), and the content gate
+        // accepts a media token on that claim alone — so the stamp has to be
+        // a batch this identity was just authorized for. The seam is that
+        // authorization: a guest claim equal to the scope, or an account
+        // whose memberships/staff grants cover it. Stamping the identity's
+        // home/active batch instead minted a token for the wrong batch
+        // whenever a multi-batch member browsed a batch that was not their
+        // active one, and the gate refused it on the URLs it was minted for.
+        // `mediaIdentityCohort` remains the fallback for a request that
+        // reached here without a bound scope.
+        const mediaIdentityCohort = mediaGuest ? mediaGuest.cohort : (mediaSession!.activeCohortId ?? mediaSession!.user.cohort_id);
+        const mediaCohort = env.COHORT || mediaIdentityCohort || DEFAULT_COHORT;
         const mediaAllowed = mayMintForCohort({
           staff: isAdminOrContent(mediaSession),
           kind: mediaGuest ? "guest" : "session",
-          cohort: mediaIdentityCohort,
-          current: mediaIdentityCohort,
-          instanceDefault: env.COHORT_DEFAULT ?? DEFAULT_COHORT,
+          // For a guest this is the real check: its claim against the scope
+          // being stamped. For a session the seam already proved membership
+          // or a staff grant for `mediaCohort`; the account's home/active
+          // batch may legitimately name a different batch it also belongs
+          // to, so it is not the authority here.
+          cohort: mediaGuest ? mediaGuest.cohort : mediaCohort,
+          current: mediaCohort,
+          instanceDefault: env.COHORT_DEFAULT || DEFAULT_COHORT,
         });
         if (!mediaAllowed) return json({ error: COHORT_CREDENTIAL_REFUSED }, 403, origin, log);
         // A guest keeps its contributor id, the same rule the renewal follows,
         // so stats dedup and presence still see one guest per device.
-        // The media token inherits the semester with the rest of the claim: a
-        // guest keeps the one its credential carries, and a signed-in reader
-        // gets the one their pointer names. No extra read on this path — it
-        // mints every twelve minutes per open tab and must stay one HMAC.
-        const mediaSemester = mediaGuest ? mediaGuest.semester : (mediaSession?.user.semester_id ?? null);
-        const mintedMedia = await mintMediaToken(env, undefined, mediaGuest?.aid, mediaIdentityCohort, mediaSemester);
+        // The semester stamped is the resolved scope's, for the same reason
+        // as the cohort; the identity's own semester is only the fallback for
+        // an unbound scope. No extra read on this path — it mints every
+        // twelve minutes per open tab and must stay one HMAC.
+        const mediaSemester = env.SEMESTER !== undefined
+          ? env.SEMESTER
+          : mediaGuest ? mediaGuest.semester : (mediaSession?.user.semester_id ?? null);
+        const mintedMedia = await mintMediaToken(env, undefined, mediaGuest?.aid, mediaCohort, mediaSemester);
         if (!mintedMedia) return json({ error: "Worker is not configured" }, 503, origin, log);
         return json({ ok: true, token: mintedMedia.token, expiresAt: mintedMedia.expiresAt }, 200, origin, log);
       }
