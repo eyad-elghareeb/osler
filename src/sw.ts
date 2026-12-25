@@ -813,7 +813,7 @@ self.addEventListener("push", (event: PushEvent) => {
     if (data?.notification) {
       title = data.notification.title || title;
       body = data.notification.body || body;
-      if (typeof data.notification.navigate === "string" && data.notification.navigate.startsWith("/") && !data.notification.navigate.startsWith("//")) {
+      if (typeof data.notification.navigate === "string" && data.notification.navigate.startsWith("/") && !data.notification.navigate.startsWith("//") && !data.notification.navigate.startsWith("/\\")) {
         navigate = data.notification.navigate;
       }
     }
@@ -824,7 +824,7 @@ self.addEventListener("push", (event: PushEvent) => {
 self.addEventListener("notificationclick", (event: NotificationEvent) => {
   event.notification.close();
   const navigate = (event.notification.data as { navigate?: string } | undefined)?.navigate;
-  const target = typeof navigate === "string" && navigate.startsWith("/") && !navigate.startsWith("//") ? navigate : "/";
+  const target = typeof navigate === "string" && navigate.startsWith("/") && !navigate.startsWith("//") && !navigate.startsWith("/\\") ? navigate : "/";
   event.waitUntil((async () => {
     const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     const existing = clients[0];

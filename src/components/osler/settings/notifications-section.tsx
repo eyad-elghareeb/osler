@@ -38,7 +38,7 @@ export function NotificationsSettingsSection() {
   const refresh = React.useCallback(async () => {
     const standalone = window.matchMedia("(display-mode: standalone)").matches
       || (navigator as { standalone?: boolean }).standalone === true;
-    const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+    const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
     if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
       setState(ios && !standalone ? "ios-install" : "unsupported");
       return;
@@ -69,6 +69,7 @@ export function NotificationsSettingsSection() {
       reviewEnabled: next.reviewEnabled && next.reminderTime !== "",
       reminderTime: next.reminderTime || null,
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      language: document.documentElement.lang === "ar" ? "ar" : "en",
     }).catch(() => {});
   };
 
@@ -98,7 +99,7 @@ export function NotificationsSettingsSection() {
     try {
       const registration = await navigator.serviceWorker.ready;
       const subscription = await registration.pushManager.getSubscription();
-      await pushUnsubscribe(subscription?.endpoint).catch(() => {});
+      if (subscription) await pushUnsubscribe(subscription.endpoint).catch(() => {});
       await subscription?.unsubscribe().catch(() => {});
       haptic("selection");
       setState("off");
