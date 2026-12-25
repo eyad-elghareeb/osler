@@ -12,12 +12,11 @@
  */
 
 import * as React from "react";
-import { ChevronDown, Database, Loader2, Play, RefreshCw } from "lucide-react";
+import { ChevronDown, Database, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useI18n } from "@/components/osler/i18n-provider";
-import { OslerCard, Pill, SectionHeading, SegmentedControl } from "@/components/osler/ui-primitives";
+import { SectionHeading } from "@/components/osler/ui-primitives";
 import {
   listD1Banks,
   listD1BankTopics,
@@ -28,9 +27,6 @@ import {
 import { haptic } from "@/lib/osler/native";
 import type { PoolQuestion } from "@/lib/osler/qbank-pool";
 import { cn } from "@/lib/utils";
-import { toast } from "@/hooks/use-toast";
-import type { TestMode } from "./shared";
-import type { EngineType } from "@/lib/osler/types";
 
 type BanksState =
   | { kind: "loading" }
@@ -49,25 +45,28 @@ interface BankSelection {
   expanded: Set<string>;
 }
 
-const MAX_COUNT = 50;
+export interface D1CustomSummary {
+  bankCount: number;
+  bankNames: string[];
+  available: number;
+  ready: boolean;
+}
+
+export type D1PoolFetcher = (count: number, order: "sequential" | "random") => Promise<PoolQuestion[]>;
 
 export function D1CustomBuilder({
-  testMode,
-  onStartCustomSession,
+  difficulty,
+  onSelectionChange,
 }: {
-  testMode: TestMode;
-  onStartCustomSession?: (
-    pool: PoolQuestion[],
-    meta: { title: string; engine: EngineType; mode?: TestMode; timerMinutes?: number },
-  ) => void;
+  /** Shared with the rest of the Custom page — one difficulty filter. */
+  difficulty: "all" | "easy" | "medium" | "hard";
+  /** Reports the bank selection up so the page summary, count, order,
+   *  mode and the single Start button all treat banks as sources. */
+  onSelectionChange: (summary: D1CustomSummary, fetchPool: D1PoolFetcher | null) => void;
 }) {
   const { t } = useI18n();
   const [state, setState] = React.useState<BanksState>({ kind: "loading" });
   const [selected, setSelected] = React.useState<Map<string, BankSelection>>(new Map());
-  const [countInput, setCountInput] = React.useState("20");
-  const [order, setOrder] = React.useState<"sequential" | "random">("random");
-  const [difficulty, setDifficulty] = React.useState<string>("");
-  const [starting, setStarting] = React.useState(false);
 
   const load = React.useCallback(async () => {
     setState({ kind: "loading" });
@@ -151,33 +150,19 @@ export function D1CustomBuilder({
         // question can carry two ticked tags).
         return topicSum + (picked.length ? Math.min(topic.count, picked.reduce((n, sub) => n + sub.count, 0)) : topic.count);
       }, 0);
-    if (difficulty) {
+    if (difficulty !== "all") {
       const cap = selection.topics.difficulties.find((entry) => entry.name === difficulty)?.count ?? 0;
       bankAvailable = Math.min(bankAvailable, cap);
     }
     return sum + bankAvailable;
   }, 0);
-  const difficulties = React.useMemo(() => {
-    const names = new Set<string>();
-    for (const selection of selected.values()) {
-      for (const entry of selection.topics?.difficulties ?? []) names.add(entry.name);
-    }
-    return [...names].sort();
-  }, [selected]);
-  const desiredCount = Math.max(1, Math.min(parseInt(countInput) || 1, MAX_COUNT));
   const topicsReady = selectedBanks.length > 0 && selectedBanks.every((bank) => selected.get(bank.id)?.topics);
-  const canStart = !!onStartCustomSession && topicsReady && available > 0 && !starting;
 
-  const start = async () => {
-    if (!canStart || !onStartCustomSession) return;
-    setStarting(true);
-    try {
+  const fetchPool = React.useCallback<D1PoolFetcher>(
+    async (desiredCount, order) => {
       const perBank = await Promise.all(
         selectedBanks.map(async (bank) => {
           const selection = selected.get(bank.id)!;
-          // One fetch per ticked topic when subtopics narrow it, so a tag
-          // only ever matches inside its own topic; topics without ticked
-          // subtopics share one fetch.
           const groups = new Map<string, { chapters: string[]; tags: string[] }>();
           for (const topic of selection.topics!.topics) {
             if (!selection.chapters.has(topic.name)) continue;
@@ -195,7 +180,7 @@ export function D1CustomBuilder({
                 limit: desiredCount,
                 chapters: group.chapters,
                 tags: group.tags,
-                difficulty: difficulty || undefined,
+                difficulty: difficulty === "all" ? undefined : difficulty,
                 order,
               }),
             ),
@@ -209,7 +194,6 @@ export function D1CustomBuilder({
               id: q.id,
               stem: q.stem,
               choices: q.options,
-              // Key-stripped: the server grades, the verdict patches this in.
               correct: -1,
               multiple: q.multiple || undefined,
               minSelect: q.minSelect,
@@ -225,8 +209,6 @@ export function D1CustomBuilder({
           );
         }),
       );
-      // Interleave banks so sequential order does not let the first bank
-      // fill the whole test.
       let pool: PoolQuestion[] = [];
       for (let i = 0; pool.length < desiredCount && perBank.some((list) => i < list.length); i++) {
         for (const list of perBank) if (list[i]) pool.push(list[i]);
@@ -237,33 +219,30 @@ export function D1CustomBuilder({
           [pool[i], pool[j]] = [pool[j], pool[i]];
         }
       }
-      pool = pool.slice(0, desiredCount);
-      if (pool.length === 0) {
-        toast({ title: t("qbank.create.filterEmptyTitle"), description: t("qbank.create.filterEmptyDesc") });
-        return;
-      }
-      haptic("success");
-      onStartCustomSession(pool, {
-        title:
-          selectedBanks.length === 1
-            ? selectedBanks[0].name
-            : t("qbank.banks.manyTitle", { n: String(selectedBanks.length) }),
-        engine: "bank",
-        mode: testMode,
-        timerMinutes: testMode === "timed" ? pool.length : undefined,
-      });
-    } catch {
-      toast({ title: t("qbank.banks.runnerFailed"), description: t("qbank.banks.loadFailedBody"), variant: "destructive" });
-    } finally {
-      setStarting(false);
-    }
-  };
+      return pool.slice(0, desiredCount);
+    },
+    [selectedBanks, selected, difficulty],
+  );
+
+  const bankNamesKey = selectedBanks.map((bank) => bank.name).join("\0");
+  React.useEffect(() => {
+    onSelectionChange(
+      {
+        bankCount: selectedBanks.length,
+        bankNames: bankNamesKey ? bankNamesKey.split("\0") : [],
+        available,
+        ready: topicsReady,
+      },
+      topicsReady && available > 0 ? fetchPool : null,
+    );
+    // selectedBanks identity changes every render; bankNamesKey is its stable form.
+  }, [bankNamesKey, available, topicsReady, fetchPool, onSelectionChange]);
 
   if (state.kind === "loading") return null;
 
   if (state.kind === "failed") {
     return (
-      <Card role="alert" className="flex flex-row items-center justify-between gap-2 px-3 py-2">
+      <div role="alert" className="mt-4 flex items-center justify-between gap-2 rounded-xl border border-border px-3 py-2">
         <div className="min-w-0">
           <p className="text-xs font-medium">{t("qbank.banks.loadFailed")}</p>
           <p className="text-2xs text-muted-foreground">{t("qbank.banks.loadFailedBody")}</p>
@@ -271,14 +250,14 @@ export function D1CustomBuilder({
         <Button size="sm" variant="outline" className="h-7 shrink-0 gap-1.5 text-xs" onClick={() => { haptic("light"); void load(); }}>
           <RefreshCw className="size-3" /> {t("qbank.banks.retry")}
         </Button>
-      </Card>
+      </div>
     );
   }
 
   if (state.banks.length === 0) return null;
 
   return (
-    <OslerCard data-slot="d1-custom-builder">
+    <div data-slot="d1-custom-builder" className="mt-5 border-t border-border pt-4">
       <SectionHeading icon={Database} description={t("qbank.banks.customHint")}>
         {t("qbank.banks.title")}
       </SectionHeading>
@@ -458,72 +437,6 @@ export function D1CustomBuilder({
         );
       })}
 
-      {/* Count / order / difficulty / start */}
-      {selectedBanks.length > 0 && (
-        <div className="mt-4 space-y-3 border-t border-border pt-3">
-          {difficulties.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs text-muted-foreground">{t("qbank.create.difficulty")}</span>
-              <Pill active={difficulty === ""} onClick={() => { haptic("selection"); setDifficulty(""); }}>
-                {t("qbank.create.difficultyAll")}
-              </Pill>
-              {difficulties.map((name) => (
-                <Pill key={name} active={difficulty === name} onClick={() => { haptic("selection"); setDifficulty(name); }}>
-                  {name}
-                </Pill>
-              ))}
-            </div>
-          )}
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-1" role="group" aria-label={t("qbank.create.countStepper")}>
-              {[10, 20, 40].map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  onClick={() => { haptic("light"); setCountInput(String(n)); }}
-                  className={cn(
-                    "rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
-                    desiredCount === n
-                      ? "border-primary bg-primary/10 text-primary-bright"
-                      : "border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground",
-                  )}
-                >
-                  {n}
-                </button>
-              ))}
-              <input
-                aria-label={t("qbank.create.countStepper")}
-                type="number"
-                inputMode="numeric"
-                min={1}
-                max={MAX_COUNT}
-                value={countInput}
-                onChange={(event) => setCountInput(event.target.value)}
-                className="h-8 w-16 rounded-lg border border-border bg-card text-center text-sm font-medium tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-              />
-            </div>
-            <span className="text-xs text-muted-foreground">
-              {t("qbank.create.availableAfterFilter", { n: available })}
-            </span>
-            <div className="ms-auto flex items-center gap-2">
-              <span className="text-xs text-muted-foreground">{t("qbank.home.questionOrder")}:</span>
-              <SegmentedControl
-                label={t("qbank.home.questionOrder")}
-                value={order}
-                onChange={(next) => { haptic("selection"); setOrder(next); }}
-                options={[
-                  { value: "sequential" as const, label: t("qbank.home.defaultOrder") },
-                  { value: "random" as const, label: t("qbank.home.randomized") },
-                ]}
-              />
-            </div>
-          </div>
-          <Button onClick={() => void start()} disabled={!canStart} className="h-11 w-full rounded-xl text-sm font-semibold">
-            {starting ? <Loader2 className="me-2 size-4 animate-spin" /> : <Play className="me-2 size-4" />}
-            {t("qbank.banks.startTest")}
-          </Button>
-        </div>
-      )}
-    </OslerCard>
+    </div>
   );
 }

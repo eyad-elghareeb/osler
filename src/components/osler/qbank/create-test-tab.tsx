@@ -19,7 +19,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 
 import { TestMode, PackEntry, findNodeByUid, Lightbulb, SummaryRow, countQuestions } from "./shared";
 import { IdBuilder } from "./id-builder";
-import { D1CustomBuilder } from "./d1-custom-builder";
+import { D1CustomBuilder, type D1CustomSummary, type D1PoolFetcher } from "./d1-custom-builder";
 import type { AutoBlockRun } from "@/lib/osler/session-options";
 import { Switch } from "@/components/ui/switch";
 
@@ -111,6 +111,19 @@ export function CreateTestTab({
   const [questionType, setQuestionType] = React.useState<"all" | "mcq" | "written">("all");
   // Difficulty filter.
   const [difficulty, setDifficulty] = React.useState<"all" | "easy" | "medium" | "hard">("all");
+  // D1 banks are sources like packs: their selection feeds the same
+  // summary, count, order, mode and Start button below.
+  const [d1Summary, setD1Summary] = React.useState<D1CustomSummary>({ bankCount: 0, bankNames: [], available: 0, ready: false });
+  const d1FetchRef = React.useRef<D1PoolFetcher | null>(null);
+  const [starting, setStarting] = React.useState(false);
+  const handleD1Selection = React.useCallback((summary: D1CustomSummary, fetchPool: D1PoolFetcher | null) => {
+    d1FetchRef.current = fetchPool;
+    setD1Summary((prev) =>
+      prev.bankCount === summary.bankCount && prev.available === summary.available && prev.ready === summary.ready && prev.bankNames.join("\0") === summary.bankNames.join("\0")
+        ? prev
+        : summary,
+    );
+  }, []);
   // Auto sessions (armed toggle, mirrors the launch dialog's Auto): when on,
   // Start splits the filtered pool into back-to-back blocks of `countInput`
   // questions — session-by-session, no repeats — instead of one session.
@@ -294,7 +307,9 @@ export function CreateTestTab({
 
   const progressEmptied = poolBeforeProgress.length > 0 && filteredPool.length === 0;
 
-  const totalAvailable = filteredPool.length;
+  const packAvailable = filteredPool.length;
+  const totalAvailable = packAvailable + d1Summary.available;
+  const sourceCount = selectedEntries.length + d1Summary.bankCount;
   const desiredCount = Math.max(1, Math.min(parseInt(countInput) || 1, Math.max(1, totalAvailable)));
   React.useEffect(() => {
     if (!timerEditedRef.current) setTimerMinutes(String(desiredCount));
@@ -302,7 +317,7 @@ export function CreateTestTab({
   // Auto sessions: with the toggle armed, the count stepper is the
   // per-session size and the pool becomes that many back-to-back blocks.
   const sessionSize = desiredCount;
-  const plannedSessions = totalAvailable > 0 ? Math.ceil(totalAvailable / sessionSize) : 0;
+  const plannedSessions = packAvailable > 0 ? Math.ceil(packAvailable / sessionSize) : 0;
   // Clamp the stepper value if it overshoots the new pool size.
   React.useEffect(() => {
     const parsed = parseInt(countInput) || 0;
@@ -377,7 +392,7 @@ export function CreateTestTab({
   );
 
   // Build & start a custom session.
-  const handleCreateTest = () => {
+  const handleCreateTest = async () => {
     if (!onStartCustomSession) {
       // Fallback for legacy single-pack path (no callback wired up).
       onSetQuestionLimit?.(desiredCount);
@@ -385,17 +400,14 @@ export function CreateTestTab({
       if (first) onOpenPack?.(first.node);
       return;
     }
-    if (mergedPool.length === 0) return;
-    if (filteredPool.length === 0) {
-      toast({ title: t("qbank.create.filterEmptyTitle"), description: t("qbank.create.filterEmptyDesc") });
-      return;
-    }
+    if (sourceCount === 0 || totalAvailable === 0) return;
+    if (d1Summary.bankCount > 0 && !d1FetchRef.current) return;
     const workingPool = filteredPool;
-    const effectiveCount = Math.max(1, Math.min(parseInt(countInput) || workingPool.length, workingPool.length));
+    const effectiveCount = Math.max(1, Math.min(parseInt(countInput) || totalAvailable, totalAvailable));
     const title =
-      selectedEntries.length === 1
-        ? selectedEntries[0].node.title
-        : `${selectedEntries.length} ${t("qbank.create.sources")}`;
+      sourceCount === 1
+        ? (selectedEntries[0]?.node.title ?? d1Summary.bankNames[0] ?? t("qbank.create.sources"))
+        : `${sourceCount} ${t("qbank.create.sources")}`;
     const timerFor = () => (testMode === "timed" ? Math.max(1, Math.min(720, parseInt(timerMinutes, 10) || effectiveCount)) : undefined);
 
     // Auto sessions (armed): split the whole filtered pool into back-to-back
@@ -411,18 +423,18 @@ export function CreateTestTab({
         variant: "destructive",
       });
     });
-    if (autoSplit && workingPool.length > effectiveCount) {
+    if (autoSplit && d1Summary.bankCount === 0 && workingPool.length > effectiveCount) {
       const ordered = pickQuestions(workingPool, workingPool.length, order);
       const blockPools: PoolQuestion[][] = [];
       for (let i = 0; i < ordered.length; i += effectiveCount) {
         blockPools.push(ordered.slice(i, i + effectiveCount));
       }
       const first = blockPools[0];
-      const poolHasMcq = first.some((q) => q.correct >= 0);
-      const poolHasWritten = first.some((q) => q.correct < 0);
+      const poolHasMcq = first.some((q) => q.correct >= 0 || q.d1BankId);
+      const poolHasWritten = first.some((q) => q.correct < 0 && !q.d1BankId);
       const engine: EngineType = poolHasMcq && poolHasWritten
         ? "mixed"
-        : sharedFamily === "written" ? "written" : (selectedEntries[0]?.node.type as EngineType) ?? "quiz";
+        : sharedFamily === "written" ? "written" : (selectedEntries[0]?.node.type as EngineType) ?? (d1Summary.bankCount > 0 ? "bank" : "quiz");
       const run: AutoBlockRun = {
         chapterIds: [],
         titles: blockPools.map((_, i) => t("qbank.create.autoBlockTitle", { n: i + 1 })),
@@ -454,16 +466,48 @@ export function CreateTestTab({
       return;
     }
 
-    const finalPool = pickQuestions(workingPool, effectiveCount, order);
+    // One test from every selected source: split the count across packs
+    // and D1 banks in proportion to what each side has available.
+    let d1Pool: PoolQuestion[] = [];
+    if (d1Summary.bankCount > 0 && d1FetchRef.current) {
+      const d1Share = workingPool.length === 0
+        ? effectiveCount
+        : Math.max(1, Math.min(effectiveCount - 1, Math.round((effectiveCount * d1Summary.available) / totalAvailable)));
+      setStarting(true);
+      try {
+        d1Pool = await d1FetchRef.current(d1Share, order);
+      } catch {
+        toast({ title: t("qbank.banks.runnerFailed"), description: t("qbank.banks.loadFailedBody"), variant: "destructive" });
+        return;
+      } finally {
+        setStarting(false);
+      }
+      if (d1Pool.length === 0 && workingPool.length === 0) {
+        toast({ title: t("qbank.create.filterEmptyTitle"), description: t("qbank.create.filterEmptyDesc") });
+        return;
+      }
+    }
+    const packPool = pickQuestions(workingPool, Math.max(0, effectiveCount - d1Pool.length), order);
+    const finalPool: PoolQuestion[] = [];
+    for (let i = 0; i < Math.max(packPool.length, d1Pool.length); i++) {
+      if (packPool[i]) finalPool.push(packPool[i]);
+      if (d1Pool[i]) finalPool.push(d1Pool[i]);
+    }
+    if (order === "random") {
+      for (let i = finalPool.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [finalPool[i], finalPool[j]] = [finalPool[j], finalPool[i]];
+      }
+    }
     if (finalPool.length === 0) return;
     // The session's engine — derived from the final pool's composition so
     // mixed packs (and any mcq+written combination) land on "mixed".
     // Per-question rendering is driven by qIsMCQ (correct >= 0).
-    const poolHasMcq = finalPool.some((q) => q.correct >= 0);
-    const poolHasWritten = finalPool.some((q) => q.correct < 0);
+    const poolHasMcq = finalPool.some((q) => q.correct >= 0 || q.d1BankId);
+    const poolHasWritten = finalPool.some((q) => q.correct < 0 && !q.d1BankId);
     const engine: EngineType = poolHasMcq && poolHasWritten
       ? "mixed"
-      : sharedFamily === "written" ? "written" : (selectedEntries[0]?.node.type as EngineType) ?? "quiz";
+      : sharedFamily === "written" ? "written" : (selectedEntries[0]?.node.type as EngineType) ?? (d1Summary.bankCount > 0 ? "bank" : "quiz");
     onStartCustomSession(finalPool, {
       title,
       engine,
@@ -554,11 +598,12 @@ export function CreateTestTab({
               </Motion.div>
             )}
           </Motion.div>
-        </OslerCard>
 
-        {/* D1 question banks — same Custom launch, topic selector instead
-            of a pack tree, server-graded in the normal quiz view. */}
-        <D1CustomBuilder testMode={testMode} onStartCustomSession={onStartCustomSession} />
+          {/* D1 banks are sources in this same card: topic selector instead
+              of a pack tree, server-graded in the normal quiz view, and
+              counted by the shared summary / Start on the right. */}
+          <D1CustomBuilder difficulty={difficulty} onSelectionChange={handleD1Selection} />
+        </OslerCard>
 
         {/* Test Mode */}
         <OslerCard data-walkthrough="qbank-create-mode">
@@ -909,6 +954,7 @@ export function CreateTestTab({
                 dialog's chapter Auto run. When armed, the count above becomes
                 the per-session size and Start splits the whole pool into
                 back-to-back blocks; results offer the next one each time. */}
+            {d1Summary.bankCount === 0 && (
             <div className="flex basis-full items-center gap-3 border-t border-border pt-3">
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium text-foreground">{t("qbank.create.autoSplit")}</p>
@@ -919,12 +965,13 @@ export function CreateTestTab({
                 onCheckedChange={(v) => { haptic("selection"); setAutoSplit(v); }}
               />
             </div>
-            {autoSplit && plannedSessions > 0 && (
+            )}
+            {autoSplit && d1Summary.bankCount === 0 && plannedSessions > 0 && (
               <div className="flex basis-full items-start gap-2 rounded-xl border border-primary/20 bg-primary/[0.03] px-3 py-2.5">
                 <Layers className="mt-0.5 size-3.5 shrink-0 text-primary" />
                 <div className="min-w-0">
                   <p className="text-xs leading-relaxed text-muted-foreground">
-                    {t("qbank.create.autoSplitPreview", { n: plannedSessions, size: sessionSize, total: totalAvailable })}
+                    {t("qbank.create.autoSplitPreview", { n: plannedSessions, size: sessionSize, total: packAvailable })}
                   </p>
                   {testMode === "timed" && (
                     <p className="mt-1 text-xs font-medium tabular-nums text-foreground">
@@ -952,7 +999,7 @@ export function CreateTestTab({
                 label={t("qbank.home.questionsLabel")}
                 value={totalAvailable > 0 ? String(desiredCount) : "—"}
               />
-              {autoSplit && (
+              {autoSplit && d1Summary.bankCount === 0 && (
                 <SummaryRow
                   label={t("qbank.create.autoSessions")}
                   value={totalAvailable > 0 ? `${plannedSessions} × ${sessionSize}` : "0"}
@@ -968,10 +1015,18 @@ export function CreateTestTab({
                 label={t("qbank.home.packs")}
                 value={String(selectedEntries.length)}
               />
+              {d1Summary.bankCount > 0 && (
+                <SummaryRow
+                  label={t("qbank.banks.title")}
+                  value={String(d1Summary.bankCount)}
+                />
+              )}
               <SummaryRow
                 label={t("qbank.home.totalAvailable")}
                 value={String(totalAvailable)}
               />
+              {selectedEntries.length > 0 && (
+              <>
               <SummaryRow
                 label={t("qbank.home.tags")}
                 value={selectedTags.length > 0 ? t("qbank.home.selected", { n: selectedTags.length }) : t("qbank.home.all")}
@@ -984,19 +1039,21 @@ export function CreateTestTab({
                   isProgressFilterActive(onlyMode, "flagged") && t("qbank.create.onlyFlagged"),
                 ].filter(Boolean).join(" · ")}
               />
+              </>
+              )}
             </div>
 
             <div className="mt-5 pt-4 border-t border-border">
               <Button
-                onClick={handleCreateTest}
-                disabled={selectedEntries.length === 0 || totalAvailable === 0}
+                onClick={() => void handleCreateTest()}
+                disabled={sourceCount === 0 || totalAvailable === 0 || starting || (d1Summary.bankCount > 0 && !d1Summary.ready)}
                 className="w-full h-11 text-sm font-semibold rounded-xl"
               >
                 <Plus className="size-4 me-2" />
                 {t("qbank.create.startCustom")}
               </Button>
               <p className="text-2xs text-muted-foreground text-center mt-2">
-                {selectedEntries.length > 0
+                {sourceCount > 0
                   ? t("qbank.create.availableAfterFilter", { n: totalAvailable })
                   : t("qbank.home.noItems")}
               </p>
@@ -1004,13 +1061,24 @@ export function CreateTestTab({
           </OslerCard>
 
           {/* Selected packs preview */}
-          {selectedEntries.length > 0 && (
+          {sourceCount > 0 && (
           <OslerCard data-walkthrough="qbank-create-start">
               <h3 className="text-sm font-semibold text-foreground flex items-center gap-2 mb-3">
                 <ListChecks className="size-4 text-primary" />
                 {t("qbank.create.matchingPacks")}
               </h3>
               <div className="space-y-2 max-h-64 overflow-y-auto osler-scroll">
+                {d1Summary.bankNames.map((name) => (
+                  <div key={`d1:${name}`} className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-muted/30">
+                    <div className="size-6 rounded flex items-center justify-center bg-primary/15 text-primary shrink-0">
+                      <ListChecks className="size-3" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <span className="text-xs font-medium truncate block">{name}</span>
+                      <span className="text-2xs text-muted-foreground">{t("qbank.banks.title")} · D1</span>
+                    </div>
+                  </div>
+                ))}
                 {selectedEntries.slice(0, 20).map(({ node, content }) => (
                   <div
                     key={node.uid}
