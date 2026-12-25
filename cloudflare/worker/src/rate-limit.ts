@@ -79,6 +79,7 @@ export const PLAN_FIXED_BUCKETS = new Set<RateLimitBucket>([
   // about how hard one user may lean on a provider key.
   "gemini:proxy",
   "gemini:proxy:ip",
+  "push:test",
   "gemini:live",
   "gemini:live:ip",
   // OAuth client registration, authorize and token exchange mint
