@@ -498,6 +498,14 @@ export function QBankStudio({
   // store. The 20s throttle keeps the worker's autosave row-write cost low.
   const examStateRef = React.useRef<ActiveExamState | null>(null);
   const examPushAtRef = React.useRef(0);
+  // Last answers payload the worker ACKed (or is currently sending), keyed by
+  // attempt. The 5s periodic persist + 20s throttle used to PUT the identical
+  // answers every 20s for as long as the student sat thinking, and the
+  // hide/pagehide/beforeunload handlers each force-sent the same payload
+  // again — every one a Worker request and a billed D1 row write. An
+  // unchanged payload is skipped entirely; a failed send clears the marker
+  // so the next tick retries instead of believing a save that never landed.
+  const examPushedRef = React.useRef<{ attemptId: string; payload: string } | null>(null);
   /** Set once the worker has closed this attempt (409 submitted, or 410 past
    *  the deadline). After that there is nothing left to autosave, and the
    *  hand-over to the result page must happen exactly once. */
@@ -547,13 +555,21 @@ export function QBankStudio({
     const state = examSessionToState(s, base);
     examStateRef.current = state;
     void saveActiveExam(state);
+    const answers = examAnswersFromSession(s);
+    const payload = JSON.stringify(answers);
+    const pushed = examPushedRef.current;
+    if (pushed && pushed.attemptId === s.examAttempt.attemptId && pushed.payload === payload) return;
     const now = Date.now();
     if (!force && now - examPushAtRef.current < EXAM_PUSH_INTERVAL_MS) return;
     examPushAtRef.current = now;
+    examPushedRef.current = { attemptId: s.examAttempt.attemptId, payload };
     // A rejected autosave is not noise: 409/410 mean the worker has closed the
     // attempt and the answers being typed are no longer being saved anywhere.
-    void saveExamProgress(s.examAttempt.examId, s.examAttempt.attemptId, examAnswersFromSession(s)).catch(
+    void saveExamProgress(s.examAttempt.examId, s.examAttempt.attemptId, answers).catch(
       (error: unknown) => {
+        // Never landed: forget the marker (unless a newer payload already
+        // replaced it) so the next persist tick re-sends these answers.
+        if (examPushedRef.current?.payload === payload) examPushedRef.current = null;
         handleExamWriteClosed(error, s.examAttempt!);
       },
     );

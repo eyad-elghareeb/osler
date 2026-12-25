@@ -135,6 +135,21 @@ export interface Announcement {
  *  Like the announcements file, throttle to a minute — except when the
  *  content version moves, which forces the next read (see invalidate below). */
 const EDIT_EVENTS_FETCH_THROTTLE_MS = 60_000;
+/** Same storm guard for the two account reads in the refresh (tickets and
+ *  exam results): announcements and edit-events were already throttled to
+ *  a minute, but these two hit the Worker (and D1) on EVERY focus and
+ *  visibility flip, so alt-tabbing was two API calls per flip. A minute of
+ *  staleness on a ticket reply or a released result is invisible next to
+ *  the 5-minute poll that drives them. */
+const ACCOUNT_FETCH_THROTTLE_MS = 60_000;
+let ticketsLastFetchAt = 0;
+let examResultsLastFetchAt = 0;
+
+/** Force the next refresh to re-read tickets and exam results. */
+export function invalidateAccountFetchThrottle(): void {
+  ticketsLastFetchAt = 0;
+  examResultsLastFetchAt = 0;
+}
 let editEventsLastFetchAt = 0;
 let editEventsLastCursor = -1;
 
@@ -685,7 +700,9 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
   //    resolves/replies rows one by one, and per-row ids made every sibling
   //    row re-alert the same conversation after the first alert was dismissed.
   try {
+    if (Date.now() - ticketsLastFetchAt < ACCOUNT_FETCH_THROTTLE_MS) throw new Error("throttled");
     const tickets = await listMyTickets();
+    ticketsLastFetchAt = Date.now();
     const threads = new Map(groupTicketsIntoThreads(tickets).map((th) => [th.id, th]));
     const isFirstRun = Object.keys(meta.ticketSnap).length === 0;
     for (const ticket of tickets) {
@@ -789,8 +806,10 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
   //    One alert per attempt; the deep link opens the attempt's review. The
   //    exam cache refresh rides along so the hub + tracker stay fresh.
   try {
+    if (Date.now() - examResultsLastFetchAt < ACCOUNT_FETCH_THROTTLE_MS) throw new Error("throttled");
     const { fetchExamResults } = await import("@/lib/osler/cloud");
     const fresh = await fetchExamResults();
+    if (fresh) examResultsLastFetchAt = Date.now();
     if (fresh) {
       const seen = new Set(meta.seenExamResults);
       const isFirstExamRun = !meta.examResultsSeeded && meta.seenExamResults.length === 0;

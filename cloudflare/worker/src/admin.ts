@@ -66,25 +66,53 @@ import { validWebhookUrl } from "./webhook-url";
 
 export function isAdmin(session: SessionRow | null): boolean { return isAdminRole(session?.user?.role); }
 export function isAdminOrContent(session: SessionRow | null): boolean { return isStaffRole(session?.user?.role); }
+/** Rows per keyset page in verifyAuditChain. The table keeps a year of
+ *  admin actions; one unbounded SELECT materialised all of it (detail
+ *  blobs included) in one isolate and then awaited one WebCrypto HMAC per
+ *  row in series — at 100k rows that is 100k sequential crypto ops and a
+ *  multi-MB result set for a single admin click. */
+export const AUDIT_VERIFY_PAGE_ROWS = 500;
+
 export async function verifyAuditChain(env: Env): Promise<{ valid: boolean; totalRows: number; checkedRows: number; firstBreak: number | null }> {
   const auditKey = env.AUDIT_HMAC_KEY || env.JWT_SECRET;
-  // rowid order = insert order; created_at ties must not fork the chain.
-  const rows = await env.DB.prepare("SELECT id, action, target_id, detail, prev_hash, row_hash, created_at FROM admin_audit ORDER BY rowid ASC").all<any>();
-  const all = rows.results || [];
-  if (all.length === 0) return { valid: true, totalRows: 0, checkedRows: 0, firstBreak: null };
+  // totalRows is a COUNT, not the materialised table: the break report
+  // needs the denominator even when verification stops at the first page.
+  const countRow = await env.DB.prepare("SELECT COUNT(*) AS n FROM admin_audit").first<{ n: number }>();
+  const totalRows = Number(countRow?.n ?? 0);
+  if (totalRows === 0) return { valid: true, totalRows: 0, checkedRows: 0, firstBreak: null };
   // Retention pruning removes older rows, so the surviving suffix starts at
   // an arbitrary prev_hash. Seed from the first survivor rather than "" —
   // otherwise every verify fails one year after the first audit entry.
-  let expectedPrev = all[0].prev_hash || "";
-  for (let i = 0; i < all.length; i++) {
-    const r = all[i];
-    if (r.prev_hash !== expectedPrev) return { valid: false, totalRows: all.length, checkedRows: i, firstBreak: i };
-    const chainInput = expectedPrev + (r.action || "") + (r.target_id || "") + (r.detail || "") + String(r.created_at);
-    const expectedHash = await hmac(chainInput, auditKey);
-    if (r.row_hash !== expectedHash) return { valid: false, totalRows: all.length, checkedRows: i, firstBreak: i };
-    expectedPrev = r.row_hash;
+  let expectedPrev: string | null = null;
+  let checkedRows = 0;
+  let lastRowid = 0;
+  for (;;) {
+    // rowid order = insert order; created_at ties must not fork the chain.
+    const rows = await env.DB.prepare(
+      "SELECT rowid AS _rowid, id, action, target_id, detail, prev_hash, row_hash, created_at FROM admin_audit WHERE rowid > ? ORDER BY rowid ASC LIMIT ?",
+    ).bind(lastRowid, AUDIT_VERIFY_PAGE_ROWS).all<any>();
+    const page = rows.results || [];
+    if (page.length === 0) break;
+    if (expectedPrev === null) expectedPrev = page[0].prev_hash || "";
+    // Each row's hash input is its OWN stored prev_hash, so the page's
+    // HMACs are independent and run in parallel; the linkage check
+    // (prev_hash == previous row_hash) stays sequential and exact, and
+    // firstBreak still names the first broken row in chain order.
+    const hashes = await Promise.all(page.map((r: any) =>
+      hmac((r.prev_hash || "") + (r.action || "") + (r.target_id || "") + (r.detail || "") + String(r.created_at), auditKey),
+    ));
+    for (let i = 0; i < page.length; i++) {
+      const r = page[i];
+      if (r.prev_hash !== expectedPrev || r.row_hash !== hashes[i]) {
+        return { valid: false, totalRows, checkedRows, firstBreak: checkedRows };
+      }
+      expectedPrev = r.row_hash;
+      checkedRows += 1;
+    }
+    lastRowid = Number(page[page.length - 1]._rowid);
+    if (page.length < AUDIT_VERIFY_PAGE_ROWS) break;
   }
-  return { valid: true, totalRows: all.length, checkedRows: all.length, firstBreak: null };
+  return { valid: true, totalRows, checkedRows, firstBreak: null };
 }
 
 function isManagedOnly(env: Env): boolean {
