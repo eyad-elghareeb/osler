@@ -11,7 +11,7 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { env as testEnv } from "cloudflare:test";
 import { applyBaselineSchema } from "./helpers/schema";
-import { syncMembership, syncStaffGrant, membershipCohort } from "../scope-sync";
+import { setMemberships, syncMembership, syncStaffGrant, membershipCohort } from "../scope-sync";
 import { resolveSessionCohort } from "../session-scope";
 
 const db = () => testEnv.DB as unknown as D1Database;
@@ -51,23 +51,75 @@ describe("syncMembership", () => {
     expect((await liveMembership("sync-legacy"))?.cohort_id).toBe("default");
   });
 
-  it("a move closes the old row, follows live sessions, and can move back", async () => {
+  it("moving the primary keeps other memberships and follows home sessions", async () => {
     await user("sync-move");
     await syncMembership(db(), { userId: "sync-move", cohortId: "batch-a", source: "manual", nowMs: at });
+    // A second, group membership an admin checked (the MRCP shape).
     await db()
-      .prepare("INSERT INTO sessions (id, user_id, active_cohort_id, token_hash, expires_at, created_at) VALUES ('sess-move', 'sync-move', 'batch-a', 'h', ?, ?)")
+      .prepare("INSERT INTO cohorts (id, label, kind, created_at, updated_at) VALUES ('mrcp-move', 'MRCP', 'group', ?, ?)")
+      .bind(at, at).run();
+    await db()
+      .prepare("INSERT INTO user_cohorts (user_id, cohort_id, role, is_primary, source, joined_at) VALUES ('sync-move', 'mrcp-move', 'student', 0, 'manual', ?)")
+      .bind(at).run();
+    await db()
+      .prepare("INSERT INTO sessions (id, user_id, active_cohort_id, token_hash, expires_at, created_at) VALUES ('sess-move', 'sync-move', 'batch-a', 'h-move', ?, ?)")
+      .bind(at + 86_400_000, at)
+      .run();
+    await db()
+      .prepare("INSERT INTO sessions (id, user_id, active_cohort_id, token_hash, expires_at, created_at) VALUES ('sess-group', 'sync-move', 'mrcp-move', 'h2', ?, ?)")
       .bind(at + 86_400_000, at)
       .run();
     await syncMembership(db(), { userId: "sync-move", cohortId: "batch-b", source: "manual", nowMs: at + 10 });
-    expect((await liveMembership("sync-move"))?.cohort_id).toBe("batch-b");
-    const session = await db().prepare("SELECT active_cohort_id FROM sessions WHERE id = 'sess-move'").first<{ active_cohort_id: string }>();
-    expect(session?.active_cohort_id).toBe("batch-b");
+    // Primary moved; batch-a and MRCP memberships both survive — only the
+    // checklist removes a membership.
+    const live = ((await db()
+      .prepare("SELECT cohort_id, is_primary FROM user_cohorts WHERE user_id = 'sync-move' AND left_at IS NULL ORDER BY cohort_id")
+      .all()).results ?? []).map((r: Record<string, unknown>) => [r.cohort_id, r.is_primary]);
+    expect(live).toEqual([["batch-a", 0], ["batch-b", 1], ["mrcp-move", 0]]);
+    const home = await db().prepare("SELECT active_cohort_id FROM sessions WHERE id = 'sess-move'").first<{ active_cohort_id: string }>();
+    expect(home?.active_cohort_id).toBe("batch-b");
+    const group = await db().prepare("SELECT active_cohort_id FROM sessions WHERE id = 'sess-group'").first<{ active_cohort_id: string }>();
+    expect(group?.active_cohort_id).toBe("mrcp-move");
+    expect(await resolveSessionCohort(db(), "sync-move")).toEqual({ cohortId: "batch-b", why: "membership" });
+  });
+
+  it("the checklist sets exactly the checked cohorts, primary and mirror included", async () => {
+    await user("sync-checklist");
+    await syncMembership(db(), { userId: "sync-checklist", cohortId: "batch-61", source: "invite", nowMs: at });
+    for (const [id, kind] of [["batch-62", "batch"], ["mrcp-check", "group"]] as const) {
+      await db()
+        .prepare("INSERT OR IGNORE INTO cohorts (id, label, kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
+        .bind(id, id, kind, at, at).run();
+    }
+    await db()
+      .prepare("INSERT INTO sessions (id, user_id, active_cohort_id, token_hash, expires_at, created_at) VALUES ('sess-check', 'sync-checklist', 'batch-61', 'h-check', ?, ?)")
+      .bind(at + 86_400_000, at).run();
+    // Check 61 + MRCP: both live, 61 primary, session untouched.
+    await setMemberships(db(), {
+      userId: "sync-checklist", cohortIds: ["batch-61", "mrcp-check"], primaryId: "batch-61", nowMs: at + 10,
+    });
+    let live = ((await db()
+      .prepare("SELECT cohort_id, is_primary FROM user_cohorts WHERE user_id = 'sync-checklist' AND left_at IS NULL ORDER BY cohort_id")
+      .all()).results ?? []).map((r: Record<string, unknown>) => [r.cohort_id, r.is_primary]);
+    expect(live).toEqual([["batch-61", 1], ["mrcp-check", 0]]);
+    // Uncheck 61, primary becomes MRCP: 61 closes (history kept), the
+    // session standing in 61 lands on the new primary, mirror follows.
+    await setMemberships(db(), {
+      userId: "sync-checklist", cohortIds: ["mrcp-check"], primaryId: "mrcp-check", nowMs: at + 20,
+    });
+    live = ((await db()
+      .prepare("SELECT cohort_id, is_primary FROM user_cohorts WHERE user_id = 'sync-checklist' AND left_at IS NULL ORDER BY cohort_id")
+      .all()).results ?? []).map((r: Record<string, unknown>) => [r.cohort_id, r.is_primary]);
+    expect(live).toEqual([["mrcp-check", 1]]);
     const closed = await db()
-      .prepare("SELECT left_at FROM user_cohorts WHERE user_id = 'sync-move' AND cohort_id = 'batch-a'")
+      .prepare("SELECT left_at FROM user_cohorts WHERE user_id = 'sync-checklist' AND cohort_id = 'batch-61'")
       .first<{ left_at: number }>();
-    expect(closed?.left_at).toBe(at + 10);
-    await syncMembership(db(), { userId: "sync-move", cohortId: "batch-a", source: "manual", nowMs: at + 20 });
-    expect((await liveMembership("sync-move"))?.cohort_id).toBe("batch-a");
+    expect(closed?.left_at).toBe(at + 20);
+    const session = await db().prepare("SELECT active_cohort_id FROM sessions WHERE id = 'sess-check'").first<{ active_cohort_id: string }>();
+    expect(session?.active_cohort_id).toBe("mrcp-check");
+    // The fresh chain has no users.cohort_id mirror; the primary flag is
+    // the record, and a fresh session lands there.
+    expect(await resolveSessionCohort(db(), "sync-checklist")).toEqual({ cohortId: "mrcp-check", why: "membership" });
   });
 });
 

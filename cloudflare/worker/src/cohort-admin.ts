@@ -133,7 +133,12 @@ export function parseCreateCohort(body: unknown): Parsed<CohortInput> {
   if (!name.ok) return name;
   const listed = flag(raw, "listed", true);
   if (!listed.ok) return listed;
-  const guestOpen = flag(raw, "guestOpen", true);
+  // A group cohort is shared content an admin checks students into (MRCP for
+  // batches 61 and 62), not a door guests walk through on their own — so it
+  // starts closed to guests unless the admin explicitly opens it. A batch
+  // keeps the old default: open, because the guest picker is how a new
+  // student finds their year.
+  const guestOpen = flag(raw, "guestOpen", kind !== "group");
   if (!guestOpen.ok) return guestOpen;
   const range = dates(raw);
   if (!range.ok) return range;
@@ -271,6 +276,126 @@ export async function readCohortRegistry(db: D1Database) {
   } catch {
     return [];
   }
+}
+
+/* ─────────────────── the membership checklist ─────────────────── */
+
+/** One live membership, as the admin checklist and the student switcher read it. */
+export interface MembershipView {
+  cohortId: string;
+  label: string;
+  kind: string;
+  role: "student" | "teacher";
+  isPrimary: boolean;
+  semesterId: string | null;
+  status: string;
+}
+
+/**
+ * A student's live memberships with their cohort labels, primary first.
+ * A database that predates 0044/0059 answers with what it has: no tables
+ * reads as no memberships, and a missing per-membership semester column
+ * (pre-0059 legacy chain) reads as null rather than failing the panel.
+ */
+export async function readUserMemberships(db: D1Database, userId: string): Promise<MembershipView[]> {
+  const query = (withSemester: boolean) =>
+    db
+      .prepare(
+        `SELECT uc.cohort_id, uc.role, uc.is_primary, ${withSemester ? "uc.semester_id" : "NULL AS semester_id"},
+                c.label, c.kind, c.status
+           FROM user_cohorts uc JOIN cohorts c ON c.id = uc.cohort_id
+          WHERE uc.user_id = ? AND uc.left_at IS NULL
+          ORDER BY uc.is_primary DESC, c.sort_order, c.id`,
+      )
+      .bind(userId)
+      .all<Record<string, unknown>>();
+  let rows: Record<string, unknown>[];
+  try {
+    rows = (await query(true)).results ?? [];
+  } catch (error) {
+    if (!/no such column/i.test(error instanceof Error ? error.message : String(error))) {
+      if (/no such table/i.test(error instanceof Error ? error.message : String(error))) return [];
+      throw error;
+    }
+    rows = (await query(false)).results ?? [];
+  }
+  return rows.map((r) => ({
+    cohortId: String(r.cohort_id),
+    label: String(r.label ?? r.cohort_id),
+    kind: String(r.kind ?? "batch"),
+    role: r.role === "teacher" ? "teacher" : "student",
+    isPrimary: Number(r.is_primary) === 1,
+    semesterId: r.semester_id ? String(r.semester_id) : null,
+    status: String(r.status ?? "active"),
+  }));
+}
+
+export type ChecklistPlan =
+  | { ok: true; cohortIds: string[]; primaryId: string; added: string[]; removed: string[] }
+  | { ok: false; error: string; code: string };
+
+/**
+ * May the admin set this student's memberships to exactly this checklist?
+ *
+ * Pure, like the rest of this module: the route reads the registry and the
+ * current memberships, this decides. The rules are the ones a checkbox UI
+ * cannot be trusted to keep on its own:
+ * - at least one cohort, and the primary is one of the checked ones — a
+ *   student with no membership cannot sign in, and a primary outside the
+ *   set would leave every legacy mirror pointing at a closed row;
+ * - `shared` is never a membership (it is the instance-wide library every
+ *   cohort already reads), and an unknown id is refused by name rather
+ *   than silently dropped, so a typo cannot look like a successful save;
+ * - an archived cohort may be KEPT (history a student is finishing) but
+ *   not newly added — archiving is how an admin closes a batch, and the
+ *   checklist must not reopen it one student at a time.
+ */
+export function planMembershipChecklist(input: {
+  requested: unknown;
+  primaryId: unknown;
+  registry: Array<{ id: string; kind: string; status: string }>;
+  current: string[];
+}): ChecklistPlan {
+  if (!Array.isArray(input.requested)) {
+    return { ok: false, error: "cohortIds must be a list of cohort ids", code: "cohorts_invalid" };
+  }
+  const cohortIds: string[] = [];
+  for (const raw of input.requested) {
+    const id = normalizeCohortId(raw);
+    if (!id) return { ok: false, error: "Every cohort id must be lowercase letters, digits and dashes", code: "cohorts_invalid" };
+    if (id === SHARED_COHORT) {
+      return { ok: false, error: "shared is the instance-wide library, not a membership", code: "cohort_shared" };
+    }
+    if (!cohortIds.includes(id)) cohortIds.push(id);
+  }
+  if (cohortIds.length === 0) {
+    return { ok: false, error: "A student needs at least one cohort", code: "cohorts_empty" };
+  }
+  if (cohortIds.length > 50) {
+    return { ok: false, error: "A student can belong to at most 50 cohorts", code: "cohorts_too_many" };
+  }
+  const byId = new Map(input.registry.map((c) => [c.id, c]));
+  for (const id of cohortIds) {
+    const cohort = byId.get(id);
+    if (!cohort) return { ok: false, error: `No such cohort: ${id}`, code: "cohort_unknown" };
+    if (cohort.kind === "instance") {
+      return { ok: false, error: `${id} is the instance cohort, not a membership`, code: "cohort_shared" };
+    }
+    if (cohort.status !== "active" && !input.current.includes(id)) {
+      return { ok: false, error: `${id} is archived and cannot take new members`, code: "cohort_archived" };
+    }
+  }
+  const primaryId = normalizeCohortId(input.primaryId) ?? cohortIds[0];
+  if (!cohortIds.includes(primaryId)) {
+    return { ok: false, error: "The primary cohort must be one of the checked cohorts", code: "primary_not_member" };
+  }
+  return {
+    ok: true,
+    cohortIds,
+    primaryId,
+    added: cohortIds.filter((id) => !input.current.includes(id)),
+    removed: input.current.filter((id) => !cohortIds.includes(id)),
+  };
 }
 
 /** The guest picker's view: only what a guest may actually enter. */

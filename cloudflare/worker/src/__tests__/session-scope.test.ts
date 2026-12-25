@@ -68,12 +68,17 @@ describe("resolveSessionCohort", () => {
     expect(await resolveSessionCohort(db(), "u-moved")).toEqual({ cohortId: "b-to", why: "membership" });
   });
 
-  it("cannot have two live memberships, which is why the question has one answer", async () => {
+  it("several live memberships land at home: the primary wins", async () => {
     await batch("b-two1");
     await batch("b-two2");
     await user("u-two");
-    await member("u-two", "b-two1");
-    await expect(member("u-two", "b-two2")).rejects.toThrow(/UNIQUE/);
+    await member("u-two", "b-two2", { joined: at });
+    await member("u-two", "b-two1", { primary: true, joined: at + 10 });
+    expect(await resolveSessionCohort(db(), "u-two")).toEqual({ cohortId: "b-two1", why: "membership" });
+    // But there is still exactly one primary — the schema holds that half.
+    await expect(
+      db().prepare("UPDATE user_cohorts SET is_primary = 1 WHERE user_id = 'u-two' AND cohort_id = 'b-two2'").run(),
+    ).rejects.toThrow(/UNIQUE/);
   });
 
   it("lets an instance admin with no batch sign in, with no batch", async () => {

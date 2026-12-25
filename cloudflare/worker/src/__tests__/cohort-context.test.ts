@@ -190,6 +190,39 @@ describe("resolveCohortContext", () => {
     });
   });
 
+  it("acts in one active cohort of several, primary by default, semester per cohort", () => {
+    // Batch 61 (primary, semester s10) plus MRCP, a group cohort 62 also
+    // reaches. Switching changes the whole scope; MRCP has no semester of
+    // its own, so 61's pointer must not leak into it.
+    const multi = student({
+      memberships: [
+        { cohortId: "mrcp", role: "student", semesterId: null },
+        { cohortId: "batch-61", role: "student", isPrimary: true, semesterId: "batch-61-s10" },
+      ],
+      activeCohortId: null,
+      semesterId: "batch-61-s10",
+      semesterHistory: ["batch-61-s10"],
+      semesterCohorts: { "batch-61-s10": "batch-61" },
+    });
+    expect(resolveCohortContext({ identity: multi, policy: policy() })).toMatchObject({
+      ok: true, cohortId: "batch-61", semesterId: "batch-61-s10",
+      readableCohorts: ["batch-61", SHARED_COHORT],
+    });
+    expect(resolveCohortContext({ identity: { ...multi, activeCohortId: "mrcp" }, policy: policy() })).toMatchObject({
+      ok: true, cohortId: "mrcp", semesterId: null,
+      readableCohorts: ["mrcp", SHARED_COHORT],
+    });
+    // A URL naming 61's semester while acting in MRCP is refused, not
+    // resolved into a scope whose writes would fail their foreign key.
+    expect(resolveCohortContext({
+      identity: { ...multi, activeCohortId: "mrcp" }, policy: policy(), requestedSemester: "batch-61-s10",
+    })).toEqual({ ok: false, code: "semester_forbidden" });
+    // And a cohort nobody checked for them stays forbidden.
+    expect(resolveCohortContext({ identity: multi, policy: policy(), requested: "batch-62" })).toEqual({
+      ok: false, code: "cohort_forbidden",
+    });
+  });
+
   it("refuses a guest credential that carries no cohort", () => {
     const guest: ReaderIdentity = { kind: "guest", userId: null, guestCohortId: null };
     expect(resolveCohortContext({ identity: guest, policy: policy() })).toEqual({ ok: false, code: "no_membership" });

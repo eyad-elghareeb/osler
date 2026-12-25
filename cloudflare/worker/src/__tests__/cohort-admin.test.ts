@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseCohortPatch, parseCreateCohort, parseCreateSemester } from "../cohort-admin";
+import { parseCohortPatch, parseCreateCohort, parseCreateSemester, planMembershipChecklist } from "../cohort-admin";
 
 // Creating a batch/semester from the panel: the id rules are the storage
 // rules, `shared` is never an admin's to create, and a semester's global id
@@ -56,5 +56,56 @@ describe("parseCohortPatch", () => {
     expect(parseCohortPatch({}).ok).toBe(false);
     expect(parseCohortPatch({ status: "deleted" }).ok).toBe(false);
     expect(parseCohortPatch({ label: "  " }).ok).toBe(false);
+  });
+});
+
+describe("group cohorts and the membership checklist", () => {
+  it("a group cohort (shared content like MRCP) starts closed to guests", () => {
+    const parsed = parseCreateCohort({ id: "mrcp", label: "MRCP", kind: "group" });
+    expect(parsed.ok && parsed.value).toMatchObject({ kind: "group", guestOpen: false, listed: true });
+    const opened = parseCreateCohort({ id: "mrcp", kind: "group", guestOpen: true });
+    expect(opened.ok && opened.value.guestOpen).toBe(true);
+  });
+
+  const registry = [
+    { id: "batch-61", kind: "batch", status: "active" },
+    { id: "batch-62", kind: "batch", status: "active" },
+    { id: "mrcp", kind: "group", status: "active" },
+    { id: "shared", kind: "instance", status: "active" },
+    { id: "batch-60", kind: "batch", status: "archived" },
+  ];
+
+  it("checks a student into their batch plus MRCP, primary named", () => {
+    expect(planMembershipChecklist({
+      requested: ["batch-61", "mrcp", "mrcp"], primaryId: "batch-61",
+      registry, current: ["batch-61"],
+    })).toEqual({
+      ok: true, cohortIds: ["batch-61", "mrcp"], primaryId: "batch-61",
+      added: ["mrcp"], removed: [],
+    });
+  });
+
+  it("refuses empty, shared, unknown, archived-new and a primary outside the set", () => {
+    const base = { registry, current: ["batch-61"] };
+    expect(planMembershipChecklist({ ...base, requested: [], primaryId: null }))
+      .toMatchObject({ ok: false, code: "cohorts_empty" });
+    expect(planMembershipChecklist({ ...base, requested: ["batch-61", "shared"], primaryId: "batch-61" }))
+      .toMatchObject({ ok: false, code: "cohort_shared" });
+    expect(planMembershipChecklist({ ...base, requested: ["batch-99"], primaryId: "batch-99" }))
+      .toMatchObject({ ok: false, code: "cohort_unknown" });
+    expect(planMembershipChecklist({ ...base, requested: ["batch-61", "batch-60"], primaryId: "batch-61" }))
+      .toMatchObject({ ok: false, code: "cohort_archived" });
+    expect(planMembershipChecklist({ ...base, requested: ["mrcp"], primaryId: "batch-61" }))
+      .toMatchObject({ ok: false, code: "primary_not_member" });
+  });
+
+  it("lets an archived cohort be kept, and reports removals", () => {
+    expect(planMembershipChecklist({
+      requested: ["batch-60", "mrcp"], primaryId: "mrcp",
+      registry, current: ["batch-60", "batch-61"],
+    })).toEqual({
+      ok: true, cohortIds: ["batch-60", "mrcp"], primaryId: "mrcp",
+      added: ["mrcp"], removed: ["batch-61"],
+    });
   });
 });
