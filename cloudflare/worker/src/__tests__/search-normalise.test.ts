@@ -6,6 +6,7 @@ import {
   foldText,
   indexText,
   parseQuery,
+  queryVariants,
   tokenVariants,
   typoBudget,
 } from "../search-normalise";
@@ -113,7 +114,11 @@ describe("query parsing", () => {
     const parsed = parseQuery("ألم صدر");
     expect(parsed?.tokens).toEqual(["الم", "صدر"]);
     expect(parsed?.expressions[0]).toBe('(title:"الم"* OR body:"الم"*)');
-    expect(parsed?.expressions[1]).toBe('(title:"صدر"* OR body:"صدر"*)');
+    // The bare Arabic token also searches its conjunction-clitic forms, so a
+    // document that joined the word to the previous clause (`وصدر`) is found.
+    expect(parsed?.expressions[1]).toBe(
+      '(title:"صدر"* OR body:"صدر"* OR title:"وصدر"* OR body:"وصدر"* OR title:"فصدر"* OR body:"فصدر"*)',
+    );
   });
 
   it("does not prefix-match a two-character term", () => {
@@ -138,10 +143,46 @@ describe("query parsing", () => {
   });
 });
 
+describe("query variants", () => {
+  it("adds the singular of an English plural, conservatively", () => {
+    expect(queryVariants("infections")).toEqual(["infections", "infection"]);
+    expect(queryVariants("kidneys")).toEqual(["kidneys", "kidney"]);
+    expect(queryVariants("diseases")).toEqual(["diseases", "disease"]);
+    expect(queryVariants("classes")).toEqual(["classes", "class"]);
+    expect(queryVariants("cells")).toEqual(["cells", "cell"]);
+    // Not plurals: left alone.
+    expect(queryVariants("diabetes")).toEqual(["diabetes"]);
+    expect(queryVariants("status")).toEqual(["status"]);
+    expect(queryVariants("analysis")).toEqual(["analysis"]);
+    expect(queryVariants("gas")).toEqual(["gas"]);
+    expect(queryVariants("rabies")).toEqual(["rabies"]);
+    expect(queryVariants("species")).toEqual(["species"]);
+  });
+
+  it("adds Arabic conjunction-clitic forms to a bare token only", () => {
+    expect(queryVariants("صدر")).toEqual(["صدر", "وصدر", "فصدر"]);
+    // The article form already reaches `والصدر` through its bare variant.
+    expect(queryVariants("الصدر")).toEqual(["الصدر", "صدر"]);
+    expect(queryVariants("والسكر")).toEqual(["والسكر", "سكر", "السكر"]);
+  });
+
+  it("never widens the indexed forms", () => {
+    // Widening indexText would rewrite every stored FTS body on the next
+    // refresh against the daily D1 write cap; the expansion is query-side.
+    expect(indexText("وصدر infections")).toBe("وصدر infections");
+  });
+});
+
 describe("typo budget", () => {
-  it("gives no slack to short or non-Latin tokens", () => {
+  it("gives no slack to short tokens, and Arabic slack only on opt-in", () => {
     expect(typoBudget("mi")).toBe(0);
+    // Default: Arabic is never corrected beside exact hits.
     expect(typoBudget("الصدر")).toBe(0);
+    // The Worker's empty-page rescue opts in: one edit, five letters or more.
+    expect(typoBudget("الصدر", { arabic: true })).toBe(1);
+    expect(typoBudget("الدم", { arabic: true })).toBe(0);
+    expect(closestTerms("السكير", ["السكري", "السكر", "الكبد"], 4, { arabic: true })).toContain("السكري");
+    expect(closestTerms("السكير", ["السكري"], 4)).toEqual([]);
   });
 
   it("gives one edit to a medium word and two to a long one", () => {

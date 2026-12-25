@@ -111,9 +111,28 @@ item and lost 500 documents without a word.
 ## Ranking and typos
 
 A token that matches nothing directly is retried against the row's own words
-within a small edit budget, and those hits rank below every exact hit. The typo
-pass is Latin-only on purpose: an Arabic edit distance that is not careful will
-match words that are different words.
+within a small edit budget, and those hits rank below every exact hit. On the
+server the typo pass runs only when the exact pass matched nothing, and there
+an Arabic token of five letters or more gets one edit: beside exact hits an
+Arabic edit distance can match words that are different words, but against an
+empty page a labelled correction (`السكير` → `السكري`) is the better answer.
+The palette's local fuzzy match, which runs beside exact hits, stays Latin-only.
+
+Query forms are wider than indexed forms, deliberately. A plural query also
+searches its singular (`infections` finds `infection`, with `diabetes`,
+`rabies` and friends exempted), and a bare Arabic token also searches its
+conjunction-clitic forms (`صدر` finds `وصدر`). Both expansions are query-side
+only: widening the indexed text would change every stored FTS body and the
+next refresh would rewrite the whole index against the daily D1 write cap.
+The palette matches the same way — a token must start a word in the row's
+haystack, so `mi` no longer matches every row mentioning `vitamin`.
+
+Ranking is bm25 (title weighted over body) plus title boosts: the title is
+the query, starts with it, contains it as whole words, or contains each query
+token as a word (article forms included, so `الم صدر` boosts a stem titled
+`الم الصدر`). The publication filter that keeps withdrawn and unaffordable
+packs out of results travels as one JSON bind per category (`json_each`), not
+one bound parameter per published pack.
 
 ## The palette
 

@@ -62,6 +62,23 @@ const multi = [
 ];
 eq(ids(S.searchAll(multi, "cardio basics")), ["m1", "m2"], "a title that starts with the whole query wins");
 
+/* ── word-prefix matching, not substring ───────────────────────────── */
+
+// `mi` inside `vitamin` and `art` inside `heart` used to match every row
+// that mentioned either word. A token now has to start a word.
+const precision = [
+  row("article", "vit", "Vitamin D", "vitamin heart renal"),
+  row("article", "mi1", "MI management", "mi management stemi"),
+  row("qbank", "inf", "Urinary tract infection", "urinary tract infection pregnancy"),
+  row("article", "ar1", "الم الصدر", "الم الصدر حاد"),
+  row("article", "ar2", "حالات طوارئ", "وصدر المريض يؤلمه"),
+];
+eq(ids(S.searchAll(precision, "mi")), ["mi1"], "mi matches the abbreviation, not vitamin");
+eq(S.searchAll(precision, "art"), [], "art does not match inside heart");
+eq(ids(S.searchAll(precision, "infections")), ["inf"], "a plural query finds the singular title");
+eq(ids(S.searchAll(precision, "صدر")).sort(), ["ar1", "ar2"], "a bare Arabic token finds the article and clitic forms");
+eq(ids(S.searchAll(precision, "الم الصدر"))[0], "ar1", "the exact Arabic title ranks first");
+
 /* ── groups ────────────────────────────────────────────────────────── */
 
 eq(S.SEARCH_GROUP_ORDER.length, new Set(S.SEARCH_GROUP_ORDER).size, "the group order lists each kind once");

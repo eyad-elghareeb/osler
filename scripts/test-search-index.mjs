@@ -135,7 +135,7 @@ for (const text of CORPUS) {
 
 // The query builder is the other half: if one side parsed differently, a
 // client-side hint and a server answer would disagree about what was asked.
-for (const text of ["ألم صدر", "mi", "hyperkalemia", "الدم والسكر", "a\" OR * NEAR(b)"]) {
+for (const text of ["ألم صدر", "mi", "hyperkalemia", "الدم والسكر", "infections kidneys", "a\" OR * NEAR(b)"]) {
   eq(app.parseQuery(text), worker.parseQuery(text), `the app and the Worker parse ${JSON.stringify(text)} identically`);
 }
 
@@ -174,7 +174,12 @@ ok(app.parseQuery("   ") === null, "an empty query parses to null rather than ma
 ok(app.typoBudget("mi") === 0, "two-letter tokens get no typo slack");
 ok(app.typoBudget("heparin") === 1, "a medium word gets one edit");
 ok(app.typoBudget("hyperkalemia") === 2, "a long word gets two edits");
-ok(app.typoBudget("الصدر") === 0, "Arabic is never typo-corrected: the folds already cover its variance");
+ok(app.typoBudget("الصدر") === 0, "Arabic gets no typo slack beside exact hits");
+ok(app.typoBudget("الصدر", { arabic: true }) === 1, "the empty-page rescue opts Arabic into one edit");
+eq(app.queryVariants("infections"), ["infections", "infection"], "a plural query also searches the singular");
+eq(app.queryVariants("diabetes"), ["diabetes"], "a non-plural -s ending is left alone");
+eq(app.queryVariants("صدر"), ["صدر", "وصدر", "فصدر"], "a bare Arabic token also searches its clitic forms");
+eq(app.indexText("وصدر infections"), "وصدر infections", "the indexed forms do not widen, so no refresh rewrites the index");
 eq(app.closestTerms("potasium", ["potassium", "sodium"], 3), ["potassium"], "a misspelling finds its nearest real term");
 
 /* ── 3. the failure path ───────────────────────────────────────────── */
