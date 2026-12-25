@@ -800,6 +800,13 @@ const serwist = new Serwist({
 serwist.addEventListeners();
 
 // ── Web Push ──
+// A navigate target is a same-app path. Control characters are
+// refused anywhere in it, not just checked at the front: the URL
+// parser strips tabs and newlines, so "/\t/evil.example" would
+// otherwise resolve to a foreign host (open redirect on tap).
+function safePushNavigate(value: unknown): string {
+  return typeof value === "string" && /^\/(?![/\\])[^\\\u0000-\u0020\u007f]*$/.test(value) ? value : "/";
+}
 // iOS 18.4+ renders the declarative payload itself; every other
 // browser lands here. A push must always show something — Apple
 // revokes a subscription whose push displays nothing — so even an
@@ -813,9 +820,7 @@ self.addEventListener("push", (event: PushEvent) => {
     if (data?.notification) {
       title = data.notification.title || title;
       body = data.notification.body || body;
-      if (typeof data.notification.navigate === "string" && data.notification.navigate.startsWith("/") && !data.notification.navigate.startsWith("//") && !data.notification.navigate.startsWith("/\\")) {
-        navigate = data.notification.navigate;
-      }
+      navigate = safePushNavigate(data.notification.navigate);
     }
   } catch { /* generic notification below */ }
   event.waitUntil(self.registration.showNotification(title, { body, data: { navigate } }));
@@ -824,7 +829,7 @@ self.addEventListener("push", (event: PushEvent) => {
 self.addEventListener("notificationclick", (event: NotificationEvent) => {
   event.notification.close();
   const navigate = (event.notification.data as { navigate?: string } | undefined)?.navigate;
-  const target = typeof navigate === "string" && navigate.startsWith("/") && !navigate.startsWith("//") && !navigate.startsWith("/\\") ? navigate : "/";
+  const target = safePushNavigate(navigate);
   event.waitUntil((async () => {
     const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     const existing = clients[0];

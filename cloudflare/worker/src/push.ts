@@ -53,7 +53,11 @@ const PUSH_HOSTS = [
 export function isPushEndpoint(endpoint: string): boolean {
   try {
     const url = new URL(endpoint);
-    if (url.protocol !== "https:") return false;
+    // No credentials and no non-default port: a real push endpoint is
+    // https://<push-host>/<capability-path>, and anything else is a
+    // crafted subscription aiming the Worker at a service the push
+    // host happens to run on another port.
+    if (url.protocol !== "https:" || url.username || url.password || url.port) return false;
     return (
       PUSH_HOSTS.includes(url.hostname) ||
       url.hostname.endsWith(".notify.windows.com") ||
@@ -177,6 +181,10 @@ export async function sendPush(
     const [jwt, encrypted] = await Promise.all([vapidJwt(env, sub.endpoint), encryptPayload(sub, body)]);
     const response = await fetchFn(sub.endpoint, {
       method: "POST",
+      // Never follow a redirect off the allowlisted push host: the
+      // VAPID authorization must not travel to wherever a crafted
+      // endpoint path bounces, and a 3xx is simply a failed send.
+      redirect: "manual",
       headers: {
         authorization: `vapid t=${jwt}, k=${env.VAPID_PUBLIC_KEY}`,
         "content-encoding": "aes128gcm",

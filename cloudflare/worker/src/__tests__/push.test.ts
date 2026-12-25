@@ -12,6 +12,10 @@ describe("push endpoint allowlist", () => {
     expect(isPushEndpoint("https://example.com/hook")).toBe(false);
     expect(isPushEndpoint("http://fcm.googleapis.com/fcm/send/abc")).toBe(false);
     expect(isPushEndpoint("https://fcm.googleapis.com.evil.example/abc")).toBe(false);
+    // A real endpoint never carries credentials or a non-default port;
+    // both are a crafted subscription aiming at another service.
+    expect(isPushEndpoint("https://fcm.googleapis.com:8443/fcm/send/abc")).toBe(false);
+    expect(isPushEndpoint("https://user:pass@fcm.googleapis.com/fcm/send/abc")).toBe(false);
     expect(isPushEndpoint("not a url")).toBe(false);
   });
 });
@@ -21,6 +25,11 @@ describe("safeNavigate", () => {
     expect(safeNavigate("/flashcards/")).toBe("/flashcards/");
     expect(safeNavigate("//evil.example/")).toBe("/");
     expect(safeNavigate("https://evil.example/")).toBe("/");
+    // The URL parser strips tabs/newlines, so these would resolve to a
+    // foreign host if a navigate guard only checked the first chars.
+    expect(safeNavigate("/\t/evil.example/")).toBe("/");
+    expect(safeNavigate("/\n/evil.example/")).toBe("/");
+    expect(safeNavigate("/\\evil.example/")).toBe("/");
   });
 });
 
@@ -52,6 +61,9 @@ describe("sendPush", () => {
     const headers = seen!.init.headers as Record<string, string>;
     expect(headers.authorization).toMatch(/^vapid t=[\w-]+\.[\w-]+\.[\w-]+, k=/);
     expect(headers["content-encoding"]).toBe("aes128gcm");
+    // A redirect must never carry the VAPID authorization off the
+    // allowlisted push host.
+    expect(seen!.init.redirect).toBe("manual");
     const body = seen!.init.body as Uint8Array;
     // aes128gcm header: 16 salt + 4 record size + 1 key length + 65 key.
     expect(body[20]).toBe(65);
