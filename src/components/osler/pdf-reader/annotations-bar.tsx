@@ -27,7 +27,7 @@
  */
 
 import * as React from "react";
-import { Check, ChevronDown, ChevronUp, Highlighter, ListChecks, MoreHorizontal, Plus, Redo2, Type, Undo2 } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronDown, ChevronUp, Highlighter, ListChecks, MoreHorizontal, Plus, Redo2, Type, Undo2 } from "lucide-react";
 import { ICON_TRAY_LENGTH, ROW_HEIGHT, TRAY_LENGTH, ToolArt, toolSlotWidthAt, type ToolName } from "./tool-icons";
 import { formatPercent } from "@/lib/number-format";
 import { useI18n } from "@/components/osler/i18n-provider";
@@ -419,7 +419,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
   );
 
   const addMenu = (
-    <div role="menu" aria-label={labels.add} className="flex w-52 flex-col p-1.5">
+    <div role="menu" aria-label={labels.add} className="flex w-full min-w-52 flex-col p-1.5">
       {menuRow("text", <Type className="size-[18px]" />, labels.addText, () => {
         setMenu(null);
         setMoreOpen(false);
@@ -449,10 +449,17 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
         <p className="px-2.5 pb-0.5 pt-1 text-[11px] font-semibold uppercase tracking-wide text-foreground/45">
           {labels.barPosition}
         </p>
-        {(["bottom", "top", "left", "right"] as BarEdge[]).map((dock) =>
+        {(
+          [
+            ["bottom", ArrowDown],
+            ["top", ArrowUp],
+            ["left", ArrowLeft],
+            ["right", ArrowRight],
+          ] as [BarEdge, typeof ArrowDown][]
+        ).map(([dock, DockIcon]) =>
           menuRow(
             dock,
-            <span aria-hidden className="block size-3.5 rounded-[4px] border border-foreground/35" />,
+            <DockIcon className="size-[18px]" aria-hidden />,
             labels.dock[dock],
             () => {
               setEdge(dock);
@@ -627,7 +634,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
             <ChevronDown className="size-4" aria-hidden />
           </button>
         ) : (
-          <>
+          <div className="relative flex">
             <div
               ref={barRef}
               role="toolbar"
@@ -868,7 +875,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
                 </label>
               </div>
             )}
-          </>
+          </div>
         )}
       </div>
     </div>
