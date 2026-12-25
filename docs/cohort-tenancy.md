@@ -85,12 +85,43 @@ it spends the admin's own model quota, so an id from another cohort must not be
 steppable. The bank list on that screen is scoped the same way, with the same
 `?cohort=` and `?cohort=all` forms.
 
+## Scoped staff: batch admins and content admins
+
+Staff power is bound to a batch by a `staff_grants` row, resolved once per
+request (`staff-scope.ts`) and asked by every surface — panel, MCP and the AI
+assistant alike:
+
+| Tier | Grant | Reach |
+|---|---|---|
+| `instance_admin` | global (`cohort_id IS NULL`), or legacy `users.role='admin'` | every batch + instance surfaces (config, audit, analytics, tickets, billing, AI settings/keys/caps, bulk storage) |
+| `batch_admin` | one cohort | that batch only: people, invites, access requests, review queue, publishing, exams, question banks, curriculum, semesters, granting `content_admin` in that batch |
+| `content_admin` | one cohort (legacy `user_scopes` row = global) | authoring in that batch: own shelf, submit for review; no publishing, no people |
+
+Granting is strictly downward (instance grants anything, a batch_admin grants
+only `content_admin` in their own batch, a content_admin grants nothing), via
+**Batches & semesters → Batch staff** in the panel, `GET/POST/DELETE
+/v1/admin/staff-grants`, or the MCP `list_staff_grants` / `grant_staff` /
+`revoke_staff_grant` tools. Granting a cohort-bound role clears the holder's
+legacy global content tier, so the separation is a boundary, not a label.
+
+For a scoped actor `?cohort=all` means "all of my batches" (an `IN` clause,
+never unfiltered), naming another batch is `403 cohort_forbidden`, and by-id
+reads/writes outside their batches are refused. New content stamps the active
+cohort and semester (`/c/<batch>/s/<semester>/`); MCP drafts/packs accept a
+validated `semesterId` inside the active cohort, and `list_cohorts` reports
+the caller's batches, semesters and active scope. Only a global instance
+admin holds MCP `admin` scope or approves it over OAuth; a batch_admin token
+is `content_admin` scope confined to their batches with publish rights there.
+The AI assistant runs with the same actor: publish-tier tools for a
+batch_admin in their batch, instance tools never, and its system prompt names
+the active cohort/semester and the administrator's batches.
+
 ## What is not scoped yet
 
 Nothing in the tenant data itself. Every admin list that carries a cohort now
 takes `?cohort=` — the bank list and the qbank analysis runs, and the content
 list, pending review, users, invites and the exam list — and the parameter only
-ever narrows:
+ever narrows (for a global actor; a scoped actor is confined as above):
 
 | Request | What the list returns |
 |---|---|
