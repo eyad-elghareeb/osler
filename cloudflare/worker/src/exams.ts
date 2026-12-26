@@ -288,6 +288,24 @@ function validString(v: unknown): string | undefined {
   return typeof v === "string" && v.trim().length > 0 ? v : undefined;
 }
 
+/** The option list an auto-graded item may carry, or null. Every entry must
+ *  be a string: filtering a non-string out (the old EMQ behaviour) shifts
+ *  every later index, so the stored key grades a different option than the
+ *  author named, and keeping it leaves a choice with no displayable text. */
+function validOptions(v: unknown): string[] | null {
+  return Array.isArray(v) && v.length >= 2 && v.length <= EXAM_OPTION_MAX && v.every((o) => typeof o === "string")
+    ? (v as string[])
+    : null;
+}
+
+/** True when `v` names one of `options`. Integer, not merely in numeric
+ *  bounds: a fractional key (1.5) passes `0 <= v < length` yet no integer
+ *  answer a student can send ever equals it, so the item would count in
+ *  the total and score zero for everyone. */
+function validCorrectIndex(v: unknown, options: string[]): v is number {
+  return typeof v === "number" && Number.isInteger(v) && v >= 0 && v < options.length;
+}
+
 /**
  * Parse + shape-check an exam pack draft body. Flattens `questions` (MCQ),
  * `emqs` (each stem is a scored item answering from the set's shared option
@@ -316,8 +334,8 @@ export function parseExamPack(body: string | null): ExamItem[] | null {
   /* Flat MCQ questions. */
   for (const q of Array.isArray(parsed.questions) ? parsed.questions : []) {
     if (!q || typeof q !== "object" || typeof q.id !== "string") continue;
-    if (!Array.isArray(q.options) || q.options.length < 2 || q.options.length > EXAM_OPTION_MAX) continue;
-    if (typeof q.correct !== "number" || q.correct < 0 || q.correct >= q.options.length) continue;
+    const options = validOptions(q.options);
+    if (!options || !validCorrectIndex(q.correct, options)) continue;
     const question = validString(q.question) ?? validString(q.stem) ?? "";
     if (!question) continue;
     push({
@@ -326,7 +344,7 @@ export function parseExamPack(body: string | null): ExamItem[] | null {
       question,
       ...(validImages(q.images) ? { images: validImages(q.images) } : {}),
       ...(validExhibits(q.exhibits) ? { exhibits: validExhibits(q.exhibits) } : {}),
-      options: q.options,
+      options,
       correct: q.correct,
       ...(validString(q.explanation) ? { explanation: q.explanation } : {}),
       ...(validImages(q.explanationImages) ? { explanationImages: validImages(q.explanationImages) } : {}),
@@ -336,15 +354,15 @@ export function parseExamPack(body: string | null): ExamItem[] | null {
   /* EMQ sets → per-stem items sharing the set's option list. */
   for (const set of Array.isArray(parsed.emqs) ? parsed.emqs : []) {
     if (!set || typeof set !== "object" || typeof set.id !== "string") continue;
-    const options = Array.isArray(set.options) ? set.options.filter((o: unknown) => typeof o === "string") : [];
+    const options = validOptions(set.options);
     const stems = Array.isArray(set.stems) ? set.stems : [];
-    if (options.length < 2 || options.length > EXAM_OPTION_MAX || stems.length === 0) continue;
+    if (!options || stems.length === 0) continue;
     const theme = validString(set.theme) ?? "";
     const instruction = validString(set.instruction);
     const setImages = validImages(set.images);
     stems.forEach((s: any, si: number) => {
       if (!s || typeof s !== "object" || typeof s.id !== "string") return;
-      if (typeof s.correct !== "number" || s.correct < 0 || s.correct >= options.length) return;
+      if (!validCorrectIndex(s.correct, options)) return;
       const question = validString(s.question) ?? validString(s.stem) ?? "";
       if (!question) return;
       push({
@@ -370,8 +388,8 @@ export function parseExamPack(body: string | null): ExamItem[] | null {
     const passageImages = validImages(passage.images);
     for (const q of passage.questions) {
       if (!q || typeof q !== "object" || typeof q.id !== "string") continue;
-      if (!Array.isArray(q.options) || q.options.length < 2 || q.options.length > EXAM_OPTION_MAX) continue;
-      if (typeof q.correct !== "number" || q.correct < 0 || q.correct >= q.options.length) continue;
+      const options = validOptions(q.options);
+      if (!options || !validCorrectIndex(q.correct, options)) continue;
       const question = validString(q.question) ?? validString(q.stem) ?? "";
       if (!question) continue;
       push({
@@ -379,7 +397,7 @@ export function parseExamPack(body: string | null): ExamItem[] | null {
         type: "passage",
         question,
         ...(validImages(q.images) ?? passageImages ? { images: validImages(q.images) ?? passageImages } : {}),
-        options: q.options,
+        options,
         correct: q.correct,
         ...(validString(q.explanation) ? { explanation: q.explanation } : {}),
         ...(validImages(q.explanationImages) ? { explanationImages: validImages(q.explanationImages) } : {}),
