@@ -29,6 +29,9 @@ function makeCtx(opts: {
   files?: Array<{ key: string; bytes: Uint8Array; etag: string }>;
   env?: Record<string, unknown>;
   scope?: "admin" | "content_admin" | "student";
+  ctxRole?: string;
+  callerGrants?: Array<{ cohort_id: string | null; role: string }>;
+  memberships?: Record<string, string[]>;
 } = {}): Stub {
   const audits: Stub["audits"] = [];
   const writes: Stub["writes"] = [];
@@ -51,6 +54,10 @@ function makeCtx(opts: {
             return (opts.accessRequests ?? []).find((r) => r.id === args[0] && r.status === "pending") ?? null;
           }
           if (/FROM content_publish_batches WHERE id = \?/i.test(sql)) return opts.batch && opts.batch.id === args[0] ? opts.batch : null;
+          if (/FROM user_cohorts/i.test(sql)) {
+            const live = opts.memberships?.[String(args[0])] ?? [];
+            return live.some((c) => args.slice(1).includes(c)) ? { ok: 1 } : null;
+          }
           return null;
         },
         all: async () => {
@@ -59,6 +66,11 @@ function makeCtx(opts: {
           if (/FROM access_requests/i.test(sql)) return { results: opts.accessRequests ?? [] };
           if (/FROM content_publish_batch_items/i.test(sql)) return { results: opts.items ?? [] };
           if (/FROM content_publish_batches/i.test(sql)) return { results: opts.batch ? [opts.batch] : [] };
+          if (/FROM staff_grants/i.test(sql)) return { results: opts.callerGrants ?? [] };
+          if (/FROM user_cohorts/i.test(sql)) {
+            const live = opts.memberships?.[String(args[0])] ?? [];
+            return { results: live.includes(String(args[1])) ? [{ left_at: null }] : [] };
+          }
           if (/FROM users/i.test(sql)) return { results: opts.users ?? [] };
           return { results: [] };
         },
@@ -105,6 +117,7 @@ function makeCtx(opts: {
     username: "admin",
     tokenId: "tok-admin",
     scope: opts.scope ?? "admin",
+    role: opts.ctxRole,
     log: { info() {}, warn() {}, error() {} },
     audit: async (action: string, target: string | null, detail: any) => void audits.push({ action, target, detail }),
     r2Get: async (key: string) => {
@@ -370,5 +383,46 @@ describe("list_users", () => {
     expect(r.structuredContent.users[0]).toMatchObject({ username: "sara", role: "student" });
     expect(r.structuredContent.total).toBe(1);
     expect(r.structuredContent.limit).toBe(10);
+  });
+});
+
+describe("grant_staff membership boundary", () => {
+  // A batch_admin token: content_admin scope, student legacy role, one
+  // batch_admin grant on b1. The grant alone opens b1 to its holder, so
+  // appointing a non-member would bypass the membership checklist.
+  const batchAdmin = (extra: Parameters<typeof makeCtx>[0] = {}) => makeCtx({
+    scope: "content_admin",
+    ctxRole: "student",
+    callerGrants: [{ cohort_id: "b1", role: "batch_admin" }],
+    ...extra,
+  });
+  const member = { id: "u-in", username: "in", display_name: "In", role: "student", cohort_id: "b1" };
+  const outsider = { id: "u-out", username: "out", display_name: "Out", role: "student", cohort_id: "b2" };
+
+  it("refuses a grant to an account that is not a member of the batch", async () => {
+    const { ctx, writes } = batchAdmin({ userById: { "u-out": outsider }, memberships: { "u-out": ["b2"] } });
+    const msg = await callError(ctx, "grant_staff", { userId: "u-out", role: "content_admin", cohortId: "b1" });
+    expect(msg).toContain("not a member of this batch");
+    expect(writes.some((w) => /INSERT INTO staff_grants/i.test(w.sql))).toBe(false);
+  });
+
+  it("grants a member of the batch", async () => {
+    const { ctx, writes } = batchAdmin({ userById: { "u-in": member }, memberships: { "u-in": ["b1"] } });
+    const r = await call(ctx, "grant_staff", { userId: "u-in", role: "content_admin", cohortId: "b1" });
+    expect(r.isError).toBeUndefined();
+    expect(writes.some((w) => /INSERT INTO staff_grants/i.test(w.sql))).toBe(true);
+  });
+
+  it("update_user grants in a batch the target belongs to, not the actor's first", async () => {
+    const { ctx } = makeCtx({
+      scope: "content_admin",
+      ctxRole: "student",
+      callerGrants: [{ cohort_id: "b1", role: "batch_admin" }, { cohort_id: "b2", role: "batch_admin" }],
+      userById: { "u-out": outsider },
+      memberships: { "u-out": ["b2"] },
+    });
+    const r = await call(ctx, "update_user", { id: "u-out", role: "content_admin" });
+    expect(r.isError).toBeUndefined();
+    expect(r.structuredContent.granted).toEqual({ role: "content_admin", cohortId: "b2" });
   });
 });

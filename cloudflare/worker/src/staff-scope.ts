@@ -170,6 +170,48 @@ export function parseGrantInput(body: unknown): Parsed<GrantInput> {
   return { ok: true, value: { userId, role, cohortId, note } };
 }
 
+/** Why a scoped grant was refused, in words the panel and MCP both show. */
+export const GRANT_TARGET_NOT_MEMBER =
+  "That account is not a member of this batch. Add them to the batch first, or ask an instance admin to appoint them.";
+
+/**
+ * Is the grant target actually in the batch the grant is bound to?
+ *
+ * A cohort-bound grant is itself the access — its holder reads and authors
+ * in that batch across every semester, membership or not (the seam resolves
+ * a staff request from the grant alone). So a scoped grantor naming an
+ * account from another batch, or one with no membership anywhere, would
+ * pull that account into the batch past the membership checklist every
+ * other people route guards with a target-in-scope check. Callers therefore
+ * require this of every non-instance grantor; an instance admin controls
+ * membership itself and may still appoint staff who hold none (an external
+ * teacher), and grants already minted keep working untouched.
+ *
+ * Membership means a live `user_cohorts` row. An instance that predates the
+ * membership tables has none, so the legacy mirror (`users.cohort_id`)
+ * answers instead — but a row that exists and was left is a removal, and a
+ * stale mirror must not resurrect it.
+ */
+export async function targetIsCohortMember(db: D1Database, userId: string, cohortId: string): Promise<boolean> {
+  try {
+    const rows = await db
+      .prepare("SELECT left_at FROM user_cohorts WHERE user_id = ? AND cohort_id = ?")
+      .bind(userId, cohortId)
+      .all<{ left_at: number | null }>();
+    const memberships = rows.results ?? [];
+    if (memberships.some((r) => r.left_at === null || r.left_at === undefined)) return true;
+    if (memberships.length > 0) return false;
+  } catch (error) {
+    if (!/no such table:\s*user_cohorts\b/i.test(error instanceof Error ? error.message : String(error))) throw error;
+  }
+  const legacy = await db
+    .prepare("SELECT cohort_id FROM users WHERE id = ?")
+    .bind(userId)
+    .first<{ cohort_id: string | null }>()
+    .catch(() => null);
+  return legacy?.cohort_id === cohortId;
+}
+
 /** The public shape of one grant row, with the holder named. */
 export function grantView(row: Record<string, unknown>) {
   return {

@@ -104,6 +104,21 @@ only `content_admin` in their own batch, a content_admin grants nothing), via
 `revoke_staff_grant` tools. Granting a cohort-bound role clears the holder's
 legacy global content tier, so the separation is a boundary, not a label.
 
+A scoped grantor may only appoint from inside the batch: the grant alone
+opens that batch — every semester of it — to its holder, member or not, so a
+batch_admin naming an account from another batch (or one with no membership
+anywhere) would pull them in past the membership checklist. The panel route
+and the MCP `grant_staff` / `update_user` paths refuse that with
+`grant_target_not_member`; membership is a live `user_cohorts` row, with the
+legacy `users.cohort_id` mirror answering on an instance that predates the
+membership tables (a left membership is a removal the mirror cannot
+resurrect). An instance admin controls membership itself and may still
+appoint staff who hold none — an external teacher acting outside a
+membership is a modelled state — and grants already minted, global legacy
+tiers included, keep working untouched. A cohort-bound grant is batch-wide
+by design: there is no semester-bound staff tier, so appointing a member is
+appointing them for every semester in the batch.
+
 For a scoped actor `?cohort=all` means "all of my batches" (an `IN` clause,
 never unfiltered), naming another batch is `403 cohort_forbidden`, and by-id
 reads/writes outside their batches are refused. New content stamps the active
