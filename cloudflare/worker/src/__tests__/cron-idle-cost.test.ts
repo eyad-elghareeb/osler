@@ -121,6 +121,18 @@ describe("slow sweeps run 6-hourly, not hourly", () => {
     }
   });
 
+  it("push cleanup rides the slow sweep while PUSH_CRON is off", async () => {
+    // The probe env has no VAPID keys and no PUSH_CRON_ENABLED, so the
+    // fan-out gate is closed: off-cadence the push queue costs zero
+    // statements, on-cadence its two cleanup statements still run so
+    // the queue cannot accumulate and flood out when the gate opens.
+    await runCron(5); // warm isolate caches first
+    const off = await runCron(5);
+    expect(off.some((sql) => /push_events/.test(sql))).toBe(false);
+    const on = await runCron(6);
+    expect(on.filter((sql) => /push_events/.test(sql))).toHaveLength(2);
+  });
+
   it("the hourly jobs a student waits on stay hourly", async () => {
     const seen = await runCron(5);
     const joined = seen.join("\n");

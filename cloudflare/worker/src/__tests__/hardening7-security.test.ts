@@ -123,7 +123,11 @@ describe("support filing spends the shared unauthenticated-write budget", () => 
         if (sql.includes("RETURNING")) return { n: 7 };
         return null;
       },
-      all: async () => ({ results: [] }),
+      // The cap check reads counters with one `name IN (...)` query
+      // (dailyWriteCountsOk), so the fake answers it in that shape.
+      all: async () => ({
+        results: sql.includes("daily_counters") ? [{ name: "unauth", n: unauthCount }] : [],
+      }),
       run: async () => {
         writes.push(sql);
         return { meta: { changes: 1 } };

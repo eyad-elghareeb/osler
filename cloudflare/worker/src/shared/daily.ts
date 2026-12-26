@@ -32,22 +32,56 @@ export function utcDateString(ts: number): string {
  *  counter row, cached per isolate; a DB error allows the write (the
  *  per-IP / per-user rate limits still apply). */
 export async function dailyWriteCountOk(env: Env, name: string, cap: number): Promise<boolean> {
+  return (await dailyWriteCountsOk(env, [[name, cap]]))[0];
+}
+
+/** Several cap checks in one statement. The ingest routes charge two or
+ *  three budgets for one logical write (analytics events / js_error /
+ *  presence, guest presence's per-device + shared + surface counters),
+ *  and each check used to be its own sequential point read on a cold
+ *  isolate — three subrequests to learn three numbers that live in one
+ *  table under one day key. Cache hits answer locally as before; the
+ *  misses ride a single `name IN (...)` read. Billed rows are the same
+ *  one row per counter either way; what drops is statements and serial
+ *  round-trips. A DB error allows the writes, per counter, exactly like
+ *  the single check. */
+export async function dailyWriteCountsOk(
+  env: Env,
+  entries: ReadonlyArray<readonly [string, number]>,
+): Promise<boolean[]> {
   const t = now();
   const day = utcDateString(t);
-  const cached = dailyCounterCache[name];
-  if (cached && cached.day === day && t - cached.checkedAt < DAILY_CAP_CACHE_TTL_MS) {
-    return cached.n < cap;
+  const values = new Map<string, number>();
+  const misses: string[] = [];
+  for (const [name] of entries) {
+    if (values.has(name) || misses.includes(name)) continue;
+    const cached = dailyCounterCache[name];
+    if (cached && cached.day === day && t - cached.checkedAt < DAILY_CAP_CACHE_TTL_MS) {
+      values.set(name, cached.n);
+    } else {
+      misses.push(name);
+    }
   }
-  if (!cached && Object.keys(dailyCounterCache).length > DAILY_CAP_CACHE_MAX_KEYS) dailyCounterCache = {};
-  try {
-    const row = await telemetryDb(env).prepare("SELECT n FROM daily_counters WHERE name = ? AND day = ?")
-      .bind(name, day)
-      .first<{ n: number }>();
-    dailyCounterCache[name] = { day, n: row?.n ?? 0, checkedAt: t };
-    return (row?.n ?? 0) < cap;
-  } catch {
-    return true;
+  if (misses.length) {
+    if (Object.keys(dailyCounterCache).length > DAILY_CAP_CACHE_MAX_KEYS) dailyCounterCache = {};
+    try {
+      const rows = await telemetryDb(env)
+        .prepare(`SELECT name, n FROM daily_counters WHERE day = ? AND name IN (${misses.map(() => "?").join(", ")})`)
+        .bind(day, ...misses)
+        .all<{ name: string; n: number }>();
+      const found = new Map((rows.results ?? []).map((row) => [row.name, Number(row.n) || 0]));
+      for (const name of misses) {
+        const n = found.get(name) ?? 0;
+        dailyCounterCache[name] = { day, n, checkedAt: t };
+        values.set(name, n);
+      }
+    } catch {
+      // Fail open per counter: a value the cache already held still
+      // judges its cap, a miss allows the write whatever its cap is.
+      for (const name of misses) values.set(name, Number.NEGATIVE_INFINITY);
+    }
   }
+  return entries.map(([name, cap]) => (values.get(name) ?? 0) < cap);
 }
 
 /** Optimistically add `delta` to this isolate's cached counter so
