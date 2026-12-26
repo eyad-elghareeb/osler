@@ -1,7 +1,8 @@
 /**
  * Auth overhead: one scoped admin request used to pay eight D1 statements
  * before its handler ran — requireUser three times (reader, scope, handler)
- * plus loadAccountScope's five-statement batch, two of which re-read the
+ * plus loadAccountScope's five-statement batch (since folded to one
+ * statement), two of which re-read the
  * user and session rows requireUser had just returned.
  *
  * The fix is per-Request only: memoize requireUser and loadAccountScope on
@@ -114,7 +115,7 @@ describe("auth overhead (local D1)", () => {
     expect(count()).toBe(1);
   });
 
-  it("loadAccountScope with a known session reads only memberships, grants and semesters, once per request", async () => {
+  it("loadAccountScope with a known session reads memberships, grants and semesters in one statement, once per request", async () => {
     const { env: counted, count } = countingEnv();
     const request = authedRequest();
     const session = await requireUser(request, counted);
@@ -137,13 +138,13 @@ describe("auth overhead (local D1)", () => {
     expect(rows.semesterHistory).toEqual(["sem-1"]);
     expect(rows.emailVerified).toBe(true);
     expect(rows.activeCohortId).toBe("default");
-    expect(count() - before).toBe(3);
+    expect(count() - before).toBe(1);
   });
 
-  it("loadAccountScope without a known session still reads all five, and matches the known-session answer", async () => {
+  it("loadAccountScope without a known session still reads everything in one statement, and matches the known-session answer", async () => {
     const { env: counted, count } = countingEnv();
     const rows = await loadAccountScope(counted, USER, SID);
-    expect(count()).toBe(5);
+    expect(count()).toBe(1);
     expect(rows.semesterId).toBe("sem-1");
     expect(rows.emailVerified).toBe(true);
     expect(rows.activeCohortId).toBe("default");

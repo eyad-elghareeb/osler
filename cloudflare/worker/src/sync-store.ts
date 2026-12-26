@@ -76,13 +76,20 @@ type StoredDocumentRow = {
  * user's storage total without a second round trip — the quota used to be a
  * separate sequential `SELECT SUM(raw_bytes)` that re-read rows this query had
  * already paid for. Returns that sum on `usedBytes`; the caller decides whether
- * it covers the whole user (it does only when every kind was requested). */
+ * it covers the whole user (it does only when every kind was requested).
+ *
+ * `storedJson` is the decoded payload of every physical row that decoded,
+ * keyed by its row kind ("qbank:2"). The push path compares new segments
+ * against it to skip unchanged writes; it used to re-SELECT and re-gunzip
+ * the segmented rows for that comparison after already fetching them here,
+ * so the map rides along instead. Rows that fail to decode stay absent —
+ * always rewritten, the self-heal the comparison already had. */
 export async function getDocumentsBatch(
   env: Env,
   user: SyncUser,
   requestedKinds: readonly string[],
-): Promise<{ docs: Record<string, { records: Record<string, any>; updatedAt: number }>; usedBytes: number }> {
-  if (requestedKinds.length === 0) return { docs: {}, usedBytes: 0 };
+): Promise<{ docs: Record<string, { records: Record<string, any>; updatedAt: number }>; usedBytes: number; storedJson: Map<string, string> }> {
+  if (requestedKinds.length === 0) return { docs: {}, usedBytes: 0, storedJson: new Map() };
   const shard = userSyncShard(user);
   await ensureShardSchema(env, "sync", shard);
   const db = syncDb(env, shard);
@@ -101,14 +108,23 @@ export async function getDocumentsBatch(
   const usedBytes = (rows.results || []).reduce((sum, row) => sum + (Number(row.raw_bytes) || 0), 0);
   const grouped = new Map<string, StoredDocumentRow[]>();
   for (const row of rows.results || []) {
-    const base = baseKindOfRow(row.kind);
-    if (!requested.has(base)) continue;
+    // A physical row belongs to the requested kind it is named for: the
+    // plain row, or a segment row under "kind:". Malformed segment names
+    // ("notes:0", "notes:abc" — zombie rows an old bug left) still belong
+    // to their kind: getDocument's LIKE read assembled their records and
+    // the next push deletes the rows, so grouping by the parsed base
+    // (which rejects those names) would drop the records instead.
+    const base = requested.has(row.kind)
+      ? row.kind
+      : [...requested].filter((kind) => row.kind.startsWith(`${kind}:`)).sort((a, b) => b.length - a.length)[0];
+    if (!base) continue;
     const group = grouped.get(base) ?? [];
     group.push(row);
     grouped.set(base, group);
   }
 
   const docs: Record<string, { records: Record<string, any>; updatedAt: number }> = {};
+  const storedJson = new Map<string, string>();
   for (const kind of requestedKinds) {
     const rowsForKind = (grouped.get(kind) ?? []).sort((a, b) =>
       (splitSegmentKind(a.kind)?.index ?? 0) - (splitSegmentKind(b.kind)?.index ?? 0),
@@ -123,6 +139,7 @@ export async function getDocumentsBatch(
       }
       try {
         const json = row.compressed ? await gunzipBytes(base64ToBytes(row.payload)) : row.payload;
+        storedJson.set(row.kind, json);
         docs[kind] = { records: JSON.parse(json), updatedAt: row.updated_at };
       } catch {
         docs[kind] = { records: {}, updatedAt: 0 };
@@ -131,7 +148,11 @@ export async function getDocumentsBatch(
     }
 
     const records: Record<string, any> = {};
-    let updatedAt = 0;
+    // The token is the newest row's, corrupt or not — getDocument's rule.
+    // Answering only parsed rows' max would mint a token behind a corrupt
+    // newest segment, and the next push's OCC check would compare against
+    // a snapshot the store never actually held.
+    const updatedAt = rowsForKind.reduce((max, row) => Math.max(max, Number(row.updated_at) || 0), 0);
     // Decompress and parse every segment concurrently. The awaits used to run
     // one after another, so a user with many qbank/flashcard segments — those
     // kinds are stored one row per pack — paid their serial gunzip latency on
@@ -143,7 +164,8 @@ export async function getDocumentsBatch(
     const parsed = await Promise.all(rowsForKind.map(async (row) => {
       try {
         const json = row.compressed ? await gunzipBytes(base64ToBytes(row.payload)) : row.payload;
-        return { records: JSON.parse(json) as Record<string, any>, updatedAt: Number(row.updated_at) || 0 };
+        storedJson.set(row.kind, json);
+        return { records: JSON.parse(json) as Record<string, any> };
       } catch {
         return null; // skip corrupt rows without discarding the whole kind
       }
@@ -151,18 +173,17 @@ export async function getDocumentsBatch(
     for (const entry of parsed) {
       if (!entry) continue;
       Object.assign(records, entry.records);
-      updatedAt = Math.max(updatedAt, entry.updatedAt);
     }
     docs[kind] = { records, updatedAt };
   }
-  return { docs, usedBytes };
+  return { docs, usedBytes, storedJson };
 }
 
-export async function getAllDocuments(env: Env, user: SyncUser): Promise<{ docs: Record<string, { records: Record<string, any>; updatedAt: number }>; usedBytes: number }> {
+export async function getAllDocuments(env: Env, user: SyncUser): Promise<{ docs: Record<string, { records: Record<string, any>; updatedAt: number }>; usedBytes: number; storedJson: Map<string, string> }> {
   return getDocumentsBatch(env, user, SYNC_KINDS);
 }
 
-export async function getSelectedDocuments(env: Env, user: SyncUser, kinds: string[]): Promise<{ docs: Record<string, { records: Record<string, any>; updatedAt: number }>; usedBytes: number }> {
+export async function getSelectedDocuments(env: Env, user: SyncUser, kinds: string[]): Promise<{ docs: Record<string, { records: Record<string, any>; updatedAt: number }>; usedBytes: number; storedJson: Map<string, string> }> {
   const validKinds = new Set<string>(SYNC_KINDS);
   const kindsToFetch = [...new Set(kinds.filter((kind) => validKinds.has(kind)))];
   return getDocumentsBatch(env, user, kindsToFetch);
@@ -286,28 +307,20 @@ export async function applySyncPush(
     // the caller can quarantine its own payload (the 400 keeps kindErrors).
     throw new SyncPushError(400, { error: "Invalid progress document", kindErrors });
   }
-  // Fetch the storage budget and every in-flight document in parallel —
-  // previously each kind's doc was awaited sequentially inside the loop,
-  // stretching a multi-kind push to N round-trips.
-  const [sizeRows, ...currentDocs] = await Promise.all([
+  // Fetch the storage budget and every in-flight document in parallel, in
+  // two statements total however many kinds the push carries: the size
+  // scan, and the batch reader the pull path already uses. Each kind used
+  // to be fetched with its own SELECT here, and segmented kinds were then
+  // re-read — payloads and gunzip included — for the unchanged-segment
+  // comparison below, which the batch reader now answers from the rows it
+  // already decoded (`storedJson`).
+  const [sizeRows, current] = await Promise.all([
     syncDb(env, syncShard).prepare("SELECT kind, raw_bytes FROM progress_documents WHERE user_id = ?").bind(user.id).all<{ kind: string; raw_bytes: number }>(),
-    ...pushKinds.map((kind) => getDocument(env, user, kind)),
+    getDocumentsBatch(env, user, pushKinds),
   ]);
-  const currentByKind = new Map<string, { records: Record<string, any>; updatedAt: number }>();
-  pushKinds.forEach((kind, i) => { currentByKind.set(kind, currentDocs[i]); });
-  // All segmented kinds in this push share ONE stored-payload SELECT and
-  // one parallel gunzip, built before the merge loop runs. Previously
-  // every segmented kind issued its own point-SELECT and gunzipped its
-  // rows serially inside the loop — with two segmented kinds that was
-  // two round-trips plus N serial decodes standing between the merges
-  // and the writes.
-  const segmentedInPush = pushKinds.filter((kind) => SEGMENTED_KINDS.has(kind));
-  // The trailing .catch keeps a fire-and-forget SELECT (an OCC 409 or an
-  // early 400 below) from surfacing as an unhandled rejection; the
-  // awaiting site still treats null as "comparison unavailable".
-  const storedRowsPromise = segmentedInPush.length
-    ? syncDb(env, syncShard).prepare(`SELECT kind, payload, compressed FROM progress_documents WHERE user_id = ? AND (${segmentedInPush.map(() => "kind = ? OR kind LIKE ?").join(" OR ")})`).bind(user.id, ...segmentedInPush.flatMap((kind) => [kind, `${kind}${":"}%`])).all<{ kind: string; payload: string; compressed: number }>().catch(() => null)
-    : null;
+  const currentByKind = new Map<string, { records: Record<string, any>; updatedAt: number }>(
+    pushKinds.map((kind) => [kind, current.docs[kind] ?? { records: {}, updatedAt: 0 }]),
+  );
   // Retired kinds (RETIRED_SYNC_KINDS): legacy per-kind docs are dead
   // weight now that session-bound data rides inside the sessions doc.
   // Drop the rows lazily — the sizeRows scan above already knows whether
@@ -324,21 +337,7 @@ export async function applySyncPush(
   // shared by every segmented kind — keys are globally unique per user
   // so one kind can never see another's rows. Unreadable rows stay
   // absent → always rewritten (self-heal).
-  const storedJson = new Map<string, string>();
-  if (storedRowsPromise) {
-    const storedRows = await storedRowsPromise;
-    if (storedRows) {
-      const decoded = await Promise.all((storedRows.results || []).map(async (row) => {
-        try {
-          return row.compressed ? await gunzipBytes(base64ToBytes(row.payload)) : row.payload;
-        } catch { return null; }
-      }));
-      (storedRows.results || []).forEach((row, i) => {
-        const json = decoded[i];
-        if (json !== null) storedJson.set(row.kind, json);
-      });
-    }
-  }
+  const storedJson = current.storedJson;
   // Phase-2 encode jobs, in body order: the merge loop (pure CPU) kicks
   // off every kind's gzip concurrently and the validation/statements pass
   // below awaits them all at once, so a plain kind's merge no longer

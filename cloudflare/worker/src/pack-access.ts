@@ -39,7 +39,7 @@ import { verifyGuestToken, verifyMediaToken, guestTokenFromRequest, mediaTokenFr
 import { normalizeCohortId, normalizeSemesterId, scopeFromPath } from "./cohort-context";
 import { DEFAULT_COHORT, cohortClaimMatches, studentCohortAllowed } from "./tenant";
 import { billingSettings } from "./worker-plan";
-import { isPaidPack, packIdFromContentPath, readEntitlementsForUser, resolveAccess, type BillingSettings } from "./entitlements";
+import { isPaidPack, packIdFromContentPath, readEntitlementsForUser, resolveAccess, type BillingSettings, type EntitlementRow } from "./entitlements";
 import { isStaffRole } from "./roles";
 
 /** Re-exported from `roles.ts`, where the role set is declared once. The
@@ -254,6 +254,48 @@ export interface PackAccess {
 
 const OPEN_ACCESS: PackAccess = { packId: null, paid: false, allowed: true };
 
+
+/** Entitlement rows already read for THIS request, by reader scope.
+ *
+ *  One paid content request asked the same question twice: the route's
+ *  verdict (`packAccessFor`) and then the bucket guard (`blockedPacksFor`
+ *  behind `paidGuardBucket`) each read the caller's grants, and a manifest
+ *  or search request that then touched the bucket paid again. The rows are
+ *  the expensive part; `resolveAccess` over them is pure CPU and still runs
+ *  per caller with that caller's billing and clock.
+ *
+ *  Keyed by the Request object, never across requests: a grant revoked
+ *  between two requests is refused by the second, exactly as before. A
+ *  caller that passes no request (the .apkg builder, cron-shaped work)
+ *  reads fresh every time, also as before. A rejection is evicted rather
+ *  than cached, so a transient D1 failure cannot refuse every later
+ *  caller in the request. */
+const entitlementRowsCache = new WeakMap<Request, Map<string, { db: D1Database; rows: Promise<EntitlementRow[]> }>>();
+
+function readEntitlementsForRequest(args: {
+  db: D1Database;
+  userId: string;
+  cohort: string | null;
+  semester: string | null;
+  request?: Request;
+}): Promise<EntitlementRow[]> {
+  if (!args.request) return readEntitlementsForUser(args.db, args.userId, args.cohort, args.semester);
+  let perRequest = entitlementRowsCache.get(args.request);
+  if (!perRequest) {
+    perRequest = new Map();
+    entitlementRowsCache.set(args.request, perRequest);
+  }
+  const key = JSON.stringify([args.userId, args.cohort, args.semester]);
+  const cached = perRequest.get(key);
+  if (cached && cached.db === args.db) return cached.rows;
+  const rows = readEntitlementsForUser(args.db, args.userId, args.cohort, args.semester);
+  perRequest.set(key, { db: args.db, rows });
+  rows.catch(() => {
+    if (perRequest.get(key)?.rows === rows) perRequest.delete(key);
+  });
+  return rows;
+}
+
 /**
  * May this reader open this content path?
  *
@@ -270,6 +312,9 @@ export async function packAccessFor(args: {
   /** The resolved request scope; grants are judged against it, not the
    *  reader's active/home pointers (see scopedReader). */
   scope?: ReaderScope | null;
+  /** Shares the entitlement read with the bucket guard / blocked list of
+   *  the same request (see readEntitlementsForRequest). */
+  request?: Request;
 }): Promise<PackAccess> {
   const billing = args.billing ?? billingSettings();
   if (!billing.paidPacks.length) return OPEN_ACCESS;
@@ -278,7 +323,7 @@ export async function packAccessFor(args: {
   if (args.reader.kind === "staff") return { packId, paid: true, allowed: true };
   if (!args.reader.userId) return { packId, paid: true, allowed: false, ...PACK_NEEDS_ACCOUNT };
   const reader = scopedReader(args.reader, args.scope);
-  const rows = await readEntitlementsForUser(args.db, reader.userId as string, reader.cohort, reader.semester ?? null);
+  const rows = await readEntitlementsForRequest({ db: args.db, userId: reader.userId as string, cohort: reader.cohort, semester: reader.semester ?? null, request: args.request });
   const access = resolveAccess(rows, billing, args.nowMs ?? Date.now());
   if (access.packs.has(packId as string)) return { packId, paid: true, allowed: true };
   return { packId, paid: true, allowed: false, ...PACK_REQUIRES_PURCHASE };
@@ -298,13 +343,16 @@ export async function blockedPacksFor(args: {
   billing?: BillingSettings;
   nowMs?: number;
   scope?: ReaderScope | null;
+  /** Shares the entitlement read with the verdict / bucket guard of the
+   *  same request (see readEntitlementsForRequest). */
+  request?: Request;
 }): Promise<Set<string>> {
   const billing = args.billing ?? billingSettings();
   if (!billing.paidPacks.length) return new Set();
   if (args.reader.kind === "staff") return new Set();
   if (!args.reader.userId) return new Set(billing.paidPacks);
   const reader = scopedReader(args.reader, args.scope);
-  const rows = await readEntitlementsForUser(args.db, reader.userId as string, reader.cohort, reader.semester ?? null);
+  const rows = await readEntitlementsForRequest({ db: args.db, userId: reader.userId as string, cohort: reader.cohort, semester: reader.semester ?? null, request: args.request });
   const access = resolveAccess(rows, billing, args.nowMs ?? Date.now());
   return new Set(billing.paidPacks.filter((packId) => !access.packs.has(packId)));
 }
@@ -472,6 +520,9 @@ export function paidGuardBucket(
     billing?: BillingSettings;
     nowMs?: () => number;
     scope?: ReaderScope | null;
+    /** The request this guard lives for: its entitlement read is shared
+     *  with the route verdict that already asked (see above). */
+    request?: Request;
   },
 ): R2Bucket {
   const billing = args.billing ?? billingSettings();
@@ -486,7 +537,7 @@ export function paidGuardBucket(
       // Denied-as-missing is for a reader who genuinely holds no grant.
       allowed = args
         .reader()
-        .then((reader) => blockedPacksFor({ db: args.db, reader, billing, nowMs: args.nowMs?.(), scope: args.scope }));
+        .then((reader) => blockedPacksFor({ db: args.db, reader, billing, nowMs: args.nowMs?.(), scope: args.scope, request: args.request }));
     }
     return allowed;
   };

@@ -143,8 +143,10 @@ export function createMcpCtx(args: {
   /** Response shape for this request (from the client's header). Omitted means
    *  the historical shape: text plus structuredContent. */
   responseMode?: McpCtx["responseMode"];
+  /** The transport request, carried for per-request memos (see McpCtx). */
+  request?: Request;
 }): McpCtx {
-  const { env, log, host, identity, responseMode } = args;
+  const { env, log, host, identity, responseMode, request } = args;
   const auth = {
     userId: identity.userId,
     username: identity.username,
@@ -159,6 +161,7 @@ export function createMcpCtx(args: {
   return {
     env,
     responseMode,
+    request,
     userId: auth.userId,
     username: auth.username,
     tokenId: auth.tokenId,
@@ -305,6 +308,7 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
             cohort: auth.cohortId,
           }),
           scope: env.COHORT ? { cohortId: env.COHORT, semesterId: env.SEMESTER ?? null } : null,
+          request,
         }),
       }
     : env;
@@ -316,6 +320,7 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
     // Opt-in only: a client that sends nothing gets exactly what it got before
     // this existed. An unrecognised value is ignored rather than refused.
     responseMode: headerResponseMode(request),
+    request,
   });
 
   log.info("mcp_request", { tokenId: auth.tokenId, username: auth.username, scope: auth.scope });
