@@ -243,7 +243,7 @@ ok(/syncPublishedState\(env, category, publishedUids,[\s\S]{0,200}?\.catch\(\(\)
 ok(/const published = await publishedSets\(env, relevant\);/.test(workerSearch), "a search reads the current publication state");
 ok(/if \(!published\) \{[\s\S]{0,400}return \{ ok: false/.test(workerSearch), "an unreadable publication state fails the search instead of serving it");
 ok(/const sets = visibleSets\(published, access\.blockedPacks/.test(workerSearch), "the packs this caller cannot open are taken out of the published set before the query runs");
-ok((workerSearch.match(/\$\{filter\.sql\}/g) || []).length >= 2, "the published-pack filter is applied to the count AND the page, so a total cannot count withdrawn rows");
+ok((workerSearch.match(/\$\{filter\.sql\}/g) || []).length >= 1 && /totalCapped/.test(workerSearch), "the published-pack filter is applied to the candidate pool the total is counted from, so a total cannot count withdrawn rows");
 ok(/raw\.status === "missing"[\s\S]{0,2600}deletePackDocs\(db, cohort, semester, category, packUid/.test(workerSearch), "a missing manifest clears its rows instead of leaving them behind a zero count");
 ok(/WITH RECURSIVE packs\(pack_uid\)/.test(workerSearch) && !/SELECT pack_uid, COUNT\(\*\)/.test(workerSearch), "the refresh lists indexed packs by skip-scan, never a GROUP BY over every document in the slice");
 ok(/previous\?\.indexed_at \?\? null, Math\.max\(0, Number\(previous\?\.doc_count \?\? 0\) \+ docDelta\), "partial"/.test(workerSearch), "a partial refresh keeps the last complete index time, tracks the doc delta without recounting the slice, and says it was partial");
@@ -343,9 +343,22 @@ eq(hits.items[0].kind, "question", "a server hit is a question row");
 eq(hits.items[0].payload, { type: "question", packUid: "quiz-x", itemId: "q1", itemIndex: 2 }, "a server hit carries what it opens");
 eq(hits.items[0].subtitle, "Acute Coronary", "the pack is the row's subtitle");
 
+// A repeat of the query just answered comes from the client cache:
+// no second request, same rows. (Distinct queries below because the
+// cache is keyed by query — each mock must ask something new.)
+let repeatFetches = 0;
+const repeat = await withFetch(
+  async () => {
+    repeatFetches += 1;
+    return new Response("nope", { status: 500 });
+  },
+  () => remote.searchQuestions("chest pain"),
+);
+ok(repeat.ok === true && repeat.items.length === 1 && repeatFetches === 0, "a repeat search answers from cache without a request");
+
 const notBuilt = await withFetch(
   async () => new Response(JSON.stringify({ items: [], total: 0, built: false }), { status: 200 }),
-  () => remote.searchQuestions("chest pain"),
+  () => remote.searchQuestions("renal failure"),
 );
 ok(notBuilt.ok === true && notBuilt.built === false, "an index that was never built is reported as not built, not as no results");
 

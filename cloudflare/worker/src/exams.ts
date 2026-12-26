@@ -1761,10 +1761,17 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     // defensively — a bad payload must never reach the grading path.
     const answers = normalizeAnswerMap(body.answers);
     const blob = await encodeBlob(answers);
+    // The identical-blob guard: a resend of what is already stored
+    // (a second tab, a retry, a force-save racing the periodic one)
+    // used to rewrite the row and bill a write for changing nothing.
+    // Measured: identical UPDATE 1 row_written, guarded 0. The client
+    // already skips unchanged payloads; this is the server half, so
+    // no client can burn the write budget re-saving the same paper.
     const saved = await examDb(env).prepare(
       `UPDATE exam_attempts SET answers = ?, answers_compressed = ?
-       WHERE id = ? AND user_id = ? AND exam_id = ? AND status = 'in_progress' AND deadline_at + ? >= ?`
-    ).bind(blob.data, blob.compressed, progressMatch[2], session.user.id, progressMatch[1], SUBMIT_GRACE_MS, ctx.now()).run<any>();
+       WHERE id = ? AND user_id = ? AND exam_id = ? AND status = 'in_progress' AND deadline_at + ? >= ?
+         AND (answers IS NOT ? OR answers_compressed IS NOT ?)`
+    ).bind(blob.data, blob.compressed, progressMatch[2], session.user.id, progressMatch[1], SUBMIT_GRACE_MS, ctx.now(), blob.data, blob.compressed).run<any>();
     if (Number((saved as any)?.meta?.changes ?? 0) === 1) {
       return json({ ok: true, savedAt: ctx.now() }, 200, origin, log);
     }
@@ -1775,7 +1782,13 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     const exam = await getExam(ctx, attempt.exam_id);
     if (!exam) return json({ error: "Attempt not found" }, 404, origin, log);
     if (attempt.status !== "in_progress") return json({ error: "Attempt is no longer in progress", code: "not_in_progress" }, 409, origin, log);
-    return json({ error: "Attempt deadline has passed", code: "deadline_passed" }, 410, origin, log);
+    if (ctx.now() > Number(attempt.deadline_at) + SUBMIT_GRACE_MS) {
+      return json({ error: "Attempt deadline has passed", code: "deadline_passed" }, 410, origin, log);
+    }
+    // In progress, inside the deadline, and the update matched
+    // nothing: the stored blob already IS this payload. That is a
+    // successful autosave that cost no write.
+    return json({ ok: true, savedAt: ctx.now() }, 200, origin, log);
   }
 
   /* POST /v1/exams/:id/attempts/:attemptId/submit — final submit + grading. */

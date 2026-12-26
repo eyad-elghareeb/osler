@@ -21,6 +21,7 @@
 
 import { contentRequestHeaders, ensureGuestCredential, resolveContentApiUrl } from "./guest-credential";
 import { scopedPath } from "./scope-path";
+import { SearchCache } from "./search-cache";
 import type { SearchResult } from "./search";
 
 export interface RemoteQuestionHit {
@@ -47,6 +48,9 @@ export type QuestionSearch =
       ok: true;
       items: SearchResult[];
       total: number;
+      /** True when `total` is a lower bound (the worker's candidate
+       *  pool filled); absent on an older worker. */
+      totalCapped?: boolean;
       built: boolean;
       stale: boolean;
       indexedAt: number | null;
@@ -58,6 +62,8 @@ export type QuestionSearch =
  *  purpose: the student is typing, and a slow answer is worth less than a
  *  truthful "couldn't search". */
 const TIMEOUT_MS = 6000;
+
+const searchCache = new SearchCache<QuestionSearch>();
 
 /** Clip a stem for the result row. The server already cut a snippet around the
  *  match, so this only bounds a pathological row. */
@@ -125,6 +131,9 @@ export async function searchQuestions(
   // scope, so a member browsing a batch that is not their active one
   // searched the wrong batch's index.
   const url = `${baseUrl.replace(/\/$/, "")}${scopedPath(`/v1/search?q=${encodeURIComponent(trimmed)}&limit=${limit}`)}`;
+  const cacheKey = `${url}|${JSON.stringify(contentRequestHeaders())}`;
+  const cached = searchCache.get(cacheKey, Date.now());
+  if (cached) return cached;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   // A caller-supplied signal (a newer keystroke) cancels this one too.
@@ -147,6 +156,7 @@ export async function searchQuestions(
       stale?: unknown;
       indexedAt?: unknown;
       corrected?: unknown;
+      totalCapped?: unknown;
       /** Present on a reference lookup: what was typed, and whether every
        *  place it could live was actually readable. */
       exact?: { kind?: unknown; number?: unknown; incomplete?: unknown };
@@ -160,10 +170,11 @@ export async function searchQuestions(
     if (body.exact && body.exact.incomplete === true && items.length === 0) {
       return { ok: false, reason: "failed", status: res.status };
     }
-    return {
+    const result: QuestionSearch = {
       ok: true,
       items,
       total: Number(body.total) || items.length,
+      totalCapped: body.totalCapped === true,
       // Anything other than an explicit true is treated as "not built": the
       // panel's worse mistake is claiming there is no such question.
       built: body.built === true,
@@ -171,6 +182,10 @@ export async function searchQuestions(
       indexedAt: typeof body.indexedAt === "number" ? body.indexedAt : null,
       corrected: Array.isArray(body.corrected) ? body.corrected.map(String) : [],
     };
+    // A not-built index is not cached: the first publish should be
+    // visible on the next keystroke, not a minute later.
+    if (result.built) searchCache.set(cacheKey, result, Date.now());
+    return result;
   } catch {
     // Abort, timeout, offline, DNS, a body that is not JSON: all the same
     // answer to the caller, and none of them is "no results".

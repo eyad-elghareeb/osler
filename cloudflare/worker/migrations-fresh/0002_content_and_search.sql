@@ -235,6 +235,9 @@ CREATE VIRTUAL TABLE search_fts USING fts5(
   body,
   tokenize = 'unicode61 remove_diacritics 2'
 );
+-- Rank weights for the bounded-pool query path (migration 0066 on
+-- existing instances): title matches outweigh body matches 8:2.
+INSERT INTO search_fts(search_fts, rank) VALUES('rank', 'bm25(8.0, 2.0)');
 CREATE VIRTUAL TABLE search_vocab USING fts5vocab(search_fts, 'row');
 
 -- Per-cohort index state: what the cron sweeps, and what a publish marks

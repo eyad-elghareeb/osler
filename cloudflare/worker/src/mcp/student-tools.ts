@@ -1176,6 +1176,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
       return {
         query,
         total: page.total,
+        ...(page.totalCapped ? { totalCapped: true } : {}),
         returned: page.items.length,
         offset,
         limit,

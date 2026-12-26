@@ -46,6 +46,7 @@ import { useQuestionStats } from "@/hooks/use-question-stats";
 import { loadActiveExam, saveActiveExam, clearActiveExam, examSessionFromState, examSessionToState, examAnswersFromSession, type ActiveExamState } from "@/lib/osler/exams";
 import { answerD1Question, fetchExamAttemptResult, saveExamProgress, submitExamAttempt, CloudApiError } from "@/lib/osler/cloud";
 import { classifyExamWriteFailure } from "@/lib/osler/exam-write-outcome";
+import { examPushIntervalMs } from "@/lib/osler/exam-autosave-cadence";
 import { examResultReviewSession } from "@/components/osler/exams/exam-result-review";
 import { HomeView } from "../qbank/home-view";
 import { ResultsView } from "@/components/osler/lazy-tools";
@@ -97,9 +98,6 @@ interface QBankStudioProps {
  * is leaving the session — typically the hardware/browser back button. */
 const SESSION_URL_PARAMS = ["uid", "resume", "review", "retake", "session"];
 
-/** Exam autosave cadence — answers push to the worker at most every 20s
- *  (immediately on tab-hide/unmount via force). Mirrors the old runner. */
-const EXAM_PUSH_INTERVAL_MS = 20_000;
 
 /** Content version the student is actually answering against: the stamp baked
  *  into the pack's fetched URLs, falling back to the global stamp. Recording
@@ -560,7 +558,7 @@ export function QBankStudio({
     const pushed = examPushedRef.current;
     if (pushed && pushed.attemptId === s.examAttempt.attemptId && pushed.payload === payload) return;
     const now = Date.now();
-    if (!force && now - examPushAtRef.current < EXAM_PUSH_INTERVAL_MS) return;
+    if (!force && now - examPushAtRef.current < examPushIntervalMs(s.examAttempt.deadlineAt, now)) return;
     examPushAtRef.current = now;
     examPushedRef.current = { attemptId: s.examAttempt.attemptId, payload };
     // A rejected autosave is not noise: 409/410 mean the worker has closed the
