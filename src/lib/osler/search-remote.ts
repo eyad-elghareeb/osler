@@ -182,7 +182,9 @@ export async function searchQuestions(
       indexedAt: typeof body.indexedAt === "number" ? body.indexedAt : null,
       corrected: Array.isArray(body.corrected) ? body.corrected.map(String) : [],
     };
-    searchCache.set(cacheKey, result, Date.now());
+    // A not-built index is not cached: the first publish should be
+    // visible on the next keystroke, not a minute later.
+    if (result.built) searchCache.set(cacheKey, result, Date.now());
     return result;
   } catch {
     // Abort, timeout, offline, DNS, a body that is not JSON: all the same
