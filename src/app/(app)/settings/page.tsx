@@ -27,14 +27,13 @@ export default function SettingsPage() {
 function SettingsView() {
   const params = useSearchParams();
   const section = params.get("section");
-  if (!section) return <Settings initialSection="account" />;
   return <SettingsSectionView section={section} />;
 }
 
-function SettingsSectionView({ section }: { section: string }) {
+function SettingsSectionView({ section }: { section: string | null }) {
   const router = useRouter();
   const { t } = useI18n();
-  const resolved = resolveSettingsSection(section);
+  const resolved = section ? resolveSettingsSection(section) : { section: "account" as const, aiTab: undefined };
   const [isValid, setIsValid] = React.useState<boolean>(() => resolved !== null);
 
   // Redirect invalid sections to /settings. Done in an effect (not during
@@ -42,7 +41,7 @@ function SettingsSectionView({ section }: { section: string }) {
   // rendering a different component" and to ensure the redirect actually
   // fires after the page has mounted.
   React.useEffect(() => {
-    if (!resolveSettingsSection(section)) {
+    if (section && !resolveSettingsSection(section)) {
       setIsValid(false);
       router.replace("/settings");
     } else {
