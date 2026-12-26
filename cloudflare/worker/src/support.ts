@@ -292,10 +292,40 @@ export async function handleSupportTicketCreate(request: Request, env: Env, sess
   const callerCanReadThread = requestedThreadId == null || requestedThreadId === tid
     ? true
     : (await supportThreadAccess(env, requestedThreadId, session, threadAccessToken)) != null;
-  const threadId = ticketThreadIdFor({ ticketId: tid, requestedThreadId, callerCanReadThread });
+  let threadId = ticketThreadIdFor({ ticketId: tid, requestedThreadId, callerCanReadThread });
   const accessToken = typeof body.accessToken === "string" && body.accessToken.length >= 32 && body.accessToken.length <= 256
     ? body.accessToken
     : session ? null : b64url(crypto.getRandomValues(new Uint8Array(32)));
+  // Joining an existing thread is a follow-up: it reopens the thread
+  // below. A named thread the caller could read is one; so is the
+  // ticket's own id when a thread already stands under it AND the
+  // caller can read that thread. The own-id case needs the check the
+  // named case gets: ticket ids are client-chosen, so a fresh ticket
+  // carrying a stranger's thread id as its own would otherwise append
+  // its message into their conversation. A collision the caller
+  // cannot read files in a fresh thread instead — the report lands,
+  // the stranger's thread is untouched.
+  let joiningExistingThread = requestedThreadId != null && requestedThreadId !== tid && callerCanReadThread;
+  if (!joiningExistingThread) {
+    const existingThread = await env.DB
+      .prepare("SELECT user_id, access_token_hash, deleted_at FROM support_threads WHERE id = ?")
+      .bind(threadId)
+      .first<any>()
+      .catch(() => null);
+    if (existingThread) {
+      let readable = existingThread.deleted_at == null && session != null && existingThread.user_id === session.user.id;
+      if (!readable && existingThread.deleted_at == null && typeof existingThread.access_token_hash === "string") {
+        for (const candidate of [threadAccessToken, accessToken]) {
+          if (candidate && plausibleSupportToken(candidate) && timingSafeEqual(await sha256(candidate), existingThread.access_token_hash)) {
+            readable = true;
+            break;
+          }
+        }
+      }
+      if (readable) joiningExistingThread = true;
+      else threadId = crypto.randomUUID();
+    }
+  }
   const accessTokenHash = accessToken ? await sha256(accessToken) : null;
   const ticketNo = await allocateTicketNumber(env.DB);
   try {
@@ -331,7 +361,14 @@ export async function handleSupportTicketCreate(request: Request, env: Env, sess
     const threadWrite = (withCohort: boolean) =>
       env.DB.batch([
         env.DB.prepare(
-          `INSERT OR IGNORE INTO support_threads (id, user_id, username, access_token_hash, source, category, subject, context, status, version, created_at, updated_at${ticketNo == null ? "" : ", ticket_no"}${withCohort ? ", cohort_id" : ""}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', 1, ?, ?${ticketNo == null ? "" : ", ?"}${withCohort ? ", ?" : ""})`,
+          // A follow-up reopens its thread: the newest message is an
+          // open ticket, so a thread left 'resolved' with its old
+          // updated_at read as closed and stayed buried in the
+          // student's list while it waited for an answer. The version
+          // bump makes a stale admin PATCH conflict instead of
+          // resolving over the new message. A deleted thread is never
+          // resurrected by the update arm.
+          `INSERT INTO support_threads (id, user_id, username, access_token_hash, source, category, subject, context, status, version, created_at, updated_at${ticketNo == null ? "" : ", ticket_no"}${withCohort ? ", cohort_id" : ""}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', 1, ?, ?${ticketNo == null ? "" : ", ?"}${withCohort ? ", ?" : ""}) ON CONFLICT(id) ${joiningExistingThread ? "DO UPDATE SET status = 'open', resolved_at = NULL, updated_at = excluded.updated_at, version = COALESCE(support_threads.version, 0) + 1 WHERE support_threads.deleted_at IS NULL" : "DO NOTHING"}`,
         ).bind(
           threadId, session?.user.id ?? null, session ? String(session.user.display_name || session.user.username || "").slice(0, 80) : null, accessTokenHash, source, category, subject, context, t, t,
           ...(ticketNo == null ? [] : [ticketNo]),
