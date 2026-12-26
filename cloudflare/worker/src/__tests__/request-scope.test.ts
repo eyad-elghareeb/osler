@@ -29,6 +29,11 @@ describe("isPublicPath", () => {
     expect(isPublicPath("/v1/auth/login")).toBe(true);
     expect(isPublicPath("/v1/auth/register")).toBe(true);
     expect(isPublicPath("/v1/guest/token")).toBe(true);
+    // The Turnstile guest door: a fresh guest holds no credential yet, so
+    // without this the seam answered 401 no_identity before the handler
+    // that mints their first credential could ever run.
+    expect(isPublicPath("/v1/guest/verify")).toBe(true);
+    expect(isPublicPath("/c/4/v1/guest/verify")).toBe(true);
     expect(isPublicPath("/v1/guest/renew")).toBe(true);
     expect(isPublicPath("/v1/webhooks/stream")).toBe(true);
     // The MCP OAuth surface is exempt explicitly: the token endpoint mints

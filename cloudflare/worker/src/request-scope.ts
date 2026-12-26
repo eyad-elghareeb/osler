@@ -61,7 +61,14 @@ const PUBLIC_API: RegExp[] = [
   /^\/v1\/instance\/modules$/,
   /^\/v1\/content-version$/,
   /^\/v1\/auth\//,
-  /^\/v1\/guest\/(token|renew)$/,
+  // Both guest doors are pre-auth: `token` mints the credential and
+  // `verify` is the Turnstile check a fresh guest passes to get one, so
+  // neither caller holds an identity the seam could scope yet. The
+  // handlers keep their own guards (rate limit, Turnstile, invite-mode
+  // closure, guest-claim check). `renew` has no handler today — renewal
+  // rides `token` — but stays listed so an older client naming it gets
+  // the auth gate's answer rather than a scope refusal.
+  /^\/v1\/guest\/(token|verify|renew)$/,
   /^\/v1\/webhooks\//,
   // The MCP OAuth surface, exempt explicitly: the token endpoint exchanges a
   // code + PKCE verifier for an identity and has none of its own to scope,
