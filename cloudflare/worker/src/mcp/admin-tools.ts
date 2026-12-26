@@ -699,12 +699,15 @@ export const ADMIN_TOOLS: ToolDef[] = [
       if (!parsed.ok) throw new ToolError(parsed.error);
       const cohort = await ctx.env.DB.prepare("SELECT id, status FROM cohorts WHERE id = ?").bind(cohortId).first<any>().catch(() => null);
       if (!cohort) throw new ToolError("No such cohort");
-      const clash = await ctx.env.DB.prepare("SELECT id FROM semesters WHERE id = ? OR (cohort_id = ? AND slug = ?)").bind(parsed.value.id, cohortId, parsed.value.slug).first<any>().catch(() => null);
-      if (clash) throw new ToolError("A semester with that id or slug already exists");
       const at = Date.now();
-      await ctx.env.DB.prepare(
-        "INSERT INTO semesters (id, cohort_id, slug, label, starts_on, ends_on, listed, guest_open, sort_order, created_at, updated_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      ).bind(parsed.value.id, cohortId, parsed.value.slug, parsed.value.label, parsed.value.startsOn, parsed.value.endsOn, parsed.value.listed ? 1 : 0, parsed.value.guestOpen ? 1 : 0, parsed.value.sortOrder, at, at, ctx.userId).run();
+      // Guarded insert: a racing create (panel or MCP) must answer the
+      // clash, not a unique-index throw.
+      const inserted = await ctx.env.DB.prepare(
+        `INSERT INTO semesters (id, cohort_id, slug, label, starts_on, ends_on, listed, guest_open, sort_order, created_at, updated_at, created_by)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          WHERE NOT EXISTS (SELECT 1 FROM semesters WHERE id = ? OR (cohort_id = ? AND slug = ?))`,
+      ).bind(parsed.value.id, cohortId, parsed.value.slug, parsed.value.label, parsed.value.startsOn, parsed.value.endsOn, parsed.value.listed ? 1 : 0, parsed.value.guestOpen ? 1 : 0, parsed.value.sortOrder, at, at, ctx.userId, parsed.value.id, cohortId, parsed.value.slug).run();
+      if ((inserted.meta?.changes ?? 0) === 0) throw new ToolError("A semester with that id or slug already exists");
       await ctx.audit("mcp_create_semester", parsed.value.id, { cohortId, slug: parsed.value.slug, via: "mcp" });
       return { ok: true, semester: { id: parsed.value.id, cohortId, slug: parsed.value.slug, label: parsed.value.label } };
     },
