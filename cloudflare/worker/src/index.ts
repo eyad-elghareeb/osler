@@ -4424,11 +4424,14 @@ export default {
         const existing = await env.DB.prepare("SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ? AND endpoint != ?").bind(session.user.id, endpoint).first<any>().catch(() => null);
         if (Number(existing?.n ?? 0) >= 10) return json({ error: "Too many devices subscribed" }, 400, origin, log);
         const stamp = now();
-        await env.DB.prepare(
+        const subscribed = await insertUnlessDeleting((guard) => env.DB.prepare(
           `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}
            ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, user_agent = excluded.user_agent, updated_at = excluded.updated_at`,
-        ).bind(crypto.randomUUID(), session.user.id, endpoint, p256dh, auth, (request.headers.get("user-agent") || "").slice(0, 256), stamp, stamp).run();
+        ).bind(...(guard
+          ? [crypto.randomUUID(), session.user.id, endpoint, p256dh, auth, (request.headers.get("user-agent") || "").slice(0, 256), stamp, stamp, session.user.id]
+          : [crypto.randomUUID(), session.user.id, endpoint, p256dh, auth, (request.headers.get("user-agent") || "").slice(0, 256), stamp, stamp])).run());
+        if (!subscribed) return json({ ok: true }, 200, origin, log);
         await env.DB.prepare("INSERT OR IGNORE INTO push_preferences (user_id, updated_at) VALUES (?, ?)").bind(session.user.id, stamp).run();
         return json({ ok: true }, 200, origin, log);
       }

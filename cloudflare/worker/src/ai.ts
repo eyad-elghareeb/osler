@@ -804,7 +804,9 @@ function relay(
     return (async () => {
       const text = await upstream.text();
       const parsed = parseUsageHeader(upstream.headers.get("x-osler-ai-usage"));
-      record(parsed ?? args.estimate);
+      // A provider error generated nothing: charging the full estimate
+      // for a 4xx/5xx drains the student's budget on upstream failures.
+      record(parsed ?? (upstream.ok ? args.estimate : null));
       return new Response(text, { status: upstream.status, headers });
     })() as unknown as Response;
   }
@@ -821,7 +823,7 @@ function relay(
     if (settled) return;
     settled = true;
     const usage = relayState.end();
-    record(usage ?? args.estimate);
+    record(usage ?? (upstream.ok ? args.estimate : null));
   };
 
   const stream = new ReadableStream<Uint8Array>({

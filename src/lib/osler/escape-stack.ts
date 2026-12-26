@@ -75,7 +75,10 @@ function onKeyDown(event: KeyboardEvent) {
   // Radix Select/Dropdown/Popover are non-modal poppers: Escape belongs
   // to the open popper, not the panel under it. Same for a native select.
   const target = event.target as HTMLElement | null;
-  if (target?.closest?.('[data-radix-popper-content-wrapper], [role="listbox"], [role="menu"]')) return;
+  // Only the Radix popper wrapper: a custom role=menu/listbox (the content
+  // context menu) registers its own layer and focuses its first item, so
+  // standing down for the role itself made its Escape dead.
+  if (target?.closest?.('[data-radix-popper-content-wrapper]')) return;
   if (target?.tagName === "SELECT") return;
   // Priority first (embedded notes must peel before their host window,
   // whose effect registers after the child's), then LIFO.

@@ -453,10 +453,13 @@ async function queueDueReminders(env: PushEnv, ledger: PushLedger, sends: number
   let queued = 0;
   let cursor = "";
   for (;;) {
-    // Queue at most what this run could send, and always leave the
-    // fan-out reserve (pending + one claim gate) untouched.
-    if (queued >= sends) break;
-    if (remaining(ledger) < 1 + Math.ceil(Math.min(500, sends - queued) / 90) + 8) break;
+    // Queue every due reminder, not just what this run can send: the
+    // acceptance window is 60 minutes, so a reminder not queued in its
+    // hour is lost for the day, and the same first `sends` user_ids won
+    // every day. Queued events wait pending for later runs; only the
+    // ledger reserve bounds queueing (plus a sanity ceiling).
+    if (queued >= 500) break;
+    if (remaining(ledger) < 1 + 1 + 8) break;
     ledger.used += 1;
     const prefs = await env.DB.prepare(
       `SELECT p.user_id, p.reminder_time, p.timezone, p.due_count FROM push_preferences p
@@ -506,7 +509,7 @@ async function queueDueReminders(env: PushEnv, ledger: PushLedger, sends: number
         "INSERT OR IGNORE INTO push_events (event_key, kind, title, body, navigate, user_id, created_at) VALUES (?, 'review', ?, ?, '/flashcards/', ?, ?)",
       ).bind(`review:${pref.user_id}:${localDay}`, "Reviews due", String(pref.due_count), pref.user_id, now()));
     }
-    inserts.splice(Math.max(0, sends - queued));
+    inserts.splice(Math.max(0, 500 - queued));
     for (let i = 0; i < inserts.length; i += 90) {
       if (remaining(ledger) < 1 + 8) break;
       ledger.used += 1;
