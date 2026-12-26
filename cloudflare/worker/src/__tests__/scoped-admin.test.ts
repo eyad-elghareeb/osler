@@ -231,6 +231,24 @@ describe("cohort confinement", () => {
     const own = await call("contentAdmin", "POST", "/v1/admin/content/upload-file", { key: "content-staging/own.txt", body: "hello" });
     expect(own.status).toBe(200);
   });
+  it("upload duplicate check answers candidates only, for cohort staff", async () => {
+    store.set(`tenants/${B1}/content-staging/qbank/cardio/heart.json`, "{}");
+    store.set(`tenants/${B1}/content-files/qbank/cardio/lung.json`, "{}");
+    store.set(`tenants/${B1}/content-files/qbank/cardio/secret-sibling.json`, "{}");
+    const res = await call("contentAdmin", "POST", "/v1/admin/content/upload-duplicates", {
+      destination: "qbank/cardio",
+      paths: ["heart.json", "lung.json", "new.json"],
+    });
+    expect(res.status).toBe(200);
+    expect(res.json.staged).toEqual(["heart.json"]);
+    expect(res.json.published).toEqual(["lung.json"]);
+    expect(res.text).not.toContain("secret-sibling");
+    const cross = await call("crossStaff", "POST", "/v1/admin/content/upload-duplicates", {
+      destination: "qbank/cardio",
+      paths: ["heart.json"],
+    });
+    expect(cross.status).toBe(403);
+  });
   it("content_admin cannot reach users or pending review", async () => {
     expect((await call("contentAdmin", "GET", "/v1/admin/users")).status).toBe(403);
     expect((await call("contentAdmin", "GET", "/v1/admin/content/pending")).status).toBe(403);

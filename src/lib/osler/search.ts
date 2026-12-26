@@ -235,7 +235,7 @@ function articleResult(a: ArticleMeta): SearchResult {
     subtitle: a.specialty,
     meta,
     payload: { type: "article", file: a.file },
-    _haystack: `${a.title} ${a.specialty ?? ""} ${a.system ?? ""} ${(a.tags ?? []).join(" ")} article`.toLowerCase(),
+    _haystack: `${a.title} ${a.specialty ?? ""} ${a.system ?? ""} ${(a.tags ?? []).join(" ")} ${isPdf ? "pdf" : "article"}`.toLowerCase(),
   };
 }
 
@@ -525,6 +525,8 @@ const VIEW_KINDS: Record<string, SearchKind[]> = {
   videos:    ["video", "nav"],
   profile:   ["nav", "setting"],
   settings:  ["setting", "nav"],
+  plan:      ["question", "article", "pdf", "qbank", "flashcard", "osce", "video", "note", "nav"],
+  pdfs:      ["pdf", "article", "nav"],
 };
 
 /**

@@ -25,7 +25,7 @@ export interface StudyPlanMix {
   pressure: "none" | "far" | "near" | "imminent";
 }
 
-export function planPressure(daysToExam: number | null): StudyPlanMix["pressure"] {
+function planPressure(daysToExam: number | null): StudyPlanMix["pressure"] {
   if (daysToExam == null || !Number.isFinite(daysToExam)) return "none";
   if (daysToExam <= 2) return "imminent";
   if (daysToExam <= 14) return "near";
@@ -42,33 +42,52 @@ export function buildStudyPlan(input: StudyPlanInput): StudyPlanMix {
     imminent: { due: 0.55, weak: 0.45, fresh: 0 },
   }[pressure];
 
-  let due = Math.min(Math.max(0, input.dueReviews), Math.round(size * shares.due));
-  let weak = input.weakTopics > 0 ? Math.round(size * shares.weak) : 0;
-  let fresh = Math.round(size * shares.fresh);
-
-  // Redistribute unused due/weak slots so the session stays full-sized:
-  // fresh material absorbs first, then weak, then due beyond its share.
-  let spare = size - due - weak - fresh;
-  // Fresh material never grows past its share when an exam is near: spare
-  // slots go to weak topics first, and only a no-exam/far plan lets new
-  // material absorb them.
-  if (spare > 0 && input.weakTopics > 0) {
-    weak += spare;
-    spare = 0;
-  }
-  if (spare > 0 && (pressure === "none" || pressure === "far")) {
-    fresh += spare;
-    spare = 0;
-  }
-  if (spare > 0) {
-    const extraDue = Math.min(spare, Math.max(0, input.dueReviews - due));
-    due += extraDue;
-    spare -= extraDue;
-  }
-  if (spare > 0 && pressure === "imminent" && input.weakTopics === 0) {
-    // Nothing weak and nothing new allowed: a shorter honest session.
-    fresh = 0;
+  // Largest-remainder allocation: the three slices sum to the session size
+  // exactly, instead of independent rounding inventing a 31st item.
+  const raw = {
+    due: size * shares.due,
+    weak: input.weakTopics > 0 ? size * shares.weak : 0,
+    fresh: size * shares.fresh,
+  };
+  const mix = {
+    due: Math.floor(raw.due),
+    weak: Math.floor(raw.weak),
+    fresh: Math.floor(raw.fresh),
+  };
+  let unassigned = size - mix.due - mix.weak - mix.fresh;
+  const byRemainder = (Object.keys(raw) as Array<keyof typeof raw>)
+    .filter((key) => raw[key] > 0)
+    .sort((a, b) => (raw[b] - Math.floor(raw[b])) - (raw[a] - Math.floor(raw[a])));
+  for (const key of byRemainder) {
+    if (unassigned <= 0) break;
+    mix[key] += 1;
+    unassigned -= 1;
   }
 
-  return { due, weak, fresh, total: due + weak + fresh, pressure };
+  const dueAvailable = Math.max(0, Math.floor(input.dueReviews));
+  if (mix.due > dueAvailable) mix.due = dueAvailable;
+
+  // Redistribute slots a slice cannot fill. Near an exam weak topics absorb
+  // first; with no weak topics, fresh material fills a near session rather
+  // than leaving it a third of its size. On exam eve fresh stays zero and a
+  // shorter honest session beats inventing new material.
+  let spare = size - mix.due - mix.weak - mix.fresh;
+  const absorb = (key: keyof typeof mix, cap = Number.POSITIVE_INFINITY) => {
+    if (spare <= 0) return;
+    const add = Math.min(spare, cap);
+    mix[key] += add;
+    spare -= add;
+  };
+  if (pressure === "none" || pressure === "far") {
+    absorb("fresh");
+    if (input.weakTopics > 0) absorb("weak");
+  } else if (pressure === "near") {
+    if (input.weakTopics > 0) absorb("weak");
+    absorb("fresh");
+  } else if (input.weakTopics > 0) {
+    absorb("weak");
+  }
+  absorb("due", Math.max(0, dueAvailable - mix.due));
+
+  return { ...mix, total: mix.due + mix.weak + mix.fresh, pressure };
 }

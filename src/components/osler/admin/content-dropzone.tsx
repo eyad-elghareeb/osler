@@ -38,6 +38,9 @@ interface ContentDropzoneProps {
   /** Compact variant — smaller padding for inline use. */
   compact?: boolean;
   className?: string;
+  /** While an upload is running, new drops must not join a queue that is
+   *  about to be replaced by its failures. */
+  disabled?: boolean;
 }
 
 const TEXT_EXT = /\.(md|markdown|json|html?|svg|xml|css|txt)$/i;
@@ -68,6 +71,7 @@ export function ContentDropzone({
   onFiles,
   compact = false,
   className,
+  disabled = false,
 }: ContentDropzoneProps) {
   const { t } = useI18n();
   const inputRef = React.useRef<HTMLInputElement>(null);
@@ -76,6 +80,7 @@ export function ContentDropzone({
   const [busy, setBusy] = React.useState(false);
 
   async function handleFiles(fileList: FileList | File[], relativePaths?: Map<File, string>) {
+    if (disabled) return;
     const files = Array.from(fileList);
     if (files.length === 0) return;
 
@@ -99,7 +104,7 @@ export function ContentDropzone({
     e.preventDefault();
     e.stopPropagation();
     setDragActive(false);
-    if (!e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
+    if (disabled || !e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
 
     // Walk the drop entries so folder structure (webkitGetAsEntry) survives.
     const { files: walked, paths } = await walkDropEntries(e.dataTransfer);
@@ -109,7 +114,7 @@ export function ContentDropzone({
   function handleDragOver(e: React.DragEvent) {
     e.preventDefault();
     e.stopPropagation();
-    setDragActive(true);
+    if (!disabled) setDragActive(true);
   }
 
   function handleDragLeave(e: React.DragEvent) {
@@ -130,13 +135,15 @@ export function ContentDropzone({
         "osler-dropzone flex flex-col items-center justify-center text-center transition-colors cursor-pointer",
         dragActive && "osler-dropzone--active",
         compact ? "p-4 rounded-lg" : "p-8 rounded-xl",
+        disabled && "pointer-events-none opacity-55",
         className,
       )}
-      onClick={() => inputRef.current?.click()}
+      onClick={() => !disabled && inputRef.current?.click()}
       role="button"
-      tabIndex={0}
+      aria-disabled={disabled}
+      tabIndex={disabled ? -1 : 0}
       onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
+        if (!disabled && (e.key === "Enter" || e.key === " ")) {
           e.preventDefault();
           inputRef.current?.click();
         }
@@ -396,18 +403,25 @@ export async function walkDropEntries(
 export function stagedKeyFor(d: DroppedFile, destination: string): string {
   const dest = destination.replace(/^\/+|\/+$/g, "");
   const rel = (d.relativePath || d.file.name).replace(/^\/+/, "");
-  // Reject traversal / absolute / backslash paths client-side so a bad
-  // destination or nested folder can't smuggle a key outside content-staging/.
-  const badSeg = (s: string) => s.split("/").some((seg) => seg === "..") || s.includes("\\") || s.startsWith("/");
+  // Reject traversal / absolute / backslash / empty-or-dot segment paths
+  // client-side so a bad destination or nested folder can't smuggle a key
+  // outside content-staging/ or into a shadow prefix the duplicate check
+  // never saw.
+  const badSeg = (s: string) =>
+    !s ||
+    s.includes("\\") ||
+    s.startsWith("/") ||
+    /[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069?#%]/.test(s) ||
+    s.split("/").some((seg) => !seg.trim() || seg.trim() === "." || seg.trim() === ".." || seg.trim().toLowerCase() === "__drafts__");
   if (badSeg(dest) || badSeg(rel)) {
     throw new Error("Invalid path — cannot contain '..' or '\\'");
   }
-  // Dropping a folder that already starts with the destination's own name
-  // (e.g. dragging `library/` into destination "library") must not double the
-  // segment — that nesting surfaces as a phantom category folder in manifests.
-  const destTail = dest.split("/").pop() ?? "";
-  const deduped = rel.toLowerCase().startsWith(`${destTail.toLowerCase()}/`) ? rel.slice(destTail.length + 1) : rel;
-  return `content-staging/${dest ? `${dest}/` : ""}${deduped}`;
+  // No destination-tail folding here. The preview folds a dropped folder's
+  // matching first segment once, when the queue row is created; from then on
+  // the path shown to the admin is the exact key written. Folding again at
+  // upload time made the duplicate check judge one key while another was
+  // overwritten.
+  return `content-staging/${dest}/${rel}`;
 }
 
 /** Upload a file into the private staging keyspace under `destination`,

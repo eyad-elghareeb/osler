@@ -196,7 +196,7 @@ eq(directionFor("not-a-view", "settings"), "backward", "and left backward");
 // --- the order itself ------------------------------------------------------
 eq(VIEW_ORDER[0], "dashboard", "the dashboard leads the order");
 eq(new Set(VIEW_ORDER).size, VIEW_ORDER.length, "the order has no duplicates");
-eq(VIEW_ORDER.length, 12, "every top-level view is in the order (update this when a view is added)");
+eq(VIEW_ORDER.length, 13, "every top-level view is in the order (update this when a view is added)");
 
 if (failures.length) {
   console.error(`test:navigation - ${failures.length} failure(s)`);

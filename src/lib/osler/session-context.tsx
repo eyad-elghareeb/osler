@@ -378,7 +378,7 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
   React.useEffect(() => {
     setActiveAccountScope(cloudSession?.user.id ?? null);
     void (async () => {
-      if (cloudSession?.user.id) await claimGuestScopedSettings(["support-ticket-receipts"]);
+      if (cloudSession?.user.id) await claimGuestScopedSettings(["support-ticket-receipts", "dashboard-layout-v1", "library-recent-v1"]);
       await flushPendingTickets();
     })();
   }, [cloudSession?.user.id]);
@@ -415,7 +415,7 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
   // instead of waiting for the next session or edit.
   const onAccountConflictCleared = React.useCallback((session: CloudSession) => {
     void (async () => {
-      await claimGuestScopedSettings(["support-ticket-receipts"]);
+      await claimGuestScopedSettings(["support-ticket-receipts", "dashboard-layout-v1", "library-recent-v1"]);
       // A refused receipt write must not skip the rest of the chain:
       // the tickets stay queued and retry on the next flush.
       await flushPendingTickets().catch(() => {});

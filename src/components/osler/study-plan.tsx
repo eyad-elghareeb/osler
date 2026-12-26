@@ -20,22 +20,46 @@ import { PageHeader, OslerCard, SectionHeading, StatTile } from "@/components/os
 import { FadeIn } from "@/components/osler/motion-primitives";
 import { Button } from "@/components/ui/button";
 
+/** A topic only counts as weak below this accuracy; 95% is not a weakness. */
+const WEAK_ACCURACY_CEILING = 80;
+
 export function StudyPlan() {
   const { t } = useI18n();
   const { navigate } = useOslerRouter();
   const [exam, setExam] = React.useState<{ title: string; days: number | null } | null>(null);
+  const [dataRev, setDataRev] = React.useState(0);
+
+  // Due/weak must survive hydration and sync: opening /plan directly used to
+  // freeze whatever the empty pre-hydration cache said, forever.
+  React.useEffect(() => {
+    const bump = () => setDataRev((rev) => rev + 1);
+    const unsubHydrated = storage.onHydrated(bump);
+    const unsubProgress = storage.subscribe(bump);
+    window.addEventListener("osler-flashcard-changed", bump);
+    window.addEventListener("osler-settings-changed", bump);
+    return () => {
+      unsubHydrated();
+      unsubProgress();
+      window.removeEventListener("osler-flashcard-changed", bump);
+      window.removeEventListener("osler-settings-changed", bump);
+    };
+  }, []);
 
   const due = React.useMemo(() => {
+    void dataRev;
     const now = Date.now();
     return Object.values(flashcardReview.getAll()).filter(
       (r) => r.deletedAt == null && r.dueDate <= now,
     ).length;
-  }, []);
+  }, [dataRev]);
 
   const weak = React.useMemo(() => {
+    void dataRev;
     const stats = summarizeMetrics(storage.allRecords());
-    return weakestTopics(stats.topicStats, 3, 3);
-  }, []);
+    return weakestTopics(stats.topicStats, 3, 3).filter(
+      (topic) => topic.accuracy != null && topic.accuracy < WEAK_ACCURACY_CEILING,
+    );
+  }, [dataRev]);
 
   React.useEffect(() => {
     let alive = true;
@@ -43,15 +67,35 @@ export function StudyPlan() {
     const refresh = () => {
       const cache = getCachedExamsSync();
       const now = Date.now();
-      const next = cache?.exams
-        .filter((candidate) => canStartExam(candidate, now))
+      const exams = cache?.exams ?? [];
+      const attemptsLeft = (candidate: (typeof exams)[number]) =>
+        candidate.status === "active" &&
+        !candidate.myActiveAttempt &&
+        (candidate.attemptsPolicy !== "single" || candidate.myAttempts === 0) &&
+        (candidate.maxAttempts == null || candidate.myAttempts < candidate.maxAttempts);
+      // The next exam is the next one that STARTS. Filtering by
+      // canStartExam inverted this: it only accepts exams that already
+      // opened, so pressure was permanently "imminent" and a real exam in
+      // three days was invisible.
+      const upcoming = exams
+        .filter((candidate) => attemptsLeft(candidate) && candidate.availableFrom != null && candidate.availableFrom > now)
         .sort((a, b) => (a.availableFrom ?? 0) - (b.availableFrom ?? 0))[0];
+      // No future start: an already-open exam only creates pressure when its
+      // deadline is actually close, not for a term-long practice window.
+      const closing = upcoming ? undefined : exams
+        .filter((candidate) =>
+          canStartExam(candidate, now) &&
+          candidate.availableUntil != null &&
+          candidate.availableUntil > now &&
+          candidate.availableUntil - now <= 14 * 86_400_000)
+        .sort((a, b) => (a.availableUntil ?? 0) - (b.availableUntil ?? 0))[0];
+      const next = upcoming ?? closing;
       if (!alive) return;
       if (!next) {
         setExam(null);
         return;
       }
-      const at = next.availableFrom ?? next.availableUntil ?? null;
+      const at = upcoming ? next.availableFrom : next.availableUntil;
       setExam({
         title: next.title,
         days: at == null ? null : Math.max(0, Math.ceil((at - now) / 86_400_000)),
@@ -104,9 +148,18 @@ export function StudyPlan() {
         <FadeIn y={8} delay={0.05}>
           <OslerCard padding="roomy" className="mt-4">
             <SectionHeading icon={Target}>{t("plan.sessionTitle", { n: plan.total })}</SectionHeading>
-            <p className="text-sm text-muted-foreground">
-              {t(`plan.pressure.${plan.pressure}` as never)}
-            </p>
+            {plan.total === 0 ? (
+              <p className="text-sm text-muted-foreground">{t("plan.empty")}</p>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                {t(`plan.pressure.${plan.pressure}` as never)}
+              </p>
+            )}
+            {due > plan.due && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                {t("plan.dueTotal", { n: due })}
+              </p>
+            )}
             {exam && (
               <p className="mt-2 text-sm font-medium">
                 {t("plan.nextExam", { title: exam.title })}
@@ -128,7 +181,7 @@ export function StudyPlan() {
               <Button onClick={() => start("flashcards")} disabled={plan.due === 0}>
                 {t("plan.startDue", { n: plan.due })}
               </Button>
-              <Button variant="outline" onClick={() => start("qbank", "review")} disabled={plan.weak === 0}>
+              <Button variant="outline" onClick={() => start("qbank", "tracker")} disabled={plan.weak === 0}>
                 {t("plan.startWeak", { n: plan.weak })}
               </Button>
               <Button variant="outline" onClick={() => start("library")} disabled={plan.fresh === 0}>

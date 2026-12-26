@@ -14,7 +14,7 @@ runNpx([
 ]);
 
 const requireBundle = createRequire(import.meta.url);
-const { normalizeUploadPath, resolveUploadPlan, uploadPlanReady, buildUploadTree } =
+const { normalizeUploadPath, normalizeUploadSubpath, initialUploadPath, resolveUploadPlan, uploadPlanReady, buildUploadTree } =
   requireBundle("../out/.folder-upload-plan.cjs");
 
 const failures = [];
@@ -30,6 +30,14 @@ eq(normalizeUploadPath("/cardio//heart.json/"), "cardio/heart.json", "path norma
 eq(normalizeUploadPath("../secret.json"), null, "traversal refused");
 eq(normalizeUploadPath("cardio\\heart.json"), null, "backslash refused");
 eq(normalizeUploadPath("cardio/"), "cardio", "trailing slash trimmed");
+eq(normalizeUploadPath("./cardiology"), null, "dot segment refused");
+eq(normalizeUploadPath(".env"), null, "hidden segment refused");
+eq(normalizeUploadPath("__drafts__/x.json"), null, "drafts overlay refused");
+eq(normalizeUploadPath("heart\u202ejson"), null, "bidi spoof refused");
+eq(normalizeUploadSubpath(""), "", "empty subpath is category root");
+eq(normalizeUploadSubpath(" cardio//sub "), "cardio/sub", "subpath normalized once");
+eq(initialUploadPath("cardiology/heart.json", "qbank/cardiology"), "heart.json", "destination tail folded at queue creation");
+eq(initialUploadPath("heart.json", "qbank/cardiology"), "heart.json", "plain file unchanged");
 
 let plan = resolveUploadPlan(
   [entry("a", "cardio/heart.json"), entry("b", "cardio/lung.json")],
@@ -69,6 +77,29 @@ plan = resolveUploadPlan(
   { staged: new Set(["x.json"]), published: new Set() },
 );
 eq(plan.map((x) => x.finalPath), ["x (3).json", "x (2).json"], "keep both avoids queued names");
+
+plan = resolveUploadPlan(
+  [entry("a", "x.json"), entry("b", "x.json", { decision: "replace" })],
+  { staged: new Set(), published: new Set(["x.json"]) },
+);
+eq(plan[1].duplicate, "queue-published", "queue duplicate keeps published fact");
+eq(plan.map((x) => [x.save, x.blocked]), [[false, null], [true, null]], "replace clears earlier block");
+
+plan = resolveUploadPlan(
+  [entry("a", "x.json", { include: false }), entry("b", "x.json")],
+  none,
+);
+eq(plan[1].duplicate, null, "excluded row does not create queue duplicate");
+eq(plan[1].save, true, "second row saves after excluded first");
+
+plan = resolveUploadPlan(
+  [entry("a", "x.json"), entry("b", "x.json", { decision: "replace" }), entry("c", "x.json", { decision: "replace" })],
+  none,
+);
+eq(plan.map((x) => x.save), [false, false, true], "last replace wins");
+
+plan = resolveUploadPlan([entry("a", "x.json", { decision: "skip" })], none);
+eq([plan[0].duplicate, plan[0].save], [null, true], "stale skip ignored when no duplicate");
 
 plan = resolveUploadPlan([entry("a", "../x.json")], none);
 eq(plan[0].blocked, "invalid-path", "invalid editable path blocks");

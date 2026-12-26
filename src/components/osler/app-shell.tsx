@@ -108,28 +108,6 @@ export const LEARN_SUBVIEWS: ReadonlySet<OslerView> = new Set([
   "notes",
 ]);
 
-/**
- * Stable order for top-level Osler views. We use this to decide whether a
- * nav change is a "forward" push (current index increases) or a "backward"
- * pop (current index decreases). This is what powers the slide transition
- * direction so the user feels native push/pop navigation.
- */
-const VIEW_ORDER: OslerView[] = [
-  "dashboard",
-  "plan",
-  "qbank",
-  "learn",
-  "library",
-  "pdfs",
-  "flashcards",
-  "osce",
-  "videos",
-  "study-tracker",
-  "notes",
-  "profile",
-  "settings",
-];
-
 function viewIndex(v: OslerView): number {
   const i = VIEW_ORDER.indexOf(v);
   return i === -1 ? 99 : i;
@@ -154,7 +132,7 @@ function directionFor(from: OslerView, to: OslerView): ViewTransitionDirection {
 
 import { useOslerSession } from "@/lib/osler/session-context";
 import { useNotifications } from "@/hooks/use-notifications";
-import { routeFor, useCurrentView, useOslerRouter } from "@/lib/osler/navigation";
+import { routeFor, useCurrentView, useOslerRouter, VIEW_ORDER } from "@/lib/osler/navigation";
 import { useViewAvailable } from "./engine-gate";
 import { linkToRoute } from "@/lib/osler/deep-link";
 import { startContentVersionSync } from "@/lib/osler/content-version";

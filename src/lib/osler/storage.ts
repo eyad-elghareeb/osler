@@ -172,6 +172,11 @@ export function isSyncedSettingsKey(key: string): boolean {
   if (key === "osler-notifications-v1" || key === "osler-notifications-meta-v1") return false;
   if (key.startsWith("osler-notifications-v1::account:")) return key === accountScopedKey("osler-notifications-v1");
   if (key.startsWith("osler-notifications-meta-v1::account:")) return key === accountScopedKey("osler-notifications-meta-v1");
+  // Account-owned layout/reading history: only the active account's scoped
+  // copy syncs, and the legacy unscoped key never crosses accounts.
+  if (key === "dashboard-layout-v1" || key === "library-recent-v1") return false;
+  if (key.startsWith("dashboard-layout-v1::account:")) return key === accountScopedKey("dashboard-layout-v1");
+  if (key.startsWith("library-recent-v1::account:")) return key === accountScopedKey("library-recent-v1");
   return true;
 }
 
@@ -2732,10 +2737,11 @@ export interface LibraryRecentEntry {
 }
 
 const LIBRARY_RECENT_KEY = "library-recent-v1";
+const libraryRecentKey = () => accountScopedKey(LIBRARY_RECENT_KEY);
 
 export const libraryRecent = {
   list(): LibraryRecentEntry[] {
-    const raw = getCached<string>("settings", LIBRARY_RECENT_KEY);
+    const raw = getCached<string>("settings", libraryRecentKey());
     if (!raw) return [];
     try {
       const parsed = JSON.parse(raw) as unknown;
@@ -2751,8 +2757,15 @@ export const libraryRecent = {
     }
   },
   record(file: string, at = Date.now()): void {
-    const next = [{ file, at }, ...libraryRecent.list().filter((e) => e.file !== file)].slice(0, 8);
-    void settings.set(LIBRARY_RECENT_KEY, JSON.stringify(next)).catch(() => undefined);
+    // Before hydration the cache is empty; writing then would replace the
+    // synced history with a single entry.
+    if (!storage.isHydrated()) return;
+    const current = libraryRecent.list();
+    // Re-opening the head entry moments later is not new history, and every
+    // write costs a settings sync cycle.
+    if (current[0]?.file === file && at - current[0].at < 5 * 60_000) return;
+    const next = [{ file, at }, ...current.filter((e) => e.file !== file)].slice(0, 8);
+    void settings.set(libraryRecentKey(), JSON.stringify(next)).catch(() => undefined);
   },
 };
 

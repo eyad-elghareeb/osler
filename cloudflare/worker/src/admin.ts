@@ -91,6 +91,24 @@ function uploadKeyspaceRefusal(session: SessionRow, key: string, actor?: ActorSc
   const mayPublish = actor && cohort ? actor.canPublish(cohort) : isAdmin(session);
   return !mayPublish && !key.startsWith("content-staging/");
 }
+
+/** A destination-relative upload path the duplicate check will judge: the
+ *  same canonical shape the preview writes — NFC, no empty/dot/hidden/
+ *  reserved segments, no backslash or bidi/zero-width spoofing characters.
+ *  Returns the normalized path or null. */
+function normalizedUploadRelPath(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.normalize("NFC").trim();
+  if (!trimmed || trimmed.includes("\\") || /[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069?#%]/.test(trimmed)) return null;
+  const segments = trimmed.split("/").map((segment) => segment.trim()).filter(Boolean);
+  if (!segments.length) return null;
+  const reserved = (segment: string) => {
+    const lower = segment.toLowerCase();
+    return segment.startsWith(".") || lower === "__drafts__" || lower === "thumbs.db" || lower === "desktop.ini";
+  };
+  if (segments.some((segment) => segment === "." || segment === ".." || reserved(segment))) return null;
+  return segments.join("/");
+}
 export async function verifyAuditChain(env: Env): Promise<{ valid: boolean; totalRows: number; checkedRows: number; firstBreak: number | null }> {
   const auditKey = env.AUDIT_HMAC_KEY || env.JWT_SECRET;
   // totalRows is a COUNT, not the materialised table: the break report
@@ -1824,6 +1842,72 @@ function parseAuditDetail(raw: unknown): unknown {
       return json({ error: "Not found" }, 404, origin, log);
     }
 
+    if (request.method === "POST" && path === "/v1/admin/content/upload-duplicates") {
+      // The folder-upload preview's duplicate check. Staff who may author in
+      // this cohort may ask "do these exact paths already exist?" — the
+      // answer names only paths the caller supplied, so unlike r2-keys it
+      // never enumerates another batch's filenames, and a content_admin's
+      // draft upload is no longer blocked by an instance-only listing.
+      if (!actor.isStaff || !actor.canAuthor(cohortOf(env))) return forbidden();
+      if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      const body = await readJson(request);
+      const destination = normalizedUploadRelPath(body.destination);
+      const rawPaths = Array.isArray(body.paths) ? body.paths : null;
+      if (!destination || !(destination.split("/")[0] in CATEGORY_TYPE_MAP) || !rawPaths || rawPaths.length > 1000) {
+        return json({ error: "destination and up to 1000 paths required" }, 400, origin, log);
+      }
+      const paths: string[] = [];
+      for (const raw of rawPaths) {
+        const normalized = normalizedUploadRelPath(raw);
+        if (!normalized || r2KeyTooLong(`content-staging/${destination}/${normalized}`)) {
+          return json({ error: "Invalid upload path" }, 400, origin, log);
+        }
+        paths.push(normalized);
+      }
+      // Group candidates by parent folder and list each parent once per
+      // keyspace (immediate children only, via delimiter): a 1,000-file
+      // folder is a handful of lists, not 2,000 heads, and a huge category
+      // root no longer truncates the check for a five-file drop. The list
+      // budget keeps one request inside the free-plan subrequest cap; past
+      // it the answer is honestly `truncated` and the client blocks saving.
+      const parents = [...new Set(paths.map((p) => p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : ""))];
+      const wanted = new Map<string, string>();
+      for (const p of paths) wanted.set(p.toLowerCase(), p);
+      const found: Record<"content-staging" | "content-files", Set<string>> = {
+        "content-staging": new Set(),
+        "content-files": new Set(),
+      };
+      let listOps = 0;
+      let truncated = false;
+      for (const scope of ["content-staging", "content-files"] as const) {
+        for (const parent of parents) {
+          const prefix = `${scope}/${destination}/${parent ? `${parent}/` : ""}`;
+          let cursor: string | undefined;
+          do {
+            if (listOps >= 40) { truncated = true; break; }
+            listOps += 1;
+            const listed: any = await env.CONTENT.list({ prefix, limit: 1000, cursor, delimiter: "/" });
+            for (const object of listed.objects || []) {
+              const key = String(object.key || "");
+              if (!key.startsWith(prefix)) continue;
+              const rel = `${parent ? `${parent}/` : ""}${key.slice(prefix.length)}`;
+              const candidate = wanted.get(rel.normalize("NFC").toLowerCase());
+              if (candidate) found[scope].add(candidate);
+            }
+            cursor = listed.truncated ? listed.cursor : undefined;
+          } while (cursor);
+          if (truncated) break;
+        }
+        if (truncated) break;
+      }
+      return json({
+        ok: true,
+        staged: [...found["content-staging"]],
+        published: [...found["content-files"]],
+        truncated,
+      }, 200, origin, log);
+    }
     if (request.method === "GET" && path === "/v1/admin/content/r2-keys") {
       if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
@@ -2172,8 +2256,14 @@ function parseAuditDetail(raw: unknown): unknown {
       });
       pubLedger.used += (outcome.published.length + outcome.failedKeys.length) * 3 + outcome.skippedKeys.length;
       let manifestStale = false;
-      for (const cat of outcome.categories) {
-        try { await regenerateManifestForCategory(env, cat, pubLedger); } catch (e) { console.error("manifest regen failed:", e); manifestStale = true; }
+      // A folder publish loops this route per head-batch; regenerating the
+      // whole category manifest after every batch made a 1,000-file publish
+      // pay ~72 full rebuilds. The looping client defers and rebuilds once
+      // at the end; a caller that does not defer keeps the old behaviour.
+      if (body.deferManifest !== true) {
+        for (const cat of outcome.categories) {
+          try { await regenerateManifestForCategory(env, cat, pubLedger); } catch (e) { console.error("manifest regen failed:", e); manifestStale = true; }
+        }
       }
       await auditLog(env, session.user.id, "publish_staged", null, { keys: dedupeStagedKeys(keys).length, published: outcome.published.length, failed: outcome.failed }, log);
       return json({ ok: true, published: outcome.published, remaining: outcome.remaining, complete: outcome.complete, failed: outcome.failed, failedKeys: outcome.failedKeys, skippedKeys: outcome.skippedKeys, manifestStale }, 200, origin, log);
@@ -3465,7 +3555,7 @@ function parseAuditDetail(raw: unknown): unknown {
     const cim = path.match(/^\/v1\/admin\/content\/([^/]+)(\/(.+))?$/);
     if (cim) {
       const objectId = cim[1]; const action = cim[3] || null;
-      if (["pending","upload-file","r2-keys","r2-key","r2-content","r2-rename","r2-rename-prefix","r2-delete-prefix","r2-folder","regenerate-manifest","validate","by-r2-key","adopt","publish-staged","discard-staged","backfill","import"].includes(objectId)) return json({ error: "Not found" }, 404, origin, log);
+      if (["pending","upload-file","upload-duplicates","r2-keys","r2-key","r2-content","r2-rename","r2-rename-prefix","r2-delete-prefix","r2-folder","regenerate-manifest","validate","by-r2-key","adopt","publish-staged","discard-staged","backfill","import"].includes(objectId)) return json({ error: "Not found" }, 404, origin, log);
       const obj = await env.DB.prepare("SELECT * FROM content_objects WHERE id = ?").bind(objectId).first<any>();
       if (!obj) return json({ error: "Content not found" }, 404, origin, log);
       // Ownership gates the READ side too. A content admin may work on his own

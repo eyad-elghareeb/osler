@@ -33,6 +33,7 @@ import {
 import { enabledEngines } from "@/lib/osler/config";
 import type { AnyContent, ContentTreeNode } from "@/lib/osler/types";
 import {
+  accountScopedKey,
   storage,
   videoProgress,
   flashcardReview,
@@ -63,6 +64,7 @@ import { useCountUp } from "@/hooks/use-count-up";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
 import { haptic } from "@/lib/osler/native";
+import { useToast } from "@/hooks/use-toast";
 
 import { StreakCard } from "./streak-card";
 import { DashboardToday } from "./dashboard-today";
@@ -75,6 +77,27 @@ import {
   useActiveSession,
   ResumeSessionDialog,
 } from "./resume-session-dialog";
+
+const DASH_SECTIONS = ["stats", "streak", "insights", "quick", "recent"] as const;
+type DashSection = (typeof DASH_SECTIONS)[number];
+
+function parseDashLayout(raw: string | null): { order: DashSection[]; hidden: Set<DashSection> } {
+  const order: DashSection[] = [];
+  const hidden = new Set<DashSection>();
+  try {
+    const parsed = raw ? JSON.parse(raw) as { order?: string[]; hidden?: string[] } : null;
+    for (const id of parsed?.order ?? []) {
+      if ((DASH_SECTIONS as readonly string[]).includes(id) && !order.includes(id as DashSection)) {
+        order.push(id as DashSection);
+      }
+    }
+    for (const id of parsed?.hidden ?? []) {
+      if ((DASH_SECTIONS as readonly string[]).includes(id)) hidden.add(id as DashSection);
+    }
+  } catch { /* a corrupt layout falls back to the default order */ }
+  for (const id of DASH_SECTIONS) if (!order.includes(id)) order.push(id);
+  return { order, hidden };
+}
 
 interface DashboardProps {
   username?: string;
@@ -225,35 +248,62 @@ export function Dashboard({
   // rather than intent — a number says what it means.
   const [progressRev, setProgressRev] = React.useState(0);
 
-  // Dashboard layout: section order + hidden sections, saved in the synced
-  // settings store so the arrangement follows the account across devices.
-  const DASH_SECTIONS = ["stats", "streak", "insights", "quick", "recent"] as const;
-  type DashSection = (typeof DASH_SECTIONS)[number];
+  // Dashboard layout: section order + hidden sections, saved account-scoped
+  // in the synced settings store so the arrangement follows the account
+  // across devices and never leaks to the next account on a shared device.
+  const { toast } = useToast();
   const [dashOrder, setDashOrder] = React.useState<DashSection[]>([...DASH_SECTIONS]);
   const [dashHidden, setDashHidden] = React.useState<Set<DashSection>>(new Set());
   const [customizing, setCustomizing] = React.useState(false);
+  const dashDirtyRef = React.useRef(false);
+  const dashSaveTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dashPendingRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     let alive = true;
-    void settings.get("dashboard-layout-v1").then((raw) => {
-      if (!alive || !raw) return;
-      try {
-        const parsed = JSON.parse(raw) as { order?: string[]; hidden?: string[] };
-        const order = (parsed.order ?? []).filter((id): id is DashSection =>
-          (DASH_SECTIONS as readonly string[]).includes(id));
-        for (const id of DASH_SECTIONS) if (!order.includes(id)) order.push(id);
-        setDashOrder(order);
-        setDashHidden(new Set((parsed.hidden ?? []).filter((id): id is DashSection =>
-          (DASH_SECTIONS as readonly string[]).includes(id))));
-      } catch {}
-    }).catch(() => undefined);
-    return () => { alive = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const load = () => {
+      void settings.get(accountScopedKey("dashboard-layout-v1")).then((raw) => {
+        // A local edit made before the first load lands wins over it.
+        if (!alive || dashDirtyRef.current) return;
+        const layout = parseDashLayout(raw);
+        setDashOrder(layout.order);
+        setDashHidden(layout.hidden);
+      }).catch(() => undefined);
+    };
+    load();
+    const onSettings = () => { if (!dashDirtyRef.current) load(); };
+    window.addEventListener("osler-settings-changed", onSettings);
+    window.addEventListener("osler-account-scope-changed", load);
+    return () => {
+      alive = false;
+      window.removeEventListener("osler-settings-changed", onSettings);
+      window.removeEventListener("osler-account-scope-changed", load);
+      if (dashSaveTimerRef.current) clearTimeout(dashSaveTimerRef.current);
+      if (dashPendingRef.current) {
+        void settings.set(accountScopedKey("dashboard-layout-v1"), dashPendingRef.current).catch(() => undefined);
+      }
+    };
   }, []);
   const saveDashLayout = React.useCallback((order: DashSection[], hidden: Set<DashSection>) => {
+    dashDirtyRef.current = true;
     setDashOrder(order);
     setDashHidden(hidden);
-    void settings.set("dashboard-layout-v1", JSON.stringify({ order, hidden: [...hidden] })).catch(() => undefined);
-  }, []);
+    dashPendingRef.current = JSON.stringify({ order, hidden: [...hidden] });
+    if (dashSaveTimerRef.current) clearTimeout(dashSaveTimerRef.current);
+    // Debounced: ten taps in customize mode are one settings write + sync,
+    // not ten.
+    dashSaveTimerRef.current = setTimeout(() => {
+      const value = dashPendingRef.current;
+      dashPendingRef.current = null;
+      if (!value) return;
+      void settings.set(accountScopedKey("dashboard-layout-v1"), value)
+        .then(() => { dashDirtyRef.current = false; })
+        .catch(() => {
+          dashDirtyRef.current = false;
+          haptic("error");
+          toast({ title: t("dash.layoutSaveFailed"), variant: "destructive" });
+        });
+    }, 600);
+  }, [t, toast]);
   const moveSection = (id: DashSection, dir: -1 | 1) => {
     const idx = dashOrder.indexOf(id);
     const next = [...dashOrder];
@@ -269,11 +319,10 @@ export function Dashboard({
     haptic("selection");
     saveDashLayout(dashOrder, hidden);
   };
-  const sectionStyle = (id: DashSection): React.CSSProperties => ({
-    order: dashOrder.indexOf(id) + 10,
-    display: dashHidden.has(id) && !customizing ? "none" : undefined,
-    opacity: dashHidden.has(id) ? 0.45 : undefined,
-  });
+  const resetDashLayout = () => {
+    haptic("selection");
+    saveDashLayout([...DASH_SECTIONS], new Set());
+  };
 
   React.useEffect(() => {
     const unsubHydrated = storage.onHydrated(() => setHydrated(true));
@@ -617,6 +666,154 @@ export function Dashboard({
     );
   }
 
+  // Sections render in the student's chosen order in the DOM itself, so
+  // keyboard and screen-reader order match the visual order.
+  const dashSections: Record<DashSection, React.ReactNode> = {
+    stats: (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6" data-walkthrough="dash-stats">
+          <StatTile
+            label={t("dash.packsStarted")}
+            value={packsCount.display}
+            icon={LibraryIcon}
+            color="primary"
+            playOnceKey="dash-packs"
+            onClick={() => onViewChange("qbank")}
+          />
+          <StatTile
+            label={t("dash.attemptedLabel")}
+            value={attemptedCount.display}
+            icon={Activity}
+            color="primary"
+            playOnceKey="dash-attempted"
+            onClick={() => onViewChange("profile")}
+          />
+          <StatTile
+            label={t("dash.correctLabel")}
+            value={correctCount.display}
+            icon={CheckCircle2}
+            color="success"
+            playOnceKey="dash-correct"
+            onClick={() => onViewChange("profile")}
+          />
+          <StatTile
+            label={t("dash.accuracy")}
+            value={accuracyCount.display}
+            icon={Target}
+            color="warning"
+            playOnceKey="dash-accuracy"
+            onClick={() => onViewChange("profile")}
+          />
+        </div>
+    ),
+    streak: (
+        <div className="mb-6 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
+          <StreakCard />
+          <DashboardToday progressRev={progressRev} />
+        </div>
+    ),
+    insights: (
+<DashboardInsights progressRev={progressRev} />
+    ),
+    quick: (
+        <div>
+        <SectionHeading>{t("dash.quickActions")}</SectionHeading>
+        {/* Profile is one tap away in the tab bar / avatar menu — the quick
+            action duplicated chrome navigation and left an orphan card. */}
+        <Stagger className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-8" data-walkthrough="dash-quickActions">
+          <QuickAction
+            icon={ListChecks}
+            title={t("dash.qa.qbank.title")}
+            subtitle={t("dash.qa.qbank.sub")}
+            walkthrough="dash-qa-qbank"
+            onPrefetch={() => prefetch("qbank")}
+            onClick={() => onViewChange("qbank")}
+            hidden={!qbankAvailable}
+          />
+          <QuickAction
+            icon={Layers}
+            title={t("dash.qa.flashcards.title")}
+            subtitle={t("dash.qa.flashcards.sub")}
+            onPrefetch={() => prefetch("flashcards")}
+            onClick={() => onViewChange("flashcards")}
+            hidden={!flashcardsAvailable}
+          />
+          <QuickAction
+            icon={BookOpen}
+            title={t("dash.qa.library.title")}
+            subtitle={t("dash.qa.library.sub", { n: articleCount || "…" })}
+            onPrefetch={() => prefetch("library")}
+            onClick={() => onViewChange("library")}
+            hidden={!libraryAvailable}
+          />
+          <QuickAction
+            icon={PlayCircle}
+            title={t("dash.qa.videos.title")}
+            subtitle={t("dash.qa.videos.sub", { n: videoCount || "…" })}
+            onPrefetch={() => prefetch("videos")}
+            onClick={() => onViewChange("videos")}
+            hidden={!videosAvailable}
+          />
+        </Stagger>
+        </div>
+    ),
+    recent: recentPacks.length > 0 ? (
+          <div className="mb-6">
+            <SectionHeading>{t("dash.recentActivity")}</SectionHeading>
+            <Motion.div
+              variants={staggerContainerSlow}
+              initial="hidden"
+              animate="visible"
+              className="grid grid-cols-1 md:grid-cols-2 gap-3"
+            >
+              {recentPacks.map(({ node, progress }) => (
+                <Motion.button
+                  key={node.uid}
+                  type="button"
+                  variants={fadeUp}
+                  whileHover={{ y: -2 }}
+                  whileTap={{ scale: 0.99 }}
+                  onClick={() => onOpenPack?.(node)}
+                  {...ctxLinkAttrs(routeForContentNode(node), node.title)}
+                  className="text-start osler-card--default osler-motion-card group hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                >
+                  <div className="flex items-start gap-3">
+                    <div
+                      className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
+                      style={{
+                        background: `color-mix(in oklch, ${getEngineMeta(node.type).color} 15%, transparent)`,
+                        color: getEngineMeta(node.type).color,
+                      }}
+                    >
+                      <Activity className="size-4" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <h3 className="truncate text-sm font-semibold" title={node.title}>
+                        {node.title}
+                      </h3>
+                      <p className="text-xs text-muted-foreground mb-1.5">
+                        {t(`engine.${node.type}` as any)}
+                      </p>
+                      <div className="flex items-center gap-2 text-2xs text-muted-foreground">
+                        <span>{t("dash.attempted", { n: progress.attempted })}</span>
+                        <span className="text-success">
+                          {t("dash.correct", { n: progress.correct })}
+                        </span>
+                        {progress.lastAttempt ? (
+                          <span className="flex items-center gap-1">
+                            <Clock className="size-2.5" />
+                            {timeAgo(progress.lastAttempt)}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+                </Motion.button>
+              ))}
+            </Motion.div>
+          </div>
+        ) : null,
+  };
+
   return (
     // WEBKIT-FLEX-HEIGHT FIX: `flex-1 min-h-0`, not the `h-full` that
     // `.osler-page` carries. This root is a direct child of `.osler-vt-content`,
@@ -799,14 +996,14 @@ export function Dashboard({
           </Motion.div>
         )}
 
-        <div className="mb-3 flex justify-end" style={{ order: 9 }}>
+        <div className="mb-3 flex justify-end">
           <Button size="sm" variant="ghost" aria-pressed={customizing} onClick={() => { haptic("selection"); setCustomizing((v) => !v); }}>
             <SlidersHorizontal className="size-3.5 me-1.5" />
             {t("dash.customize")}
           </Button>
         </div>
         {customizing && (
-          <div className="mb-6 rounded-xl border border-border bg-card p-3" style={{ order: 9 }}>
+          <div className="mb-6 rounded-xl border border-border bg-card p-3">
             <p className="mb-2 text-xs text-muted-foreground">{t("dash.customizeHint")}</p>
             <ul className="space-y-1">
               {dashOrder.map((id, idx) => (
@@ -824,154 +1021,29 @@ export function Dashboard({
                 </li>
               ))}
             </ul>
+            <div className="mt-2 flex justify-end">
+              <Button size="sm" variant="ghost" onClick={resetDashLayout}>
+                <RotateCcw className="size-3.5 me-1.5" />
+                {t("dash.resetLayout")}
+              </Button>
+            </div>
           </div>
         )}
 
-        {/* Stat cards */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6" data-walkthrough="dash-stats" style={sectionStyle("stats")}>
-          <StatTile
-            label={t("dash.packsStarted")}
-            value={packsCount.display}
-            icon={LibraryIcon}
-            color="primary"
-            playOnceKey="dash-packs"
-            onClick={() => onViewChange("qbank")}
-          />
-          <StatTile
-            label={t("dash.attemptedLabel")}
-            value={attemptedCount.display}
-            icon={Activity}
-            color="primary"
-            playOnceKey="dash-attempted"
-            onClick={() => onViewChange("profile")}
-          />
-          <StatTile
-            label={t("dash.correctLabel")}
-            value={correctCount.display}
-            icon={CheckCircle2}
-            color="success"
-            playOnceKey="dash-correct"
-            onClick={() => onViewChange("profile")}
-          />
-          <StatTile
-            label={t("dash.accuracy")}
-            value={accuracyCount.display}
-            icon={Target}
-            color="warning"
-            playOnceKey="dash-accuracy"
-            onClick={() => onViewChange("profile")}
-          />
-        </div>
-
-        {/* Streak + Today — the two most glanceable cards share one row on
-            wide screens and stack on phones. Both stay lightweight. */}
-        <div className="mb-6 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]" style={sectionStyle("streak")}>
-          <StreakCard />
-          <DashboardToday progressRev={progressRev} />
-        </div>
-        <div style={sectionStyle("insights")}><DashboardInsights progressRev={progressRev} /></div>
-
-        {/* Quick actions — Stagger so the whole grid sweeps in as one rhythm.
-            The variant lives on each card (not a wrapper div) so the buttons
-            stay the direct grid children and keep equal-height stretching. */}
-        <div style={sectionStyle("quick")}>
-        <SectionHeading>{t("dash.quickActions")}</SectionHeading>
-        {/* Profile is one tap away in the tab bar / avatar menu — the quick
-            action duplicated chrome navigation and left an orphan card. */}
-        <Stagger className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-8" data-walkthrough="dash-quickActions">
-          <QuickAction
-            icon={ListChecks}
-            title={t("dash.qa.qbank.title")}
-            subtitle={t("dash.qa.qbank.sub")}
-            walkthrough="dash-qa-qbank"
-            onPrefetch={() => prefetch("qbank")}
-            onClick={() => onViewChange("qbank")}
-            hidden={!qbankAvailable}
-          />
-          <QuickAction
-            icon={Layers}
-            title={t("dash.qa.flashcards.title")}
-            subtitle={t("dash.qa.flashcards.sub")}
-            onPrefetch={() => prefetch("flashcards")}
-            onClick={() => onViewChange("flashcards")}
-            hidden={!flashcardsAvailable}
-          />
-          <QuickAction
-            icon={BookOpen}
-            title={t("dash.qa.library.title")}
-            subtitle={t("dash.qa.library.sub", { n: articleCount || "…" })}
-            onPrefetch={() => prefetch("library")}
-            onClick={() => onViewChange("library")}
-            hidden={!libraryAvailable}
-          />
-          <QuickAction
-            icon={PlayCircle}
-            title={t("dash.qa.videos.title")}
-            subtitle={t("dash.qa.videos.sub", { n: videoCount || "…" })}
-            onPrefetch={() => prefetch("videos")}
-            onClick={() => onViewChange("videos")}
-            hidden={!videosAvailable}
-          />
-        </Stagger>
-        </div>
-
-        {/* Recent packs */}
-        {recentPacks.length > 0 ? (
-          <div style={sectionStyle("recent")}>
-            <SectionHeading>{t("dash.recentActivity")}</SectionHeading>
-            <Motion.div
-              variants={staggerContainerSlow}
-              initial="hidden"
-              animate="visible"
-              className="grid grid-cols-1 md:grid-cols-2 gap-3"
+        {dashOrder.map((id) => {
+          const hidden = dashHidden.has(id);
+          if (hidden && !customizing) return null;
+          return (
+            <div
+              key={id}
+              className={hidden ? "opacity-45" : undefined}
+              aria-hidden={hidden || undefined}
+              inert={hidden || undefined}
             >
-              {recentPacks.map(({ node, progress }) => (
-                <Motion.button
-                  key={node.uid}
-                  type="button"
-                  variants={fadeUp}
-                  whileHover={{ y: -2 }}
-                  whileTap={{ scale: 0.99 }}
-                  onClick={() => onOpenPack?.(node)}
-                  {...ctxLinkAttrs(routeForContentNode(node), node.title)}
-                  className="text-start osler-card--default osler-motion-card group hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                >
-                  <div className="flex items-start gap-3">
-                    <div
-                      className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
-                      style={{
-                        background: `color-mix(in oklch, ${getEngineMeta(node.type).color} 15%, transparent)`,
-                        color: getEngineMeta(node.type).color,
-                      }}
-                    >
-                      <Activity className="size-4" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <h3 className="truncate text-sm font-semibold" title={node.title}>
-                        {node.title}
-                      </h3>
-                      <p className="text-xs text-muted-foreground mb-1.5">
-                        {t(`engine.${node.type}` as any)}
-                      </p>
-                      <div className="flex items-center gap-2 text-2xs text-muted-foreground">
-                        <span>{t("dash.attempted", { n: progress.attempted })}</span>
-                        <span className="text-success">
-                          {t("dash.correct", { n: progress.correct })}
-                        </span>
-                        {progress.lastAttempt ? (
-                          <span className="flex items-center gap-1">
-                            <Clock className="size-2.5" />
-                            {timeAgo(progress.lastAttempt)}
-                          </span>
-                        ) : null}
-                      </div>
-                    </div>
-                  </div>
-                </Motion.button>
-              ))}
-            </Motion.div>
-          </div>
-        ) : null}
+              {dashSections[id]}
+            </div>
+          );
+        })}
       </div>
 
     </div>

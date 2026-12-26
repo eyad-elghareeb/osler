@@ -138,11 +138,6 @@ const T = {
 
   // ── Staging → plain ────────────────────────────────────────────────────
   "admin.content.dropzone.uploading": ["Preparing {n} file(s)…", "جارٍ تجهيز {n} ملف…"],
-  "admin.studio.dropFailed": [
-    "Upload failed — check the files and try again.",
-    "فشل الرفع — تحقق من الملفات وأعد المحاولة.",
-  ],
-  "admin.studio.uploadProgress": ["Uploading {done}/{total}…", "جارٍ الرفع {done}/{total}…"],
   "admin.review.stagedEmptyDesc": [
     "Files you upload appear here until you publish them to students.",
     "تظهر هنا الملفات التي ترفعها حتى تنشرها للطلاب.",

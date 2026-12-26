@@ -58,7 +58,7 @@ import { cn } from "@/lib/utils";
 import { rovingKeyDown } from "@/lib/osler/roving-focus";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { EmptyState as SharedEmptyState, ComingSoonState, ContentUnavailableState, StaleTreeBanner } from "./ui-primitives";
+import { EmptyState as SharedEmptyState, ComingSoonState, ContentUnavailableState, SectionHeading, StaleTreeBanner } from "@/components/osler/ui-primitives";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
 import { useArticleHighlighter } from "@/hooks/use-article-highlighter";
@@ -364,7 +364,13 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
     setLoading(true);
     setArticleError(false);
     loadArticleContent(activeFile)
-      .then((article) => setActiveArticle(article))
+      .then((article) => {
+        setActiveArticle(article);
+        // Record only a successful open, from every entry route (hub tap,
+        // deep link, pack uid) — a failed/blocked article must not return
+        // in "Continue where you left off".
+        if (article && article.file === activeFile) libraryRecent.record(activeFile);
+      })
       .catch((e) => {
         console.error("Failed to load article:", e);
         setActiveArticle(null);
@@ -432,7 +438,6 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
   }, [initialPackUid, tree, forwardPdfToShelf]);
 
   const openArticleByFile = React.useCallback((filePath: string) => {
-    libraryRecent.record(filePath);
     setActiveFile(filePath);
     setSidebarOpen(false);
     // The address bar is the share target: a reload must reopen the same
@@ -613,13 +618,14 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
   }, [hlCtrl.highlightMode, hlCtrl.setHighlightMode]);
 
   // Save-a-clip: selecting article text offers filing it as a note in the
-  // article's subject, with a source link back to the article.
-  const [clipText, setClipText] = React.useState("");
+  // article's subject, with a source link back to the article. The clip is
+  // bound to the file it was selected in, so switching articles can never
+  // file article A's words under article B's title and source.
+  const [clip, setClip] = React.useState<{ text: string; file: string; truncated: boolean } | null>(null);
+  const [clipSaving, setClipSaving] = React.useState(false);
   React.useEffect(() => {
-    if (!activeFile || hlCtrl.highlightMode) {
-      setClipText("");
-      return;
-    }
+    setClip(null);
+    if (!activeFile || hlCtrl.highlightMode) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const onSelection = () => {
       if (timer) clearTimeout(timer);
@@ -628,10 +634,11 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
         const el = articleContentRef.current;
         if (!sel || sel.isCollapsed || !el || sel.rangeCount === 0 ||
             !el.contains(sel.getRangeAt(0).commonAncestorContainer)) {
-          setClipText("");
+          setClip(null);
           return;
         }
-        setClipText(sel.toString().trim().slice(0, 4000));
+        const raw = sel.toString().trim();
+        setClip(raw ? { text: raw.slice(0, 4000), file: activeFile, truncated: raw.length > 4000 } : null);
       }, 250);
     };
     document.addEventListener("selectionchange", onSelection);
@@ -642,15 +649,23 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
   }, [activeFile, hlCtrl.highlightMode]);
 
   const saveClipAsNote = React.useCallback(async () => {
-    if (!clipText || !activeFile || !activeArticle) return;
+    if (!clip || clipSaving || !activeFile || !activeArticle || clip.file !== activeFile) return;
+    setClipSaving(true);
     haptic("light");
     const subject = activeArticle.specialty || activeFile.split("/")[0] || "";
     const source = `/library/?article=${encodeURIComponent(activeFile)}`;
+    // The clip is quoted text, not authored Markdown: escape the syntax
+    // that would turn a quoted `![](url)` or `<iframe>` example into a live
+    // external load inside the note, and escape the title in the source
+    // link so a `]` in it cannot retarget the link.
+    const escapeMd = (value: string) => value.replace(/([\\`*[\]<>()!|])/g, "\\$1");
+    const quoted = clip.text.split("\n").map((line) => `> ${escapeMd(line)}`).join("\n");
+    const snippet = clip.text.replace(/\s+/g, " ").slice(0, 48);
     try {
       await notes.save({
         id: `clip-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
-        title: activeArticle.title,
-        body: `> ${clipText.replace(/\n/g, "\n> ")}\n\n[${t("library.clip.source")}: ${activeArticle.title}](${source})`,
+        title: t("library.clip.title", { title: activeArticle.title, snippet }),
+        body: `${quoted}\n\n[${escapeMd(t("library.clip.source"))}: ${escapeMd(activeArticle.title)}](${source})`,
         tags: subject ? [subject] : [],
         packTitle: subject || undefined,
         engine: "library",
@@ -658,13 +673,35 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
         createdAt: Date.now(),
         updatedAt: Date.now(),
       });
-      setClipText("");
+      setClip(null);
       window.getSelection()?.removeAllRanges();
-      toast({ title: t("library.clip.saved") });
-    } catch (err) {
-      toast({ title: t("library.clip.failed"), description: String(err), variant: "destructive" });
+      haptic("success");
+      toast({
+        title: t("library.clip.saved"),
+        description: clip.truncated ? t("library.clip.truncated") : undefined,
+      });
+    } catch {
+      haptic("error");
+      toast({ title: t("library.clip.failed"), variant: "destructive" });
+    } finally {
+      setClipSaving(false);
     }
-  }, [clipText, activeFile, activeArticle, t, toast]);
+  }, [clip, clipSaving, activeFile, activeArticle, t, toast]);
+
+  const clipButton = clip && clip.file === activeFile ? (
+    <div className="osler-float-bottom fixed inset-x-0 z-40 flex justify-center px-4 pb-3">
+      <Button
+        size="lg"
+        disabled={clipSaving}
+        onPointerDown={(event) => event.preventDefault()}
+        onClick={() => void saveClipAsNote()}
+        className="shadow-e3"
+      >
+        <NotebookPen className="size-4 me-1.5" />
+        {t("library.clip.save")}
+      </Button>
+    </div>
+  ) : null;
 
   const { openLightbox } = useLightbox();
 
@@ -740,11 +777,13 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
     // to some *other* book's position can move the strip, so compare a
     // signature of those and skip the re-render otherwise.
     const bump = () => {
-      const sig = Object.entries(epubPositions.all())
-        .filter(([file]) => file !== activeFileRef.current)
-        .map(([file, p]) => `${file}:${p.updatedAt ?? 0}:${p.percent ?? ""}:${p.chapter ?? ""}`)
-        .sort()
-        .join("|");
+      const sig = [
+        ...Object.entries(epubPositions.all())
+          .filter(([file]) => file !== activeFileRef.current)
+          .map(([file, p]) => `${file}:${p.updatedAt ?? 0}:${p.percent ?? ""}:${p.chapter ?? ""}`)
+          .sort(),
+        ...libraryRecent.list().map((entry) => `recent:${entry.file}:${entry.at}`),
+      ].join("|");
       if (sig === positionsSigRef.current) return;
       positionsSigRef.current = sig;
       setPositionsTick((n) => n + 1);
@@ -795,24 +834,23 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
     const items: Array<{ article: ArticleMeta; percent?: number; at: number }> = [];
     if (resumeBook) items.push({ article: resumeBook.article, percent: resumeBook.percent, at: resumeBook.at });
     for (const entry of libraryRecent.list()) {
-      if (items.length >= 3) break;
       const article = byFile.get(entry.file);
       if (!article || entry.file === activeFile) continue;
       if (items.some((item) => item.article.file === entry.file)) continue;
       items.push({ article, at: entry.at });
     }
-    return items;
+    // Newest first across both sources: an article opened a minute ago
+    // outranks a book last touched last week.
+    return items.sort((a, b) => b.at - a.at).slice(0, 3);
   }, [visibleArticles, activeFile, positionsTick, resumeBook]);
   const resumeStrip = continueItems.length > 0 ? (
     <section aria-label={t("library.continue.title")} className="space-y-2">
-      <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-        {t("library.continue.title")}
-      </h2>
+      <SectionHeading>{t("library.continue.title")}</SectionHeading>
       {continueItems.map((item) => (
         <NextActionStrip
           key={item.article.file}
           icon={BookOpen}
-          eyebrow={t("library.resume.inProgress")}
+          eyebrow={t(item.percent !== undefined ? "library.resume.inProgress" : "library.continue.recent")}
           title={item.article.title}
           description={item.percent === undefined ? item.article.specialty : undefined}
           descriptionClassName="text-2xs"
@@ -929,14 +967,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
         >
           {mobileLayout}
         </Motion.div>
-        {clipText && (
-        <div className="osler-float-bottom fixed inset-x-0 z-40 flex justify-center px-4 pb-3">
-          <Button size="lg" onClick={() => void saveClipAsNote()} className="shadow-e3">
-            <NotebookPen className="size-4 me-1.5" />
-            {t("library.clip.save")}
-          </Button>
-        </div>
-      )}
+        {clipButton}
       <PdfExportDialog
           open={pdfDialogOpen}
           onOpenChange={setPdfDialogOpen}
@@ -1169,7 +1200,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
           </>
         )}
       </main>
-
+      {clipButton}
       <PdfExportDialog
         open={pdfDialogOpen}
         onOpenChange={setPdfDialogOpen}
