@@ -38,6 +38,9 @@ const principals = {
   studentB2: { id: `u-s2-${suffix}`, role: "student", cohort: B2 },
   target: { id: `u-tg-${suffix}`, role: "student", cohort: B1 },
   legacyGlobal: { id: `u-lg-${suffix}`, role: "student", cohort: B2 },
+  // Student in B2, content_admin only in B1: the unscoped scope resolves
+  // to the B2 membership while isStaff is true from the B1 grant.
+  crossStaff: { id: `u-xs-${suffix}`, role: "student", cohort: B2 },
   // No cohort at all: no membership row, no legacy mirror.
   outsider: { id: `u-out-${suffix}`, role: "student", cohort: "" },
 };
@@ -98,6 +101,8 @@ beforeAll(async () => {
     .bind(`g-ba-${suffix}`, principals.batchAdmin.id, "batch_admin", B1, principals.instance.id, t).run();
   await db.prepare("INSERT INTO staff_grants (id, user_id, role, cohort_id, granted_by, granted_at) VALUES (?,?,?,?,?,?)")
     .bind(`g-ca-${suffix}`, principals.contentAdmin.id, "content_admin", B1, principals.instance.id, t).run();
+  await db.prepare("INSERT INTO staff_grants (id, user_id, role, cohort_id, granted_by, granted_at) VALUES (?,?,?,?,?,?)")
+    .bind(`g-xs-${suffix}`, principals.crossStaff.id, "content_admin", B1, principals.instance.id, t).run();
   for (const [id, cohort, by] of [[OBJ_B1, B1, principals.contentAdmin.id], [OBJ_B2, B2, principals.instance.id]] as const) {
     await db.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, status, created_by, created_at, updated_at, target_path, cohort_id) VALUES (?,?,?,?,?,?,?,?,?,?)")
       .bind(id, `content-files/qbank/${id}`, "quiz", id, "draft", by, t, t, id, cohort).run();
@@ -201,6 +206,30 @@ describe("cohort confinement", () => {
       const res = await call("batchAdmin", "GET", path);
       expect({ path, status: res.status }).toEqual({ path, status: 403 });
     }
+  });
+  it("staff of another batch cannot stage, adopt or read by key in their student batch", async () => {
+    // crossStaff studies in B2 and authors only in B1. Naming B2 in the
+    // path is refused by the seam, but the UNSCOPED path resolves to the
+    // B2 membership — and upload-file/upload-multipart/by-r2-key/adopt
+    // gated on isStaff alone, so the B1 grant opened B2's bucket and
+    // content rows. Each must ask canAuthor for the resolved cohort.
+    const packKey = `content-files/quiz/pack-${suffix}.json`;
+    store.set(`tenants/${B2}/${packKey}`, JSON.stringify({ questions: [] }));
+    const byKey = await call("crossStaff", "GET", `/v1/admin/content/by-r2-key?key=content-files/quiz/${OBJ_B2}.json`);
+    expect(byKey.status).toBe(403);
+    expect(byKey.text).not.toContain(OBJ_B2);
+    const upload = await call("crossStaff", "POST", "/v1/admin/content/upload-file", { key: "content-staging/evil.txt", body: "hello" });
+    expect(upload.status).toBe(403);
+    expect(store.has(`tenants/${B2}/content-staging/evil.txt`)).toBe(false);
+    const multipart = await call("crossStaff", "POST", "/v1/admin/content/upload-multipart", { key: "content-staging/evil.bin", size: 10 });
+    expect(multipart.status).toBe(403);
+    const adopt = await call("crossStaff", "POST", "/v1/admin/content/adopt", { key: packKey });
+    expect(adopt.status).toBe(403);
+    const drafted = await testEnv.DB.prepare("SELECT id FROM content_objects WHERE created_by = ? AND cohort_id = ?").bind(principals.crossStaff.id, B2).first<any>();
+    expect(drafted).toBeFalsy();
+    // Positive control: staff of the resolved cohort still stages.
+    const own = await call("contentAdmin", "POST", "/v1/admin/content/upload-file", { key: "content-staging/own.txt", body: "hello" });
+    expect(own.status).toBe(200);
   });
   it("content_admin cannot reach users or pending review", async () => {
     expect((await call("contentAdmin", "GET", "/v1/admin/users")).status).toBe(403);
