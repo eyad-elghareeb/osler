@@ -65,6 +65,8 @@ check("interval elapsed runs now", syncDelayMs({ now: 45_000, lastSyncAt: 0 }), 
 check("realtime poke pulls at once", syncDelayMs({ now: 10_000, lastSyncAt: 0, pokeKinds: ["qbank"] }), 0);
 check("tab-hide flush pushes at once", syncDelayMs({ now: 10_000, lastSyncAt: 0, flush: true }), 0);
 check("empty poke list does not bypass", syncDelayMs({ now: 10_000, lastSyncAt: 0, pokeKinds: [] }), 35_000);
+check("settings-only dirt waits five minutes", syncDelayMs({ now: 60_000, lastSyncAt: 0, dirtyKinds: ["settings"] }), 240_000);
+check("settings plus study dirt uses the normal interval", syncDelayMs({ now: 60_000, lastSyncAt: 0, dirtyKinds: ["settings", "qbank"] }), 0);
 
 console.log("search cache");
 const cache = new SearchCache(60_000, 3);

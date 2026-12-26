@@ -260,10 +260,13 @@ export function Dashboard({
   const dashPendingRef = React.useRef<{ key: string; value: string } | null>(null);
   React.useEffect(() => {
     let alive = true;
+    let loadGeneration = 0;
     const load = () => {
+      const generation = ++loadGeneration;
       void settings.get(accountScopedKey("dashboard-layout-v1")).then((raw) => {
-        // A local edit made before the first load lands wins over it.
-        if (!alive || dashDirtyRef.current) return;
+        // A local edit made before the first load lands wins over it, and a
+        // slow read from the previous account never overwrites the new one.
+        if (!alive || generation !== loadGeneration || dashDirtyRef.current) return;
         const layout = parseDashLayout(raw);
         setDashOrder((prev) => JSON.stringify(prev) === JSON.stringify(layout.order) ? prev : layout.order);
         setDashHidden((prev) => prev.size === layout.hidden.size && [...prev].every((id) => layout.hidden.has(id)) ? prev : layout.hidden);

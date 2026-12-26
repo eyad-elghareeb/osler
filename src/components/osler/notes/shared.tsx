@@ -660,6 +660,16 @@ export function NoteCard({
         confirming ? "border-destructive/40" : selected ? "border-primary/50 bg-primary/5" : "border-border",
         dragGhosting && "opacity-40",
       )}
+      role="button"
+      tabIndex={0}
+      aria-label={note.title || t("qbank.notes.card.untitled")}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          if (selectMode) onToggleSelect?.();
+          else onOpen();
+        }
+      }}
     >
       <div onClick={selectMode ? onToggleSelect : onOpen} className="space-y-1">
         <div className="flex items-start justify-between gap-2">
@@ -722,7 +732,7 @@ export function NoteCard({
       {!selectMode && (
       <div className={cn(
         "flex items-center justify-end gap-1 mt-2 pt-2 border-t border-border transition-opacity",
-        confirming ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100",
+        confirming ? "opacity-100" : "md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 focus-within:opacity-100",
       )}>
         {onOpenInQBank && (
           <button

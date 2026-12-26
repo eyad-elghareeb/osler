@@ -1320,7 +1320,7 @@ export async function regenerateManifestForCategory(env: Env, category: string, 
     items: roots.sort(compareManifestNodes),
     version: await bumpContentVersion(env),
   };
-  await env.CONTENT.put(`content-manifests/${category}/manifest.json`, JSON.stringify(manifest, null, 2), {
+  await env.CONTENT.put(`content-manifests/${category}/manifest.json`, JSON.stringify(manifest), {
     httpMetadata: { contentType: "application/json" },
   });
   await fanOutManifestToSemesters(env, category);
@@ -1891,7 +1891,7 @@ export async function persistManifestTree(env: Env, category: string, flatNodes:
     items: roots.sort(compareManifestNodes),
     version: await bumpContentVersion(env),
   };
-  await env.CONTENT.put(manifestKey, JSON.stringify(updatedManifest, null, 2), {
+  await env.CONTENT.put(manifestKey, JSON.stringify(updatedManifest), {
     httpMetadata: { contentType: "application/json" },
   });
   await fanOutManifestToSemesters(env, category);
@@ -2279,6 +2279,14 @@ export async function propagateContentWrite(env: Env, key: string): Promise<void
   }
   try {
     if (regenCategory && (Object.hasOwn(CATEGORY_TYPE_MAP, regenCategory))) {
+      // A single direct write only touches its own folder: the incremental
+      // update is O(folder), where a full category regen per file made a
+      // 1,000-file script upload pay 1,000 regens + fan-outs + pokes.
+      if (key.startsWith("content-files/")) {
+        const rel = key.slice("content-files/".length);
+        const manifest = await updateManifestIncremental(env, regenCategory, [rel]).catch(() => null);
+        if (manifest) return;
+      }
       const manifest = await regenerateManifestForCategory(env, regenCategory);
       if (manifest) return; // regen embeds a version bump
     }

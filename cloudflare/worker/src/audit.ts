@@ -41,7 +41,20 @@ function auditInsert(env: Env, entry: AuditEntry) {
 
 export async function auditLog(env: Env, actorId: string, action: string, targetId: string | null, detail: Record<string, unknown> | null, _log?: Logger): Promise<void> {
   try {
-    await auditInsert(env, await makeAuditEntry(env, actorId, action, targetId, detail)).run();
+    // Conditional insert: the row lands only if its prev_hash is still the
+    // chain head. Concurrent writers (a 4-worker folder upload) otherwise
+    // read the same prev_hash and fork the chain permanently; the loser
+    // retries against the new head instead.
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const entry = await makeAuditEntry(env, actorId, action, targetId, detail);
+      const result = await env.DB.prepare(
+        `INSERT INTO admin_audit (id, actor_id, action, target_id, detail, prev_hash, row_hash, created_at)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?
+         WHERE COALESCE((SELECT row_hash FROM admin_audit ORDER BY rowid DESC LIMIT 1), '') = ?`,
+      ).bind(entry.id, entry.actorId, entry.action, entry.targetId, entry.detailJson, entry.prevHash, entry.rowHash, entry.createdAt, entry.prevHash).run();
+      if ((result.meta?.changes ?? 0) > 0) return;
+    }
+    throw new Error("audit chain contention: could not append after retries");
   } catch (error: any) {
     const logger = _log || createLogger();
     logger.error("auditLog write failed", { error: error.message, actorId, action, targetId });

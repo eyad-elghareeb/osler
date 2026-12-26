@@ -168,6 +168,9 @@ function mergeNotificationSettingValue(remote: unknown, local: unknown, key: str
 }
 
 export function isSyncedSettingsKey(key: string): boolean {
+  // Live exam state (paper, answers, asset ticket) is device-local: it must
+  // never upload into the sync document or cross accounts on a shared device.
+  if (key.startsWith("osler-exam-")) return false;
   if (key === "support-ticket-receipts" || key.startsWith("support-ticket-receipts::account:")) return false;
   if (key === "osler-notifications-v1" || key === "osler-notifications-meta-v1") return false;
   if (key.startsWith("osler-notifications-v1::account:")) return key === accountScopedKey("osler-notifications-v1");

@@ -588,9 +588,10 @@ export function UploadDialog({
     let alive = true;
     setCheckState("checking");
     const timer = setTimeout(() => {
-      // Chunk by parent folder: the server lists each parent in two
-      // keyspaces under a 40-list budget, so one request covers ~16
-      // parents; a folder spread over more subfolders is several requests
+      // Chunk by parent folder: the server lists each ancestor in two
+      // keyspaces (four lists per parent in semester scope) under a
+      // 40-list budget, so one request covers ~8 parents; a folder spread
+      // over more subfolders is several requests
       // merged here instead of a permanent "truncated" block. Path count
       // per request stays under the server's 1,000 cap too (keep-both
       // final names double the candidate list).
@@ -605,7 +606,7 @@ export function UploadDialog({
       let chunk: string[] = [];
       let chunkParents = 0;
       for (const group of byParent.values()) {
-        if (chunk.length > 0 && (chunkParents >= 16 || chunk.length + group.length > 900)) {
+        if (chunk.length > 0 && (chunkParents >= 8 || chunk.length + group.length > 900)) {
           chunks.push(chunk);
           chunk = [];
           chunkParents = 0;
@@ -656,7 +657,7 @@ export function UploadDialog({
     (mode === "draft" || canPublish) &&
     ((uploadPlanReady(resolved) && checkReady) ||
       (mode === "publish" && pendingPublish.length > 0 && saveCount === 0 && !resolved.some((entry) => entry.blocked)) ||
-      (manifestPending !== null && saveCount === 0 && pendingPublish.length === 0));
+      (manifestPending !== null && saveCount === 0 && pendingPublish.length === 0 && !resolved.some((entry) => entry.blocked)));
 
   async function rebuildManifest(manifestCategory: string): Promise<boolean> {
     // One regen pass is budget-bounded on the free plan and can report
@@ -666,7 +667,11 @@ export function UploadDialog({
     for (let pass = 0; pass < 24; pass += 1) {
       const regen = await adminApi.regenerateManifest(manifestCategory);
       const status = regen.details?.[manifestCategory]?.status;
-      const partial = status ? status !== "complete" : regen.partial === true || regen.listingTruncated === true;
+      if (status === "complete") return true;
+      // Only a partial pass converges by looping; error/incomplete would
+      // just repeat the same failing rebuild 24 times.
+      if (status && status !== "partial") return false;
+      const partial = regen.partial === true || regen.listingTruncated === true;
       if (!partial) return true;
     }
     return false;
@@ -733,6 +738,11 @@ export function UploadDialog({
     // multipart uploads either.
     let cursor = 0;
     let finishedCount = 0;
+    const inFlight = new Map<string, number>();
+    const reportProgress = (name: string) => {
+      const partial = [...inFlight.values()].reduce((sum, f) => sum + f, 0);
+      setProgress({ name, fraction: toSave.length > 0 ? (finishedCount + partial) / toSave.length : 1 });
+    };
     const workers = Array.from({ length: Math.min(4, Math.max(1, toSave.length)) }, async () => {
       while (cursor < toSave.length) {
         const entry = toSave[cursor];
@@ -740,7 +750,10 @@ export function UploadDialog({
         const item = byId.get(entry.id)!;
         const dropped = { ...item.dropped, relativePath: entry.finalPath! };
         try {
-          landedById.set(entry.id, await uploadStagedFile(dropped, destination, () => undefined));
+          landedById.set(entry.id, await uploadStagedFile(dropped, destination, (fraction) => {
+            inFlight.set(entry.id, fraction);
+            reportProgress(item.dropped.file.name);
+          }));
         } catch (err) {
           failedIds.add(entry.id);
           toast({
@@ -749,11 +762,9 @@ export function UploadDialog({
             variant: "destructive",
           });
         } finally {
+          inFlight.delete(entry.id);
           finishedCount += 1;
-          setProgress({
-            name: item.dropped.file.name,
-            fraction: toSave.length > 0 ? finishedCount / toSave.length : 1,
-          });
+          reportProgress(item.dropped.file.name);
         }
       }
     });
@@ -835,7 +846,7 @@ export function UploadDialog({
     }
     setPendingPublish(remainingPublish);
     setManifestPending(nextManifestPending);
-    if (landed.length > 0) checkCacheRef.current.clear();
+    if (landed.length > 0 || published || manifestPending !== null) checkCacheRef.current.clear();
     setUploading(false);
     // Only upload failures stay queued; landed-but-unpublished keys live in
     // pendingPublish, so retry never re-uploads what landed and never loses
@@ -1049,7 +1060,9 @@ export function UploadDialog({
             {uploading ? (
               <><Loader2 className="me-1.5 size-3.5 animate-spin" />{t("admin.content.dropzone.uploading", { n: saveCount })}</>
             ) : (
-              <><Upload className="me-1.5 size-3.5" />{t(mode === "publish" ? "admin.content.upload.publishNow" : "admin.content.upload.saveDraft", { n: saveCount + (mode === "publish" ? pendingPublish.length : 0) })}</>
+              <><Upload className="me-1.5 size-3.5" />{manifestPending !== null && saveCount === 0 && pendingPublish.length === 0
+                ? t("admin.content.upload.rebuildIndex")
+                : t(mode === "publish" ? "admin.content.upload.publishNow" : "admin.content.upload.saveDraft", { n: saveCount + (mode === "publish" ? pendingPublish.length : 0) })}</>
             )}
           </Button>
         </DialogFooter>

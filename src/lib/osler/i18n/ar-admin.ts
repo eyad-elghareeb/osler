@@ -702,6 +702,7 @@ export const arAdmin = {
     "admin.content.upload.mode.publishDesc": "احفظ ثم انشر هذه الملفات للطلاب.",
     "admin.content.upload.saveDraft": "حفظ المسودة ({n})",
     "admin.content.upload.publishNow": "النشر الآن ({n})",
+    "admin.content.upload.rebuildIndex": "إعادة بناء فهرس المحتوى",
     "admin.content.upload.published": "تم نشر {n} ملف",
     "admin.content.upload.publishPartial": "حُفظ كمسودة لأن النشر لم يكتمل. ما زال {n} ملفًا قيد التجهيز.",
     "admin.content.upload.noPublishPermission": "يمكنك حفظ مسودة، لكن النشر يحتاج صلاحية نشر.",

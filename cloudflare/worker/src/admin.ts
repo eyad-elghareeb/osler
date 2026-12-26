@@ -1586,7 +1586,12 @@ function parseAuditDetail(raw: unknown): unknown {
       // not. A single PUT can replace a published asset, which is exactly the
       // change someone later asks "what happened to that file?" about.
       const writtenBytes = typeof content === "string" ? content.length : (content as Uint8Array).length;
-      await auditLog(env, session.user.id, "content_upload_file", null, { key, bytes: writtenBytes }, log);
+      // Staged files are not student-visible and publish_staged audits the
+      // publish act; a per-file row here burned ~5 billed D1 writes per
+      // file of a folder upload. Direct content-files writes still audit.
+      if (!key.startsWith("content-staging/")) {
+        await auditLog(env, session.user.id, "content_upload_file", null, { key, bytes: writtenBytes }, log);
+      }
       return json({ ok: true, key }, 200, origin, log);
     }
 
@@ -1803,7 +1808,9 @@ function parseAuditDetail(raw: unknown): unknown {
         // Same staleness contract as the single-request path: the assembled
         // bytes must move the content version.
         await propagateContentWrite(env, key);
-        await auditLog(env, session.user.id, "content_upload_file", null, { key, parts: normalized.length, multipart: true }, log);
+        if (!key.startsWith("content-staging/")) {
+          await auditLog(env, session.user.id, "content_upload_file", null, { key, parts: normalized.length, multipart: true }, log);
+        }
         return json({ ok: true, key }, 200, origin, log);
       }
 
@@ -1893,11 +1900,24 @@ function parseAuditDetail(raw: unknown): unknown {
       const buckets = env.CONTENT_SHARED && env.CONTENT_SHARED !== env.CONTENT
         ? [env.CONTENT, env.CONTENT_SHARED]
         : [env.CONTENT];
+      const ancestorOf = new Map<string, string[]>();
+      for (const path of paths) {
+        const parts = path.split("/");
+        for (let i = 1; i < parts.length; i += 1) {
+          const ancestor = parts.slice(0, i).join("/").toLowerCase();
+          const list = ancestorOf.get(ancestor) ?? [];
+          list.push(path);
+          ancestorOf.set(ancestor, list);
+        }
+      }
       let listOps = 0;
       let truncated = false;
       const tasks: Array<{ bucket: typeof env.CONTENT; scope: "content-staging" | "content-files"; parent: string }> = [];
       for (const bucket of buckets) {
         for (const scope of ["content-staging", "content-files"] as const) {
+          // Batch-wide staged drafts are not reader-visible and are not
+          // shadowed by a semester upload; only published shadowing is real.
+          if (bucket !== env.CONTENT && scope === "content-staging") continue;
           for (const parent of parents) tasks.push({ bucket, scope, parent });
         }
       }
@@ -1920,10 +1940,8 @@ function parseAuditDetail(raw: unknown): unknown {
               if (candidate) found[task.scope].add(candidate);
               // An existing file that is an ancestor of a candidate blocks
               // the whole subtree under it.
-              for (const path of paths) {
-                if (path.toLowerCase().startsWith(`${rel.normalize("NFC").toLowerCase()}/`)) {
-                  found[task.scope].add(path);
-                }
+              for (const path of ancestorOf.get(rel.normalize("NFC").toLowerCase()) ?? []) {
+                found[task.scope].add(path);
               }
             }
             for (const delimited of listed.delimitedPrefixes || []) {
@@ -2286,7 +2304,7 @@ function parseAuditDetail(raw: unknown): unknown {
       const pubLedger: OpLedger = ledgerFrom(env);
       const pubReserve = opReserve(pubLedger.cap);
       const outcome = await publishStagedBatch(env.CONTENT, keys, {
-        maxPerRun: Math.min(MAX_PUBLISH_PER_RUN, Math.max(1, Math.floor((pubLedger.cap - pubReserve - 12) / 3))),
+        maxPerRun: Math.min(MAX_PUBLISH_PER_RUN, Math.max(1, Math.floor((pubLedger.cap - pubReserve - (body.deferManifest === true ? 0 : 12)) / 3))),
         isCategory: (cat) => Object.hasOwn(CATEGORY_TYPE_MAP, cat),
         contentTypeFor: (rel) => guessImageContentType(rel),
         onError: (key, e) => console.error("publish-staged copy failed:", key, e),

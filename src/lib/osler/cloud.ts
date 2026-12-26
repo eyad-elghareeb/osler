@@ -2157,7 +2157,7 @@ export function startCloudSync(session: CloudSession): () => void {
       timer = setTimeout(() => void runSync(pullOnly, pokeKinds), SYNC_DEBOUNCE_MS);
       return;
     }
-    const delayMs = syncDelayMs({ now: Date.now(), lastSyncAt, pokeKinds, flush: opts?.flush });
+    const delayMs = syncDelayMs({ now: Date.now(), lastSyncAt, pokeKinds, flush: opts?.flush, dirtyKinds: [...dirtyKinds] });
     if (delayMs > 0) {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => void runSync(pullOnly, pokeKinds), delayMs);

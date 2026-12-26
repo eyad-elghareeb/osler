@@ -324,19 +324,29 @@ export class VoiceRelay extends DurableObject<Env> {
     }
 
     try {
-      const result = await this.env.DB.prepare(
-        "UPDATE ai_voice_sessions SET closed_at = ?, duration_ms = ?, cost_micros = ? WHERE id = ? AND closed_at IS NULL",
+      // The relay's wall clock is authoritative. A client that reports
+      // durationMs: 0 immediately used to close the row and pre-empt this
+      // billing while the session kept running on the instance key; now
+      // the relay overwrites the provisional client numbers and bumps the
+      // counters by the delta only.
+      const prior = await this.env.DB.prepare(
+        "SELECT closed_at, duration_ms, cost_micros FROM ai_voice_sessions WHERE id = ?",
+      ).bind(state.sessionId).first<{ closed_at: number | null; duration_ms: number | null; cost_micros: number | null }>();
+      const priorMs = prior?.closed_at ? (prior.duration_ms ?? 0) : 0;
+      const priorMicros = prior?.closed_at ? (prior.cost_micros ?? 0) : 0;
+      const finalMs = Math.max(durationMs, priorMs);
+      const finalMicros = Math.max(costMicros, priorMicros);
+      await this.env.DB.prepare(
+        "UPDATE ai_voice_sessions SET closed_at = ?, duration_ms = ?, cost_micros = ? WHERE id = ?",
       )
-        .bind(Date.now(), durationMs, costMicros, state.sessionId)
+        .bind(Date.now(), finalMs, finalMicros, state.sessionId)
         .run();
-      // Someone else already closed it (the client's own report): do not count it
-      // a second time.
-      if ((result.meta?.changes ?? 0) > 0 && durationMs > 0) {
+      if (finalMs > 0 && (finalMs > priorMs || !prior?.closed_at)) {
         const counters = voiceCounters(state.funding, state.userId);
         await Promise.all([
-          bumpDailyCounter(this.env, counters.calls, 1),
-          bumpDailyCounter(this.env, counters.micros, costMicros),
-          bumpDailyCounter(this.env, counters.ms, durationMs),
+          ...(prior?.closed_at && priorMs > 0 ? [] : [bumpDailyCounter(this.env, counters.calls, 1)]),
+          bumpDailyCounter(this.env, counters.micros, finalMicros - priorMicros),
+          bumpDailyCounter(this.env, counters.ms, finalMs - priorMs),
         ]);
       }
     } catch {

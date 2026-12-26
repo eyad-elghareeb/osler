@@ -16,6 +16,11 @@
  *     the app is the sync point a student expects it to be.
  */
 export const SYNC_MIN_INTERVAL_MS = 45_000;
+/** Settings-only dirt (epub position writes every 1.5s while reading)
+ *  must not drive the 45s cycle: the whole settings document re-pushes
+ *  each time. It piggybacks other kinds, flushes on tab-hide, and
+ *  otherwise waits this long. */
+export const SYNC_SETTINGS_ONLY_INTERVAL_MS = 5 * 60_000;
 
 export function syncDelayMs(opts: {
   now: number;
@@ -24,8 +29,11 @@ export function syncDelayMs(opts: {
   pokeKinds?: readonly string[];
   /** Tab-hide flush: push pending kinds without waiting. */
   flush?: boolean;
+  dirtyKinds?: readonly string[];
 }): number {
   if (opts.flush || (opts.pokeKinds && opts.pokeKinds.length > 0)) return 0;
+  const settingsOnly = opts.dirtyKinds !== undefined && opts.dirtyKinds.length > 0 && opts.dirtyKinds.every((k) => k === "settings");
+  const interval = settingsOnly ? SYNC_SETTINGS_ONLY_INTERVAL_MS : SYNC_MIN_INTERVAL_MS;
   const since = opts.now - opts.lastSyncAt;
-  return since >= SYNC_MIN_INTERVAL_MS ? 0 : SYNC_MIN_INTERVAL_MS - since;
+  return since >= interval ? 0 : interval - since;
 }

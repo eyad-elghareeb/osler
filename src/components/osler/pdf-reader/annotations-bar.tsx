@@ -380,11 +380,11 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
     if (!popover || !armed) return;
     const place = () => {
       const button = toolRefs.current[tool as ToolName];
-      const host = stageRef.current;
-      if (!button || !host) return;
-      const t = button.getBoundingClientRect();
-      const h = host.getBoundingClientRect();
-      setPopoverLeft(Math.round(t.left + t.width / 2 - h.left));
+      if (!button) return;
+      // The popover is positioned inside the dock container, not the
+      // stage: measuring against the full stage pushed it roughly half a
+      // bar-width off on wide screens.
+      setPopoverLeft(Math.max(92, Math.round(button.offsetLeft + button.offsetWidth / 2)));
     };
     place();
     window.addEventListener("resize", place);

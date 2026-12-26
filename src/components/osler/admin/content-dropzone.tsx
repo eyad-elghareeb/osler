@@ -266,13 +266,12 @@ export async function filesToDropped(
   for (const file of files) {
     try {
       const rel = relativePaths?.get(file) ?? file.name;
-      // Large binaries keep their bytes in the File. Reading one into a base64
-      // string costs a third more memory than the file itself and the result
-      // is never used — the uploader streams it as parts instead. Text files are
-      // read either way: they are small, and the JSON pre-validation below
-      // needs the string.
-      const isText = isTextFile(file.name);
-      const body = isText || file.size <= MULTIPART_THRESHOLD_BYTES
+      // Only small JSON is read eagerly (the preview's invalid-JSON flag
+      // needs it). Everything else stays in the File: retaining every
+      // dropped body held ~267MB of base64 for a 1,000-image folder and
+      // could OOM the tab before the upload cap was even evaluated. The
+      // uploader re-reads each file as its turn comes.
+      const body = /\.json$/i.test(file.name) && file.size <= 2 * 1024 * 1024
         ? await readAsUploadBody(file)
         : undefined;
       dropped.push({
@@ -441,9 +440,9 @@ export async function uploadStagedFile(
   // malformed content. A .json big enough to skip the eager read is past the
   // point where a hand-authored content file makes sense, so it is left to the
   // publish-time validation rather than being buffered here just to be parsed.
-  if (/\.json$/i.test(key) && d.body !== undefined) {
+  if (/\.json$/i.test(key) && d.file.size <= MULTIPART_THRESHOLD_BYTES) {
     try {
-      JSON.parse(d.body);
+      JSON.parse(d.body ?? (await d.file.text()));
     } catch (err) {
       throw new Error(`Invalid JSON in ${(d.relativePath || d.file.name).replace(/^\/+/, "")}: ${String(err)}`);
     }
