@@ -99,6 +99,11 @@ function harness(options: {
       for (const [name, value] of ledger) if (name.startsWith(prefix)) total += value;
       return total;
     },
+    sumDailyCountersByDay: async (_env, prefix) => {
+      let total = 0;
+      for (const [name, value] of ledger) if (name.startsWith(prefix)) total += value;
+      return new Map([[new Date().toISOString().slice(0, 10), total]]);
+    },
     auditLog: async () => undefined,
     waitUntil: () => undefined,
     readConfig: async () => ({

@@ -37,6 +37,16 @@ function ctxFor(opts: {
       reads.push({ prefix, from, to });
       return ledger[`${prefix}${from}`] ?? 0;
     },
+    sumDailyCountersByDay: async (_env: any, prefix: string, from: string, to: string) => {
+      reads.push({ prefix, from, to });
+      const byDay = new Map<string, number>();
+      for (const [key, value] of Object.entries(ledger)) {
+        if (!key.startsWith(prefix)) continue;
+        const day = key.slice(prefix.length);
+        if (day >= from && day <= to) byDay.set(day, value);
+      }
+      return byDay;
+    },
     auditLog: async () => undefined,
     waitUntil: () => undefined,
     readConfig: async () => ({
@@ -66,7 +76,8 @@ describe("GET /v1/admin/ai/usage/daily", () => {
     expect(body.days[13].usd).toBeCloseTo(2.5, 5);
     // The cap enforces this prefix; the chart reads the same one.
     expect(reads.every((read) => read.prefix === "ai_cost_micros_inst:" || read.prefix === "ai_tokens_inst:")).toBe(true);
-    expect(reads.every((read) => read.from === read.to)).toBe(true);
+    // One grouped scan per prefix for the whole window, not one per day.
+    expect(reads).toHaveLength(2);
   });
 
   it("carries the daily cap so the bar has a line to reach", async () => {

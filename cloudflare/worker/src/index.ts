@@ -119,6 +119,7 @@ import {
   dailyWriteCountsOk,
   readDailyCounter,
   sumDailyCounters,
+  sumDailyCountersByDay,
   utcDateString,
 } from "./shared/daily";
 import {
@@ -3977,7 +3978,7 @@ export default {
           json, readJson,
           rateLimit: (callerIp: string, bucket) => allowWithAppeal(env, callerIp, bucket),
           rateLimitUser: (userId: string, bucket) => allowWithAppeal(env, userId, bucket, { user: true }),
-          readDailyCounter, bumpDailyCounter, sumDailyCounters, auditLog,
+          readDailyCounter, bumpDailyCounter, bumpDailyCounters, sumDailyCounters, sumDailyCountersByDay, auditLog,
           waitUntil: (p) => ctx.waitUntil(p),
           readConfig: () => readConfigForRequest<Record<string, unknown>>(env),
           // Built above for the MCP endpoint: the assistant's tools get the
@@ -4476,6 +4477,7 @@ export default {
             json,
             readDailyCounter,
             sumDailyCounters,
+            sumDailyCountersByDay,
             bumpDailyCounter,
             waitUntil: (promise) => ctx.waitUntil(promise),
           });

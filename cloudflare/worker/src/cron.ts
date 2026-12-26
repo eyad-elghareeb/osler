@@ -395,9 +395,11 @@ export async function cleanupStale(env: Env, scheduledTime: number, _log?: Logge
       // only needs to answer "who is live right now" (5-minute window), so
       // this keeps it at one row per tab-session seen today.
       tdb.prepare("DELETE FROM analytics_presence WHERE session_id IN (SELECT session_id FROM analytics_presence WHERE last_seen < ? LIMIT ?)").bind(t - 24 * 60 * 60 * 1000, planLimits().pruneRowsPerRun),
-      // Daily write-cap counters: keep ~90 days for trend debugging, then drop.
+      // Daily counters: keep 40 days — the longest readers are the month
+      // cap (31d) and the admin chart (30d), and every retained day-row is
+      // visited by each prefix sum over the ledger.
       ...(slowPrune ? [
-      telemetryDb(env).prepare("DELETE FROM daily_counters WHERE (name, day) IN (SELECT name, day FROM daily_counters WHERE day < ? LIMIT ?)").bind(utcDateString(now() - 90 * 24 * 60 * 60 * 1000), planLimits().pruneRowsPerRun),
+      telemetryDb(env).prepare("DELETE FROM daily_counters WHERE (name, day) IN (SELECT name, day FROM daily_counters WHERE day < ? LIMIT ?)").bind(utcDateString(now() - 40 * 24 * 60 * 60 * 1000), planLimits().pruneRowsPerRun),
       // Choice-stats respondent rows: only needed to dedup contributors;
       // past this window a contributor may legitimately count again. The
       // choice AGGREGATES in question_choice_stats are never pruned.

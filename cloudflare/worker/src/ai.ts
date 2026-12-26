@@ -107,7 +107,12 @@ export interface AiRouteCtx {
   /** Sum every `prefix*` counter over a closed range of UTC days: the caps'
    *  read path over the same ledger the usage counting writes. */
   sumDailyCounters: (env: any, namePrefix: string, fromDay: string, toDay: string) => Promise<number>;
+  /** One grouped prefix scan instead of one scan per day (chart, caps). */
+  sumDailyCountersByDay: (env: any, namePrefix: string, fromDay: string, toDay: string) => Promise<Map<string, number>>;
   bumpDailyCounter: (env: any, name: string, delta: number) => Promise<void>;
+  /** Several bumps, one batch/subrequest. Optional so hand-built ctxs in
+   *  tests keep working; recordUsage falls back to single bumps. */
+  bumpDailyCounters?: (env: any, entries: Array<readonly [string, number]>) => Promise<void>;
   auditLog: (env: any, actorId: string, action: string, targetId: string | null, detail: Record<string, unknown> | null, log?: any) => Promise<void>;
   waitUntil: (promise: Promise<unknown>) => void;
   readConfig: () => Promise<any>;
@@ -240,13 +245,16 @@ function utcDay(): string {
  *  rows, so the instance totals are a sum over that prefix and the student's
  *  own total is the one row. Student-funded spend is in neither: their key,
  *  their bill, and no cap here may refuse it. */
-export async function readSpend(ctx: Pick<AiRouteCtx, "readDailyCounter" | "sumDailyCounters">, env: any, userId: string): Promise<CapUse & { windows: ReturnType<typeof capWindows> }> {
+export async function readSpend(ctx: Pick<AiRouteCtx, "readDailyCounter" | "sumDailyCountersByDay">, env: any, userId: string): Promise<CapUse & { windows: ReturnType<typeof capWindows> }> {
   const windows = capWindows(new Date());
-  const [instanceToday, instanceMonth, studentToday] = await Promise.all([
-    ctx.sumDailyCounters(env, "ai_cost_micros_inst:", windows.day, windows.day),
-    ctx.sumDailyCounters(env, "ai_cost_micros_inst:", windows.monthStart, windows.day),
+  // One grouped scan for the month; today is one of its groups. Two prefix
+  // sums (today, month) scanned the same retained rows twice per AI call.
+  const [byDay, studentToday] = await Promise.all([
+    ctx.sumDailyCountersByDay(env, "ai_cost_micros_inst:", windows.monthStart, windows.day),
     ctx.readDailyCounter(env, costCounter(userId)),
   ]);
+  const instanceToday = byDay.get(windows.day) ?? 0;
+  const instanceMonth = [...byDay.values()].reduce((sum, n) => sum + n, 0);
   return {
     instanceUsdToday: fromMicroUsd(instanceToday),
     instanceUsdThisMonth: fromMicroUsd(instanceMonth),
@@ -695,16 +703,25 @@ async function drainStream(
 
 /** Write one call's usage into the ledger. The relay and the assistant both go
  *  through this, so the two cannot count differently. */
-export function recordUsage(ctx: Pick<AiRouteCtx, "env" | "bumpDailyCounter" | "waitUntil">, funding: Funding, userId: string, usage: Partial<UsageEvent> | null): void {
+export function recordUsage(ctx: Pick<AiRouteCtx, "env" | "bumpDailyCounter" | "bumpDailyCounters" | "waitUntil">, funding: Funding, userId: string, usage: Partial<UsageEvent> | null): void {
   if (!usage) return;
   const tokens = Math.max(0, Math.floor((usage.input ?? 0) + (usage.output ?? 0)));
   const micros = toMicroUsd(usage.costUsd ?? 0);
-  const calls = ctx.bumpDailyCounter(ctx.env, funding === "instance" ? `ai_calls_inst:${userId}` : `ai_calls_own:${userId}`, 1);
-  const tokenWrite = tokens > 0 ? ctx.bumpDailyCounter(ctx.env, tokenCounter(funding, userId), tokens) : Promise.resolve();
-  const costWrite = funding === "instance" && micros > 0
-    ? ctx.bumpDailyCounter(ctx.env, costCounter(userId), micros)
-    : Promise.resolve();
-  ctx.waitUntil(Promise.all([calls, tokenWrite, costWrite]).catch(() => undefined));
+  const entries: Array<readonly [string, number]> = [
+    [funding === "instance" ? `ai_calls_inst:${userId}` : `ai_calls_own:${userId}`, 1],
+  ];
+  if (tokens > 0) entries.push([tokenCounter(funding, userId), tokens]);
+  if (funding === "instance" && micros > 0) entries.push([costCounter(userId), micros]);
+  ctx.waitUntil(bumpCounters(ctx, entries).catch(() => undefined));
+}
+
+/** One batch when the ctx carries it, single bumps otherwise. */
+function bumpCounters(
+  ctx: Pick<AiRouteCtx, "env" | "bumpDailyCounter" | "bumpDailyCounters">,
+  entries: Array<readonly [string, number]>,
+): Promise<void> {
+  if (ctx.bumpDailyCounters) return ctx.bumpDailyCounters(ctx.env, entries);
+  return Promise.all(entries.map(([name, delta]) => ctx.bumpDailyCounter(ctx.env, name, delta))).then(() => undefined);
 }
 
 /** A voice session writes the voice ledger, not the chat one. Same shape, own
@@ -720,12 +737,11 @@ export function recordVoiceUsage(
 ): void {
   const counters = voiceCounters(funding, userId);
   const micros = toMicroUsd(usage.costUsd ?? 0);
-  const writes: Array<Promise<void>> = [];
-  if (usage.durationMs > 0) writes.push(ctx.bumpDailyCounter(ctx.env, counters.calls, 1));
-  if (usage.durationMs > 0) writes.push(ctx.bumpDailyCounter(ctx.env, counters.ms, Math.floor(usage.durationMs)));
-  if (micros > 0) writes.push(ctx.bumpDailyCounter(ctx.env, counters.micros, micros));
-  if (!writes.length) return;
-  ctx.waitUntil(Promise.all(writes).catch(() => undefined));
+  const entries: Array<readonly [string, number]> = [];
+  if (usage.durationMs > 0) entries.push([counters.calls, 1], [counters.ms, Math.floor(usage.durationMs)]);
+  if (micros > 0) entries.push([counters.micros, micros]);
+  if (!entries.length) return;
+  ctx.waitUntil(bumpCounters(ctx, entries).catch(() => undefined));
 }
 
 /** Relay the AI worker's answer to the browser, consuming the usage event on
@@ -1512,15 +1528,17 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
       const date = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - offset));
       labels.push(date.toISOString().slice(0, 10));
     }
-    const series = await Promise.all(
-      labels.map(async (day) => {
-        const [micros, tokens] = await Promise.all([
-          ctx.sumDailyCounters(env, "ai_cost_micros_inst:", day, day),
-          ctx.sumDailyCounters(env, "ai_tokens_inst:", day, day),
-        ]);
-        return { day, usd: fromMicroUsd(micros), tokens };
-      }),
-    );
+    // Two grouped scans total, not two per day: each prefix sum visits
+    // every retained row under the prefix, so 30 days × 2 was 60 scans.
+    const [microsByDay, tokensByDay] = await Promise.all([
+      ctx.sumDailyCountersByDay(env, "ai_cost_micros_inst:", labels[0], labels[labels.length - 1]),
+      ctx.sumDailyCountersByDay(env, "ai_tokens_inst:", labels[0], labels[labels.length - 1]),
+    ]);
+    const series = labels.map((day) => ({
+      day,
+      usd: fromMicroUsd(microsByDay.get(day) ?? 0),
+      tokens: tokensByDay.get(day) ?? 0,
+    }));
     return json({ days: series, capUsdPerDay: typeof cap === "number" ? cap : null }, 200, origin, log);
   }
 

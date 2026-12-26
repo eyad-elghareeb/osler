@@ -220,6 +220,11 @@ function decisionsHarness(opts: {
       for (const [name, value] of ledger) if (name.startsWith(prefix)) total += value;
       return total;
     },
+    sumDailyCountersByDay: async (_env, prefix) => {
+      let total = 0;
+      for (const [name, value] of ledger) if (name.startsWith(prefix)) total += value;
+      return new Map([[new Date().toISOString().slice(0, 10), total]]);
+    },
     bumpDailyCounter: async (_env, name, delta) => {
       ledger.set(name, (ledger.get(name) ?? 0) + delta);
     },
@@ -455,6 +460,11 @@ function voiceHarness(opts: {
       let total = 0;
       for (const [name, value] of ledger) if (name.startsWith(prefix)) total += value;
       return total;
+    },
+    sumDailyCountersByDay: async (_env, prefix) => {
+      let total = 0;
+      for (const [name, value] of ledger) if (name.startsWith(prefix)) total += value;
+      return new Map([[new Date().toISOString().slice(0, 10), total]]);
     },
     auditLog: async () => undefined,
     waitUntil: () => undefined,

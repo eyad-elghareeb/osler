@@ -67,6 +67,7 @@ export interface DecisionsCtx {
   json: AiRouteCtx["json"];
   readDailyCounter: AiRouteCtx["readDailyCounter"];
   sumDailyCounters: AiRouteCtx["sumDailyCounters"];
+  sumDailyCountersByDay: AiRouteCtx["sumDailyCountersByDay"];
   bumpDailyCounter: AiRouteCtx["bumpDailyCounter"];
   waitUntil: AiRouteCtx["waitUntil"];
 }
