@@ -1012,6 +1012,9 @@ export function QBankStudio({
     }
   }, [timedExamActive]);
   const [notesOpen, setNotesOpen] = React.useState(false);
+  React.useEffect(() => {
+    if (timedExamActive) setNotesOpen(false);
+  }, [timedExamActive]);
   // Incremented to request "create a note now" from the qbank.notesNew
   // shortcut — NotesPanel consumes it via its `createSignal` prop.
   const [notesCreateSeq, setNotesCreateSeq] = React.useState(0);

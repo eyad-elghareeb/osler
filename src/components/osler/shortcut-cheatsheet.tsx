@@ -10,6 +10,7 @@ import {
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
+import { useImmersiveMode } from "@/components/osler/immersive-mode";
 import {
   SHORTCUT_ACTIONS, describeBinding, isTextInput,
   type ShortcutScope,
@@ -30,20 +31,21 @@ export function ShortcutCheatsheet() {
   const router = useRouter();
   const bindings = useShortcutBindings();
   const [open, setOpen] = React.useState(false);
+  const immersive = useImmersiveMode();
 
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "?" || e.ctrlKey || e.metaKey || e.altKey) return;
       // Never steal the key from a field the user is typing into — `?` is a
       // normal character in search boxes, filters, and the answer notes.
-      if (isTextInput(e.target)) return;
+      if (isTextInput(e.target) || immersive || e.defaultPrevented) return;
       e.preventDefault();
       haptic("selection");
       setOpen((o) => !o);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [immersive]);
 
   // Group by scope, dropping anything the user disabled (empty binding).
   const byScope = React.useMemo(() => {
