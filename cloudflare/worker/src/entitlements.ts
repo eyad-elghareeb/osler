@@ -528,6 +528,13 @@ export async function grantEntitlement(
       )
       .bind(input.subjectType, input.subjectId, input.kind, input.itemKey, input.cohortId ?? "", input.semesterId ?? "")
       .first<{ id: string }>();
+  const extend = async (id: string) => {
+    await db
+      .prepare("UPDATE entitlements SET expires_at = ?, granted_by = ?, granted_at = ?, note = ? WHERE id = ?")
+      .bind(input.expiresAt, meta.actorId, meta.nowMs, input.note, id)
+      .run();
+    return { id, extended: true };
+  };
   let existing: { id: string } | null;
   try {
     existing = await scoped();
@@ -539,39 +546,46 @@ export async function grantEntitlement(
     if (input.cohortId || input.semesterId) {
       throw new Error("entitlement scope needs migration 0060");
     }
-    existing = await db
-      .prepare("SELECT id FROM entitlements WHERE subject_type = ? AND subject_id = ? AND kind = ? AND item_key = ? AND revoked_at IS NULL")
-      .bind(input.subjectType, input.subjectId, input.kind, input.itemKey)
-      .first<{ id: string }>();
-    if (existing) {
-      await db
-        .prepare("UPDATE entitlements SET expires_at = ?, granted_by = ?, granted_at = ?, note = ? WHERE id = ?")
-        .bind(input.expiresAt, meta.actorId, meta.nowMs, input.note, existing.id)
-        .run();
-      return { id: existing.id, extended: true };
-    }
-    await db
+    const unscoped = async (): Promise<{ id: string } | null> =>
+      db
+        .prepare("SELECT id FROM entitlements WHERE subject_type = ? AND subject_id = ? AND kind = ? AND item_key = ? AND revoked_at IS NULL")
+        .bind(input.subjectType, input.subjectId, input.kind, input.itemKey)
+        .first<{ id: string }>();
+    existing = await unscoped();
+    if (existing) return extend(existing.id);
+    // Guarded insert: a concurrent grant for the same subject and item
+    // lands between the read above and this write, and the live-row
+    // unique index turned the loser into a 500 instead of an extension.
+    // The guard makes the loser insert nothing, then extend the winner.
+    const inserted = await db
       .prepare(
-        "INSERT INTO entitlements (id, subject_type, subject_id, kind, item_key, source, note, granted_by, granted_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO entitlements (id, subject_type, subject_id, kind, item_key, source, note, granted_by, granted_at, expires_at)" +
+          " SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS" +
+          " (SELECT 1 FROM entitlements WHERE subject_type = ? AND subject_id = ? AND kind = ? AND item_key = ? AND revoked_at IS NULL)",
       )
-      .bind(meta.id, input.subjectType, input.subjectId, input.kind, input.itemKey, meta.source ?? "manual", input.note, meta.actorId, meta.nowMs, input.expiresAt)
+      .bind(meta.id, input.subjectType, input.subjectId, input.kind, input.itemKey, meta.source ?? "manual", input.note, meta.actorId, meta.nowMs, input.expiresAt,
+        input.subjectType, input.subjectId, input.kind, input.itemKey)
       .run();
-    return { id: meta.id, extended: false };
+    if ((inserted.meta?.changes ?? 0) > 0) return { id: meta.id, extended: false };
+    const winner = await unscoped();
+    if (winner) return extend(winner.id);
+    throw new Error("entitlement grant raced a revoke; retry");
   }
-  if (existing) {
-    await db
-      .prepare("UPDATE entitlements SET expires_at = ?, granted_by = ?, granted_at = ?, note = ? WHERE id = ?")
-      .bind(input.expiresAt, meta.actorId, meta.nowMs, input.note, existing.id)
-      .run();
-    return { id: existing.id, extended: true };
-  }
-  await db
+  if (existing) return extend(existing.id);
+  const inserted = await db
     .prepare(
-      "INSERT INTO entitlements (id, subject_type, subject_id, kind, item_key, cohort_id, semester_id, source, note, granted_by, granted_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO entitlements (id, subject_type, subject_id, kind, item_key, cohort_id, semester_id, source, note, granted_by, granted_at, expires_at)" +
+        " SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS" +
+        " (SELECT 1 FROM entitlements WHERE subject_type = ? AND subject_id = ? AND kind = ? AND item_key = ?" +
+        " AND COALESCE(cohort_id, '') = ? AND COALESCE(semester_id, '') = ? AND revoked_at IS NULL)",
     )
-    .bind(meta.id, input.subjectType, input.subjectId, input.kind, input.itemKey, input.cohortId, input.semesterId, meta.source ?? "manual", input.note, meta.actorId, meta.nowMs, input.expiresAt)
+    .bind(meta.id, input.subjectType, input.subjectId, input.kind, input.itemKey, input.cohortId, input.semesterId, meta.source ?? "manual", input.note, meta.actorId, meta.nowMs, input.expiresAt,
+      input.subjectType, input.subjectId, input.kind, input.itemKey, input.cohortId ?? "", input.semesterId ?? "")
     .run();
-  return { id: meta.id, extended: false };
+  if ((inserted.meta?.changes ?? 0) > 0) return { id: meta.id, extended: false };
+  const winner = await scoped();
+  if (winner) return extend(winner.id);
+  throw new Error("entitlement grant raced a revoke; retry");
 }
 
 /** Revoke one grant. The row stays; `revoked_at` stops it resolving. */

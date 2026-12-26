@@ -333,6 +333,17 @@ describe("the grant rows in the database", () => {
     expect(third.id).not.toBe(first.id);
   });
 
+  it("two concurrent grants for the same subject and item extend one row, never throw", async () => {
+    const subject = `u-${Math.random().toString(36).slice(2, 10)}`;
+    const grant = (n: number, days: number) =>
+      grantEntitlement(env.DB, { subjectType: "user", subjectId: subject, kind: "plan", itemKey: "pro", note: null, expiresAt: NOW + days * DAY }, { id: `ent-${subject}-${n}`, actorId: "admin1", nowMs: NOW });
+    const [a, b] = await Promise.all([grant(1, 30), grant(2, 60)]);
+    expect(a.id).toBe(b.id);
+    expect([a.extended, b.extended].sort()).toEqual([false, true]);
+    const rows = await readEntitlementsForUser(env.DB, subject, null);
+    expect(rows).toHaveLength(1);
+  });
+
   it("reads a user's own grants and their cohort's, and nothing else", async () => {
     const user = `u-${Math.random().toString(36).slice(2, 10)}`;
     const cohort = `c-${Math.random().toString(36).slice(2, 10)}`;
