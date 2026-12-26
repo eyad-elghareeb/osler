@@ -76,6 +76,7 @@ async function completePersistedAccountDeletionSteps(env: Env, intent: AccountDe
       // Every statement is labelled so the batch's own change counts can become
       // the record of what was removed. A deletion whose log says "removed: {}"
       // is a deletion nobody can audit afterwards.
+      await env.DB.prepare("CREATE TABLE IF NOT EXISTS ai_user_keys (user_id TEXT NOT NULL, provider TEXT NOT NULL, ciphertext TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'ok', updated_at INTEGER NOT NULL, PRIMARY KEY (user_id, provider))").run();
       const labelled: Array<{ table: string; stmt: D1PreparedStatement }> = [];
       const add = (table: string, stmt: D1PreparedStatement) => labelled.push({ table, stmt });
       if (deletion.mode === "admin") {
@@ -100,6 +101,7 @@ async function completePersistedAccountDeletionSteps(env: Env, intent: AccountDe
       add("entitlements", env.DB.prepare("DELETE FROM entitlements WHERE subject_type = 'user' AND subject_id = ?").bind(userId));
       add("push_subscriptions", env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ?").bind(userId));
       add("push_preferences", env.DB.prepare("DELETE FROM push_preferences WHERE user_id = ?").bind(userId));
+      add("ai_user_keys", env.DB.prepare("DELETE FROM ai_user_keys WHERE user_id = ?").bind(userId));
       add("users", env.DB.prepare("DELETE FROM users WHERE id = ?").bind(userId));
       add("account_deletion_intents", env.DB.prepare("UPDATE account_deletion_intents SET state = 'account_deleted' WHERE id = ? AND state = 'attempts_deleted'").bind(deletion.id));
       const results = await env.DB.batch(labelled.map((entry) => entry.stmt));

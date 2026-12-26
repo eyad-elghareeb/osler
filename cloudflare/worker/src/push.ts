@@ -527,6 +527,17 @@ async function recipientPage(
   cursor: string,
   limit: number,
 ): Promise<(PushSubscriptionRow & { language: string | null })[] | null> {
+  if (event.user_id) {
+    const page = await env.DB.prepare(
+      `SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, p.language FROM push_subscriptions s
+       JOIN push_preferences p ON p.user_id = s.user_id
+         AND (CASE WHEN ? = 'review' THEN p.review_enabled ELSE p.content_enabled END) = 1
+       WHERE s.user_id = ? AND s.id > ?
+       ORDER BY s.id LIMIT ?`,
+    ).bind(event.kind, event.user_id, cursor, limit)
+      .all<PushSubscriptionRow & { language: string | null }>().catch(() => null);
+    return page ? page.results ?? [] : null;
+  }
   const query = (membership: boolean) => env.DB.prepare(
     `SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, p.language FROM push_subscriptions s
      JOIN push_preferences p ON p.user_id = s.user_id
