@@ -689,7 +689,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
   }, [clip, clipSaving, activeFile, activeArticle, t, toast]);
 
   const clipButton = clip && clip.file === activeFile ? (
-    <div className="osler-float-bottom fixed inset-x-0 z-40 flex justify-center px-4 pb-3">
+    <div className="osler-float-bottom fixed inset-x-0 z-40 flex justify-center gap-2 px-4 pb-3" aria-live="polite">
       <Button
         size="lg"
         disabled={clipSaving}
@@ -698,7 +698,17 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
         className="shadow-e3"
       >
         <NotebookPen className="size-4 me-1.5" />
-        {t("library.clip.save")}
+        {t(clip.truncated ? "library.clip.saveTruncated" : "library.clip.save")}
+      </Button>
+      <Button
+        size="lg"
+        variant="outline"
+        aria-label={t("common.cancel")}
+        onPointerDown={(event) => event.preventDefault()}
+        onClick={() => { setClip(null); window.getSelection()?.removeAllRanges(); }}
+        className="shadow-e3"
+      >
+        <BookmarkX className="size-4" />
       </Button>
     </div>
   ) : null;
@@ -790,9 +800,11 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
     };
     bump();
     window.addEventListener("osler-settings-changed", bump);
+    window.addEventListener("osler-account-scope-changed", bump);
     const unsubHydrated = storage.onHydrated(bump);
     return () => {
       window.removeEventListener("osler-settings-changed", bump);
+      window.removeEventListener("osler-account-scope-changed", bump);
       unsubHydrated();
     };
   }, []);

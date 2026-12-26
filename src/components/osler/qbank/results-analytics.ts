@@ -220,18 +220,26 @@ export function repeatedErrors(session: SessionData, max = 5): RepeatedError[] {
 }
 
 /** Why the repeated-error list is empty, so the card never claims every
- *  miss was a one-off when there were no misses, or the misses carried no
- *  topic tags to form a pattern from. */
-export type RepeatedErrorEmpty = "clean" | "untagged" | "isolated";
+ *  miss was a one-off when there were no misses, nothing was answered, the
+ *  misses carried no topic tags, or a topic repeated below the rate bar. */
+export type RepeatedErrorEmpty = "clean" | "unanswered" | "untagged" | "below" | "isolated";
 export function repeatedErrorEmpty(session: SessionData): RepeatedErrorEmpty {
+  let answered = 0;
   let missed = 0;
   let missedTagged = 0;
+  const missesByTag = new Map<string, number>();
   session.questions.forEach((q, i) => {
-    if (!questionIsAnswered(session, q, i) || questionIsCorrect(session, q, i)) return;
+    if (!questionIsAnswered(session, q, i)) return;
+    answered++;
+    if (questionIsCorrect(session, q, i)) return;
     missed++;
-    if ((q.tags ?? []).length > 0) missedTagged++;
+    const tags = [...new Set(q.tags ?? [])];
+    if (tags.length > 0) missedTagged++;
+    for (const tag of tags) missesByTag.set(tag, (missesByTag.get(tag) ?? 0) + 1);
   });
+  if (answered === 0) return "unanswered";
   if (missed === 0) return "clean";
   if (missedTagged === 0) return "untagged";
+  if ([...missesByTag.values()].some((n) => n >= 2)) return "below";
   return "isolated";
 }

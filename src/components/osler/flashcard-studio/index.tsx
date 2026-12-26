@@ -1072,7 +1072,7 @@ function FlashcardStudioInner({
     scrolling: boolean;
   } | null>(null);
   const cardSwipeRef = React.useRef<HTMLDivElement | null>(null);
-  const suppressClickRef = React.useRef(false);
+  const suppressClickRef = React.useRef(0);
   const [swipeCandidate, setSwipeCandidate] = React.useState<ReviewRating | null>(null);
   const [swipeAnnouncement, setSwipeAnnouncement] = React.useState("");
 
@@ -1152,7 +1152,7 @@ function FlashcardStudioInner({
       Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? "good" : "again") : dy < 0 ? "easy" : "hard";
     // The click that naturally follows pointerup must not flip the next
     // card open. tapStartRef stays set for the tap guard as a second line.
-    suppressClickRef.current = true;
+    suppressClickRef.current = Date.now();
     setSwipeAnnouncement(t("flash.swipe.rated", {
       rating: t(`flash.session.rate${rating[0].toUpperCase()}${rating.slice(1)}` as never),
     }));
@@ -1166,8 +1166,8 @@ function FlashcardStudioInner({
   /** A tap on the card reveals it — unless it landed on a link or control
    *  inside the rich text, which must keep its own behaviour. */
   function handleCardTap(e: React.MouseEvent<HTMLDivElement>) {
-    if (suppressClickRef.current) {
-      suppressClickRef.current = false;
+    if (Date.now() - suppressClickRef.current < 400) {
+      suppressClickRef.current = 0;
       tapStartRef.current = null;
       return;
     }

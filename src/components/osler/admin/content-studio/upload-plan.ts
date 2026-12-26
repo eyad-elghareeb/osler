@@ -185,7 +185,10 @@ export function resolveUploadPlan(
     if (!entry.save || !entry.duplicate?.startsWith("queue") || entry.decision !== "replace" || !entry.normalizedPath) return;
     for (let i = 0; i < index; i += 1) {
       const earlier = resolved[i];
-      if (earlier.normalizedPath?.toLowerCase() === entry.normalizedPath.toLowerCase()) {
+      if (
+        earlier.normalizedPath?.toLowerCase() === entry.normalizedPath.toLowerCase() &&
+        earlier.decision !== "keep-both"
+      ) {
         earlier.save = false;
         earlier.blocked = null;
       }

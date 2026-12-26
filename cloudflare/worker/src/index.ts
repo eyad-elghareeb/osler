@@ -2130,7 +2130,7 @@ export default {
         try { manifestPath = decodeURIComponent(manifestPath); } catch { return json({ error: "Not found" }, 404, origin, log); }
         const category = manifestPath.split("/")[0];
         const knownFile = /^manifest\.json$/i.test(manifestPath.split("/").slice(1).join("/"));
-        if (!manifestPath || !category || !knownFile || !(category in CATEGORY_TYPE_MAP)) return json({ error: "Not found" }, 404, origin, log);
+        if (!manifestPath || !category || !knownFile || !(Object.hasOwn(CATEGORY_TYPE_MAP, category))) return json({ error: "Not found" }, 404, origin, log);
         if (manifestPath.includes("..") || manifestPath.includes("\\")) return json({ error: "Not found" }, 404, origin, log);
         // Same rule as the content route: a disabled engine's manifest 404s, so
         // the hub cannot list a pack it would refuse to open.

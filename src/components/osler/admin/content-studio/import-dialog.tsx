@@ -11,7 +11,6 @@
  * explicit separate step.
  *
  * Controlled like the other studio dialogs: the parent owns `open` (and an
- * optional preloaded pack list, e.g. from the staged-upload overlap check),
  * the hook owns the side effects (preview/run callbacks in props).
  */
 
@@ -151,7 +150,6 @@ export function ImportBundleDialog({
   onClose,
   preview,
   runImport,
-  initialPacks,
 }: {
   open: boolean;
   onClose: () => void;
@@ -159,8 +157,6 @@ export function ImportBundleDialog({
   preview: (packs: BundlePack[]) => Promise<BundleImportResult>;
   /** Apply the upload (toasts + refreshes inside). */
   runImport: (packs: BundlePack[]) => Promise<BundleImportResult>;
-  /** Packs supplied by the parent (staged-upload overlap) instead of a file. */
-  initialPacks?: BundlePack[] | null;
 }) {
   const { t } = useI18n();
   const { toast } = useToast();
@@ -176,7 +172,6 @@ export function ImportBundleDialog({
   const [notice, setNotice] = React.useState<string | null>(null);
 
   function reset() {
-    preloadAttempted.current = false;
     setPhase("pick");
     setFileName("");
     setPacks([]);
@@ -223,26 +218,6 @@ export function ImportBundleDialog({
       if (fileRef.current) fileRef.current.value = "";
     }
   }
-
-  // Preloaded packs (e.g. staged-upload overlap) skip the file picker.
-  // One-shot per dialog open: the attempted flag stops a failing preview
-  // from re-firing on every render while the phase stays "pick".
-  const preloadAttempted = React.useRef(false);
-  const preloaded = initialPacks && initialPacks.length > 0;
-  React.useEffect(() => {
-    if (open && preloaded && phase === "pick" && !busy && !preloadAttempted.current) {
-      preloadAttempted.current = true;
-      setBusy(true);
-      setError(null);
-      const list = initialPacks ?? [];
-      startPreview(list, t("admin.studio.importStagedSource", { count: String(list.length) }))
-        .catch((err) => setError(errText(err)))
-        .finally(() => setBusy(false));
-    }
-    // Intentionally open-only: the phase/attempted guards make re-runs
-    // no-ops, and every value read inside is either a prop that only changes
-    // with a new dialog session or covered by those guards.
-  }, [open]);
 
   async function handleUpload() {
     if (!packs.length || busy) return;
@@ -302,17 +277,10 @@ export function ImportBundleDialog({
             <span className="flex size-14 items-center justify-center rounded-full bg-muted/40">
               <FileJson className="size-6 text-muted-foreground" />
             </span>
-            {preloaded && !error ? (
-              <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Loader2 className="size-4 animate-spin" />
-                {t("admin.studio.importing")}
-              </p>
-            ) : (
-              <Button variant="outline" disabled={busy} onClick={() => fileRef.current?.click()}>
-                {busy ? <Loader2 className="me-1.5 size-4 animate-spin" /> : <Upload className="me-1.5 size-4" />}
-                {t("admin.studio.importPick")}
-              </Button>
-            )}
+            <Button variant="outline" disabled={busy} onClick={() => fileRef.current?.click()}>
+              {busy ? <Loader2 className="me-1.5 size-4 animate-spin" /> : <Upload className="me-1.5 size-4" />}
+              {t("admin.studio.importPick")}
+            </Button>
             {fileName !== "" && <p className="text-xs text-muted-foreground">{fileName}</p>}
           </div>
         )}

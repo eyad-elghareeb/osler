@@ -468,7 +468,7 @@ export async function unpublishContentObject(env: Env, objectId: string, actorId
   if (staleKey && staleKey.startsWith("content-files/")) {
     const rel = staleKey.slice("content-files/".length);
     const cat = rel.split("/")[0];
-    if (cat && cat in CATEGORY_TYPE_MAP) {
+    if (cat && Object.hasOwn(CATEGORY_TYPE_MAP, cat)) {
       try { await updateManifestIncremental(env, cat, [rel]); } catch (e) { console.error("manifest regen failed:", e); }
     }
   }
@@ -488,7 +488,7 @@ export async function deleteContentObject(env: Env, objectId: string, actorId: s
   if (pubKey && pubKey.startsWith("content-files/")) {
     const rel = pubKey.slice("content-files/".length);
     const cat = rel.split("/")[0];
-    if (cat && cat in CATEGORY_TYPE_MAP) {
+    if (cat && Object.hasOwn(CATEGORY_TYPE_MAP, cat)) {
       try { await updateManifestIncremental(env, cat, [rel]); } catch (e) { console.error("manifest regen failed:", e); }
     }
   }
@@ -2270,7 +2270,7 @@ export async function propagateContentWrite(env: Env, key: string): Promise<void
   // search index would not hear about a withdrawal made that way. Reconcile from
   // the manifest itself; best-effort, like everything else in here.
   const manifestCategory = /^content-manifests\/([^/]+)\/manifest\.json$/.exec(key)?.[1];
-  if (manifestCategory && manifestCategory in CATEGORY_TYPE_MAP) {
+  if (manifestCategory && Object.hasOwn(CATEGORY_TYPE_MAP, manifestCategory)) {
     try {
       await resyncFromManifest(env, manifestCategory);
     } catch (e) {
@@ -2278,7 +2278,7 @@ export async function propagateContentWrite(env: Env, key: string): Promise<void
     }
   }
   try {
-    if (regenCategory && (regenCategory in CATEGORY_TYPE_MAP)) {
+    if (regenCategory && (Object.hasOwn(CATEGORY_TYPE_MAP, regenCategory))) {
       const manifest = await regenerateManifestForCategory(env, regenCategory);
       if (manifest) return; // regen embeds a version bump
     }

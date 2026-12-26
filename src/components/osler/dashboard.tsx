@@ -257,7 +257,7 @@ export function Dashboard({
   const [customizing, setCustomizing] = React.useState(false);
   const dashDirtyRef = React.useRef(false);
   const dashSaveTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dashPendingRef = React.useRef<string | null>(null);
+  const dashPendingRef = React.useRef<{ key: string; value: string } | null>(null);
   React.useEffect(() => {
     let alive = true;
     const load = () => {
@@ -265,21 +265,32 @@ export function Dashboard({
         // A local edit made before the first load lands wins over it.
         if (!alive || dashDirtyRef.current) return;
         const layout = parseDashLayout(raw);
-        setDashOrder(layout.order);
-        setDashHidden(layout.hidden);
+        setDashOrder((prev) => JSON.stringify(prev) === JSON.stringify(layout.order) ? prev : layout.order);
+        setDashHidden((prev) => prev.size === layout.hidden.size && [...prev].every((id) => layout.hidden.has(id)) ? prev : layout.hidden);
       }).catch(() => undefined);
     };
     load();
     const onSettings = () => { if (!dashDirtyRef.current) load(); };
+    const onScope = () => {
+      // Flush any pending edit to the account it was made under (the key
+      // was captured at edit time), then load the new account's layout.
+      if (dashSaveTimerRef.current) clearTimeout(dashSaveTimerRef.current);
+      if (dashPendingRef.current) {
+        void settings.set(dashPendingRef.current.key, dashPendingRef.current.value).catch(() => undefined);
+        dashPendingRef.current = null;
+      }
+      dashDirtyRef.current = false;
+      load();
+    };
     window.addEventListener("osler-settings-changed", onSettings);
-    window.addEventListener("osler-account-scope-changed", load);
+    window.addEventListener("osler-account-scope-changed", onScope);
     return () => {
       alive = false;
       window.removeEventListener("osler-settings-changed", onSettings);
-      window.removeEventListener("osler-account-scope-changed", load);
+      window.removeEventListener("osler-account-scope-changed", onScope);
       if (dashSaveTimerRef.current) clearTimeout(dashSaveTimerRef.current);
       if (dashPendingRef.current) {
-        void settings.set(accountScopedKey("dashboard-layout-v1"), dashPendingRef.current).catch(() => undefined);
+        void settings.set(dashPendingRef.current.key, dashPendingRef.current.value).catch(() => undefined);
       }
     };
   }, []);
@@ -287,15 +298,21 @@ export function Dashboard({
     dashDirtyRef.current = true;
     setDashOrder(order);
     setDashHidden(hidden);
-    dashPendingRef.current = JSON.stringify({ order, hidden: [...hidden] });
+    // Capture the account-scoped key NOW: evaluating it when the debounce
+    // fires would write this account's layout under the next account's key
+    // after a switch inside the window.
+    dashPendingRef.current = {
+      key: accountScopedKey("dashboard-layout-v1"),
+      value: JSON.stringify({ order, hidden: [...hidden] }),
+    };
     if (dashSaveTimerRef.current) clearTimeout(dashSaveTimerRef.current);
     // Debounced: ten taps in customize mode are one settings write + sync,
     // not ten.
     dashSaveTimerRef.current = setTimeout(() => {
-      const value = dashPendingRef.current;
+      const pending = dashPendingRef.current;
       dashPendingRef.current = null;
-      if (!value) return;
-      void settings.set(accountScopedKey("dashboard-layout-v1"), value)
+      if (!pending) return;
+      void settings.set(pending.key, pending.value)
         .then(() => { dashDirtyRef.current = false; })
         .catch(() => {
           dashDirtyRef.current = false;
