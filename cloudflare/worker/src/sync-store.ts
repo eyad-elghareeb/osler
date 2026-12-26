@@ -419,18 +419,18 @@ export async function applySyncPush(
       // layout plus the pre-segmentation plain row are deleted, so
       // stale rows can neither serve nor double-count.
       const rowKinds = (sizeRows.results || []).map((row) => row?.kind ?? "");
-      const existingSegmentCount = rowKinds.filter((k) => splitSegmentKind(k)?.base === kind).length;
-      const hasLegacyPlain = rowKinds.includes(kind);
-      const { segments, deleteKinds } = packKindSegments(kind, merged.records, existingSegmentCount);
+      // Actual row names, not a count: deleteKinds is derived from them with
+      // the read predicate, so gapped (notes:3) and malformed (notes:abc)
+      // zombie rows are deleted by name instead of surviving every re-pack.
+      // The legacy plain row rides the same list — deleted exactly when the
+      // new layout is numbered — so there is no separate plain-row delete.
+      const { segments, deleteKinds } = packKindSegments(kind, merged.records, rowKinds);
       // Row READS come from the abundant 5M/day budget; every skipped
       // segment below saves a gzip plus a DELETE+INSERT pair from the
       // binding 100k/day WRITE budget.
       const unchanged = healLegacyToken ? new Set<string>() : unchangedSegmentKinds(segments, storedJson);
       for (const stale of deleteKinds) {
         statements.push(syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind = ? AND EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?)").bind(user.id, stale, user.id, claimKind, updatedAt));
-      }
-      if (hasLegacyPlain) {
-        statements.push(syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind = ? AND EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?)").bind(user.id, kind, user.id, claimKind, updatedAt));
       }
       // Every segment's byte count feeds the quota projection whether it
       // is written or skipped. Changed segments encode immediately but
