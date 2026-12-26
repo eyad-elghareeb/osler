@@ -85,6 +85,9 @@ interface AnnotationsBarProps {
    *  page has marks; the bar asks first, the reader does it. */
   canClearPage: boolean;
   onClearPage: () => void;
+  /** The page being read: the clear confirm is armed for one page, so
+   *  scrolling to another disarms it instead of retargeting it. */
+  page: number;
   /** Where the bar is docked, and the drag that moves it. The reader
    *  remembers it on the account; the bar only reports the snap. */
   dock: ToolbarDock;
@@ -128,7 +131,7 @@ interface AnnotationsBarProps {
  *  and the bar has nothing to say about that. */
 export const AnnotationsBar = React.memo(function AnnotationsBar(props: AnnotationsBarProps) {
   const { lang } = useI18n();
-  const { tool, onTool, settings, onSettings, toolColours, canUndo, onUndo, onToggleMarks, inputMode, onInputMode, canClearPage, onClearPage, dock, onDock, presets = [], activePresetId, onPreset, onAddPreset, onRemovePreset, hidden = false, labels } = props;
+  const { tool, onTool, settings, onSettings, toolColours, canUndo, onUndo, onToggleMarks, inputMode, onInputMode, canClearPage, onClearPage, page, dock, onDock, presets = [], activePresetId, onPreset, onAddPreset, onRemovePreset, hidden = false, labels } = props;
   const { colour, size, opacity } = settings;
 
   const [minimised, setMinimised] = React.useState(false);
@@ -213,6 +216,18 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
       document.removeEventListener("keydown", onKey);
     };
   }, [menu, popover, palette, confirmClear, closeMenu]);
+
+  // The confirm names one page. Wheel/keyboard scrolling does not
+  // close the menu, so without this the armed question silently
+  // retargets to whatever page is current when Clear is clicked —
+  // and stays armed over a page with nothing to clear.
+  const confirmClearRef = React.useRef(false);
+  confirmClearRef.current = confirmClear;
+  React.useEffect(() => {
+    if (!confirmClearRef.current) return;
+    returnFocusRef.current = "clear";
+    setConfirmClear(false);
+  }, [page, canClearPage]);
 
   // Auto-hidden chrome is inert: a panel left open under it would
   // resurface (confirm included) when the chrome returns.

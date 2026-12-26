@@ -489,16 +489,27 @@ export async function processScheduledContent(env: Env, _log?: Logger): Promise<
     // unpublish pass would flip a manual publish immediately afterwards.
     // A window already fully elapsed must not be published at all — the
     // unpublish pass below would immediately revert it, flapping every hour.
+    // Only the columns the sweep acts on: publishContentObject re-reads
+    // the row by id, so SELECT * billed every column of up to 50 rows
+    // per cohort per hour for an id, a title and two stamps.
+    const cols = "id, created_by, title, scheduled_publish_at, scheduled_unpublish_at";
     const due = await env.DB.prepare(
-      "SELECT * FROM (SELECT *, 1 AS elapsed_window FROM content_objects INDEXED BY content_objects_scheduled_publish WHERE status = 'draft' AND cohort_id = ? AND scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
+      `SELECT * FROM (SELECT ${cols}, 1 AS elapsed_window FROM content_objects INDEXED BY content_objects_scheduled_publish WHERE status = 'draft' AND cohort_id = ? AND scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? ` +
       "AND scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ? ORDER BY scheduled_publish_at ASC LIMIT ?) " +
-      "UNION ALL SELECT * FROM (SELECT *, 0 AS elapsed_window FROM content_objects INDEXED BY content_objects_scheduled_publish WHERE cohort_id = ? AND scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
+      `UNION ALL SELECT * FROM (SELECT ${cols}, 0 AS elapsed_window FROM content_objects INDEXED BY content_objects_scheduled_publish WHERE cohort_id = ? AND scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? ` +
       "AND (scheduled_unpublish_at IS NULL OR scheduled_unpublish_at > ?) AND status = 'draft' ORDER BY scheduled_publish_at ASC LIMIT ?)"
     ).bind(cohort, t, t, SCHEDULED_CONTENT_PER_RUN, cohort, t, t, SCHEDULED_CONTENT_PER_RUN).all<any>();
     const dueRows = due.results || [];
-    for (const row of dueRows.filter((r: any) => r.elapsed_window)) {
-      await env.DB.prepare("UPDATE content_objects SET scheduled_publish_at = NULL, scheduled_unpublish_at = NULL WHERE id = ?").bind(row.id).run();
-    }
+    // Per-item isolation like the publish/unpublish batches below: one
+    // failed stamp-clear must not abort the rest of the sweep (it used
+    // to throw into the outer catch and skip publish AND unpublish).
+    // Guarded on the stamps read: an admin who rescheduled between the
+    // SELECT and here keeps the new schedule instead of losing it.
+    await runScheduledBatch(dueRows.filter((r: any) => r.elapsed_window), "elapsed-window", async (row) => {
+      await env.DB.prepare(
+        "UPDATE content_objects SET scheduled_publish_at = NULL, scheduled_unpublish_at = NULL WHERE id = ? AND scheduled_publish_at = ? AND scheduled_unpublish_at = ?",
+      ).bind(row.id, row.scheduled_publish_at, row.scheduled_unpublish_at).run();
+    }, log);
     await runScheduledBatch(dueRows.filter((r: any) => !r.elapsed_window), "publish", async (obj) => {
       // Bare status updates never reached R2 or the manifest, so students
       // could not see scheduled content. Use the real publish path.
@@ -507,16 +518,22 @@ export async function processScheduledContent(env: Env, _log?: Logger): Promise<
       // queued by publishContentObject), exactly like a manual
       // non-silent publish. There is no per-schedule silent choice.
       await publishContentObject(env, obj.id, obj.created_by || "system", null);
-      await env.DB.prepare("UPDATE content_objects SET scheduled_publish_at = NULL WHERE id = ?").bind(obj.id).run();
+      // Stamp-guarded: a reschedule landing during the publish is a new
+      // instruction, not this sweep's stamp to clear.
+      await env.DB.prepare(
+        "UPDATE content_objects SET scheduled_publish_at = NULL WHERE id = ? AND scheduled_publish_at = ?",
+      ).bind(obj.id, obj.scheduled_publish_at).run();
       await auditLog(env, obj.created_by, "scheduled_publish", obj.id, { title: obj.title }, log);
       log.info("scheduled publish", { contentId: obj.id, title: obj.title });
     }, log);
     const toUnpublish = await env.DB.prepare(
-      "SELECT * FROM content_objects INDEXED BY content_objects_scheduled_unpublish WHERE cohort_id = ? AND scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ? AND status = 'published' ORDER BY scheduled_unpublish_at ASC LIMIT ?"
+      `SELECT ${cols} FROM content_objects INDEXED BY content_objects_scheduled_unpublish WHERE cohort_id = ? AND scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ? AND status = 'published' ORDER BY scheduled_unpublish_at ASC LIMIT ?`
     ).bind(cohort, t, SCHEDULED_CONTENT_PER_RUN).all<any>();
     await runScheduledBatch(toUnpublish.results || [], "unpublish", async (obj) => {
       await unpublishContentObject(env, obj.id, obj.created_by || "system");
-      await env.DB.prepare("UPDATE content_objects SET scheduled_unpublish_at = NULL WHERE id = ?").bind(obj.id).run();
+      await env.DB.prepare(
+        "UPDATE content_objects SET scheduled_unpublish_at = NULL WHERE id = ? AND scheduled_unpublish_at = ?",
+      ).bind(obj.id, obj.scheduled_unpublish_at).run();
       await auditLog(env, obj.created_by, "scheduled_unpublish", obj.id, { title: obj.title }, log);
       log.info("scheduled unpublish", { contentId: obj.id, title: obj.title });
     }, log);

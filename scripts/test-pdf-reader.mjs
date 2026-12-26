@@ -150,6 +150,8 @@ ok(/inputMode/.test(bar) && /pencil-only/.test(bar) && /role="group" aria-label=
   "the pencil-only / touch-drawing switch lives in the more menu");
 ok(/confirmClear/.test(bar) && /onClearPage/.test(bar),
   "clearing the page is asked first, never one tap");
+ok(/page: number/.test(bar) && /\}, \[page, canClearPage\]\);/.test(bar) && /page=\{page\}/.test(reader),
+  "the clear confirm is armed for one page: scrolling away disarms it instead of retargeting it");
 ok(/onPinchPreview/.test(reader) && /commitPreview/.test(reader) && !/onPinchZoom/.test(reader),
   "pinch previews on the compositor and commits once, never per move");
 ok(/offscreen/.test(reader) && /drawImage\(offscreen/.test(reader),

@@ -70,3 +70,48 @@ describe("the scheduled-content sweep", () => {
     expect(publish!.binds[0]).toBe("default");
   });
 });
+
+describe("the scheduled-content sweep stamp guards (round 50)", () => {
+  it("one failed elapsed-window clear does not skip publish and unpublish", async () => {
+    const seen: Seen[] = [];
+    const elapsed = { id: "elapsed-1", created_by: "u1", title: "Old", scheduled_publish_at: 10, scheduled_unpublish_at: 20, elapsed_window: 1 };
+    const db = {
+      prepare(sql: string) {
+        return {
+          bind(...binds: unknown[]) {
+            seen.push({ sql, binds });
+            return {
+              async run() {
+                if (/scheduled_publish_at = NULL, scheduled_unpublish_at = NULL/.test(sql)) throw new Error("d1 down");
+                return { success: true, meta: { changes: 1 } };
+              },
+              async first() { return null; },
+              async all() {
+                if (/UNION ALL/.test(sql)) return { results: [elapsed] };
+                return { results: [] };
+              },
+            };
+          },
+        };
+      },
+      async batch() { return []; },
+    };
+    const env = { DB: db, COHORT: "2027", CONTENT: { async get() { return null; }, async put() {}, async delete() {}, async list() { return { objects: [], truncated: false }; } } } as any;
+    const errors: string[] = [];
+    const log = { info() {}, warn() {}, error(m: string) { errors.push(m); } } as any;
+    await processScheduledContent(env, log);
+    // The unpublish range was still queried after the elapsed clear threw.
+    expect(seen.some((s) => /scheduled_unpublish_at IS NOT NULL/.test(s.sql) && /status = 'published'/.test(s.sql))).toBe(true);
+    expect(errors.some((m) => /elapsed-window/.test(m))).toBe(true);
+    // The clear is guarded on the stamps it read, so a reschedule that
+    // landed in between is not wiped.
+    const clear = seen.find((s) => /scheduled_publish_at = NULL, scheduled_unpublish_at = NULL/.test(s.sql));
+    expect(clear!.sql).toMatch(/AND scheduled_publish_at = \? AND scheduled_unpublish_at = \?/);
+    expect(clear!.binds).toEqual(["elapsed-1", 10, 20]);
+    // And the sweep no longer bills SELECT * for its rows.
+    for (const q of seen.filter((s) => /FROM content_objects/.test(s.sql))) {
+      expect(q.sql).not.toMatch(/SELECT \* FROM content_objects/);
+      expect(q.sql).not.toMatch(/\(SELECT \*,/);
+    }
+  });
+});

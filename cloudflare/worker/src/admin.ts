@@ -3538,12 +3538,21 @@ function parseAuditDetail(raw: unknown): unknown {
         }
       } catch {}
       const candidateTypes = CATEGORY_TYPE_TO_TYPE[category] || [];
+      // The basename match names the object id outright (`<id>.json` /
+      // `<id>.md`), so this is a point lookup per candidate type. It
+      // used to SELECT * every object of the type in the cohort and
+      // scan in JS — thousands of billed rows per adopt on a real
+      // instance, to find the one row whose id was in the key.
       for (const ct of candidateTypes) {
-        const row = await env.DB.prepare("SELECT * FROM content_objects WHERE content_type = ? AND r2_key_base LIKE ? AND cohort_id = ?").bind(ct, `content/${ct}/%`, cohortOf(env)).all<any>();
-        for (const obj of row.results || []) {
-          if (fileSegment === expectedKeyFor(obj.content_type, obj.id)) {
-            return json({ id: obj.id, r2KeyBase: obj.r2_key_base, status: obj.status, adopted: false, alreadyExisted: true }, 200, origin, log);
-          }
+        const ext = ct === "library" ? ".md" : ".json";
+        if (fileSegment.includes("/") || !fileSegment.endsWith(ext)) continue;
+        const oid = fileSegment.slice(0, -ext.length);
+        if (!oid) continue;
+        const obj = await env.DB.prepare(
+          "SELECT id, r2_key_base, status, content_type FROM content_objects WHERE id = ? AND content_type = ? AND cohort_id = ?",
+        ).bind(oid, ct, cohortOf(env)).first<any>();
+        if (obj && obj.r2_key_base.startsWith(`content/${ct}/`) && fileSegment === expectedKeyFor(obj.content_type, obj.id)) {
+          return json({ id: obj.id, r2KeyBase: obj.r2_key_base, status: obj.status, adopted: false, alreadyExisted: true }, 200, origin, log);
         }
       }
 
@@ -3615,7 +3624,25 @@ function parseAuditDetail(raw: unknown): unknown {
         // fail the adoption itself.
         console.error("adopt asset copy failed:", e);
       }
-      await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, origin_r2_key, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)").bind(objectId, r2Base, contentType, title.slice(0, 200), language, session.user.id, now(), now(), key, cohortOf(env)).run();
+      // Guarded insert, like the folder-adopt paths: the checks above
+      // are reads, so two concurrent adopts of one key (double click,
+      // UI + MCP) both judged it unadopted and both inserted a draft.
+      // SQLite decides; the loser cleans up the draft/assets it staged
+      // under its own base and answers with the winner's row.
+      const inserted = await env.DB.prepare(
+        "INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, origin_r2_key, cohort_id) " +
+        "SELECT ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM content_objects WHERE cohort_id = ? AND (origin_r2_key = ? OR published_r2_key = ?))",
+      ).bind(objectId, r2Base, contentType, title.slice(0, 200), language, session.user.id, now(), now(), key, cohortOf(env), cohortOf(env), key, key).run();
+      if (!inserted.meta.changes) {
+        await deleteManagedBase(env, r2Base).catch(() => 0);
+        const winner = await env.DB.prepare(
+          "SELECT id, r2_key_base, status FROM content_objects WHERE cohort_id = ? AND (origin_r2_key = ? OR published_r2_key = ?)",
+        ).bind(cohortOf(env), key, key).first<any>();
+        if (winner) {
+          return json({ id: winner.id, r2KeyBase: winner.r2_key_base, status: winner.status, adopted: false, alreadyExisted: true }, 200, origin, log);
+        }
+        return json({ error: "Adopt raced another adopt; retry" }, 409, origin, log);
+      }
       await auditLog(env, session.user.id, "adopt_content", objectId, { key, contentType, title, assets: adoptedAssetKeys.length, assetsTruncated: adoptAssetsTruncated }, log);
       return json({ id: objectId, r2KeyBase: r2Base, status: "draft", adopted: true, alreadyExisted: false, assets: adoptedAssetKeys.length, assetsTruncated: adoptAssetsTruncated }, 201, origin, log);
     }
