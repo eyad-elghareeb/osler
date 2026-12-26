@@ -65,14 +65,20 @@ export function NotificationsSettingsSection() {
 
   React.useEffect(() => { void refresh(); }, [refresh]);
 
-  const savePrefs = async (next: { contentEnabled: boolean; reviewEnabled: boolean; reminderTime: string }) => {
-    await pushSavePreferences({
+  const savePrefs = async (next: { contentEnabled: boolean; reviewEnabled: boolean; reminderTime: string }): Promise<boolean> => {
+    try {
+      await pushSavePreferences({
       contentEnabled: next.contentEnabled,
       reviewEnabled: next.reviewEnabled && next.reminderTime !== "",
       reminderTime: next.reminderTime || null,
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      language: document.documentElement.lang === "ar" ? "ar" : "en",
-    }).catch(() => {});
+        language: document.documentElement.lang === "ar" ? "ar" : "en",
+      });
+      return true;
+    } catch {
+      setMessage(t("settings.notifications.failed"));
+      return false;
+    }
   };
 
   const enable = async () => {
@@ -184,7 +190,9 @@ export function NotificationsSettingsSection() {
               onChange={() => {
                 const next = !contentEnabled;
                 setContentEnabled(next);
-                void savePrefs({ contentEnabled: next, reviewEnabled, reminderTime });
+                void savePrefs({ contentEnabled: next, reviewEnabled, reminderTime }).then((ok) => {
+                  if (!ok) setContentEnabled(!next);
+                });
               }}
             />
           </Card>
@@ -203,9 +211,12 @@ export function NotificationsSettingsSection() {
                   value={reminderTime}
                   onChange={(event) => {
                     const next = event.target.value;
+                    const previous = reminderTime;
                     setReminderTime(next);
                     if (next) setReviewEnabled(true);
-                    void savePrefs({ contentEnabled, reviewEnabled: next !== "", reminderTime: next });
+                    void savePrefs({ contentEnabled, reviewEnabled: next !== "", reminderTime: next }).then((ok) => {
+                      if (!ok) setReminderTime(previous);
+                    });
                   }}
                   className="min-h-11 rounded-md border border-border bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 />
@@ -219,7 +230,9 @@ export function NotificationsSettingsSection() {
               onChange={() => {
                 const next = !reviewEnabled;
                 setReviewEnabled(next);
-                void savePrefs({ contentEnabled, reviewEnabled: next, reminderTime });
+                void savePrefs({ contentEnabled, reviewEnabled: next, reminderTime }).then((ok) => {
+                  if (!ok) setReviewEnabled(!next);
+                });
               }}
             />
           </Card>

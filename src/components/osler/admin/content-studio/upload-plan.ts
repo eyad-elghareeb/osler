@@ -211,7 +211,13 @@ export function resolveUploadPlan(
   for (const entry of resolved) {
     if (!entry.save || !entry.finalPath) continue;
     const lower = entry.finalPath.toLowerCase();
-    if (finalSeen.has(lower)) {
+    // Exact collision, or a file/folder collision inside the queue itself
+    // (`cardio` beside `cardio/heart.json`): both would create a shadow
+    // node the manifest tree has to reconcile arbitrarily.
+    const parts = lower.split("/");
+    const ancestorCollision = parts.some((_, i) => i > 0 && finalSeen.has(parts.slice(0, i).join("/")));
+    const descendantCollision = [...finalSeen].some((seen) => seen.startsWith(`${lower}/`));
+    if (finalSeen.has(lower) || ancestorCollision || descendantCollision) {
       entry.save = false;
       entry.blocked = "final-path-collision";
     } else {

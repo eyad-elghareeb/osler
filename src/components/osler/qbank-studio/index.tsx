@@ -2432,11 +2432,19 @@ export function QBankStudio({
               <AlertDialogDescription>
                 {session?.examAttempt
                   ? t("qbank.finishConfirm.examBody", {
-                      answered: Object.keys(session.answers).length,
+                      answered: session.questions.filter((q, i) =>
+                        session.answers[i] !== undefined ||
+                        (session.multiAnswers?.[i]?.length ?? 0) > 0 ||
+                        Boolean(session.writtenDrafts[q.id]?.text?.trim()),
+                      ).length,
                       total: session.questions.length,
                     })
                   : t("qbank.finishConfirm.body", {
-                      answered: Object.keys(session.answers).length,
+                      answered: session.questions.filter((q, i) =>
+                        session.answers[i] !== undefined ||
+                        (session.multiAnswers?.[i]?.length ?? 0) > 0 ||
+                        Boolean(session.writtenDrafts[q.id]?.text?.trim()),
+                      ).length,
                       total: session.questions.length,
                     })}
               </AlertDialogDescription>

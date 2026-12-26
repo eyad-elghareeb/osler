@@ -115,6 +115,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   const handleRef = React.useRef<ViewerHandle | null>(null);
 
   const [status, setStatus] = React.useState<"loading" | "ready" | "failed">("loading");
+  const [retryNonce, setRetryNonce] = React.useState(0);
   // The failure callback, held in a ref so a new identity from the caller does
   // not tear down and re-boot the document.
   const onFailedRef = React.useRef(onFailed);
@@ -593,7 +594,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
       handle?.destroy();
       handleRef.current = null;
     };
-  }, [url]);
+  }, [url, retryNonce]);
 
   // Ink is stored per page, in the page's own points, so it comes back in the
   // same place at the same widths after a reload, a zoom or a different screen.
@@ -1771,6 +1772,23 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center">
             <p className="text-sm font-medium">{t("pdf.reader.failed")}</p>
             <p className="text-xs text-muted-foreground">{t("pdf.reader.failedDesc")}</p>
+            <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+              {onBack && (
+                <button type="button" onClick={onBack} className="min-h-11 rounded-full border border-border bg-card px-4 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  {t("common.back")}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => { setStatus("loading"); setRetryNonce((n) => n + 1); }}
+                className="min-h-11 rounded-full bg-primary px-4 text-sm font-medium text-primary-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {t("common.retry")}
+              </button>
+              <a href={url} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-border bg-card px-4 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                {t("pdf.reader.openExternal")}
+              </a>
+            </div>
           </div>
         )}
       </div>

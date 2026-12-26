@@ -213,7 +213,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   }, []);
 
   // ── Editor draft (shared hook: debounced save + flush on exit) ────
-  const { activeNote, setActiveNote, saving, updateActive, flushSave, externalChange, loadExternalChange, keepMineAsCopy } = useNoteDraft();
+  const { activeNote, setActiveNote, saving, saveFailed, retrySave, updateActive, flushSave, externalChange, loadExternalChange, keepMineAsCopy } = useNoteDraft();
   const [view, setView] = React.useState<"grid" | "editor">("grid");
   const [tagInput, setTagInput] = React.useState("");
   const [confirmDeleteNote, setConfirmDeleteNote] = React.useState(false);
@@ -686,13 +686,18 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
               className={cn(
                 "flex items-center gap-1.5 text-2xs text-muted-foreground",
                 saving && "text-warning",
+                saveFailed && "text-destructive",
               )}
             >
               <span
-                className={cn("size-1.5 rounded-full", saving ? "bg-warning animate-pulse" : "bg-success")}
+                className={cn("size-1.5 rounded-full", saveFailed ? "bg-destructive" : saving ? "bg-warning animate-pulse" : "bg-success")}
                 aria-hidden
               />
-              {saving ? t("qbank.notes.editor.saving") : t("qbank.notes.editor.saved")}
+              {saveFailed ? (
+                <button type="button" className="underline underline-offset-2" onClick={() => { haptic("light"); retrySave(); }}>
+                  {t("qbank.notes.editor.saveFailedRetry")}
+                </button>
+              ) : saving ? t("qbank.notes.editor.saving") : t("qbank.notes.editor.saved")}
             </span>
             <div className="ms-auto flex items-center gap-1">
               <Button
@@ -945,6 +950,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
                 onRenameCancel={() => setRenamingId(null)}
                 confirmDelete={confirmDeleteFolderId === f.id}
                 onDelete={() => setConfirmDeleteFolderId(f.id)}
+                onCancelDelete={() => setConfirmDeleteFolderId(null)}
                 onConfirmDelete={() => {
                   setConfirmDeleteFolderId(null);
                   void deleteFolder(f.id);
@@ -1290,6 +1296,7 @@ function FolderCard({
   onRenameCancel,
   confirmDelete,
   onDelete,
+  onCancelDelete,
   onConfirmDelete,
   onStartRename,
   dragOver,
@@ -1311,6 +1318,7 @@ function FolderCard({
   onRenameCancel: () => void;
   confirmDelete: boolean;
   onDelete: () => void;
+  onCancelDelete: () => void;
   onConfirmDelete: () => void;
   onStartRename: () => void;
   dragOver: boolean;
@@ -1356,6 +1364,15 @@ function FolderCard({
           : "hover:border-primary/40 hover:shadow-e2",
       )}
       onClick={onOpen}
+      role="button"
+      tabIndex={0}
+      aria-label={folder.name}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpen();
+        }
+      }}
     >
       <div className="flex items-center gap-3.5 min-w-0">
         <span
@@ -1418,7 +1435,7 @@ function FolderCard({
           >
             {t("qbank.notes.folders.confirmYes")}
           </Button>
-          <Button size="sm" variant="ghost" className="h-6 px-2 text-2xs" onClick={onDelete}>
+          <Button size="sm" variant="ghost" className="h-6 px-2 text-2xs" onClick={onCancelDelete}>
             {t("qbank.notes.folders.keep")}
           </Button>
         </div>

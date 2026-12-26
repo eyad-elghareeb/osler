@@ -1088,9 +1088,9 @@ export const STUDENT_TOOLS: ToolDef[] = [
     },
     async run(ctx, args) {
       requirePublishedCohort(ctx, "content_search");
-      const cats: string[] = (Array.isArray(args.categories) ? args.categories.map(String) : []).filter((c: string) => c in CATEGORY_TYPE_MAP);
+      const cats: string[] = (Array.isArray(args.categories) ? args.categories.map(String) : []).filter((c: string) => Object.hasOwn(CATEGORY_TYPE_MAP, c));
       for (const c of (Array.isArray(args.categories) ? args.categories.map(String) : [])) {
-        if (typeof c === "string" && !(c in CATEGORY_TYPE_MAP)) throw new ToolError(`Unknown category '${c}' — one of: ${Object.keys(CATEGORY_TYPE_MAP).join(", ")}`);
+        if (typeof c === "string" && !(Object.hasOwn(CATEGORY_TYPE_MAP, c))) throw new ToolError(`Unknown category '${c}' — one of: ${Object.keys(CATEGORY_TYPE_MAP).join(", ")}`);
       }
       const useCats = cats.length ? cats : Object.keys(CATEGORY_TYPE_MAP);
       const limit = clampIntArg(args.limit, 1, 40, 20);
@@ -1225,7 +1225,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
     async run(ctx, args) {
       requirePublishedCohort(ctx, "question_read");
       const cat = String(args.category ?? "");
-      if (!(cat in CATEGORY_TYPE_MAP)) throw new ToolError(`Unknown category '${cat}' — one of: ${Object.keys(CATEGORY_TYPE_MAP).join(", ")}`);
+      if (!(Object.hasOwn(CATEGORY_TYPE_MAP, cat))) throw new ToolError(`Unknown category '${cat}' — one of: ${Object.keys(CATEGORY_TYPE_MAP).join(", ")}`);
       const packPath = safePackPath(args.packPath);
       const refusal = await packRefusal(ctx, cat, packPath);
       if (refusal) throw new ToolError(refusal);

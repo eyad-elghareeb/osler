@@ -702,6 +702,7 @@ export const enAdmin = {
     "admin.content.upload.mode.publishDesc": "Save, then publish these files to students.",
     "admin.content.upload.saveDraft": "Save draft ({n})",
     "admin.content.upload.publishNow": "Publish now ({n})",
+    "admin.content.upload.rebuildIndex": "Rebuild content index",
     "admin.content.upload.published": "Published {n} file(s)",
     "admin.content.upload.publishPartial": "Saved as draft because publishing did not finish. {n} file(s) are still staged.",
     "admin.content.upload.noPublishPermission": "You can save a draft, but publishing needs publish permission.",

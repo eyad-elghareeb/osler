@@ -131,3 +131,14 @@ console.log("folder upload plan: ok");
   if (!byId.b.save || byId.b.finalPath !== "x (2).json") throw new Error("keep-both row must survive a later replace");
   if (!byId.c.save) throw new Error("replace keeper must save");
 }
+
+// Queue-internal file/folder collision is blocked.
+{
+  const rows = resolveUploadPlan([
+    { id: "a", path: "cardio", include: true },
+    { id: "b", path: "cardio/heart.json", include: true },
+  ], { staged: new Set(), published: new Set() });
+  const byId = Object.fromEntries(rows.map((r) => [r.id, r]));
+  if (!byId.a.save) throw new Error("first row should save");
+  if (byId.b.save || byId.b.blocked !== "final-path-collision") throw new Error("descendant of a queued file must be blocked");
+}

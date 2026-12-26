@@ -2422,19 +2422,17 @@ async function persistWrittenGrades(
  *  model answer + rubric beside it. */
 async function collectWrittenGradingItems(ctx: ExamRouteCtx, examIdFilter: string | null): Promise<any[]> {
   const db = examDb(ctx.env);
-  const rows = await (
-    examIdFilter
-      ? db.prepare(
-          `SELECT a.id, a.exam_id, a.user_id, a.answers, a.answers_compressed, a.question_results, a.question_results_compressed, e.title AS exam_title FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
-           WHERE a.grading_status = 'pending' AND a.status IN ('submitted','expired') AND a.exam_id = ?
-           ORDER BY a.submitted_at ASC LIMIT ${GRADING_EXPORT_MAX_ATTEMPTS}`
-        ).bind(examIdFilter)
-      : db.prepare(
-          `SELECT a.id, a.exam_id, a.user_id, a.answers, a.answers_compressed, a.question_results, a.question_results_compressed, e.title AS exam_title FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
-           WHERE a.grading_status = 'pending' AND a.status IN ('submitted','expired')
-           ORDER BY a.submitted_at ASC LIMIT ${GRADING_EXPORT_MAX_ATTEMPTS}`
-        )
-  ).all<any>();
+  // Cohort scope applies to the export exactly as to the grading queue: a
+  // scoped admin must never receive another cohort's prompts, model
+  // answers, rubrics, or student answers.
+  const cohortClause = ctx.actorBatches
+    ? ` AND e.cohort_id IN (${ctx.actorBatches.map(() => "?").join(", ") || "NULL"})`
+    : "";
+  const rows = await db.prepare(
+    `SELECT a.id, a.exam_id, a.user_id, a.answers, a.answers_compressed, a.question_results, a.question_results_compressed, e.title AS exam_title FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
+     WHERE a.grading_status = 'pending' AND a.status IN ('submitted','expired')${examIdFilter ? " AND a.exam_id = ?" : ""}${cohortClause}
+     ORDER BY a.submitted_at ASC LIMIT ${GRADING_EXPORT_MAX_ATTEMPTS}`
+  ).bind(...(examIdFilter ? [examIdFilter] : []), ...(ctx.actorBatches ?? [])).all<any>();
   const attempts = rows.results ?? [];
   const users = await usersById(ctx.env, attempts.map((a: any) => a.user_id));
   const packByExam = new Map<string, ExamItem[]>();
@@ -3086,6 +3084,10 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       const exam = await getExam(ctx, attempt.exam_id);
       if (!exam) {
         errors.push({ attemptId, error: "exam_unavailable" });
+        continue;
+      }
+      if (ctx.actorBatches && !ctx.actorBatches.includes(exam.cohort_id?.trim() || "default")) {
+        errors.push({ attemptId, error: "not_found" });
         continue;
       }
       const loaded = await loadExamPack(ctx, exam);

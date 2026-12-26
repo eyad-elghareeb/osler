@@ -347,7 +347,7 @@ async function indexedPackUids(db: D1Database, cohort: string, semester: string,
  */
 async function clearQidIndex(env: any, category: string): Promise<void> {
   if (!env?.CONTENT) return;
-  await env.CONTENT.put(qidIndexKey(category), JSON.stringify(buildQidIndex([]), null, 2), {
+  await env.CONTENT.put(qidIndexKey(category), JSON.stringify(buildQidIndex([])), {
     httpMetadata: { contentType: "application/json" },
   });
 }
@@ -1613,7 +1613,7 @@ async function refreshCategoryWithinDailyBudget(
       // sweep rebuilds it instead of claiming a clean pass.
       const index = buildQidIndex(refs);
       ledger.used += 1;
-      await env.CONTENT.put(qidIndexKey(category), JSON.stringify(index, null, 2), {
+      await env.CONTENT.put(qidIndexKey(category), JSON.stringify(index), {
         httpMetadata: { contentType: "application/json" },
       });
       result.refs = Object.keys(index.entries).length;

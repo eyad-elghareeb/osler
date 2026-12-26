@@ -205,6 +205,16 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
 
   const priceMicrosPerMin = voice.priceMicrosPerMin;
   const projectedMicros = Math.ceil((priceMicrosPerMin * voice.maxSecondsPerSession) / 60);
+  // Open sessions are not in the counters yet; without counting them a
+  // student could open many sessions in parallel, each passing the same
+  // projection. Their ceilings join the projection.
+  const openRow = await env.DB.prepare(
+    `SELECT COALESCE(SUM(price_micros_per_min * max_seconds / 60), 0) AS micros,
+            COALESCE(SUM(CASE WHEN user_id = ? THEN price_micros_per_min * max_seconds / 60 ELSE 0 END), 0) AS own_micros
+     FROM ai_voice_sessions WHERE closed_at IS NULL AND funding = ? AND started_at > ?`,
+  ).bind(userId, funding, Date.now() - 24 * 60 * 60_000).first<{ micros: number; own_micros: number }>().catch(() => null);
+  const openMicros = Math.ceil(openRow?.micros ?? 0);
+  const openOwnMicros = Math.ceil(openRow?.own_micros ?? 0);
 
   // A paid plan carries voice minutes: the student's minute ceiling and the
   // per-student dollar ceiling that would otherwise bind first both rise to
@@ -217,7 +227,7 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
   const usdPerDayPerStudent = limits ? limits.usdPerDayPerStudent : voice.usdPerDayPerStudent;
 
   if (funding === "instance") {
-    if (usdPerDayPerStudent !== null && fromMicroUsd(studentMicros + projectedMicros) > usdPerDayPerStudent) {
+    if (usdPerDayPerStudent !== null && fromMicroUsd(studentMicros + openOwnMicros + projectedMicros) > usdPerDayPerStudent) {
       return ctx.json(
         {
           error: "Voice would go over your daily voice budget",
@@ -231,7 +241,7 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
         log,
       );
     }
-    if (voice.usdPerDay !== null && fromMicroUsd(instanceMicros + projectedMicros) > voice.usdPerDay) {
+    if (voice.usdPerDay !== null && fromMicroUsd(instanceMicros + openMicros + projectedMicros) > voice.usdPerDay) {
       return ctx.json(
         {
           error: "Voice would go over the instance's daily voice budget",
