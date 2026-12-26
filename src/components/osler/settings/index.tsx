@@ -233,6 +233,7 @@ export function Settings({
     prevInitialRef.current = initialSection;
     prevInitialAiTabRef.current = initialAiTab;
     if (initialSection === null) {
+      setSection("account");
       setMobileHome(typeof window !== "undefined" && window.innerWidth < 768);
     } else {
       setSection(initialSection);

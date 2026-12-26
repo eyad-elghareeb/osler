@@ -145,8 +145,8 @@ export async function sumDailyCounters(
 ): Promise<number> {
   try {
     const row = await telemetryDb(env)
-      .prepare("SELECT COALESCE(SUM(n), 0) AS n FROM daily_counters WHERE day >= ? AND day <= ? AND name LIKE ?")
-      .bind(fromDay, toDay, `${namePrefix}%`)
+      .prepare("SELECT COALESCE(SUM(n), 0) AS n FROM daily_counters WHERE name >= ? AND name < ? AND day >= ? AND day <= ?")
+      .bind(namePrefix, `${namePrefix}\uffff`, fromDay, toDay)
       .first<{ n: number }>();
     return Number(row?.n ?? 0);
   } catch {
