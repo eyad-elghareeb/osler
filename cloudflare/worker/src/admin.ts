@@ -549,9 +549,24 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       ).bind(grant.userId, grant.role, grant.cohortId, grant.cohortId).first<{ id: string }>().catch(() => null);
       if (existing) return json({ ok: true, id: existing.id, alreadyGranted: true, grant: grantView({ id: existing.id, user_id: grant.userId, username: target.username, display_name: target.display_name, role: grant.role, cohort_id: grant.cohortId, note: grant.note, granted_at: now() }) }, 200, origin, log);
       const grantId = id();
-      await env.DB.prepare(
-        "INSERT INTO staff_grants (id, user_id, cohort_id, role, granted_by, granted_at, note) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      ).bind(grantId, grant.userId, grant.cohortId, grant.role, session.user.id, now(), grant.note).run();
+      // Guarded insert: a concurrent duplicate grant lands between the
+      // read above and this write, and the live-grant unique index turned
+      // the loser into a 500 (or a duplicate row where the index is not
+      // yet adopted). The loser inserts nothing and reports the winner.
+      const inserted = await env.DB.prepare(
+        `INSERT INTO staff_grants (id, user_id, cohort_id, role, granted_by, granted_at, note)
+         SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS
+           (SELECT 1 FROM staff_grants WHERE user_id = ? AND role = ? AND revoked_at IS NULL
+              AND ((cohort_id IS NULL AND ? IS NULL) OR cohort_id = ?))`,
+      ).bind(grantId, grant.userId, grant.cohortId, grant.role, session.user.id, now(), grant.note,
+        grant.userId, grant.role, grant.cohortId, grant.cohortId).run();
+      if ((inserted.meta?.changes ?? 0) === 0) {
+        const winner = await env.DB.prepare(
+          "SELECT id FROM staff_grants WHERE user_id = ? AND role = ? AND revoked_at IS NULL AND ((cohort_id IS NULL AND ? IS NULL) OR cohort_id = ?)",
+        ).bind(grant.userId, grant.role, grant.cohortId, grant.cohortId).first<{ id: string }>().catch(() => null);
+        if (winner) return json({ ok: true, id: winner.id, alreadyGranted: true, grant: grantView({ id: winner.id, user_id: grant.userId, username: target.username, display_name: target.display_name, role: grant.role, cohort_id: grant.cohortId, note: grant.note, granted_at: now() }) }, 200, origin, log);
+        return json({ error: "That grant raced a revoke; retry", code: "grant_raced_revoke" }, 409, origin, log);
+      }
       // A cohort-bound grant replaces the legacy GLOBAL content tier: leaving
       // the user_scopes row would keep the holder global and the separation
       // would be a label, not a boundary. That replacement is a demotion of a
@@ -4219,7 +4234,12 @@ function parseAuditDetail(raw: unknown): unknown {
     if (!row) return json({ error: "No pending request with that id" }, 404, origin, log);
     if (!actor.isInstance && !actor.canManageBatch(row.cohort_id || cohortSettings().defaultCohort)) return forbidden();
     if (decision === "deny") {
-      await env.DB.prepare("UPDATE access_requests SET status = 'denied', decided_at = ?, decided_by = ? WHERE id = ? AND status = 'pending'").bind(now(), session.user.id, requestId).run();
+      // The pending guard is the claim: a racing decision that landed
+      // first makes this update change nothing, and reporting success
+      // (plus an audit row) for a denial that never happened would leave
+      // the queue believing two opposite answers.
+      const denied = await env.DB.prepare("UPDATE access_requests SET status = 'denied', decided_at = ?, decided_by = ? WHERE id = ? AND status = 'pending'").bind(now(), session.user.id, requestId).run();
+      if ((denied.meta?.changes ?? 0) === 0) return json({ error: "That request was already decided", code: "access_request_decided" }, 409, origin, log);
       await auditLog(env, session.user.id, "deny_access_request", requestId, null, log);
       return json({ ok: true, decision: "deny" }, 200, origin, log);
     }
@@ -4249,7 +4269,16 @@ function parseAuditDetail(raw: unknown): unknown {
       ? [inviteId, approveHash, code.slice(-4), approveCohort, approveSemester, approveNote, session.user.id, now(), session.user.id]
       : [inviteId, approveHash, code.slice(-4), approveCohort, approveSemester, approveNote, session.user.id, now()])).run());
     if (!minted) return forbidden();
-    await env.DB.prepare("UPDATE access_requests SET status = 'approved', decided_at = ?, decided_by = ?, invite_id = ? WHERE id = ? AND status = 'pending'").bind(now(), session.user.id, inviteId, requestId).run();
+    // Claim the request with the invite attached. A racing decision that
+    // landed first makes this update change nothing: the minted invite is
+    // then deleted before its code was ever returned to anyone, so a
+    // denied (or already-approved) applicant never holds a working code
+    // and no orphan invite outlives the queue row that should name it.
+    const claimed = await env.DB.prepare("UPDATE access_requests SET status = 'approved', decided_at = ?, decided_by = ?, invite_id = ? WHERE id = ? AND status = 'pending'").bind(now(), session.user.id, inviteId, requestId).run();
+    if ((claimed.meta?.changes ?? 0) === 0) {
+      await env.DB.prepare("DELETE FROM invites WHERE id = ? AND uses = 0").bind(inviteId).run().catch(() => null);
+      return json({ error: "That request was already decided", code: "access_request_decided" }, 409, origin, log);
+    }
     await auditLog(env, session.user.id, "approve_access_request", requestId, { inviteId, cohortId: approveCohort, semesterId: approveSemester }, log);
     return json({ ok: true, decision: "approve", inviteId, code, cohortId: approveCohort, semesterId: approveSemester }, 200, origin, log);
   }
