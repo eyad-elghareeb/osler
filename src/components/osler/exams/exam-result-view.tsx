@@ -56,13 +56,16 @@ export function ExamResultView({ examId, attemptId, onBack, onReview }: ExamResu
   const { t, rtl, lang } = useI18n();
   const [data, setData] = React.useState<ExamAttemptResult | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = React.useState(0);
 
   React.useEffect(() => {
     let cancelled = false;
+    setData(null);
+    setError(null);
     (async () => {
       try {
         const result = await fetchExamAttemptResult(examId, attemptId);
-        if (!cancelled) setData(result);
+        if (!cancelled) { setData(result); setError(null); }
       } catch (e: unknown) {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e));
       }
@@ -70,7 +73,7 @@ export function ExamResultView({ examId, attemptId, onBack, onReview }: ExamResu
     return () => {
       cancelled = true;
     };
-  }, [examId, attemptId]);
+  }, [examId, attemptId, retryNonce]);
 
   // One outcome haptic on the reveal moment, fired once per attempt. The
   // ref is only marked after real data arrives — the first run has data=null
@@ -94,9 +97,12 @@ export function ExamResultView({ examId, attemptId, onBack, onReview }: ExamResu
             <ChevronLeft className={cn("size-4", rtl && "rotate-180")} />
             {t("exam.result.back")}
           </Button>
-          <div className="rounded-xl border border-destructive/30 bg-destructive-soft p-4 text-sm text-destructive">
+          <div className="rounded-xl border border-destructive/30 bg-destructive-soft p-4 text-sm text-destructive" role="alert">
             {t("exam.result.loadError", { message: error })}
           </div>
+          <Button variant="outline" size="sm" onClick={() => setRetryNonce((n) => n + 1)} className="w-fit">
+            {t("common.retry")}
+          </Button>
         </div>
       </div>
     );

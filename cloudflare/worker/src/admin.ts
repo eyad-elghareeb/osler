@@ -1391,9 +1391,9 @@ function parseAuditDetail(raw: unknown): unknown {
         if (!user) return json({ error: "User not found" }, 404, origin, log);
         const [sessions, content] = await Promise.all([
           env.DB.prepare("SELECT COUNT(*) as n FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?").bind(targetId, now()).first(),
-          actor.scope.global
+          actor.isInstance
             ? env.DB.prepare("SELECT id, title, status, content_type, updated_at FROM content_objects WHERE created_by = ? ORDER BY updated_at DESC LIMIT 25").bind(targetId).all()
-            : env.DB.prepare(`SELECT id, title, status, content_type, updated_at FROM content_objects WHERE created_by = ? AND cohort_id IN (${actor.batches.map(() => "?").join(", ") || "NULL"}) ORDER BY updated_at DESC LIMIT 25`).bind(targetId, ...actor.batches).all(),
+            : env.DB.prepare(`SELECT id, title, status, content_type, updated_at FROM content_objects WHERE created_by = ? AND cohort_id IN (${actor.batches.filter((c) => actor.canPublish(c)).map(() => "?").join(", ") || "NULL"}) ORDER BY updated_at DESC LIMIT 25`).bind(targetId, ...actor.batches.filter((c) => actor.canPublish(c))).all(),
         ]);
         // Latest exam attempts (exams DB; empty list on older Workers or
         // missing tables — never a 500 on the user detail view).
