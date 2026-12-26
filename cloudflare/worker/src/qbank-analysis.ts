@@ -64,6 +64,10 @@ export const DEFAULT_TOKENS_PER_MINUTE = 45_000;
 export const DEFAULT_STEP_ITEMS = 20;
 /** Rough tokens per item with this prompt shape, measured over 1,858 items. */
 export const TOKENS_PER_ITEM = 1_070;
+/** How long a step's claim on a run lasts. A full batch is 20 model calls
+ *  with a 30s timeout each, so the lease must outlast the slowest honest
+ *  step; a crashed step frees the run when it expires. */
+export const STEP_LEASE_MS = 15 * 60_000;
 
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
@@ -357,6 +361,8 @@ interface RunRow {
   est_usd: number | null;
   window_tokens: number;
   window_started_at: number;
+  step_claimed_at: number | null;
+  step_claim_token: string | null;
   last_error: string | null;
   created_by: string | null;
   created_at: number;
@@ -524,8 +530,56 @@ async function step(ctx: AnalysisCtx, runId: string): Promise<Response> {
     );
   }
 
+  // Claim the batch before spending anything. Two steps racing (a second
+  // tab, a retried request) both read the same resume point and the same
+  // pacing window, so both bought the same questions and each overwrote
+  // item_done/window_tokens with absolutes from the stale row — double
+  // model spend, and a window that never saw half of it. The claim is a
+  // lease (migration 0068, the push fan-out shape): it reserves the pacing
+  // window in the same guarded write, so a step that loses — or whose read
+  // of the run went stale under a step that just finished — is refused
+  // before it spends. A crashed step's lease expires and the checks table
+  // still says what was already paid for.
+  const claimToken = crypto.randomUUID();
+  const claim = await env.DB.prepare(
+    `UPDATE qbank_analysis_runs
+        SET step_claimed_at = ?, step_claim_token = ?, window_tokens = ?, window_started_at = ?, updated_at = ?
+      WHERE id = ? AND status = ? AND item_done = ? AND window_tokens = ? AND window_started_at = ?
+        AND (step_claimed_at IS NULL OR step_claimed_at <= ?)`,
+  )
+    .bind(
+      at, claimToken, windowTokens + estBatch, windowStart, at,
+      runId, run.status, run.item_done, Number(run.window_tokens ?? 0), Number(run.window_started_at ?? 0),
+      at - STEP_LEASE_MS,
+    )
+    .run();
+  if (Number(claim?.meta?.changes ?? 0) === 0) {
+    return json(
+      { error: "Another step is already running for this analysis", code: "step_in_progress", retryAfterSec: 5, run: runView(run) },
+      409,
+      origin,
+      log,
+    );
+  }
+  // Release the lease and record what this step actually did, however it
+  // ends. Failure used to record neither the questions already checked nor
+  // the tokens already spent, so item_done drifted below the checks table
+  // and the pacing window forgot the spend it had just made.
+  const settleClaim = async (processed: number, spentTokens: number, error: string | null) => {
+    await env.DB.prepare(
+      `UPDATE qbank_analysis_runs
+          SET item_done = item_done + ?, tokens_used = tokens_used + ?,
+              last_error = COALESCE(?, last_error),
+              step_claimed_at = NULL, step_claim_token = NULL, updated_at = ?
+        WHERE id = ? AND step_claim_token = ?`,
+    )
+      .bind(processed, spentTokens, error, now(), runId, claimToken)
+      .run();
+  };
+
   let tokens = 0;
   let added = 0;
+  let processed = 0;
   const checkedAt = at;
   for (const q of batch) {
     const pool = siblingPool(q, stems.filter((s) => filingGroup(s) === filingGroup(q) && s.id !== q.id));
@@ -541,18 +595,14 @@ async function step(ctx: AnalysisCtx, runId: string): Promise<Response> {
       });
       if (!res.ok) {
         const text = await res.text();
-        await env.DB.prepare("UPDATE qbank_analysis_runs SET last_error = ?, updated_at = ? WHERE id = ?")
-          .bind(`upstream ${res.status}: ${clip(text, 300)}`, now(), runId)
-          .run();
+        await settleClaim(processed, tokens, `upstream ${res.status}: ${clip(text, 300)}`);
         return json({ error: "The model call failed", detail: clip(text, 300), run: runView(run) }, 502, origin, log);
       }
       const payload: any = await res.json();
       answers = payload?.answers ?? null;
       tokens += Number(payload?.usage?.total_input_tokens ?? 0);
     } catch (err) {
-      await env.DB.prepare("UPDATE qbank_analysis_runs SET last_error = ?, updated_at = ? WHERE id = ?")
-        .bind(String((err as Error)?.message ?? err).slice(0, 300), now(), runId)
-        .run();
+      await settleClaim(processed, tokens, String((err as Error)?.message ?? err).slice(0, 300));
       return json({ error: "The model call failed", detail: String((err as Error)?.message ?? err) }, 502, origin, log);
     }
 
@@ -570,17 +620,28 @@ async function step(ctx: AnalysisCtx, runId: string): Promise<Response> {
     await env.DB.prepare("INSERT OR IGNORE INTO qbank_analysis_checks (run_id, question_id, tokens, created_at) VALUES (?, ?, ?, ?)")
       .bind(runId, q.id, Math.round(TOKENS_PER_ITEM), checkedAt)
       .run();
+    processed += 1;
   }
 
   const done = run.item_done + batch.length;
   const finished = done >= run.item_total;
+  // Relative counters under the claim token, and a pause that landed while
+  // the batch was buying stays paused instead of being overwritten back to
+  // running by the step it was trying to stop.
   await env.DB.prepare(
     `UPDATE qbank_analysis_runs
-        SET item_done = ?, tokens_used = tokens_used + ?, window_tokens = ?, window_started_at = ?, updated_at = ?,
-            status = ?, finished_at = ?
-      WHERE id = ?`,
+        SET item_done = item_done + ?, tokens_used = tokens_used + ?, updated_at = ?,
+            status = CASE WHEN status = 'paused' AND ? = 0 THEN 'paused' ELSE ? END,
+            finished_at = CASE WHEN ? = 1 THEN ? ELSE finished_at END,
+            step_claimed_at = NULL, step_claim_token = NULL
+      WHERE id = ? AND step_claim_token = ?`,
   )
-    .bind(done, tokens, windowTokens + estBatch, windowStart, now(), finished ? "done" : "running", finished ? now() : null, runId)
+    .bind(
+      batch.length, tokens, now(),
+      finished ? 1 : 0, finished ? "done" : "running",
+      finished ? 1 : 0, now(),
+      runId, claimToken,
+    )
     .run();
 
   return json(

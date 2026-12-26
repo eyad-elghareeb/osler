@@ -135,6 +135,9 @@ async function ensureAnalysisSchema(db: D1Database) {
       `CREATE TABLE IF NOT EXISTS qbank_analysis_runs (id TEXT PRIMARY KEY, bank_id TEXT NOT NULL, bank_slug TEXT NOT NULL, bank_name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'running', model TEXT NOT NULL, classes TEXT NOT NULL, thresholds TEXT NOT NULL, item_total INTEGER NOT NULL DEFAULT 0, item_done INTEGER NOT NULL DEFAULT 0, tokens_used INTEGER NOT NULL DEFAULT 0, est_tokens INTEGER, est_usd REAL, window_tokens INTEGER NOT NULL DEFAULT 0, window_started_at INTEGER NOT NULL DEFAULT 0, last_error TEXT, created_by TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, finished_at INTEGER)`,
     )
     .run();
+  for (const col of ["step_claimed_at INTEGER", "step_claim_token TEXT"]) {
+    try { await db.prepare(`ALTER TABLE qbank_analysis_runs ADD COLUMN ${col}`).run(); } catch {}
+  }
   await db
     .prepare(
       `CREATE TABLE IF NOT EXISTS qbank_analysis_checks (run_id TEXT NOT NULL, question_id TEXT NOT NULL, tokens INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, PRIMARY KEY (run_id, question_id))`,
@@ -147,7 +150,7 @@ async function ensureAnalysisSchema(db: D1Database) {
     .run();
 }
 
-async function route(method: string, path: string, body?: unknown, isAdmin = true) {
+async function route(method: string, path: string, body?: unknown, isAdmin = true, overrides: { decryptField?: () => Promise<string | null>; gatewayBase?: string } = {}) {
   const request = new Request(`https://worker.test${path}`, {
     method,
     headers: body ? { "content-type": "application/json" } : undefined,
@@ -168,8 +171,8 @@ async function route(method: string, path: string, body?: unknown, isAdmin = tru
     auditLog: async () => {},
     // The stored-key decrypt is the one thing replaced here: the test has no
     // encrypted row, so the process key stands in for the admin's own.
-    decryptField: async () => (env as any).GEMINI_API_KEY || null,
-    gatewayBase: "https://generativelanguage.googleapis.com/v1beta",
+    decryptField: overrides.decryptField ?? (async () => (env as any).GEMINI_API_KEY || null),
+    gatewayBase: overrides.gatewayBase ?? "https://generativelanguage.googleapis.com/v1beta",
   };
   return handleQbankAnalysisRoutes(ctx as AnalysisCtx);
 }
@@ -286,4 +289,75 @@ describe("bank analysis routes", () => {
     expect(second.checked ?? 0).toBe(0);
     expect(second.remaining).toBe(0);
   }, 120_000);
+
+  // Two tabs (or a double-click retry) stepping the same run at once used to
+  // read the same resume point, buy the same batch twice, and each overwrite
+  // item_done/window_tokens with absolute values computed from the stale row —
+  // double model spend and a pacing window that never saw half of it.
+  it("two concurrent steps buy the batch once; the loser is refused", async () => {
+    const runId = await startRun();
+    let calls = 0;
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return Response.json({ answers: {}, usage: { total_input_tokens: 100 } });
+    }) as typeof fetch;
+    try {
+      const overrides = { decryptField: async () => "test-key", gatewayBase: "https://gateway.test" };
+      const [a, b] = await Promise.all([
+        route("POST", `/v1/admin/qbank-analysis/runs/${runId}/step`, undefined, true, overrides),
+        route("POST", `/v1/admin/qbank-analysis/runs/${runId}/step`, undefined, true, overrides),
+      ]);
+      const statuses = [a!.status, b!.status].sort();
+      expect(statuses).toEqual([200, 409]);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    // One batch bought once, however the two steps interleaved.
+    expect(calls).toBe(QUESTIONS.length);
+    const run = (await env.DB.prepare("SELECT item_done, window_tokens, status FROM qbank_analysis_runs WHERE id = ?").bind(runId).first()) as any;
+    expect(run.item_done).toBe(QUESTIONS.length);
+    expect(run.window_tokens).toBe(QUESTIONS.length * 1070);
+    expect(run.status).toBe("done");
+    const checks = (await env.DB.prepare("SELECT COUNT(*) AS n FROM qbank_analysis_checks WHERE run_id = ?").bind(runId).first()) as any;
+    expect(Number(checks?.n ?? 0)).toBe(QUESTIONS.length);
+  });
+
+  // A step that dies mid-batch must still record the questions it checked
+  // and the tokens it spent, and free the claim — otherwise item_done
+  // drifts below the checks table, the pacing window forgets the spend,
+  // and the run wedges until the lease expires.
+  it("a mid-batch upstream failure settles progress and frees the claim", async () => {
+    const runId = await startRun();
+    let calls = 0;
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      if (calls === 3) return new Response("upstream boom", { status: 500 });
+      return Response.json({ answers: {}, usage: { total_input_tokens: 100 } });
+    }) as typeof fetch;
+    const overrides = { decryptField: async () => "test-key", gatewayBase: "https://gateway.test" };
+    try {
+      const failed = await route("POST", `/v1/admin/qbank-analysis/runs/${runId}/step`, undefined, true, overrides);
+      expect(failed!.status).toBe(502);
+      const mid = (await env.DB.prepare(
+        "SELECT item_done, tokens_used, window_tokens, step_claim_token FROM qbank_analysis_runs WHERE id = ?",
+      ).bind(runId).first()) as any;
+      expect(mid.item_done).toBe(2);
+      expect(mid.tokens_used).toBe(200);
+      expect(mid.window_tokens).toBe(QUESTIONS.length * 1070);
+      expect(mid.step_claim_token).toBeNull();
+
+      const resumed = await route("POST", `/v1/admin/qbank-analysis/runs/${runId}/step`, undefined, true, overrides);
+      expect(resumed!.status).toBe(200);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    // 2 bought, 1 failed, the remaining 10 bought on resume: nothing twice.
+    expect(calls).toBe(QUESTIONS.length + 1);
+    const run = (await env.DB.prepare("SELECT item_done, status FROM qbank_analysis_runs WHERE id = ?").bind(runId).first()) as any;
+    expect(run.item_done).toBe(QUESTIONS.length);
+    expect(run.status).toBe("done");
+  });
 });
