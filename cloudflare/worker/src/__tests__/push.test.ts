@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { isPushEndpoint, safeNavigate, sendPush } from "../push";
 
 describe("push endpoint allowlist", () => {
@@ -76,7 +76,7 @@ describe("sendPush", () => {
   });
 });
 
-import { fanOut, pushCopy, queueExamPublished, runPushCron } from "../push";
+import { fanOut, pushCopy, queueExamPublished, runPushCron, syncExamPublished } from "../push";
 import examsSource from "../exams.ts?raw";
 import cronSource from "../cron.ts?raw";
 
@@ -414,6 +414,67 @@ describe("runPushCron fan-out pagination and resume", () => {
       expect(again.reminders).toBe(0);
       expect(mock.sent).toEqual(["sub-9999"]);
     } finally { mock.restore(); }
+  }, 30_000);
+
+  it("queues a 23:30 reminder at the 00:00 run, exactly once", async () => {
+    // The hourly cron compares against the chosen time, not just its
+    // hour: a 23:01-23:59 choice used to fall between the 23:00 run
+    // (too early) and the 00:00 run (outside the old +60 window
+    // measured from the hour start) and never fired at all.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-26T00:00:00.000Z"));
+    try {
+      await seedStudents(1, { review: true });
+      await db().prepare("UPDATE push_preferences SET reminder_time = '23:30', due_reported_at = ?")
+        .bind(Date.now()).run();
+      const mock = mockFetch();
+      try {
+        const result = await runPushCron(cronEnv());
+        expect(result.reminders).toBe(1);
+        expect(mock.sent).toEqual([subId(1)]);
+        const rows = await db().prepare("SELECT event_key FROM push_events").all<any>();
+        expect(rows.results).toHaveLength(1);
+        expect(rows.results[0].event_key).toContain("review:user-0001:");
+        // Same hour again: dedupe holds, nothing re-queues or re-sends.
+        const again = await runPushCron(cronEnv());
+        expect(again.reminders).toBe(0);
+        expect(mock.sent).toEqual([subId(1)]);
+      } finally { mock.restore(); }
+    } finally { vi.useRealTimers(); }
+  }, 30_000);
+
+  it("announces an exam brought forward instead of waiting for its old open instant", async () => {
+    const env = cronEnv();
+    const opens = Date.now() + 7 * 24 * 3600 * 1000;
+    await queueExamPublished(env,
+      { examId: "e-forward", title: "ENT final", cohortId: "batch-10", availableFrom: opens });
+    const createdAt = async (key: string) =>
+      (await db().prepare("SELECT created_at FROM push_events WHERE event_key = ?").bind(key).first<any>()).created_at;
+    expect(await createdAt("exam:e-forward")).toBe(opens);
+    // Pushed later still defers to the new open instant.
+    const later = opens + 24 * 3600 * 1000;
+    await syncExamPublished(env,
+      { examId: "e-forward", title: "ENT final", cohortId: "batch-10", availableFrom: later });
+    expect(await createdAt("exam:e-forward")).toBe(later);
+    // Brought forward to already-open: the pending announcement must
+    // become due now, not stay stamped at the original future open
+    // (the fan-out only picks up created_at <= now, so it would have
+    // announced after the exam may already have closed).
+    const before = Date.now();
+    await syncExamPublished(env,
+      { examId: "e-forward", title: "ENT final", cohortId: "batch-10", availableFrom: Date.now() - 3600 * 1000 });
+    const due = await createdAt("exam:e-forward");
+    expect(due).toBeLessThanOrEqual(Date.now());
+    expect(due).toBeGreaterThanOrEqual(before);
+    // An already-old pending event is not revived as fresh by an
+    // edit: the 48h stale-drop honesty is unchanged.
+    const stale = Date.now() - 72 * 3600 * 1000;
+    await db().prepare(
+      "INSERT INTO push_events (event_key, kind, title, body, navigate, cohort_id, created_at) VALUES ('exam:e-old', 'exam', 'New exam published', 'Old', '/', 'batch-10', ?)",
+    ).bind(stale).run();
+    await syncExamPublished(env,
+      { examId: "e-old", title: "Old", cohortId: "batch-10", availableFrom: Date.now() - 3600 * 1000 });
+    expect(await createdAt("exam:e-old")).toBe(stale);
   }, 30_000);
 
   it("drops stale pending events outside the cron gate, sparing an active fan-out", async () => {
