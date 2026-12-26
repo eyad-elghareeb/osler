@@ -69,6 +69,7 @@ export async function aeQuery(env: AeEnv, sql: string): Promise<Row[] | null> {
         method: "POST",
         headers: { authorization: `Bearer ${env.CF_ANALYTICS_TOKEN}`, "content-type": "text/plain" },
         body: finalSql,
+        redirect: "manual",
         signal: controller.signal,
       });
     } finally {

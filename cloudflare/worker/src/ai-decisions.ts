@@ -266,6 +266,7 @@ async function directLegacyCall(ctx: DecisionsCtx, modelId: string): Promise<Res
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": ctx.legacyKey as string },
       body: JSON.stringify({ ...(ctx.body as Record<string, unknown>), model }),
+      redirect: "manual",
       signal: AbortSignal.timeout(90_000),
     });
   } catch {

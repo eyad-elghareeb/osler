@@ -17,6 +17,11 @@ import { GEMINI_ENDPOINTS, geminiEndpointAllowed } from "../ai-policy";
 import indexSource from "../index.ts?raw";
 import decisionsSource from "../ai-decisions.ts?raw";
 import aiWorkerSource from "../../../ai-worker/src/index.ts?raw";
+import qbankAnalysisSource from "../qbank-analysis.ts?raw";
+import cloudflareLiveSource from "../cloudflare-live.ts?raw";
+import cloudflareUsageSource from "../cloudflare-usage.ts?raw";
+import aeAnalyticsSource from "../ae-analytics.ts?raw";
+import questionQualityAeSource from "../question-quality-ae.ts?raw";
 
 describe("webhook dispatch does not follow redirects", () => {
   it("passes redirect: \"manual\" to the hook fetch", () => {
@@ -94,5 +99,26 @@ describe("the Gemini proxy endpoint is an allowlist", () => {
     // A route that reads body.endpoint without the guard is the regression
     // this pins; the fallback keeps a harmless unknown value from 400ing.
     expect(indexSource).toContain("geminiEndpointAllowed(body.endpoint) ? body.endpoint : \"generateContent\"");
+  });
+});
+
+describe("credential-bearing upstream fetches do not follow redirects", () => {
+  // The webhook and email paths already refuse to follow a redirect with a
+  // credential attached; the AI and Cloudflare-token paths did not. A 307/308
+  // from a configured gateway (or a compromised upstream) re-sends the body
+  // and the custom key header to wherever Location points - the vetting of
+  // the first host says nothing about the second. A 3xx now surfaces as the
+  // non-ok answer every caller already handles.
+  it.each([
+    ["gemini proxy + google token exchange", indexSource, 4], // + webhook dispatch and its comment
+    ["decisions grading", decisionsSource, 1],
+    ["qbank analysis", qbankAnalysisSource, 1],
+    ["ai-worker decisions + chat", aiWorkerSource, 2],
+    ["cloudflare live probes", cloudflareLiveSource, 1],
+    ["cloudflare usage", cloudflareUsageSource, 2],
+    ["analytics engine", aeAnalyticsSource, 1],
+    ["question quality analytics", questionQualityAeSource, 1],
+  ])("%s pins redirect: manual on its key-bearing fetch", (_name, source, count) => {
+    expect(source.match(/redirect: "manual"/g)).toHaveLength(count);
   });
 });

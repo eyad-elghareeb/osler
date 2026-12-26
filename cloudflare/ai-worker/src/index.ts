@@ -245,6 +245,7 @@ async function handleDecisions(request: Request, env: AiEnv): Promise<Response> 
         method: "POST",
         headers: { "content-type": "application/json", "x-goog-api-key": key },
         body: JSON.stringify({ ...body.body, model: entry.model }),
+        redirect: "manual",
         signal: AbortSignal.timeout(90_000),
       });
     } catch (error) {
@@ -534,6 +535,7 @@ async function attemptTarget(
         method: "POST",
         headers,
         body: JSON.stringify(upstream.body),
+        redirect: "manual",
         signal: AbortSignal.timeout(90_000),
       });
     } catch (error) {
