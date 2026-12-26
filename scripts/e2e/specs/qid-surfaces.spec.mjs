@@ -332,7 +332,11 @@ export const qidSurfacesSpec = {
         const deadline = Date.now() + 20_000;
         while (Date.now() < deadline) {
           text = (await panel.innerText()).replace(/\s+/g, " ");
-          if (/1042/.test(text)) break;
+          // Both labels, not the bare number: the empty state echoes the
+          // query (No results for "1042") while the remote search is still
+          // out, and breaking on that read a working search as broken
+          // (CI 160419184023). Poll until the hits themselves land.
+          if (/Question\s*1042/i.test(text) && /Ticket\s*1042/i.test(text)) break;
           await page.waitForTimeout(400);
         }
         if (!/Question\s*1042/i.test(text)) {

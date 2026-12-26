@@ -249,11 +249,11 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   const scaleRef = React.useRef(1);
   scaleRef.current = scale;
   const firstPageWidth = React.useRef<number>(0);
-  // Read once, when the pages first lay out: the prop says where the document
-  // starts, it is not a page the reader keeps jumping back to.
-  const goToPageRef = React.useRef<(page: number, behavior?: ScrollBehavior) => void>(() => {});
-  const startPageRef = React.useRef(startPage);
-  startPageRef.current = startPage;
+  // Applied once per document, when the pages first lay out: the prop says
+  // where the document starts, it is not a page the reader keeps jumping
+  // back to. Keyed by url+page so a new document (or a late-arriving prop)
+  // still lands on its page, and scrolling away is never undone.
+  const startPageApplied = React.useRef<string | null>(null);
 
   // The pens are preferences, not records: they load once, and they are written
   // back only after that load, so a first visit cannot overwrite what is stored
@@ -578,12 +578,6 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
           await walk(items, 0);
           if (!cancelled) setOutline(flat);
         }).catch(() => {});
-        const wanted = startPageRef.current ?? 0;
-        if (wanted > 1 && wanted <= pdf.numPages) {
-          requestAnimationFrame(() => {
-            if (!cancelled) goToPageRef.current(wanted, "auto");
-          });
-        }
       } catch (error) {
         if (!cancelled) {
           console.error("[osler/pdf-reader] could not open the document", error);
@@ -1041,11 +1035,37 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   const goToPage = React.useCallback((target: number, behavior: ScrollBehavior = "smooth") => {
     const container = containerRef.current;
     const el = pageEls.current.get(target);
-    if (!container || !el) return;
+    if (!container || !el) return false;
     container.scrollTo({ top: Math.max(0, el.offsetTop - 6), behavior });
     setPage(target);
+    return true;
   }, []);
-  goToPageRef.current = goToPage;
+
+  // Land on the deep-linked page once the column exists. This used to be a
+  // single requestAnimationFrame fired from the boot promise, before React
+  // had necessarily committed the page elements: goToPage found no element,
+  // returned silently, and the document stayed on page 1 for good (CI
+  // 160396464576, reader mounted showing "1 of 2" for a page=2 link). An
+  // effect runs after the commit that mounts the pages, and the retry only
+  // ends when the jump has actually happened.
+  React.useEffect(() => {
+    if (status !== "ready" || !startPage || startPage <= 1 || startPage > pageCount) return;
+    const key = `${url}#${startPage}`;
+    if (startPageApplied.current === key) return;
+    let frame: number | null = null;
+    let attempts = 0;
+    const attempt = () => {
+      frame = null;
+      if (goToPage(startPage, "auto")) {
+        startPageApplied.current = key;
+        return;
+      }
+      attempts += 1;
+      if (attempts < 120) frame = requestAnimationFrame(attempt);
+    };
+    frame = requestAnimationFrame(attempt);
+    return () => { if (frame !== null) cancelAnimationFrame(frame); };
+  }, [status, pageSizes, pageCount, startPage, url, goToPage]);
 
   // Zoom around a point: the content under the fingers (or the cursor, or
   // the centre) stays under them. The scale state re-lays the column out;

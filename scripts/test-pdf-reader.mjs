@@ -98,6 +98,8 @@ const importers = walk("src").filter(
 eq(importers, [], "nothing else in the app imports pdf.js");
 
 ok(/IntersectionObserver/.test(reader), "pages rasterise only near the viewport (virtualised column)");
+ok(/startPageApplied/.test(reader) && /goToPage\(startPage, "auto"\)/.test(reader),
+  "the deep-linked start page is applied from an effect after the pages mount, not one boot-time frame that can miss them");
 ok(/gesturechange/.test(reader) && /ctrlKey/.test(reader), "pinch and ctrl-wheel zoom are handled by the reader");
 ok(/TextLayer/.test(reader), "each rendered page carries a text layer for selection and marker");
 ok(!/embedpdf/i.test(reader), "no EmbedPDF anywhere in the reader");
