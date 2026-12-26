@@ -3168,7 +3168,15 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     }
     await ctx.auditLog(env, session.user.id, "exam_update", examId, { title, releaseAt: config.values.releaseAt, notifyEmail: config.values.notifyEmail, folderId: body.folderId !== undefined ? folderId : undefined, cohortId: body.cohortId !== undefined ? cohort.value : undefined }, log);
     if (!onlyFolder) {
-      await syncExamPublished(env, { examId, title, cohortId: cohort.value, availableFrom: config.values.availableFrom as number | null });
+      // Editing a closed/converted exam must not announce it: sync
+      // would queue a fresh announcement for an exam students cannot
+      // start. Dropping also tombstones any announcement still
+      // pending from before the close.
+      if (exam.status === "closed" || exam.status === "converted") {
+        await dropExamPublished(env, examId);
+      } else {
+        await syncExamPublished(env, { examId, title, cohortId: cohort.value, availableFrom: config.values.availableFrom as number | null });
+      }
     }
     const updated = await getExam(ctx, examId);
     return json({ exam: adminExamPublic(updated, null) }, 200, origin, log);
@@ -3410,6 +3418,9 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     clearExamAssetAccessCache();
     await db.prepare("DELETE FROM exam_question_stats WHERE exam_id = ?").bind(examId).run();
     await db.prepare("DELETE FROM exams WHERE id = ?").bind(examId).run();
+    // Like close/convert: a deleted exam must not still be announced
+    // as newly published by a pending (or in-flight) fan-out.
+    await dropExamPublished(env, examId);
     await ctx.auditLog(env, session.user.id, "exam_delete", examId, { title: exam.title }, log);
     return json({ ok: true }, 200, origin, log);
   }
