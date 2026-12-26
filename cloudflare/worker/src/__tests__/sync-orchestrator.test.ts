@@ -89,15 +89,65 @@ describe("sync orchestrator: packing", () => {
   });
 
   it("marks segment rows beyond the new layout for deletion", () => {
-    const { segments, deleteKinds } = packKindSegments("qbank", { a: { v: 1 } }, 4);
+    const { segments, deleteKinds } = packKindSegments("qbank", { a: { v: 1 } }, ["qbank:1", "qbank:2", "qbank:3", "qbank:4"]);
     expect(segments.map((s) => s.kind)).toEqual(["qbank:1"]);
     expect(deleteKinds).toEqual(["qbank:2", "qbank:3", "qbank:4"]);
   });
 
   it("returns no segments for an emptied kind and deletes all existing rows", () => {
-    const { segments, deleteKinds } = packKindSegments("qbank", {}, 2);
+    const { segments, deleteKinds } = packKindSegments("qbank", {}, ["qbank:1", "qbank:2"]);
     expect(segments).toHaveLength(0);
     expect(deleteKinds).toEqual(["qbank:1", "qbank:2"]);
+  });
+
+  it("deletes a gapped zombie segment by its actual row name, not by count", () => {
+    // notes:3 with no notes:1/notes:2 is ONE existing segment row, so a count
+    // said "delete notes:1" and the zombie survived every re-pack — while the
+    // read predicate (kind = 'notes' OR kind LIKE 'notes:%') kept serving its
+    // records on every pull, resurrecting them after each shrink.
+    const { segments, deleteKinds } = packKindSegments("notes", { a: { v: 1 } }, ["notes", "notes:3"]);
+    expect(segments.map((s) => s.kind)).toEqual(["notes"]);
+    expect(deleteKinds).toEqual(["notes:3"]);
+    // Same gap on a numbered-row kind: rows 1 and 3, new layout is row 1
+    // alone, so row 3 goes — not the nonexistent row 2 a count would name.
+    const qbank = packKindSegments("qbank", { a: { v: 1 } }, ["qbank:1", "qbank:3"]);
+    expect(qbank.segments.map((s) => s.kind)).toEqual(["qbank:1"]);
+    expect(qbank.deleteKinds).toEqual(["qbank:3"]);
+  });
+
+  it("deletes malformed sibling rows the read predicate would serve", () => {
+    // Every name the read SQL matches (kind = 'notes' OR kind LIKE 'notes:%',
+    // and SQLite LIKE is ASCII case-insensitive) must leave with the re-pack
+    // unless it is part of the new layout — including names splitSegmentKind
+    // rejects, which the old count never even saw. Rows of other kinds, and
+    // kinds that merely share a prefix, are not this kind's to delete.
+    const existing = [
+      "notes",
+      "notes:abc",
+      "notes:0",
+      "notes:01",
+      "notes:",
+      "notes:2:extra",
+      "NOTES:3",
+      "notes2:1",
+      "notes-extra",
+      "flashcards:9",
+    ];
+    const { segments, deleteKinds } = packKindSegments("notes", { a: { v: 1 } }, existing);
+    expect(segments.map((s) => s.kind)).toEqual(["notes"]);
+    expect(deleteKinds).toEqual(["notes:abc", "notes:0", "notes:01", "notes:", "notes:2:extra", "NOTES:3"]);
+  });
+
+  it("deletes the legacy plain row when the new layout is numbered", () => {
+    const { segments, deleteKinds } = packKindSegments("qbank", { a: { v: 1 } }, ["qbank", "qbank:1"]);
+    expect(segments.map((s) => s.kind)).toEqual(["qbank:1"]);
+    expect(deleteKinds).toEqual(["qbank"]);
+  });
+
+  it("empties every row the read predicate matches, plain and malformed alike", () => {
+    const { segments, deleteKinds } = packKindSegments("notes", {}, ["notes", "notes:3", "notes:abc", "qbank:1"]);
+    expect(segments).toHaveLength(0);
+    expect(deleteKinds).toEqual(["notes", "notes:3", "notes:abc"]);
   });
 });
 
@@ -159,7 +209,7 @@ describe("sync orchestrator: annotations past the document ceiling", () => {
   });
 
   it("deletes the numbered rows when a document shrinks back to one segment", () => {
-    const { segments, deleteKinds } = packKindSegments("annotations", { "chapter-1.pdf#ink#1#s1": stroke(1) }, 3);
+    const { segments, deleteKinds } = packKindSegments("annotations", { "chapter-1.pdf#ink#1#s1": stroke(1) }, ["annotations:1", "annotations:2", "annotations:3"]);
     expect(segments.map((s) => s.kind)).toEqual(["annotations"]);
     expect(deleteKinds).toEqual(["annotations:1", "annotations:2", "annotations:3"]);
   });

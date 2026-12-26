@@ -129,6 +129,17 @@ export function kindRowPredicate(kind: string): { sql: string; binds: string[] }
     : { sql: "kind = ?", binds: [kind] };
 }
 
+/** The same predicate as kindRowPredicate, evaluated on a row name already
+ *  in hand: the plain row, or any `base:` sibling. The sibling test mirrors
+ *  SQLite's LIKE, which is ASCII case-insensitive — `NOTES:3` is served by
+ *  a notes read, so it is a notes row for cleanup purposes too, while the
+ *  plain-row equality stays exact, as `kind = ?` is. Malformed suffixes
+ *  (`notes:abc`, `notes:0`, `notes:`) match on purpose: the read serves
+ *  them, so a re-pack that cannot name them can never delete them. */
+export function isKindRowName(base: string, rowKind: string): boolean {
+  return rowKind === base || rowKind.toLowerCase().startsWith(`${base.toLowerCase()}${SEGMENT_SEPARATOR}`);
+}
+
 /** Several kinds in one scan (the content-analytics rollup reads qbank and
  *  flashcards together). ORs the per-kind predicates and wraps the whole
  *  thing, so the caller can append `AND ...` without precedence surprises. */
@@ -149,14 +160,21 @@ export interface KindSegment {
  *  moves on to segment 2, and so on — a lone oversized record forms its own
  *  segment and is rejected later by the caller's stored-size guard.
  *
- *  `existingSegmentCount` is how many segment rows the kind currently has:
- *  any beyond the new layout are returned in `deleteKinds` so a shrinking
- *  kind does not leave stale segments behind. The caller also deletes the
- *  pre-segmentation plain `<base>` row on the first segmented write. */
+ *  `existingRowKinds` names the rows the user currently has (any kinds —
+ *  only this kind's are considered). Every existing row the read predicate
+ *  would serve for this kind (see isKindRowName) that is not part of the
+ *  new layout comes back in `deleteKinds`, by its actual name. Counting
+ *  rows instead assumed the segments were contiguous from 1: a gapped
+ *  `notes:3` zombie counted as one row, so the cleanup deleted the
+ *  nonexistent `notes:1` and the zombie — still served by every read —
+ *  resurrected its records after each re-pack, and a malformed sibling
+ *  (`notes:abc`) was never counted at all. The pre-segmentation plain
+ *  `<base>` row is covered by the same rule: it is deleted exactly when
+ *  the new layout is numbered, and kept when it IS the layout. */
 export function packKindSegments(
   base: string,
   records: Record<string, unknown>,
-  existingSegmentCount = 0,
+  existingRowKinds: readonly string[] = [],
 ): { segments: KindSegment[]; deleteKinds: string[] } {
   const encoder = new TextEncoder();
   const segments: KindSegment[] = [];
@@ -180,17 +198,18 @@ export function packKindSegments(
     currentBytes += bytes;
   }
   flush();
-  const deleteKinds: string[] = [];
   if (segments.length === 1 && PLAIN_ROW_WHILE_SINGLE.has(base)) {
     // One segment's worth of records is the plain document again: same row, no
     // numbered sibling, so a light page is stored exactly as it was before the
     // kind was segmented. Any numbered rows an earlier, denser document left
-    // behind are deleted, or they would serve a stale copy and be counted
-    // twice against the user's quota.
-    for (let n = 1; n <= existingSegmentCount; n++) deleteKinds.push(segmentKind(base, n));
-    return { segments: [{ ...segments[0], kind: base }], deleteKinds };
+    // behind are deleted below, or they would serve a stale copy and be
+    // counted twice against the user's quota.
+    segments[0] = { ...segments[0], kind: base };
   }
-  for (let n = segments.length + 1; n <= existingSegmentCount; n++) deleteKinds.push(segmentKind(base, n));
+  const keptKinds = new Set(segments.map((segment) => segment.kind));
+  const deleteKinds = [...new Set(existingRowKinds)].filter(
+    (rowKind) => isKindRowName(base, rowKind) && !keptKinds.has(rowKind),
+  );
   return { segments, deleteKinds };
 }
 
