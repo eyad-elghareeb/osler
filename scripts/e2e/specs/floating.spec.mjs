@@ -10,9 +10,12 @@
  * The defect was reported at 820 and was never an 820 problem, which is why
  * both widths are measured here.
  *
- * The two surfaces are reached through the app's own paths, not test hooks:
- * the report dialog's validation toast (the achievement toast rides the same
- * viewport) and the chord prefix that shows the shortcut hint.
+ * The toast is reached through the app's own path, not a test hook: the
+ * report dialog's validation toast (the achievement toast rides the same
+ * viewport, and the shortcut hint rides the same --osler-float-bottom
+ * offset). The hint itself is gated while a session is immersive, so
+ * this flow asserts that gate on the exam screen instead of measuring
+ * a surface the product deliberately withholds there.
  *
  * The session is seeded into the app's own storage rather than started from a
  * fixture pack: this flow is about where a surface comes to rest on a live quiz
@@ -200,7 +203,7 @@ export const floatingSpec = {
   role: "student",
   flows: [
     {
-      name: "toasts and the shortcut hint rest above the pinned action bar",
+      name: "toasts rest above the pinned action bar and shortcuts stay gated in the exam",
       covers: ["/qbank"],
       route: "/qbank",
       viewport: { width: 820, height: 1000 },
@@ -286,30 +289,33 @@ export const floatingSpec = {
         await dialog.getByRole("button", { name: /cancel|إلغاء/i }).first().click();
         await dialog.waitFor({ state: "detached", timeout: 10_000 }).catch(() => {});
 
+        // The shortcut hint rides the same --osler-float-bottom offset
+        // the toast just proved, but it cannot be measured here any
+        // more: global shortcuts are gated while a session is immersive
+        // (exam integrity), so the chord prefix must produce no hint
+        // and no navigation on this screen. Assert that gate instead
+        // of waiting for a surface the product deliberately withholds.
         for (const width of [820, 1280]) {
           await page.setViewportSize({ width, height: 1000 });
           const bar = await pinnedBar(page);
           if (!bar) throw new Error(`no pinned action bar on the bottom edge at ${width}`);
-          // The hint: the first key of a chord shows the half-typed prefix.
+          const before = page.url();
           await page.keyboard.press("g");
+          await page.waitForTimeout(600);
           const hint = page.locator('[role="status"] kbd').first();
-          await hint.waitFor({ timeout: 10_000 });
-          const hintBox = await boxOf(hint);
-          await page.keyboard.press("Escape");
-          if (hintBox.bottom > bar.top) {
-            throw new Error(
-              `hint covers the pinned action bar at ${width}: hint ${hintBox.top}-${hintBox.bottom}, ` +
-                `bar top ${bar.top}, overlap ${hintBox.bottom - bar.top}px`,
-            );
+          if (await hint.count()) {
+            throw new Error(`the shortcut hint appeared inside a timed exam at ${width}: global shortcuts must stay gated while immersive`);
+          }
+          if (page.url() !== before) {
+            throw new Error(`a shortcut chord navigated away from the timed exam at ${width}: ${before} -> ${page.url()}`);
           }
           const entry = measured.get(width);
-          entry.hintBox = hintBox;
           entry.bar = bar;
         }
         return [820, 1280]
           .map((width) => {
-            const { toastBox, hintBox, bar } = measured.get(width);
-            return `${width}: toast ${toastBox.top}-${toastBox.bottom}, hint ${hintBox.top}-${hintBox.bottom}, bar top ${bar.top}`;
+            const { toastBox, bar } = measured.get(width);
+            return `${width}: toast ${toastBox.top}-${toastBox.bottom}, bar top ${bar.top}, hint gated`;
           })
           .join("; ");
       },
