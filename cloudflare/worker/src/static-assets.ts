@@ -28,8 +28,11 @@
  *    does not exist gets that page with a 404 status, while API and XHR
  *    misses keep the JSON body the client already understands.
  *
- * All three are no-ops when `ASSETS` is not bound, so an instance that still
- * hosts the frontend on Pages behaves exactly as before.
+ * The first two are no-ops when `ASSETS` is not bound. The 404 is not: a
+ * navigation that reached the Worker matched no page wherever the frontend
+ * is hosted, so without an asset store it still answers the inline page
+ * below rather than falling into the auth gate's JSON 401 — a mistyped URL
+ * is not a sign-in problem.
  */
 
 /**
@@ -172,24 +175,25 @@ const INLINE_NOT_FOUND_HTML = `<!doctype html>
  */
 export async function serveNotFoundPage(request: Request, env: StaticAssetEnv): Promise<Response | null> {
   if (request.method !== "GET" && request.method !== "HEAD") return null;
-  if (!env.ASSETS) return null;
   const url = new URL(request.url);
   if (url.pathname === "/v1" || url.pathname.startsWith("/v1/")) return null;
   const accept = request.headers.get("accept") ?? "";
   if (!accept.includes("text/html")) return null;
-  for (const candidate of NOT_FOUND_PAGE_CANDIDATES) {
-    const asset = await env.ASSETS.fetch(new Request(new URL(candidate, url.origin).toString(), request));
+  const assets = env.ASSETS;
+  for (const candidate of assets ? NOT_FOUND_PAGE_CANDIDATES : []) {
+    if (!assets) break;
+    const asset = await assets.fetch(new Request(new URL(candidate, url.origin).toString(), request));
     if (!asset.ok) continue;
     const headers = new Headers(asset.headers);
     // A 404 must never be cached: the same path can start existing on the next
     // deploy.
     headers.set("cache-control", "no-store");
-    return new Response(asset.body, { status: 404, headers });
+    return new Response(request.method === "HEAD" ? null : asset.body, { status: 404, headers });
   }
   // The export has no readable 404 page (a deploy without a build, or an asset
   // layer that renames it). A navigation still gets HTML with a 404 status
   // rather than a JSON body a browser would render as text.
-  return new Response(INLINE_NOT_FOUND_HTML, {
+  return new Response(request.method === "HEAD" ? null : INLINE_NOT_FOUND_HTML, {
     status: 404,
     headers: {
       "content-type": "text/html; charset=utf-8",
