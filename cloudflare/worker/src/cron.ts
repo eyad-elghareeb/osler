@@ -20,7 +20,7 @@ import { sweepExpiredExamAttempts } from "./exams";
 import { DAILY_ROLLUP_CRON, publishContentObject, unpublishContentObject } from "./content";
 import { auditLog } from "./audit";
 import { reconcileAccountDeletions } from "./account-deletion-complete";
-import { utcDateString } from "./shared/daily";
+import { reconcileAiAggregateCounters, utcDateString } from "./shared/daily";
 import { planLimits } from "./plan-limits";
 import { UPLOAD_EXPIRY_MS } from "./upload-multipart";
 import { LOGIN_LOCKOUT_MS } from "./rate-limit";
@@ -430,6 +430,9 @@ export async function cleanupStale(env: Env, scheduledTime: number, _log?: Logge
       .bind(now() - 30 * 24 * 60 * 60 * 1000, planLimits().pruneRowsPerRun)
       .run()
       .catch(() => undefined);
+    // Aggregate AI counters: reconcile closed days (phase B1; reads still
+    // prefix-scan until B2 deploys after this has run).
+    await reconcileAiAggregateCounters(env, scheduledTime);
     log.info("cleanupStale completed");
   } catch (error: any) {
     log.error("cleanupStale failed", { error: error.message });

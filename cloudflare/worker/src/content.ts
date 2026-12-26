@@ -1015,7 +1015,7 @@ async function fanOutManifestToSemesters(env: Env, category: string, ledger?: Op
   // most of cap 40 before fan-out, and sharing that ledger skipped every
   // semester. Bounded by the wall, charged back to the caller after.
   const wall = ledger && ledger.cap > 40 ? ledger.cap : 50;
-  const log: OpLedger = { used: 0, cap: Math.max(0, Math.min(ledger?.cap ?? 40, wall - (ledger?.used ?? 0))) };
+  const log: OpLedger = { used: 0, cap: Math.max(0, Math.min(ledger?.cap ?? 40, wall - (ledger?.used ?? 0) - 10)) }; // -10: caller tail (bump/put/propagate/sync/audit)
   const reserve = opReserve(log.cap);
   log.used += 1; // semesters query
   // Rotate the starting semester hourly so a tight budget does not

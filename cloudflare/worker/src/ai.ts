@@ -80,6 +80,7 @@ import {
   type Funding,
 } from "./ai-policy";
 import type { RateLimitBucket } from "./rate-buckets";
+import { AI_AGG_COST_COUNTER, AI_AGG_TOKENS_COUNTER, AI_AGG_VOICE_COUNTER } from "./shared/daily";
 
 export interface AiRouteCtx {
   request: Request;
@@ -713,14 +714,14 @@ export function recordUsage(ctx: Pick<AiRouteCtx, "env" | "bumpDailyCounter" | "
   ];
   if (tokens > 0) {
     entries.push([tokenCounter(funding, userId), tokens]);
-    if (funding === "instance") entries.push(["ai_agg_tokens_inst", tokens]);
+    if (funding === "instance") entries.push([AI_AGG_TOKENS_COUNTER, tokens]);
   }
   if (funding === "instance" && micros > 0) {
     entries.push([costCounter(userId), micros]);
     // Aggregate total (phase A dual-write): name sits OUTSIDE the
     // `ai_cost_micros_inst:` prefix range so the current prefix scan never
     // double-counts it. Reads switch after backfill + next UTC day.
-    entries.push(["ai_agg_cost_micros_inst", micros]);
+    entries.push([AI_AGG_COST_COUNTER, micros]);
   }
   ctx.waitUntil(bumpCounters(ctx, entries).catch(() => undefined));
 }
@@ -751,7 +752,7 @@ export function recordVoiceUsage(
   if (usage.durationMs > 0) entries.push([counters.calls, 1], [counters.ms, Math.floor(usage.durationMs)]);
   if (micros > 0) {
     entries.push([counters.micros, micros]);
-    if (funding === "instance") entries.push(["ai_agg_voice_micros_inst", micros]);
+    if (funding === "instance") entries.push([AI_AGG_VOICE_COUNTER, micros]);
   }
   if (!entries.length) return;
   ctx.waitUntil(bumpCounters(ctx, entries).catch(() => undefined));

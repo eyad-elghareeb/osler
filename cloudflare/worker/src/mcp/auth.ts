@@ -114,14 +114,15 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
   const raw = bearerToken(request);
   if (!raw || !raw.startsWith(TOKEN_PREFIX)) return null;
   const tokenHash = await sha256B64Url(raw);
-  const lookup = (withMembership: boolean) =>
+  const lookup = (withMembership: boolean, withDeletionGuard = true) =>
     env.DB.prepare(
       "SELECT t.id AS token_id, t.scopes, t.expires_at, t.revoked_at, u.id, u.username, u.display_name, u.role, u.cohort_id, u.sync_shard," +
         " (SELECT group_concat(scope) FROM user_scopes WHERE user_id = u.id) AS _scopes" +
         (withMembership
           ? ", (SELECT cohort_id FROM user_cohorts WHERE user_id = u.id AND left_at IS NULL ORDER BY is_primary DESC LIMIT 1) AS membership_cohort_id"
           : "") +
-        " FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?",
+        " FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?" +
+        (withDeletionGuard ? " AND NOT EXISTS (SELECT 1 FROM account_deletion_intents d WHERE d.user_id = u.id)" : ""),
     )
       .bind(tokenHash)
       .first<any>();
@@ -133,7 +134,12 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
     // the legacy column is then the only cohort there is. Any other failure
     // propagates — a broken read must not demote a token to invalid.
     if (!/no such (table|column)/i.test(String(error))) throw error;
-    row = await lookup(false);
+    try {
+      row = await lookup(false);
+    } catch (error2) {
+      if (!/no such table: account_deletion_intents/i.test(String(error2))) throw error2;
+      row = await lookup(false, false);
+    }
   }
   if (!row) return null;
   const t = nowMs();

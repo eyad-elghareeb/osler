@@ -183,3 +183,57 @@ export function dailyCounterBumpStmt(env: Env, name: string, delta: number, atMs
     "INSERT INTO daily_counters (name, day, n) VALUES (?, ?, ?) ON CONFLICT(name, day) DO UPDATE SET n = n + excluded.n"
   ).bind(name, utcDateString(atMs ?? now()), delta);
 }
+
+/** Aggregate AI counters (phase A dual-write, phase B reconcile+reads).
+ *  Names sit OUTSIDE the per-user prefix ranges so prefix scans never
+ *  double-count them. */
+export const AI_AGG_COST_COUNTER = "ai_agg_cost_micros_inst";
+export const AI_AGG_TOKENS_COUNTER = "ai_agg_tokens_inst";
+export const AI_AGG_VOICE_COUNTER = "ai_agg_voice_micros_inst";
+export const AI_AGGREGATE_COUNTERS: ReadonlyArray<{ name: string; prefix: string }> = [
+  { name: AI_AGG_COST_COUNTER, prefix: "ai_cost_micros_inst:" },
+  { name: AI_AGG_TOKENS_COUNTER, prefix: "ai_tokens_inst:" },
+  { name: AI_AGG_VOICE_COUNTER, prefix: "ai_voice_micros_inst:" },
+];
+
+/** Phase B1: reconcile closed days' aggregate rows from the per-user
+ *  truth. Today is never touched (dual-write owns it; old isolates during
+ *  rollout write per-user only). Marker in analytics_job_state makes the
+ *  steady state one read/hour and ~6 writes/day; first run backfills 40
+ *  closed days. Self-healing for version-skipping instances. Reads switch
+ *  to aggregates only in B2, after this has run on an instance. */
+export async function reconcileAiAggregateCounters(
+  env: Env,
+  atMs: number = now(),
+): Promise<{ fromDay: string; toDay: string } | null> {
+  try {
+    const db = telemetryDb(env);
+    const yesterday = utcDateString(atMs - 86_400_000);
+    const floor = utcDateString(atMs - 40 * 86_400_000);
+    const markerRow = await db.prepare("SELECT value FROM analytics_job_state WHERE name = ?")
+      .bind("ai_agg_reconcile").first<{ value: string }>().catch(() => null);
+    const marker = markerRow?.value && /^\d{4}-\d{2}-\d{2}$/.test(markerRow.value) && markerRow.value <= yesterday
+      ? markerRow.value : null;
+    let fromDay = floor;
+    if (marker) {
+      const next = utcDateString(Date.parse(`${marker}T00:00:00Z`) + 86_400_000);
+      fromDay = next > floor ? next : floor;
+    }
+    if (fromDay > yesterday) return null;
+    const statements = [
+      db.prepare("DELETE FROM daily_counters WHERE name IN (?, ?, ?) AND day >= ? AND day <= ?")
+        .bind(AI_AGG_COST_COUNTER, AI_AGG_TOKENS_COUNTER, AI_AGG_VOICE_COUNTER, fromDay, yesterday),
+      ...AI_AGGREGATE_COUNTERS.map(({ name, prefix }) =>
+        db.prepare(
+          "INSERT INTO daily_counters (name, day, n) SELECT ?, day, SUM(n) FROM daily_counters WHERE name >= ? AND name < ? AND day >= ? AND day <= ? GROUP BY day ON CONFLICT(name, day) DO UPDATE SET n = excluded.n",
+        ).bind(name, prefix, `${prefix}\uffff`, fromDay, yesterday)),
+      db.prepare("INSERT INTO analytics_job_state (name, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
+        .bind("ai_agg_reconcile", yesterday, atMs),
+    ];
+    await db.batch(statements);
+    return { fromDay, toDay: yesterday };
+  } catch (error) {
+    console.error("ai aggregate reconcile failed", error);
+    return null;
+  }
+}

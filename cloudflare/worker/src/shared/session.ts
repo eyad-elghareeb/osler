@@ -99,7 +99,7 @@ async function resolveUser(request: Request, env: Env, ctx?: ExecutionContext): 
       // that would demote a content admin for one request.
       if (withScopes && isMissingScopeTable(error)) { withScopes = false; continue; }
       if (withActiveCohort && isMissingActiveCohort(error)) { withActiveCohort = false; continue; }
-      if (withDeletionGuard && /account_deletion_intents/.test(String((error as any)?.message ?? error))) { withDeletionGuard = false; continue; }
+      if (withDeletionGuard && /no such table: account_deletion_intents/i.test(String((error as any)?.message ?? error))) { withDeletionGuard = false; continue; }
       throw error;
     }
   }
