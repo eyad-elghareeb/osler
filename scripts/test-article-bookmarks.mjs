@@ -55,6 +55,29 @@ eq(readded, ["a/one.md"], "a re-add outranks the earlier removal");
 const entry = readBookmarkState()["a/one.md"];
 if (!(entry.a > (entry.d ?? 0))) failures.push("the re-add must read as live again");
 
+// A re-add must outrank the removal it revives even when this device's clock
+// is behind the device that removed it (or both land in the same
+// millisecond): dropping `d` reads live locally, but the next max-merge with
+// any replica still holding that removal kills the bookmark again.
+store.clear();
+const removedAt = Date.now() + 60_000; // removal stamped by a faster clock
+store.set(ARTICLE_BOOKMARKS_KEY, JSON.stringify({ "skew.md": { a: removedAt - 1000, d: removedAt } }));
+eq(articleBookmarks.toggle("skew.md"), ["skew.md"], "re-adding after a future-stamped removal reads live");
+const skewEntry = readBookmarkState()["skew.md"];
+if (!(skewEntry.a > (skewEntry.d ?? 0))) failures.push("the re-add counter must step past the removal it revives");
+articleBookmarks.merge({ "skew.md": { a: removedAt - 1000, d: removedAt } });
+eq(articleBookmarks.live(), ["skew.md"], "merging the old removal back does not kill the re-add");
+
+// Symmetrically, a removal must step past a future-stamped add.
+store.clear();
+const addedAt = Date.now() + 60_000;
+store.set(ARTICLE_BOOKMARKS_KEY, JSON.stringify({ "skew2.md": { a: addedAt } }));
+eq(articleBookmarks.toggle("skew2.md"), [], "removing a future-stamped add reads dead");
+const skew2Entry = readBookmarkState()["skew2.md"];
+if (!((skew2Entry.d ?? 0) > skew2Entry.a)) failures.push("the removal counter must step past the add it removes");
+articleBookmarks.merge({ "skew2.md": { a: addedAt } });
+eq(articleBookmarks.live(), [], "merging the old add back does not resurrect the removal");
+
 // merge takes the max of each counter, and reports whether it changed anything
 store.clear();
 articleBookmarks.toggle("keep.md"); // local add

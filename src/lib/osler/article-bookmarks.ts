@@ -72,10 +72,20 @@ export const articleBookmarks = {
   toggle(path: string): string[] {
     const state = readBookmarkState();
     const entry = state[path];
+    // Both counters are wall-clock stamps and an entry is live only when
+    // `a > d`, so a plain `Date.now()` loses to the counter it must outrank
+    // whenever this device's clock is behind the one that stamped it — or
+    // both land in the same millisecond. Dropping `d` on a re-add reads live
+    // here, but the next max-merge with a replica still holding that removal
+    // kills the bookmark again. Keep each counter strictly ahead of the
+    // other one, the same rule video-watch and video-progress already apply.
     if (!entry || entry.a <= (entry.d ?? 0)) {
-      state[path] = { a: Date.now() };
+      state[path] = {
+        a: Math.max(Date.now(), (entry?.d ?? 0) + 1),
+        ...(entry?.d ? { d: entry.d } : {}),
+      };
     } else {
-      state[path] = { a: entry.a, d: Date.now() };
+      state[path] = { a: entry.a, d: Math.max(Date.now(), entry.a + 1) };
     }
     writeBookmarkState(state);
     return liveBookmarkPaths(state);
