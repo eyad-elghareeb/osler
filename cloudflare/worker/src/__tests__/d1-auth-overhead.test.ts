@@ -77,6 +77,9 @@ beforeAll(async () => {
   await db.prepare(`CREATE TABLE IF NOT EXISTS staff_grants (
     user_id TEXT NOT NULL, cohort_id TEXT, role TEXT, revoked_at INTEGER
   )`).run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS account_deletion_intents (
+    user_id TEXT PRIMARY KEY, created_at INTEGER
+  )`).run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS user_semesters (
     user_id TEXT NOT NULL, semester_id TEXT NOT NULL, joined_at INTEGER, left_at INTEGER
   )`).run();

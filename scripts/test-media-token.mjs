@@ -44,6 +44,9 @@ export function withGuestCredential(url) {
 // the scoped claim rules are pinned by test:cohort-identity against the real
 // module.
 export function credentialCoversScope() { return true; }
+export function isContentApiUrl(url) {
+  try { return new URL(url).origin === new URL("${API}").origin; } catch { return false; }
+}
 `,
 );
 
@@ -124,7 +127,7 @@ check("a token inside its last 30 seconds is not offered for a new mint", mediaT
 const warmBundle = path.join(out, "media-token-warm.cjs");
 copyFileSync(bundle, warmBundle);
 const listeners = [];
-globalThis.window = { addEventListener: (...args) => listeners.push(args) };
+globalThis.window = { addEventListener: (...args) => listeners.push(args), location: { origin: API, pathname: "/" } };
 globalThis.document = { addEventListener: () => {}, visibilityState: "visible" };
 let warmMints = 0;
 globalThis.fetch = async () => {

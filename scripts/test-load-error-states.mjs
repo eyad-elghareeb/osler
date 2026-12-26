@@ -163,7 +163,10 @@ check(
   /catch \{\s*setSaveFailed\(true\);\s*\} finally \{\s*setSaving\(false\);/.test(noteDraft),
   "note autosave must clear the spinner on the failure path too",
 );
-check(/\.catch\(\(\) => setSaveFailed\(true\)\)/.test(noteDraft), "flushSave must not drop a rejected write");
+check(
+  /const flushSave[\s\S]{0,900}await notesStore\.save\(note\);[\s\S]{0,200}catch \{\s*setSaveFailed\(true\);\s*return false;/.test(noteDraft),
+  "flushSave must not drop a rejected write",
+);
 check(
   /retrySave[\s\S]{0,400}notesStore\.save\(note\)/.test(noteDraft),
   "the retry must re-run the write, not the load",

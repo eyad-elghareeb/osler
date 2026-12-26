@@ -1,5 +1,10 @@
 #!/usr/bin/env node
-/** Folder-upload preview plan: duplicate decisions must be explicit. */
+/** Folder-upload preview plan: duplicate decisions must be explicit.
+ * CLAIM: runs: the upload-plan helpers from
+ * src/components/osler/admin/content-studio/upload-plan.ts, bundled and
+ * executed on the path/duplicate cases below. */
+const CLAIM = "runs: the upload-plan helpers from src/components/osler/admin/content-studio/upload-plan.ts, bundled and executed on the path/duplicate cases below";
+void CLAIM;
 import { createRequire } from "node:module";
 import { runNpx } from "./lib/npx.mjs";
 

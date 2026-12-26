@@ -1,5 +1,9 @@
 #!/usr/bin/env node
-/** Daily study plan mix: slices sum to the session, exam pressure is honest. */
+/** Daily study plan mix: slices sum to the session, exam pressure is honest.
+ * CLAIM: runs: buildStudyPlan from src/lib/osler/study-plan.ts, bundled
+ * and executed on the session mixes below. */
+const CLAIM = "runs: buildStudyPlan from src/lib/osler/study-plan.ts, bundled and executed on the session mixes below";
+void CLAIM;
 import { createRequire } from "node:module";
 import { runNpx } from "./lib/npx.mjs";
 
