@@ -121,14 +121,18 @@ export function useModalFocus<T extends HTMLElement>(
       // The opener may be gone (a route change closed the dialog) or inert
       // (a lock underneath re-engaged), so guard both — restoring into an
       // inert subtree strands focus on body with no trap to catch Tab.
-      if (
-        optionsRef.current?.restoreFocus !== false &&
-        previouslyFocused &&
-        document.contains(previouslyFocused) &&
-        !previouslyFocused.closest("[inert]")
-      ) {
-        previouslyFocused.focus({ preventScroll: true });
+      if (optionsRef.current?.restoreFocus !== false) {
+        // A normal close consumes the pending restore whether or not the
+        // focus actually landed: keeping it would let a later unmount
+        // yank focus to an opener from a previous open.
         pendingRestoreRef.current = null;
+        if (
+          previouslyFocused &&
+          document.contains(previouslyFocused) &&
+          !previouslyFocused.closest("[inert]")
+        ) {
+          previouslyFocused.focus({ preventScroll: true });
+        }
       }
     };
   }, [active]);

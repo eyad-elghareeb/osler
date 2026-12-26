@@ -53,6 +53,23 @@ export function resolveContentApiUrl(): string | null {
   return null;
 }
 
+/** Is this URL on the content API? Origin comparison, not startsWith:
+ *  "https://api.example.evil.com" starts with "https://api.example" and
+ *  must never receive a credential header or token. */
+export function isContentApiUrl(url: string): boolean {
+  const apiUrl = resolveContentApiUrl();
+  if (!apiUrl) return false;
+  try {
+    const target = new URL(url);
+    const api = new URL(apiUrl);
+    if (target.origin !== api.origin) return false;
+    const base = api.pathname.replace(/\/$/, "");
+    return base === "" || target.pathname === base || target.pathname.startsWith(base + "/");
+  } catch {
+    return false;
+  }
+}
+
 function readStorage(): GuestCredential | null {
   if (typeof window === "undefined") return null;
   try {
@@ -191,8 +208,7 @@ export function contentRequestHeaders(): Record<string, string> {
  *  stripped: it could only earn a `cohort_forbidden`, and left in place it
  *  would shadow the session header a fetch caller presents instead. */
 export function withGuestCredential(url: string): string {
-  const apiUrl = resolveContentApiUrl();
-  if (!apiUrl || !url.startsWith(apiUrl)) return url;
+  if (!isContentApiUrl(url)) return url;
   const token = guestCredentialToken();
   try {
     const parsed = new URL(url);

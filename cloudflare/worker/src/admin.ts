@@ -8,6 +8,7 @@
  * needs now lives in a module below it.
  */
 import { accessPreview, generateInviteCode, inviteCodeHash, parseMintInvite } from "./access";
+import { deletionGuardSql, insertUnlessDeleting } from "./mcp/auth";
 import { effectiveRole, isAdminRole, isMissingScopeTable, isRole, isStaffRole, parseScopes, roleWritePlan } from "./roles";
 import { setMemberships, syncMembership, syncStaffGrant } from "./scope-sync";
 import { adminCohortScope } from "./admin-cohort";
@@ -4139,9 +4140,13 @@ function parseAuditDetail(raw: unknown): unknown {
     if (targetError) return json({ error: targetError, code: "invite_target_unknown" }, 400, origin, log);
     const code = generateInviteCode();
     const inviteId = id();
-    await env.DB.prepare("INSERT INTO invites (id, code_hash, code_hint, cohort_id, semester_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ?)")
-      .bind(inviteId, await inviteCodeHash(code), code.slice(-4), parsed.value.cohortId, parsed.value.semesterId, parsed.value.note, parsed.value.maxUses, parsed.value.expiresAt, session.user.id, now())
-      .run();
+    const inviteHash = await inviteCodeHash(code);
+    const minted = await insertUnlessDeleting((guard) => env.DB.prepare(
+      `INSERT INTO invites (id, code_hash, code_hint, cohort_id, semester_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at) SELECT ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`,
+    ).bind(...(guard
+      ? [inviteId, inviteHash, code.slice(-4), parsed.value.cohortId, parsed.value.semesterId, parsed.value.note, parsed.value.maxUses, parsed.value.expiresAt, session.user.id, now(), session.user.id]
+      : [inviteId, inviteHash, code.slice(-4), parsed.value.cohortId, parsed.value.semesterId, parsed.value.note, parsed.value.maxUses, parsed.value.expiresAt, session.user.id, now()])).run());
+    if (!minted) return forbidden();
     await auditLog(env, session.user.id, "create_invite", inviteId, { cohortId: parsed.value.cohortId, semesterId: parsed.value.semesterId, maxUses: parsed.value.maxUses, expiresAt: parsed.value.expiresAt }, log);
     // The plaintext is returned exactly once. Nothing can read it back later,
     // which is the point: the database cannot hand out a working key.
@@ -4204,9 +4209,14 @@ function parseAuditDetail(raw: unknown): unknown {
     if (approveTargetError) return json({ error: approveTargetError, code: "invite_target_unknown" }, 400, origin, log);
     const code = generateInviteCode();
     const inviteId = id();
-    await env.DB.prepare("INSERT INTO invites (id, code_hash, code_hint, cohort_id, semester_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, 0, NULL, NULL, ?, ?)")
-      .bind(inviteId, await inviteCodeHash(code), code.slice(-4), approveCohort, approveSemester, `access request from ${row.email}`.slice(0, 200), session.user.id, now())
-      .run();
+    const approveHash = await inviteCodeHash(code);
+    const approveNote = `access request from ${row.email}`.slice(0, 200);
+    const minted = await insertUnlessDeleting((guard) => env.DB.prepare(
+      `INSERT INTO invites (id, code_hash, code_hint, cohort_id, semester_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at) SELECT ?, ?, ?, ?, ?, ?, 1, 0, NULL, NULL, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`,
+    ).bind(...(guard
+      ? [inviteId, approveHash, code.slice(-4), approveCohort, approveSemester, approveNote, session.user.id, now(), session.user.id]
+      : [inviteId, approveHash, code.slice(-4), approveCohort, approveSemester, approveNote, session.user.id, now()])).run());
+    if (!minted) return forbidden();
     await env.DB.prepare("UPDATE access_requests SET status = 'approved', decided_at = ?, decided_by = ?, invite_id = ? WHERE id = ? AND status = 'pending'").bind(now(), session.user.id, inviteId, requestId).run();
     await auditLog(env, session.user.id, "approve_access_request", requestId, { inviteId, cohortId: approveCohort, semesterId: approveSemester }, log);
     return json({ ok: true, decision: "approve", inviteId, code, cohortId: approveCohort, semesterId: approveSemester }, 200, origin, log);

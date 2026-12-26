@@ -748,7 +748,10 @@ export async function issueVerifyEmail(env: Env, userId: string, email: string, 
     const inserted = await insertUnlessDeleting((guard) => env.DB.prepare(
       `INSERT INTO email_verify_tokens (id, user_id, token_hash, email, expires_at, created_at) SELECT ?, ?, ?, ?, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`,
     ).bind(...(guard ? [newId, userId, tokenHash, address, expiresAt, now(), userId] : [newId, userId, tokenHash, address, expiresAt, now()])).run());
-    if (!inserted) return false;
+    // Refused by a deletion intent: read as the cooldown (true, nothing
+    // sent) so an unauthenticated caller cannot tell a deleting account
+    // from a nonexistent one.
+    if (!inserted) return true;
     issuedTokenId = newId;
     const link = `${env.APP_ORIGIN.replace(/\/$/, "")}/?verify=${encodeURIComponent(token)}`;
     const { html, text } = verifyEmail(link);
@@ -4298,7 +4301,10 @@ export default {
           // a fresh link revokes earlier outstanding ones.
           const resetHash = await sha256(token);
           const mintReset = (guard: boolean) => env.DB.batch([
-            env.DB.prepare("UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL").bind(now(), session.user.id),
+            // Guard the revoke too: a refused mint must not kill the
+            // still-working old link and send nothing in its place.
+            env.DB.prepare(`UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL${guard ? deletionGuardSql("?") : ""}`)
+              .bind(...(guard ? [now(), session.user.id, session.user.id] : [now(), session.user.id])),
             env.DB.prepare(
               `INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at, created_at) SELECT ?, ?, ?, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`,
             ).bind(...(guard

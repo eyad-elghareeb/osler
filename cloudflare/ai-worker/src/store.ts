@@ -101,6 +101,11 @@ export async function deleteUserKey(env: AiEnv, userId: string, provider: string
   await env.DB.prepare("DELETE FROM ai_user_keys WHERE user_id = ? AND provider = ?").bind(userId, provider).run();
 }
 
+/** Account deletion: every provider key the student stored, in one call. */
+export async function deleteAllUserKeys(env: AiEnv, userId: string): Promise<void> {
+  await env.DB.prepare("DELETE FROM ai_user_keys WHERE user_id = ?").bind(userId).run();
+}
+
 export async function listUserProviders(env: AiEnv, userId: string): Promise<string[]> {
   const { results } = await env.DB.prepare("SELECT provider FROM ai_user_keys WHERE user_id = ? ORDER BY provider")
     .bind(userId)

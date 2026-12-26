@@ -26,7 +26,7 @@ import { planUndo, undoCategories, type BatchItemFacts } from "../content-batch-
 import { effectiveRole, parseScopes, ROLES, roleWritePlan, type Role } from "../roles";
 import { syncMembership, syncStaffGrant } from "../scope-sync";
 import { requireConfirmation, ToolError, type McpCtx, type ToolDef } from "./tools";
-import { revokeApiTokens } from "./auth";
+import { deletionGuardSql, insertUnlessDeleting, revokeApiTokens } from "./auth";
 import { grantView, GRANT_TARGET_NOT_MEMBER, isMissingUserCohortsTable, loadActorScope, parseGrantInput, targetIsCohortMember, usersCohortPredicate, type ActorScope } from "../staff-scope";
 import { parseCreateSemester, readCohortRegistry } from "../cohort-admin";
 
@@ -395,11 +395,13 @@ export const ADMIN_TOOLS: ToolDef[] = [
       if (!actor.canManageBatch(parsed.value.cohortId)) throw new ToolError("That cohort is outside your batches.");
       const code = generateInviteCode();
       const inviteId = ctx.uuid();
-      await ctx.env.DB.prepare(
-        "INSERT INTO invites (id, code_hash, code_hint, cohort_id, semester_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ?)",
-      )
-        .bind(inviteId, await inviteCodeHash(code), code.slice(-4), parsed.value.cohortId, parsed.value.semesterId ?? null, parsed.value.note, parsed.value.maxUses, parsed.value.expiresAt, ctx.userId, Date.now())
-        .run();
+      const inviteHash = await inviteCodeHash(code);
+      const minted = await insertUnlessDeleting((guard) => ctx.env.DB.prepare(
+        `INSERT INTO invites (id, code_hash, code_hint, cohort_id, semester_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at) SELECT ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`,
+      ).bind(...(guard
+        ? [inviteId, inviteHash, code.slice(-4), parsed.value.cohortId, parsed.value.semesterId ?? null, parsed.value.note, parsed.value.maxUses, parsed.value.expiresAt, ctx.userId, Date.now(), ctx.userId]
+        : [inviteId, inviteHash, code.slice(-4), parsed.value.cohortId, parsed.value.semesterId ?? null, parsed.value.note, parsed.value.maxUses, parsed.value.expiresAt, ctx.userId, Date.now()])).run());
+      if (!minted) throw new ToolError("This account is being deleted.");
       await ctx.audit("mcp_create_invite", inviteId, { cohortId: parsed.value.cohortId, maxUses: parsed.value.maxUses, expiresAt: parsed.value.expiresAt, via: "mcp" });
       return {
         ok: true,
@@ -489,11 +491,14 @@ export const ADMIN_TOOLS: ToolDef[] = [
       }
       const code = generateInviteCode();
       const inviteId = ctx.uuid();
-      await ctx.env.DB.prepare(
-        "INSERT INTO invites (id, code_hash, code_hint, cohort_id, semester_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, 0, NULL, NULL, ?, ?)",
-      )
-        .bind(inviteId, await inviteCodeHash(code), code.slice(-4), approveCohort, approveSemester, `access request from ${row.email}`.slice(0, 200), ctx.userId, stamp)
-        .run();
+      const approveHash = await inviteCodeHash(code);
+      const approveNote = `access request from ${row.email}`.slice(0, 200);
+      const minted = await insertUnlessDeleting((guard) => ctx.env.DB.prepare(
+        `INSERT INTO invites (id, code_hash, code_hint, cohort_id, semester_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at) SELECT ?, ?, ?, ?, ?, ?, 1, 0, NULL, NULL, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`,
+      ).bind(...(guard
+        ? [inviteId, approveHash, code.slice(-4), approveCohort, approveSemester, approveNote, ctx.userId, stamp, ctx.userId]
+        : [inviteId, approveHash, code.slice(-4), approveCohort, approveSemester, approveNote, ctx.userId, stamp])).run());
+      if (!minted) throw new ToolError("This account is being deleted.");
       await ctx.env.DB.prepare("UPDATE access_requests SET status = 'approved', decided_at = ?, decided_by = ?, invite_id = ? WHERE id = ? AND status = 'pending'").bind(stamp, ctx.userId, inviteId, id).run();
       await ctx.audit("mcp_approve_access_request", id, { inviteId, via: "mcp" });
       return { ok: true, decision: "approve", id, inviteId, code, cohortId: approveCohort, semesterId: approveSemester, note: "Single use. This is the only time the code is readable." };

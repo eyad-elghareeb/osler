@@ -28,6 +28,7 @@ import { ensureExamSchema, examDb, clearExamAssetAccessCache } from "./exams";
 import { auditLog, makeAuditEntry } from "./audit";
 import { closeRealtimeSocketsNow } from "./realtime-close";
 import { deleteUserExportObjects } from "./apkg/builder";
+import { callAiWorker } from "./ai";
 export async function accountRowExists(env: Env, userId: string): Promise<boolean> {
   const row = await env.DB.prepare("SELECT 1 AS present FROM users WHERE id = ?").bind(userId).first<{ present: number }>();
   return Boolean(row?.present);
@@ -72,6 +73,17 @@ async function completePersistedAccountDeletionSteps(env: Env, intent: AccountDe
       await deleteUserExportObjects(env, userId).catch((error) =>
         console.error("[account-deletion] export object cleanup failed", { userId, error: String(error) }),
       );
+      // The student's real provider keys live in the AI worker's own
+      // database; the local ai_user_keys table below is not where they
+      // are written. Delete them there first, and let a failure throw:
+      // the intent stays pending and the reconciler retries, rather
+      // than "done" leaving paid-key ciphertext behind forever. No AI
+      // binding = no keys could ever have been stored.
+      const aiKeys = await callAiWorker(env, "/keys/user", {
+        method: "DELETE",
+        body: JSON.stringify({ userId }),
+      });
+      if (aiKeys && !aiKeys.ok) throw new Error(`AI key deletion failed: ${aiKeys.status}`);
       const actorId = deletion.actor_id;
       // Every statement is labelled so the batch's own change counts can become
       // the record of what was removed. A deletion whose log says "removed: {}"

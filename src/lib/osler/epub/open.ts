@@ -19,7 +19,7 @@ import { chaptersFromNav, chaptersFromSpine } from "./manifest";
 import { installRemoteResourceBlock } from "./remote";
 import { EPUB_CHAPTERS_TIMEOUT_MS, EPUB_COVER_TIMEOUT_MS, EPUB_ENGINE_TIMEOUT_MS, EPUB_READY_TIMEOUT_MS, EPUB_RTL_LANGS } from "./tokens";
 import { EpubOpenError, type EpubMetadata, type EpubTocEntry, type OpenEpubBook } from "./types";
-import { contentRequestHeaders, ensureGuestCredential } from "../guest-credential";
+import { contentRequestHeaders, ensureGuestCredential, isContentApiUrl } from "../guest-credential";
 import { ensureMediaToken, withMediaToken } from "../media-token";
 
 function readingDir(language: string): "ltr" | "rtl" {
@@ -303,12 +303,18 @@ export async function fetchEpubArchive(
   // cloud instance and read as "the book couldn't be downloaded" — mint
   // first, present the session/guest headers, and retry once on 401 with
   // fresh credentials.
-  await ensureMediaToken();
-  const attempt = () => fetch(withMediaToken(url), { signal, headers: contentRequestHeaders() });
+  // Credentials only ever go to the content API: a blob/local preview or
+  // any other origin gets a plain fetch, no headers, no mint, no retry.
+  const onApi = isContentApiUrl(url);
+  if (onApi) await ensureMediaToken();
+  const attempt = () => onApi
+    ? fetch(withMediaToken(url), { signal, headers: contentRequestHeaders() })
+    : fetch(url, { signal });
   let res: Response;
   try {
     res = await attempt();
-    if (res.status === 401) {
+    if (onApi && res.status === 401) {
+      await res.body?.cancel().catch(() => {});
       await ensureGuestCredential(true);
       await ensureMediaToken(true);
       res = await attempt();

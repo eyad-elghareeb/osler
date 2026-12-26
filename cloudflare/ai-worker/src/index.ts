@@ -34,7 +34,7 @@ import { usageEventFrame, usageFromProvider } from "../../worker/src/ai-usage.ts
 import { validGatewayBaseUrl } from "../../worker/src/webhook-url.ts";
 import {
   deleteInstanceKey,
-  deleteUserKey,
+  deleteAllUserKeys, deleteUserKey,
   ensureAiSchema,
   getInstanceProviders,
   listUserProviders,
@@ -126,6 +126,11 @@ export default {
       const body = await readJson(request);
       if (!body) return json({ error: "bad_request", message: "Malformed body" }, 400);
       const provider = String(body.provider ?? "").trim();
+      // DELETE with no provider removes every key (account deletion).
+      if (request.method === "DELETE" && !provider) {
+        await deleteAllUserKeys(env, userId);
+        return json({ ok: true, provider: null });
+      }
       if (!isSupportedProvider(provider)) return json({ error: "provider_unsupported", message: provider }, 400);
       if (request.method === "PUT") {
         const apiKey = String(body.apiKey ?? "").trim();

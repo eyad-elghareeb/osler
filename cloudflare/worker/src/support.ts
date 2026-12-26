@@ -19,6 +19,7 @@ import { clampInt } from "./r2-keys";
 import { sha1Hex } from "./publish-guard";
 import { asTicketSource } from "./support-ticket-sources";
 import { supportThreadsWithMessages } from "./support-threads";
+import { deletionGuardSql, insertUnlessDeleting } from "./mcp/auth";
 import {
   SUPPORT_BODY_MAX_BYTES,
   SUPPORT_FILING_BODY_MAX_BYTES,
@@ -303,14 +304,21 @@ export async function handleSupportTicketCreate(request: Request, env: Env, sess
     // the rollout order.
     const columns = "id, thread_id, user_id, username, source, category, subject, message, context, status, version, access_token_hash, created_at, updated_at";
     const values = "?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 1, ?, ?, ?";
-    await env.DB.prepare(
-      ticketNo == null
-        ? `INSERT INTO support_tickets (${columns}) VALUES (${values})`
-        : `INSERT INTO support_tickets (${columns}, ticket_no) VALUES (${values}, ?)`,
-    ).bind(
-      tid, threadId, session?.user.id ?? null, session ? String(session.user.display_name || session.user.username || "").slice(0, 80) : null, source, category, subject, message, context, accessTokenHash, t, t,
-      ...(ticketNo == null ? [] : [ticketNo]),
-    ).run();
+    // A signed-in filing is deletion-guarded like a credential mint: the
+    // ticket carries an access token and the student's words, and a
+    // filing that lands after the deletion sweep would resurrect both
+    // for a deleted account. Guests have no account to delete.
+    const filed = await insertUnlessDeleting((guard) => {
+      const guarded = guard && session != null;
+      return env.DB.prepare(
+        `INSERT INTO support_tickets (${columns}${ticketNo == null ? "" : ", ticket_no"}) SELECT ${values}${ticketNo == null ? "" : ", ?"} WHERE 1 = 1${guarded ? deletionGuardSql("?") : ""}`,
+      ).bind(
+        tid, threadId, session?.user.id ?? null, session ? String(session.user.display_name || session.user.username || "").slice(0, 80) : null, source, category, subject, message, context, accessTokenHash, t, t,
+        ...(ticketNo == null ? [] : [ticketNo]),
+        ...(guarded ? [session!.user.id] : []),
+      ).run();
+    });
+    if (!filed) return json({ error: "Could not file the ticket" }, 500, origin, log);
     // Compatibility write: an unmigrated database must still accept reports.
     // The root deploy script applies 0010 first, but never make ticket filing
     // depend on that rollout ordering.

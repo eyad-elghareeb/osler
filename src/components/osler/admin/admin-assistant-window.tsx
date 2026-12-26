@@ -474,7 +474,7 @@ export function AdminAssistantWindow() {
                 <Download className="size-4" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent align="end" className="z-[70]">
               <DropdownMenuItem className="cursor-pointer" onClick={() => exportConversation("markdown")}>
                 {t("admin.assistant.exportMarkdown")}
               </DropdownMenuItem>

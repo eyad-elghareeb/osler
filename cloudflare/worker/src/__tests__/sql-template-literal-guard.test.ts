@@ -18,7 +18,7 @@ describe("SQL template literals", () => {
   it("never interpolate a quoted ${...} string", () => {
     const offenders = Object.entries(sources)
       .filter(([path]) => !path.includes("__tests__"))
-      .filter(([, src]) => /\$\{"\$\{/.test(src) || /\$\{'\$\{/.test(src))
+      .filter(([, src]) => /\$\{\s*["'`]\$\{/.test(src))
       .map(([path]) => path);
     expect(offenders).toEqual([]);
   });
