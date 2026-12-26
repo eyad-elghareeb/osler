@@ -256,6 +256,50 @@ export async function ensureSearchSchema(db: D1Database): Promise<void> {
   PROGRESS_TABLE.delete(db as unknown as object);
 }
 
+/**
+ * Every pack uid that has documents in one slice, for the price of the
+ * pack count instead of the document count.
+ *
+ * A `GROUP BY pack_uid` count and the `DISTINCT` form both walk every
+ * document row in the slice (D1 bills rows_read = doc_count, ~7.8k on
+ * the trial qbank slice), and the refresh reconcile ran that scan on
+ * EVERY round while an orphan
+ * backlog drained under the write cap, plus the missing-manifest
+ * branch and the publish-time fallback whenever the stored published
+ * set could not be trusted. Nobody needed the counts: the reconcile
+ * only asks which packs exist, and the bounded delete already reports
+ * whether a remainder is left.
+ *
+ * This is a skip-scan over `search_docs_cohort_semester_pack`
+ * (cohort, semester, category, pack_uid): each step asks the index for
+ * the smallest pack_uid past the previous one, so SQLite jumps from
+ * pack to pack instead of visiting every document between them.
+ * Measured in the orphan-drain test (500-document orphan, 300-row
+ * write cap, 5 rounds): the GROUP BY form read 2,731 rows over the
+ * drain, this form 1,216 with identical writes — it reads the packs,
+ * not the documents.
+ */
+async function indexedPackUids(db: D1Database, cohort: string, semester: string, category: string): Promise<string[]> {
+  const semesterSql = semester ? "semester_id = ?" : "semester_id IS NULL";
+  const semesterBinds = semester ? [semester] : [];
+  const rows = await db
+    .prepare(
+      `WITH RECURSIVE packs(pack_uid) AS (
+         SELECT MIN(pack_uid) FROM search_docs
+          WHERE cohort_id = ? AND ${semesterSql} AND category = ?
+         UNION ALL
+         SELECT (SELECT MIN(pack_uid) FROM search_docs
+                  WHERE cohort_id = ? AND ${semesterSql} AND category = ?
+                    AND pack_uid > packs.pack_uid)
+           FROM packs WHERE pack_uid IS NOT NULL
+       )
+       SELECT pack_uid FROM packs WHERE pack_uid IS NOT NULL`,
+    )
+    .bind(cohort, ...semesterBinds, category, cohort, ...semesterBinds, category)
+    .all<{ pack_uid: string }>();
+  return (rows.results ?? []).map((row) => row.pack_uid);
+}
+
 /* ─────────────────────── publication bookkeeping ───────────────────────── */
 
 /**
@@ -329,7 +373,8 @@ export async function syncPublishedState(
   // however small the change. The stored set costs one row read and rides
   // the state upsert below. Null means "never recorded" (pre-0058 rows, a
   // corrupt value, or a delete that failed last time): only then does the
-  // DISTINCT scan run, once, to re-establish the truth from the index.
+  // index get asked, once — by skip-scan over the packs, not a scan of
+  // their documents — to re-establish the truth.
   let previousJson: string | null = null;
   let previous: Set<string> | null = null;
   const hasPublishedColumn = await searchStateHasPublishedUids(db).catch(() => false);
@@ -351,13 +396,8 @@ export async function syncPublishedState(
     if (previous) {
       withdrawn = [...previous].filter((uid) => !live.has(uid));
     } else {
-      const semesterSql = semester ? "semester_id = ?" : "semester_id IS NULL";
-      const semesterBinds = semester ? [semester] : [];
-      const indexed = await db
-        .prepare(`SELECT DISTINCT pack_uid FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ?`)
-        .bind(cohort, ...semesterBinds, category)
-        .all<{ pack_uid: string }>();
-      withdrawn = (indexed.results ?? []).map((row) => row.pack_uid).filter((uid) => !live.has(uid));
+      const indexed = await indexedPackUids(db, cohort, semester, category);
+      withdrawn = indexed.filter((uid) => !live.has(uid));
     }
     for (const uid of withdrawn) {
       const deleted = await deletePackDocs(db, cohort, semester, category, uid);
@@ -881,8 +921,8 @@ function writeChunkFits(ledger: OpLedger, writeWall: number, estimate: number): 
  * remain — exact for the unbounded form; for the bounded form `remaining`
  * is only a lower bound (the id lookup is LIMITed to one past the budget,
  * so a backlog draining over several rounds is not re-scanned whole every
- * round just to delete a budget-sized slice). Callers that need the exact
- * remainder already hold it from their GROUP BY count.
+ * round just to delete a budget-sized slice). As a boolean — is anything
+ * left — it is exact, and that is all the refresh callers ask.
  */
 async function deletePackDocs(
   db: D1Database,
@@ -1293,10 +1333,11 @@ async function refreshCategoryWithinDailyBudget(
       // zero documents, all good": whatever rows are still here belong to packs
       // nobody publishes, so they go. Leaving them behind a zero count is how a
       // withdrawn pack stayed searchable while the state claimed otherwise.
-      const indexed = await db
-        .prepare(`SELECT pack_uid, COUNT(*) AS n FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ? GROUP BY pack_uid`)
-        .bind(cohort, ...semesterBinds, category)
-        .all<{ pack_uid: string; n: number }>();
+      // Which packs hold documents, by skip-scan: the GROUP BY form read
+      // every document in the slice on every round the backlog took to
+      // drain, and its counts only fed the partial doc_count below —
+      // which the delete delta carries just as honestly (see there).
+      const indexedPacks = await indexedPackUids(db, cohort, semester, category);
       // Bounded like every other write in the pass: deleting a whole
       // category's documents in one hourly run is the same quota burn as
       // rebuilding it. What the cap defers stays dirty and the next pass
@@ -1307,21 +1348,23 @@ async function refreshCategoryWithinDailyBudget(
       // spent would still let every later category delete one batch past
       // the cap. Only a pass that has written nothing at all deletes a
       // batch anyway, so a cap smaller than a batch still makes progress.
-      let remainingDocs = 0;
-      for (const row of indexed.results ?? []) {
+      let remainingPacks = 0;
+      let deletedDocs = 0;
+      for (const packUid of indexedPacks) {
         const budgetDocs = Math.floor(Math.max(0, writeWall - (ledger.rowsWritten ?? 0)) / DOC_DELETE_ESTIMATE);
         if (budgetDocs <= 0 && (ledger.rowsWritten ?? 0) > 0) {
-          remainingDocs += Number(row.n ?? 0);
+          remainingPacks += 1;
           continue;
         }
-        const deleted = await deletePackDocs(db, cohort, semester, category, row.pack_uid, {
+        const deleted = await deletePackDocs(db, cohort, semester, category, packUid, {
           ledger,
           maxDocs: budgetDocs > 0 ? budgetDocs : BATCH_SIZE,
         });
         if (deleted.deleted > 0) result.deletedPacks += 1;
-        // Exact remainder from the GROUP BY count above: the bounded
-        // delete's own `remaining` is a lower bound by design.
-        remainingDocs += Math.max(0, Number(row.n ?? 0) - deleted.deleted);
+        deletedDocs += deleted.deleted;
+        // The bounded delete's `remaining` is a lower bound by design;
+        // as a boolean — is this pack done — it is exact.
+        if (deleted.remaining > 0) remainingPacks += 1;
       }
       // The reference index goes with the documents: left behind, it would
       // keep resolving numbers into packs nobody publishes, and no later
@@ -1339,8 +1382,22 @@ async function refreshCategoryWithinDailyBudget(
       await clearRefreshProgress(db, cohort, semester, category, ledger);
       result.refs = 0;
       result.rowsWritten = (ledger.rowsWritten ?? 0) - writtenAtStart;
-      if (remainingDocs > 0) {
+      if (remainingPacks > 0) {
         result.complete = false;
+        // The partial doc_count rides the delete delta off the previous
+        // count, like every other partial ending — no slice scan per
+        // round. The one case with no baseline to ride (documents exist
+        // but the state row never counted them, or the count drifted
+        // under what was deleted) pays a single COUNT to establish it;
+        // the rounds after that ride the delta again.
+        let remainingDocs = Number(previous?.doc_count ?? 0) - deletedDocs;
+        if (remainingDocs <= 0) {
+          const counted = await db
+            .prepare(`SELECT COUNT(*) AS n FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ?`)
+            .bind(cohort, ...semesterBinds, category)
+            .first<{ n: number }>();
+          remainingDocs = Number(counted?.n ?? 0);
+        }
         await writeState(db, cohort, semester, category, previous?.indexed_at ?? null, remainingDocs, "partial", true, null, 0, ledger);
         result.rowsWritten = (ledger.rowsWritten ?? 0) - writtenAtStart;
         return result;
@@ -1494,18 +1551,18 @@ async function refreshCategoryWithinDailyBudget(
       // in syncPackDocs and the missing-manifest path above: a pass an
       // earlier category already spent deletes nothing here, and only a
       // pass that has written nothing at all gets one batch of progress.
-      const indexed = await db
-        .prepare(`SELECT pack_uid, COUNT(*) AS n FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ? GROUP BY pack_uid`)
-        .bind(cohort, ...semesterBinds, category)
-        .all<{ pack_uid: string; n: number }>();
-      for (const row of indexed.results ?? []) {
-        if (seen.has(row.pack_uid)) continue;
+      // The pack list itself is a skip-scan (indexedPackUids): the GROUP
+      // BY form read every document in the slice on every round the
+      // backlog took to drain, for counts this loop never used.
+      const indexedPacks = await indexedPackUids(db, cohort, semester, category);
+      for (const packUid of indexedPacks) {
+        if (seen.has(packUid)) continue;
         const budgetDocs = Math.floor(Math.max(0, writeWall - (ledger.rowsWritten ?? 0)) / DOC_DELETE_ESTIMATE);
         if (budgetDocs <= 0 && (ledger.rowsWritten ?? 0) > 0) {
           result.complete = false;
           continue;
         }
-        const deleted = await deletePackDocs(db, cohort, semester, category, row.pack_uid, {
+        const deleted = await deletePackDocs(db, cohort, semester, category, packUid, {
           ledger,
           maxDocs: budgetDocs > 0 ? budgetDocs : BATCH_SIZE,
         });
@@ -1531,6 +1588,11 @@ async function refreshCategoryWithinDailyBudget(
       }
     }
     if (result.complete) {
+      // The one exact recount, once per completed sweep — not per round:
+      // partial rounds ride the delta, and this is what heals any drift
+      // the delta chain could not see (publish-time withdrawal deletes
+      // documents without touching doc_count). It is also now the only
+      // slice-wide scan a refresh runs; the reconcile above skip-scans.
       const finalCount = await db
         .prepare(`SELECT COUNT(*) AS n FROM search_docs WHERE cohort_id = ? AND ${semesterSql} AND category = ?`)
         .bind(cohort, ...semesterBinds, category)
