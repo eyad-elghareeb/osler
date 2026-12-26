@@ -138,6 +138,19 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
   // Clearing a page is asked, not done: the menu turns into the question
   // and only the explicit action clears. Undo is the way back either way.
   const [confirmClear, setConfirmClear] = React.useState(false);
+  const cancelClearRef = React.useRef<HTMLButtonElement | null>(null);
+  const clearItemRef = React.useRef<HTMLButtonElement | null>(null);
+  const returnToClearRef = React.useRef(false);
+  // Clear-confirm is a destructive choice: focus Cancel on entry, and
+  // hand focus back to the clear-page item when cancelling — otherwise
+  // the focused menuitem unmounts and keyboard users land on <body>.
+  React.useEffect(() => {
+    if (confirmClear) cancelClearRef.current?.focus();
+    else if (returnToClearRef.current) {
+      returnToClearRef.current = false;
+      clearItemRef.current?.focus();
+    }
+  }, [confirmClear]);
   const [compact, setCompact] = React.useState(false);
   const stageRef = React.useRef<HTMLDivElement>(null);
   const toolRefs = React.useRef<Partial<Record<ToolName, HTMLButtonElement | null>>>({});
@@ -306,6 +319,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
   const menuRow = (key: string, icon: React.ReactNode, label: string, action: () => void) => (
     <button
       key={key}
+      ref={key === "clear-page" ? clearItemRef : undefined}
       type="button"
       role="menuitem"
       onClick={() => {
@@ -343,12 +357,28 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
   // gap + margin) so it stays on a phone screen when the bar docks on
   // a side and the panel opens beside it.
   const moreMenu = confirmClear ? (
-    <div role="alertdialog" aria-label={labels.clearPage} className="flex w-64 max-w-[calc(100vw-1.5rem)] flex-col gap-2 p-2.5">
-      <p className="px-1 text-[13px] font-medium leading-snug text-foreground/90">{labels.clearPageConfirm}</p>
+    <div
+      role="alertdialog"
+      aria-modal="true"
+      aria-label={labels.clearPage}
+      aria-describedby="osler-clear-page-confirm"
+      onKeyDown={(event) => {
+        if (event.key !== "Tab") return;
+        const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+        if (!buttons.length) return;
+        const first = buttons[0];
+        const last = buttons[buttons.length - 1];
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      }}
+      className="flex w-64 max-w-[calc(100vw-1.5rem)] flex-col gap-2 p-2.5"
+    >
+      <p id="osler-clear-page-confirm" className="px-1 text-[13px] font-medium leading-snug text-foreground/90">{labels.clearPageConfirm}</p>
       <div className="flex gap-1.5">
         <button
+          ref={cancelClearRef}
           type="button"
-          onClick={() => setConfirmClear(false)}
+          onClick={() => { returnToClearRef.current = true; setConfirmClear(false); }}
           className="min-h-11 flex-1 rounded-[10px] bg-foreground/[0.06] px-3 text-[13px] font-medium text-foreground/85 outline-none transition-colors hover:bg-foreground/[0.1] focus-visible:ring-2 focus-visible:ring-ring"
         >
           {labels.cancel}

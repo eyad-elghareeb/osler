@@ -600,10 +600,14 @@ export async function runScheduled(event: ScheduledEvent, env: Env, ctx: Executi
     // second lost nondeterministically.
     if (event.cron === "5 * * * *") {
       ctx.waitUntil((async () => {
-        await env.DB.prepare(
+        await runPushCron(env, { cleanupDue: shouldRunSlowSweep(event.scheduledTime) });
+        // Marker after success: it proves push ran, not just that the
+        // trigger exists — a failed run must not suppress the hourly
+        // fallback that would save that hour's reminders.
+        await ensureShardSchema(env, "telemetry");
+        await telemetryDb(env).prepare(
           "INSERT INTO analytics_job_state (name, value, updated_at) VALUES ('push_cron_seen', ?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
         ).bind(String(event.scheduledTime), event.scheduledTime).run().catch(() => undefined);
-        await runPushCron(env, { cleanupDue: shouldRunSlowSweep(event.scheduledTime) });
       })().catch((error) => console.error("push cron failed", error)));
       return;
     }
@@ -663,7 +667,8 @@ export async function runScheduled(event: ScheduledEvent, env: Env, ctx: Executi
     // silently, so the hourly run falls back when no minute-5 run has
     // been seen in over 70 minutes (marker above).
     ctx.waitUntil((async () => {
-      const seen = await env.DB.prepare(
+      await ensureShardSchema(env, "telemetry");
+      const seen = await telemetryDb(env).prepare(
         "SELECT value FROM analytics_job_state WHERE name = 'push_cron_seen'",
       ).first<{ value: string }>().catch(() => null);
       const last = Number(seen?.value ?? 0);
