@@ -135,10 +135,20 @@ async function completePersistedAccountDeletionSteps(env: Env, intent: AccountDe
         ["content_publish_batches.actor_id", "UPDATE content_publish_batches SET actor_id = NULL WHERE actor_id = ?", [userId]],
       ];
       const tableOf = (label: string) => label.split(".")[0];
+      // No catch: a transient sqlite_master failure must fail the deletion
+      // and retry, not silently skip every optional delete undisclosed.
       const present = await env.DB.prepare(
         `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${optionalTables.map(() => "?").join(", ")})`,
-      ).bind(...optionalTables.map(([label]) => tableOf(label))).all<{ name: string }>().catch(() => null);
+      ).bind(...optionalTables.map(([label]) => tableOf(label))).all<{ name: string }>();
       const presentNames = new Set((present?.results ?? []).map((row) => row.name));
+      // push_events predates its user_id column (0062 vs 0065): on an
+      // instance between those migrations the table exists, the column
+      // does not, and the DELETE would throw inside the transactional
+      // batch and wedge every reconciler retry.
+      if (presentNames.has("push_events")) {
+        const cols = await env.DB.prepare("PRAGMA table_info(push_events)").all<{ name: string }>();
+        if (!(cols.results ?? []).some((col) => col.name === "user_id")) presentNames.delete("push_events");
+      }
       for (const [label, sql, binds] of optionalTables) {
         if (presentNames.has(tableOf(label))) add(label, env.DB.prepare(sql).bind(...binds));
       }

@@ -389,6 +389,12 @@ export function QuizView({
   const isMobile = isPhone || isTablet;
   const [mobileTutorTab, setMobileTutorTab] = React.useState<"question" | "answer">("question");
   const [showShortcuts, setShowShortcuts] = React.useState(false);
+  // An already-open tour survives pausing (its dim is click-through, so the
+  // header pause button is reachable mid-tour) and then spotlights inert
+  // targets over the lock. Close it on pause; skip marks it completed.
+  React.useEffect(() => {
+    if (isPausedOrLocked) setWalkthroughOpen(false);
+  }, [isPausedOrLocked]);
   const bindings = useShortcutBindings();
 
   /** "Calculator (Ctrl+B)" — a disabled binding adds nothing to the label. */
@@ -1293,17 +1299,33 @@ export function QuizView({
     const handler = (e: KeyboardEvent) => {
       if (isTextInput(e.target) || e.defaultPrevented) return;
       const actionId = matchSingleChordBinding(e, bindings, "qbank");
+      // Parent exit/finish dialog first: nothing answers behind it.
+      if (parentDialogOpen) return;
+      // Paused before the surface gate: with a panel open the surface gate
+      // used to reject the pause shortcut, and the paused branch then
+      // swallowed the panel toggle — no keyboard path to resume at all.
+      if (isPausedOrLocked && !readonly) {
+        if (actionId === "qbank.pause") {
+          if (e.key === " " && (e.target as HTMLElement)?.closest?.("button, a, [role='button'], [role='radio'], [role='tab']")) return;
+          e.preventDefault(); togglePause();
+        }
+        else if (actionId === "qbank.shortcutsHelp") { e.preventDefault(); setShowShortcuts((s) => !s); }
+        return;
+      }
       // Open surfaces own the keyboard: calculator/lab/settings/nav/AI/notes
       // keystrokes must not also act on the session behind them. Only the
-      // toggle that closes the open surface answers.
-      const surfaceToggle = parentDialogOpen ? null
+      // toggle that closes the open surface answers. Modal surfaces
+      // (tools/report/article/walkthrough) outrank panel toggles: a report
+      // dialog over an open notes panel must not let the notes toggle act
+      // behind the modal.
+      const surfaceToggle = (toolsOpen || reportOpen || articlePickerOpen || walkthroughOpen) ? null
+        : showShortcuts ? "qbank.shortcutsHelp"
         : calculatorOpen ? "qbank.calculator"
         : labValuesOpen ? "qbank.labValues"
         : quizSettingsOpen ? "qbank.quizSettings"
         : aiAssistantOpen ? "qbank.aiAssistant"
         : notesOpen ? "qbank.notes"
-        : showShortcuts ? "qbank.shortcutsHelp"
-        : (toolsOpen || reportOpen || articlePickerOpen || walkthroughOpen || navOpenMobile) ? null : undefined;
+        : navOpenMobile ? null : undefined;
       if (surfaceToggle !== undefined && actionId !== surfaceToggle) return;
       // In admin preview the panels these toggle are not mounted, and the
       // help overlay is fixed to the viewport — keep those shortcuts inert
@@ -1320,16 +1342,6 @@ export function QuizView({
         else if (actionId === "qbank.shortcutsHelp") { e.preventDefault(); setShowShortcuts((s) => !s); }
         else if (actionId === "qbank.goHome") { e.preventDefault(); onExitRequest(); }
         else if (actionId === "qbank.flag") { e.preventDefault(); flagWithHaptic(); }
-        return;
-      }
-      // A paused session is a modal state — the overlay owns the screen, so
-      // nothing behind it may change. Only the pause toggle (and help) answer.
-      if (isPausedOrLocked) {
-        if (actionId === "qbank.pause") {
-          if (e.key === " " && (e.target as HTMLElement)?.closest?.("button, a, [role='button'], [role='radio'], [role='tab']")) return;
-          e.preventDefault(); togglePause();
-        }
-        else if (actionId === "qbank.shortcutsHelp") { e.preventDefault(); setShowShortcuts((s) => !s); }
         return;
       }
       // Plain Enter always submits — the standard form convention, even if the
