@@ -263,3 +263,23 @@ describe("exam panels do not haul answer blobs", () => {
     expect(exams).not.toContain("SELECT * FROM exam_question_stats");
   });
 });
+
+describe("single-pack adopt does not scan the registry (round 50)", () => {
+  it("basename idempotency is a point lookup and the draft insert is guarded", () => {
+    const sources = import.meta.glob("../admin.ts", {
+      query: "?raw",
+      import: "default",
+      eager: true,
+    }) as Record<string, string>;
+    const admin = sourceText(Object.values(sources)[0]);
+    // The old check SELECT *'d every object of the type in the cohort
+    // and scanned in JS for the id already named by the basename.
+    expect(admin).not.toContain("r2_key_base LIKE ? AND cohort_id = ?");
+    expect(admin).toContain("WHERE id = ? AND content_type = ? AND cohort_id = ?");
+    // Two concurrent adopts of one key: SQLite decides, loser cleans up.
+    expect(admin).toContain(
+      "WHERE NOT EXISTS (SELECT 1 FROM content_objects WHERE cohort_id = ? AND (origin_r2_key = ? OR published_r2_key = ?))",
+    );
+    expect(admin).toContain("deleteManagedBase(env, r2Base)");
+  });
+});

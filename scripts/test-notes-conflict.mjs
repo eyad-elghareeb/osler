@@ -225,6 +225,24 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
     "annotations import must not scan current per merged record (O(n^2))");
 }
 
+// ── the bulk-delete confirm is armed for one selection only ────────────────
+// Round 50: notes-studio armed confirmBulkDelete for N notes, then toggling
+// the selection, select-all, a tag filter or a move changed the set without
+// disarming — the next delete click deleted a set never confirmed (the
+// panel already disarmed on toggle/select-all; its move did not).
+{
+  const studio = readFileSync("src/components/osler/notes-studio.tsx", "utf8");
+  const panel = readFileSync("src/components/osler/notes-panel.tsx", "utf8");
+  check(/const toggleSelect[\s\S]{0,400}setConfirmBulkDelete\(false\)/.test(studio),
+    "studio: changing the selection must disarm the bulk-delete confirm");
+  check(/onSelectAllVisible=\{\(\) => \{ setConfirmBulkDelete\(false\);/.test(studio),
+    "studio: select-all must disarm the bulk-delete confirm");
+  check(/const moveSelected[\s\S]{0,500}setConfirmBulkDelete\(false\)/.test(studio),
+    "studio: moving the selection must disarm the bulk-delete confirm");
+  check(/const moveSelectedNotes[\s\S]{0,600}setConfirmBulkDelete\(false\)/.test(panel),
+    "panel: moving the selection must disarm the bulk-delete confirm");
+}
+
 if (failures.length) {
   console.error(`FAIL - ${failures.length} notes conflict problem(s):`);
   for (const f of failures) console.error(`  - ${f}`);

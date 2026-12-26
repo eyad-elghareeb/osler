@@ -437,6 +437,7 @@ export function NotesPanel({
     await notesStore.saveMany(moved);
     setSelectedIds([]);
     setSelectMode(false);
+    setConfirmBulkDelete(false);
   };
 
   const commitBulkDelete = async () => {

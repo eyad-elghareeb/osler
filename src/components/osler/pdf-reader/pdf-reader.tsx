@@ -1893,6 +1893,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
           onInputMode={changeInputMode}
           canClearPage={canClearPage}
           onClearPage={clearCurrentPage}
+          page={page}
           dock={toolbarDock}
           onDock={changeToolbarDock}
           presets={penPresets}

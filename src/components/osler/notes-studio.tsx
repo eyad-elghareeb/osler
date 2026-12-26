@@ -313,6 +313,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
     haptic("light");
     setSelectMode(false);
     setSelectedIds([]);
+    setConfirmBulkDelete(false);
     const note = await notesStore.create({ title: "", body: "", tags: [], folderId: currentFolderId });
     setActiveNote(note);
     setConfirmDeleteNote(false);
@@ -384,6 +385,10 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   // ── Selection helpers ─────────────────────────────────────────────
   const toggleSelect = React.useCallback((id: string) => {
     haptic("selection");
+    // The bulk-delete confirm was armed for the selection as it stood;
+    // changing the set disarms it (notes-panel parity) — otherwise one
+    // click deletes notes that were never part of the confirmed count.
+    setConfirmBulkDelete(false);
     setSelectedIds((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
   }, []);
 
@@ -406,6 +411,10 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
       haptic("success");
       setSelectedIds([]);
       setSelectMode(false);
+      // Moving spends the selection the confirm was armed for; leaving
+      // it armed would make the next selection's first delete click
+      // delete without ever asking.
+      setConfirmBulkDelete(false);
     },
     [selectedIds, fileNotes],
   );
@@ -870,7 +879,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
               key={tag}
               onClick={() => {
                 haptic("selection");
-                setTagFilter((cur) => (cur === tag ? null : tag)); setSelectedIds([]);
+                setTagFilter((cur) => (cur === tag ? null : tag)); setSelectedIds([]); setConfirmBulkDelete(false);
               }}
               className={cn(
                 "px-2 py-0.5 rounded-full text-2xs border transition-colors",
@@ -929,7 +938,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
         totalVisible={notesHere.length}
         folders={folders}
         confirmBulkDelete={confirmBulkDelete}
-        onSelectAllVisible={() => setSelectedIds(notesHere.map((n) => n.id))}
+        onSelectAllVisible={() => { setConfirmBulkDelete(false); setSelectedIds(notesHere.map((n) => n.id)); }}
         onClearSelection={() => {
           setSelectMode(false);
           setSelectedIds([]);
