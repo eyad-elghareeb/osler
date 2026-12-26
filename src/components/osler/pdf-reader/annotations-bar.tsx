@@ -52,14 +52,21 @@ export const BAR_COLOURS: BarColour[] = [
 
 /** The five tools, in the order a hand reaches for them: move the page
  *  first, then the things that mark it. */
-const TOOLS: ToolName[] = ["pan", "pen", "marker", "eraser", "text"];
+const TOOLS: ToolName[] = ["pan", "pen", "chisel", "mono", "pencil", "marker", "eraser", "lasso", "ruler", "text"];
 /** Tools with weight/opacity options behind a second tap. */
-const OPTION_TOOLS: ToolName[] = ["pen", "marker"];
+const OPTION_TOOLS: ToolName[] = ["pen", "chisel", "mono", "pencil", "marker"];
 
 export interface BarSettings {
   colour: string;
   size: number;
   opacity: number;
+  nibAngle?: number;
+}
+
+export interface BarPreset {
+  id: string;
+  tool: ToolName;
+  colour: string;
 }
 
 interface AnnotationsBarProps {
@@ -82,6 +89,14 @@ interface AnnotationsBarProps {
    *  remembers it on the account; the bar only reports the snap. */
   dock: ToolbarDock;
   onDock: (dock: ToolbarDock) => void;
+  /** Extra pens the student added (same tool, own colour), unlimited. */
+  presets?: BarPreset[];
+  activePresetId?: string | null;
+  onPreset?: (id: string) => void;
+  onAddPreset?: () => void;
+  onRemovePreset?: (id: string) => void;
+  /** Fade the whole bar out while writing/scrolling; it returns on idle. */
+  hidden?: boolean;
   labels: {
     toolbar: string;
     undo: string;
@@ -102,6 +117,9 @@ interface AnnotationsBarProps {
     clearPageConfirm: string;
     clearPageAction: string;
     cancel: string;
+    nibAngle: string;
+    addPen: string;
+    removePen: string;
     tools: Record<ToolName, string>;
   };
 }
@@ -110,7 +128,7 @@ interface AnnotationsBarProps {
  *  and the bar has nothing to say about that. */
 export const AnnotationsBar = React.memo(function AnnotationsBar(props: AnnotationsBarProps) {
   const { lang } = useI18n();
-  const { tool, onTool, settings, onSettings, toolColours, canUndo, onUndo, onToggleMarks, inputMode, onInputMode, canClearPage, onClearPage, dock, onDock, labels } = props;
+  const { tool, onTool, settings, onSettings, toolColours, canUndo, onUndo, onToggleMarks, inputMode, onInputMode, canClearPage, onClearPage, dock, onDock, presets = [], activePresetId, onPreset, onAddPreset, onRemovePreset, hidden = false, labels } = props;
   const { colour, size, opacity } = settings;
 
   const [minimised, setMinimised] = React.useState(false);
@@ -508,7 +526,11 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
 
   return (
     <div
-      className="pointer-events-none absolute inset-0 z-10"
+      aria-hidden={hidden || undefined}
+      className={cn(
+        "pointer-events-none absolute inset-0 z-10 transition-opacity duration-300 motion-reduce:transition-none",
+        hidden && "opacity-0 [&_*]:!pointer-events-none",
+      )}
       style={{ "--osler-ink": colour } as React.CSSProperties}
       data-osler-stage=""
       ref={stageRef}
@@ -553,8 +575,8 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
                 vertical
                   ? "max-h-[calc(100dvh-7rem)] flex-col overflow-y-auto px-1 py-1.5"
                   : compact
-                    ? "max-w-[calc(100vw-1rem)] gap-0 px-1 py-1"
-                    : "max-w-[calc(100vw-1rem)] px-1.5 py-1",
+                    ? "max-w-[calc(100vw-1rem)] gap-0 overflow-x-auto px-1 py-1"
+                    : "max-w-[calc(100vw-1rem)] overflow-x-auto px-1.5 py-1",
               )}
             >
               <button
@@ -577,6 +599,21 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
               </button>
               {divider}
               {TOOLS.map(toolButton)}
+              {presets.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => { haptic("selection"); onPreset?.(preset.id); }}
+                  aria-pressed={activePresetId === preset.id}
+                  aria-label={`${labels.tools[preset.tool]} — ${preset.colour}`}
+                  title={`${labels.tools[preset.tool]} — ${preset.colour}`}
+                  style={{ "--osler-ink": preset.colour } as React.CSSProperties}
+                  className={cn(barButton, activePresetId === preset.id && "bg-primary/12 text-foreground shadow-[inset_0_0_0_1px_var(--border-strong,rgba(0,0,0,.12))]")}
+                >
+                  <ToolArt name={preset.tool} size={23} />
+                  <span aria-hidden className="absolute bottom-1 size-1.5 rounded-full" style={{ background: preset.colour }} />
+                </button>
+              ))}
               {divider}
               {compactColours ? (
                 <button
@@ -689,6 +726,41 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
                     className="h-11 min-w-0 flex-1 accent-primary"
                   />
                 </label>
+                {(tool === "chisel" || tool === "marker") && (
+                  <label className="flex items-center gap-2 px-1 text-xs text-foreground/65">
+                    <span className="w-9 shrink-0 tabular-nums">
+                      {Math.round(((settings.nibAngle ?? Math.PI / 4) * 180) / Math.PI)}°
+                    </span>
+                    <input
+                      type="range"
+                      min={15}
+                      max={75}
+                      step={5}
+                      value={Math.round(((settings.nibAngle ?? Math.PI / 4) * 180) / Math.PI)}
+                      onChange={(e) => onSettings({ nibAngle: (Number(e.target.value) * Math.PI) / 180 })}
+                      aria-label={labels.nibAngle}
+                      className="h-11 min-w-0 flex-1 accent-primary"
+                    />
+                  </label>
+                )}
+                {onAddPreset && (
+                  <button
+                    type="button"
+                    onClick={() => { haptic("selection"); onAddPreset(); }}
+                    className="min-h-11 rounded-[10px] bg-foreground/[0.06] px-3 text-[13px] font-medium text-foreground/85 outline-none transition-colors hover:bg-foreground/[0.1] focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {labels.addPen}
+                  </button>
+                )}
+                {onRemovePreset && activePresetId && (
+                  <button
+                    type="button"
+                    onClick={() => { haptic("warning"); onRemovePreset(activePresetId); }}
+                    className="min-h-11 rounded-[10px] px-3 text-[13px] font-medium text-destructive outline-none transition-colors hover:bg-destructive/10 focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {labels.removePen}
+                  </button>
+                )}
               </div>
             )}
           </div>

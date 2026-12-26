@@ -1377,6 +1377,8 @@ export const ar = {
     "pdf.reader.redo": "أعد",
     "pdf.reader.weight": "تخانة الخط",
     "pdf.reader.opacity": "الشفافية",
+    "pdf.reader.addPen": "إضافة كقلم زيادة",
+    "pdf.reader.removePen": "حذف القلم ده",
     "pdf.reader.pressure": "الضغط",
     "pdf.reader.tilt": "الميل",
     "pdf.reader.marks": "العلامات",

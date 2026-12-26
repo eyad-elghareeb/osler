@@ -33,9 +33,11 @@ import {
   ANNOTATION_TOOL_IDS,
   DEFAULT_TOOL_SETTINGS,
   TOOL_SETTINGS_KEY,
+  readPenPresets,
   readToolSettings,
   serialiseToolSettings,
   type AnnotationToolId,
+  type PenPreset,
   type ToolSettings,
 } from "@/lib/osler/annotation-tools";
 import { notes as notesStore, settings } from "@/lib/osler/storage";
@@ -183,6 +185,20 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   const [toolSettings, setToolSettings] =
     React.useState<Record<AnnotationToolId, ToolSettings>>(DEFAULT_TOOL_SETTINGS);
   const [lastPen, setLastPen] = React.useState<AnnotationToolId>("pen");
+  // Extra pens the student added, unlimited, persisted with the pens.
+  const [penPresets, setPenPresets] = React.useState<PenPreset[]>([]);
+  const [activePresetId, setActivePresetId] = React.useState<string | null>(null);
+  // Chrome hides while writing or scrolling and returns after 2s idle.
+  const [chromeHidden, setChromeHidden] = React.useState(false);
+  const chromeTimer = React.useRef<number | null>(null);
+  const pokeChrome = React.useCallback(() => {
+    setChromeHidden(true);
+    if (chromeTimer.current !== null) window.clearTimeout(chromeTimer.current);
+    chromeTimer.current = window.setTimeout(() => setChromeHidden(false), 2000);
+  }, []);
+  React.useEffect(() => () => {
+    if (chromeTimer.current !== null) window.clearTimeout(chromeTimer.current);
+  }, []);
   const penInHand: AnnotationToolId = ANNOTATION_TOOL_IDS.includes(tool as AnnotationToolId)
     ? (tool as AnnotationToolId)
     : lastPen;
@@ -268,6 +284,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
         if (cancelled) return;
         pensLoaded.current = true;
         setToolSettings(readToolSettings(raw));
+        setPenPresets(readPenPresets(raw));
       })
       .catch(() => { pensLoaded.current = true; });
     return () => { cancelled = true; };
@@ -277,8 +294,8 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
     // The pens are preferences: one settings record, never an annotation
     // record, so a sync merge or a restore of the marks cannot touch them and
     // they cannot touch a stroke.
-    void settings.set(TOOL_SETTINGS_KEY, serialiseToolSettings(toolSettings)).catch(() => {});
-  }, [toolSettings]);
+    void settings.set(TOOL_SETTINGS_KEY, serialiseToolSettings(toolSettings, penPresets)).catch(() => {});
+  }, [toolSettings, penPresets]);
 
   // The record a typed box is stored as. One function, because three paths
   // write it now: the end of typing, the end of a drag, and an undo that puts
@@ -500,9 +517,45 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   const patchPen = React.useCallback(
     (patch: Partial<ToolSettings>) => {
       setToolSettings((prev) => ({ ...prev, [penInHand]: { ...prev[penInHand], ...patch } }));
+      // Editing colour/weight while a preset is active edits that preset,
+      // so the chip the student taps next time is the pen they left.
+      setPenPresets((prev) => prev.map((preset) => (
+        preset.id === activePresetId
+          ? { ...preset, colour: patch.colour ?? preset.colour, size: patch.size ?? preset.size, opacity: patch.opacity ?? preset.opacity, nibAngle: patch.nibAngle ?? preset.nibAngle }
+          : preset
+      )));
     },
-    [penInHand],
+    [penInHand, activePresetId],
   );
+
+  const applyPreset = React.useCallback((id: string) => {
+    const preset = penPresets.find((p) => p.id === id);
+    if (!preset) return;
+    setActivePresetId(id);
+    setTool(preset.tool);
+    setToolSettings((prev) => ({
+      ...prev,
+      [preset.tool]: { ...prev[preset.tool], colour: preset.colour, size: preset.size, opacity: preset.opacity, nibAngle: preset.nibAngle },
+    }));
+  }, [penPresets]);
+
+  const addPreset = React.useCallback(() => {
+    const preset: PenPreset = {
+      id: `preset-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      tool: penInHand,
+      colour: activePen.colour,
+      size: activePen.size,
+      opacity: activePen.opacity,
+      nibAngle: activePen.nibAngle,
+    };
+    setPenPresets((prev) => [...prev, preset]);
+    setActivePresetId(preset.id);
+  }, [penInHand, activePen]);
+
+  const removePreset = React.useCallback((id: string) => {
+    setPenPresets((prev) => prev.filter((p) => p.id !== id));
+    setActivePresetId((was) => (was === id ? null : was));
+  }, []);
 
   // Load pdf.js and the document, learn every page's size, then hand the
   // column to the virtualised renderer below. Page sizes come first and
@@ -1349,6 +1402,9 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
     clearPageConfirm: t("pdf.reader.clearPageConfirm", { page }),
     clearPageAction: t("pdf.reader.clearPageAction"),
     cancel: t("pdf.reader.cancel"),
+    nibAngle: t("pdf.reader.nibAngle"),
+    addPen: t("pdf.reader.addPen"),
+    removePen: t("pdf.reader.removePen"),
     tools: {
       pen: t("pdf.reader.tool.pen"),
       chisel: t("pdf.reader.tool.chisel"),
@@ -1363,8 +1419,14 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
     },
   }), [t, inputMode, page]);
   const barToolColours = React.useMemo(
-    () => ({ pen: toolSettings.pen.colour, marker: toolSettings.marker.colour }),
-    [toolSettings.pen.colour, toolSettings.marker.colour],
+    () => ({
+      pen: toolSettings.pen.colour,
+      chisel: toolSettings.chisel.colour,
+      mono: toolSettings.mono.colour,
+      pencil: toolSettings.pencil.colour,
+      marker: toolSettings.marker.colour,
+    }),
+    [toolSettings],
   );
   const toggleMarks = React.useCallback(() => setMarksOpen((was) => !was), []);
   const canClearPage =
@@ -1448,6 +1510,12 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
             containerRef.current = node;
             setContainer(node);
           }}
+          onScroll={pokeChrome}
+          onPointerDown={(event) => {
+            // Writing hides the chrome; a plain tap to read does not.
+            if (drawingTool && event.pointerType !== "mouse") pokeChrome();
+            else if (drawingTool && event.pointerType === "mouse" && event.button === 0) pokeChrome();
+          }}
           className="osler-pdf-scroll osler-page absolute inset-0 overflow-auto overscroll-contain !pb-0"
           style={{ touchAction: "pan-x pan-y", WebkitOverflowScrolling: "touch" }}
           aria-label={title}
@@ -1517,7 +1585,11 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
         </div>
         {status === "ready" && (
           <div
-            className="pointer-events-none absolute inset-x-0 z-20 flex items-start justify-between gap-2 px-2"
+            aria-hidden={chromeHidden || undefined}
+            className={cn(
+              "pointer-events-none absolute inset-x-0 z-20 flex items-start justify-between gap-2 px-2 transition-opacity duration-300 motion-reduce:transition-none",
+              chromeHidden && "opacity-0 [&_*]:!pointer-events-none",
+            )}
             style={{ top: "calc(var(--osler-top-inset, 0px) + 0.5rem)" }}
           >
             <div className={cn(BAR_MATERIAL, "pointer-events-auto flex min-w-0 items-center gap-0.5 rounded-full px-1 py-0.5")}>
@@ -1809,6 +1881,12 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
           onClearPage={clearCurrentPage}
           dock={toolbarDock}
           onDock={changeToolbarDock}
+          presets={penPresets}
+          activePresetId={activePresetId}
+          onPreset={applyPreset}
+          onAddPreset={addPreset}
+          onRemovePreset={removePreset}
+          hidden={chromeHidden}
           labels={barLabels}
         />
       )}

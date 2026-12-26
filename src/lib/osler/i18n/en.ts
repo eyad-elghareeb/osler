@@ -1377,6 +1377,8 @@ export const en = {
     "pdf.reader.redo": "Redo",
     "pdf.reader.weight": "Line weight",
     "pdf.reader.opacity": "Opacity",
+    "pdf.reader.addPen": "Add as extra pen",
+    "pdf.reader.removePen": "Remove this pen",
     "pdf.reader.pressure": "Pressure",
     "pdf.reader.tilt": "Tilt",
     "pdf.reader.marks": "Marks",
