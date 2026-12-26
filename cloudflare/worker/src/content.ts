@@ -690,32 +690,44 @@ export const CONTENT_NOT_FOUND_EDGE_TTL_S = 30;
  *  the whole object — can never become one cache entry. Oversized slices are
  *  still SERVED (from R2); they just aren't stored. */
 export const RANGE_CACHE_MAX_BYTES = 32 * 1024 * 1024;
-let memoryCachedContentVersion: { scope: string; version: string | null; cachedAt: number } | null = null;
+/** Per-scope memo, one entry per cohort/semester (or per bucket when
+ *  unscoped): the stamp lives under the scope's own prefix, so one slot per
+ *  isolate would hand 2027 the version 2026 just published — and two scopes
+ *  alternating polls evicted each other from that single slot on every
+ *  poll, billing an R2 get each time. Coalesced per scope too, so a burst
+ *  of polls on a cold isolate shares the one get. The generation is bumped
+ *  on publish so a read that started before the bump can neither be joined
+ *  by post-publish pollers nor overwrite the fresh stamp it raced. */
+const memoryCachedContentVersion = new Map<string, { version: string | null; cachedAt: number }>();
+let contentVersionGeneration = 0;
+const CONTENT_VERSION_MEMO_TTL_MS = 10_000;
 
 export async function readContentVersion(env: Env): Promise<string | null> {
   if (!env.CONTENT) return null;
-  const now = Date.now();
-  // Keyed by cohort AND semester: the stamp lives under the scope's own
-  // prefix, so one memo per isolate would hand 2027 the version 2026
-  // just published — and a semester publish would move the batch stamp
-  // every other semester polls.
-  const cohort = `${env.COHORT ?? DEFAULT_COHORT}/${env.SEMESTER ?? ""}`;
-  if (memoryCachedContentVersion && memoryCachedContentVersion.scope === cohort && now - memoryCachedContentVersion.cachedAt < 10_000) {
-    return memoryCachedContentVersion.version;
-  }
-  try {
-    const obj = await env.CONTENT.get(CONTENT_VERSION_KEY);
-    if (!obj) {
-      memoryCachedContentVersion = { scope: cohort, version: null, cachedAt: now };
+  const scope = memoScopeId(env);
+  const hit = memoryCachedContentVersion.get(scope);
+  if (hit && Date.now() - hit.cachedAt < CONTENT_VERSION_MEMO_TTL_MS) return hit.version;
+  const generation = contentVersionGeneration;
+  return coalesceScoped(env, `content-version|g${generation}`, async (): Promise<string | null> => {
+    const filled = memoryCachedContentVersion.get(scope);
+    if (filled && Date.now() - filled.cachedAt < CONTENT_VERSION_MEMO_TTL_MS) return filled.version;
+    try {
+      const obj = await env.CONTENT!.get(CONTENT_VERSION_KEY);
+      let ver: string | null = null;
+      if (obj) {
+        const parsed = JSON.parse(await obj.text()) as { version?: unknown };
+        ver = typeof parsed.version === "string" ? parsed.version : null;
+      }
+      if (generation === contentVersionGeneration) {
+        if (memoryCachedContentVersion.size > 64) memoryCachedContentVersion.clear();
+        memoryCachedContentVersion.set(scope, { version: ver, cachedAt: Date.now() });
+      }
+      return ver;
+    } catch {
+      // A failed read is not memoised — the next poll retries, as before.
       return null;
     }
-    const parsed = JSON.parse(await obj.text()) as { version?: unknown };
-    const ver = typeof parsed.version === "string" ? parsed.version : null;
-    memoryCachedContentVersion = { scope: cohort, version: ver, cachedAt: now };
-    return ver;
-  } catch {
-    return null;
-  }
+  });
 }
 
 /** Writes a fresh version stamp and returns it; best-effort, never throws.
@@ -726,7 +738,8 @@ export async function readContentVersion(env: Env): Promise<string | null> {
  *  safety net when either mechanism is unavailable. */
 async function bumpContentVersion(env: Env): Promise<string> {
   const version = `${Date.now()}`;
-  memoryCachedContentVersion = { scope: `${env.COHORT ?? DEFAULT_COHORT}/${env.SEMESTER ?? ""}`, version, cachedAt: Date.now() };
+  contentVersionGeneration += 1;
+  memoryCachedContentVersion.set(memoScopeId(env), { version, cachedAt: Date.now() });
   if (!env.CONTENT) return version;
   try {
     await env.CONTENT.put(CONTENT_VERSION_KEY, JSON.stringify({ version, updatedAt: Date.now() }), {
