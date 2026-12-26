@@ -1278,8 +1278,18 @@ export function QuizView({
   // everything shown in Settings → Keyboard is honored (and rebindable).
   React.useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (isTextInput(e.target)) return;
+      if (isTextInput(e.target) || e.defaultPrevented) return;
       const actionId = matchSingleChordBinding(e, bindings, "qbank");
+      // Open surfaces own the keyboard: calculator/lab/settings/nav/AI/notes
+      // keystrokes must not also act on the session behind them. Only the
+      // toggle that closes the open surface answers.
+      const surfaceToggle = calculatorOpen ? "qbank.calculator"
+        : labValuesOpen ? "qbank.labValues"
+        : quizSettingsOpen ? "qbank.quizSettings"
+        : aiAssistantOpen ? "qbank.aiAssistant"
+        : notesOpen ? "qbank.notes"
+        : navOpenMobile ? null : undefined;
+      if (surfaceToggle !== undefined && actionId !== surfaceToggle) return;
       // In admin preview the panels these toggle are not mounted, and the
       // help overlay is fixed to the viewport — keep those shortcuts inert
       // rather than letting them cover the dialog or do nothing.
@@ -1382,7 +1392,7 @@ export function QuizView({
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [q, isMCQ, submitted, selected, isExamMode, isPausedOrLocked, preview, togglePause, flagWithHaptic, goPrev, goNext, selectWithHaptic, submitWithHaptic, onToggleAiAssistant, onToggleNotes, onNewNote, onToggleQuizSettings, onToggleCalculator, onToggleLabValues, onRetry, onFinish, onExitRequest, setTool, readonly, bindings, quizSettingsState.allowRetry, onToggleStrikethrough]);
+  }, [q, isMCQ, submitted, selected, isExamMode, isPausedOrLocked, preview, togglePause, flagWithHaptic, goPrev, goNext, selectWithHaptic, submitWithHaptic, onToggleAiAssistant, onToggleNotes, onNewNote, onToggleQuizSettings, onToggleCalculator, onToggleLabValues, onRetry, onFinish, onExitRequest, setTool, readonly, bindings, quizSettingsState.allowRetry, onToggleStrikethrough, calculatorOpen, labValuesOpen, quizSettingsOpen, aiAssistantOpen, notesOpen, navOpenMobile]);
 
   const currentHighlights = session.highlights?.[session.current] ?? [];
   const strikethroughs = session.strikethroughs[session.current] ?? [];

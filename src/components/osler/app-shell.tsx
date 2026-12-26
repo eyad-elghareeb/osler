@@ -470,7 +470,7 @@ export function AppShell({ children }: AppShellProps) {
       case "global.settings": navigate("settings"); break;
       case "global.profile": navigate("profile"); break;
     }
-  }, { scopes: "global" });
+  }, { scopes: "global", enabled: !immersive });
 
   // A stale `g` prefix must not survive navigation.
   React.useEffect(() => {
