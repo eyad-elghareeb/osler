@@ -25,6 +25,15 @@ export const id = () => crypto.randomUUID();
 export function safeDecodePathSegment(value: string): string {
   try { return decodeURIComponent(value); } catch { return value; }
 }
+/** A strict YYYY-MM-DD calendar date: shape alone lets 2026-02-31 and
+ *  2026-13-01 through, and a stored day that never happens still sorts
+ *  and compares as if it did. Round-tripping through Date is the check
+ *  (the tracker due-date parser's isIsoDate does the same). */
+export function isCalendarDate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const d = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
+}
 export function b64url(bytes: ArrayBuffer | Uint8Array): string {
   const arr = new Uint8Array(bytes);
   let str = "";

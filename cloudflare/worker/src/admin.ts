@@ -478,9 +478,9 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       // (status) stays an instance act.
       if (!cohortId || !actor.canManageBatch(cohortId)) return forbidden();
       if (!cohortId || cohortId === SHARED_COHORT) return json({ error: "No such cohort", code: "cohort_unknown" }, 404, origin, log);
-      const existing = await env.DB.prepare("SELECT id FROM cohorts WHERE id = ?").bind(cohortId).first().catch(() => null);
+      const existing = await env.DB.prepare("SELECT id, starts_on, ends_on FROM cohorts WHERE id = ?").bind(cohortId).first<{ id: string; starts_on: string | null; ends_on: string | null }>().catch(() => null);
       if (!existing) return json({ error: "No such cohort", code: "cohort_unknown" }, 404, origin, log);
-      const parsed = parseCohortPatch(await readJson(request).catch(() => null));
+      const parsed = parseCohortPatch(await readJson(request).catch(() => null), { startsOn: existing.starts_on, endsOn: existing.ends_on });
       if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
       if (parsed.value.status !== undefined && !actor.isInstance) return forbidden();
       await applyPatch("cohorts", cohortId, parsed.value);
@@ -492,10 +492,10 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     if (request.method === "PATCH" && semesterPatch) {
       const semesterId = normalizeSemesterId(safeDecodePathSegment(semesterPatch[1]));
       if (!semesterId) return json({ error: "No such semester", code: "semester_unknown" }, 404, origin, log);
-      const existing = await env.DB.prepare("SELECT id, cohort_id FROM semesters WHERE id = ?").bind(semesterId).first<{ id: string; cohort_id: string }>().catch(() => null);
+      const existing = await env.DB.prepare("SELECT id, cohort_id, starts_on, ends_on FROM semesters WHERE id = ?").bind(semesterId).first<{ id: string; cohort_id: string; starts_on: string | null; ends_on: string | null }>().catch(() => null);
       if (!existing) return json({ error: "No such semester", code: "semester_unknown" }, 404, origin, log);
       if (!actor.canManageBatch(existing.cohort_id)) return forbidden();
-      const parsed = parseCohortPatch(await readJson(request).catch(() => null));
+      const parsed = parseCohortPatch(await readJson(request).catch(() => null), { startsOn: existing.starts_on, endsOn: existing.ends_on });
       if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
       await applyPatch("semesters", semesterId, parsed.value);
       await auditLog(env, session.user.id, "update_semester", semesterId, { cohortId: existing.cohort_id, ...parsed.value }, log);

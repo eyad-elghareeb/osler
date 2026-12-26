@@ -286,6 +286,12 @@ export function parseExportRequest(raw: unknown): { ok: true; request: ExportReq
   // request that names a pack but no pack id would export the whole collection.
   if (scope === "all" && scopeRef) return { ok: false, code: "invalid_scope_ref" };
   if (scope !== "all" && !scopeRef) return { ok: false, code: "invalid_scope_ref" };
+  // Only a real boolean leaves the media out: "false"/0/null used to
+  // bundle it anyway, because anything but boolean false counted as
+  // include. Absent keeps the default (include).
+  if (r.includeMedia !== undefined && typeof r.includeMedia !== "boolean") {
+    return { ok: false, code: "invalid_include_media" };
+  }
   return { ok: true, request: { scope, scopeRef, includeMedia: r.includeMedia !== false } };
 }
 
