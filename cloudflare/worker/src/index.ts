@@ -4647,6 +4647,9 @@ export default {
         const decryptedKey = row?.gemini_api_key ? await decryptField(row.gemini_api_key, env.GEMINI_ENCRYPTION_KEY) : null;
         if (!decryptedKey) return json({ error: "No Gemini API key saved" }, 400, origin, log);
         const voiceSettings = readAiSettings(await readConfigForRequest<Record<string, unknown>>(env)).voice ?? DEFAULT_VOICE;
+        // The admin's voice switch and model bind the legacy shim too:
+        // it used to mint any Live model with voice turned off.
+        if (!voiceSettings.enabled) return json({ error: "Voice is turned off on this instance", code: "voice_off" }, 403, origin, log);
         const minted = await callAiWorker(env, "/voice/session", {
           method: "POST",
           body: JSON.stringify({
@@ -4654,7 +4657,7 @@ export default {
             userId: session.user.id,
             funding: "student",
             feature: "voice",
-            model: requestedModel || voiceSettings.model,
+            model: voiceSettings.model,
             maxSeconds: voiceSettings.maxSecondsPerSession,
             legacyKey: decryptedKey,
           }),
