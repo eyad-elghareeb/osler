@@ -155,7 +155,7 @@ export function refusalMessage(reason: BackupRefusal): string {
     case "verification_requires_paging":
       return "This backup has too many objects to verify in one call. Use a client that verifies in pages.";
     case "invalid_cursor":
-      return "The verification cursor is invalid. Restart verification from the first page.";
+      return "That cursor does not name a page of this backup. Restart from the first page (no cursor).";
     case "nothing_restored":
       return "Nothing was restored: every object on that page was missing from the backup or failed its hash check. Nothing in the live bucket was overwritten. Read the corrupted and skipped lists before continuing.";
     case "restore_unfinished":
@@ -257,7 +257,9 @@ export async function backupChunk(
   const chunkMismatch = cohortRefusal(manifest, env);
   if (chunkMismatch) return chunkMismatch;
 
-  const limit = Math.min(40, Math.max(1, Math.floor(input.limit ?? 20)));
+  const limit = typeof input.limit === "number" && Number.isFinite(input.limit)
+    ? Math.min(40, Math.max(1, Math.floor(input.limit)))
+    : 20;
   const page = await pair.content.list({ limit, cursor: input.cursor ?? manifest.cursor ?? undefined });
   let processed = 0;
   let bytes = 0;
@@ -270,9 +272,20 @@ export async function backupChunk(
       httpMetadata: body.httpMetadata,
       customMetadata: { ...(body.customMetadata ?? {}), sha256: digest, backupRun: input.runId },
     });
-    manifest.entries.push({ key, size: buffer.byteLength, sha256: digest, at: input.now });
-    manifest.objects += 1;
-    manifest.bytes += buffer.byteLength;
+    // Record once per key: replaying a chunk whose first attempt
+    // landed (the retry after a timeout) re-copies its page, and
+    // pushing again duplicated entries and inflated the totals.
+    // A re-copy replaces the entry, so a key rewritten mid-run is
+    // recorded as the bytes actually in the backup bucket.
+    const existing = manifest.entries.findIndex((entry) => entry.key === key);
+    if (existing >= 0) {
+      manifest.bytes += buffer.byteLength - manifest.entries[existing].size;
+      manifest.entries[existing] = { key, size: buffer.byteLength, sha256: digest, at: input.now };
+    } else {
+      manifest.entries.push({ key, size: buffer.byteLength, sha256: digest, at: input.now });
+      manifest.objects += 1;
+      manifest.bytes += buffer.byteLength;
+    }
     processed += 1;
     bytes += buffer.byteLength;
     return true;
@@ -608,8 +621,19 @@ export async function restoreContentBackup(
   if (restoreMismatch) return restoreMismatch;
 
   const dryRun = input.dryRun === true;
-  const limit = Math.min(40, Math.max(1, Math.floor(input.limit ?? 20)));
-  const start = Math.max(0, Number.parseInt(String(input.cursor ?? "0"), 10) || 0);
+  const limit = typeof input.limit === "number" && Number.isFinite(input.limit)
+    ? Math.min(40, Math.max(1, Math.floor(input.limit)))
+    : 20;
+  // Same strict cursor as verify, for the same reason and one more:
+  // parseInt||0 restarted a garbage cursor from zero, and a cursor
+  // past the end sliced an empty page that reported done, restored
+  // nothing, and deleted the unfinished-restore marker below.
+  const rawCursor = input.cursor ?? "0";
+  const start = /^\d+$/.test(rawCursor) ? Number(rawCursor) : NaN;
+  if (!Number.isSafeInteger(start) || start < 0 || (start > 0 && start >= manifest.entries.length)) {
+    const reason = "invalid_cursor";
+    return { ok: false, reason, message: refusalMessage(reason) };
+  }
   const slice = manifest.entries.slice(start, start + limit);
   // A real restore of the whole bucket may only begin when no earlier one is
   // still unfinished; a dry run changes nothing, so it is never blocked.

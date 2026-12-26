@@ -3797,9 +3797,29 @@ function parseAuditDetail(raw: unknown): unknown {
       if (request.method === "PATCH" && action === "schedule") {
         if (!canPublishObject) return forbidden();
         const body = await readJson(request);
+        // A stamp is an epoch-ms integer or an explicit null clear.
+        // Number(body.publishAt) unchecked turned garbage into NaN,
+        // which D1 stores as NULL: a mistyped stamp silently cleared
+        // the schedule and answered ok.
+        const stamp = (value: unknown): number | null | undefined =>
+          value === null ? null
+          : typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value
+          : undefined;
+        const publishAt = body.publishAt === undefined ? undefined : stamp(body.publishAt);
+        const unpublishAt = body.unpublishAt === undefined ? undefined : stamp(body.unpublishAt);
+        if (body.publishAt !== undefined && publishAt === undefined) return json({ error: "publishAt must be an epoch-ms integer or null" }, 400, origin, log);
+        if (body.unpublishAt !== undefined && unpublishAt === undefined) return json({ error: "unpublishAt must be an epoch-ms integer or null" }, 400, origin, log);
+        // The effective window, stored side included: an unpublish at
+        // or before the publish is a typo that produces a pack nobody
+        // ever sees, whichever side this request named.
+        const effectivePublish = publishAt !== undefined ? publishAt : (obj.scheduled_publish_at ?? null);
+        const effectiveUnpublish = unpublishAt !== undefined ? unpublishAt : (obj.scheduled_unpublish_at ?? null);
+        if (effectivePublish !== null && effectiveUnpublish !== null && effectiveUnpublish <= effectivePublish) {
+          return json({ error: "unpublishAt must be after publishAt" }, 400, origin, log);
+        }
         const updates: string[] = []; const sp: any[] = [];
-        if (body.publishAt !== undefined) { updates.push("scheduled_publish_at = ?"); sp.push(body.publishAt === null ? null : Number(body.publishAt)); }
-        if (body.unpublishAt !== undefined) { updates.push("scheduled_unpublish_at = ?"); sp.push(body.unpublishAt === null ? null : Number(body.unpublishAt)); }
+        if (publishAt !== undefined) { updates.push("scheduled_publish_at = ?"); sp.push(publishAt); }
+        if (unpublishAt !== undefined) { updates.push("scheduled_unpublish_at = ?"); sp.push(unpublishAt); }
         if (!updates.length) return json({ error: "Provide publishAt and/or unpublishAt" }, 400, origin, log);
         updates.push("updated_at = ?"); sp.push(now(), objectId);
         await env.DB.prepare("UPDATE content_objects SET " + updates.join(", ") + " WHERE id = ?").bind(...sp).run();
