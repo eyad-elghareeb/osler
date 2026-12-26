@@ -101,6 +101,7 @@ export async function cfGraphql(token: string, query: string, variables: Record<
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ query, variables }),
+      redirect: "manual",
       signal: ctrl.signal,
     });
     if (!res.ok) {
@@ -159,6 +160,7 @@ export async function cfD1Databases(token: string, account: string): Promise<CfC
     // any realistic account in one request.
     const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/d1/database?per_page=100`, {
       headers: { Authorization: `Bearer ${token}` },
+      redirect: "manual",
       signal: ctrl.signal,
     });
     if (!res.ok) {

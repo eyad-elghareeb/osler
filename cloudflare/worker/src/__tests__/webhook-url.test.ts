@@ -30,6 +30,14 @@ describe("validWebhookUrl refuses non-public IPv6 literals", () => {
     "https://[::ffff:169.254.169.254]/hook", // IPv4-mapped link-local
     "https://[64:ff9b::a9fe:a9fe]/hook", // NAT64 well-known prefix -> 169.254.169.254
     "https://[2002:7f00:1::1]/hook", // 6to4 embedding 127.0.0.1
+    "https://[64:ff9b:1::a9fe:a9fe]/hook", // local-use NAT64 -> 169.254.169.254
+    "https://[fec0::1]/hook", // deprecated site-local, outside 2000::/3
+    "https://[100::1]/hook", // discard-only 100::/64
+    "https://[5f00::1]/hook", // SRv6 SIDs, not global unicast
+    "https://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/hook", // Teredo tunnel
+    "https://[2001:2::1]/hook", // benchmarking
+    "https://[2001:20::1]/hook", // ORCHIDv2
+    "https://[3fff::1]/hook", // documentation 3fff::/20
   ])("refuses %s", (url) => {
     expect(validWebhookUrl(url).ok).toBe(false);
   });
@@ -38,6 +46,7 @@ describe("validWebhookUrl refuses non-public IPv6 literals", () => {
     "https://[2606:4700:4700::1111]/hook", // public IPv6
     "https://[::ffff:8.8.8.8]/hook", // IPv4-mapped public address
     "https://hooks.example.com/osler",
+    "https://hooks.example.com./osler", // public name, trailing dot
     "https://8.8.8.8/hook",
   ])("allows %s", (url) => {
     expect(validWebhookUrl(url).ok).toBe(true);
@@ -58,6 +67,12 @@ describe("validWebhookUrl keeps refusing the IPv4 and name forms", () => {
     "https://198.18.0.1/hook", // benchmarking
     "https://2130706433/hook",
     "https://0x7f000001/hook",
+    // A trailing dot is the same DNS name to the resolver; the name checks
+    // must not be spelling checks.
+    "https://localhost./hook",
+    "https://app.localhost./hook",
+    "https://printer.local./hook",
+    "https://db.internal./hook",
   ])("refuses %s", (url) => {
     expect(validWebhookUrl(url).ok).toBe(false);
   });

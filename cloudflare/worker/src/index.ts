@@ -2352,7 +2352,7 @@ export default {
           // return_to may itself carry a query (e.g. /login?next=/admin/email
           // from the admin panel) — append with & then, not /?.
           const form = new URLSearchParams({ code, client_id: env.GOOGLE_CLIENT_ID || "", client_secret: env.GOOGLE_CLIENT_SECRET || "", redirect_uri: workerCallback(env), grant_type: "authorization_code" });
-          const response = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form });
+          const response = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form, redirect: "manual" });
           if (!response.ok) {
             log.info("google token exchange failed", { status: response.status });
             return googleFail("google");
@@ -4477,7 +4477,7 @@ export default {
         const hardTimeoutMs = Math.min(240_000, Math.max(60_000, waitSec * 4000));
         const upstream = async (target: string, init: RequestInit) => {
           try {
-            return await fetch(target, { ...init, signal: AbortSignal.timeout(hardTimeoutMs) });
+            return await fetch(target, { ...init, redirect: "manual", signal: AbortSignal.timeout(hardTimeoutMs) });
           } catch {
             return null;
           }
