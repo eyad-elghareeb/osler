@@ -25,6 +25,7 @@ import {
   contentRequestHeaders,
   credentialCoversScope,
   ensureGuestCredential,
+  isContentApiUrl,
   resolveContentApiUrl,
   withGuestCredential,
 } from "./guest-credential";
@@ -138,8 +139,7 @@ export async function ensureMediaToken(force = false): Promise<string | null> {
  *  an existing `m` is stripped: left in place it would shadow the session
  *  header a fetch caller presents, for a refusal the URL asked for itself. */
 export function withMediaToken(url: string): string {
-  const apiUrl = resolveContentApiUrl();
-  if (!apiUrl || !url.startsWith(apiUrl)) return url;
+  if (!isContentApiUrl(url)) return url;
   try {
     const parsed = new URL(url);
     const scope = scopeFromPathname(parsed.pathname) ?? pageScope();

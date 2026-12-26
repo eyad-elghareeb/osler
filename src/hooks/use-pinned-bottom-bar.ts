@@ -21,8 +21,12 @@ let published: number | null = null;
 
 function publish(): void {
   const root = document.documentElement;
+  // The highest top edge wins, not the sum of heights: bars sit at
+  // different bottom offsets (the capsule at safe+8, the export bar at
+  // safe+64), and summing heights alone left the floating pill 28px
+  // over the export bar's Generate button on a safe-area phone.
   let total = 0;
-  for (const height of liveBars.values()) total += height;
+  for (const edge of liveBars.values()) total = Math.max(total, edge);
   if (total === published) return;
   published = total;
   if (total > 0) root.style.setProperty("--osler-pinned-bottom", `${total}px`);
@@ -41,7 +45,9 @@ export function usePinnedBottomBar<T extends HTMLElement>(
       // scroll (the tab bar collapses to 0.94), and a transformed measurement
       // would shrink the offset the surface rests on.
       const height = el.offsetHeight;
-      if (height > 0) liveBars.set(key, height);
+      const style = getComputedStyle(el);
+      const offset = style.position === "fixed" ? Number.parseFloat(style.bottom) || 0 : 0;
+      if (height > 0) liveBars.set(key, height + offset);
       else liveBars.delete(key);
       publish();
     };

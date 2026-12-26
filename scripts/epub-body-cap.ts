@@ -63,7 +63,10 @@ console.log("PASS: legacy data-URI decoded; invalid body fails fast");
 // must mint fresh credentials and retry once instead of reporting the book
 // as undownloadable (Ophthalmology Lecture Notes on TEST, 2026-12-26).
 let attempts = 0;
-globalThis.fetch = (async () => {
+process.env.NEXT_PUBLIC_CLOUD_API_URL = "https://example.test";
+globalThis.fetch = (async (input: any) => {
+  const url = String(input);
+  if (url.includes("/token")) return new Response(JSON.stringify({ token: "t", credential: "c", expiresAt: Date.now() + 600000 }), { status: 200, headers: { "content-type": "application/json" } });
   attempts += 1;
   return attempts === 1
     ? new Response("unauthorized", { status: 401 })
