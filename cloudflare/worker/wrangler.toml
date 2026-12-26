@@ -174,7 +174,7 @@ new_sqlite_classes = ["VoiceRelay"]
 # both expressions are active — harmless, the write is an upsert). The handler
 # branches on `event.cron` so the daily run never repeats hourly maintenance.
 [triggers]
-crons = ["0 * * * *", "17 3 * * *"]
+crons = ["0 * * * *", "5 * * * *", "17 3 * * *"]
 
 # Structured logs + traces are free with limits; trace/OTLP export to external
 # systems is a paid add-on and is deliberately not configured here.
