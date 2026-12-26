@@ -62,7 +62,7 @@ export interface PushEnv {
   PUSH_CRON_ENABLED?: string;
   /** Sends one cron run may spend before leaving the rest of the
    *  queue for the next run (the cursor makes that lossless).
-   *  Defaults to 200; clamped to 1..1000. */
+   *  Defaults to 25 (free-plan safe); clamped to 0..1000. */
   PUSH_FANOUT_BUDGET_PER_RUN?: string;
 }
 
@@ -408,8 +408,13 @@ const FANOUT_MAX_ATTEMPTS = 24;
 const REMINDER_SCAN_PAGE = 500;
 
 function fanoutBudget(env: PushEnv): number {
-  const parsed = Number(env.PUSH_FANOUT_BUDGET_PER_RUN);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.min(1000, Math.floor(parsed)) : 200;
+  if (env.PUSH_FANOUT_BUDGET_PER_RUN !== undefined && env.PUSH_FANOUT_BUDGET_PER_RUN !== "") {
+    const parsed = Number(env.PUSH_FANOUT_BUDGET_PER_RUN);
+    if (Number.isFinite(parsed)) return Math.max(0, Math.min(1000, Math.floor(parsed)));
+  }
+  // Free-plan safe default: ~50 subrequests/invocation shared with other
+  // cron work; sends plus D1 overhead must fit with cursor-save headroom.
+  return 25;
 }
 
 interface PendingEvent {
