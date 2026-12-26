@@ -146,19 +146,24 @@ describe("exam publish hook", () => {
 });
 
 describe("runPushCron gate", () => {
-  it("stays off until PUSH_CRON_ENABLED=true, touching no D1", async () => {
+  it("stays off until PUSH_CRON_ENABLED=true, running only the stale cleanup", async () => {
     const { db, calls } = fakeDb();
     const env = { DB: db, ...configured } as never;
     expect(await runPushCron(env)).toEqual({ events: 0, reminders: 0 });
     expect(await runPushCron({ ...(env as object), PUSH_CRON_ENABLED: "false" } as never))
       .toEqual({ events: 0, reminders: 0 });
-    expect(calls).toHaveLength(0);
+    // Cleanup runs outside the gate so the queue cannot accumulate
+    // during the manual-test phase and flood out when it opens —
+    // but nothing is selected for sending and nothing is sent.
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every((c) => c.sql.includes("48") || c.sql.startsWith("UPDATE push_events SET sent_at") || c.sql.startsWith("DELETE FROM push_events"))).toBe(true);
+    expect(calls.some((c) => c.sql.includes("fanout_cursor"))).toBe(false);
   });
 
   it("when enabled, only fans out events whose time has arrived, to cohort members", async () => {
     const { db, calls } = fakeDb(0);
     await runPushCron({ DB: db, ...configured, PUSH_CRON_ENABLED: "true" } as never);
-    const pending = calls.find((c) => c.sql.includes("FROM push_events WHERE sent_at IS NULL"));
+    const pending = calls.find((c) => c.sql.includes("fanout_cursor") && c.sql.includes("FROM push_events"));
     expect(pending?.sql).toContain("created_at <= ?");
     expect(pending?.sql).toContain("kind");
   });
@@ -192,4 +197,240 @@ describe("fanOut dead-subscription cleanup", () => {
       globalThis.fetch = originalFetch;
     }
   });
+});
+
+import { beforeEach } from "vitest";
+import { env as workerEnv } from "cloudflare:test";
+
+/** Real D1 (miniflare) fan-out tests: the pagination/cursor/lease
+ *  behaviour is SQL semantics, so a recording fake cannot prove it.
+ *  Tables carry the 0062 + 0065 shape. Sends go to a mocked fetch —
+ *  no real push ever leaves. */
+describe("runPushCron fan-out pagination and resume", () => {
+  const db = () => (workerEnv as any).DB as D1Database;
+  let vapid: { publicKey: string; privateKey: string };
+  let uaPublicB64: string;
+  const b64 = (bytes: Uint8Array) =>
+    btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const authB64 = () => b64(crypto.getRandomValues(new Uint8Array(16)));
+  const subId = (n: number) => `sub-${String(n).padStart(4, "0")}`;
+
+  async function seedStudents(count: number, opts: { review?: boolean; reminderHourUtc?: number } = {}) {
+    const nowMs = Date.now();
+    const stmts: D1PreparedStatement[] = [];
+    for (let i = 1; i <= count; i++) {
+      const userId = `user-${String(i).padStart(4, "0")}`;
+      stmts.push(db().prepare("INSERT INTO users (id, cohort_id) VALUES (?, 'batch-10')").bind(userId));
+      stmts.push(db().prepare(
+        `INSERT INTO push_preferences (user_id, content_enabled, review_enabled, reminder_time, timezone, due_count, due_reported_at, language, updated_at)
+         VALUES (?, 1, ?, ?, 'UTC', 7, ?, 'en', ?)`,
+      ).bind(userId, opts.review ? 1 : 0,
+        opts.reminderHourUtc === undefined ? null : `${String(opts.reminderHourUtc).padStart(2, "0")}:00`,
+        nowMs, nowMs));
+      stmts.push(db().prepare(
+        "INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      ).bind(subId(i), userId, `https://web.push.apple.com/${subId(i)}`, uaPublicB64, authB64(), nowMs, nowMs));
+    }
+    await db().batch(stmts);
+  }
+
+  async function queueContentEvent(key = "content:pack-1:today", createdAt = Date.now()) {
+    await db().prepare(
+      "INSERT INTO push_events (event_key, kind, title, body, navigate, cohort_id, created_at) VALUES (?, 'content', 'New content published', 'ENT notes', '/', 'batch-10', ?)",
+    ).bind(key, createdAt).run();
+  }
+
+  const cronEnv = (extra: Record<string, string> = {}) => ({
+    DB: db(),
+    VAPID_PUBLIC_KEY: vapid.publicKey,
+    VAPID_PRIVATE_KEY: vapid.privateKey,
+    VAPID_SUBJECT: "mailto:test@example.com",
+    PUSH_CRON_ENABLED: "true",
+    ...extra,
+  }) as never;
+
+  /** Mock fetch recording endpoint tails; statusFor decides per id. */
+  function mockFetch(statusFor: (id: string) => number = () => 201) {
+    const sent: string[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (url: string) => {
+      const id = String(url).split("/").pop()!;
+      sent.push(id);
+      return new Response(null, { status: statusFor(id) });
+    }) as never;
+    return { sent, restore: () => { globalThis.fetch = original; } };
+  }
+
+  const eventRow = async (key: string) =>
+    db().prepare("SELECT sent_at, fanout_cursor, claimed_at, fanout_attempts FROM push_events WHERE event_key = ?")
+      .bind(key).first<any>();
+
+  beforeEach(async () => {
+    if (!vapid) {
+      const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+      const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+      vapid = {
+        publicKey: b64(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey))),
+        privateKey: jwk.d!,
+      };
+      const ua = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+      uaPublicB64 = b64(new Uint8Array(await crypto.subtle.exportKey("raw", ua.publicKey)));
+    }
+    for (const table of ["push_events", "push_subscriptions", "push_preferences", "user_cohorts", "users"]) {
+      await db().prepare(`DROP TABLE IF EXISTS ${table}`).run();
+    }
+    await db().batch([
+      db().prepare("CREATE TABLE users (id TEXT PRIMARY KEY, cohort_id TEXT)"),
+      db().prepare("CREATE TABLE user_cohorts (user_id TEXT, cohort_id TEXT, left_at INTEGER)"),
+      db().prepare(`CREATE TABLE push_subscriptions (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL, endpoint TEXT NOT NULL UNIQUE,
+        p256dh TEXT NOT NULL, auth TEXT NOT NULL, user_agent TEXT,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`),
+      db().prepare(`CREATE TABLE push_preferences (
+        user_id TEXT PRIMARY KEY, content_enabled INTEGER NOT NULL DEFAULT 1,
+        review_enabled INTEGER NOT NULL DEFAULT 0, reminder_time TEXT, timezone TEXT,
+        due_count INTEGER NOT NULL DEFAULT 0, due_reported_at INTEGER, language TEXT,
+        updated_at INTEGER NOT NULL)`),
+      db().prepare(`CREATE TABLE push_events (
+        event_key TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL,
+        body TEXT NOT NULL, navigate TEXT NOT NULL, cohort_id TEXT,
+        created_at INTEGER NOT NULL, sent_at INTEGER,
+        user_id TEXT, fanout_cursor TEXT, claimed_at INTEGER,
+        claim_token TEXT, fanout_attempts INTEGER NOT NULL DEFAULT 0)`),
+    ]);
+  });
+
+  it("reaches every recipient past 200 across runs, exactly once", async () => {
+    await seedStudents(250);
+    await queueContentEvent();
+    const mock = mockFetch();
+    try {
+      // Default budget is 200/run: the old code claimed the event
+      // and silently dropped recipients 201-250 forever.
+      const first = await runPushCron(cronEnv());
+      expect(first.events).toBe(0);
+      expect(mock.sent).toHaveLength(200);
+      let row = await eventRow("content:pack-1:today");
+      expect(row.sent_at).toBeNull();
+      expect(row.fanout_cursor).toBe(subId(200));
+      expect(row.claimed_at).toBeNull();
+
+      const second = await runPushCron(cronEnv());
+      expect(second.events).toBe(1);
+      expect(mock.sent).toHaveLength(250);
+      expect(new Set(mock.sent).size).toBe(250);
+      row = await eventRow("content:pack-1:today");
+      expect(row.sent_at).not.toBeNull();
+    } finally { mock.restore(); }
+  }, 30_000);
+
+  it("resumes from the saved cursor with a small per-run budget", async () => {
+    await seedStudents(25);
+    await queueContentEvent();
+    const mock = mockFetch();
+    try {
+      const env = cronEnv({ PUSH_FANOUT_BUDGET_PER_RUN: "10" });
+      await runPushCron(env);
+      expect(mock.sent).toHaveLength(10);
+      expect((await eventRow("content:pack-1:today")).fanout_cursor).toBe(subId(10));
+      await runPushCron(env);
+      expect(mock.sent).toHaveLength(20);
+      const last = await runPushCron(env);
+      expect(last.events).toBe(1);
+      expect(mock.sent).toHaveLength(25);
+      expect(new Set(mock.sent).size).toBe(25);
+      expect((await eventRow("content:pack-1:today")).sent_at).not.toBeNull();
+    } finally { mock.restore(); }
+  }, 30_000);
+
+  it("deletes dead subscriptions on 404 and 410 mid-fan-out and completes", async () => {
+    await seedStudents(6);
+    await queueContentEvent();
+    const mock = mockFetch((id) => (id === subId(2) ? 404 : id === subId(5) ? 410 : 201));
+    try {
+      const result = await runPushCron(cronEnv());
+      expect(result.events).toBe(1);
+      expect(mock.sent).toHaveLength(6);
+      const remaining = await db().prepare("SELECT id FROM push_subscriptions ORDER BY id").all<any>();
+      expect(remaining.results.map((r: any) => r.id)).toEqual([subId(1), subId(3), subId(4), subId(6)]);
+      expect((await eventRow("content:pack-1:today")).sent_at).not.toBeNull();
+    } finally { mock.restore(); }
+  }, 30_000);
+
+  it("stops at a transient failure and retries that subscription first next run", async () => {
+    await seedStudents(5);
+    await queueContentEvent();
+    let failThird = true;
+    const mock = mockFetch((id) => (failThird && id === subId(3) ? 500 : 201));
+    try {
+      await runPushCron(cronEnv());
+      // 1 and 2 delivered, 3 hit the 500 and stopped the run;
+      // 4 and 5 were not burned past the failure.
+      expect(mock.sent).toEqual([subId(1), subId(2), subId(3)]);
+      let row = await eventRow("content:pack-1:today");
+      expect(row.sent_at).toBeNull();
+      expect(row.fanout_cursor).toBe(subId(2));
+      expect(row.fanout_attempts).toBe(1);
+
+      failThird = false;
+      const second = await runPushCron(cronEnv());
+      expect(second.events).toBe(1);
+      expect(mock.sent).toEqual([subId(1), subId(2), subId(3), subId(3), subId(4), subId(5)]);
+      row = await eventRow("content:pack-1:today");
+      expect(row.sent_at).not.toBeNull();
+      expect(row.fanout_attempts).toBe(0);
+    } finally { mock.restore(); }
+  }, 30_000);
+
+  it("queues a reminder for a student past the old 500-row scan cap", async () => {
+    const hourUtc = new Date().getUTCHours();
+    // 501 students whose reminder hour is not now fill the first
+    // scan page; the one student due now sorts after them. The old
+    // LIMIT 500 scan never reached her, and the dedupe row was
+    // written sent before fanOut, so the day was lost either way.
+    await seedStudents(501, { review: true, reminderHourUtc: (hourUtc + 12) % 24 });
+    const nowMs = Date.now();
+    await db().batch([
+      db().prepare("INSERT INTO users (id, cohort_id) VALUES ('user-9999', 'batch-10')"),
+      db().prepare(
+        `INSERT INTO push_preferences (user_id, content_enabled, review_enabled, reminder_time, timezone, due_count, due_reported_at, language, updated_at)
+         VALUES ('user-9999', 1, 1, ?, 'UTC', 7, ?, 'en', ?)`,
+      ).bind(`${String(hourUtc).padStart(2, "0")}:00`, nowMs, nowMs),
+      db().prepare(
+        "INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, created_at, updated_at) VALUES ('sub-9999', 'user-9999', 'https://web.push.apple.com/sub-9999', ?, ?, ?, ?)",
+      ).bind(uaPublicB64, authB64(), nowMs, nowMs),
+    ]);
+    const mock = mockFetch();
+    try {
+      const result = await runPushCron(cronEnv());
+      expect(result.reminders).toBe(1);
+      expect(mock.sent).toEqual(["sub-9999"]);
+      const rows = await db().prepare("SELECT event_key, sent_at FROM push_events").all<any>();
+      expect(rows.results).toHaveLength(1);
+      expect(rows.results[0].event_key).toContain("review:user-9999:");
+      expect(rows.results[0].sent_at).not.toBeNull();
+      // Same hour again: dedupe holds, nothing re-queues or re-sends.
+      const again = await runPushCron(cronEnv());
+      expect(again.reminders).toBe(0);
+      expect(mock.sent).toEqual(["sub-9999"]);
+    } finally { mock.restore(); }
+  }, 30_000);
+
+  it("drops stale pending events outside the cron gate, sparing an active fan-out", async () => {
+    await seedStudents(3);
+    const stale = Date.now() - 49 * 3600 * 1000;
+    await queueContentEvent("content:old:today", stale);
+    await queueContentEvent("content:active:today", stale);
+    await db().prepare("UPDATE push_events SET fanout_cursor = ?, claimed_at = ?, claim_token = 'lease' WHERE event_key = 'content:active:today'")
+      .bind(subId(1), Date.now()).run();
+    const mock = mockFetch();
+    try {
+      const result = await runPushCron({ ...(cronEnv() as object), PUSH_CRON_ENABLED: "false" } as never);
+      expect(result).toEqual({ events: 0, reminders: 0 });
+      expect(mock.sent).toHaveLength(0);
+      expect((await eventRow("content:old:today")).sent_at).not.toBeNull();
+      // Actively progressing past 48h is not stale: it resumes.
+      expect((await eventRow("content:active:today")).sent_at).toBeNull();
+    } finally { mock.restore(); }
+  }, 30_000);
 });

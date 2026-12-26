@@ -18,7 +18,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
-import { pushConfig, pushSavePreferences, pushSubscribe, pushTest, pushUnsubscribe } from "@/lib/osler/cloud";
+import { clearPushSubscriptionStash, pushConfig, pushSavePreferences, pushSubscribe, pushTest, pushUnsubscribe } from "@/lib/osler/cloud";
 import { ToggleSwitch } from "@/components/osler/settings/backup-native-section";
 
 function vapidKeyBytes(base64url: string): Uint8Array {
@@ -102,6 +102,10 @@ export function NotificationsSettingsSection() {
       const registration = await navigator.serviceWorker.ready;
       const subscription = await registration.pushManager.getSubscription();
       if (subscription) await pushUnsubscribe(subscription.endpoint).catch(() => {});
+      // Turning notifications off must also drop any rotated
+      // subscription the service worker stashed, or the next app
+      // open would silently re-subscribe this device.
+      await clearPushSubscriptionStash();
       await subscription?.unsubscribe().catch(() => {});
       haptic("selection");
       setState("off");

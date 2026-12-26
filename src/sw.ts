@@ -826,6 +826,44 @@ self.addEventListener("push", (event: PushEvent) => {
   event.waitUntil(self.registration.showNotification(title, { body, data: { navigate } }));
 });
 
+// The push service rotated this device's subscription (endpoint
+// expiry, browser refresh). Re-subscribe with the old options and
+// stash the new subscription where the app can find it: the worker
+// holds no session token, so it cannot post to
+// /v1/push/subscriptions itself — the app reconciles the stash on
+// next open (reconcilePushSubscription in cloud.ts). Without this,
+// the stored endpoint silently goes dead and the student stops
+// receiving notifications until they re-enable them by hand.
+interface PushSubscriptionChangeEvent extends ExtendableEvent {
+  oldSubscription?: PushSubscription | null;
+  newSubscription?: PushSubscription | null;
+}
+const PUSH_SUBSCRIPTION_STASH_CACHE = "osler-push-v1";
+const PUSH_SUBSCRIPTION_STASH_KEY = "/__osler/push-subscription";
+self.addEventListener("pushsubscriptionchange", (event: Event) => {
+  const change = event as PushSubscriptionChangeEvent;
+  change.waitUntil(
+    (async () => {
+      try {
+        const subscription =
+          change.newSubscription ??
+          (await self.registration.pushManager.subscribe(
+            change.oldSubscription?.options ?? { userVisibleOnly: true },
+          ));
+        const cache = await caches.open(PUSH_SUBSCRIPTION_STASH_CACHE);
+        await cache.put(
+          PUSH_SUBSCRIPTION_STASH_KEY,
+          new Response(JSON.stringify(subscription.toJSON()), {
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      } catch {
+        // No subscription to stash; the next manual enable re-posts.
+      }
+    })(),
+  );
+});
+
 self.addEventListener("notificationclick", (event: NotificationEvent) => {
   event.notification.close();
   const navigate = (event.notification.data as { navigate?: string } | undefined)?.navigate;

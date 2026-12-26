@@ -89,6 +89,12 @@ export interface Env {
    *  sends work without it; enable only after a real device received
    *  a test push. */
   PUSH_CRON_ENABLED?: string;
+  /** Sends one push-cron run may spend before the resumable fan-out
+   *  leaves the rest of the queue for the next hourly run. Optional —
+   *  absent means 200. Paid instances may raise it (clamped to 1000);
+   *  free instances can lower it toward the 50-subrequest cap, since
+   *  the saved cursor makes a smaller budget lossless, just slower. */
+  PUSH_FANOUT_BUDGET_PER_RUN?: string;
   TURNSTILE_SECRET_KEY?: string;
   WORKER_URL: string;
   /** Per-invocation subrequest budget for bulk admin work. Optional — absent
