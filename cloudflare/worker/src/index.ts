@@ -86,6 +86,7 @@ import { validateContent } from "./content-validation";
 import { contentServeDecision } from "./content-serve";
 import { imageDimensions, imageTooLargeMessage } from "./image-probe";
 import { percentile } from "./shared/stats";
+import { pathUnder } from "./shared/path";
 import { SESSION_BEAT_INTERVAL_MS, requireUser, writeSessionHeartbeat } from "./shared/session";
 import { resolveSessionCohort, SessionScopeRefused } from "./session-scope";
 import { setStudentSemester, syncMembership, syncSemester } from "./scope-sync";
@@ -3883,7 +3884,7 @@ export default {
       // from here. This block sits BEFORE the session gate on purpose: a
       // guest credential is a valid bank identity, and behind the gate the
       // guest branch below could never run — every guest bank read 401'd.
-      if (url.pathname.startsWith("/v1/question-banks")) {
+      if (pathUnder(url.pathname, "/v1/question-banks")) {
         const session = await requireUser(request, env, ctx);
         // A guest's tally and rate limits key on its credential id, never on
         // the empty string every guest would otherwise share — "your record
@@ -3942,7 +3943,7 @@ export default {
       // ── Exam mode: student routes (/v1/exams*) ──
       // All scoring is server-side (see src/exams.ts); the bearer session
       // identifies the attempt owner.
-      if (url.pathname.startsWith("/v1/exams")) {
+      if (pathUnder(url.pathname, "/v1/exams")) {
         const examCtx: ExamRouteCtx = {
           request, env, session, url, origin, log,
           isAdmin: isAdmin(session),
@@ -3956,7 +3957,7 @@ export default {
       // ── AI ──
       // Registered before the admin namespace: /v1/admin/ai/* belongs to this
       // module, and the generic admin handler would 404 it.
-      if (url.pathname.startsWith("/v1/ai") || url.pathname.startsWith("/v1/admin/ai")) {
+      if (pathUnder(url.pathname, "/v1/ai") || pathUnder(url.pathname, "/v1/admin/ai")) {
         const aiCtx: AiRouteCtx = {
           request, env, session, url, origin, log,
           isAdmin: isAdmin(session),
@@ -3985,7 +3986,7 @@ export default {
       // student announcement read further down, where its placement rule
       // lives; without the exemption this namespace answered it 404 and the
       // route could never be reached by anyone.
-      if (url.pathname.startsWith("/v1/admin") && !(request.method === "POST" && url.pathname === "/v1/admin/announcements")) {
+      if (pathUnder(url.pathname, "/v1/admin") && !(request.method === "POST" && url.pathname === "/v1/admin/announcements")) {
         // Legacy staff, or a cohort-bound staff grant (batch_admin /
         // scoped content_admin): the panel is theirs too, confined by
         // staff-scope.ts inside handleAdmin.

@@ -55,6 +55,10 @@ for (const file of modules(WORKER)) {
   // A prefix branch is one dispatch point for a family of reads: if the family
   // is classified, every read inside it answers for that cohort.
   for (const m of src.matchAll(/path\.startsWith\("(\/v1\/admin[^"]*)"\)/g)) paths.add(m[1]);
+  // The same family dispatch spelled through the segment-boundary helper
+  // (shared/path.ts): a branch that moved to `pathUnder` is still a dispatch
+  // point, and this audit must not go blind to it for having been fixed.
+  for (const m of src.matchAll(/pathUnder\(path, "(\/v1\/admin[^"]*)"\)/g)) paths.add(m[1]);
 }
 
 /** The prefixes the classification declares, from its own source. */

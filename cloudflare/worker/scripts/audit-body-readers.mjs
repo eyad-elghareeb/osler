@@ -101,8 +101,8 @@ function enclosingFunction(file, idx) {
 /** The route string nearest above `idx`, for a readable failure message. */
 function routeFor(file, idx) {
   for (let i = idx; i >= 0 && i > idx - 400; i--) {
-    const m = /url\.pathname === "([^"]+)"|path === "([^"]+)"|path\.startsWith\("([^"]+)"\)/.exec(file.lines[i]);
-    if (m) return m[1] ?? m[2] ?? m[3];
+    const m = /url\.pathname === "([^"]+)"|path === "([^"]+)"|path\.startsWith\("([^"]+)"\)|pathUnder\((?:url\.pathname|path), "([^"]+)"\)/.exec(file.lines[i]);
+    if (m) return m[1] ?? m[2] ?? m[3] ?? m[4];
   }
   return "(unresolved)";
 }

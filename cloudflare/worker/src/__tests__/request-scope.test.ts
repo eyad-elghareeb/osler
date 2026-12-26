@@ -67,6 +67,19 @@ describe("isPublicPath", () => {
     expect(isPublicPath("/v1/exams/exam-1/assets/images/a.png")).toBe(false);
   });
 
+  it("keeps the handler-less public paths exact, never a prefix", () => {
+    // `/v1/guest/renew` and `/v1/instance/modules` are listed public with no
+    // handler behind them yet (request-scope.ts says why each stays). The
+    // listing is an exact path, so a sibling or a child of either is an
+    // ordinary scoped path: the exemption cannot be stretched into a family
+    // by naming a longer path.
+    expect(isPublicPath("/v1/guest/renewXYZ")).toBe(false);
+    expect(isPublicPath("/v1/guest/renew/extra")).toBe(false);
+    expect(isPublicPath("/v1/instance/modulesXYZ")).toBe(false);
+    expect(isPublicPath("/v1/instance/modules/extra")).toBe(false);
+    expect(isPublicPath("/v1/instance")).toBe(false);
+  });
+
   it("answers the same with or without the scope segments", () => {
     expect(isPublicPath("/c/4/s/7/v1/health")).toBe(true);
     expect(isPublicPath("/c/4/v1/content/qbank/x.json")).toBe(false);

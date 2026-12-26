@@ -274,9 +274,9 @@ equal("staff can read it with the cross-cohort view", readAll.status, 200);
 /* ── 9. The handler that mounts them passes the cohort ──────────────────── */
 
 const workerSrc = readWorkerSources();
-const bankMount = workerSrc.slice(workerSrc.indexOf("path.startsWith(\"/v1/admin/question-banks\")"), workerSrc.indexOf("path.startsWith(\"/v1/admin/search\")"));
+const bankMount = workerSrc.slice(workerSrc.indexOf("pathUnder(path, \"/v1/admin/question-banks\")"), workerSrc.indexOf("pathUnder(path, \"/v1/admin/search\")"));
 check("the bank routes are given the request's cohort", bankMount.includes("cohort: env.COHORT ?? DEFAULT_COHORT"));
-const analysisMount = workerSrc.slice(workerSrc.indexOf("path.startsWith(\"/v1/admin/qbank-analysis\")"), workerSrc.indexOf("path.startsWith(\"/v1/admin/exams\")"));
+const analysisMount = workerSrc.slice(workerSrc.indexOf("pathUnder(path, \"/v1/admin/qbank-analysis\")"), workerSrc.indexOf("pathUnder(path, \"/v1/admin/exams\")"));
 check("the analysis routes are given the request's cohort", analysisMount.includes("cohort: env.COHORT ?? DEFAULT_COHORT"));
 
 /* ── 10. Semester 9 and semester 10 of one batch ────────────────────────── */

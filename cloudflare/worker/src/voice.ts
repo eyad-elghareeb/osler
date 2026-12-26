@@ -37,6 +37,7 @@ import {
 } from "./ai-policy";
 import { decryptField } from "./core";
 import { voiceCounters } from "./voice-protocol";
+import { pathUnder } from "./shared/path";
 
 /** Lazily created, like the assistant's own tables: deploying this needs no
  *  migration step, and an instance that never uses voice carries one empty
@@ -112,7 +113,7 @@ interface VoicePlanResponse {
 
 export async function handleVoiceRoutes(ctx: AiRouteCtx): Promise<Response | null> {
   const { request, url } = ctx;
-  if (!url.pathname.startsWith("/v1/ai/voice")) return null;
+  if (!pathUnder(url.pathname, "/v1/ai/voice")) return null;
 
   if (request.method === "POST" && url.pathname === "/v1/ai/voice/session") {
     return createSession(ctx);
