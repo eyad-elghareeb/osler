@@ -112,8 +112,13 @@ export function QbankAnalysisPanel() {
       if (res.remaining === 0) haptic("success");
     } catch (err) {
       setStepError(err instanceof Error ? err.message : String(err));
+      // A refused step (pacing budget spent, or another tab holds the
+      // claim) must not spin the drive loop: it would hammer the run row
+      // until the other step lands. Wait, then let the loop re-read.
       const retry = (err as { retryAfterSec?: number })?.retryAfterSec;
-      if (retry) await new Promise((r) => setTimeout(r, retry * 1000));
+      const status = (err as { status?: number })?.status;
+      const waitSec = retry ?? (status === 409 || status === 429 ? 5 : 0);
+      if (waitSec) await new Promise((r) => setTimeout(r, waitSec * 1000));
     } finally {
       stepping.current = false;
     }

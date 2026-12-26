@@ -2363,7 +2363,17 @@ export function normalizeGradingImport(raw: unknown): { grades: GradingImportIte
 /** Persist one round of written grades for a submitted attempt: recompute
  *  the verdict, store it, and settle the incremental per-question stats.
  *  Shared by the manual grading route and the bulk import so both paths
- *  produce byte-identical attempts. */
+ *  produce byte-identical attempts.
+ *
+ *  The verdict is a whole-blob recompute from the results the caller read, so
+ *  the write is guarded on that blob still standing: two graders on the same
+ *  attempt (manual queue racing a bulk import, two admins splitting the
+ *  paper) used to overwrite each other — the loser's items went back to
+ *  pending while their stats had already settled, and grading them again
+ *  settled them twice. On a lost guard the standing row is re-read and this
+ *  round's grades are re-applied on top of it, so both marks survive and the
+ *  stats delta is computed against the mark actually standing. Stats move
+ *  only after the guarded write lands. */
 async function persistWrittenGrades(
   ctx: ExamRouteCtx,
   examId: string,
@@ -2379,42 +2389,69 @@ async function persistWrittenGrades(
    *  mark is gone: the attempt row keeps only who graded last and when. */
   previous: { scorePercent: number | null; items: Array<{ id: string; previous: number | null; next: number }> };
 }> {
-  const { verdict, gradedIds } = applyWrittenGrades(results ?? [], grades);
-  const previous = {
-    scorePercent: attempt?.score_percent == null ? null : Number(attempt.score_percent),
-    items: gradedIds.map((id) => ({
-      id,
-      previous: (() => {
-        const before = (results ?? []).find((r) => r.id === id) as any;
-        return before && typeof before.score === "number" ? before.score : null;
-      })(),
-      next: Number((verdict.results.find((r) => r.id === id) as any)?.score ?? 0),
-    })),
-  };
-  if (gradedIds.length === 0) return { verdict, gradedIds, previous };
-  const t = ctx.now();
-  const resultsBlob = await encodeBlob(verdict.results);
-  await examDb(ctx.env).prepare(
-    `UPDATE exam_attempts SET question_results = ?, question_results_compressed = ?, score_percent = ?, correct_count = ?,
-     grading_status = ?, graded_at = ?, graded_by = ? WHERE id = ?`
-  ).bind(
-    resultsBlob.data, resultsBlob.compressed,
-    verdict.scorePercent, Math.round(verdict.points * 100) / 100,
-    verdict.writtenPending > 0 ? "pending" : "graded",
-    t, gradedBy, attempt.id,
-  ).run();
-  // Incremental analytics: first-time grades settle (attempts +1), regrades
-  // only shift the score delta.
-  const prevById = new Map<string, any>((results as any[]).map((r) => [r.id, r]));
-  const settleIds = new Set<string>();
-  const adjust: Array<{ id: string; prevScore: number | null; nextScore: number }> = [];
-  for (const id of gradedIds) {
-    const prev = prevById.get(id);
-    if (!prev || prev.pending) settleIds.add(id);
-    else adjust.push({ id, prevScore: prev.score ?? 0, nextScore: verdict.results.find((r) => r.id === id)?.score ?? 0 });
+  let standingAttempt = attempt;
+  let standingResults = results ?? [];
+  for (let round = 0; round < 4; round++) {
+    const { verdict, gradedIds } = applyWrittenGrades(standingResults, grades);
+    const previous = {
+      scorePercent: standingAttempt?.score_percent == null ? null : Number(standingAttempt.score_percent),
+      items: gradedIds.map((id) => ({
+        id,
+        previous: (() => {
+          const before = standingResults.find((r) => r.id === id) as any;
+          return before && typeof before.score === "number" ? before.score : null;
+        })(),
+        next: Number((verdict.results.find((r) => r.id === id) as any)?.score ?? 0),
+      })),
+    };
+    if (gradedIds.length === 0) return { verdict, gradedIds, previous };
+    const t = ctx.now();
+    const resultsBlob = await encodeBlob(verdict.results);
+    const upd = await examDb(ctx.env).prepare(
+      `UPDATE exam_attempts SET question_results = ?, question_results_compressed = ?, score_percent = ?, correct_count = ?,
+       grading_status = ?, graded_at = ?, graded_by = ?
+       WHERE id = ? AND status IN ('submitted', 'expired')
+         AND question_results IS ? AND question_results_compressed IS ?`
+    ).bind(
+      resultsBlob.data, resultsBlob.compressed,
+      verdict.scorePercent, Math.round(verdict.points * 100) / 100,
+      verdict.writtenPending > 0 ? "pending" : "graded",
+      t, gradedBy, standingAttempt.id,
+      standingAttempt.question_results ?? null,
+      standingAttempt.question_results_compressed ?? null,
+    ).run<any>();
+    if (Number((upd as any)?.meta?.changes ?? 0) === 0) {
+      // Another grader settled first (or the attempt left the submitted
+      // states): re-read and re-apply on the standing verdict. Nothing was
+      // written and no stats moved, so the retry cannot double-settle.
+      const fresh = await examDb(ctx.env).prepare("SELECT * FROM exam_attempts WHERE id = ?")
+        .bind(standingAttempt.id).first<any>();
+      if (!fresh || (fresh.status !== "submitted" && fresh.status !== "expired")) {
+        return { verdict, gradedIds: [], previous };
+      }
+      standingAttempt = fresh;
+      standingResults = (await decodeBlob(fresh.question_results, fresh.question_results_compressed)) ?? [];
+      continue;
+    }
+    // Incremental analytics: first-time grades settle (attempts +1), regrades
+    // only shift the score delta — against the standing results this round
+    // actually replaced.
+    const prevById = new Map<string, any>((standingResults as any[]).map((r) => [r.id, r]));
+    const settleIds = new Set<string>();
+    const adjust: Array<{ id: string; prevScore: number | null; nextScore: number }> = [];
+    for (const id of gradedIds) {
+      const prev = prevById.get(id);
+      if (!prev || prev.pending) settleIds.add(id);
+      else adjust.push({ id, prevScore: prev.score ?? 0, nextScore: verdict.results.find((r) => r.id === id)?.score ?? 0 });
+    }
+    await applyQuestionStats(ctx.env, examId, verdict.results, { settleIds, adjust });
+    return { verdict, gradedIds, previous };
   }
-  await applyQuestionStats(ctx.env, examId, verdict.results, { settleIds, adjust });
-  return { verdict, gradedIds, previous };
+  // Four lost guards in a row means the attempt is being graded continuously;
+  // surface it rather than overwriting a mark or settling stats twice. The
+  // import route reports it per attempt; the manual route 500s and the admin
+  // retries against the standing verdict.
+  throw new Error("written grading conflict: attempt kept changing under concurrent graders");
 }
 
 /** Shared item collection for the written-grading exporters (JSON + CSV):
@@ -3110,7 +3147,16 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
         continue;
       }
       const results = (await decodeBlob(attempt.question_results, attempt.question_results_compressed)) ?? [];
-      const { verdict, gradedIds, previous } = await persistWrittenGrades(ctx, exam.id, attempt, results, byAttempt.get(attemptId)!, session.user.id);
+      let graded: Awaited<ReturnType<typeof persistWrittenGrades>>;
+      try {
+        graded = await persistWrittenGrades(ctx, exam.id, attempt, results, byAttempt.get(attemptId)!, session.user.id);
+      } catch {
+        // One attempt under continuous concurrent grading must not kill the
+        // whole import after earlier attempts already applied.
+        errors.push({ attemptId, error: "grading_conflict" });
+        continue;
+      }
+      const { verdict, gradedIds, previous } = graded;
       if (gradedIds.length === 0) {
         errors.push({ attemptId, error: "no_written_items_matched" });
         continue;
