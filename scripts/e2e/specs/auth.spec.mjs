@@ -74,7 +74,11 @@ export const authSpec = {
         // the app says "No account matches that username/email and password" -
         // so a screen that worked exactly as designed failed a word list, and
         // the report read as "a refused sign-in shows nothing".
-        const alert = page.getByRole("alert").first();
+        // Not .first() unfiltered: Next's route announcer is an empty
+        // role="alert" that can sit earlier in the DOM, so waitFor resolved
+        // on it instantly and innerText read "" while the real notice was
+        // on screen (CI 160421915006). The notice is the alert with text.
+        const alert = page.getByRole("alert").filter({ hasText: /\S/ }).first();
         const appeared = await alert.waitFor({ timeout: 20_000 }).then(() => true).catch(() => false);
         if (!appeared) {
           const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
