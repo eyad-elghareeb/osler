@@ -8,8 +8,9 @@ Web Push for iPhone/iPad, Android, and desktop. Two events only:
    queues like a manual one). Exams have no publish step — creation is
    the publish moment — so `POST /v1/admin/exams` queues the event
    (one per exam; an exam scheduled to open later is announced when it
-   opens, and closing/converting before the fan-out drops it). Events
-   land in `push_events` and the hourly cron fans them out to students
+   opens, and closing/converting drops the announcement — including
+   mid-fan-out, see below). Events land in `push_events` and the
+   hourly cron fans them out to students
    who left content alerts on and belong to the event's cohort
    (home cohort or any live `user_cohorts` membership; no cohort =
    everyone).
@@ -53,9 +54,14 @@ Web Push for iPhone/iPad, Android, and desktop. Two events only:
   the Workers subrequest cap) stops the run at that subscription and
   retries it first next run; after 24 consecutive transient failures
   at the same subscription it is skipped so it cannot block the
-  queue. Due-review reminders queue as ordinary pending events
-  (deduplicated per student per local day) and the preference scan
-  pages past 500 students, so neither the dedupe row nor the scan
+  queue. Before every page the fan-out re-checks that its lease is
+  still live, so an exam closed or converted while a run holds the
+  lease stops at the next page instead of announcing a closed exam
+  to everyone past the first page; the dropped row stays stamped as
+  the dedupe tombstone, so a later edit of the closed exam cannot
+  resurrect the announcement. Due-review reminders queue as ordinary
+  pending events (deduplicated per student per local day) and the
+  preference scan pages past 500 students, so neither the dedupe row nor the scan
   cap can lose a reminder.
 - The service worker handles `pushsubscriptionchange`: it
   re-subscribes with the old subscription's options and stashes the
