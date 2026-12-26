@@ -1,6 +1,6 @@
 import { adminCohortScope } from "./admin-cohort";
 import { pathUnder } from "./shared/path";
-import { safeDecodePathSegment } from "./core";
+import { parseBooleanFlag, safeDecodePathSegment } from "./core";
 // Osler Cloud Worker — Exam mode (v2).
 //
 // Exams are scheduled events around a content_object with
@@ -3297,7 +3297,11 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     if (!config.ok) return json({ error: config.error }, 400, origin, log);
     const title = (typeof body.title === "string" && body.title.trim()) ? body.title.trim().slice(0, 200) : exam.title;
     let questionCount = Number(exam.question_count ?? 0);
-    if (body.refreshQuestionCount === true) {
+    // refreshQuestionCount: "true" used to keep the stale stored
+    // count while answering ok.
+    const refreshQuestionCount = parseBooleanFlag(body.refreshQuestionCount, false);
+    if (refreshQuestionCount === null) return json({ error: "refreshQuestionCount must be a boolean" }, 400, origin, log);
+    if (refreshQuestionCount) {
       const loaded = await loadExamPack(ctx, exam);
       if (!loaded) return json({ error: "The exam pack draft has no valid items" }, 400, origin, log);
       questionCount = loaded.pack.length;
