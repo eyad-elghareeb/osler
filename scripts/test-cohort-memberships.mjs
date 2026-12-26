@@ -194,6 +194,17 @@ if (!switcher.includes("DropdownMenuRadioGroup") || switcher.includes("SelectTri
   failures.push("cohort choice must be radio items in the profile menu, not a top-bar select");
 }
 
+// The batch name itself must stay readable at phone width: in the old
+// 256px menu a real Arabic batch label had ~182px and truncated to an
+// ellipsis, hiding which cohort was active. The menu is w-72 and the
+// label wraps instead of truncating (verified at 390px ar/dark).
+if (!shell.includes('className="w-72 max-w-[calc(100vw-1rem)]"')) {
+  failures.push("profile menu must be w-72 so cohort names fit at 390px");
+}
+if (!switcher.includes('className="block break-words font-medium leading-snug">{cohort.label}')) {
+  failures.push("cohort label must wrap, not truncate, in the profile menu");
+}
+
 if (failures.length) {
   console.error(`test-cohort-memberships: ${failures.length} failure(s)\n${failures.join("\n")}`);
   process.exit(1);

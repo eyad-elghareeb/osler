@@ -992,7 +992,7 @@ function UserMenu({
           {!hideChevron && <ChevronDown className="size-3.5 text-muted-foreground" />}
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-64 max-w-[calc(100vw-1rem)]">
+      <DropdownMenuContent align="end" className="w-72 max-w-[calc(100vw-1rem)]">
         <DropdownMenuLabel className="flex flex-col gap-0.5">
           <span className="text-sm font-medium">{cloudSession?.user.displayName || username || "User"}</span>
           <span className="text-xs text-muted-foreground font-normal">
