@@ -156,7 +156,7 @@ import {
 } from "./question-quality-ae";
 import { sendEmail, sendEmailBatch, passwordResetEmail, verifyEmail, loginCodeEmail, addressChangedEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
 import { LOGIN_CODE_TTL_MS, addressProofRefusal, issueLoginCode, normalizeLoginCode, releaseLoginCode, spendLoginCode } from "./login-codes";
-import { AccountDeletionRefused, deletionGuardSql, handleMcpRequest, insertUnlessDeleting, listApiTokens, mintApiToken, revokeApiToken, revokeApiTokens, revokePendingCredentials, touchToken, verifyApiToken, type McpHost } from "./mcp";
+import { AccountDeletionRefused, deletionGuardSql, handleMcpRequest, insertUnlessDeleting, listApiTokens, mintApiToken, parseTokenExpiresInDays, revokeApiToken, revokeApiTokens, revokePendingCredentials, touchToken, verifyApiToken, type McpHost } from "./mcp";
 import { handleAuthorizeGet, handleAuthorizePost, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
 import { handleMcpUploadRequest } from "./mcp/upload-route";
 import { UserSyncHub, mintRealtimeTicket, verifyRealtimeTicket, REALTIME_TICKET_TTL_MS, MAX_REALTIME_POKE_FANOUT } from "./realtime-hub";
@@ -4168,8 +4168,9 @@ export default {
         try { body = await readJson(request); } catch { return json({ error: "Invalid JSON body" }, 400, origin, log); }
         const name = typeof body.name === "string" ? body.name.trim() : "";
         if (!name || name.length > 80) return json({ error: "Token name required (max 80 chars)" }, 400, origin, log);
-        const days = Number(body.expiresInDays);
-        const expiresInDays = Number.isFinite(days) && days > 0 ? Math.min(3650, Math.floor(days)) : null;
+        const expiry = parseTokenExpiresInDays(body.expiresInDays);
+        if (!expiry.ok) return json({ error: expiry.error }, 400, origin, log);
+        const expiresInDays = expiry.days;
         const { token, view } = await mintApiToken(env, session.user.id, session.user.role, name, expiresInDays, "student");
         await auditLog(env, session.user.id, "create_api_token", view.id, { name: view.name, scope: view.scope, expiresAt: view.expiresAt, via: "account" }, log);
         return json({ token, ...view }, 201, origin, log);

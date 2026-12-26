@@ -43,7 +43,7 @@ import { imageDimensions, imageTooLargeMessage } from "./image-probe";
 import { isFolderIconName } from "./folder-icons";
 import { instanceHealth } from "./instance-health";
 import { isVersionString, readRecordedVersion, readSchemaVersion, readUpgrades, recordVersion } from "./instance-version";
-import { listApiTokens, mintApiToken, revokeApiToken, revokeApiTokens, revokePendingCredentials } from "./mcp";
+import { listApiTokens, mintApiToken, parseTokenExpiresInDays, revokeApiToken, revokeApiTokens, revokePendingCredentials } from "./mcp";
 import { copyPackAssets } from "./pack-assets";
 import { syncDraftFromLive } from "./publish-guard";
 import { queueContentPublished } from "./push";
@@ -4147,8 +4147,9 @@ function parseAuditDetail(raw: unknown): unknown {
       const body = await readJson(request);
       const name = typeof body.name === "string" ? body.name.trim() : "";
       if (!name || name.length > 80) return json({ error: "Token name required (max 80 chars)" }, 400, origin, log);
-      const days = Number(body.expiresInDays);
-      const expiresInDays = Number.isFinite(days) && days > 0 ? Math.min(3650, Math.floor(days)) : null;
+      const expiry = parseTokenExpiresInDays(body.expiresInDays);
+      if (!expiry.ok) return json({ error: expiry.error }, 400, origin, log);
+      const expiresInDays = expiry.days;
       // Asking above your tier downgrades, never escalates: a scoped staff
       // member asking for admin gets the content_admin token their grants
       // confine, exactly as the legacy content tier always did.

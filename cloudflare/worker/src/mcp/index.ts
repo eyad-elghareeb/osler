@@ -361,6 +361,27 @@ export async function listApiTokens(env: McpEnv, userId: string): Promise<ApiTok
   }));
 }
 
+export const MAX_TOKEN_EXPIRY_DAYS = 3650;
+
+/**
+ * A token expiry as the mint routes accept it. Absent/null is the one
+ * spelling of "never expires"; anything else present must be a real
+ * number of days. The routes used to bind `Number(body.expiresInDays)`
+ * and drop whatever did not survive to null, so garbage, 0, a negative
+ * or `true` minted a never-expiring token and answered ok — and a
+ * fractional expiry under a day floored to 0 and did the same. Invites
+ * already refuse exactly this shape; tokens now match.
+ */
+export function parseTokenExpiresInDays(
+  value: unknown,
+): { ok: true; days: number | null } | { ok: false; error: string } {
+  if (value === undefined || value === null) return { ok: true, days: null };
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > MAX_TOKEN_EXPIRY_DAYS) {
+    return { ok: false, error: `expiresInDays must be a number of days between 0 and ${MAX_TOKEN_EXPIRY_DAYS}, or null for no expiry` };
+  }
+  return { ok: true, days: value };
+}
+
 /** Mints a token for the user; the plaintext is returned exactly once. */
 export async function mintApiToken(
   env: McpEnv,
@@ -373,7 +394,7 @@ export async function mintApiToken(
   const { token, prefix, tokenHash } = await generateApiToken();
   const tokenId = crypto.randomUUID();
   const t = Date.now();
-  const expiresAt = expiresInDays && expiresInDays > 0 ? t + expiresInDays * 86_400_000 : null;
+  const expiresAt = expiresInDays && expiresInDays > 0 ? Math.floor(t + expiresInDays * 86_400_000) : null;
   // "student" is self-service (any user, own data only). Authoring scopes
   // are mintable only by admin ROLE users choosing their tier in the admin
   // panel — everyone else is forced to "student": a plain account has no

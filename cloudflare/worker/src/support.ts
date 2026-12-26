@@ -176,20 +176,39 @@ export async function handleSupportThreadUpdate(env: Env, threadId: string, stat
 export async function handleSupportThreadsList(request: Request, env: Env, session: Session | null, origin: string, log: Logger): Promise<Response> {
   const url = new URL(request.url);
   const limit = clampInt(url.searchParams.get("limit"), 20, 50);
-  const rawCursor = url.searchParams.get("cursor") || "0";
-  const [cursorAtRaw, cursorId = ""] = rawCursor.split(":");
-  const cursorAt = Math.max(0, Number(cursorAtRaw) || 0);
+  // No cursor is the FIRST page, not a cursor at the epoch: defaulting a
+  // missing cursor to "0" filtered `updated_at < 0`, so a signed-in
+  // student's first page was always empty and cross-device history never
+  // loaded through this route. A present cursor must be the
+  // `<updated_at>:<id>` this route minted — garbage is refused rather
+  // than answered with that same empty page.
+  const rawCursor = url.searchParams.get("cursor");
+  let cursor: { at: number; id: string } | null = null;
+  if (rawCursor !== null && rawCursor !== "") {
+    const sep = rawCursor.indexOf(":");
+    const at = sep > 0 ? Number(rawCursor.slice(0, sep)) : NaN;
+    const id = sep > 0 ? rawCursor.slice(sep + 1) : "";
+    if (!Number.isSafeInteger(at) || at <= 0 || !id) {
+      return json({ error: "Invalid cursor" }, 400, origin, log);
+    }
+    cursor = { at, id };
+  }
   if (session) {
     const rows = await env.DB.prepare(
-      "SELECT * FROM support_threads WHERE user_id = ? AND deleted_at IS NULL AND (updated_at < ? OR (updated_at = ? AND id < ?)) ORDER BY updated_at DESC, id DESC LIMIT ?"
-    ).bind(session.user.id, cursorAt, cursorAt, cursorId, limit + 1).all();
-    const page = (rows.results || []).slice(0, limit);
+      cursor
+        ? "SELECT * FROM support_threads WHERE user_id = ? AND deleted_at IS NULL AND (updated_at < ? OR (updated_at = ? AND id < ?)) ORDER BY updated_at DESC, id DESC LIMIT ?"
+        : "SELECT * FROM support_threads WHERE user_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC, id DESC LIMIT ?"
+    ).bind(...(cursor ? [session.user.id, cursor.at, cursor.at, cursor.id, limit + 1] : [session.user.id, limit + 1])).all();
+    const fetched = rows.results || [];
+    const page = fetched.slice(0, limit);
     const messages = page.length
       ? await env.DB.prepare(
         `SELECT * FROM support_messages WHERE thread_id IN (${page.map(() => "?").join(",")}) AND deleted_at IS NULL ORDER BY created_at ASC, id ASC`
       ).bind(...page.map((row: any) => row.id)).all()
       : { results: [] as any[] };
-    return json({ threads: supportThreadsWithMessages(page.map((row: any) => mapSupportThreadRow(row)), (messages.results || []) as any[], mapSupportMessageRow), nextCursor: page.length === limit ? `${page[page.length - 1].updated_at}:${page[page.length - 1].id}` : null }, 200, origin, log);
+    // The limit+1 probe decides: an exactly-full final page mints no
+    // cursor, so the client never spends a request on an empty page.
+    return json({ threads: supportThreadsWithMessages(page.map((row: any) => mapSupportThreadRow(row)), (messages.results || []) as any[], mapSupportMessageRow), nextCursor: fetched.length > limit ? `${page[page.length - 1].updated_at}:${page[page.length - 1].id}` : null }, 200, origin, log);
   }
   // The guest read: same byte cap, same capped entry set the seam verified
   // (support-token-caps.ts). Entries past the cap are not answered for —
