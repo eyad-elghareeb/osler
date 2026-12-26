@@ -143,7 +143,10 @@ async function readAll(): Promise<Annotation[]> {
     if (item.deletedAt) continue;
     const parts = splitPageInkRecord(item, mintStrokeId);
     if (!parts) continue;
-    const now = Date.now();
+    // Step past the page record's own stamp: a future-stamped page
+    // (faster clock) would otherwise outrank its tombstone and the
+    // split would resurrect beside the strokes on the next pull.
+    const now = Math.max(Date.now(), (item.updatedAt ?? 0) + 1);
     extra.push(...parts);
     replaced.set(item.id, { ...item, note: "", updatedAt: now, deletedAt: now });
   }
@@ -203,7 +206,6 @@ async function collapseDuplicateStrokes(items: Annotation[], generation: number)
     else byFingerprint.set(key, [item]);
   }
   const dropped = new Map<string, Annotation>();
-  const now = Date.now();
   for (const group of byFingerprint.values()) {
     if (group.length < 2) continue;
     // Earliest wins; the id breaks a tie so the same copy survives on every
@@ -211,6 +213,9 @@ async function collapseDuplicateStrokes(items: Annotation[], generation: number)
     const [keep, ...rest] = group.slice().sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0) || a.id.localeCompare(b.id));
     for (const item of rest) {
       if (item.id === keep.id) continue;
+      // Each dropped copy steps past its own stamp (see the split
+      // tombstone above), not one shared now.
+      const now = Math.max(Date.now(), (item.updatedAt ?? 0) + 1);
       dropped.set(item.id, { ...item, note: "", updatedAt: now, deletedAt: now });
     }
   }
@@ -244,6 +249,11 @@ async function saveAnnotation(input: NewAnnotation, generation: number): Promise
     rawPath && input.id.startsWith(`${rawPath}#`) ? `${path}${input.id.slice(rawPath.length)}` : input.id;
   const existing = all.find((item) => item.id === id);
   const now = Date.now();
+  // Step past the stored version: an edit, note change or re-save over
+  // a tombstone stamped by a faster clock must win the merge, not
+  // revert (or stay deleted) on the next pull. A brand-new mark
+  // stamps plain now.
+  const updatedAt = existing ? Math.max(now, (existing.updatedAt ?? 0) + 1) : now;
   const next: Annotation = {
     schema: ANNOTATION_SCHEMA,
     id,
@@ -253,7 +263,7 @@ async function saveAnnotation(input: NewAnnotation, generation: number): Promise
     color: input.color,
     note: input.note ?? existing?.note,
     createdAt: existing?.createdAt ?? now,
-    updatedAt: now,
+    updatedAt,
   };
   if (!generationCurrent(generation)) return next;
   await idbPut(STORE, next.id, next);
@@ -322,7 +332,9 @@ export const annotationsStore = {
     if (!generationCurrent(generation)) return;
     const existing = all.find((item) => item.id === id);
     if (!existing || existing.deletedAt) return;
-    const now = Date.now();
+    // Step past the mark's own stamp, so a mark made on a faster clock
+    // cannot outrank its deletion and resurrect on the next pull.
+    const now = Math.max(Date.now(), (existing.updatedAt ?? 0) + 1);
     const tombstone: Annotation = {
       ...existing,
       note: "",
