@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actorScopeFrom, parseGrantInput, targetIsCohortMember } from "../staff-scope";
+import { actorScopeFrom, isMissingUserCohortsTable, parseGrantInput, targetIsCohortMember, usersCohortPredicate } from "../staff-scope";
 
 const batchAdmin = actorScopeFrom({ legacyRole: "student", grants: [{ cohortId: "2026", role: "batch_admin" }] });
 const contentAdmin = actorScopeFrom({ legacyRole: "student", grants: [{ cohortId: "2026", role: "content_admin" }] });
@@ -63,6 +63,43 @@ describe("list filter never widens past the actor", () => {
   it("no batches means 1 = 0, never unfiltered", () => {
     const f = student.filterFor("cohort_id", null, "2026");
     expect(f.ok && f.clause).toContain("1 = 0");
+  });
+});
+
+describe("people list filter follows live memberships", () => {
+  it("scoped absent/all means my batches by membership or home column", () => {
+    expect(batchAdmin.usersFilterFor(null, "2026")).toEqual({
+      ok: true,
+      clause: " AND (users.cohort_id = ? OR EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = users.id AND uc.cohort_id = ? AND uc.left_at IS NULL))",
+      params: ["2026", "2026"],
+      cohort: "all",
+    });
+    expect(batchAdmin.usersFilterFor("2027", "2026")).toEqual({ ok: false });
+  });
+  it("global absent stays unfiltered; a named cohort checks membership too", () => {
+    expect(instance.usersFilterFor(null, "2026")).toEqual({ ok: true, clause: "", params: [], cohort: "all" });
+    const named = instance.usersFilterFor("2027", "2026");
+    expect(named.ok && named.clause).toContain("EXISTS (SELECT 1 FROM user_cohorts uc");
+    expect(named.ok && named.clause).toContain("uc.left_at IS NULL");
+    expect(named.ok && named.params).toEqual(["2027", "2027"]);
+  });
+  it("several batches spell IN on both sides; none is 1 = 0", () => {
+    expect(usersCohortPredicate(["2026", "mrcp"])).toEqual({
+      clause: " AND (users.cohort_id IN (?, ?) OR EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = users.id AND uc.cohort_id IN (?, ?) AND uc.left_at IS NULL))",
+      params: ["2026", "mrcp", "2026", "mrcp"],
+    });
+    expect(usersCohortPredicate([])).toEqual({ clause: " AND 1 = 0", params: [] });
+    expect(usersCohortPredicate(null)).toEqual({ clause: "", params: [] });
+    const f = student.usersFilterFor(null, "2026");
+    expect(f.ok && f.clause).toContain("1 = 0");
+  });
+  it("the pre-0044 spelling is the legacy column alone", () => {
+    expect(usersCohortPredicate(["2026"], false)).toEqual({ clause: " AND users.cohort_id = ?", params: ["2026"] });
+    expect(usersCohortPredicate(["2026", "mrcp"], false)).toEqual({
+      clause: " AND users.cohort_id IN (?, ?)", params: ["2026", "mrcp"],
+    });
+    expect(isMissingUserCohortsTable(new Error("D1_ERROR: no such table: user_cohorts"))).toBe(true);
+    expect(isMissingUserCohortsTable(new Error("no such table: users"))).toBe(false);
   });
 });
 

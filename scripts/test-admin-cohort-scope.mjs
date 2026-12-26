@@ -6,7 +6,10 @@
  * The rule that makes the control safe to ship: with no `?cohort=`, a global
  * actor's reads return exactly what they returned before the parameter
  * existed, and a scoped actor's reads are confined to their batches by
- * `actor.filterFor` (staff-scope.ts) — the parameter can only narrow.
+ * `actor.filterFor` (staff-scope.ts) — the parameter can only narrow. The
+ * people list spells the same selection through `actor.usersFilterFor`,
+ * which scopes by live membership (`user_cohorts`, `left_at IS NULL`) as
+ * well as the home column, so a second membership lists there too.
  * The scope helper is unit-tested for that; what this checks is that each
  * handler actually puts the clause in its query and binds it, and that no
  * student-facing query was given one by accident - a predicate on a student's
@@ -34,7 +37,7 @@ const READS = [
   { name: "content list", source: index, marker: 'if (request.method === "GET" && path === "/v1/admin/content") {', column: "co.cohort_id", binds: "...cohort.params" },
   { name: "content pending", source: index, marker: 'if (request.method === "GET" && path === "/v1/admin/content/pending") {', column: "co.cohort_id", binds: "...cohort.params" },
   { name: "invites", source: index, marker: 'if (path === "/v1/admin/invites" && request.method === "GET") {', column: "cohort_id", binds: "...cohort.params" },
-  { name: "users", source: index, marker: 'if (request.method === "GET" && path === "/v1/admin/users") {', column: "users.cohort_id", binds: "actor.filterFor" },
+  { name: "users", source: index, marker: 'if (request.method === "GET" && path === "/v1/admin/users") {', column: "users.cohort_id", binds: "actor.usersFilterFor", people: true },
   { name: "exams", source: exams, marker: 'if (request.method === "GET" && path === "/v1/admin/exams") {', column: "e.cohort_id", binds: "...cohort.params" },
 ];
 
@@ -44,8 +47,19 @@ for (const read of READS) {
     failures.push(`${read.name}: handler not found - update this guard`);
     continue;
   }
-  check(new RegExp(`(?:adminCohortScope|actor\\.filterFor)\\([\\s\\S]{0,200}?"${read.column.replace(".", "\\.")}"`).test(block),
-    `${read.name}: must scope on ${read.column} through adminCohortScope/actor.filterFor`);
+  if (read.people) {
+    // People scope by membership, not a cohort column: the handler must ask
+    // usersFilterFor, and staff-scope must spell the live-membership EXISTS.
+    check(/actor\.usersFilterFor\(/.test(block),
+      `${read.name}: must scope through actor.usersFilterFor (live membership, not only ${read.column})`);
+    const staffScope = readFileSync("cloudflare/worker/src/staff-scope.ts", "utf8");
+    check(/EXISTS \(SELECT 1 FROM user_cohorts uc WHERE uc\.user_id = users\.id/.test(staffScope)
+      && /uc\.left_at IS NULL/.test(staffScope),
+      `${read.name}: usersFilterFor must check a live user_cohorts membership (left_at IS NULL)`);
+  } else {
+    check(new RegExp(`(?:adminCohortScope|actor\\.filterFor)\\([\\s\\S]{0,200}?"${read.column.replace(".", "\\.")}"`).test(block),
+      `${read.name}: must scope on ${read.column} through adminCohortScope/actor.filterFor`);
+  }
   check(block.includes(read.binds),
     `${read.name}: must bind the scope's params (${read.binds})`);
   // users hands the whole scope to the pure builder, which is where the clause

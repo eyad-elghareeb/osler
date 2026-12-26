@@ -26,7 +26,7 @@ import { planUndo, undoCategories, type BatchItemFacts } from "../content-batch-
 import { effectiveRole, parseScopes, ROLES, roleWritePlan, type Role } from "../roles";
 import { syncMembership, syncStaffGrant } from "../scope-sync";
 import { requireConfirmation, ToolError, type McpCtx, type ToolDef } from "./tools";
-import { grantView, GRANT_TARGET_NOT_MEMBER, loadActorScope, parseGrantInput, targetIsCohortMember, type ActorScope } from "../staff-scope";
+import { grantView, GRANT_TARGET_NOT_MEMBER, isMissingUserCohortsTable, loadActorScope, parseGrantInput, targetIsCohortMember, usersCohortPredicate, type ActorScope } from "../staff-scope";
 import { parseCreateSemester, readCohortRegistry } from "../cohort-admin";
 
 const str = (description: string) => ({ type: "string", description });
@@ -147,19 +147,29 @@ export const ADMIN_TOOLS: ToolDef[] = [
         where.push("role = ?");
         binds.push(args.role);
       }
-      const scope = batchesClause(actor, "cohort_id");
-      if (scope.clause) { where.push(scope.clause.replace(/^ AND /, "")); binds.push(...scope.params); }
-      if (typeof args?.cohortId === "string" && args.cohortId) {
-        if (!actor.isInstance && !actor.canManageBatch(args.cohortId)) throw new ToolError("That cohort is outside your batches.");
-        where.push("cohort_id = ?"); binds.push(args.cohortId);
-      }
-      const whereSql = where.length ? ` WHERE ${where.join(" AND ")}` : "";
+      // Membership, not the home-cohort column — the same people predicate
+      // the panel list uses, so a second membership lists here too. A named
+      // cohort narrows to it; otherwise a scoped actor sees their batches
+      // and a global one everyone. Pre-0044 databases retry legacy-only.
+      const named = typeof args?.cohortId === "string" && args.cohortId ? args.cohortId : null;
+      if (named && !actor.isInstance && !actor.canManageBatch(named)) throw new ToolError("That cohort is outside your batches.");
+      const cohorts = named ? [named] : actor.scope.global ? null : actor.batches;
       const orderBy =
         args?.sort === "oldest" ? "created_at ASC" : args?.sort === "name" ? "display_name ASC" : args?.sort === "updated" ? "updated_at DESC" : "created_at DESC";
-      const [rows, total] = await Promise.all([
-        ctx.env.DB.prepare(`SELECT ${USER_COLUMNS} FROM users${whereSql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`).bind(...binds, limit, (page - 1) * limit).all<any>(),
-        ctx.env.DB.prepare(`SELECT COUNT(*) AS n FROM users${whereSql}`).bind(...binds).first<{ n: number }>(),
-      ]);
+      const runList = (membership: boolean) => {
+        const predicate = usersCohortPredicate(cohorts, membership);
+        const conds = predicate.clause ? [...where, predicate.clause.replace(/^ AND /, "")] : where;
+        const allBinds = [...binds, ...predicate.params];
+        const whereSql = conds.length ? ` WHERE ${conds.join(" AND ")}` : "";
+        return Promise.all([
+          ctx.env.DB.prepare(`SELECT ${USER_COLUMNS} FROM users${whereSql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`).bind(...allBinds, limit, (page - 1) * limit).all<any>(),
+          ctx.env.DB.prepare(`SELECT COUNT(*) AS n FROM users${whereSql}`).bind(...allBinds).first<{ n: number }>(),
+        ]);
+      };
+      const [rows, total] = await runList(true).catch((error) => {
+        if (!isMissingUserCohortsTable(error)) throw error;
+        return runList(false);
+      });
       return { users: (rows.results ?? []).map(publicUser), total: total?.n ?? 0, page, limit };
     },
   },
