@@ -33,6 +33,7 @@ export type SearchKind =
   | "question"
   | "ticket"
   | "article"
+  | "pdf"
   | "qbank"
   | "flashcard"
   | "osce"
@@ -226,8 +227,9 @@ function articleResult(a: ArticleMeta): SearchResult {
   const meta = [a.specialty, a.system, a.readTimeMin ? `${a.readTimeMin} min` : ""]
     .filter(Boolean)
     .join(" · ");
+  const isPdf = a.contentType === "pdf" || /\.pdf$/i.test(a.file);
   return {
-    kind: "article",
+    kind: isPdf ? "pdf" : "article",
     id: `article:${a.file}`,
     title: a.title,
     subtitle: a.specialty,
@@ -464,6 +466,7 @@ export const SEARCH_GROUP_ORDER: SearchKind[] = [
   "ticket",
   "nav",
   "article",
+  "pdf",
   "qbank",
   "flashcard",
   "osce",
@@ -478,6 +481,7 @@ export function groupResults(results: SearchResult[]): Array<{ kind: SearchKind;
     ticket: [],
     nav: [],
     article: [],
+    pdf: [],
     qbank: [],
     flashcard: [],
     osce: [],
@@ -497,6 +501,7 @@ export const SEARCH_GROUP_LABEL_KEY: Record<SearchKind, StringKey> = {
   question: "search.group.questions",
   ticket: "search.group.tickets",
   article: "search.group.articles",
+  pdf: "search.group.pdfs",
   qbank: "search.group.qbank",
   flashcard: "search.group.flashcards",
   osce: "search.group.osce",
@@ -510,9 +515,9 @@ export const SEARCH_GROUP_LABEL_KEY: Record<SearchKind, StringKey> = {
 
 /** Which SearchKinds are relevant for each OslerView. */
 const VIEW_KINDS: Record<string, SearchKind[]> = {
-  dashboard: ["question", "article", "qbank", "flashcard", "osce", "video", "note", "setting", "nav"],
-  learn:     ["question", "article", "qbank", "flashcard", "osce", "video", "note", "nav"],
-  library:   ["article", "nav"],
+  dashboard: ["question", "article", "pdf", "qbank", "flashcard", "osce", "video", "note", "setting", "nav"],
+  learn:     ["question", "article", "pdf", "qbank", "flashcard", "osce", "video", "note", "nav"],
+  library:   ["article", "pdf", "nav"],
   qbank:     ["question", "qbank", "nav"],
   notes:     ["note", "nav"],
   flashcards:["flashcard", "nav"],

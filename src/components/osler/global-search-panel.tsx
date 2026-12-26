@@ -27,6 +27,7 @@ import {
   ArrowRight,
   X,
   FileQuestion,
+  FileText,
   LifeBuoy,
   RotateCw,
   type LucideIcon,
@@ -75,6 +76,7 @@ const KIND_ICON: Record<SearchKind, LucideIcon> = {
   ticket: LifeBuoy,
   question: FileQuestion,
   article: BookOpen,
+  pdf: FileText,
   qbank: ListChecks,
   flashcard: Layers,
   osce: Activity,
@@ -387,6 +389,32 @@ export function GlobalSearchPanel({
             </kbd>
           )}
         </div>
+      </div>
+
+      {/* Quick filters: questions / articles / PDFs, always visible so a
+          typed query can be narrowed without clearing it first. */}
+      <div className="flex flex-wrap gap-1.5 border-b border-border px-3 py-2" role="group" aria-label={t("search.quickFilters")}>
+        {([
+          { kind: null, label: t("search.filterAll") },
+          { kind: "question", label: t("search.group.questions") },
+          { kind: "article", label: t("search.group.articles") },
+          { kind: "pdf", label: t("search.group.pdfs") },
+        ] as const).map((chip) => (
+          <button
+            key={chip.kind ?? "all"}
+            type="button"
+            aria-pressed={kindFilter === chip.kind}
+            onClick={() => { haptic("selection"); setKindFilter(chip.kind); }}
+            className={cn(
+              "min-h-8 rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+              kindFilter === chip.kind
+                ? "border-primary/50 bg-primary-soft text-foreground"
+                : "border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground",
+            )}
+          >
+            {chip.label}
+          </button>
+        ))}
       </div>
 
       {/* Results — taller rows on mobile sheet for better touch targets */}
