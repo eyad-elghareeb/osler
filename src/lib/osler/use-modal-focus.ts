@@ -29,13 +29,39 @@ export function useModalFocus<T extends HTMLElement>(
   const ref = React.useRef<T | null>(null);
   const optionsRef = React.useRef(options);
   optionsRef.current = options;
+  // Where focus should return if this component unmounts while the surface
+  // is still open (route change): the trap cleanup below cannot tell that
+  // apart from a modality flip, and consumers pass restoreFocus: !open, so
+  // the last render before unmount says false. Kept until a normal restore
+  // actually happens.
+  const pendingRestoreRef = React.useRef<{ node: HTMLElement; target: HTMLElement } | null>(null);
+
+  React.useEffect(() => () => {
+    const pending = pendingRestoreRef.current;
+    if (!pending) return;
+    pendingRestoreRef.current = null;
+    // Only when focus is still inside the dying surface; if the user has
+    // already moved on, restoring would yank it back.
+    if (
+      pending.node.contains(document.activeElement) &&
+      document.contains(pending.target) &&
+      !pending.target.closest("[inert]")
+    ) {
+      pending.target.focus({ preventScroll: true });
+    }
+  }, []);
 
   React.useEffect(() => {
     if (!active) return;
     const node = ref.current;
     if (!node) return;
 
-    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const focusedBefore = document.activeElement as HTMLElement | null;
+    // Focus already inside (breakpoint crossing turned a dock into a modal
+    // while it was open) is not an opener: restoring to it after close
+    // would focus a hidden element inside the closed surface.
+    const previouslyFocused = focusedBefore && !node.contains(focusedBefore) ? focusedBefore : null;
+    if (previouslyFocused) pendingRestoreRef.current = { node, target: previouslyFocused };
     const focusables = () =>
       Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
         // A dialog that is still animating in has zero-size children; skipping
@@ -102,6 +128,7 @@ export function useModalFocus<T extends HTMLElement>(
         !previouslyFocused.closest("[inert]")
       ) {
         previouslyFocused.focus({ preventScroll: true });
+        pendingRestoreRef.current = null;
       }
     };
   }, [active]);

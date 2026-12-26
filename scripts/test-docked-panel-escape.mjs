@@ -53,7 +53,7 @@ for (const rel of PANELS) {
 }
 
 const stack = stripComments(readFileSync(resolve(ROOT, "src/lib/osler/escape-stack.ts"), "utf8"));
-if (!/sort\(\(a, b\) => b\.priority - a\.priority\)/.test(stack)) failures.push("escape-stack: dispatch is not priority-first");
+if (!/b\.layer\.priority - a\.layer\.priority \|\| b\.index - a\.index/.test(stack)) failures.push("escape-stack: dispatch is not priority-first with LIFO tiebreak (stable sort alone answers oldest-first)");
 if (!/hasForeignAriaModal\(\)/.test(stack)) failures.push("escape-stack: never stands down for a foreign aria-modal dialog");
 if (!/data-state/.test(stack)) failures.push("escape-stack: exiting (data-state=closed) dialogs are not excluded from foreign");
 if (/stopPropagation|stopImmediatePropagation/.test(stack)) failures.push("escape-stack: stops propagation - target handlers (folder rename cancel) would never see Escape");

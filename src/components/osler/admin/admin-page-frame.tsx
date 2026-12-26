@@ -28,8 +28,6 @@ interface AdminPageFrameProps {
    *  or clipped the heading on every page that forgot to opt in. Pass
    *  false only for a single small badge that belongs beside the title. */
   stackActions?: boolean;
-  /** Content column width, same choices as the main site. Default wide. */
-  width?: "narrow" | "default" | "wide";
   eyebrow?: React.ReactNode;
   children: React.ReactNode;
 }
@@ -41,14 +39,13 @@ export function AdminPageFrame({
   breadcrumbs,
   actions,
   stackActions = true,
-  width = "wide",
   eyebrow,
   children,
 }: AdminPageFrameProps) {
   const { t } = useI18n();
   return (
     <div className="osler-page">
-      <div className={width === "wide" ? "osler-page__inner--wide" : width === "narrow" ? "osler-page__inner--narrow" : "osler-page__inner"}>
+      <div className="osler-page__inner--wide">
         {breadcrumbs && breadcrumbs.length > 0 && (
           <nav aria-label={t("admin.shell.breadcrumb")} className="mb-2">
             <ol className="flex items-center gap-1 text-xs text-muted-foreground flex-wrap">

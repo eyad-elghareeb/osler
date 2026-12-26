@@ -359,7 +359,11 @@ export function HomeView({
       resumable={resumable}
       onResumeActive={onResumeActive}
       writtenDraft={nextAction.writtenDraft}
-      weakest={activeTab === "content" ? nextAction.weakest : { quiz: null, written: null }}
+      weakest={activeTab === "content"
+        // Eyad (2026-12-26): no quiz-focus bar on the Content tab. The
+        // written-focus card and resume/draft rows stay.
+        ? { quiz: null, written: nextAction.weakest.written }
+        : { quiz: null, written: null }}
       records={nextAction.records}
       items={data?.items ?? []}
       onStartCustomSession={onStartCustomSession}

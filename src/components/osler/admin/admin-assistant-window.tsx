@@ -320,19 +320,11 @@ export function AdminAssistantWindow() {
   // all, and the route refuses them too.
   if (!isAdmin) return null;
 
-  // Where the closed button rests. At phone and desktop widths it sits at
-  // the inline end, over the content column's corner. Between md and lg the
-  // admin sidebar (240px) plus a settings rail (220px) squeeze that column
-  // to ~270px at 820px, and the pill - most of the column's width - covered
-  // card titles and field labels at the bottom of the viewport (the voice
-  // budget card's heading at 820px). In that band the button anchors just
-  // past the sidebar (240px + 1rem) instead: on the settings page that is
-  // the rail's empty bottom corner, and on other admin pages the content
-  // column's bottom-start corner - either way not the heading being read,
-  // and not the sidebar nav either. The page scroller also reserves
-  // bottom space (.admin-shell .osler-page in globals.css) so the last
-  // card can always scroll clear of the button at every width.
-  const anchorClass = "fixed end-4 md:start-[16rem] md:end-auto lg:start-auto lg:end-4 osler-float-bottom mb-4 z-50";
+  // Where the closed button rests: inline-end corner, floating above any
+  // pinned bottom bar via --osler-float-bottom (the admin mobile capsule).
+  // The page scroller reserves bottom space (.admin-shell .osler-page in
+  // globals.css) so the last card can always scroll clear of the pill.
+  const anchorClass = "fixed end-4 osler-float-bottom mb-4 z-50";
 
   if (assistant.collapsed) {
     return (
@@ -411,10 +403,10 @@ export function AdminAssistantWindow() {
     <>
       {/* At phone width the window is a sheet, and a sheet needs something
           behind it or it reads as a stray panel over a visible page. */}
-      <div className="fixed inset-0 z-40 bg-black/40 sm:hidden" aria-hidden="true" onClick={() => assistant.setOpen(false)} />
+      <div className="fixed inset-0 z-[55] bg-black/40 sm:hidden" aria-hidden="true" onClick={() => assistant.setOpen(false)} />
       <div
         className={cn(
-          "fixed z-50 flex flex-col border border-border bg-card shadow-e4",
+          "fixed z-[60] flex flex-col border border-border bg-card shadow-e4",
         // A sheet on a phone, a floating panel above it.
         "inset-x-0 bottom-0 h-[85dvh] rounded-t-2xl",
         "sm:inset-x-auto sm:bottom-[var(--osler-float-bottom)] sm:mb-4 sm:end-4 sm:h-[560px] sm:w-[420px] sm:rounded-2xl",
