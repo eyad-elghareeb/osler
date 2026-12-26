@@ -753,7 +753,24 @@ export async function contentAnalytics(env: Env, url: URL): Promise<unknown> {
   const cacheKey = `limit:${limit}:window:${windowDays}`;
   const cached = contentAnalyticsCache.get(cacheKey);
   if (cached && now() - cached.at < CONTENT_ANALYTICS_CACHE_TTL_MS) return cached.data;
+  // Coalesced: this is the heaviest read in the worker (every shard's
+  // progress payloads, gunzipped), and the cache only helps after the
+  // first scan lands — a dashboard burst on a cold isolate ran the whole
+  // scan once per poll. One scan fills the cache for the burst.
+  return coalesceScoped(env, `content-analytics|${cacheKey}`, async () => {
+    const filled = contentAnalyticsCache.get(cacheKey);
+    if (filled && now() - filled.at < CONTENT_ANALYTICS_CACHE_TTL_MS) return filled.data;
+    return computeContentAnalytics(env, limit, windowDays, windowFloor, cacheKey);
+  });
+}
 
+async function computeContentAnalytics(
+  env: Env,
+  limit: number,
+  windowDays: number,
+  windowFloor: number,
+  cacheKey: string,
+): Promise<unknown> {
   // The doc scan fans out across every sync shard — user rows are
   // partitioned one shard each, so the pool scan is N parallel queries.
   const syncPool = allSyncDbs(env);
