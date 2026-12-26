@@ -107,6 +107,7 @@ describe("cron slow prunes run 6-hourly, not hourly", () => {
       "CREATE TABLE IF NOT EXISTS password_reset_tokens (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)",
       "CREATE TABLE IF NOT EXISTS email_verify_tokens (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)",
       "CREATE TABLE IF NOT EXISTS login_codes (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS mcp_oauth_codes (code_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)",
       "CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, revoked_at INTEGER)",
       "CREATE TABLE IF NOT EXISTS refresh_tokens (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, revoked_at INTEGER)",
     ]) await db().prepare(ddl).run();

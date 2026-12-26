@@ -327,28 +327,85 @@ export async function handleSupportTicketCreate(request: Request, env: Env, sess
     }
   }
   const accessTokenHash = accessToken ? await sha256(accessToken) : null;
-  const ticketNo = await allocateTicketNumber(env.DB);
+  let ticketId = tid;
+  let ticketNo = await allocateTicketNumber(env.DB);
   try {
     // Built with or without the column rather than failing on a database that
     // has not taken migration 0043 yet: filing a report must never depend on
     // the rollout order.
     const columns = "id, thread_id, user_id, username, source, category, subject, message, context, status, version, access_token_hash, created_at, updated_at";
     const values = "?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 1, ?, ?, ?";
-    // A signed-in filing is deletion-guarded like a credential mint: the
-    // ticket carries an access token and the student's words, and a
-    // filing that lands after the deletion sweep would resurrect both
-    // for a deleted account. Guests have no account to delete.
-    const filed = await insertUnlessDeleting((guard) => {
-      const guarded = guard && session != null;
-      return env.DB.prepare(
-        `INSERT INTO support_tickets (${columns}${ticketNo == null ? "" : ", ticket_no"}) SELECT ${values}${ticketNo == null ? "" : ", ?"} WHERE 1 = 1${guarded ? deletionGuardSql("?") : ""}`,
-      ).bind(
-        tid, threadId, session?.user.id ?? null, session ? String(session.user.display_name || session.user.username || "").slice(0, 80) : null, source, category, subject, message, context, accessTokenHash, t, t,
-        ...(ticketNo == null ? [] : [ticketNo]),
-        ...(guarded ? [session!.user.id] : []),
-      ).run();
-    });
-    if (!filed) return json({ error: "Could not file the ticket" }, 500, origin, log);
+    // A UNIQUE failure is not automatically "a retry that already landed".
+    // The id is client-chosen and the number comes from a counter a restore
+    // can leave behind the table, so the colliding row may be a stranger's:
+    // answering ok with its number marked the receipt synced while the
+    // message was never filed. Only a collision with the caller's own row
+    // carrying the same words is the idempotent retry; anything else
+    // refiles — under a fresh id for an id collision, under a fresh (then
+    // no) number for a number collision — so the report always lands.
+    let numberCollisions = 0;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        // A signed-in filing is deletion-guarded like a credential mint: the
+        // ticket carries an access token and the student's words, and a
+        // filing that lands after the deletion sweep would resurrect both
+        // for a deleted account. Guests have no account to delete.
+        const filed = await insertUnlessDeleting((guard) => {
+          const guarded = guard && session != null;
+          return env.DB.prepare(
+            `INSERT INTO support_tickets (${columns}${ticketNo == null ? "" : ", ticket_no"}) SELECT ${values}${ticketNo == null ? "" : ", ?"} WHERE 1 = 1${guarded ? deletionGuardSql("?") : ""}`,
+          ).bind(
+            ticketId, threadId, session?.user.id ?? null, session ? String(session.user.display_name || session.user.username || "").slice(0, 80) : null, source, category, subject, message, context, accessTokenHash, t, t,
+            ...(ticketNo == null ? [] : [ticketNo]),
+            ...(guarded ? [session!.user.id] : []),
+          ).run();
+        });
+        if (!filed) return json({ error: "Could not file the ticket" }, 500, origin, log);
+        break;
+      } catch (error: any) {
+        const msg = String(error?.message || "");
+        if (attempt >= 5) throw error;
+        if (ticketNo != null && /ticket_no/.test(msg) && !/UNIQUE/i.test(msg)) {
+          // A database that has the counter but not migration 0043's
+          // column: file without a number rather than not at all.
+          ticketNo = null;
+          continue;
+        }
+        if (!/UNIQUE/i.test(msg)) throw error;
+        const existing = await env.DB.prepare("SELECT thread_id, user_id, message, access_token_hash, ticket_no FROM support_tickets WHERE id = ?")
+          .bind(ticketId).first<any>().catch(() => null);
+        if (!existing) {
+          // No row carries the id, so the number collided. Allocate past
+          // it; a counter far behind the table eventually gives up its
+          // number instead of the message.
+          numberCollisions += 1;
+          ticketNo = numberCollisions >= 3 ? null : await allocateTicketNumber(env.DB);
+          continue;
+        }
+        const ownRow = (session != null && existing.user_id === session.user.id)
+          || (accessTokenHash != null && typeof existing.access_token_hash === "string"
+            && timingSafeEqual(accessTokenHash, existing.access_token_hash));
+        if (ownRow && existing.message === message) {
+          // The retry that already landed: answer with the row it has, so
+          // the student's receipt is not blank the second time.
+          return json({
+            ok: true, id: ticketId, threadId: existing.thread_id ?? threadId,
+            ...(typeof existing.ticket_no === "number" ? { ticketNo: existing.ticket_no } : {}),
+          }, 200, origin, log);
+        }
+        ticketId = crypto.randomUUID();
+        if (!joiningExistingThread) threadId = ticketId;
+        if (context) {
+          try {
+            const parsed = JSON.parse(context);
+            if (parsed && typeof parsed === "object" && parsed.threadId === tid) {
+              parsed.threadId = threadId;
+              context = JSON.stringify(parsed).slice(0, 16_000);
+            }
+          } catch { /* the context is advisory; the message is not */ }
+        }
+      }
+    }
     // Compatibility write: an unmigrated database must still accept reports.
     // The root deploy script applies 0010 first, but never make ticket filing
     // depend on that rollout ordering.
@@ -376,7 +433,7 @@ export async function handleSupportTicketCreate(request: Request, env: Env, sess
         ),
         env.DB.prepare(
           "INSERT OR IGNORE INTO support_messages (id, thread_id, author_type, author_id, message, created_at) VALUES (?, ?, 'user', ?, ?, ?)"
-        ).bind(tid + ":user", threadId, session?.user.id ?? null, message, t),
+        ).bind(ticketId + ":user", threadId, session?.user.id ?? null, message, t),
       ]);
     try {
       await threadWrite(true);
@@ -388,26 +445,10 @@ export async function handleSupportTicketCreate(request: Request, env: Env, sess
       }
     }
   } catch (error: any) {
-    const msg = String(error?.message || "");
-    // A client retry for a ticket that already landed is success, not failure —
-    // only a genuine insert error (disk, constraint other than PK) is a 500.
-    if (/UNIQUE/i.test(msg)) {
-      // A client retry for a ticket that already landed. Answer with the
-      // number it already has, so the student's receipt is not blank the
-      // second time.
-      let existing: number | null = null;
-      try {
-        const row = await env.DB.prepare("SELECT ticket_no FROM support_tickets WHERE id = ?").bind(tid).first<{ ticket_no: number | null }>();
-        existing = typeof row?.ticket_no === "number" ? row.ticket_no : null;
-      } catch {
-        existing = null;
-      }
-      return json({ ok: true, ...(existing != null ? { ticketNo: existing } : {}) }, 200, origin, log);
-    }
-    log.error("support ticket insert failed", { error: msg });
+    log.error("support ticket insert failed", { error: String(error?.message || "") });
     return json({ error: "Could not file the ticket" }, 500, origin, log);
   }
-  return json({ ok: true, ...(ticketNo != null ? { ticketNo } : {}), ...(accessToken ? { accessToken } : {}) }, 200, origin, log);
+  return json({ ok: true, id: ticketId, threadId, ...(ticketNo != null ? { ticketNo } : {}), ...(accessToken ? { accessToken } : {}) }, 200, origin, log);
 }
 
 export async function handleSupportTicketsMine(env: Env, session: Session, origin: string, log: Logger): Promise<Response> {

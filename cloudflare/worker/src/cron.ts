@@ -264,6 +264,12 @@ export async function cleanupStale(env: Env, scheduledTime: number, _log?: Logge
         env.DB.prepare("DELETE FROM password_reset_tokens WHERE id IN (SELECT id FROM password_reset_tokens WHERE expires_at < ? LIMIT ?)").bind(now(), tokenPruneLimit),
         env.DB.prepare("DELETE FROM email_verify_tokens WHERE id IN (SELECT id FROM email_verify_tokens WHERE expires_at < ? LIMIT ?)").bind(now(), tokenPruneLimit),
         env.DB.prepare("DELETE FROM login_codes WHERE id IN (SELECT id FROM login_codes WHERE expires_at < ? LIMIT ?)").bind(now(), tokenPruneLimit),
+        // MCP OAuth codes were the one credential table this sweep never
+        // pruned: exchanged and expired codes accumulated forever, cleaned
+        // only opportunistically for a client that authorized again. The
+        // claim path enforces expiry and single use itself, so a code
+        // surviving to the next 6h pass is dead weight, never usable.
+        env.DB.prepare("DELETE FROM mcp_oauth_codes WHERE code_hash IN (SELECT code_hash FROM mcp_oauth_codes WHERE expires_at < ? LIMIT ?)").bind(now(), tokenPruneLimit),
         env.DB.prepare("DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE expires_at < ? OR revoked_at IS NOT NULL LIMIT ?)").bind(now(), tokenPruneLimit),
         env.DB.prepare("DELETE FROM refresh_tokens WHERE id IN (SELECT id FROM refresh_tokens WHERE expires_at < ? OR revoked_at IS NOT NULL LIMIT ?)").bind(now(), tokenPruneLimit),
       ]

@@ -145,8 +145,10 @@ migrated.raw.exec("SELECT 1"); // keep the legacy database alive for the reader
 db.raw.exec(readFileSync("cloudflare/worker/migrations/0031_question_banks.sql", "utf8"));
 db.raw.exec(readFileSync("cloudflare/worker/migrations/0038_question_banks_cohort.sql", "utf8"));
 
+// One table per bank: the same slug in another cohort is a different
+// bank with its own questions, so the table name carries the cohort too.
 const create = (cohort, slug, extra = {}) =>
-  call(db, { cohort, method: "POST", body: { slug, name: `Bank ${slug}`, tableName: `bank_${slug.replace(/-/g, "_")}`, ...extra } });
+  call(db, { cohort, method: "POST", body: { slug, name: `Bank ${slug}`, tableName: `bank_${cohort}_${slug.replace(/-/g, "_")}`, ...extra } });
 
 const a = await create("2026", "cardiology");
 const aBody = await a.json();
@@ -161,6 +163,12 @@ equal("and it belongs to that cohort", bBody.bank.cohortId, "2027");
 const dup = await create("2026", "cardiology");
 equal("the same slug twice in one cohort is refused", dup.status, 409);
 equal("with a code the panel can explain", (await dup.json()).code, "slug_taken");
+
+// Naming another cohort's table would serve its questions under this
+// cohort's scope, so the table itself is claimed by one bank.
+const sharedTable = await create("2027", "neuro", { tableName: "bank_2026_cardiology" });
+equal("another cohort's table cannot be claimed", sharedTable.status, 409);
+equal("with a code the panel can explain", (await sharedTable.json()).code, "table_taken");
 
 const list2026 = await call(db, { cohort: "2026" });
 const banks2026 = (await list2026.json()).banks;
