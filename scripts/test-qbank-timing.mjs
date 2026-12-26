@@ -9,8 +9,12 @@
  * — the exact session the resume policy says resumes without a clock.
  * QBankTimer already gates "timed" on a stored deadline; UWorld must agree.
  *
+ * CLAIM: source: uworld-view.tsx and qbank-timer.tsx contain the timed-requires-deadline gate and the seconds conversion named below.
+ *
  * Run: npm run test:qbank-timing
  */
+const CLAIM = "source: uworld-view.tsx and qbank-timer.tsx contain the timed-requires-deadline gate and the seconds conversion named below";
+void CLAIM;
 import fs from "node:fs";
 import { stripComments } from "./lib/code-text.mjs";
 
