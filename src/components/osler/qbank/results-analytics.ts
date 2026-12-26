@@ -183,3 +183,38 @@ export function scoreHistory(current: SessionData, saved: SavedSession[]): Score
       : [];
   return { scores, previous };
 }
+
+export interface RepeatedError {
+  label: string;
+  /** Wrong answers carrying this tag in this session. */
+  misses: number;
+  answered: number;
+  /** First missed question index, for deep-linking into review. */
+  firstIndex: number;
+}
+
+/**
+ * Repeated-error summary: only topics missed at least twice in this
+ * session. A single miss is noise; the same topic twice is a pattern
+ * worth naming before the student leaves the results screen.
+ */
+export function repeatedErrors(session: SessionData, max = 5): RepeatedError[] {
+  const byTag = new Map<string, RepeatedError>();
+  session.questions.forEach((q, i) => {
+    if (!questionIsAnswered(session, q, i)) return;
+    const missed = !questionIsCorrect(session, q, i);
+    for (const tag of q.tags ?? []) {
+      const row = byTag.get(tag) ?? { label: tag, misses: 0, answered: 0, firstIndex: i };
+      row.answered++;
+      if (missed) {
+        if (row.misses === 0) row.firstIndex = i;
+        row.misses++;
+      }
+      byTag.set(tag, row);
+    }
+  });
+  return [...byTag.values()]
+    .filter((row) => row.misses >= 2)
+    .sort((a, b) => b.misses - a.misses || a.answered - b.answered)
+    .slice(0, max);
+}

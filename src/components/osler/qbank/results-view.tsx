@@ -26,6 +26,7 @@ import {
   questionIsAnswered,
   scoreHistory,
   topicInsights,
+  repeatedErrors,
   type InsightBucket,
 } from "./results-analytics";
 import { formatPercent } from "@/lib/number-format";
@@ -362,11 +363,12 @@ export function ResultsView({
   // Session analytics — per-topic / per-difficulty accuracy with the
   // per-question times behind each bucket, plus the score history of this
   // content across saved sessions.
-  const { history, difficulty, topics } = React.useMemo(
+  const { history, difficulty, topics, repeats } = React.useMemo(
     () => ({
       history: scoreHistory(session, sessions.list()),
       difficulty: difficultyInsights(session),
       topics: topicInsights(session),
+      repeats: repeatedErrors(session),
     }),
     [session, savedTick],
   );
@@ -727,6 +729,37 @@ export function ResultsView({
                   </Button>
                 </div>
               </div>
+            </div>
+          </StaggerItem>
+
+          <StaggerItem variant="fadeUp">
+            <div className="osler-card--default">
+              <SectionHeading icon={Target} className="mb-1">
+                {t("qbank.results.repeatedTitle")}
+              </SectionHeading>
+              {repeats.length === 0 ? (
+                <p className="text-sm text-muted-foreground">{t("qbank.results.repeatedNone")}</p>
+              ) : (
+                <>
+                  <p className="text-2xs text-muted-foreground mb-3">{t("qbank.results.repeatedHint")}</p>
+                  <ul className="space-y-1.5">
+                    {repeats.map((row) => (
+                      <li key={row.label}>
+                        <button
+                          type="button"
+                          onClick={() => onReview(row.firstIndex)}
+                          className="flex w-full items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2 text-start text-sm transition-colors hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                        >
+                          <span className="min-w-0 truncate font-medium">{row.label}</span>
+                          <span className="shrink-0 tabular-nums text-destructive">
+                            {t("qbank.results.repeatedCount", { n: row.misses, total: row.answered })}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
             </div>
           </StaggerItem>
 
