@@ -39,7 +39,7 @@ import {
 } from "@/components/ui/context-menu";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
 import { walkDropEntries } from "@/components/osler/admin/content-dropzone";
-import { STATUS_BADGE, formatSize, formatRelativeTime, findNodeInTree, folderPathOf, type ViewMode, type UploadProgress, isDraftsFolder } from "./types";
+import { STATUS_BADGE, formatSize, formatRelativeTime, findNodeInTree, folderPathOf, type ViewMode, isDraftsFolder } from "./types";
 import { ExplorerContextMenu } from "./explorer-context-menu";
 import { TreeView } from "./tree-view";
 import { NodeIcon, NodeBadges, folderIconCls, folderTileCls, folderRowCls } from "./ui";
@@ -65,8 +65,6 @@ export interface FileExplorerProps {
   onDropFiles?: (files: File[], paths: Map<File, string>, targetPath?: string) => void;
   /** Full path of the folder currently open (used to resolve container drops). */
   dropTargetPath?: string;
-  /** Live progress of a direct-staging upload, rendered as an overlay. */
-  uploadJob?: UploadProgress | null;
   contextActions: ContextMenuActions;
   className?: string;
 }
@@ -115,7 +113,7 @@ export interface ContextMenuActions {
 
 export function FileExplorer({
   items, treeRoots, query, selectedIds, onSelectionChange, onOpen, onOpenFolder,
-  viewMode, loading, canManage, onDropFiles, dropTargetPath, uploadJob,
+  viewMode, loading, canManage, onDropFiles, dropTargetPath,
   contextActions, className,
 }: FileExplorerProps) {
   const { t } = useI18n();
@@ -251,39 +249,6 @@ export function FileExplorer({
     ),
   };
 
-  // ── Direct-staging upload overlay ──────────────────────────────────────
-  const uploadOverlay = uploadJob ? (
-    <div className="pointer-events-none absolute inset-x-3 bottom-3 z-30">
-      <div className="rounded-lg border border-border bg-card/95 p-2.5 shadow-e3 backdrop-blur">
-        <div className="flex items-center gap-2 text-xs">
-          <Loader2 className="size-3.5 animate-spin text-primary" />
-          <span className="min-w-0 flex-1 truncate">
-            {t("admin.studio.uploadProgress", {
-              done: String(uploadJob.done),
-              total: String(uploadJob.total),
-            })}
-          </span>
-          <span className="min-w-0 max-w-[45%] shrink-0 truncate font-mono text-2xs text-muted-foreground">
-            {uploadJob.dest}
-          </span>
-        </div>
-        <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-muted">
-          <div
-            className="h-full rounded-full bg-primary transition-[border-color,box-shadow,background-color,transform,width] duration-200"
-            // Blended: file-count position, plus whatever fraction of the
-            // current file has landed. Without the second term a single 100 MB
-            // file sits at 0% for its whole transfer and reads as a hang.
-            style={{
-              width: `${(
-                ((uploadJob.done + (uploadJob.fraction ?? 0)) / Math.max(1, uploadJob.total)) * 100
-              ).toFixed(2)}%`,
-            }}
-          />
-        </div>
-      </div>
-    </div>
-  ) : null;
-
   // ── Render: empty state ────────────────────────────────────────────────
   if (items.length === 0 && !loading) {
     return (
@@ -294,7 +259,6 @@ export function FileExplorer({
           <p className="osler-empty__body text-xs">{t("admin.studio.emptyDesc")}</p>
         </div>
         {dragOver && <p className="text-xs font-medium text-primary">{t("admin.studio.dropToUpload")}</p>}
-        {uploadOverlay}
       </div>
     );
   }
@@ -350,8 +314,7 @@ export function FileExplorer({
               <Loader2 className="size-5 animate-spin text-primary" />
             </div>
           )}
-          {uploadOverlay}
-        </div>
+          </div>
       </ContextMenuTrigger>
       <ContextMenuContent>
         <ExplorerContextMenu node={contextNode} canManage={canManage} actions={contextActions} />
