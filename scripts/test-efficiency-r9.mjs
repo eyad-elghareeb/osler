@@ -14,6 +14,7 @@
  *
  * Run: npm run test:efficiency-r9
  */
+const CLAIM = "runs: the real exam-autosave-cadence, sync-schedule and search-cache modules over cadence, bypass and eviction cases, and reads cloud.ts, the exam runner and search-remote.ts for the wiring";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -49,6 +50,7 @@ function check(name, actual, expected) {
   }
 }
 
+console.log(`  ${CLAIM}`);
 console.log("exam autosave cadence");
 const now = 1_000_000;
 check("steady state aggregates to 45s", examPushIntervalMs(now + 3_600_000, now), 45_000);

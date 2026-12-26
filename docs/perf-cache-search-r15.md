@@ -78,11 +78,26 @@ Also fixed in the same pass:
   each instance. Deferred until it can be rolled out route-by-route
   with bookmarks (`first-primary` for writes, bookmark continuation
   for read-your-writes) and measured on a disposable instance.
-- **Candidate-pool reranking for search** (bm25 LIMIT 200, then title
-  boosts, exact total from a separate count in the same batch):
-  measured faster again on the synthetic worst case (~98ms vs ~104ms
-  median, top-20 overlap 20/20), but it can drop a title-boosted
-  document that bm25 ranks below the pool. Not worth the recall risk
-  while the exact shape is this much cheaper than it was.
+- **Candidate-pool reranking for search** was deferred here on
+  latency numbers; efficiency round 9 adopted it on billing numbers.
+  Measured against real D1 `meta.rows_read` (8,000-doc index): the
+  exact shape billed five rows per match — 40,034 rows_read for a
+  common term's 20-row page, 2,519 at 497 matches, 32 at 3 — because
+  bm25(), the COUNT(*) OVER () total and the boost ORDER BY each
+  force a full walk. FTS5's `rank` column with a plain
+  `ORDER BY rank LIMIT n` is a top-k walk (~2 rows per candidate;
+  the bm25(8, 2) weights live in the table's rank config, migration
+  0066). The pool is 500, title boosts re-rank inside it, ranking
+  and total stay exact whenever matches fit the pool, and a filled
+  pool reports `total` as a flagged lower bound (`totalCapped`).
+  After: 1,052 rows_read for the common term (2,000-match seed),
+  bounded by the pool whatever the library size. The recall risk
+  named above is real but bounded: a title-boosted document ranked
+  below 500 by weighted bm25 (title column 8x) cannot enter the
+  page. Round 9 also aggregated sync/exam writes from 20s to 45s
+  cadences (sync push measured 5 rows_written per changed kind, 21
+  for three; identical exam autosave 1 -> 0 via a blob guard) with
+  poke/tab-hide/deadline bypasses, and cached repeat searches
+  client-side for 60s.
 - **Negative caching of content 404s** stays off, as before: a path
   uploaded a second later would 404 for the negative TTL.
