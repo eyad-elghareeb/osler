@@ -20,7 +20,11 @@
  * first, and only once a push has landed on a real device does the
  * hourly cron start notifying everyone. The stale-event cleanup runs
  * whether or not the gate is open, so the queue cannot accumulate
- * during the manual-test phase and flood out when the gate opens.
+ * during the manual-test phase and flood out when the gate opens —
+ * on the 6h slow-sweep cadence while the gate is closed (its windows
+ * are 48h and 30d; hourly it was 48 statements/day maintaining a queue
+ * nothing drains), and before every fan-out once the gate is open, so
+ * a stale event is never sent because its cleanup was not due.
  *
  * Fan-out is paginated and resumable (migration 0065): an event is
  * leased, not claimed-as-sent, subscriptions are read in id order a
@@ -497,8 +501,16 @@ async function recipientPage(
 }
 
 /** The hourly fan-out, run from cron only when PUSH_CRON_ENABLED.
- *  Cleanup runs regardless of the gate (see the file header). */
-export async function runPushCron(env: PushEnv): Promise<{ events: number; reminders: number }> {
+ *  Cleanup runs regardless of the gate (see the file header), but while
+ *  the gate is closed the caller may defer it to the slow-sweep cadence
+ *  with `cleanupDue: false` — zero statements that hour. An open gate
+ *  always cleans first, due or not. */
+export async function runPushCron(
+  env: PushEnv,
+  opts: { cleanupDue?: boolean } = {},
+): Promise<{ events: number; reminders: number }> {
+  const gateOpen = pushConfigured(env) && env.PUSH_CRON_ENABLED === "true";
+  if (!gateOpen && opts.cleanupDue === false) return { events: 0, reminders: 0 };
   const stamp = now();
   // Events queued during the manual-test phase must not flood out
   // when the gate opens: anything pending for over 48h is dropped,
@@ -510,7 +522,7 @@ export async function runPushCron(env: PushEnv): Promise<{ events: number; remin
   ).bind(stamp, stamp - 48 * 3600 * 1000, stamp - 48 * 3600 * 1000).run().catch(() => {});
   await env.DB.prepare("DELETE FROM push_events WHERE sent_at IS NOT NULL AND sent_at < ?")
     .bind(stamp - 30 * 24 * 3600 * 1000).run().catch(() => {});
-  if (!pushConfigured(env) || env.PUSH_CRON_ENABLED !== "true") return { events: 0, reminders: 0 };
+  if (!gateOpen) return { events: 0, reminders: 0 };
 
   const reminders = await queueDueReminders(env);
   let budget = fanoutBudget(env);
