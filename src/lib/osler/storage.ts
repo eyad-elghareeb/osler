@@ -2721,6 +2721,41 @@ export const epubPositions = {
   },
 };
 
+/* ── Library continue-reading (recently opened articles) ────────────── *
+ *  One synced settings record holding the last opened library files,
+ *  newest first. The hub's "Continue where you left off" section joins
+ *  it against visible articles, so removed content never surfaces. */
+
+export interface LibraryRecentEntry {
+  file: string;
+  at: number;
+}
+
+const LIBRARY_RECENT_KEY = "library-recent-v1";
+
+export const libraryRecent = {
+  list(): LibraryRecentEntry[] {
+    const raw = getCached<string>("settings", LIBRARY_RECENT_KEY);
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter(
+        (e): e is LibraryRecentEntry =>
+          !!e && typeof e === "object" &&
+          typeof (e as LibraryRecentEntry).file === "string" &&
+          typeof (e as LibraryRecentEntry).at === "number",
+      );
+    } catch {
+      return [];
+    }
+  },
+  record(file: string, at = Date.now()): void {
+    const next = [{ file, at }, ...libraryRecent.list().filter((e) => e.file !== file)].slice(0, 8);
+    void settings.set(LIBRARY_RECENT_KEY, JSON.stringify(next)).catch(() => undefined);
+  },
+};
+
 /* ── Achievements (persisted unlock records, synced like progress) ───── */
 
 export const achievements = {
