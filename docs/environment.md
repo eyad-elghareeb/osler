@@ -577,7 +577,7 @@ bucket_name = "osler-content"
 bindings = [{ name = "USER_SYNC_HUB", class_name = "UserSyncHub" }]
 
 [triggers]
-crons = ["0 * * * *", "17 3 * * *"]
+crons = ["0 * * * *", "5 * * * *", "17 3 * * *"]
 
 [vars]
 ALLOWED_ORIGIN = "http://localhost:3000"
@@ -640,7 +640,7 @@ bucket_name = "osler-content"
 
 ```toml
 [triggers]
-crons = ["0 * * * *", "17 3 * * *"]
+crons = ["0 * * * *", "5 * * * *", "17 3 * * *"]
 ```
 
 A list of standard cron expressions. The Worker's `scheduled` handler runs on each trigger and branches on the expression. The free tier allows up to 5 crons per account.

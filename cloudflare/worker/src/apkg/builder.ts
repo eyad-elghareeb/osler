@@ -453,10 +453,16 @@ export async function buildApkgExport(env: Env, id: string, nowMs = Date.now()):
   try {
     await buildOne(env, row, nowMs);
   } catch (error) {
-    const code = error instanceof ExportFailure ? error.code : "export_build_failed";
-    await env.DB.prepare("UPDATE apkg_exports SET status = 'failed', error = ? WHERE id = ? AND status = 'building'")
-      .bind(code, id).run().catch(() => undefined);
-    if (!(error instanceof ExportFailure)) console.error("apkg export build failed", id, error);
+    if (error instanceof ExportFailure) {
+      // Deterministic product failure: terminal, named.
+      await env.DB.prepare("UPDATE apkg_exports SET status = 'failed', error = ? WHERE id = ? AND status = 'building'")
+        .bind(error.code, id).run().catch(() => undefined);
+    } else {
+      // Transient infra failure (subrequest wall, R2/D1 error): leave
+      // the row 'building' so stale-reclaim retries it instead of
+      // recording a permanent failure for a legal export.
+      console.error("apkg export build failed transiently; will retry", id, error);
+    }
   }
   return true;
 }
@@ -470,7 +476,12 @@ export async function processApkgExports(env: Env, limit = 3, nowMs = Date.now()
   ).bind(nowMs - STALE_BUILD_MS, limit).all<{ id: string }>();
   let built = 0;
   for (const row of rows.results ?? []) {
-    if (await buildApkgExport(env, row.id, nowMs)) built += 1;
+    // One row's claim throw must not poison the rest of the batch.
+    try {
+      if (await buildApkgExport(env, row.id, nowMs)) built += 1;
+    } catch (error) {
+      console.error("apkg export claim failed", row.id, error);
+    }
   }
   return built;
 }

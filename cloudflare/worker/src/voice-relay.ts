@@ -207,10 +207,12 @@ export class VoiceRelay extends DurableObject<Env> {
     const upstream = await this.openUpstream(state.upstreamUrl, state.upstreamHeaders);
     if (!upstream) return new Response("The voice provider refused the session", { status: 502 });
     // Re-gate: deletion may have landed during the upstream handshake.
-    if ((await this.deletionGate(state)) === "deleted") {
+    const regate = await this.deletionGate(state);
+    if (regate !== "ok") {
       try { upstream.close(1001, "account deleted"); } catch { /* already gone */ }
-      await this.finalize("account_deleted");
-      return new Response("Session is over", { status: 410 });
+      if (regate === "deleted") await this.finalize("account_deleted");
+      return new Response(regate === "deleted" ? "Session is over" : "Voice budget is temporarily unavailable",
+        { status: regate === "deleted" ? 410 : 503 });
     }
     const fresh = await this.ctx.storage.get<RelaySession>(STATE_KEY);
     if (!fresh || fresh.finalized || fresh.startedAt || fresh.ticket !== state.ticket) {
