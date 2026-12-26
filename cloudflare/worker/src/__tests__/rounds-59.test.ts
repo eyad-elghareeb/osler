@@ -1,0 +1,204 @@
+/**
+ * Round 59: fractional pages that read as an empty bank, a folder move
+ * that out-nests the depth cap, and pre-auth OAuth clients no sweep
+ * ever pruned.
+ *
+ * 1. The question-bank question lists (admin and student), the admin
+ *    question-quality list and the qbank-analysis flags list clamped
+ *    page/limit with `Math.min(max, Math.max(1, Number(x) || def))` —
+ *    the expression clampInt replaced elsewhere. A fractional value
+ *    survived into `LIMIT ? OFFSET ?`, SQLite answered "datatype
+ *    mismatch", and the admin list's catch reported an empty bank
+ *    while the student list answered 503. `?page=1e999` is Infinity
+ *    and took the same path.
+ * 2. Exam folders nest at most 5 levels, enforced at create. The move
+ *    (PATCH) checked only the new parent's depth, not the moved
+ *    subtree's height, so moving a 4-deep tree under a depth-4 folder
+ *    built depth 8 — past the cap every other door enforces.
+ * 3. Dynamic OAuth client registration is pre-auth (60/min/IP, a row
+ *    of up to ~20KB of redirect URIs per call) and mcp_oauth_clients
+ *    was never pruned: registrations that never completed a consent
+ *    accumulated forever. A client that did authorize is kept — the
+ *    token its grant minted is the durable evidence, the same record
+ *    the consent page's first-time check reads.
+ */
+import { describe, expect, it, beforeAll } from "vitest";
+import { env as testEnv } from "cloudflare:test";
+import {
+  handleQuestionBankRoutes,
+  handleQuestionBankStudentRoutes,
+  ensureQuestionBankSchema,
+} from "../question-banks";
+import { ensureExamSchema, handleExamAdminRoutes } from "../exams";
+import { cleanupStale } from "../cron";
+import { __setWorkerPlanForTests } from "../worker-plan";
+
+const suffix = crypto.randomUUID().slice(0, 8);
+const BANK_ADMIN = `bank-admin-${suffix}`;
+
+function bankCtx(request: Request) {
+  return {
+    request, env: testEnv, url: new URL(request.url), origin: "https://worker.test",
+    log: { requestId: suffix }, isAdmin: true, userId: BANK_ADMIN,
+    json: (payload: unknown, status = 200) => Response.json(payload as any, { status }),
+    readJson: (req: Request) => req.json(), auditLog: async () => {},
+    now: () => Date.now(), newId: () => `qb-${crypto.randomUUID()}`,
+    cohort: "default", cohortDefault: "default",
+  } as any;
+}
+
+async function bankRoute(method: string, path: string, body?: unknown) {
+  const request = new Request(`https://worker.test${path}`, {
+    method,
+    headers: body ? { "content-type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const res = await handleQuestionBankRoutes(bankCtx(request));
+  return { status: res?.status ?? 0, json: await res?.json().catch(() => null) as any };
+}
+
+async function studentBankRoute(path: string) {
+  const request = new Request(`https://worker.test${path}`);
+  const res = await handleQuestionBankStudentRoutes(bankCtx(request));
+  return { status: res?.status ?? 0, json: await res?.json().catch(() => null) as any };
+}
+
+function examCtx(method: string, path: string, body?: unknown) {
+  const request = new Request(`https://worker.test${path}`, {
+    method,
+    headers: body ? { "content-type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return {
+    request,
+    env: { ...testEnv, JWT_SECRET: "test-jwt-secret" } as any,
+    session: { user: { id: BANK_ADMIN, role: "admin" }, sessionId: `session-${suffix}` },
+    url: new URL(request.url),
+    origin: "https://worker.test",
+    log: { requestId: suffix, info() {}, warn() {}, error() {} },
+    isAdmin: true,
+    json: (payload: unknown, status = 200) => Response.json(payload as any, { status }),
+    readJson: (req: Request) => req.json(),
+    r2Get: async () => null,
+    r2Put: async () => {},
+    auditLog: async () => {},
+    id: () => `folder-${crypto.randomUUID()}`,
+    now: () => Date.now(),
+    rateLimitUser: () => true,
+    waitUntil: () => {},
+  } as any;
+}
+
+async function examRoute(method: string, path: string, body?: unknown) {
+  const res = await handleExamAdminRoutes(examCtx(method, path, body));
+  return { status: res?.status ?? 0, json: await res?.json().catch(() => null) as any };
+}
+
+describe("round 59", () => {
+  beforeAll(async () => {
+    await ensureQuestionBankSchema(testEnv.DB);
+    await testEnv.DB.prepare("DELETE FROM question_banks WHERE created_by = ?").bind(BANK_ADMIN).run();
+    await ensureExamSchema(testEnv as any);
+  });
+
+  it("fractional or infinite page/limit read as whole pages, not an empty bank", async () => {
+    const tableName = `bank_page_${suffix}`;
+    const created = await bankRoute("POST", "/v1/admin/question-banks", { slug: `page-${suffix}`, name: "Page", tableName });
+    expect(created.status).toBe(201);
+    const bankId = created.json.bank?.id ?? created.json.id;
+    expect(bankId).toBeTruthy();
+    for (let i = 0; i < 5; i++) {
+      await testEnv.DB.prepare(
+        `INSERT INTO ${tableName} (id, stem, options, correct, status, created_at, updated_at) VALUES (?, ?, '[]', '[]', 'published', ?, ?)`,
+      ).bind(`q-${suffix}-${i}`, `stem ${i}`, Date.now() + i, Date.now() + i).run();
+    }
+    await testEnv.DB.prepare("UPDATE question_banks SET status = 'open' WHERE id = ?").bind(bankId).run();
+
+    const admin = await bankRoute("GET", `/v1/admin/question-banks/${bankId}/questions?page=1.9&limit=2.9`);
+    expect(admin.status).toBe(200);
+    expect(admin.json.total).toBe(5);
+    expect(admin.json.page).toBe(1);
+    expect(admin.json.limit).toBe(2);
+    expect(admin.json.questions).toHaveLength(2);
+
+    const student = await studentBankRoute(`/v1/question-banks/${bankId}/questions?page=2.9&limit=2.9`);
+    expect(student.status).toBe(200);
+    expect(student.json.total).toBe(5);
+    expect(student.json.page).toBe(2);
+    expect(student.json.limit).toBe(2);
+    expect(student.json.questions).toHaveLength(2);
+
+    const infinite = await bankRoute("GET", `/v1/admin/question-banks/${bankId}/questions?page=1e999&limit=1e999`);
+    expect(infinite.status).toBe(200);
+    expect(infinite.json.total).toBe(5);
+    expect(infinite.json.questions).toHaveLength(5);
+  });
+
+  it("moving a folder tree cannot nest past the depth cap", async () => {
+    const mk = async (name: string, parentId?: string) => {
+      const res = await examRoute("POST", "/v1/admin/exams/folders", { name: `${name}-${suffix}`, parentId: parentId ?? null });
+      expect(res.status, name).toBe(201);
+      return res.json.folder.id as string;
+    };
+    // A depth-4 chain to move under, and a 4-deep tree to move.
+    const a1 = await mk("a1");
+    const a2 = await mk("a2", a1);
+    const a3 = await mk("a3", a2);
+    const a4 = await mk("a4", a3);
+    const b1 = await mk("b1");
+    const b2 = await mk("b2", b1);
+    const b3 = await mk("b3", b2);
+    await mk("b4", b3);
+
+    // b1 under a4 would put b4 at depth 8; the cap is 5.
+    const refused = await examRoute("PATCH", `/v1/admin/exams/folders/${b1}`, { parentId: a4 });
+    expect(refused.status).toBe(400);
+    const row = await testEnv.EXAMS_DB.prepare("SELECT parent_id FROM exam_folders WHERE id = ?").bind(b1).first<any>();
+    expect(row.parent_id).toBeNull();
+
+    // b1 under a1 puts b4 at exactly depth 5: allowed.
+    const allowed = await examRoute("PATCH", `/v1/admin/exams/folders/${b1}`, { parentId: a1 });
+    expect(allowed.status).toBe(200);
+    expect(allowed.json.folder.parentId).toBe(a1);
+  });
+
+  it("the cron sweep prunes never-authorized OAuth clients and keeps used ones", async () => {
+    const db = testEnv.DB;
+    __setWorkerPlanForTests(false, 0);
+    for (const ddl of [
+      `CREATE TABLE IF NOT EXISTS oauth_states (state TEXT PRIMARY KEY, expires_at INTEGER)`,
+      `CREATE TABLE IF NOT EXISTS auth_handoffs (id TEXT PRIMARY KEY, expires_at INTEGER)`,
+      `CREATE TABLE IF NOT EXISTS password_reset_tokens (id TEXT PRIMARY KEY, expires_at INTEGER)`,
+      `CREATE TABLE IF NOT EXISTS email_verify_tokens (id TEXT PRIMARY KEY, expires_at INTEGER)`,
+      `CREATE TABLE IF NOT EXISTS login_codes (id TEXT PRIMARY KEY, expires_at INTEGER)`,
+      `CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, expires_at INTEGER, revoked_at INTEGER)`,
+      `CREATE TABLE IF NOT EXISTS refresh_tokens (id TEXT PRIMARY KEY, expires_at INTEGER, revoked_at INTEGER)`,
+      `CREATE TABLE IF NOT EXISTS login_failures (identifier TEXT, ip TEXT, locked_until INTEGER, PRIMARY KEY (identifier, ip))`,
+      `CREATE TABLE IF NOT EXISTS admin_audit (id TEXT PRIMARY KEY, row_hash TEXT, created_at INTEGER)`,
+      `CREATE TABLE IF NOT EXISTS email_log (id TEXT PRIMARY KEY, created_at INTEGER)`,
+      `CREATE TABLE IF NOT EXISTS mcp_oauth_codes (code_hash TEXT PRIMARY KEY, client_id TEXT, user_id TEXT, scope TEXT, redirect_uri TEXT, code_challenge TEXT, expires_at INTEGER, created_at INTEGER, used_at INTEGER)`,
+      `CREATE TABLE IF NOT EXISTS mcp_oauth_clients (client_id TEXT PRIMARY KEY, client_name TEXT, redirect_uris TEXT, created_at INTEGER)`,
+      `CREATE TABLE IF NOT EXISTS api_tokens (id TEXT PRIMARY KEY, user_id TEXT, name TEXT, prefix TEXT, token_hash TEXT, scopes TEXT, created_at INTEGER, last_used_at INTEGER, expires_at INTEGER, revoked_at INTEGER)`,
+    ]) await db.prepare(ddl).run();
+
+    const t = Date.now();
+    const old = t - 100 * 86_400_000;
+    const seed = async (id: string, name: string, createdAt: number) => {
+      await db.prepare("DELETE FROM mcp_oauth_clients WHERE client_id = ?").bind(id).run();
+      await db.prepare("INSERT INTO mcp_oauth_clients (client_id, client_name, redirect_uris, created_at) VALUES (?, ?, '[]', ?)")
+        .bind(id, name, createdAt).run();
+    };
+    await seed(`stale-${suffix}`, `Stale ${suffix}`, old);
+    await seed(`used-${suffix}`, `Used ${suffix}`, old);
+    await seed(`fresh-${suffix}`, `Fresh ${suffix}`, t);
+    await db.prepare("DELETE FROM api_tokens WHERE id = ?").bind(`tok-${suffix}`).run();
+    await db.prepare("INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, scopes, created_at) VALUES (?, ?, ?, 'osler_mcp_x', ?, 'student', ?)")
+      .bind(`tok-${suffix}`, BANK_ADMIN, `MCP · Used ${suffix}`, `hash-${suffix}`, old).run();
+
+    // Hour 00 UTC: the 6h slow prune runs.
+    await cleanupStale({ DB: db } as any, Date.UTC(2026, 11, 27, 0));
+    const rows = await db.prepare("SELECT client_id FROM mcp_oauth_clients WHERE client_id LIKE ? ORDER BY client_id")
+      .bind(`%${suffix}`).all<any>();
+    expect((rows.results ?? []).map((r: any) => r.client_id)).toEqual([`fresh-${suffix}`, `used-${suffix}`]);
+  });
+});

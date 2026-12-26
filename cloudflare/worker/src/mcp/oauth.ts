@@ -216,9 +216,10 @@ export async function handleRegister(request: Request, env: McpOAuthEnv, origin:
   }
   const redirectUris: string[] = Array.isArray(body?.redirect_uris) ? body.redirect_uris.filter((u: unknown) => typeof u === "string") : [];
   // Registration is pre-auth and stores this list verbatim in D1, one row
-  // per call, with no retention sweep behind it. A real client registers
-  // one to three callbacks; cap the count and each URI's length so one
-  // call cannot store an unbounded row.
+  // per call; the cron sweep prunes registrations that never authorized
+  // after 90 days (cron.ts). A real client registers one to three
+  // callbacks; cap the count and each URI's length so one call cannot
+  // store an unbounded row.
   if (
     !redirectUris.length ||
     redirectUris.length > 10 ||

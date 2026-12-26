@@ -885,6 +885,28 @@ function folderSubtreeIds(folders: any[], rootId: string): string[] {
   return ids;
 }
 
+/** Height of a folder subtree (the folder alone is 1). A move has to
+ *  fit the whole tree under the depth cap, not just its root: checking
+ *  the new parent's depth alone let a 4-deep tree move under a depth-4
+ *  folder and build depth 8. Seen-set guarded so a cycle in stored
+ *  data terminates instead of recursing forever. */
+function folderSubtreeHeight(folders: any[], rootId: string): number {
+  let height = 0;
+  let level = [rootId];
+  const seen = new Set<string>();
+  while (level.length && height <= EXAM_FOLDER_MAX_DEPTH) {
+    height += 1;
+    const next: string[] = [];
+    for (const id of level) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      for (const child of folderChildrenRows(folders, id)) next.push(child.id);
+    }
+    level = next;
+  }
+  return height;
+}
+
 /** Validate a body's folderId reference (null/absent = unfiled). Returns the
  *  normalized id (or null), or an error string. */
 async function examFolderIdOf(env: ExamEnv, raw: unknown): Promise<{ ok: true; id: string | null } | { ok: false; error: string }> {
@@ -2960,13 +2982,19 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       if (parentId && parentId !== folderId) {
         const parent = await db.prepare("SELECT 1 FROM exam_folders WHERE id = ?").bind(parentId).first();
         if (!parent) return json({ error: "parentId does not reference an existing folder" }, 400, origin, log);
-        const descendants = folderSubtreeIds((await loadExamFolders(env)), folderId);
+        const foldersAll = await loadExamFolders(env);
+        const descendants = folderSubtreeIds(foldersAll, folderId);
         if (descendants.includes(parentId)) {
           return json({ error: "A folder cannot be moved inside its own subtree", code: "folder_cycle" }, 400, origin, log);
         }
-        // New nesting depth: ancestors of the (new) parent, below itself.
+        // New nesting depth: the new parent's depth plus the moved
+        // subtree's whole height. The root alone fitting is not enough —
+        // its deepest descendant is what the cap bounds. A rename that
+        // keeps the same parent is not a move and stays allowed even
+        // for a legacy tree already past the cap.
         const ancestors = await folderDepth(db, parentId);
-        if (ancestors + 1 > EXAM_FOLDER_MAX_DEPTH) {
+        const currentParent = folder.parent_id == null ? null : String(folder.parent_id);
+        if (parentId !== currentParent && ancestors + folderSubtreeHeight(foldersAll, folderId) > EXAM_FOLDER_MAX_DEPTH) {
           return json({ error: `Folders nest at most ${EXAM_FOLDER_MAX_DEPTH} levels` }, 400, origin, log);
         }
       } else if (parentId === folderId) {

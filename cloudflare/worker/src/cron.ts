@@ -436,6 +436,30 @@ export async function cleanupStale(env: Env, scheduledTime: number, _log?: Logge
       .bind(now() - 30 * 24 * 60 * 60 * 1000, planLimits().pruneRowsPerRun)
       .run()
       .catch(() => undefined);
+    // Dynamic OAuth client registrations are pre-auth — one row per
+    // call, up to ~20KB of redirect URIs — and this table was the one
+    // credential-adjacent table no sweep pruned, so registrations that
+    // never completed a consent accumulated forever. A client that did
+    // authorize is kept: the api_tokens row its grant minted (named
+    // "MCP · <client name>", the same evidence the consent page's
+    // first-time check reads) proves the registration is live, and a
+    // client mid-consent still holds a code row. The name test is a
+    // 32-character prefix, not the full truncated name, so a name the
+    // JS-side truncation and SQLite's substr count differently (astral
+    // characters) still keeps its client — a false keep costs one
+    // row, a false prune breaks a connected app. 90 days is far past
+    // any registration-to-consent gap; a pruned client simply
+    // registers again. Bounded and best-effort like the prunes above:
+    // an instance without the table must not lose the sweep.
+    if (slowPrune) await env.DB.prepare(
+      `DELETE FROM mcp_oauth_clients WHERE client_id IN (
+         SELECT c.client_id FROM mcp_oauth_clients c
+          WHERE c.created_at < ?
+            AND NOT EXISTS (SELECT 1 FROM api_tokens t
+                             WHERE instr(t.name, 'MCP · ' || substr(COALESCE(c.client_name, 'client'), 1, 32)) = 1)
+            AND NOT EXISTS (SELECT 1 FROM mcp_oauth_codes k WHERE k.client_id = c.client_id)
+          LIMIT ?)`,
+    ).bind(now() - 90 * 24 * 60 * 60 * 1000, planLimits().pruneRowsPerRun).run().catch(() => undefined);
     // Aggregate AI counters: reconcile closed days (phase B1; reads still
     // prefix-scan until B2 deploys after this has run).
     await reconcileAiAggregateCounters(env, scheduledTime);
