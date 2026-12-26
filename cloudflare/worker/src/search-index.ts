@@ -30,7 +30,7 @@ import { buildQidIndex, collectQuestionRefs, qidIndexKey, type QuestionRef } fro
 import { chargeRowsWritten, ensureWriteLedger, ledgerFrom, opReserve, type OpLedger } from "./backfill-scope";
 import { DEFAULT_COHORT } from "./tenant";
 import { packIdFromContentPath } from "./entitlements";
-import { readR2JsonMemo } from "./caching";
+import { coalesce, memoScopeId, readR2JsonMemo } from "./caching";
 import { planLimits } from "./plan-limits";
 import { bumpDailyCounter, readDailyCounter } from "./shared/daily";
 
@@ -2208,7 +2208,15 @@ interface PublishedPacks {
   sets: Map<string, Set<string>>;
   paths: Map<string, Map<string, string>>;
 }
-let publishedCache: { key: string; at: number; sets: Map<string, Set<string>>; paths: Map<string, Map<string, string>> } | null = null;
+/** One entry per scope+version key, bounded: versioned entries never
+ *  expire, so an unbounded map would keep every publish's parsed manifests
+ *  for the isolate's life. Sixteen covers the live cohort/semester slices;
+ *  an evicted slice simply re-reads its manifests once. */
+const publishedCache = new Map<string, { at: number; sets: Map<string, Set<string>>; paths: Map<string, Map<string, string>> }>();
+const PUBLISHED_CACHE_MAX = 16;
+/** Bumped by the test seam so a read in flight across a clear cannot
+ *  repopulate the cache with the pre-clear answer. */
+let publishedGeneration = 0;
 
 async function publishedSets(env: any, rows: StateRow[]): Promise<PublishedPacks | null> {
   const categories = rows
@@ -2221,53 +2229,75 @@ async function publishedSets(env: any, rows: StateRow[]): Promise<PublishedPacks
   // different documents. The semester half was missing, so two semesters
   // of one cohort whose version stamps happened to match shared one
   // published set — semester 8's packs answering semester 7's filter.
-  const key = `${cohortOf(env)}|${semesterOf(env)}|${categories.map((c) => `${c}:${versionOf(c)}`).join("|")}`;
+  // The memo scope rides along so an unscoped caller is keyed by its bucket
+  // identity, not by a cohort name another bucket could also claim.
+  const key = `${memoScopeId(env)}|${cohortOf(env)}|${semesterOf(env)}|${categories.map((c) => `${c}:${versionOf(c)}`).join("|")}`;
   const versioned = categories.every((c) => Boolean(versionOf(c)));
-  if (
-    publishedCache &&
-    publishedCache.key === key &&
-    (versioned || Date.now() - publishedCache.at < PUBLISHED_CACHE_TTL_MS)
-  ) {
-    return { sets: publishedCache.sets, paths: publishedCache.paths };
-  }
-  const sets = new Map<string, Set<string>>();
-  const paths = new Map<string, Map<string, string>>();
-  // The category manifests are independent reads; they used to run one
-  // after another, so a cold isolate (or the first search after a
-  // publish) paid one R2 round trip per category in series. They stay
-  // direct reads, deliberately not the shared R2 JSON memo: this set
-  // is the withdrawal authority, and a manifest rewritten without a
-  // version-stamp bump (a backfill, a manual R2 repair) must be seen
-  // by the next search, not up to a memo TTL later.
-  const reads = await Promise.all(categories.map(async (category) => ({
-    category,
-    read: await readObject(env, `content-manifests/${category}/manifest.json`),
-  })));
-  for (const { category, read } of reads) {
-    if (read.status === "error") return null;
-    if (read.status === "missing") {
-      // Nothing is published in this category. Every one of its rows is
-      // withdrawn, whatever the index still holds.
-      sets.set(category, new Set());
-      paths.set(category, new Map());
-      continue;
+  const fresh = () => {
+    const hit = publishedCache.get(key);
+    if (!hit || (!versioned && Date.now() - hit.at >= PUBLISHED_CACHE_TTL_MS)) return null;
+    // Refresh recency: the live slices must not be the ones evicted.
+    publishedCache.delete(key);
+    publishedCache.set(key, hit);
+    return { sets: hit.sets, paths: hit.paths };
+  };
+  const hit = fresh();
+  if (hit) return hit;
+  // Coalesced per key: a cold isolate answering a burst of searches used
+  // to re-read and re-parse every category manifest once per search. A
+  // null (unreadable manifests) is shared by the burst and never cached —
+  // the next search retries the read.
+  const generation = publishedGeneration;
+  return coalesce(`published-sets|g${generation}|${key}`, async (): Promise<PublishedPacks | null> => {
+    const filled = fresh();
+    if (filled) return filled;
+    const sets = new Map<string, Set<string>>();
+    const paths = new Map<string, Map<string, string>>();
+    // The category manifests are independent reads; they used to run one
+    // after another, so a cold isolate (or the first search after a
+    // publish) paid one R2 round trip per category in series. They stay
+    // direct reads, deliberately not the shared R2 JSON memo: this set
+    // is the withdrawal authority, and a manifest rewritten without a
+    // version-stamp bump (a backfill, a manual R2 repair) must be seen
+    // by the next search, not up to a memo TTL later.
+    const reads = await Promise.all(categories.map(async (category) => ({
+      category,
+      read: await readObject(env, `content-manifests/${category}/manifest.json`),
+    })));
+    for (const { category, read } of reads) {
+      if (read.status === "error") return null;
+      if (read.status === "missing") {
+        // Nothing is published in this category. Every one of its rows is
+        // withdrawn, whatever the index still holds.
+        sets.set(category, new Set());
+        paths.set(category, new Map());
+        continue;
+      }
+      try {
+        const manifest = JSON.parse(read.text);
+        const packs = manifestPacks(manifest, category);
+        sets.set(category, new Set(packs.map((p) => p.uid)));
+        paths.set(category, new Map(packs.map((p) => [p.uid, p.path])));
+      } catch {
+        return null;
+      }
     }
-    try {
-      const manifest = JSON.parse(read.text);
-      const packs = manifestPacks(manifest, category);
-      sets.set(category, new Set(packs.map((p) => p.uid)));
-      paths.set(category, new Map(packs.map((p) => [p.uid, p.path])));
-    } catch {
-      return null;
+    if (generation === publishedGeneration) {
+      while (publishedCache.size >= PUBLISHED_CACHE_MAX) {
+        const oldest = publishedCache.keys().next().value;
+        if (oldest === undefined) break;
+        publishedCache.delete(oldest);
+      }
+      publishedCache.set(key, { at: Date.now(), sets, paths });
     }
-  }
-  publishedCache = { key, at: Date.now(), sets, paths };
-  return { sets, paths };
+    return { sets, paths };
+  });
 }
 
 /** Test seam: forget the cached publication sets. */
 export function clearPublishedCache(): void {
-  publishedCache = null;
+  publishedGeneration += 1;
+  publishedCache.clear();
 }
 
 /**
