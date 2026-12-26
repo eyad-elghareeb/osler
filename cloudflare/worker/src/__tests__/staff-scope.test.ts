@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actorScopeFrom, parseGrantInput } from "../staff-scope";
+import { actorScopeFrom, parseGrantInput, targetIsCohortMember } from "../staff-scope";
 
 const batchAdmin = actorScopeFrom({ legacyRole: "student", grants: [{ cohortId: "2026", role: "batch_admin" }] });
 const contentAdmin = actorScopeFrom({ legacyRole: "student", grants: [{ cohortId: "2026", role: "content_admin" }] });
@@ -74,5 +74,37 @@ describe("grant input", () => {
     expect(parseGrantInput({ userId: "u1", role: "content_admin", cohortId: "shared" }).ok).toBe(false);
     expect(parseGrantInput({ userId: "u1", role: "admin", cohortId: "2026" }).ok).toBe(false);
     expect(parseGrantInput({ role: "content_admin", cohortId: "2026" }).ok).toBe(false);
+  });
+});
+
+describe("grant target membership", () => {
+  // A two-query fake: membership rows for (user, cohort), then the legacy
+  // mirror. `memberships: null` is the pre-0044 instance with no table.
+  const fakeDb = (memberships: { left_at: number | null }[] | null, mirror: string | null) => ({
+    prepare: (sql: string) => ({
+      bind: () => ({
+        all: async () => {
+          if (memberships === null) throw new Error("no such table: user_cohorts");
+          return { results: memberships };
+        },
+        first: async () => (sql.includes("FROM users") ? { cohort_id: mirror } : null),
+      }),
+    }),
+  }) as any;
+
+  it("a live membership row is a member, whatever the mirror says", async () => {
+    expect(await targetIsCohortMember(fakeDb([{ left_at: null }], "2027"), "u1", "2026")).toBe(true);
+  });
+  it("a left membership is a removal a stale mirror cannot resurrect", async () => {
+    expect(await targetIsCohortMember(fakeDb([{ left_at: 123 }], "2026"), "u1", "2026")).toBe(false);
+  });
+  it("no membership row falls back to the legacy mirror", async () => {
+    expect(await targetIsCohortMember(fakeDb([], "2026"), "u1", "2026")).toBe(true);
+    expect(await targetIsCohortMember(fakeDb([], "2027"), "u1", "2026")).toBe(false);
+    expect(await targetIsCohortMember(fakeDb([], null), "u1", "2026")).toBe(false);
+  });
+  it("a pre-membership instance answers from the mirror alone", async () => {
+    expect(await targetIsCohortMember(fakeDb(null, "2026"), "u1", "2026")).toBe(true);
+    expect(await targetIsCohortMember(fakeDb(null, "2027"), "u1", "2026")).toBe(false);
   });
 });

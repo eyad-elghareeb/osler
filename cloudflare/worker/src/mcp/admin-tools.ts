@@ -26,7 +26,7 @@ import { planUndo, undoCategories, type BatchItemFacts } from "../content-batch-
 import { effectiveRole, parseScopes, ROLES, roleWritePlan, type Role } from "../roles";
 import { syncMembership, syncStaffGrant } from "../scope-sync";
 import { requireConfirmation, ToolError, type McpCtx, type ToolDef } from "./tools";
-import { grantView, loadActorScope, parseGrantInput, type ActorScope } from "../staff-scope";
+import { grantView, GRANT_TARGET_NOT_MEMBER, loadActorScope, parseGrantInput, targetIsCohortMember, type ActorScope } from "../staff-scope";
 import { parseCreateSemester, readCohortRegistry } from "../cohort-admin";
 
 const str = (description: string) => ({ type: "string", description });
@@ -261,7 +261,14 @@ export const ADMIN_TOOLS: ToolDef[] = [
         throw new ToolError("That cohort move is outside your batches.");
       }
       if (!actor.isInstance && newRole === "content_admin" && newRole !== currentRole) {
-        const grantCohort = actor.batches.find((c) => actor.canManageBatch(c))!;
+        // The grant lands in a batch the target is actually a member of —
+        // not merely the first batch the actor manages, which could be one
+        // the target has never belonged to (the grant alone would open it).
+        let grantCohort: string | undefined;
+        for (const c of actor.batches) {
+          if (actor.canManageBatch(c) && (await targetIsCohortMember(ctx.env.DB, id, c))) { grantCohort = c; break; }
+        }
+        if (!grantCohort) throw new ToolError(GRANT_TARGET_NOT_MEMBER);
         await ctx.env.DB.prepare("INSERT INTO staff_grants (id, user_id, cohort_id, role, granted_by, granted_at, note) SELECT ?, ?, ?, 'content_admin', ?, ?, 'granted via MCP update_user' WHERE NOT EXISTS (SELECT 1 FROM staff_grants WHERE user_id = ? AND cohort_id = ? AND role = 'content_admin' AND revoked_at IS NULL)")
           .bind(ctx.uuid(), id, grantCohort, ctx.userId, Date.now(), id, grantCohort).run();
         await ctx.audit("mcp_grant_staff", id, { role: "content_admin", cohortId: grantCohort, via: "mcp" });
@@ -705,7 +712,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
     name: "grant_staff",
     scopes: ["admin", "content_admin"],
     description:
-      "Grant a staff role bound to a cohort: batch_admin (people, invites, publishing in that batch) or content_admin (authoring there). Granting is strictly downward: instance admins grant anything, a batch_admin grants content_admin in their own batch, content admins grant nothing. instance_admin is global and panel-deliberate. Audited.",
+      "Grant a staff role bound to a cohort: batch_admin (people, invites, publishing in that batch) or content_admin (authoring there). Granting is strictly downward: instance admins grant anything, a batch_admin grants content_admin in their own batch, content admins grant nothing. A scoped grantor may only appoint a member of that batch — the grant alone would open the batch to a non-member past the membership checklist; an instance admin may appoint staff with no membership. instance_admin is global and panel-deliberate. Audited.",
     inputSchema: {
       type: "object",
       properties: {
@@ -725,6 +732,13 @@ export const ADMIN_TOOLS: ToolDef[] = [
       }
       const target = await ctx.env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(parsed.value.userId).first<any>();
       if (!target) throw new ToolError("User not found");
+      // Same rule as the panel route: a scoped grantor appoints only from
+      // inside the batch, or the grant itself pulls a non-member in past
+      // the membership checklist. An instance admin may appoint staff with
+      // no membership. See targetIsCohortMember in staff-scope.ts.
+      if (!actor.isInstance && parsed.value.cohortId && !(await targetIsCohortMember(ctx.env.DB, parsed.value.userId, parsed.value.cohortId))) {
+        throw new ToolError(GRANT_TARGET_NOT_MEMBER);
+      }
       const existing = await ctx.env.DB.prepare(
         "SELECT id FROM staff_grants WHERE user_id = ? AND role = ? AND revoked_at IS NULL AND ((cohort_id IS NULL AND ? IS NULL) OR cohort_id = ?)",
       ).bind(parsed.value.userId, parsed.value.role, parsed.value.cohortId, parsed.value.cohortId).first<any>().catch(() => null);

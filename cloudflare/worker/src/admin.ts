@@ -63,7 +63,7 @@ import { MAX_UPLOAD_BYTES, MULTIPART_DEFAULT_PART_BYTES, MULTIPART_MAX_PARTS, MU
 import { claimUploadSlot, findUploadForAdmin } from "./upload-slots";
 import { billingSettings, cohortSettings, invalidateWorkerPlan, isPaidPlan } from "./worker-plan";
 import { loadAccessSettings } from "./request-scope";
-import { grantView, loadActorScope, parseGrantInput, type ActorScope } from "./staff-scope";
+import { grantView, GRANT_TARGET_NOT_MEMBER, loadActorScope, parseGrantInput, targetIsCohortMember, type ActorScope } from "./staff-scope";
 import { countPendingSemesterRequests, decideSemesterRequest, listSemesterRequests, semesterRequestBatches } from "./semester-requests";
 import { validWebhookUrl } from "./webhook-url";
 // ─── Admin helpers ───────────────────────────────────────────────────────────
@@ -501,6 +501,14 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
         const cohortRow = await env.DB.prepare("SELECT id, status FROM cohorts WHERE id = ?").bind(grant.cohortId).first<{ id: string; status: string }>().catch(() => null);
         if (!cohortRow && grant.cohortId !== cohortSettings().defaultCohort) return json({ error: "No such cohort", code: "cohort_unknown" }, 404, origin, log);
         if (cohortRow && cohortRow.status !== "active") return json({ error: "That cohort is archived", code: "cohort_archived" }, 400, origin, log);
+        // A scoped grantor may only appoint from inside the batch: the grant
+        // alone opens the batch (every semester) to its holder, so naming a
+        // non-member would bypass the membership checklist. An instance
+        // admin, who controls membership itself, may appoint an external
+        // teacher with no membership. See targetIsCohortMember.
+        if (!actor.isInstance && !(await targetIsCohortMember(env.DB, grant.userId, grant.cohortId))) {
+          return json({ error: GRANT_TARGET_NOT_MEMBER, code: "grant_target_not_member" }, 403, origin, log);
+        }
       }
       const existing = await env.DB.prepare(
         "SELECT id FROM staff_grants WHERE user_id = ? AND role = ? AND revoked_at IS NULL AND ((cohort_id IS NULL AND ? IS NULL) OR cohort_id = ?)",

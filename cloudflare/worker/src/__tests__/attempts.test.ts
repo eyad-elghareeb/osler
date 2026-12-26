@@ -128,6 +128,14 @@ describe("bumpItemStats", () => {
     expect(next).toMatchObject({ attempts: 1, correct: 0, wrong: 0, skipped: 1 });
   });
 
+  it("puts no timing bucket on an item with no ms", () => {
+    // Untimed/skipped is not "answered in under 5s": it must not inflate
+    // the fastest histogram cell.
+    const next = bumpItemStats(EMPTY_ITEM_STATS, item({ ms: null, skipped: true, chosen: null, correct: false }), 0);
+    expect(next).toMatchObject({ attempts: 1, skipped: 1, msSum: 0, msCount: 0 });
+    expect(next.times).toEqual([]);
+  });
+
   it("does not mutate the counters it was given", () => {
     const before = JSON.stringify(EMPTY_ITEM_STATS);
     bumpItemStats(EMPTY_ITEM_STATS, item(), 3);

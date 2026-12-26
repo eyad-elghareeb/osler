@@ -290,7 +290,14 @@ export function sessionItemDeltas(session: SessionRecord, keys: Map<string, Pack
       correct,
       choice: answered && choices.length === 1 ? choices[0] : null,
       choices,
-      ms: finiteOrNull(times[itemId]),
+      // The client stamps times under the composite `${sourceUid}|${id}`
+      // key (questionTimeKey in qbank/shared.tsx) so pooled packs sharing
+      // bare ids never collide; sessions saved before that carry the bare
+      // id. Reading only the bare key dropped every current session's ms:
+      // attempts counted, ms_sum/ms_count and the timing histogram stayed
+      // at zero. Composite first, bare as the legacy fallback — the same
+      // order the client's readQuestionTimeMs uses.
+      ms: finiteOrNull(times[`${packUid}|${itemId}`]) ?? finiteOrNull(times[itemId]),
       flagged: flagged[i] === true,
       revealed: revealed[i] === true,
     });

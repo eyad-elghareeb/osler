@@ -129,9 +129,31 @@ describe("serveNotFoundPage", () => {
     expect(await response!.text()).toContain("Page not found");
   });
 
-  it("does nothing without an assets binding (Pages-hosted instances)", async () => {
+  it("still answers a real 404 page without an assets binding", async () => {
+    // Pages-hosted (or a Worker deployed without its build): the navigation
+    // matched no page either way, and answering null dropped it into the
+    // auth gate's JSON 401 — a mistyped URL read as a sign-in problem.
     const response = await serveNotFoundPage(new Request("https://osler.example/nope/", { headers: { accept: "text/html" } }), {});
-    expect(response).toBeNull();
+    expect(response).not.toBeNull();
+    expect(response!.status).toBe(404);
+    expect(response!.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(await response!.text()).toContain("Page not found");
+  });
+
+  it("keeps API and non-navigation misses out even without an assets binding", async () => {
+    for (const request of [
+      new Request("https://osler.example/v1/nope", { headers: { accept: "text/html" } }),
+      new Request("https://osler.example/missing.json", { headers: { accept: "application/json" } }),
+      new Request("https://osler.example/nope/", { method: "POST", headers: { accept: "text/html" } }),
+    ]) {
+      expect(await serveNotFoundPage(request, {})).toBeNull();
+    }
+  });
+
+  it("answers HEAD with headers only", async () => {
+    const response = await serveNotFoundPage(new Request("https://osler.example/nope/", { method: "HEAD", headers: { accept: "text/html" } }), {});
+    expect(response!.status).toBe(404);
+    expect(await response!.text()).toBe("");
   });
 });
 
