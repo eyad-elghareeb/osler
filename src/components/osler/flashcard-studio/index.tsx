@@ -1068,6 +1068,35 @@ function FlashcardStudioInner({
     tapStartRef.current = { x: e.clientX, y: e.clientY };
   }
 
+  // Swipe-to-grade, only once the answer is revealed: right = Good,
+  // left = Again, up = Easy, down = Hard. The rating buttons below stay
+  // the accessible alternative (and the only path before flipping), and
+  // every swipe rating is announced for screen readers.
+  const [swipeOffset, setSwipeOffset] = React.useState<{ x: number; y: number } | null>(null);
+  const [swipeAnnouncement, setSwipeAnnouncement] = React.useState("");
+  function handleCardPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const start = tapStartRef.current;
+    if (!start || !flipped) return;
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    if (Math.hypot(dx, dy) > 12) setSwipeOffset({ x: dx, y: dy });
+  }
+  function handleCardPointerUp(e: React.PointerEvent<HTMLDivElement>) {
+    const start = tapStartRef.current;
+    setSwipeOffset(null);
+    if (!start || !flipped) return;
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 64) return;
+    const rating: ReviewRating =
+      Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? "good" : "again") : dy < 0 ? "easy" : "hard";
+    tapStartRef.current = null;
+    setSwipeAnnouncement(t("flash.swipe.rated", {
+      rating: t(`flash.session.rate${rating[0].toUpperCase()}${rating.slice(1)}` as never),
+    }));
+    rateCard(rating);
+  }
+
   /** A tap on the card reveals it — unless it landed on a link or control
    *  inside the rich text, which must keep its own behaviour. */
   function handleCardTap(e: React.MouseEvent<HTMLDivElement>) {
@@ -2170,6 +2199,14 @@ function FlashcardStudioInner({
               className={cn("w-full h-full", flashcardWidthClass(flashSettings.cardWidth))}
               onClick={handleCardTap}
               onPointerDown={handleCardPointerDown}
+              onPointerMove={handleCardPointerMove}
+              onPointerUp={handleCardPointerUp}
+              onPointerCancel={() => setSwipeOffset(null)}
+              style={swipeOffset ? {
+                transform: `translate(${swipeOffset.x * 0.35}px, ${swipeOffset.y * 0.35}px) rotate(${swipeOffset.x * 0.02}deg)`,
+                touchAction: "none",
+              } : { touchAction: flipped ? "none" : undefined }}
+              aria-label={flipped ? t("flash.swipe.hint") : undefined}
             >
               {renderFlashcardFace(currentCard, flipped)}
             </div>
@@ -2186,13 +2223,14 @@ function FlashcardStudioInner({
             No safe-area maths here: the outer container already carries
             `safe-pb` / `safe-px`, and the old overlay re-added the bottom inset
             on top of it — roughly 34px of dead space on a notched iPhone. */}
+        <div aria-live="polite" className="sr-only">{swipeAnnouncement}</div>
         <div
           className="shrink-0 border-t border-border bg-card/80 px-4 pt-2.5 pb-2 backdrop-blur-md"
           data-walkthrough="flash-rate"
         >
           <div className="max-w-lg mx-auto">
             <div className="text-2xs uppercase tracking-wider text-muted-foreground text-center mb-2 h-4">
-              {t(flipped ? "flash.ratePrompt" : "flash.rateHint")}
+              {t(flipped ? "flash.swipe.hint" : "flash.rateHint")}
               {/* First card of the session teaches the keys, and only where
                   there is a keyboard: a phone has no Space bar. */}
               {!flipped && cardIndex === 0 && (

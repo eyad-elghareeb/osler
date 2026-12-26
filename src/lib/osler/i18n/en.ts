@@ -1730,6 +1730,8 @@ export const en = {
     "flash.answer": "Answer",
     "flash.cloze": "Fill in the blank",
     "flash.ratePrompt": "How well did you know this?",
+    "flash.swipe.hint": "Swipe to grade, or use the buttons",
+    "flash.swipe.rated": "Rated {rating}",
     "flash.rateHint": "Reveal the answer to rate this card",
     "flash.firstCardHint": "Space flips the card, 1-4 rates it",
 
