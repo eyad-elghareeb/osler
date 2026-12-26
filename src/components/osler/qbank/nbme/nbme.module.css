@@ -300,6 +300,32 @@
   .itemBox { font-size: 10px; }
 }
 
+/* Phone width: the top bar's item box, pager and four tools, and the bottom
+   bar's two timer lines, lock and End Block, are wider than what is left
+   beside the navigator at 390px — the Settings tool and End Block were
+   pushed off the inline-end edge entirely (worse in Arabic, whose timer
+   labels are longer). Tighten every gap and control so the whole bar fits
+   without dropping a control; the tool labels are already icon-only here,
+   and each tool carries an aria-label for that state. */
+@media (max-width: 560px) {
+  .skin { grid-template-columns: 52px 1fr; }
+  .navHeader { height: auto; min-height: 26px; padding-block: 3px; line-height: 1.15; }
+  .navRow { grid-template-columns: 8px 1fr; padding-inline: 2px; }
+  .top { gap: 6px; padding-inline: 6px; }
+  .itemBox { padding: 2px 4px; white-space: nowrap; }
+  .pager { gap: 6px; min-width: 0; }
+  .pagerButton { width: 28px; height: 28px; }
+  .pagerLabel { display: none; }
+  .tools { gap: 10px; }
+  .bottom { gap: 8px; padding-inline: 6px; }
+  .timers { padding: 2px 4px; font-size: 11px; white-space: nowrap; }
+  .lock { min-width: 0; }
+  .endBlock { white-space: nowrap; }
+  .labPanel { width: min(380px, 100vw); }
+  .dialogButtons { gap: 16px; padding-inline: 16px; }
+  .dialogPrimary, .dialogSecondary { flex: 1; width: auto; }
+}
+
 /* ── Lab values: a docked right column, #d6dcec, scrolling table ────────── */
 .labClose {
   position: absolute;

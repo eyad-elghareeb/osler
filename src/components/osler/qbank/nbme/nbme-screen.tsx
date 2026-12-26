@@ -462,19 +462,19 @@ export function NbmeScreen({
           </span>
         </div>
         <div className={styles.tools}>
-          <button type="button" className={styles.tool} onClick={() => setLabsOpen((v) => !v)} aria-pressed={labsOpen}>
+          <button type="button" className={styles.tool} onClick={() => setLabsOpen((v) => !v)} aria-pressed={labsOpen} aria-label={t("nbme.labValues")}>
             <FlaskConical size={22} />
             <span>{t("nbme.labValues")}</span>
           </button>
-          <button type="button" className={styles.tool} disabled title={t("nbme.notBuilt")}>
+          <button type="button" className={styles.tool} disabled title={t("nbme.notBuilt")} aria-label={t("nbme.notes")}>
             <Pencil size={22} />
             <span>{t("nbme.notes")}</span>
           </button>
-          <button type="button" className={styles.tool} disabled title={t("nbme.notBuilt")}>
+          <button type="button" className={styles.tool} disabled title={t("nbme.notBuilt")} aria-label={t("nbme.calculator")}>
             <Calculator size={22} />
             <span>{t("nbme.calculator")}</span>
           </button>
-          <button type="button" className={styles.tool} aria-expanded={menuOpen} onClick={() => setMenuOpen((v) => !v)}>
+          <button type="button" className={styles.tool} aria-expanded={menuOpen} aria-label={t("nbme.settings")} onClick={() => setMenuOpen((v) => !v)}>
             <Settings size={22} />
             <span>{t("nbme.settings")}</span>
           </button>

@@ -601,7 +601,18 @@ export function answer(route, url, world, role, overrides = {}) {
       billing: { plans: [], paidPacks: [], protection: { blockCopy: true, blockPrint: true, blockSelect: true, blockContextMenu: true } },
     }));
   }
-  if (path.endsWith("/admin/email")) return jsonBody(route, 200, JSON.stringify({ ok: true, configured: false }));
+  // The declared shape is EmailOverview in admin-api.ts: provider{},
+  // relayHealth, stats{}, log[]. The page reads data.log.length and
+  // data.provider.mode directly, so a payload without them throws and the
+  // sweep photographs the error page instead of the panel.
+  if (path.endsWith("/admin/email")) {
+    return jsonBody(route, 200, JSON.stringify({
+      provider: { mode: "none", binding: false, relayUrl: null, resendConfigured: false, ready: false },
+      relayHealth: null,
+      stats: { total: 0, today: 0, failed: 0, lastSentAt: null },
+      log: [],
+    }));
+  }
   // The declared shape is AdminInstanceHealth in admin-api.ts: version,
   // database{ok,users,invites}, storage{ok,bound}, now. The page reads
   // health.storage.ok and health.database.users directly, so a payload without
