@@ -21,6 +21,7 @@
 import { env } from "cloudflare:test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { clearPublishedCache, ensureSearchSchema, searchContent } from "../search-index";
+import { gzipString } from "../sync-docs";
 
 const db = (env as any).DB as D1Database;
 const N = 2000;
@@ -145,5 +146,28 @@ describe("efficiency round 9: bounded search pool", () => {
     expect(outcome.ok).toBe(true);
     expect(outcome.page.total).toBe(0);
     expect(outcome.page.totalCapped).toBe(false);
+  });
+});
+
+describe("efficiency round 9: identical exam autosave writes nothing", () => {
+  it("gzip blobs are deterministic, so the identical-blob guard can fire", async () => {
+    const text = JSON.stringify({ q1: 1, q2: 2 });
+    expect(await gzipString(text)).toBe(await gzipString(text));
+  });
+
+  it("the guarded UPDATE bills 0 rows_written for an identical resend", async () => {
+    await db.prepare("CREATE TABLE IF NOT EXISTS zz_r9_attempts (id TEXT PRIMARY KEY, answers TEXT, answers_compressed INTEGER)").run();
+    await db.prepare("INSERT OR REPLACE INTO zz_r9_attempts VALUES ('a1', 'blob', 1)").run();
+    const guarded: any = await db.prepare(
+      "UPDATE zz_r9_attempts SET answers = ?, answers_compressed = ? WHERE id = ? AND (answers IS NOT ? OR answers_compressed IS NOT ?)",
+    ).bind("blob", 1, "a1", "blob", 1).run();
+    expect(guarded.meta.changes).toBe(0);
+    expect(guarded.meta.rows_written).toBe(0);
+    const changed: any = await db.prepare(
+      "UPDATE zz_r9_attempts SET answers = ?, answers_compressed = ? WHERE id = ? AND (answers IS NOT ? OR answers_compressed IS NOT ?)",
+    ).bind("blob2", 1, "a1", "blob2", 1).run();
+    expect(changed.meta.changes).toBe(1);
+    expect(changed.meta.rows_written).toBe(1);
+    await db.prepare("DROP TABLE zz_r9_attempts").run();
   });
 });

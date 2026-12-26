@@ -2,6 +2,7 @@ import { normalizeMyCohorts, type MyCohorts } from "./cohort-memberships";
 import { swapLocalWithCloud } from "./cloud-swap";
 import { capturedIdentityMayProceed, syncBlockedByAccountConflict } from "./account-conflict";
 import { scopedPath } from "./scope-path";
+import { syncDelayMs } from "./sync-schedule";
 import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import { annotationsStore } from "./annotations-store";
 import { getConfig, loadConfig } from "@/lib/osler/config";
@@ -45,7 +46,6 @@ import {
  *  clears it to explain why the user was signed out. */
 export const SESSION_EXPIRED_FLAG = "osler-cloud-session-expired";
 const SYNC_DEBOUNCE_MS = 4_000;
-const MIN_SYNC_INTERVAL_MS = 20_000;
 /** A first sync of a large library on a slow link legitimately takes longer
  *  than a UI call, so the sync PUTs get their own, longer deadline instead of
  *  being aborted by the default one. They are still bounded: an unbounded
@@ -2139,7 +2139,7 @@ export function startCloudSync(session: CloudSession): () => void {
     for (const kind of pullable) forcePullKinds.delete(kind);
   };
 
-  const runSync = async (pullOnly = false, pokeKinds?: SyncKind[]) => {
+  const runSync = async (pullOnly = false, pokeKinds?: SyncKind[], opts?: { flush?: boolean }) => {
     // A poked pull whose debounce timer fires while another cycle is running
     // must not lose the kinds it announced: re-buffer them and let the
     // running cycle's finally drain the buffer, so the other device's change
@@ -2157,10 +2157,10 @@ export function startCloudSync(session: CloudSession): () => void {
       timer = setTimeout(() => void runSync(pullOnly, pokeKinds), SYNC_DEBOUNCE_MS);
       return;
     }
-    const sinceLastSync = Date.now() - lastSyncAt;
-    if (sinceLastSync < MIN_SYNC_INTERVAL_MS) {
+    const delayMs = syncDelayMs({ now: Date.now(), lastSyncAt, pokeKinds, flush: opts?.flush });
+    if (delayMs > 0) {
       if (timer) clearTimeout(timer);
-      timer = setTimeout(() => void runSync(pullOnly, pokeKinds), MIN_SYNC_INTERVAL_MS - sinceLastSync);
+      timer = setTimeout(() => void runSync(pullOnly, pokeKinds), delayMs);
       return;
     }
     syncing = true;
@@ -2820,6 +2820,14 @@ export function startCloudSync(session: CloudSession): () => void {
   const onVisible = () => {
     if (document.visibilityState === "visible" && !syncing && Date.now() - lastSyncAt >= FOREGROUND_PULL_MIN_MS) {
       void runSync(true);
+    }
+    // Leaving is a sync point: flush pending kinds now instead of
+    // letting the aggregation interval hold them until the next visit.
+    // Dirty kinds persist either way, so a flush the browser kills
+    // mid-flight loses nothing the next cycle would not push.
+    if (document.visibilityState === "hidden" && dirtyKinds.size > 0) {
+      if (timer) clearTimeout(timer);
+      void runSync(false, undefined, { flush: true });
     }
   };
 
