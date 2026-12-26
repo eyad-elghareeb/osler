@@ -356,7 +356,9 @@ export async function applyAttemptBatch(input: {
        ON CONFLICT(cohort_id, semester_id, source, item_key, bucket) DO UPDATE SET n = n + 1`,
     ).bind(cohortId, semesterId, input.packUid, bucketOf(percent)));
   }
-  if (statements.length) await db.batch(statements);
+  // The score/histogram write and the per-question counter read below are
+  // independent; run them together instead of as two sequential trips.
+  const scoreWrite = statements.length ? db.batch(statements) : Promise.resolve();
 
   // Per-question counters, folded in memory then written once per item. The
   // decile the option matrix is indexed by is the answering student's own, so
@@ -374,13 +376,22 @@ export async function applyAttemptBatch(input: {
   }
   const itemIds = [...byItem.keys()];
   const existing = new Map<string, ItemStats>();
+  // Chunk reads in one batch, alongside the score write: a 200-question
+  // session used to pay three sequential lookup trips here alone.
+  const readStatements: D1PreparedStatement[] = [];
   for (let i = 0; i < itemIds.length; i += 90) {
     const chunk = itemIds.slice(i, i + 90);
-    const rows = await db.prepare(
+    readStatements.push(db.prepare(
       `SELECT item_id, attempts, correct, wrong, skipped, ms_sum, ms_count, flag_count, revealed_count, options_json, time_json
          FROM question_item_stats
         WHERE cohort_id = ? AND semester_id = ? AND pack_uid = ? AND item_id IN (${chunk.map(() => "?").join(", ")})`,
-    ).bind(cohortId, semesterId, input.packUid, ...chunk).all<Record<string, unknown>>();
+    ).bind(cohortId, semesterId, input.packUid, ...chunk));
+  }
+  const [, readResults] = await Promise.all([
+    scoreWrite,
+    readStatements.length ? db.batch<Record<string, unknown>>(readStatements) : Promise.resolve([]),
+  ]);
+  for (const rows of readResults) {
     for (const row of rows.results ?? []) {
       const parsed = parseItemStats({ options_json: row.options_json as string, times_json: row.time_json as string });
       existing.set(String(row.item_id), {

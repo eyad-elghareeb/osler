@@ -271,12 +271,27 @@ export async function applyReviewBatch(input: {
   if (!reviews.length) return result;
 
   const cardIds = [...new Set(reviews.map((r) => r.cardId))];
-  const cards = new Map<string, CardRow>();
+  const clientIds = [...new Set(reviews.map((r) => r.clientReviewId).filter((id): id is string => !!id))];
+  // Both lookups in one batch: they are independent, and as two sequential
+  // chunk loops a full outbox batch paid 2x the round-trips for the same
+  // rows. One batch is one trip however many chunks either side needs.
+  const readStatements: D1PreparedStatement[] = [];
   for (let i = 0; i < cardIds.length; i += LOOKUP_CHUNK) {
     const chunk = cardIds.slice(i, i + LOOKUP_CHUNK);
-    const rows = await db.prepare(
+    readStatements.push(db.prepare(
       `SELECT id, user_id, cohort_id, semester_id, state, last_review_at FROM cards WHERE id IN (${chunk.map(() => "?").join(", ")})`,
-    ).bind(...chunk).all<Record<string, unknown>>();
+    ).bind(...chunk));
+  }
+  const cardChunks = readStatements.length;
+  for (let i = 0; i < clientIds.length; i += LOOKUP_CHUNK) {
+    const chunk = clientIds.slice(i, i + LOOKUP_CHUNK);
+    readStatements.push(db.prepare(
+      `SELECT client_review_id FROM card_reviews WHERE user_id = ? AND client_review_id IN (${chunk.map(() => "?").join(", ")})`,
+    ).bind(userId, ...chunk));
+  }
+  const readResults = readStatements.length ? await db.batch<Record<string, unknown>>(readStatements) : [];
+  const cards = new Map<string, CardRow>();
+  for (const rows of readResults.slice(0, cardChunks)) {
     for (const row of rows.results ?? []) {
       cards.set(String(row.id), {
         id: String(row.id),
@@ -289,14 +304,12 @@ export async function applyReviewBatch(input: {
     }
   }
 
-  const clientIds = [...new Set(reviews.map((r) => r.clientReviewId).filter((id): id is string => !!id))];
   const seen = new Set<string>();
-  for (let i = 0; i < clientIds.length; i += LOOKUP_CHUNK) {
-    const chunk = clientIds.slice(i, i + LOOKUP_CHUNK);
-    const rows = await db.prepare(
-      `SELECT client_review_id FROM card_reviews WHERE user_id = ? AND client_review_id IN (${chunk.map(() => "?").join(", ")})`,
-    ).bind(userId, ...chunk).all<{ client_review_id: string }>();
-    for (const row of rows.results ?? []) if (row.client_review_id) seen.add(row.client_review_id);
+  for (const rows of readResults.slice(cardChunks)) {
+    for (const row of rows.results ?? []) {
+      const clientReviewId = row.client_review_id as string | null;
+      if (clientReviewId) seen.add(clientReviewId);
+    }
   }
 
   const statements: D1PreparedStatement[] = [];
