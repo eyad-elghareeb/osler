@@ -44,7 +44,7 @@ import {
   type Article,
 } from "@/lib/osler/articles";
 import { contentFileUrl } from "@/lib/osler/content-url";
-import { articleBookmarks, epubPositions, libraryRecent, storage } from "@/lib/osler/storage";
+import { articleBookmarks, epubPositions, libraryRecent, notes, storage } from "@/lib/osler/storage";
 import { NextActionStrip } from "@/components/osler/next-action-strip";
 import {
   LINE_HEIGHTS,
@@ -612,6 +612,60 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
     return () => window.removeEventListener("keydown", handler);
   }, [hlCtrl.highlightMode, hlCtrl.setHighlightMode]);
 
+  // Save-a-clip: selecting article text offers filing it as a note in the
+  // article's subject, with a source link back to the article.
+  const [clipText, setClipText] = React.useState("");
+  React.useEffect(() => {
+    if (!activeFile || hlCtrl.highlightMode) {
+      setClipText("");
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onSelection = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        const sel = window.getSelection();
+        const el = articleContentRef.current;
+        if (!sel || sel.isCollapsed || !el || sel.rangeCount === 0 ||
+            !el.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+          setClipText("");
+          return;
+        }
+        setClipText(sel.toString().trim().slice(0, 4000));
+      }, 250);
+    };
+    document.addEventListener("selectionchange", onSelection);
+    return () => {
+      if (timer) clearTimeout(timer);
+      document.removeEventListener("selectionchange", onSelection);
+    };
+  }, [activeFile, hlCtrl.highlightMode]);
+
+  const saveClipAsNote = React.useCallback(async () => {
+    if (!clipText || !activeFile || !activeArticle) return;
+    haptic("light");
+    const subject = activeArticle.specialty || activeFile.split("/")[0] || "";
+    const source = `/library/?article=${encodeURIComponent(activeFile)}`;
+    try {
+      await notes.save({
+        id: `clip-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+        title: activeArticle.title,
+        body: `> ${clipText.replace(/\n/g, "\n> ")}\n\n[${t("library.clip.source")}: ${activeArticle.title}](${source})`,
+        tags: subject ? [subject] : [],
+        packTitle: subject || undefined,
+        engine: "library",
+        itemId: activeFile,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+      setClipText("");
+      window.getSelection()?.removeAllRanges();
+      toast({ title: t("library.clip.saved") });
+    } catch (err) {
+      toast({ title: t("library.clip.failed"), description: String(err), variant: "destructive" });
+    }
+  }, [clipText, activeFile, activeArticle, t, toast]);
+
   const { openLightbox } = useLightbox();
 
   React.useEffect(() => {
@@ -875,7 +929,15 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
         >
           {mobileLayout}
         </Motion.div>
-        <PdfExportDialog
+        {clipText && (
+        <div className="osler-float-bottom fixed inset-x-0 z-40 flex justify-center px-4 pb-3">
+          <Button size="lg" onClick={() => void saveClipAsNote()} className="shadow-e3">
+            <NotebookPen className="size-4 me-1.5" />
+            {t("library.clip.save")}
+          </Button>
+        </div>
+      )}
+      <PdfExportDialog
           open={pdfDialogOpen}
           onOpenChange={setPdfDialogOpen}
           defaultTitle={activeArticle?.title ?? t("pdf.tpl.article")}
@@ -1095,16 +1157,15 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
           />
         ) : (
           <>
+            {resumeStrip && (
+              <div className="shrink-0 px-4 pt-4 md:px-6">
+                <div className="mx-auto w-full max-w-3xl">{resumeStrip}</div>
+              </div>
+            )}
             <EmptyState
               onOpen={openArticleByFile}
               allArticles={visibleArticles}
             />
-            {/* Next action last, under the suggestions. */}
-            {resumeStrip && (
-              <div className="shrink-0 px-4 pb-4 md:px-6">
-                <div className="mx-auto w-full max-w-3xl">{resumeStrip}</div>
-              </div>
-            )}
           </>
         )}
       </main>
@@ -1224,6 +1285,7 @@ function MobileHub({
 
       <div className="px-4 pt-3 pb-4" data-walkthrough="library-tree">
         {staleBanner ? <div className="mb-3">{staleBanner}</div> : null}
+        {filter === "all" && resumeStrip && <div className="mb-4">{resumeStrip}</div>}
         {filter === "bookmarked" ? (
           bookmarkedArticles.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 text-center">
@@ -1291,8 +1353,6 @@ function MobileHub({
             ))}
           </div>
         )}
-        {/* Next action last, under the catalogue. */}
-        {filter === "all" && resumeStrip && <div className="mt-4">{resumeStrip}</div>}
       </div>
     </div>
   );
