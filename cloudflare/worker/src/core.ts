@@ -34,6 +34,16 @@ export function isCalendarDate(value: unknown): value is string {
   const d = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
 }
+/** A boolean flag off the wire: absent takes the fallback, a real
+ *  boolean is honoured, and every other present spelling ("true",
+ *  1, null) is null — the caller refuses. Reading `=== true` turned
+ *  dryRun: "true" into a write; reading `!== false` turned
+ *  validateFirst: "false" into validation. Both answered ok with
+ *  the opposite of what was asked. */
+export function parseBooleanFlag(value: unknown, fallback: boolean): boolean | null {
+  if (value === undefined) return fallback;
+  return typeof value === "boolean" ? value : null;
+}
 export function b64url(bytes: ArrayBuffer | Uint8Array): string {
   const arr = new Uint8Array(bytes);
   let str = "";

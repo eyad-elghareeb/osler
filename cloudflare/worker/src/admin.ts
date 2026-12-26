@@ -31,7 +31,7 @@ import { batchBackupKey, planUndo, type BatchItemFacts, undoCategories } from ".
 import { DRY_RUN_ITEM_LIMIT, dryRunContent, dryRunVerdict, stagedRelative, type StagedFacts } from "./content-pipeline";
 import { contentServeDecision } from "./content-serve";
 import { validateContent } from "./content-validation";
-import { decryptField, hmac, id, now, passwordHash, safeDecodePathSegment } from "./core";
+import { decryptField, hmac, id, now, parseBooleanFlag, passwordHash, safeDecodePathSegment } from "./core";
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
 import { telemetryDb } from "./d1";
 import { emailProviderName, emailProviderReady, sendEmail, testEmail } from "./email";
@@ -3334,8 +3334,13 @@ function parseAuditDetail(raw: unknown): unknown {
       }
       const packs: unknown[] = Array.isArray(payload?.packs) ? payload.packs : [];
       if (!packs.length || packs.length > 10) return json({ error: "packs must be an array of 1-10 bundle entries" }, 400, origin, log);
-      const validateFirst = payload?.validateFirst !== false;
-      const dryRun = payload?.dryRun === true;
+      // A preview spelled "true" must not write, and "false" must
+      // not validate: present-but-not-boolean refuses before any pack.
+      const validateFirst = parseBooleanFlag(payload?.validateFirst, true);
+      const dryRun = parseBooleanFlag(payload?.dryRun, false);
+      if (validateFirst === null || dryRun === null) {
+        return json({ error: "validateFirst and dryRun must be booleans" }, 400, origin, log);
+      }
       const results: unknown[] = [];
       for (const p of packs) {
         const spec = (p ?? {}) as Record<string, unknown>;
