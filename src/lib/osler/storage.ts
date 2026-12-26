@@ -223,8 +223,8 @@ const LOCALSTORAGE_PRESERVE = new Set<string>([
  *  `Record<path, { a: addedAt, d?: deletedAt }>` (two-phase LWW set). Each
  *  counter is grow-only, so deletions propagate across sync and a later
  *  re-add (newer `a`) revives the path. Legacy data stored a bare array of
- *  paths (or `path: 1` docs) and migrates lazily on read: `a` starts at 0,
- *  which means a deletion always out-ranks a legacy add. */
+ *  paths (or `path: 1` docs) and migrates lazily on read: `a` starts at 1,
+ *  so a legacy entry reads live while any real deletion still out-ranks it. */
 // The bookmark set lives in its own module (same behaviour, one file per
 // concern); re-exported here so every existing import keeps working.
 export { ARTICLE_BOOKMARKS_KEY, articleBookmarks };
