@@ -308,9 +308,9 @@ describe("runPushCron fan-out pagination and resume", () => {
     await queueContentEvent();
     const mock = mockFetch();
     try {
-      // Default budget is 200/run: the old code claimed the event
+      // Budget pinned at 200/run: the old code claimed the event
       // and silently dropped recipients 201-250 forever.
-      const first = await runPushCron(cronEnv());
+      const first = await runPushCron(cronEnv({ PUSH_FANOUT_BUDGET_PER_RUN: "200" }));
       expect(first.events).toBe(0);
       expect(mock.sent).toHaveLength(200);
       let row = await eventRow("content:pack-1:today");
@@ -318,7 +318,7 @@ describe("runPushCron fan-out pagination and resume", () => {
       expect(row.fanout_cursor).toBe(subId(200));
       expect(row.claimed_at).toBeNull();
 
-      const second = await runPushCron(cronEnv());
+      const second = await runPushCron(cronEnv({ PUSH_FANOUT_BUDGET_PER_RUN: "200" }));
       expect(second.events).toBe(1);
       expect(mock.sent).toHaveLength(250);
       expect(new Set(mock.sent).size).toBe(250);
@@ -376,7 +376,7 @@ describe("runPushCron fan-out pagination and resume", () => {
       expect(row.fanout_attempts).toBe(1);
 
       failThird = false;
-      const second = await runPushCron(cronEnv());
+      const second = await runPushCron(cronEnv({ PUSH_FANOUT_BUDGET_PER_RUN: "200" }));
       expect(second.events).toBe(1);
       expect(mock.sent).toEqual([subId(1), subId(2), subId(3), subId(3), subId(4), subId(5)]);
       row = await eventRow("content:pack-1:today");

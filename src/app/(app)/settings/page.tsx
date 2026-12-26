@@ -33,7 +33,7 @@ function SettingsView() {
 function SettingsSectionView({ section }: { section: string | null }) {
   const router = useRouter();
   const { t } = useI18n();
-  const resolved = section ? resolveSettingsSection(section) : { section: "account" as const, aiTab: undefined };
+  const resolved = section ? resolveSettingsSection(section) : { section: null, aiTab: undefined };
   const [isValid, setIsValid] = React.useState<boolean>(() => resolved !== null);
 
   // Redirect invalid sections to /settings. Done in an effect (not during

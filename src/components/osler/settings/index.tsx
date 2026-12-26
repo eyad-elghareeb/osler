@@ -171,10 +171,10 @@ function renderSection(id: SettingsSection, aiTab: AiSettingsTab) {
  * slides the sub-page in from the inline-end side for a native push feel.
  */
 export function Settings({
-  initialSection = "account",
+  initialSection = null,
   initialAiTab = "voice",
 }: {
-  initialSection?: SettingsSection;
+  initialSection?: SettingsSection | null;
   /** Which AI tab a deep link named; only read when the section is "ai". */
   initialAiTab?: AiSettingsTab;
 }) {
@@ -185,7 +185,7 @@ export function Settings({
   // On desktop `section` always holds the visible section. On mobile we
   // also track whether we're on the home list (`mobileHome`) — when true
   // the home list is shown and `section` is the *next* section to open.
-  const [section, setSection] = React.useState<SettingsSection>(initialSection);
+  const [section, setSection] = React.useState<SettingsSection>(initialSection ?? "account");
   const [aiTab, setAiTab] = React.useState<AiSettingsTab>(initialAiTab);
   // +1 = new section is below the previous one in SECTIONS order (content
   // slides up-in from below), -1 = above (slides down-in from above).
@@ -202,7 +202,7 @@ export function Settings({
   // mobileHome on the initial mount.
   const [mobileHome, setMobileHome] = React.useState<boolean>(() => {
     if (typeof window === "undefined") return false;
-    return window.innerWidth < 768 && initialSection === "account";
+    return window.innerWidth < 768 && initialSection === null;
   });
 
   // Handle form-factor transitions (desktop ↔ mobile resize). We skip the
@@ -216,7 +216,7 @@ export function Settings({
     if (isMobile) {
       // Transitioned to mobile — show home list unless a specific section
       // was explicitly requested.
-      setMobileHome(initialSection === "account");
+      setMobileHome(initialSection === null);
     } else {
       // Transitioned to desktop — reset (desktop doesn't use mobileHome).
       setMobileHome(false);
@@ -232,9 +232,13 @@ export function Settings({
     if (prevInitialRef.current === initialSection && prevInitialAiTabRef.current === initialAiTab) return;
     prevInitialRef.current = initialSection;
     prevInitialAiTabRef.current = initialAiTab;
-    setSection(initialSection);
+    if (initialSection === null) {
+      setMobileHome(typeof window !== "undefined" && window.innerWidth < 768);
+    } else {
+      setSection(initialSection);
+      setMobileHome(false);
+    }
     setAiTab(initialAiTab);
-    setMobileHome(false);
   }, [initialSection, initialAiTab]);
 
   const pickSection = (id: SettingsSection) => {
