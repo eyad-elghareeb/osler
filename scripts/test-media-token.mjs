@@ -28,6 +28,7 @@ const API = "https://api.test";
 writeFileSync(
   path.join(out, "guest-credential.js"),
   `export function resolveContentApiUrl() { return "${API}"; }
+export function isContentApiUrl(url) { try { return new URL(url).origin === "${API}"; } catch { return false; } }
 export function contentRequestHeaders() { return globalThis.__contentHeaders ?? {}; }
 export async function ensureGuestCredential() {
   globalThis.__guestMints = (globalThis.__guestMints ?? 0) + 1;
@@ -124,7 +125,7 @@ check("a token inside its last 30 seconds is not offered for a new mint", mediaT
 const warmBundle = path.join(out, "media-token-warm.cjs");
 copyFileSync(bundle, warmBundle);
 const listeners = [];
-globalThis.window = { addEventListener: (...args) => listeners.push(args) };
+globalThis.window = { addEventListener: (...args) => listeners.push(args), location: { origin: API, pathname: "/" } };
 globalThis.document = { addEventListener: () => {}, visibilityState: "visible" };
 let warmMints = 0;
 globalThis.fetch = async () => {
