@@ -17,6 +17,14 @@ export const decoder = new TextDecoder();
 export const PASSWORD_ITERATIONS = 100_000;
 export const now = () => Date.now();
 export const id = () => crypto.randomUUID();
+/** Decode one URL path segment, answering the raw bytes when the escape
+ *  is malformed ("%zz"): that is an id that does not exist, so the
+ *  caller's lookup/normaliser misses and answers its usual 404/403 —
+ *  a bare decodeURIComponent threw URIError out of the handler and
+ *  turned a junk path into a 500. */
+export function safeDecodePathSegment(value: string): string {
+  try { return decodeURIComponent(value); } catch { return value; }
+}
 export function b64url(bytes: ArrayBuffer | Uint8Array): string {
   const arr = new Uint8Array(bytes);
   let str = "";

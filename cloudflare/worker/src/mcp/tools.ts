@@ -1532,7 +1532,7 @@ export const TOOLS: ToolDef[] = [
     },
     async run(ctx, args) {
       const status = ["draft", "pending", "rejected", "published"].includes(args?.status) ? args.status : null;
-      const like = typeof args?.q === "string" && args.q.trim() ? `%${args.q.trim()}%` : null;
+      const like = typeof args?.q === "string" && args.q.trim() ? `%${escapeLike(args.q.trim())}%` : null;
       const limit = clampInt(args?.limit, 50, 100);
       const offset = (clampInt(args?.page, 1, 100000) - 1) * limit;
       const where: string[] = [];
@@ -1582,7 +1582,7 @@ export const TOOLS: ToolDef[] = [
       }
 
       if (like) {
-        where.push("co.title LIKE ?");
+        where.push("co.title LIKE ? ESCAPE '\\'");
         params.push(like);
       }
       const whereSql = where.length ? ` WHERE ${where.join(" AND ")}` : "";
@@ -3555,9 +3555,9 @@ export const TOOLS: ToolDef[] = [
     async run(ctx, args) {
       const q = typeof args?.query === "string" ? args.query.trim() : "";
       if (!q) throw new ToolError("query required");
-      const like = `%${q}%`;
+      const like = `%${escapeLike(q)}%`;
       const params: any[] = [like];
-      let sql = "SELECT id, content_type, title, language, status, target_path, published_r2_key, created_at, updated_at FROM content_objects WHERE title LIKE ?";
+      let sql = "SELECT id, content_type, title, language, status, target_path, published_r2_key, created_at, updated_at FROM content_objects WHERE title LIKE ? ESCAPE '\\'";
       // Same created_by rule as list_content_objects: metadata about another
       // author's pack is not a content_admin's to read.
       if (ctx.scope !== "admin") {
