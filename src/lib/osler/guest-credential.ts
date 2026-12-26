@@ -211,7 +211,7 @@ export function withGuestCredential(url: string): string {
   if (!isContentApiUrl(url)) return url;
   const token = guestCredentialToken();
   try {
-    const parsed = new URL(url);
+    const parsed = new URL(url, typeof window !== "undefined" ? window.location.origin : undefined);
     const scope = scopeFromPathname(parsed.pathname) ?? pageScope();
     if (!token || !credentialCoversScope(token, scope)) {
       if (!parsed.searchParams.has("g")) return url;

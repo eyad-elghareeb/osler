@@ -402,12 +402,14 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
       // The popover is positioned inside the dock container, not the
       // stage: measuring against the full stage pushed it roughly half a
       // bar-width off on wide screens.
-      // offsetLeft ignores the bar's own scroll: after scrolling to a
-      // tool, the popover landed a scroll-width to the right, off-screen.
-      const scroller = button.closest<HTMLElement>('[role="toolbar"]');
-      const raw = button.offsetLeft - (scroller?.scrollLeft ?? 0) + button.offsetWidth / 2;
-      const stageW = stageRef.current?.clientWidth ?? raw;
-      setPopoverLeft(Math.min(Math.max(92, Math.round(raw)), Math.max(92, stageW - 92)));
+      // Rect-relative: offset/scroll arithmetic breaks in RTL (negative
+      // scrollLeft, overflow to the left).
+      const dock = button.closest<HTMLElement>("[data-osler-dock]") ?? button.offsetParent as HTMLElement | null;
+      const btn = button.getBoundingClientRect();
+      const box = dock?.getBoundingClientRect();
+      const raw = box ? btn.left - box.left + btn.width / 2 : btn.width / 2;
+      const width = box?.width ?? raw;
+      setPopoverLeft(Math.min(Math.max(92, Math.round(raw)), Math.max(92, width - 92)));
     };
     place();
     window.addEventListener("resize", place);

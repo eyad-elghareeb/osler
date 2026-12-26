@@ -26,6 +26,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
+import { useEscapeLayer } from "@/lib/osler/escape-stack";
+import { useModalFocus } from "@/lib/osler/use-modal-focus";
 import { readSession, writeSession } from "@/lib/osler/local";
 import { adminApi, analyticsApi } from "@/components/osler/admin/admin-api";
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
@@ -399,14 +401,30 @@ export function AdminAssistantWindow() {
     );
   };
 
+  const [isPhone, setIsPhone] = React.useState(false);
+  React.useEffect(() => {
+    const mq = window.matchMedia("(max-width: 639px)");
+    const sync = () => setIsPhone(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+  // Phone sheet is modal in fact (backdrop blocks the page), so it is
+  // modal for keyboard/SR too: trap + Escape + aria-modal. Desktop dock
+  // stays honestly non-modal.
+  const modalRef = useModalFocus<HTMLDivElement>(isPhone, { initialFocus: "container" });
+  useEscapeLayer(isPhone, () => { assistant.setOpen(false); });
+
   return (
     <>
       {/* At phone width the window is a sheet, and a sheet needs something
           behind it or it reads as a stray panel over a visible page. */}
       <div className="fixed inset-0 z-[55] bg-black/40 sm:hidden" aria-hidden="true" onClick={() => assistant.setOpen(false)} />
       <div
+        ref={modalRef}
+        tabIndex={-1}
         className={cn(
-          "fixed z-[60] flex flex-col border border-border bg-card shadow-e4",
+          "fixed z-[60] flex flex-col border border-border bg-card shadow-e4 outline-none",
         // A sheet on a phone, a floating panel above it.
         "inset-x-0 bottom-0 h-[85dvh] rounded-t-2xl",
         "sm:inset-x-auto sm:bottom-[var(--osler-float-bottom)] sm:mb-4 sm:end-4 sm:h-[560px] sm:w-[420px] sm:rounded-2xl",
@@ -417,7 +435,7 @@ export function AdminAssistantWindow() {
       // the page inert. On a phone it gains a backdrop that closes it on tap, but
       // that is a dismiss target, not modality. scripts/audit-modal-a11y.mjs
       // requires every role="dialog" to declare which it is.
-      aria-modal="false"
+      aria-modal={isPhone ? true : false}
       aria-label={t("admin.assistant.title")}
       onKeyDown={(event) => {
         // event.code, not event.key: on an Arabic layout the F key reports

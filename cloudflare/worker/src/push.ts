@@ -458,7 +458,7 @@ async function queueDueReminders(env: PushEnv, ledger: PushLedger, sends: number
     // hour is lost for the day, and the same first `sends` user_ids won
     // every day. Queued events wait pending for later runs; only the
     // ledger reserve bounds queueing (plus a sanity ceiling).
-    if (queued >= 500) break;
+    if (queued >= Math.max(25, sends * 12)) break;
     if (remaining(ledger) < 1 + 1 + 8) break;
     ledger.used += 1;
     const prefs = await env.DB.prepare(
@@ -509,7 +509,7 @@ async function queueDueReminders(env: PushEnv, ledger: PushLedger, sends: number
         "INSERT OR IGNORE INTO push_events (event_key, kind, title, body, navigate, user_id, created_at) VALUES (?, 'review', ?, ?, '/flashcards/', ?, ?)",
       ).bind(`review:${pref.user_id}:${localDay}`, "Reviews due", String(pref.due_count), pref.user_id, now()));
     }
-    inserts.splice(Math.max(0, 500 - queued));
+    inserts.splice(Math.max(0, Math.max(25, sends * 12) - queued));
     for (let i = 0; i < inserts.length; i += 90) {
       if (remaining(ledger) < 1 + 8) break;
       ledger.used += 1;
@@ -643,7 +643,7 @@ export async function runPushCron(
      WHERE sent_at IS NULL AND created_at <= ?
        AND (claimed_at IS NULL OR claimed_at <= ?)
        ${keyset ? "AND (created_at > ? OR (created_at = ? AND event_key > ?))" : ""}
-     ORDER BY created_at ASC, event_key ASC LIMIT ?`,
+     ORDER BY (kind = 'review') ASC, created_at ASC, event_key ASC LIMIT ?`,
   ).bind(now(), now() - FANOUT_LEASE_MS, ...(keyset ? [keyset.createdAt, keyset.createdAt, keyset.eventKey] : []), pendingLimit).all<PendingEvent & { created_at: number }>().catch(() => null);
   const pendingRows: Array<PendingEvent & { created_at: number }> = pending?.results ?? [];
   if (!pendingRows.length) break;
