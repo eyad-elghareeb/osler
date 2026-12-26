@@ -15,7 +15,7 @@ import { SERVER_NAME, SERVER_VERSION } from "./instructions";
 import { ERR_PARSE, handleRpc, MAX_BODY_BYTES } from "./rpc";
 import type { McpCtx } from "./tools";
 
-export { TOKEN_PREFIX, verifyApiToken, touchToken } from "./auth";
+export { TOKEN_PREFIX, verifyApiToken, touchToken, revokeApiTokens, revokePendingCredentials } from "./auth";
 export { SERVER_NAME, SERVER_VERSION };
 
 /** Host-side helpers injected from index.ts (avoids a circular import). */

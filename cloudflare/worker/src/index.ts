@@ -152,7 +152,7 @@ import {
 } from "./question-quality-ae";
 import { sendEmail, sendEmailBatch, passwordResetEmail, verifyEmail, loginCodeEmail, addressChangedEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
 import { LOGIN_CODE_TTL_MS, addressProofRefusal, issueLoginCode, normalizeLoginCode, releaseLoginCode, spendLoginCode } from "./login-codes";
-import { handleMcpRequest, listApiTokens, mintApiToken, revokeApiToken, touchToken, verifyApiToken, type McpHost } from "./mcp";
+import { handleMcpRequest, listApiTokens, mintApiToken, revokeApiToken, revokeApiTokens, revokePendingCredentials, touchToken, verifyApiToken, type McpHost } from "./mcp";
 import { handleAuthorizeGet, handleAuthorizePost, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
 import { handleMcpUploadRequest } from "./mcp/upload-route";
 import { UserSyncHub, mintRealtimeTicket, verifyRealtimeTicket, REALTIME_TICKET_TTL_MS, MAX_REALTIME_POKE_FANOUT } from "./realtime-hub";
@@ -2751,11 +2751,17 @@ export default {
           return json({ error: "This reset link is invalid or expired" }, 400, origin, log);
         }
         try {
+          // A stolen session can mint a long-lived api token; recovery
+          // that left it live would not be recovery (mcp/auth.ts). Before
+          // the batch, so a batch failure leaves the tokens dead while
+          // the compensation below re-opens the reset link for a retry.
+          await revokeApiTokens(env.DB, row.user_id, now());
           await env.DB.batch([
             env.DB.prepare("UPDATE users SET password_hash = ?, password_salt = ?, has_password = 1, updated_at = ? WHERE id = ?").bind(password.hash, password.salt, now(), row.user_id),
             env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), row.user_id),
             env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), row.user_id),
           ]);
+          await revokePendingCredentials(env.DB, row.user_id);
           closeRealtimeSockets(env, ctx, row.user_id);
         } catch (error) {
           // Compensate the spend so a transient batch failure does not burn
@@ -4204,6 +4210,10 @@ export default {
           await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND id != ?").bind(now(), session.user.id, session.sessionId).run();
           closeRealtimeSockets(env, ctx, session.user.id, { keepSessionId: session.sessionId });
           await revokeOtherRefreshTokens(env, session.user.id, body.refreshToken, session.sessionId);
+          // The recovery anchor just moved; credentials minted under the
+          // old one (api tokens, pending codes/links) do not carry over.
+          await revokeApiTokens(env.DB, session.user.id, now());
+          await revokePendingCredentials(env.DB, session.user.id);
           // A changed address must be re-verified before the next password
           // login — send the link now so the user isn't locked out without one.
           if (email) await issueVerifyEmail(env, session.user.id, email, true);
@@ -4255,10 +4265,12 @@ export default {
           if (!proof.ok) return json({ error: "Enter the code we sent to your email address", code: "address_code_required" }, 401, origin, log);
         }
         const password = await passwordHash(body.password);
+        await revokeApiTokens(env.DB, session.user.id, now());
         await env.DB.batch([
           env.DB.prepare("UPDATE users SET password_hash = ?, password_salt = ?, has_password = 1, updated_at = ? WHERE id = ?").bind(password.hash, password.salt, now(), session.user.id),
           env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND id != ?").bind(now(), session.user.id, session.sessionId),
         ]);
+        await revokePendingCredentials(env.DB, session.user.id);
         closeRealtimeSockets(env, ctx, session.user.id, { keepSessionId: session.sessionId });
         // A password change signs out every other device completely — its
         // silent re-auth path dies here (this device gets a fresh pair below).

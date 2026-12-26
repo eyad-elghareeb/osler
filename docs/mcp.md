@@ -295,7 +295,7 @@ Authoring surface (default `content_admin` scope):
 |---|---|
 | `list_users` / `get_user` | Accounts with the panel's filters, and one account in full (profile, password/key/verification flags, live sessions, recent content) |
 | `update_user` | Display name, cohort, or role — role limited to `student` / `content_admin`. Cannot create an admin, promote to admin, or change an existing admin's role; cannot demote the caller. Audited from → to |
-| `revoke_user_sessions` | Sign an account out everywhere (sessions + refresh tokens) |
+| `revoke_user_sessions` | Sign an account out everywhere (sessions + refresh tokens + MCP/api tokens) |
 | `list_invites` / `create_invite` / `revoke_invite` | Invite metadata; mint a code returned exactly once (cohort, note, uses, expiry); stop one. An invite never carries a role |
 | `list_access_requests` / `decide_access_request` | Close a join request; approving mints a single-use invite and returns its code once |
 | `list_publish_batches` | The last 20 batches, or one batch's files with the etag it published and whether a backup exists |

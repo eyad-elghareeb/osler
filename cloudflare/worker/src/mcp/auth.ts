@@ -181,3 +181,43 @@ export function touchToken(env: McpEnv, tokenId: string): Promise<void> {
     .then(() => undefined)
     .catch(() => undefined);
 }
+
+/**
+ * Revoke every api token an account holds.
+ *
+ * An api token is a credential in its own right — student scope for a
+ * student, authoring scope for staff, up to years of life — and a stolen
+ * session can mint one. Recovery that revoked only browser sessions left
+ * that token answering for the "recovered" account indefinitely.
+ *
+ * Callers run this BEFORE the password/email write it accompanies: if that
+ * write then fails, the tokens stay dead and the user re-mints — the safe
+ * direction. A database with no api_tokens table holds no tokens to
+ * revoke (none could verify against it either), so that one failure is
+ * answered as zero instead of breaking recovery on an unmigrated instance.
+ */
+export async function revokeApiTokens(db: D1Database, userId: string, at: number): Promise<D1Result | null> {
+  try {
+    return await db
+      .prepare("UPDATE api_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL")
+      .bind(at, userId)
+      .run();
+  } catch (error) {
+    if (/no such table: api_tokens/i.test(error instanceof Error ? error.message : String(error))) return null;
+    throw error;
+  }
+}
+
+/**
+ * Delete the pending artifacts that mint fresh credentials: an unexchanged
+ * MCP OAuth code (exchanges for a new api token), a Google handoff ticket
+ * (mints a session), an outstanding login/address code, and any other
+ * password-reset link. Best-effort per table: a database that has not
+ * taken a table's migration yet must not fail the recovery itself, and
+ * each artifact is short-lived on its own.
+ */
+export async function revokePendingCredentials(db: D1Database, userId: string): Promise<void> {
+  for (const table of ["mcp_oauth_codes", "auth_handoffs", "login_codes", "password_reset_tokens"]) {
+    await db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).bind(userId).run().catch(() => undefined);
+  }
+}
