@@ -52,7 +52,9 @@ describe("the scheduled-content sweep", () => {
     await processScheduledContent(env);
 
     const scheduled = seen.filter((s) => /FROM content_objects/.test(s.sql) && /scheduled_(publish|unpublish)_at/.test(s.sql));
-    expect(scheduled.length).toBeGreaterThanOrEqual(3);
+    // Two statements per pass: elapsed+publishable as one UNION ALL of the
+    // two capped index ranges, then the unpublish range.
+    expect(scheduled.length).toBeGreaterThanOrEqual(2);
     for (const query of scheduled) {
       expect(query.sql).toMatch(/cohort_id = \?/);
       expect(query.binds).toContain("2027");

@@ -67,6 +67,24 @@ export function shouldRunSlowPrune(scheduledTime: number): boolean {
   return shouldRunTokenCleanup(scheduledTime);
 }
 
+/** The same 6h cadence for the hourly cron's diagnostic / day-window
+ *  sweeps that are not retention deletes: the exams-schema drift report
+ *  (a sqlite_master read of every CREATE TABLE plus a state read, and
+ *  the CPU to parse them — 24x/day to say "nothing changed"), the
+ *  expired-.apkg cleanup (exports live seven days; an object deleted up
+ *  to 6h after expiry is invisible), and the stale multipart-upload
+ *  abort inside cleanupStale (UPLOAD_EXPIRY_MS is 24h). Measured on an
+ *  idle instance (recording-DB probe, warm isolate, one cohort): the
+ *  hourly run sent 25 statements at an off-cadence hour, 5 of them
+ *  these sweeps plus the scheduled-content query folded below; after
+ *  this gate and that fold it sends 20, and the 6h run is unchanged
+ *  apart from the fold. What stays hourly is everything a student or
+ *  an operator waits on: search refresh, scheduled publish/unpublish,
+ *  exam sweeps, account-deletion reconcile, .apkg builds, push. */
+export function shouldRunSlowSweep(scheduledTime: number): boolean {
+  return shouldRunTokenCleanup(scheduledTime);
+}
+
 /**
  * Rebuild the student-facing answer-stat cache from the raw counter table.
  *
@@ -282,8 +300,10 @@ export async function cleanupStale(env: Env, scheduledTime: number, _log?: Logge
     // Workers R2 API exposes no listMultipartUploads, so D1-tracked
     // in-flight uploads are the only record of staged parts still billing.
     // Abort whatever is older than UPLOAD_EXPIRY_MS and forget it. Bounded
-    // per run; the remainder ages into the next cron.
-    if (env.CONTENT) {
+    // per run; the remainder ages into the next cron. On the 6h slow-sweep
+    // cadence, not hourly: the expiry window is 24h, so an abort landing
+    // up to 6h later changes nothing but the statement count.
+    if (env.CONTENT && slowPrune) {
       try {
         const stale = await env.DB.prepare(
           "SELECT upload_id, r2_key FROM content_uploads WHERE touched_at < ? LIMIT ?"
@@ -454,22 +474,27 @@ export async function processScheduledContent(env: Env, _log?: Logger): Promise<
     // lands under another batch's prefix and its row is stamped published, so
     // the cohort it was scheduled for never gets it and the wrong students do.
     const cohort = cohortOf(env);
+    // One statement for both publish-side sets, as a UNION ALL of the two
+    // capped index ranges it used to send separately (elapsed windows and
+    // publishable rows): each branch keeps its own ORDER BY + LIMIT, so
+    // neither cap can starve the other, and an idle cohort pays one
+    // statement instead of two, every hour. `elapsed_window` says which
+    // branch a row came from.
     // Both stamps elapsed: clear them without publishing, otherwise the
     // unpublish pass would flip a manual publish immediately afterwards.
-    const elapsed = await env.DB.prepare(
-      "SELECT id FROM content_objects INDEXED BY content_objects_scheduled_publish WHERE status = 'draft' AND cohort_id = ? AND scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
-      "AND scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ? ORDER BY scheduled_publish_at ASC LIMIT ?"
-    ).bind(cohort, t, t, SCHEDULED_CONTENT_PER_RUN).all<{ id: string }>();
-    for (const row of elapsed.results || []) {
-      await env.DB.prepare("UPDATE content_objects SET scheduled_publish_at = NULL, scheduled_unpublish_at = NULL WHERE id = ?").bind(row.id).run();
-    }
     // A window already fully elapsed must not be published at all — the
     // unpublish pass below would immediately revert it, flapping every hour.
-    const toPublish = await env.DB.prepare(
-      "SELECT * FROM content_objects INDEXED BY content_objects_scheduled_publish WHERE cohort_id = ? AND scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
-      "AND (scheduled_unpublish_at IS NULL OR scheduled_unpublish_at > ?) AND status = 'draft' ORDER BY scheduled_publish_at ASC LIMIT ?"
-    ).bind(cohort, t, t, SCHEDULED_CONTENT_PER_RUN).all<any>();
-    await runScheduledBatch(toPublish.results || [], "publish", async (obj) => {
+    const due = await env.DB.prepare(
+      "SELECT * FROM (SELECT *, 1 AS elapsed_window FROM content_objects INDEXED BY content_objects_scheduled_publish WHERE status = 'draft' AND cohort_id = ? AND scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
+      "AND scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ? ORDER BY scheduled_publish_at ASC LIMIT ?) " +
+      "UNION ALL SELECT * FROM (SELECT *, 0 AS elapsed_window FROM content_objects INDEXED BY content_objects_scheduled_publish WHERE cohort_id = ? AND scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
+      "AND (scheduled_unpublish_at IS NULL OR scheduled_unpublish_at > ?) AND status = 'draft' ORDER BY scheduled_publish_at ASC LIMIT ?)"
+    ).bind(cohort, t, t, SCHEDULED_CONTENT_PER_RUN, cohort, t, t, SCHEDULED_CONTENT_PER_RUN).all<any>();
+    const dueRows = due.results || [];
+    for (const row of dueRows.filter((r: any) => r.elapsed_window)) {
+      await env.DB.prepare("UPDATE content_objects SET scheduled_publish_at = NULL, scheduled_unpublish_at = NULL WHERE id = ?").bind(row.id).run();
+    }
+    await runScheduledBatch(dueRows.filter((r: any) => !r.elapsed_window), "publish", async (obj) => {
       // Bare status updates never reached R2 or the manifest, so students
       // could not see scheduled content. Use the real publish path.
       // A scheduled publish is a real publish at the chosen time:
@@ -601,12 +626,16 @@ export async function runScheduled(event: ScheduledEvent, env: Env, ctx: Executi
     })());
     ctx.waitUntil(cleanupStale(env, event.scheduledTime));
     // .apkg exports: claim queued builds the request-time attempt could not
-    // finish, then delete files past their seven-day expiry.
+    // finish (hourly — a student is waiting on the file), then, on the 6h
+    // slow-sweep cadence, delete files past their seven-day expiry.
+    const slowSweep = shouldRunSlowSweep(event.scheduledTime);
     ctx.waitUntil((async () => {
       await processApkgExports(env);
-      await cleanupExpiredApkgExports(env);
+      if (slowSweep) await cleanupExpiredApkgExports(env);
     })().catch((error) => console.error("apkg export cron failed", error)));
-    ctx.waitUntil(reportExamsSchemaDriftCron(env));
+    // Schema-drift diagnostic on the same 6h cadence: it still logs once
+    // per change, at most 6h after the change instead of at most 1h.
+    if (slowSweep) ctx.waitUntil(reportExamsSchemaDriftCron(env));
     ctx.waitUntil(reconcileAccountDeletions(env));
     // Exam mode: grade in-progress attempts whose deadline passed without
     // an explicit submit (their last autosaved answers become the verdict).
