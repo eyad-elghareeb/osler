@@ -1482,16 +1482,16 @@ export function useContentActions({
         // No forward progress (nothing moved, pending didn't shrink): the
         // remaining keys are stuck against this worker — stop instead of
         // burning the other 40+ runs on the same head.
-        if (res.published.length === 0 && pending.length >= before) break;
+        if (pending.length >= before) break;
       }
-      if (published > 0) {
+      if (published > 0 || staleManifest) {
         for (const cat of publishedCategories) {
           try {
             let guard = 0;
             for (;;) {
               const regen = await adminApi.regenerateManifest(cat);
               const status = (regen as { details?: Record<string, { status?: string }> })?.details?.[cat]?.status;
-              if (status !== "partial" || ++guard >= 24) { if (status === "partial") staleManifest = true; break; }
+              if (status !== "partial" || ++guard >= 24) { if (status !== undefined && status !== "complete") staleManifest = true; break; }
             }
           } catch { staleManifest = true; }
         }

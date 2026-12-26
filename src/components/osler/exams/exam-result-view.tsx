@@ -83,7 +83,8 @@ export function ExamResultView({ examId, attemptId, onBack, onReview }: ExamResu
   }, [attemptId, data]);
 
   // Count-up animation for the hero score (reduced-motion safe).
-  const scoreCount = useCountUp(data ? Math.round(data.scorePercent ?? ((data.correctCount ?? 0) / Math.max(1, data.totalQuestions ?? 0)) * 100) : 0, lang === "ar" ? { prefix: "٪" } : { suffix: "%" });
+  const rawPercent = data ? (data.scorePercent ?? ((data.correctCount ?? 0) / Math.max(1, data.totalQuestions ?? 0)) * 100) : 0;
+  const scoreCount = useCountUp(Math.round(rawPercent * 10) / 10, { ...(lang === "ar" ? { prefix: "٪" } : { suffix: "%" }), decimals: Number.isInteger(Math.round(rawPercent * 10) / 10) ? 0 : 1 });
 
   if (error) {
     return (

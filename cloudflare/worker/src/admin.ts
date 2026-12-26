@@ -4155,7 +4155,7 @@ function parseAuditDetail(raw: unknown): unknown {
     if (!actor.isInstance && !actor.batches.some((c) => actor.canManageBatch(c))) return forbidden();
     const onlyPending = url.searchParams.get("status") !== "all";
     const manageBatches = actor.batches.filter((c) => actor.canManageBatch(c));
-    const scopeClause = actor.isInstance ? "" : ` AND cohort_id IN (${manageBatches.map(() => "?").join(", ") || "NULL"})`;
+    const scopeClause = actor.isInstance ? "" : ` AND COALESCE(cohort_id, '${cohortSettings().defaultCohort.replace(/'/g, "''")}') IN (${manageBatches.map(() => "?").join(", ") || "NULL"})`;
     const rows = onlyPending
       ? await env.DB.prepare(`SELECT * FROM access_requests WHERE status = 'pending'${scopeClause} ORDER BY created_at DESC LIMIT 200`).bind(...(actor.isInstance ? [] : manageBatches)).all<Record<string, unknown>>()
       : await env.DB.prepare(`SELECT * FROM access_requests WHERE 1 = 1${scopeClause} ORDER BY created_at DESC LIMIT 200`).bind(...(actor.isInstance ? [] : manageBatches)).all<Record<string, unknown>>();

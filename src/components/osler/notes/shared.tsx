@@ -306,6 +306,8 @@ export function useNoteDraft() {
   const saveFailedRef = React.useRef(false);
   saveFailedRef.current = saveFailed;
   const saveTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveInFlightRef = React.useRef<Promise<boolean> | null>(null);
+  const saveGenerationRef = React.useRef(0);
   const activeNoteRef = React.useRef<NoteRecord | null>(null);
   activeNoteRef.current = activeNote;
 
@@ -320,23 +322,33 @@ export function useNoteDraft() {
       if (externalChange) return;
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       setSaving(true);
-      saveTimerRef.current = setTimeout(async () => {
+      const generation = saveGenerationRef.current;
+      saveTimerRef.current = setTimeout(() => {
         saveTimerRef.current = null;
-        if (externalChangeRef.current) return;
-        try {
-          await notesStore.save(next);
-          setSaveFailed(false);
-        } catch {
-          setSaveFailed(true);
-        } finally {
-          setSaving(false);
-        }
+        if (externalChangeRef.current || generation !== saveGenerationRef.current) { setSaving(false); return; }
+        const holder: { run?: Promise<boolean> } = {};
+        const run = (async (): Promise<boolean> => {
+          try {
+            await notesStore.save(next);
+            if (generation === saveGenerationRef.current) setSaveFailed(false);
+            return true;
+          } catch {
+            if (generation === saveGenerationRef.current) setSaveFailed(true);
+            return false;
+          } finally {
+            if (saveInFlightRef.current === holder.run) saveInFlightRef.current = null;
+            setSaving(false);
+          }
+        })();
+        holder.run = run;
+        saveInFlightRef.current = run;
       }, 400);
     },
     [activeNote, externalChange]
   );
 
   const cancelPendingSave = React.useCallback(() => {
+    saveGenerationRef.current += 1;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = null;
     setSaveFailed(false);
@@ -345,6 +357,7 @@ export function useNoteDraft() {
 
   const flushSave = React.useCallback(async (): Promise<boolean> => {
     if (externalChangeRef.current) return false;
+    if (saveInFlightRef.current && !(await saveInFlightRef.current)) return false;
     if (!saveTimerRef.current && !saveFailedRef.current) return true;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = null;

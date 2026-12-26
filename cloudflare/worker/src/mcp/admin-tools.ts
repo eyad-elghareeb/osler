@@ -68,14 +68,16 @@ async function requireBatchAdmin(ctx: McpCtx): Promise<ActorScope> {
   return actor;
 }
 function batchesClause(actor: ActorScope, column: string): { clause: string; params: string[] } {
-  if (actor.scope.global) return { clause: "", params: [] };
-  return { clause: ` AND ${column} IN (${actor.batches.map(() => "?").join(", ") || "NULL"})`, params: [...actor.batches] };
+  if (actor.isInstance) return { clause: "", params: [] };
+  const manage = actor.batches.filter((c) => actor.canManageBatch(c));
+  return { clause: ` AND COALESCE(${column}, 'default') IN (${manage.map(() => "?").join(", ") || "NULL"})`, params: manage };
 }
 async function targetInBatches(ctx: McpCtx, actor: ActorScope, userId: string): Promise<boolean> {
   if (actor.isInstance) return true;
+  const manage = actor.batches.filter((c) => actor.canManageBatch(c));
   const row = await ctx.env.DB.prepare(
-    "SELECT 1 AS ok FROM user_cohorts WHERE user_id = ? AND left_at IS NULL AND cohort_id IN (" + (actor.batches.map(() => "?").join(", ") || "NULL") + ") LIMIT 1",
-  ).bind(userId, ...actor.batches).first<any>().catch(() => null);
+    "SELECT 1 AS ok FROM user_cohorts WHERE user_id = ? AND left_at IS NULL AND cohort_id IN (" + (manage.map(() => "?").join(", ") || "NULL") + ") LIMIT 1",
+  ).bind(userId, ...manage).first<any>().catch(() => null);
   if (row) return true;
   const legacy = await ctx.env.DB.prepare("SELECT cohort_id FROM users WHERE id = ?").bind(userId).first<any>().catch(() => null);
   return !!legacy?.cohort_id && actor.canManageBatch(legacy.cohort_id);
@@ -472,7 +474,8 @@ export const ADMIN_TOOLS: ToolDef[] = [
       if (!id || !decision) throw new ToolError("id and decision (approve or deny) are required");
       const row = await ctx.env.DB.prepare("SELECT id, email, cohort_id FROM access_requests WHERE id = ? AND status = 'pending'").bind(id).first<{ id: string; email: string; cohort_id?: string | null }>();
       if (!row) throw new ToolError("No pending request with that id — it may already have been decided");
-      const approveCohort = (typeof args?.cohortId === "string" && args.cohortId.trim()) || row.cohort_id || (actor.batches[0] ?? "default");
+      if (!actor.isInstance && !actor.canManageBatch(row.cohort_id || "default")) throw new ToolError("That request is outside your batches.");
+      const approveCohort = (typeof args?.cohortId === "string" && args.cohortId.trim()) || row.cohort_id || "default";
       if (!actor.canManageBatch(approveCohort)) throw new ToolError("That cohort is outside your batches.");
       const approveSemester = typeof args?.semesterId === "string" && args.semesterId.trim() ? args.semesterId.trim() : null;
       const stamp = Date.now();
