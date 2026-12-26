@@ -331,7 +331,8 @@
     "test:cohort-memberships": "node scripts/test-cohort-memberships.mjs",
     "test:pdf-toolbar-dock": "node scripts/test-pdf-toolbar-dock.mjs",
     "test:qbank-timing": "node scripts/test-qbank-timing.mjs",
-    "test:folder-upload-plan": "node scripts/test-folder-upload-plan.mjs"
+    "test:folder-upload-plan": "node scripts/test-folder-upload-plan.mjs",
+    "test:study-plan": "node scripts/test-study-plan.mjs"
   },
   "dependencies": {
     "@milkdown/crepe": "^7.22.1",

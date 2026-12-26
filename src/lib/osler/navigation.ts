@@ -21,6 +21,7 @@ export { safeReturnPath };
  */
 export const VIEW_ORDER: OslerView[] = [
   "dashboard",
+  "plan",
   "qbank",
   "learn",
   "library",
@@ -56,6 +57,8 @@ export function useCurrentView(): OslerView {
   const segment = pathname.split("/")[1];
 
   switch (segment) {
+    case "plan":
+      return "plan";
     case "qbank":
       return "qbank";
     case "learn":
@@ -134,6 +137,8 @@ export function routeFor(
   switch (view) {
     case "dashboard":
       return "/";
+    case "plan":
+      return "/plan/";
     case "learn":
       return "/learn/";
     case "library": {
