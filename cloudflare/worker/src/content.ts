@@ -446,7 +446,7 @@ export async function publishContentObject(env: Env, objectId: string, reviewerI
     .run();
   // Queue the "new content" push event (deduplicated per object per
   // day, fanned out by the hourly cron once enabled). Best-effort.
-  if (obj.status !== "published" && !opts?.silent) await queueContentPublished(env, { objectId, title: String(obj.title || "New content"), cohortId: obj.cohort_id ?? null });
+  if (obj.status !== "published" && !opts?.silent && !obj.semester_id) await queueContentPublished(env, { objectId, title: String(obj.title || "New content"), cohortId: obj.cohort_id ?? null });
   return { ok: true, hybridKeys, moved: pub.moved, previousKey: pub.previousKey, publishedKey: pub.publishedKey, assetsCopied: pub.assets.written.length, assetsFailed: pub.assets.failed.length, assetsTruncated: pub.assets.truncated, assetsSkipped: pub.assets.skipped.length, assetsFailedKeys: pub.assets.failed.map((f) => f.key) };
 }
 
@@ -1219,7 +1219,7 @@ export async function regenerateManifestForCategory(env: Env, category: string, 
         });
       }
     }
-    return persistManifestTree(env, category, oldNodes, log, presentation);
+    return persistManifestTree(env, category, oldNodes, log, presentation, opts);
   }
   if (listingTruncated) return null;
   // Synthesize branch nodes for pure grouping folders. `folders` only records
@@ -1780,7 +1780,7 @@ export async function updateManifestIncremental(env: Env, category: string, touc
         `after the incremental pass; rebuilding its folder subtree`,
     );
     const scoped = await regenerateManifestForScope(env, category, verdict.folder, undefined, log);
-    return scoped && !scoped.partial ? scoped.manifest : null;
+    return scoped?.manifest ?? null;
   }
 
   // Ensure intermediate branch folders exist for all paths

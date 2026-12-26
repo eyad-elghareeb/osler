@@ -2893,6 +2893,14 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     const db = examDb(env);
     const folder = await db.prepare("SELECT * FROM exam_folders WHERE id = ?").bind(folderId).first<any>();
     if (!folder) return json({ error: "Folder not found" }, 404, origin, log);
+    if (ctx.actorBatches) {
+      const subtree = folderSubtreeIds(await loadExamFolders(env), folderId);
+      const ph = subtree.map(() => "?").join(",");
+      const outside = await db.prepare(
+        `SELECT COUNT(*) AS n FROM exams WHERE folder_id IN (${ph}) AND COALESCE(NULLIF(trim(cohort_id), ''), 'default') NOT IN (${ctx.actorBatches.map(() => "?").join(",") || "NULL"})`,
+      ).bind(...subtree, ...ctx.actorBatches).first<any>();
+      if (Number(outside?.n ?? 0) > 0) return json({ error: "Folder not found" }, 404, origin, log);
+    }
 
     if (request.method === "PATCH") {
       const body = await ctx.readJson(request).catch(() => null);

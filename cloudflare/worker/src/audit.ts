@@ -30,8 +30,9 @@ export async function makeAuditEntry(env: Env, actorId: string, action: string, 
   const prev = await env.DB.prepare("SELECT row_hash FROM admin_audit ORDER BY rowid DESC LIMIT 1").first<{ row_hash: string }>();
   const prevHash = prev?.row_hash || "";
   const createdAt = now();
-  const rowHash = await hmac(prevHash + action + (targetId || "") + (detailJson || "") + String(createdAt), auditKey);
-  return { id: id(), actorId, action, targetId, detailJson, prevHash, rowHash, createdAt };
+  const entryId = id();
+  const rowHash = "v2:" + await hmac(JSON.stringify([prevHash, entryId, actorId, action, targetId, detailJson, createdAt]), auditKey);
+  return { id: entryId, actorId, action, targetId, detailJson, prevHash, rowHash, createdAt };
 }
 
 export async function auditLog(env: Env, actorId: string, action: string, targetId: string | null, detail: Record<string, unknown> | null, _log?: Logger): Promise<void> {

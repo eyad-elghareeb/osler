@@ -125,7 +125,7 @@ export async function verifyAuditChain(env: Env): Promise<{ valid: boolean; tota
   for (;;) {
     // rowid order = insert order; created_at ties must not fork the chain.
     const rows = await env.DB.prepare(
-      "SELECT rowid AS _rowid, id, action, target_id, detail, prev_hash, row_hash, created_at FROM admin_audit WHERE rowid > ? ORDER BY rowid ASC LIMIT ?",
+      "SELECT rowid AS _rowid, id, actor_id, action, target_id, detail, prev_hash, row_hash, created_at FROM admin_audit WHERE rowid > ? ORDER BY rowid ASC LIMIT ?",
     ).bind(lastRowid, AUDIT_VERIFY_PAGE_ROWS).all<any>();
     const page = rows.results || [];
     if (page.length === 0) break;
@@ -134,8 +134,10 @@ export async function verifyAuditChain(env: Env): Promise<{ valid: boolean; tota
     // HMACs are independent and run in parallel; the linkage check
     // (prev_hash == previous row_hash) stays sequential and exact, and
     // firstBreak still names the first broken row in chain order.
-    const hashes = await Promise.all(page.map((r: any) =>
-      hmac((r.prev_hash || "") + (r.action || "") + (r.target_id || "") + (r.detail || "") + String(r.created_at), auditKey),
+    const hashes = await Promise.all(page.map(async (r: any) =>
+      String(r.row_hash || "").startsWith("v2:")
+        ? "v2:" + await hmac(JSON.stringify([r.prev_hash || "", r.id, r.actor_id, r.action, r.target_id, r.detail, r.created_at]), auditKey)
+        : hmac((r.prev_hash || "") + (r.action || "") + (r.target_id || "") + (r.detail || "") + String(r.created_at), auditKey),
     ));
     for (let i = 0; i < page.length; i++) {
       const r = page[i];
@@ -3894,7 +3896,7 @@ function parseAuditDetail(raw: unknown): unknown {
         const assetsTruncated = assetReport?.truncated === true;
         const assetsFailed = assetReport?.failed.length ?? 0;
         const assetsSkipped = assetReport?.skipped.length ?? 0;
-        if (obj.status !== "published" && !silent) await queueContentPublished(env, { objectId, title: String(obj.title || "New content"), cohortId: obj.cohort_id ?? null });
+        if (obj.status !== "published" && !silent && !obj.semester_id) await queueContentPublished(env, { objectId, title: String(obj.title || "New content"), cohortId: obj.cohort_id ?? null });
         await auditLog(env, session.user.id, "publish_direct", objectId, { title: obj.title, hybridKeys, moved: pub.moved, previousKey: pub.previousKey, assetsTruncated, assetsFailed, assetsSkipped, silent }, log);
         return json({ ok: true, status: "published", hybridKeys, moved: pub.moved, previousKey: pub.previousKey, publishedKey: pub.publishedKey, assetsTruncated, assetsFailed, assetsSkipped, updatedAt: publishStamp }, 200, origin, log);
       }
@@ -3925,7 +3927,7 @@ function parseAuditDetail(raw: unknown): unknown {
         const assetsTruncated = assetReport?.truncated === true;
         const assetsFailed = assetReport?.failed.length ?? 0;
         const assetsSkipped = assetReport?.skipped.length ?? 0;
-        if (obj.status !== "published" && !silent) await queueContentPublished(env, { objectId, title: String(obj.title || "New content"), cohortId: obj.cohort_id ?? null });
+        if (obj.status !== "published" && !silent && !obj.semester_id) await queueContentPublished(env, { objectId, title: String(obj.title || "New content"), cohortId: obj.cohort_id ?? null });
         await auditLog(env, session.user.id, "approve", objectId, { title: obj.title, hybridKeys, moved, previousKey, assetsTruncated, assetsFailed, assetsSkipped, silent }, log);
         return json({ ok: true, status: "published", hybridKeys, moved, previousKey, publishedKey, assetsTruncated, assetsFailed, assetsSkipped }, 200, origin, log);
       }

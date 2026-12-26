@@ -343,10 +343,11 @@ function normalizeBookmarkEntry(v: any): { a?: number; d?: number } {
   return { a: 0 };
 }
 
-export function mergeKind(remoteIn: Record<string, any>, localIn: Record<string, any>, kind: SyncKind): MergeResult {
+function mergeKindInner(remoteIn: Record<string, any>, localIn: Record<string, any>, kind: SyncKind): MergeResult {
   const strip = (doc: Record<string, any>) => Object.fromEntries(Object.entries(doc || {}).filter(([k]) => !k.startsWith("osler-exam-")));
   const remote = strip(remoteIn);
   const local = strip(localIn);
+  const strippedRemote = Object.keys(remote).length !== Object.keys(remoteIn || {}).length;
   // Flashcards are the one timestamp kind whose counters must not go backwards:
   // two devices that each reviewed the same card produced two records, newest
   // `lastReviewed` won the WHOLE record, and the deck's review count dropped
@@ -474,4 +475,13 @@ export async function gunzipBytesBounded(
 /** Decompress a base64 gzip blob back to its original string. */
 export async function gunzipString(b64: string): Promise<string> {
   return gunzipBytes(base64ToBytes(b64));
+}
+
+export function mergeKind(remoteIn: Record<string, any>, localIn: Record<string, any>, kind: SyncKind): MergeResult {
+  const result = mergeKindInner(remoteIn, localIn, kind);
+  const stripped = Object.keys(remoteIn || {}).some((k) => k.startsWith("osler-exam-"));
+  if (stripped && !result.changed) {
+    return { records: result.records, changed: true, json: JSON.stringify(result.records) };
+  }
+  return result;
 }
