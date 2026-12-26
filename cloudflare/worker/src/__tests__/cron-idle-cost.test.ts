@@ -53,7 +53,7 @@ function recordingDb() {
   return { db, seen };
 }
 
-async function runCron(utcHour: number, cohorts: string[] = ["default"], cron = "0 * * * *") {
+async function runCron(utcHour: number, cohorts: string[] = ["default"], cron = "0 * * * *", extraEnv: Record<string, unknown> = {}) {
   __setWorkerPlanForTests(false, 0, undefined, {
     defaultCohort: "default",
     hosts: {},
@@ -73,6 +73,7 @@ async function runCron(utcHour: number, cohorts: string[] = ["default"], cron = 
   const env = {
     DB: db,
     EXAMS_DB: db,
+    ...extraEnv,
     CONTENT: bucket,
     COHORT: "default",
     ALLOWED_ORIGIN: "https://example.test",
@@ -138,6 +139,19 @@ describe("slow sweeps run 6-hourly, not hourly", () => {
     expect(off.some((sql) => /push_events/.test(sql))).toBe(false);
     const on = await runCron(6, ["default"], "5 * * * *");
     expect(on.filter((sql) => /push_events/.test(sql))).toHaveLength(3);
+  });
+
+  it("a dead telemetry shard does not lose the hourly push fallback", async () => {
+    // The push marker lives on telemetry; push itself is core. If the
+    // telemetry binding throws, the marker reads as not-seen and the
+    // fallback fan-out still runs (hour 6 is a slow-sweep hour, so
+    // the closed-gate cleanup statements are the observable trace).
+    const deadTelemetry = {
+      prepare() { throw new Error("telemetry down"); },
+      async batch() { throw new Error("telemetry down"); },
+    };
+    const seen = await runCron(6, ["default"], "0 * * * *", { DB_TELEMETRY: deadTelemetry });
+    expect(seen.filter((sql) => /push_events/.test(sql))).toHaveLength(3);
   });
 
   it("the hourly jobs a student waits on stay hourly", async () => {

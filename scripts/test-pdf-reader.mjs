@@ -141,10 +141,10 @@ for (const [name, source] of [["annotations-bar", bar], ["marks-panel", marksPan
 }
 ok(/BAR_MATERIAL/.test(bar) && /bg-popover/.test(bar),
   "the bar's material is the semantic popover surface, so it follows the theme");
-ok(/aria-haspopup="menu"/.test(bar) && /setMenu\(\(was\) => !was\)/.test(bar),
-  "more opens a menu instead of doing nothing");
-ok(/const TOOLS: ToolName\[\] = \["pan", "pen", "marker", "eraser", "text"\]/.test(bar),
-  "the bar carries pan, pen, highlighter, eraser and text, and nothing else");
+ok(/aria-haspopup="menu"/.test(bar) && /if \(menu\) closeMenu\(\);/.test(bar) && /setMenu\(true\)/.test(bar),
+  "more opens a menu instead of doing nothing, and closing it disarms the clear confirm");
+ok(/const TOOLS: ToolName\[\] = \["pan", "pen", "chisel", "mono", "pencil", "marker", "eraser", "lasso", "ruler", "text"\]/.test(bar),
+  "the bar carries pan, the pens, highlighter, eraser, lasso, ruler and text, and nothing else");
 ok(!/onRedo|canRedo|Redo2/.test(bar), "undo only: no redo in the bar");
 ok(/inputMode/.test(bar) && /pencil-only/.test(bar) && /role="group" aria-label=\{labels\.inputMode\}/.test(bar),
   "the pencil-only / touch-drawing switch lives in the more menu");

@@ -52,6 +52,49 @@ export const accountSpec = {
       },
     },
     {
+      name: "today's plan slices sum to the session it offers",
+      covers: ["/plan"],
+      route: "/plan",
+      async run({ page }) {
+        // The plan is arithmetic on the student's own data: due + weak +
+        // fresh must equal the session total it headlines, and a slice
+        // of zero must not offer a button into an empty session. A
+        // plausible-looking mix that does not add up is the failure.
+        await page.goto(`${BASE}/plan/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        const deadline = Date.now() + 20_000;
+        let body = "";
+        while (Date.now() < deadline) {
+          body = await text(page);
+          if (/today's session/i.test(body)) break;
+          await page.waitForTimeout(400);
+        }
+        const total = body.match(/today's session[^0-9]*(\d+)\s*items/i);
+        if (!total) throw new Error(`the plan headlines no session total: ${body.slice(0, 240)}`);
+        const slice = (label) => {
+          const m = body.match(new RegExp(`${label}\\s*(\\d+)`, "i"));
+          return m ? Number(m[1]) : null;
+        };
+        const due = slice("due in session");
+        const weak = slice("weak practice");
+        const fresh = slice("new in session");
+        if (due === null || weak === null || fresh === null) {
+          throw new Error(`the plan is missing a slice tile: ${body.slice(0, 240)}`);
+        }
+        if (due + weak + fresh !== Number(total[1])) {
+          throw new Error(`plan slices ${due}+${weak}+${fresh} do not sum to the session total ${total[1]}`);
+        }
+        for (const [name, n] of [["open due reviews", due], ["open qbank tracker", weak], ["open library", fresh]]) {
+          const button = page.getByRole("button", { name: new RegExp(name, "i") }).first();
+          if ((await button.count()) === 0) throw new Error(`the plan offers no "${name}" button`);
+          const disabled = await button.isDisabled();
+          if (disabled !== (n === 0)) {
+            throw new Error(`"${name}" is ${disabled ? "disabled" : "enabled"} for a slice of ${n}`);
+          }
+        }
+        return `slices ${due}+${weak}+${fresh} = ${total[1]}`;
+      },
+    },
+    {
       name: "bookmarking an article writes the record and survives a reload",
       covers: ["/library"],
       route: "/library",

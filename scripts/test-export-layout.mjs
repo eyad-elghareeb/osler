@@ -55,11 +55,12 @@ if (columns.length === 2 && !/\blg:sticky\b/.test(columns[0])) {
   );
 }
 
-// The action bar floats clear of the page edge; flush at bottom-0 it sat
-// over the Structure card and hid the label underneath it.
-if (!/\bsticky bottom-3\b/.test(src)) {
+// The action bar is pinned flush to the bottom edge (Eyad, admin
+// polish): fixed, clear of the safe area and the mobile tab capsule,
+// and it registers its height so floating surfaces rest above it.
+if (!/\bfixed inset-x-0 bottom-\[calc\(min\(env\(safe-area-inset-bottom/.test(src) || !/usePinnedBottomBar/.test(src)) {
   failures.push(
-    "advanced-export.tsx action bar is not sticky bottom-3 — flush with the page edge it covers the option labels it scrolls over",
+    "advanced-export.tsx action bar is not the pinned fixed bottom bar — it must stay flush with the page edge, clear of the safe area, registering its height for floating surfaces",
   );
 }
 
