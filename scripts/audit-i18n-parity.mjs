@@ -139,6 +139,17 @@ if (VERBOSE) {
   for (const k of same) console.log("  =", k);
 }
 
+// UI primitives render in every language, so a hardcoded English accessible
+// name there (sr-only text or a literal aria-label) is read aloud in English
+// to Arabic users — the sheet/dialog "Close" and the toast's missing name
+// shipped exactly that way. Primitives must go through t().
+for (const file of sourceFiles(join(ROOT, "src/components/ui"))) {
+  const src = readFileSync(file, "utf8");
+  for (const m of src.matchAll(/aria-label="([A-Za-z][^"]*)"|sr-only">([A-Za-z][^<]*)</g)) {
+    failures.push(`hardcoded accessible name "${m[1] ?? m[2]}" in ${relative(ROOT, file)} — use t()`);
+  }
+}
+
 console.log(`en keys: ${en.size}   ar keys: ${ar.size}   t() keys referenced: ${usedKeys.size}`);
 if (failures.length) {
   console.error(`\naudit:i18n-parity — FAILED (${failures.length})\n`);

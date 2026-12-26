@@ -10,6 +10,7 @@ import { pressRect, type PressRect } from "@/lib/osler/press-origin"
 import { useCoveredMotionPause } from "@/hooks/use-covered-motion-pause"
 import { isConstrainedDevice } from "@/lib/osler/performance"
 import { cn } from "@/lib/utils"
+import { useI18n } from "@/components/osler/i18n-provider"
 
 /**
  * The dialog's open state is mirrored into a context so the content can run its
@@ -103,6 +104,7 @@ function DialogContent({
    *  which breaks the moment two surfaces are open at once. */
   anchorRef?: React.RefObject<HTMLElement | null>
 }) {
+  const { t } = useI18n()
   const { open } = React.useContext(DialogStateCtx)
   const reduceMotion = useReducedMotion()
   // The page under the modal stops moving while it is up (see the hook).
@@ -257,7 +259,7 @@ function DialogContent({
                   className="ring-offset-background focus-visible:ring-ring data-[state=open]:bg-accent data-[state=open]:text-muted-foreground absolute top-4 end-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus-visible:ring-2 focus-visible:ring-offset-2 focus:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
                 >
                   <XIcon />
-                  <span className="sr-only">Close</span>
+                  <span className="sr-only">{t("common.close")}</span>
                 </DialogPrimitive.Close>
               )}
             </Motion.div>

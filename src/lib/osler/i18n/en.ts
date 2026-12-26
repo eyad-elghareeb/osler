@@ -40,6 +40,8 @@ export const en = {
     "common.next": "Next",
     "common.previous": "Previous",
     "common.close": "Close",
+    "lightbox.hintDesktop": "Scroll to zoom · Drag to pan · Double-click to reset",
+    "lightbox.hintTouch": "Pinch to zoom · double-tap to reset",
     "common.expand": "Expand",
     "common.collapse": "Collapse",
     "common.confirm": "Confirm",
