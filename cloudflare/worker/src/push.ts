@@ -324,13 +324,18 @@ export async function syncExamPublished(
 ): Promise<void> {
   if (!pushConfigured(env)) return;
   const opensAt = Number(event.availableFrom) || 0;
-  // Only a future open instant moves created_at. Preserving the
-  // original stamp for an already-open exam keeps the fan-out's 48h
-  // stale-drop honest: editing an old exam while the cron gate is
-  // off must not revive its announcement as fresh.
+  const stamp = now();
+  // A future open instant defers created_at to it. An exam brought
+  // forward to already-open must not keep its old future stamp, or
+  // the fan-out (created_at <= now) would announce it only at the
+  // original open instant, possibly after it closes — so a pending
+  // future-dated event whose exam is now open becomes due now.
+  // Preserving the original stamp otherwise keeps the fan-out's
+  // 48h stale-drop honest: editing an old exam while the cron gate
+  // is off must not revive its announcement as fresh.
   const updated = await env.DB.prepare(
-    "UPDATE push_events SET body = ?, cohort_id = ?, created_at = CASE WHEN ? > ? THEN ? ELSE created_at END WHERE event_key = ? AND sent_at IS NULL AND claimed_at IS NULL",
-  ).bind(event.title.slice(0, 160), event.cohortId ?? null, opensAt, now(), opensAt, `exam:${event.examId}`).run().catch(() => null);
+    "UPDATE push_events SET body = ?, cohort_id = ?, created_at = CASE WHEN ? > ? THEN ? WHEN created_at > ? THEN ? ELSE created_at END WHERE event_key = ? AND sent_at IS NULL AND claimed_at IS NULL",
+  ).bind(event.title.slice(0, 160), event.cohortId ?? null, opensAt, stamp, opensAt, stamp, stamp, `exam:${event.examId}`).run().catch(() => null);
   if (!updated || Number((updated as any).meta?.changes ?? 0) === 0) {
     // No pending row: either already sent (queueExamPublished's
     // INSERT OR IGNORE then no-ops on the surviving key) or never
@@ -421,23 +426,29 @@ async function queueDueReminders(env: PushEnv): Promise<number> {
     if (rows.length === 0) break;
     cursor = rows[rows.length - 1].user_id;
     for (const pref of rows) {
-      let localHour: number;
+      let localMinutes: number;
       let localDay: string;
       try {
         const parts = new Intl.DateTimeFormat("en-CA", {
-          timeZone: pref.timezone || "UTC", hour: "2-digit", hourCycle: "h23",
+          timeZone: pref.timezone || "UTC", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
           year: "numeric", month: "2-digit", day: "2-digit",
         }).formatToParts(new Date(now()));
         const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
-        localHour = Number(get("hour"));
+        localMinutes = Number(get("hour")) * 60 + Number(get("minute"));
         localDay = `${get("year")}-${get("month")}-${get("day")}`;
       } catch {
         continue;
       }
       // The cron runs hourly: fire at the first run at or after the
-      // chosen time, never before it (19:30 -> the 20:00 run).
+      // chosen time, never before it (19:30 -> the 20:00 run), i.e.
+      // when the chosen time fell within the last hour. Comparing
+      // minutes (not just the hour) and wrapping past midnight is
+      // what lets a 23:30 choice fire at the 00:00 run instead of
+      // falling between the 23:00 and 00:00 runs and never firing.
+      // The dedupe key then carries the firing run's local day, so
+      // a late-night choice still queues exactly once a day.
       const chosenMinutes = Number(pref.reminder_time.slice(0, 2)) * 60 + Number(pref.reminder_time.slice(3, 5));
-      if (!(localHour * 60 >= chosenMinutes && localHour * 60 < chosenMinutes + 60)) continue;
+      if ((localMinutes - chosenMinutes + 1440) % 1440 >= 60) continue;
       const inserted = await env.DB.prepare(
         "INSERT OR IGNORE INTO push_events (event_key, kind, title, body, navigate, user_id, created_at) VALUES (?, 'review', ?, ?, '/flashcards/', ?, ?)",
       ).bind(`review:${pref.user_id}:${localDay}`, "Reviews due", String(pref.due_count), pref.user_id, now())
