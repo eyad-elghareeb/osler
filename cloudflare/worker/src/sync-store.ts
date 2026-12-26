@@ -314,6 +314,20 @@ export async function applySyncPush(
   // re-read — payloads and gunzip included — for the unchanged-segment
   // comparison below, which the batch reader now answers from the rows it
   // already decoded (`storedJson`).
+  // Cross-kind quota fence. The projection below is computed from the
+  // size scan, but the per-kind claims only fence same-kind racers:
+  // concurrent pushes on disjoint kinds each projected against the same
+  // baseline and all committed (~12x the ceiling worst case). Every
+  // document-writing batch therefore CASes a per-user `__quota__`
+  // snapshot row, and the row is read BEFORE the size scan — that
+  // ordering is the proof: any commit after this read transitions the
+  // row and fails our CAS; any commit before it is inside the scan.
+  const quotaRow = await syncDb(env, syncShard)
+    .prepare("SELECT updated_at FROM sync_document_snapshots WHERE user_id = ? AND kind = '__quota__'")
+    .bind(user.id).first<{ updated_at: number }>();
+  const quotaExpected = Number(quotaRow?.updated_at) || 0;
+  const quotaToken = Math.max(now(), quotaExpected + 1);
+  const quotaClaimKind = `__claim__:__quota__:${id()}`;
   const [sizeRows, current] = await Promise.all([
     syncDb(env, syncShard).prepare("SELECT kind, raw_bytes FROM progress_documents WHERE user_id = ?").bind(user.id).all<{ kind: string; raw_bytes: number }>(),
     getDocumentsBatch(env, user, pushKinds),
@@ -402,7 +416,10 @@ export async function applySyncPush(
     const claimKind = `__claim__:${kind}:${id()}`;
     snapshotStatements.push(syncDb(env, syncShard).prepare("INSERT INTO sync_document_snapshots (user_id, kind, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id, kind) DO NOTHING").bind(user.id, kind, expectedUpdatedAt));
     const resultIndex = snapshotStatements.length;
-    snapshotStatements.push(syncDb(env, syncShard).prepare("UPDATE sync_document_snapshots SET updated_at = ? WHERE user_id = ? AND kind = ? AND updated_at = ?").bind(updatedAt, user.id, kind, expectedUpdatedAt));
+    // Guarded by the quota marker: a quota loser must not advance its
+    // kinds' snapshot tokens while its documents don't land, or those
+    // kinds wedge permanently (snapshot != document token).
+    snapshotStatements.push(syncDb(env, syncShard).prepare("UPDATE sync_document_snapshots SET updated_at = ? WHERE user_id = ? AND kind = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?)").bind(updatedAt, user.id, kind, expectedUpdatedAt, user.id, quotaClaimKind, quotaToken));
     snapshotStatements.push(syncDb(env, syncShard).prepare("INSERT INTO sync_document_snapshots (user_id, kind, updated_at) SELECT ?, ?, ? WHERE changes() = 1").bind(user.id, claimKind, updatedAt));
     claimCleanupStatements.push(syncDb(env, syncShard).prepare("DELETE FROM sync_document_snapshots WHERE user_id = ? AND kind = ?").bind(user.id, claimKind));
     snapshotClaims.push({ resultIndex, kind, updatedAt, currentUpdatedAt: current.updatedAt });
@@ -543,10 +560,27 @@ export async function applySyncPush(
       usedBytes: storedBytes,
     });
   }
+  // Quota CAS prepended: claim on ANY changed push (shrink included —
+  // a partial commit could land the growth half of a net-shrink push).
+  // No-op/empty pushes claim nothing.
+  const quotaStatements: D1PreparedStatement[] = snapshotClaims.length ? [
+    ...(quotaRow ? [] : [syncDb(env, syncShard).prepare("INSERT INTO sync_document_snapshots (user_id, kind, updated_at) VALUES (?, '__quota__', ?) ON CONFLICT(user_id, kind) DO NOTHING").bind(user.id, quotaExpected)]),
+    syncDb(env, syncShard).prepare("UPDATE sync_document_snapshots SET updated_at = ? WHERE user_id = ? AND kind = '__quota__' AND updated_at = ?").bind(quotaToken, user.id, quotaExpected),
+    syncDb(env, syncShard).prepare("INSERT INTO sync_document_snapshots (user_id, kind, updated_at) SELECT ?, ?, ? WHERE changes() = 1").bind(user.id, quotaClaimKind, quotaToken),
+  ] : [];
+  const quotaUpdateIndex = quotaRow ? 0 : 1;
+  if (snapshotClaims.length) claimCleanupStatements.push(syncDb(env, syncShard).prepare("DELETE FROM sync_document_snapshots WHERE user_id = ? AND kind = ?").bind(user.id, quotaClaimKind));
   if (snapshotStatements.length || statements.length || retiredCleanup.length) {
-    const results = await syncDb(env, syncShard).batch([...snapshotStatements, ...statements, ...claimCleanupStatements, ...retiredCleanup]);
+    const results = await syncDb(env, syncShard).batch([...quotaStatements, ...snapshotStatements, ...statements, ...claimCleanupStatements, ...retiredCleanup]);
+    if (snapshotClaims.length && (results[quotaUpdateIndex]?.meta?.changes ?? 0) !== 1) {
+      // Quota loser: wrote nothing. 409 (pull-and-retry), not 413 — the
+      // loser is not over quota; the retry re-projects against the
+      // winner and either lands or earns a legitimate 413.
+      const first = snapshotClaims[0];
+      throw new SyncPushError(409, { error: "Conflict: data has been modified since last fetch", conflict: true, quotaConflict: true, serverUpdatedAt: first.currentUpdatedAt, kind: first.kind });
+    }
     for (const claim of snapshotClaims) {
-      if ((results[claim.resultIndex]?.meta?.changes ?? 0) === 1) continue;
+      if ((results[quotaStatements.length + claim.resultIndex]?.meta?.changes ?? 0) === 1) continue;
       const latest = await syncDb(env, syncShard).prepare("SELECT updated_at FROM sync_document_snapshots WHERE user_id = ? AND kind = ?").bind(user.id, claim.kind).first<{ updated_at: number }>();
       throw new SyncPushError(409, { error: "Conflict: data has been modified since last fetch", conflict: true, serverUpdatedAt: Number(latest?.updated_at) || claim.currentUpdatedAt, kind: claim.kind });
     }

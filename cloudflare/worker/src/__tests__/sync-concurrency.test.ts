@@ -88,3 +88,47 @@ describe("sync optimistic concurrency", () => {
     expect(Object.keys(stored.records).sort()).toEqual(["device-a", "device-b"]);
   });
 });
+
+describe("sync cross-kind quota fence", () => {
+  it("concurrent disjoint-kind pushes cannot jointly exceed the ceiling", async () => {
+    await env.DB.prepare("CREATE TABLE IF NOT EXISTS progress_documents (user_id TEXT NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL, compressed INTEGER NOT NULL DEFAULT 0, raw_bytes INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, record_count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, kind))").run();
+    // Seed 20MB of stored bytes on a non-pushed kind: projection reads
+    // raw_bytes, so no real 20MB blob is needed.
+    await env.DB.prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, updated_at, record_count) VALUES (?, 'sessions:0', '{}', 0, 20000000, 1, 0)").bind(userId).run();
+    const big = (label: string) => ({ [label]: { v: "x".repeat(4_000_000) } });
+    const outcomes = await Promise.allSettled([
+      applySyncPush(env as any, user, { tracker: { records: big("a") } }, { waitUntil: () => {} }),
+      applySyncPush(env as any, user, { notes: { records: big("b") } }, { waitUntil: () => {} }),
+    ]);
+    const accepted = outcomes.filter((r) => r.status === "fulfilled");
+    const rejected = outcomes.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+    // Exactly one lands; the loser is 409 if truly raced, 413 if the
+    // pushes serialized and its projection saw the winner.
+    expect(accepted).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect([409, 413]).toContain(rejected[0].reason.status);
+    const total = await env.DB.prepare("SELECT COALESCE(SUM(raw_bytes),0) AS n FROM progress_documents WHERE user_id = ?").bind(userId).first<{ n: number }>();
+    expect(Number(total?.n)).toBeLessThanOrEqual(25_600_000);
+    const claims = await env.DB.prepare("SELECT COUNT(*) AS n FROM sync_document_snapshots WHERE user_id = ? AND kind LIKE '__claim__%'").bind(userId).first<{ n: number }>();
+    expect(Number(claims?.n)).toBe(0);
+    const quota = await env.DB.prepare("SELECT COUNT(*) AS n FROM sync_document_snapshots WHERE user_id = ? AND kind = '__quota__'").bind(userId).first<{ n: number }>();
+    expect(Number(quota?.n)).toBe(1);
+    // Retrying the loser now earns a legitimate 413 (winner is stored).
+    const loserKind = outcomes[0].status === "rejected" ? "tracker" : "notes";
+    await expect(applySyncPush(env as any, user, { [loserKind]: { records: big("retry") } }, { waitUntil: () => {} }))
+      .rejects.toMatchObject({ status: 413 });
+    // A small push still lands under the ceiling.
+    await applySyncPush(env as any, user, { [loserKind]: { records: { small: { v: 1 } } } }, { waitUntil: () => {} });
+  });
+
+  it("no-op push claims no quota row", async () => {
+    const fresh = { id: `sync-noop-${crypto.randomUUID()}`, sync_shard: 1 } as any;
+    await applySyncPush(env as any, fresh, { tracker: { records: {} } }, { waitUntil: () => {} });
+    const quota = await env.DB.prepare("SELECT COUNT(*) AS n FROM sync_document_snapshots WHERE user_id = ? AND kind = '__quota__'").bind(fresh.id).first<{ n: number }>();
+    expect(Number(quota?.n)).toBe(0);
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM progress_documents WHERE user_id = ?").bind(fresh.id),
+      env.DB.prepare("DELETE FROM sync_document_snapshots WHERE user_id = ?").bind(fresh.id),
+    ]);
+  });
+});
