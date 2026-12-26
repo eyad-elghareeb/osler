@@ -497,9 +497,8 @@ export function ReviewQueue() {
             pending = pending.slice(n);
             if (pending.length === 0 || res.deleted === 0) break;
           }
-          deleted += groupDeleted;
-          if (groupDeleted > 0) okDirs.add(groups[i].dir);
-        } catch {}
+          if (pending.length === 0 && groupDeleted > 0) okDirs.add(groups[i].dir);
+        } catch {} finally { deleted += groupDeleted; }
       }
       setProgress({ kind: "discard", done: i + 1, total: groups.length, currentDir: groups[i + 1]?.dir });
     }
