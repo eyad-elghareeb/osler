@@ -334,7 +334,9 @@ export function AdminAssistantWindow() {
   // stays honestly non-modal.
   const phoneModal = isPhone && assistant.open && !assistant.collapsed && isAdmin;
   const modalRef = useModalFocus<HTMLDivElement>(phoneModal, { initialFocus: "container" });
-  useEscapeLayer(phoneModal, () => {
+  // Escape layer registers whenever the window is open (desktop dock
+  // included, like other panels); only the trap is phone-modal.
+  useEscapeLayer(assistant.open && !assistant.collapsed && isAdmin, () => {
     // Search peels first; the sheet's own element registers so the stack
     // does not treat its aria-modal sheet as a foreign dialog.
     if (searchOpenRef.current) {
