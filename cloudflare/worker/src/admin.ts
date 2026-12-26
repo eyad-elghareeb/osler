@@ -3896,7 +3896,7 @@ function parseAuditDetail(raw: unknown): unknown {
         const assetsTruncated = assetReport?.truncated === true;
         const assetsFailed = assetReport?.failed.length ?? 0;
         const assetsSkipped = assetReport?.skipped.length ?? 0;
-        if (obj.status !== "published" && !silent && !obj.semester_id) await queueContentPublished(env, { objectId, title: String(obj.title || "New content"), cohortId: obj.cohort_id ?? null });
+        if (obj.status !== "published" && !silent && !(obj.semester_id ?? env.SEMESTER)) await queueContentPublished(env, { objectId, title: String(obj.title || "New content"), cohortId: obj.cohort_id ?? null });
         await auditLog(env, session.user.id, "publish_direct", objectId, { title: obj.title, hybridKeys, moved: pub.moved, previousKey: pub.previousKey, assetsTruncated, assetsFailed, assetsSkipped, silent }, log);
         return json({ ok: true, status: "published", hybridKeys, moved: pub.moved, previousKey: pub.previousKey, publishedKey: pub.publishedKey, assetsTruncated, assetsFailed, assetsSkipped, updatedAt: publishStamp }, 200, origin, log);
       }
@@ -3927,7 +3927,7 @@ function parseAuditDetail(raw: unknown): unknown {
         const assetsTruncated = assetReport?.truncated === true;
         const assetsFailed = assetReport?.failed.length ?? 0;
         const assetsSkipped = assetReport?.skipped.length ?? 0;
-        if (obj.status !== "published" && !silent && !obj.semester_id) await queueContentPublished(env, { objectId, title: String(obj.title || "New content"), cohortId: obj.cohort_id ?? null });
+        if (obj.status !== "published" && !silent && !(obj.semester_id ?? env.SEMESTER)) await queueContentPublished(env, { objectId, title: String(obj.title || "New content"), cohortId: obj.cohort_id ?? null });
         await auditLog(env, session.user.id, "approve", objectId, { title: obj.title, hybridKeys, moved, previousKey, assetsTruncated, assetsFailed, assetsSkipped, silent }, log);
         return json({ ok: true, status: "published", hybridKeys, moved, previousKey, publishedKey, assetsTruncated, assetsFailed, assetsSkipped }, 200, origin, log);
       }
@@ -4154,10 +4154,11 @@ function parseAuditDetail(raw: unknown): unknown {
   if (path === "/v1/admin/access/requests" && request.method === "GET") {
     if (!actor.isInstance && !actor.batches.some((c) => actor.canManageBatch(c))) return forbidden();
     const onlyPending = url.searchParams.get("status") !== "all";
-    const scopeClause = actor.scope.global ? "" : ` AND cohort_id IN (${actor.batches.map(() => "?").join(", ") || "NULL"})`;
+    const manageBatches = actor.batches.filter((c) => actor.canManageBatch(c));
+    const scopeClause = actor.isInstance ? "" : ` AND cohort_id IN (${manageBatches.map(() => "?").join(", ") || "NULL"})`;
     const rows = onlyPending
-      ? await env.DB.prepare(`SELECT * FROM access_requests WHERE status = 'pending'${scopeClause} ORDER BY created_at DESC LIMIT 200`).bind(...(actor.scope.global ? [] : actor.batches)).all<Record<string, unknown>>()
-      : await env.DB.prepare(`SELECT * FROM access_requests WHERE 1 = 1${scopeClause} ORDER BY created_at DESC LIMIT 200`).bind(...(actor.scope.global ? [] : actor.batches)).all<Record<string, unknown>>();
+      ? await env.DB.prepare(`SELECT * FROM access_requests WHERE status = 'pending'${scopeClause} ORDER BY created_at DESC LIMIT 200`).bind(...(actor.isInstance ? [] : manageBatches)).all<Record<string, unknown>>()
+      : await env.DB.prepare(`SELECT * FROM access_requests WHERE 1 = 1${scopeClause} ORDER BY created_at DESC LIMIT 200`).bind(...(actor.isInstance ? [] : manageBatches)).all<Record<string, unknown>>();
     return json({ requests: rows.results ?? [] }, 200, origin, log);
   }
 
@@ -4169,6 +4170,7 @@ function parseAuditDetail(raw: unknown): unknown {
     if (!requestId || !decision) return json({ error: "id and decision (approve or deny) are required" }, 400, origin, log);
     const row = await env.DB.prepare("SELECT * FROM access_requests WHERE id = ? AND status = 'pending'").bind(requestId).first<{ id: string; email: string; cohort_id?: string | null }>();
     if (!row) return json({ error: "No pending request with that id" }, 404, origin, log);
+    if (!actor.isInstance && !actor.canManageBatch(row.cohort_id || cohortSettings().defaultCohort)) return forbidden();
     if (decision === "deny") {
       await env.DB.prepare("UPDATE access_requests SET status = 'denied', decided_at = ?, decided_by = ? WHERE id = ? AND status = 'pending'").bind(now(), session.user.id, requestId).run();
       await auditLog(env, session.user.id, "deny_access_request", requestId, null, log);

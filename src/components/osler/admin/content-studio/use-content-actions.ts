@@ -1444,10 +1444,13 @@ export function useContentActions({
       const toDst = (staged: string) => staged.startsWith("content-staging/")
         ? `content-files/${staged.slice("content-staging/".length)}`
         : staged;
-      for (let run = 0; run < 50 && pending.length > 0; run++) {
+      const publishedCategories = new Set<string>();
+      for (let run = 0; pending.length > 0; run++) {
         const before = pending.length;
-        const dstToStaged = new Map(pending.map((k) => [toDst(k), k]));
-        const res = await callWithRetry(() => adminApi.publishStaged(pending));
+        const slice = pending.slice(0, 14);
+        const dstToStaged = new Map(slice.map((k) => [toDst(k), k]));
+        const res = await callWithRetry(() => adminApi.publishStaged(slice, { deferManifest: true }));
+        for (const dst of res.published) publishedCategories.add(dst.replace(/^content-files\//, "").split("/")[0]);
         published += res.published.length;
         // Drop every key with a known outcome so the next run advances to
         // fresh keys: moved keys via the dst→staged mapping, refused/missing
@@ -1475,11 +1478,23 @@ export function useContentActions({
         }
         pending = pending.filter((k) => !finished.has(k));
         if (res.manifestStale) staleManifest = true;
-        if (res.complete || res.remaining === 0 || pending.length === 0) break;
+        if (pending.length === 0) break;
         // No forward progress (nothing moved, pending didn't shrink): the
         // remaining keys are stuck against this worker — stop instead of
         // burning the other 40+ runs on the same head.
         if (res.published.length === 0 && pending.length >= before) break;
+      }
+      if (published > 0) {
+        for (const cat of publishedCategories) {
+          try {
+            let guard = 0;
+            for (;;) {
+              const regen = await adminApi.regenerateManifest(cat);
+              const status = (regen as { details?: Record<string, { status?: string }> })?.details?.[cat]?.status;
+              if (status !== "partial" || ++guard >= 24) { if (status === "partial") staleManifest = true; break; }
+            }
+          } catch { staleManifest = true; }
+        }
       }
       if (published === 0) {
         toast({
@@ -1555,7 +1570,7 @@ export function useContentActions({
         const n = Math.min(res.deleted, pending.length);
         deleted += n;
         pending = pending.slice(n);
-        if (res.complete || res.remaining === 0 || pending.length === 0) break;
+        if (pending.length === 0) break;
         if (res.deleted === 0) break;
       }
       const remaining = pending.length;

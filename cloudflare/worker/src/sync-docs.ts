@@ -347,7 +347,6 @@ function mergeKindInner(remoteIn: Record<string, any>, localIn: Record<string, a
   const strip = (doc: Record<string, any>) => Object.fromEntries(Object.entries(doc || {}).filter(([k]) => !k.startsWith("osler-exam-")));
   const remote = strip(remoteIn);
   const local = strip(localIn);
-  const strippedRemote = Object.keys(remote).length !== Object.keys(remoteIn || {}).length;
   // Flashcards are the one timestamp kind whose counters must not go backwards:
   // two devices that each reviewed the same card produced two records, newest
   // `lastReviewed` won the WHOLE record, and the deck's review count dropped
