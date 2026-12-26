@@ -612,10 +612,15 @@ export async function runPushCron(
   // lease) is exempt — a large cohort legitimately takes several
   // hourly runs to reach — but an abandoned lease ages out too.
   const { sends, ceiling } = fanoutBudget(env);
-  const ledger: PushLedger = { used: 2, ceiling };
+  const ledger: PushLedger = { used: 3, ceiling };
   await env.DB.prepare(
     "UPDATE push_events SET sent_at = ?, claimed_at = NULL, claim_token = NULL WHERE sent_at IS NULL AND created_at < ? AND (claimed_at IS NULL OR claimed_at < ?)",
   ).bind(stamp, stamp - 48 * 3600 * 1000, stamp - 48 * 3600 * 1000).run().catch(() => {});
+  // A review reminder is a chosen-time nudge: six hours late it is noise
+  // (and may collide with tomorrow's), so it expires faster than content.
+  await env.DB.prepare(
+    "UPDATE push_events SET sent_at = ?, claimed_at = NULL, claim_token = NULL WHERE sent_at IS NULL AND kind = 'review' AND created_at < ? AND (claimed_at IS NULL OR claimed_at < ?)",
+  ).bind(stamp, stamp - 6 * 3600 * 1000, stamp - 6 * 3600 * 1000).run().catch(() => {});
   await env.DB.prepare("DELETE FROM push_events WHERE sent_at IS NOT NULL AND sent_at < ?")
     .bind(stamp - 30 * 24 * 3600 * 1000).run().catch(() => {});
   if (!gateOpen) return { events: 0, reminders: 0 };
