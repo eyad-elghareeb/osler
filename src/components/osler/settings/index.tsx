@@ -250,11 +250,24 @@ export function Settings({
     }
     setSection(id);
     setMobileHome(false);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set("section", id);
+      if (id !== "support") { url.searchParams.delete("thread"); url.searchParams.delete("ticket"); }
+      window.history.replaceState(window.history.state, "", url);
+    } catch { /* URL sync is best-effort */ }
   };
 
   const goHome = () => {
     haptic("selection");
     setMobileHome(true);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("section");
+      url.searchParams.delete("thread");
+      url.searchParams.delete("ticket");
+      window.history.replaceState(window.history.state, "", url);
+    } catch { /* URL sync is best-effort */ }
   };
 
   // The iOS NavigationController-style back swipe, parallax, and stacked

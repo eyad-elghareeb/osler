@@ -36,7 +36,6 @@
  */
 import * as React from "react";
 import { Check, ChevronDown, Clock, GraduationCap, Loader2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import {
   DropdownMenuGroup,
   DropdownMenuItem,

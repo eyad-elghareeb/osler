@@ -488,8 +488,18 @@ async function queueDueReminders(env: PushEnv): Promise<number> {
       ).bind(`review:${pref.user_id}:${localDay}`, "Reviews due", String(pref.due_count), pref.user_id, now()));
     }
     for (let i = 0; i < inserts.length; i += 90) {
-      const results = await env.DB.batch(inserts.slice(i, i + 90)).catch(() => null);
-      if (results) for (const r of results) if (Number((r as any).meta?.changes ?? 0) > 0) queued += 1;
+      const chunk = inserts.slice(i, i + 90);
+      const results = await env.DB.batch(chunk).catch(() => null);
+      if (results) {
+        for (const r of results) if (Number((r as any).meta?.changes ?? 0) > 0) queued += 1;
+      } else {
+        // Batch is transactional: one failure would lose the whole chunk's
+        // reminders for the day. Fall back to per-row inserts.
+        for (const stmt of chunk) {
+          const r = await stmt.run().catch(() => null);
+          if (r && Number((r as any).meta?.changes ?? 0) > 0) queued += 1;
+        }
+      }
     }
     if (rows.length < REMINDER_SCAN_PAGE) break;
   }

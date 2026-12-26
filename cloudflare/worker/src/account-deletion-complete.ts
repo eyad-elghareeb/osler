@@ -205,28 +205,35 @@ export async function beginAccountDeletion(env: Env, user: UserRow, actorId: str
     cohort: (env as any).COHORT || "default",
     plans,
   });
-  const audit = await makeAuditEntry(env, actorId, mode === "admin" ? "delete_user" : "self_delete_account", user.id, {
-    ...accountDeletionIntentAuditDetail({
-      intentId,
-      mode,
-      requestedAt,
-      actorId,
-      username: user.username,
-      examDatabaseBound: Boolean(env.EXAMS_DB),
-    }),
-  });
-  await env.DB.batch([
-    env.DB.prepare(`INSERT INTO account_deletion_intents
-      (id, user_id, requested_at, actor_id, mode, state, username, email, sync_shard, detail)
-      VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)
-      ON CONFLICT(user_id) DO NOTHING`)
-      .bind(intentId, user.id, requestedAt, actorId, mode, user.username, user.email ?? null, syncShard, JSON.stringify(detail)),
-    env.DB.prepare(`INSERT OR IGNORE INTO admin_audit
-      (id, actor_id, action, target_id, detail, prev_hash, row_hash, created_at)
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?
-      WHERE EXISTS (SELECT 1 FROM account_deletion_intents WHERE id = ? AND user_id = ?)`)
-      .bind(audit.id, audit.actorId, audit.action, audit.targetId, audit.detailJson, audit.prevHash, audit.rowHash, audit.createdAt, intentId, user.id),
-  ]);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const audit = await makeAuditEntry(env, actorId, mode === "admin" ? "delete_user" : "self_delete_account", user.id, {
+      ...accountDeletionIntentAuditDetail({
+        intentId,
+        mode,
+        requestedAt,
+        actorId,
+        username: user.username,
+        examDatabaseBound: Boolean(env.EXAMS_DB),
+      }),
+    });
+    const results = await env.DB.batch([
+      env.DB.prepare(`INSERT INTO account_deletion_intents
+        (id, user_id, requested_at, actor_id, mode, state, username, email, sync_shard, detail)
+        VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)
+        ON CONFLICT(user_id) DO NOTHING`)
+        .bind(intentId, user.id, requestedAt, actorId, mode, user.username, user.email ?? null, syncShard, JSON.stringify(detail)),
+      env.DB.prepare(`INSERT OR IGNORE INTO admin_audit
+        (id, actor_id, action, target_id, detail, prev_hash, row_hash, created_at)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?
+        WHERE EXISTS (SELECT 1 FROM account_deletion_intents WHERE id = ? AND user_id = ?)
+          AND COALESCE((SELECT row_hash FROM admin_audit ORDER BY rowid DESC LIMIT 1), '') = ?`)
+        .bind(audit.id, audit.actorId, audit.action, audit.targetId, audit.detailJson, audit.prevHash, audit.rowHash, audit.createdAt, intentId, user.id, audit.prevHash),
+    ]);
+    if (Number((results[1] as any)?.meta?.changes ?? 0) > 0) break;
+    const existing = await findAccountDeletionIntent(env, user.id);
+    if (existing && existing.id !== intentId) return existing;
+    if (attempt === 7) throw new Error("Could not append account deletion audit entry");
+  }
   const intent = await findAccountDeletionIntent(env, user.id);
   if (!intent) throw new Error("Could not persist account deletion intent");
   return intent;
