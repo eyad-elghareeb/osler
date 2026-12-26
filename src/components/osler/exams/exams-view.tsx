@@ -127,6 +127,7 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
   const [loadFailed, setLoadFailed] = React.useState(false);
   const [active, setActive] = React.useState<ActiveExamState | null>(null);
   const [busy, setBusy] = React.useState(false);
+  const busyRef = React.useRef(false);
   const [startTarget, setStartTarget] = React.useState<ExamSummary | null>(null);
   const [resultTarget, setResultTarget] = React.useState<{ examId: string; attemptId: string } | null>(
     examFocus?.examId && examFocus?.attemptId ? { examId: examFocus.examId, attemptId: examFocus.attemptId } : null,
@@ -269,7 +270,7 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
    * otherwise rebuild from the server (started on another device / storage
    * cleared) — without this the button silently no-ops. */
   const resumeExam = async (exam: ExamSummary) => {
-    if (busy) return;
+    if (busyRef.current) return;
     haptic("selection");
     if (active && active.examId === exam.id) {
       enterAttempt(active);
@@ -277,6 +278,7 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
     }
     const attemptId = exam.myActiveAttempt?.id;
     if (!attemptId) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       const payload = await fetchExamAttempt(exam.id, attemptId);
@@ -307,13 +309,15 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
       toast({ title: t("exam.errors.startFailedTitle"), description: message, variant: "destructive" });
       haptic("error");
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
 
   const confirmStart = async () => {
     const exam = startTarget;
-    if (!exam) return;
+    if (!exam || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       const payload = await startExamAttempt(exam.id);
@@ -328,6 +332,7 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
       toast({ title: t("exam.errors.startFailedTitle"), description: message, variant: "destructive" });
       haptic("error");
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
