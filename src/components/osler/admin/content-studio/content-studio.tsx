@@ -65,7 +65,7 @@ import {
   type ValidationState,
   type ViewMode,
   type R2Item,
-  type UploadProgress, isDraftsFolder, stripKeyspace, studioFolderForKey } from "./types";
+isDraftsFolder, stripKeyspace, studioFolderForKey } from "./types";
 import { buildUnifiedTree, countLeaves, keepR2Item } from "./unified-tree";
 import { CategoryRail } from "./category-rail";
 import { QuestionBanksPanel } from "@/components/osler/admin/question-banks-panel";
@@ -105,8 +105,6 @@ import {
 } from "./dialogs";
 import {
   filesToDropped,
-  stagedKeyFor,
-  uploadStagedFile,
   type DroppedFile,
 } from "@/components/osler/admin/content-dropzone";
 import { useContentActions } from "./use-content-actions";
@@ -383,6 +381,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   /** Nodes the export dialog will bundle (set by whichever entry opened it). */
   const [exportNodes, setExportNodes] = React.useState<ContentTreeNode[]>([]);
   const [importPreload, setImportPreload] = React.useState<BundlePack[] | null>(null);
+  const [uploadPreload, setUploadPreload] = React.useState<{ files: DroppedFile[]; destination: string } | null>(null);
   const openExportDialog = React.useCallback((nodes: ContentTreeNode | ContentTreeNode[]) => {
     haptic("selection");
     setExportNodes(Array.isArray(nodes) ? nodes : [nodes]);
@@ -407,55 +406,6 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
     router.replace("/admin/content/");
   }, []);
 
-  // ── Staged-upload overlap ─────────────────────────────────────────────
-  // A folder upload that mirrors the library layout (e.g. an edited
-  // qbank/Family tree) lands in staging next to packs it overlaps. Publishing
-  // the staged copies would fork them; instead, offer the matching drafts
-  // for update through the bundle import preview.
-  const checkStagedOverlap = React.useCallback(async (keys: string[]) => {
-    const packKeys = keys
-      .filter((k) => k.startsWith("content-staging/") && /\.(json|md|html?)$/i.test(k) && !/\.meta\.json$/i.test(k))
-      .slice(0, 50);
-    if (!packKeys.length) return;
-    const matches: { stagedKey: string; object: { id: string; title: string | null; content_type: string; updated_at: number } }[] = [];
-    for (const stagedKey of packKeys) {
-      const counterpart = stagedKey.replace(/^content-staging\//, "content-files/");
-      try {
-        const res = await adminApi.lookupByR2Key(counterpart);
-        if (res.found && res.object) {
-          matches.push({ stagedKey, object: res.object });
-        }
-      } catch {}
-    }
-    if (!matches.length) return;
-    const entries: BundlePack[] = [];
-    for (const m of matches) {
-      try {
-        const { body } = await adminApi.getR2Content(m.stagedKey);
-        if (typeof body === "string" && body) {
-          entries.push({
-            id: m.object.id,
-            contentType: m.object.content_type,
-            title: m.object.title ?? "",
-            language: "en",
-            targetPath: null,
-            publishedKey: null,
-            status: "",
-            updatedAt: m.object.updated_at ?? null,
-            body,
-          });
-        }
-      } catch {}
-    }
-    if (!entries.length) return;
-    setImportPreload(entries);
-    setImportOpen(true);
-    toast({
-      title: t("admin.studio.overlapFound", { count: String(entries.length) }),
-    });
-  }, [t, toast]);
-  // Live progress of a direct-staging drag-and-drop upload.
-  const [uploadJob, setUploadJob] = React.useState<UploadProgress | null>(null);
 
   // Generation guard — overlapping reloads (refresh while a background pass
   // is still running) must not let the older pass overwrite newer state.
@@ -826,11 +776,6 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
     if (!canBulkStorage) return;
     haptic("light");
     const dest = (targetPath || activeFolder || "").trim();
-    if (!dest || dest.split("/").includes("__drafts__")) {
-      setUploadOpen(true);
-      return;
-    }
-
     let dropped: DroppedFile[];
     try {
       dropped = await filesToDropped(files, paths);
@@ -838,44 +783,15 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
       toast({ title: t("admin.toast.failedReadFiles"), description: errText(err), variant: "destructive" });
       return;
     }
-    // Deduplicate by the exact staging key a re-drop would overwrite.
-    const seen = new Set<string>();
-    const unique = dropped.filter((d) => {
-      try {
-        const k = stagedKeyFor(d, dest);
-        if (seen.has(k)) return false;
-        seen.add(k);
-        return true;
-      } catch {
-        return false;
-      }
+    if (dropped.length === 0) return;
+    // A folder drop is reviewed before anything is saved: the same preview
+    // dialog shows the tree, asks about every duplicate, and lets the admin
+    // choose draft vs publish. Direct staging used to upload silently.
+    setUploadPreload({
+      files: dropped,
+      destination: dest && !dest.split("/").includes("__drafts__") ? dest : "",
     });
-    if (unique.length === 0) return;
-
-    setUploadJob({ done: 0, total: unique.length, dest });
-    let done = 0;
-    let failed = 0;
-    for (const d of unique) {
-      try {
-        await uploadStagedFile(d, dest, (fraction) => setUploadJob({ done, total: unique.length, dest, fraction }));
-        done += 1;
-      } catch {
-        failed += 1;
-      }
-      setUploadJob({ done, total: unique.length, dest });
-    }
-    setUploadJob(null);
-
-    if (failed === 0) {
-      toast({ title: t("admin.studio.dropStaged", { n: done, dest: `content-staging/${dest}/` }) });
-    } else if (done > 0) {
-      toast({ title: t("admin.studio.dropStagedPartial", { ok: done, total: unique.length, fail: failed }), variant: "destructive" });
-    } else {
-      toast({ title: t("admin.studio.dropFailed"), variant: "destructive" });
-    }
-
-    if (dest !== activeFolder) navigateTo(dest);
-    loadUnified();
+    setUploadOpen(true);
   }
 
   // ── Global Keyboard Shortcuts ─────────────────────────────────────────
@@ -1489,7 +1405,6 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                   canManage={capabilities.manageUsers}
                   onDropFiles={handleDropFiles}
                   dropTargetPath={activeFolder}
-                  uploadJob={uploadJob}
                   contextActions={contextActions}
                 />
             </div>
@@ -1710,9 +1625,12 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
       />
       <UploadDialog
         open={uploadOpen}
-        onClose={() => setUploadOpen(false)}
-        onStagedUploaded={({ keys }) => { setUploadOpen(false); loadUnified(); void checkStagedOverlap(keys); }}
+        onClose={() => { setUploadOpen(false); setUploadPreload(null); }}
+        onStagedUploaded={() => { setUploadOpen(false); setUploadPreload(null); loadUnified(); }}
         canAdmin={capabilities.manageUsers}
+        canPublish={capabilities.publishDirect}
+        initialFiles={uploadPreload?.files}
+        initialDestination={uploadPreload?.destination}
       />
       <ImportBundleDialog
         open={importOpen}

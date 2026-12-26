@@ -64,12 +64,18 @@ import {
 } from "@/components/osler/admin/admin-api";
 import {
   ContentDropzone,
-  stagedKeyFor,
   uploadStagedFile,
   type DroppedFile,
 } from "@/components/osler/admin/content-dropzone";
 import { CATEGORIES, folderPathOf, isDraftsFolder } from "./types";
 import { parseContentPrefix } from "./folder-prefix";
+import { FolderUploadPreview } from "./folder-upload-preview";
+import {
+  resolveUploadPlan,
+  uploadPlanReady,
+  type DuplicateDecision,
+} from "./upload-plan";
+import { cn } from "@/lib/utils";
 import type { DialogState } from "./use-content-actions";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
 import { formatPercent } from "@/lib/number-format";
@@ -389,88 +395,230 @@ export function CreateContentDialog({
 
 // ── UploadDialog ────────────────────────────────────────────────────────────
 
+interface UploadQueueItem {
+  id: string;
+  dropped: DroppedFile;
+  path: string;
+  include: boolean;
+  decision?: DuplicateDecision;
+  hidden: boolean;
+  invalidJson: boolean;
+}
+
+function isHiddenUploadPath(path: string): boolean {
+  return path.split("/").some((segment) =>
+    segment.startsWith(".") || segment.toLowerCase() === "thumbs.db" || segment.toLowerCase() === "desktop.ini",
+  );
+}
+
+function queueItem(dropped: DroppedFile): UploadQueueItem {
+  const path = dropped.relativePath ?? dropped.file.name;
+  const hidden = isHiddenUploadPath(path);
+  let invalidJson = false;
+  if (/\.json$/i.test(path) && dropped.body !== undefined) {
+    try { JSON.parse(dropped.body); } catch { invalidJson = true; }
+  }
+  return {
+    id: `${path}:${dropped.file.size}:${dropped.file.lastModified}:${Math.random().toString(36).slice(2)}`,
+    dropped,
+    path,
+    include: !hidden && !invalidJson,
+    hidden,
+    invalidJson,
+  };
+}
+
 export function UploadDialog({
   open,
   onClose,
   onStagedUploaded,
   canAdmin,
+  canPublish = false,
+  initialFiles,
+  initialDestination,
 }: {
   open: boolean;
   onClose: () => void;
-  onStagedUploaded: (info: { destination: string; keys: string[] }) => void;
+  onStagedUploaded: (info: { destination: string; keys: string[]; published: boolean }) => void;
   canAdmin: boolean;
+  canPublish?: boolean;
+  initialFiles?: DroppedFile[];
+  initialDestination?: string;
 }) {
   const { t, lang } = useI18n();
   const { toast } = useToast();
   const [category, setCategory] = React.useState("qbank");
   const [subpath, setSubpath] = React.useState("");
-  const [dropped, setDropped] = React.useState<DroppedFile[]>([]);
+  const [items, setItems] = React.useState<UploadQueueItem[]>([]);
+  const [mode, setMode] = React.useState<"draft" | "publish">("draft");
   const [uploading, setUploading] = React.useState(false);
-  // Byte progress of the file currently uploading. A large file takes many
-  // part requests, and without this the dialog shows only a spinner for what
-  // may be minutes — indistinguishable from a hang, which is how a failed
-  // 100 MB upload looked in the first place.
+  const [existing, setExisting] = React.useState<{ staged: Set<string>; published: Set<string> }>({
+    staged: new Set(),
+    published: new Set(),
+  });
+  const [checkState, setCheckState] = React.useState<"idle" | "checking" | "ready" | "failed" | "truncated">("idle");
+  const [checkNonce, setCheckNonce] = React.useState(0);
   const [progress, setProgress] = React.useState<{ name: string; fraction: number } | null>(null);
 
   React.useEffect(() => {
-    if (!open) setDropped([]);
-  }, [open]);
+    if (!open) {
+      setItems([]);
+      setMode("draft");
+      setCheckState("idle");
+      return;
+    }
+    if (initialDestination) {
+      const [head, ...rest] = initialDestination.split("/");
+      if (CATEGORIES.some((cat) => cat.folder === head)) {
+        setCategory(head);
+        setSubpath(rest.join("/"));
+      } else {
+        setSubpath(initialDestination);
+      }
+    }
+    if (initialFiles?.length) setItems(initialFiles.map(queueItem));
+  }, [open, initialDestination, initialFiles]);
 
-  const destination = subpath.trim() ? `${category}/${subpath.trim().replace(/^\/+/, "")}` : category;
+  const destination = subpath.trim() ? `${category}/${subpath.trim().replace(/^\/+|\/+$/g, "")}` : category;
   const destinationLabel = `content-staging/${destination}/`;
 
+  // Duplicate discovery happens before a byte is saved: one bounded listing
+  // per keyspace under the destination, never a request per file. A failed
+  // or truncated check blocks saving instead of pretending there are no
+  // duplicates to overwrite.
+  React.useEffect(() => {
+    if (!open || items.length === 0) return;
+    let alive = true;
+    setCheckState("checking");
+    const collect = async (scope: "content-staging" | "content-files") => {
+      const found = new Set<string>();
+      let cursor: string | undefined;
+      for (let page = 0; page < 10; page += 1) {
+        const listed = await adminApi.listR2Keys(destination, cursor, scope);
+        for (const item of listed.items || []) {
+          const prefix = `${scope}/${destination}/`;
+          if (item.key.startsWith(prefix)) found.add(item.key.slice(prefix.length));
+        }
+        if (!listed.cursor) return { found, truncated: false };
+        cursor = listed.cursor;
+      }
+      return { found, truncated: true };
+    };
+    Promise.all([collect("content-staging"), collect("content-files")])
+      .then(([staged, published]) => {
+        if (!alive) return;
+        setExisting({ staged: staged.found, published: published.found });
+        setCheckState(staged.truncated || published.truncated ? "truncated" : "ready");
+      })
+      .catch(() => {
+        if (alive) setCheckState("failed");
+      });
+    return () => { alive = false; };
+  }, [open, destination, items.length, checkNonce]);
+
+  const resolved = React.useMemo(
+    () => resolveUploadPlan(items, existing),
+    [items, existing],
+  );
+  const previewItems = React.useMemo(
+    () => resolved.map((entry) => {
+      const item = items.find((candidate) => candidate.id === entry.id)!;
+      return {
+        ...entry,
+        name: item.dropped.file.name,
+        size: item.dropped.file.size,
+        hidden: item.hidden,
+        invalidJson: item.invalidJson,
+      };
+    }),
+    [items, resolved],
+  );
+  const saveCount = resolved.filter((entry) => entry.save).length;
+  const ready = uploadPlanReady(resolved) && checkState === "ready" && (mode === "draft" || canPublish);
+
+  async function publishLanded(keys: string[]): Promise<number> {
+    let pending = [...new Set(keys)];
+    let published = 0;
+    for (let run = 0; run < 50 && pending.length > 0; run += 1) {
+      const before = pending.length;
+      const dstToStaged = new Map(pending.map((key) => [key.replace(/^content-staging\//, "content-files/"), key]));
+      const res = await adminApi.publishStaged(pending);
+      published += res.published.length;
+      const finished = new Set<string>();
+      for (const dst of res.published) {
+        const staged = dstToStaged.get(dst);
+        if (staged) finished.add(staged);
+      }
+      for (const key of res.failedKeys ?? []) finished.add(key);
+      for (const key of res.skippedKeys ?? []) finished.add(key);
+      pending = pending.filter((key) => !finished.has(key));
+      if (res.complete || res.remaining === 0 || pending.length === 0) break;
+      if (res.published.length === 0 && pending.length >= before) break;
+    }
+    return published;
+  }
+
   async function handleUpload() {
-    if (dropped.length === 0) return;
+    if (!ready) return;
     haptic("light");
     setUploading(true);
-    let unique = dropped;
-    try {
-      unique = Array.from(
-        new Map(dropped.map((d) => [stagedKeyFor(d, destination), d])).values(),
-      );
-    } catch {}
-    let success = 0;
-    // Files that failed, kept in the queue so a retry re-attempts only them.
-    // Previously the whole queue (including successes) stayed staged, so
-    // re-clicking Upload re-uploaded everything — billed R2 ops each time.
-    const failed: typeof unique = [];
+    const byId = new Map(items.map((item) => [item.id, item]));
+    const toSave = resolved.filter((entry) => entry.save && entry.finalPath);
+    const failedIds = new Set<string>();
     const landed: string[] = [];
-    for (const d of unique) {
-      // Small files never report progress (nothing to report in one request),
-      // so seed the bar per file — otherwise a [large, small] queue leaves the
-      // previous file's 100% on screen through the small one's whole upload.
-      setProgress({ name: d.file.name, fraction: 0 });
+    for (const entry of toSave) {
+      const item = byId.get(entry.id)!;
+      const dropped = { ...item.dropped, relativePath: entry.finalPath! };
+      setProgress({ name: item.dropped.file.name, fraction: 0 });
       try {
-        await uploadStagedFile(d, destination, (fraction) => setProgress({ name: d.file.name, fraction }));
-        success += 1;
-        try {
-          landed.push(stagedKeyFor(d, destination));
-        } catch {}
+        landed.push(await uploadStagedFile(dropped, destination, (fraction) =>
+          setProgress({ name: item.dropped.file.name, fraction })));
       } catch (err) {
-        failed.push(d);
+        failedIds.add(entry.id);
         toast({
-          title: t("admin.content.browser.uploadFailed", { name: d.file.name }),
+          title: t("admin.content.browser.uploadFailed", { name: item.dropped.file.name }),
           description: String(err),
           variant: "destructive",
         });
       }
     }
     setProgress(null);
-    setUploading(false);
-    // The queue now holds only what failed, so a retry is a retry — not a
-    // duplicate upload of the files that already landed.
-    setDropped(failed);
-    if (success > 0) {
-      toast({
-        title: t("admin.content.dropzone.stagedUploaded", { n: success, dest: destinationLabel }),
-      });
-      onStagedUploaded({ destination, keys: landed });
+
+    let published = false;
+    if (mode === "publish" && landed.length > 0 && failedIds.size === 0) {
+      try {
+        const count = await publishLanded(landed);
+        published = count === landed.length;
+        if (published) {
+          toast({ title: t("admin.content.upload.published", { n: count }) });
+        } else {
+          toast({
+            title: t("admin.content.upload.publishPartial", { n: landed.length - count }),
+            variant: "destructive",
+          });
+        }
+      } catch (err) {
+        toast({
+          title: t("admin.content.upload.publishPartial", { n: landed.length }),
+          description: String(err),
+          variant: "destructive",
+        });
+      }
+    } else if (landed.length > 0) {
+      toast({ title: t("admin.content.dropzone.stagedUploaded", { n: landed.length, dest: destinationLabel }) });
     }
+    setUploading(false);
+    // Only failures stay queued, so retry never re-uploads what landed.
+    setItems((prev) => prev.filter((item) => failedIds.has(item.id)));
+    if (landed.length > 0) onStagedUploaded({ destination, keys: landed, published });
   }
 
+  const patchItem = (id: string, patch: Partial<UploadQueueItem>) =>
+    setItems((prev) => prev.map((item) => item.id === id ? { ...item, ...patch } : item));
+
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-lg p-4 sm:p-6">
+    <Dialog open={open} onOpenChange={(o) => !o && !uploading && onClose()}>
+      <DialogContent className="max-h-[92dvh] overflow-y-auto p-4 sm:max-w-2xl sm:p-6 osler-scroll-y">
         <DialogHeader>
           <DialogTitle>{t("admin.content.dropzone.title")}</DialogTitle>
         </DialogHeader>
@@ -483,7 +631,7 @@ export function UploadDialog({
                 {t("admin.content.upload.destination")}
               </label>
               <div className="flex items-center gap-2">
-                <Select aria-label={t("admin.content.upload.destination")} value={category} onValueChange={setCategory}>
+                <Select aria-label={t("admin.content.upload.destination")} value={category} onValueChange={setCategory} disabled={uploading}>
                   <SelectTrigger className="w-28 h-8 shrink-0 text-xs"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {CATEGORIES.map((cat) => (
@@ -497,68 +645,97 @@ export function UploadDialog({
                   <span className="shrink-0">content-staging/</span>
                   <Input aria-label={t("admin.content.upload.destination")}
                     value={subpath}
+                    disabled={uploading}
                     onChange={(e) => setSubpath(e.target.value)}
-                    placeholder="qbank/cardiology/…"
+                    placeholder="cardiology/…"
                     className="flex-1 h-8 font-mono text-xs"
                   />
                 </div>
               </div>
-              <p className="text-2xs text-muted-foreground/80 break-all">
+              <p className="text-2xs text-muted-foreground/80 break-all" dir="ltr">
                 {t("admin.content.upload.destinationPreview", { dest: destinationLabel })}
               </p>
             </div>
           )}
 
           <ContentDropzone
-            onFiles={(files) => {
-              setDropped((prev) => {
-                try {
-                  const seen = new Set(prev.map((p) => stagedKeyFor(p, destination)));
-                  const fresh = files.filter((f) => {
-                    const k = stagedKeyFor(f, destination);
-                    if (seen.has(k)) return false;
-                    seen.add(k);
-                    return true;
-                  });
-                  return fresh.length > 0 ? [...prev, ...fresh] : prev;
-                } catch {
-                  return [...prev, ...files];
-                }
-              });
-            }}
+            compact={items.length > 0}
+            onFiles={(files) => setItems((prev) => [...prev, ...files.map(queueItem)])}
           />
 
-          {dropped.length > 0 && (
-            <div className="min-w-0 space-y-1.5">
-              <p className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
-                {t("admin.content.queuedFiles", { n: dropped.length })}
-              </p>
-              <div className="max-h-40 min-w-0 space-y-1 overflow-x-hidden overflow-y-auto osler-scroll-y">
-                {dropped.map((d, i) => (
-                  <div
-                    key={i}
-                    className="flex min-w-0 items-center gap-2 overflow-hidden px-2 py-1 border border-border rounded-md bg-card/60 text-xs"
-                  >
-                    <FilePlus className="size-3 text-muted-foreground shrink-0" />
-                    <span className="min-w-0 max-w-full flex-1 truncate font-mono">
-                      {destinationLabel}{d.relativePath ?? d.file.name}
-                    </span>
-                    <Button
-                      size="iconSm"
-                      variant="ghost"
-                      onClick={() => setDropped((prev) => prev.filter((_, idx) => idx !== i))}
-                      className="shrink-0 text-muted-foreground hover:text-destructive"
-                      aria-label={t("common.remove")}
-                      title={t("common.remove")}
-                    >
-                      <X className="size-3.5" />
-                    </Button>
-                  </div>
-                ))}
-              </div>
+          {items.length > 0 && checkState === "checking" && (
+            <p className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Loader2 className="size-3.5 animate-spin" />
+              {t("admin.content.upload.preview.checking")}
+            </p>
+          )}
+          {items.length > 0 && (checkState === "failed" || checkState === "truncated") && (
+            <div className="flex flex-wrap items-center gap-2 rounded-md border border-warning/40 bg-warning-soft px-2 py-1.5 text-xs">
+              <span className="min-w-0 flex-1">
+                {t(checkState === "failed"
+                  ? "admin.content.upload.preview.checkFailed"
+                  : "admin.content.upload.preview.truncated")}
+              </span>
+              {checkState === "failed" && (
+                <Button size="sm" variant="outline" onClick={() => setCheckNonce((n) => n + 1)}>
+                  {t("admin.content.upload.preview.retryCheck")}
+                </Button>
+              )}
             </div>
           )}
-          <p className="text-2xs text-muted-foreground">{t("admin.content.dropzone.hint")}</p>
+
+          {items.length > 0 && (
+            <FolderUploadPreview
+              items={previewItems}
+              disabled={uploading}
+              onPathChange={(id, path) => patchItem(id, { path, decision: undefined })}
+              onIncludeChange={(id, include) => patchItem(id, { include })}
+              onDecisionChange={(id, decision) => patchItem(id, { decision })}
+              onRemove={(id) => setItems((prev) => prev.filter((item) => item.id !== id))}
+              onApplyDecisionToAll={(decision) =>
+                setItems((prev) => prev.map((item) => {
+                  const entry = resolved.find((candidate) => candidate.id === item.id);
+                  return entry?.duplicate && item.include ? { ...item, decision } : item;
+                }))}
+            />
+          )}
+
+          {items.length > 0 && (
+            <fieldset className="grid gap-2 sm:grid-cols-2">
+              {(["draft", "publish"] as const).map((value) => (
+                <label
+                  key={value}
+                  className={cn(
+                    "flex min-h-11 cursor-pointer items-start gap-2 rounded-lg border border-border bg-card/60 p-2.5",
+                    mode === value && "border-primary/50 bg-primary-soft",
+                    value === "publish" && !canPublish && "cursor-not-allowed opacity-55",
+                  )}
+                >
+                  <input
+                    type="radio"
+                    name="folder-upload-mode"
+                    value={value}
+                    checked={mode === value}
+                    disabled={uploading || (value === "publish" && !canPublish)}
+                    onChange={() => setMode(value)}
+                    className="mt-0.5 size-4 shrink-0 accent-primary"
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-xs font-semibold">
+                      {t(`admin.content.upload.mode.${value}` as never)}
+                    </span>
+                    <span className="block text-2xs text-muted-foreground">
+                      {t(`admin.content.upload.mode.${value}Desc` as never)}
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          )}
+          {items.length > 0 && !canPublish && (
+            <p className="text-2xs text-muted-foreground">{t("admin.content.upload.noPublishPermission")}</p>
+          )}
+
           {uploading && progress && (
             <div className="space-y-1">
               <div className="flex items-center gap-2 text-2xs text-muted-foreground">
@@ -576,11 +753,11 @@ export function UploadDialog({
         </div>
         <DialogFooter>
           <Button variant="outline" size="sm" onClick={onClose} disabled={uploading}>{t("common.cancel")}</Button>
-          <Button size="sm" onClick={handleUpload} disabled={uploading || dropped.length === 0}>
+          <Button size="sm" onClick={handleUpload} disabled={uploading || !ready}>
             {uploading ? (
-              <><Loader2 className="me-1.5 size-3.5 animate-spin" />{t("admin.content.dropzone.uploading", { n: dropped.length })}</>
+              <><Loader2 className="me-1.5 size-3.5 animate-spin" />{t("admin.content.dropzone.uploading", { n: saveCount })}</>
             ) : (
-              <><Upload className="me-1.5 size-3.5" />{t("admin.content.browser.upload")}{dropped.length > 0 ? ` (${dropped.length})` : ""}</>
+              <><Upload className="me-1.5 size-3.5" />{t(mode === "publish" ? "admin.content.upload.publishNow" : "admin.content.upload.saveDraft", { n: saveCount })}</>
             )}
           </Button>
         </DialogFooter>
@@ -588,4 +765,3 @@ export function UploadDialog({
     </Dialog>
   );
 }
-
