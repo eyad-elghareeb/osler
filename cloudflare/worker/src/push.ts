@@ -607,23 +607,24 @@ export async function runPushCron(
   // budget: a window full of them must not end the run with budget unspent
   // and real events behind. Refetch excluding what this run already saw,
   // bounded passes so a pathological queue still terminates.
-  const seenEventKeys = new Set<string>();
+  // Keyset pagination on the ordering itself — a NOT IN list of seen keys
+  // would blow D1's 100 bound-parameter limit by the third pass.
+  let keyset: { createdAt: number; eventKey: string } | null = null;
   let runStopped = false;
   for (let pass = 0; pass < 4 && budget > 0 && !runStopped; pass += 1) {
-  const seen = [...seenEventKeys];
-  const pending = await env.DB.prepare(
-    `SELECT event_key, kind, title, body, navigate, cohort_id, user_id, fanout_cursor, fanout_attempts
+  const pending: { results?: Array<PendingEvent & { created_at: number }> } | null = await env.DB.prepare(
+    `SELECT event_key, kind, title, body, navigate, cohort_id, user_id, fanout_cursor, fanout_attempts, created_at
      FROM push_events
      WHERE sent_at IS NULL AND created_at <= ?
        AND (claimed_at IS NULL OR claimed_at <= ?)
-       ${seen.length ? `AND event_key NOT IN (${seen.map(() => "?").join(", ")})` : ""}
+       ${keyset ? "AND (created_at > ? OR (created_at = ? AND event_key > ?))" : ""}
      ORDER BY created_at ASC, event_key ASC LIMIT ?`,
-  ).bind(now(), now() - FANOUT_LEASE_MS, ...seen, pendingLimit).all<PendingEvent>().catch(() => null);
-  const pendingRows = pending?.results ?? [];
+  ).bind(now(), now() - FANOUT_LEASE_MS, ...(keyset ? [keyset.createdAt, keyset.createdAt, keyset.eventKey] : []), pendingLimit).all<PendingEvent & { created_at: number }>().catch(() => null);
+  const pendingRows: Array<PendingEvent & { created_at: number }> = pending?.results ?? [];
   if (!pendingRows.length) break;
 
   for (const event of pendingRows) {
-    seenEventKeys.add(event.event_key);
+    keyset = { createdAt: Number(event.created_at) || 0, eventKey: event.event_key };
     if (budget <= 0) break;
     // Lease, do not claim-as-sent: sent_at is stamped only after
     // the last page, so a dead invocation loses nobody.

@@ -2998,11 +2998,13 @@ function parseAuditDetail(raw: unknown): unknown {
       const remaining = candidates.length - backfilled;
       let manifest: unknown = "skipped";
       let manifestPartial = false;
+      let manifestListingTruncated = false;
       try {
         const folder = scope.scope.slice(`content-files/${scope.cat}/`.length).replace(/\/+$/g, "");
         const res = await regenerateManifestForScope(env, scope.cat, folder, preloaded, ledger);
         manifest = res.manifest ? "ok" : "empty";
         manifestPartial = res.partial;
+        manifestListingTruncated = res.listingTruncated;
         if (manifestPartial) manifest = "partial";
       } catch (e: any) {
         manifest = "error: " + (e?.message ?? e);
@@ -3013,9 +3015,9 @@ function parseAuditDetail(raw: unknown): unknown {
       // was left unadopted; limit-cut leftovers rescan from the top (the
       // registry skips adopted keys, so rescans converge instead of looping).
       if (remaining > 0) nextCursor = undefined;
-      const complete = nextCursor === undefined && remaining <= 0 && !manifestPartial;
-      await auditLog(env, session.user.id, "adopt_folder", null, { prefix: scope.scope, backfilled, remaining, manifestPartial, complete, manifest }, log);
-      return json({ ok: true, scope: scope.scope, category: scope.cat, nextCursor, verified: { keys: keys.length, dataFiles: dataFiles.length, imageFiles: imageFiles.length, truncated }, backfilled, errors: errors.slice(0, 50), manifest, manifestPartial, complete, remaining: complete ? 0 : Math.max(remaining, truncated || manifestPartial ? 1 : 0) }, 200, origin, log);
+      const complete = nextCursor === undefined && remaining <= 0 && !manifestPartial && !manifestListingTruncated;
+      await auditLog(env, session.user.id, "adopt_folder", null, { prefix: scope.scope, backfilled, remaining, manifestPartial, manifestListingTruncated, complete, manifest }, log);
+      return json({ ok: true, scope: scope.scope, category: scope.cat, nextCursor, verified: { keys: keys.length, dataFiles: dataFiles.length, imageFiles: imageFiles.length, truncated }, backfilled, errors: errors.slice(0, 50), manifest, manifestPartial, manifestListingTruncated, complete, remaining: complete ? 0 : Math.max(remaining, truncated || manifestPartial ? 1 : 0) }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/copy-prefix") {
       // Server-side `rclone copy`: duplicate every key under one content-files/

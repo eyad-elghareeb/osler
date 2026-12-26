@@ -231,6 +231,7 @@ function DialogContent({
             <Motion.div
               ref={contentRef}
               data-slot="dialog-content"
+              aria-modal="true"
               initial={enter}
               animate={rest}
               exit={enter}

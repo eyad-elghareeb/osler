@@ -3304,18 +3304,20 @@ export const TOOLS: ToolDef[] = [
       if (remaining > 0) nextCursor = undefined;
       let manifest: unknown = "skipped";
       let manifestPartial = false;
+      let manifestListingTruncated = false;
       try {
         const folder = scope.slice(`content-files/${seg}/`.length).replace(/\/+$/g, "");
         const res = await ctx.regenerateManifestScope(seg, folder, preloaded);
         manifest = res?.manifest ? "ok" : "empty";
         manifestPartial = !!res?.partial;
+        manifestListingTruncated = !!res?.listingTruncated;
         if (manifestPartial) manifest = "partial";
       } catch (e: any) {
         manifest = "error: " + (e?.message ?? e);
       }
-      const complete = nextCursor === undefined && remaining <= 0 && !manifestPartial;
+      const complete = nextCursor === undefined && remaining <= 0 && !manifestPartial && !manifestListingTruncated;
       await ctx.audit("mcp_adopt_folder", null, { prefix: scope, backfilled, remaining, manifestPartial, complete, manifest, via: "mcp" });
-      return { ok: true, scope, nextCursor, verified: { keys: keys.length, dataFiles: dataFiles.length, imageFiles: imageFiles.length, truncated }, backfilled, errors: errors.slice(0, 20), manifest, manifestPartial, complete, remaining: complete ? 0 : Math.max(remaining, truncated || manifestPartial ? 1 : 0) };
+      return { ok: true, scope, nextCursor, verified: { keys: keys.length, dataFiles: dataFiles.length, imageFiles: imageFiles.length, truncated }, backfilled, errors: errors.slice(0, 20), manifest, manifestPartial, manifestListingTruncated, complete, remaining: complete ? 0 : Math.max(remaining, truncated || manifestPartial ? 1 : 0) };
     },
   },
   {

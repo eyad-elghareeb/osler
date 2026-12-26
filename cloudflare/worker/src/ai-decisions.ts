@@ -41,6 +41,7 @@ import { allowanceForPlan } from "./entitlements";
 import {
   allowanceFor,
   catalogModel,
+  estimateCostMicros,
   effectiveFeature,
   featureConfig,
   fromMicroUsd,
@@ -225,7 +226,11 @@ export async function handleDecisionsGrading(ctx: DecisionsCtx): Promise<Respons
         // An unreadable usage header costs a count, not the grade.
       }
     } else {
-      recordUsage(ctx, funding, userId, { input: estimateDecisionsTokens(ctx.body), output: 0, costUsd: 0 });
+      const estInput = estimateDecisionsTokens(ctx.body);
+      recordUsage(ctx, funding, userId, {
+        input: estInput, output: 0,
+        costUsd: estimateCostMicros(targets.map((t) => t.model), estInput, 0) / 1_000_000,
+      });
     }
     return new Response(text, {
       status: upstream.status,

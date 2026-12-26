@@ -905,7 +905,7 @@ async function mergeBatchWideObjects(
   if (!env.SEMESTER || !env.CONTENT_SHARED) return false;
   const seen = new Set(objects.map((o: any) => o?.key));
   let cursor: string | undefined = undefined;
-  for (let page = 0; page < listingPageCap(log, reserve); page++) {
+  for (let page = 0, pageCap = listingPageCap(log, reserve); page < pageCap; page++) {
     if (log.used >= log.cap - reserve) return true;
     log.used += 1;
     const listed: any = await env.CONTENT_SHARED.list({ prefix, limit: 1000, cursor });
@@ -995,16 +995,24 @@ export function applyFolderWeights(roots: any[]): void {
  * logged and skipped, never failing the publish that already landed.
  * The semester env prevents recursion (SEMESTER is set).
  */
-async function fanOutManifestToSemesters(env: Env, category: string): Promise<void> {
-  if (env.SEMESTER || !env.COHORT || !env.CONTENT || !env.DB) return;
+async function fanOutManifestToSemesters(env: Env, category: string, ledger?: OpLedger): Promise<{ skipped: string[] }> {
+  const skipped: string[] = [];
+  if (env.SEMESTER || !env.COHORT || !env.CONTENT || !env.DB) return { skipped };
   let semesters: string[] = [];
   try {
     const rows = await env.DB.prepare("SELECT id FROM semesters WHERE cohort_id = ? ORDER BY sort_order, id")
       .bind(env.COHORT).all<{ id: string }>();
     semesters = (rows.results ?? []).map((row) => row.id).filter(Boolean);
   } catch {
-    return; // no registry (pre-cohort instance): nothing to fan out to
+    return { skipped }; // no registry (pre-cohort instance): nothing to fan out to
   }
+  // One shared ledger across semesters (caller's when given): a fresh
+  // cap-40 budget per semester let S=2 break the free 50-subrequest wall
+  // mid-publish. Semesters that cannot start within the reserve are
+  // reported skipped instead of swallowed.
+  const log = ledger ?? ledgerFrom(env);
+  const reserve = opReserve(log.cap);
+  log.used += 1; // semesters query
   for (const semesterId of semesters) {
     try {
       // Only a semester that HAS a manifest can be stale: without one,
@@ -1012,6 +1020,8 @@ async function fanOutManifestToSemesters(env: Env, category: string): Promise<vo
       // updated. The head check keeps a batch publish from paying a
       // full category listing per semester on cohorts that never
       // publish semester content.
+      if (log.used + reserve + 3 > log.cap) { skipped.push(semesterId); continue; }
+      log.used += 1;
       const existing = await env.CONTENT.head(`s/${semesterId}/content-manifests/${category}/manifest.json`);
       if (!existing) continue;
       const semesterEnv: Env = {
@@ -1020,11 +1030,14 @@ async function fanOutManifestToSemesters(env: Env, category: string): Promise<vo
         CONTENT: semesterScopedBucket(env.CONTENT, "", `s/${semesterId}/`),
         CONTENT_SHARED: env.CONTENT,
       };
-      await regenerateManifestForCategory(semesterEnv, category, undefined, { poke: false });
+      await regenerateManifestForCategory(semesterEnv, category, log, { poke: false });
     } catch (e) {
+      skipped.push(semesterId);
       console.error(`semester manifest fanout failed (${env.COHORT}/${semesterId}/${category}):`, e);
     }
   }
+  if (skipped.length) console.warn(`semester manifest fanout skipped (${env.COHORT}/${category}): ${skipped.join(", ")}`);
+  return { skipped };
 }
 
 export async function regenerateManifestForCategory(env: Env, category: string, ledger?: OpLedger, opts?: { poke?: boolean }): Promise<any> {
@@ -1048,7 +1061,7 @@ export async function regenerateManifestForCategory(env: Env, category: string, 
   // A truncated listing must NEVER rewrite the tree from a partial scan:
   // folders past the cap are unseen, not deleted (merge mode below).
   let listingTruncated = false;
-  for (let page = 0; page < listingPageCap(log, reserve); page++) {
+  for (let page = 0, pageCap = listingPageCap(log, reserve); page < pageCap; page++) {
     if (log.used >= log.cap - reserve) { listingTruncated = true; break; }
     log.used += 1;
     const listed: any = await env.CONTENT.list({ prefix, limit: 1000, cursor });
@@ -1323,7 +1336,7 @@ export async function regenerateManifestForCategory(env: Env, category: string, 
   await env.CONTENT.put(`content-manifests/${category}/manifest.json`, JSON.stringify(manifest), {
     httpMetadata: { contentType: "application/json" },
   });
-  await fanOutManifestToSemesters(env, category);
+  await fanOutManifestToSemesters(env, category, log);
   // New manifest is durable — now it is safe to evict old entries and poke.
   await propagateContentVersion(env, manifest.version, opts);
   // Hand the new tree to the search index, exactly as persistManifestTree
@@ -1340,7 +1353,7 @@ export async function regenerateManifestForCategory(env: Env, category: string, 
     if (Array.isArray(node?.files) && node.files.length && node?.uid) publishedUids.push(String(node.uid));
   }
   await syncPublishedState(env, category, publishedUids, String(manifest.version ?? ""), now()).catch(() => {});
-  log.used += 3;
+  log.used += 6; // bump put + manifest put + propagate flags/poke + sync state
   return manifest;
 }
 
@@ -1666,18 +1679,31 @@ export async function updateManifestIncremental(env: Env, category: string, touc
     // Paginated: a single flat folder can hold 1000+ packs, and a one-page
     // list would rebuild the node from a partial file set.
     const objects: any[] = [];
+    let listingComplete = false;
     {
       let cursor: string | undefined = undefined;
-      for (let page = 0; page < listingPageCap(log, reserve); page++) {
+      const pageCap = listingPageCap(log, reserve);
+      for (let page = 0; page < pageCap; page++) {
         if (log.used >= log.cap - reserve) break;
         log.used += 1;
         const listed: any = await env.CONTENT.list({ prefix, limit: 1000, cursor });
         if (!listed || !listed.objects) break;
         objects.push(...listed.objects);
-        if (!listed.truncated) break;
+        if (!listed.truncated) { listingComplete = true; break; }
+        if (typeof listed.cursor !== "string" || listed.cursor === cursor) break;
         cursor = listed.cursor;
       }
     }
+    if (!listingComplete) {
+      // A partial listing must never rebuild (or delete) the node: the
+      // tail files would vanish from the manifest and search docs.
+      // Keep the existing node, flag it stale for a later pass; a
+      // missing node escalates via the self-check below.
+      const existing = flatNodes.get(fp);
+      if (existing) flatNodes.set(fp, { ...existing, countsStale: true });
+      continue;
+    }
+    metaBudget.cap = Math.min(metaBudget.cap, Math.max(0, log.cap - reserve - log.used) + metaBudget.used);
 
     const directFiles: string[] = [];
     const directImages: string[] = [];
@@ -1779,6 +1805,7 @@ export async function updateManifestIncremental(env: Env, category: string, touc
       `updateManifestIncremental: ${raw} exists in R2 but is absent from the ${category} manifest ` +
         `after the incremental pass; rebuilding its folder subtree`,
     );
+    log.used += metaBudget.used;
     const scoped = await regenerateManifestForScope(env, category, verdict.folder, undefined, log);
     return scoped?.manifest ?? null;
   }
@@ -1894,7 +1921,7 @@ export async function persistManifestTree(env: Env, category: string, flatNodes:
   await env.CONTENT.put(manifestKey, JSON.stringify(updatedManifest), {
     httpMetadata: { contentType: "application/json" },
   });
-  await fanOutManifestToSemesters(env, category);
+  await fanOutManifestToSemesters(env, category, ledger);
   await propagateContentVersion(env, updatedManifest.version, opts);
   // Any manifest change is a content change, and this is the one place every
   // publish, unpublish, rename, delete, adopt and backfill passes through.
@@ -1914,7 +1941,7 @@ export async function persistManifestTree(env: Env, category: string, flatNodes:
   await syncPublishedState(env, category, publishedUids, String(updatedManifest.version ?? ""), now()).catch(() => {});
   // Manifest put + version read/write: count the write-side ops so callers
   // sharing this ledger keep an honest wall.
-  if (ledger) ledger.used += 3;
+  if (ledger) ledger.used += 6;
   return updatedManifest;
 }
 
@@ -1936,10 +1963,10 @@ export async function regenerateManifestForScope(
   /** Shared invocation ledger — defaults to a fresh free-safe budget when
    *  the caller has none (standalone regen calls). */
   ledger?: OpLedger,
-): Promise<{ manifest: any; partial: boolean; staleFolders: string[]; listingTruncated: boolean }> {
+): Promise<{ manifest: any; partial: boolean; staleFolders: string[]; listingTruncated: boolean; listingNote?: string }> {
   const log = ledger ?? ledgerFrom(env);
   const reserve = opReserve(log.cap);
-  const emptyResult = { manifest: null, partial: false, staleFolders: [] as string[], listingTruncated: false };
+  const emptyResult = { manifest: null, partial: true, staleFolders: [] as string[], listingTruncated: false };
   if (!env.CONTENT) return emptyResult;
   const clean = scopeFolder.trim().replace(/^\/+|\/+$/g, "");
   // Category root (or empty scope) is just a full rebuild.
@@ -1957,7 +1984,7 @@ export async function regenerateManifestForScope(
   // not deleted. Track it so the merge below goes upsert-only and the scope
   // marker forces another pass.
   let listingTruncated = false;
-  for (let page = 0; page < listingPageCap(log, reserve); page++) {
+  for (let page = 0, pageCap = listingPageCap(log, reserve); page < pageCap; page++) {
     if (log.used >= log.cap - reserve) { listingTruncated = true; break; }
     log.used += 1;
     const listed: any = await env.CONTENT.list({ prefix: scopePrefix, limit: 1000, cursor });
@@ -2013,18 +2040,21 @@ export async function regenerateManifestForScope(
   log.used += 1;
   if (!existingObj) {
     const m = await regenerateManifestForCategory(env, category, log);
-    return { manifest: m, partial: false, staleFolders: [], listingTruncated: false };
+    const stale = staleManifestFolders(m);
+    return { manifest: m, partial: !m || stale.length > 0, staleFolders: stale, listingTruncated: listingTruncated || !m };
   }
   let manifest: any;
   try {
     manifest = JSON.parse(await existingObj.text());
   } catch {
     const m = await regenerateManifestForCategory(env, category, log);
-    return { manifest: m, partial: false, staleFolders: [], listingTruncated: false };
+    const stale = staleManifestFolders(m);
+    return { manifest: m, partial: !m || stale.length > 0, staleFolders: stale, listingTruncated: listingTruncated || !m };
   }
   if (!manifest || !Array.isArray(manifest.items)) {
     const m = await regenerateManifestForCategory(env, category, log);
-    return { manifest: m, partial: false, staleFolders: [], listingTruncated: false };
+    const stale = staleManifestFolders(m);
+    return { manifest: m, partial: !m || stale.length > 0, staleFolders: stale, listingTruncated: listingTruncated || !m };
   }
   const flatNodes = new Map<string, any>();
   const collectNodes = (nodeList: any[]) => {
@@ -2104,9 +2134,11 @@ export async function regenerateManifestForScope(
   // because the per-file cache persists). A truncated listing does NOT block:
   // re-running lists the same head, so it can never converge that way; it is
   // reported for the operator to narrow the prefix instead.
-  if (listingTruncated) staleFolders.push(`${clean}/…(listing truncated past 40k keys — narrow the prefix)`);
-  const partial = listingTruncated || staleFolders.length > 0;
-  return { manifest: persisted, partial, staleFolders, listingTruncated };
+  const partial = staleFolders.length > 0;
+  return {
+    manifest: persisted, partial, staleFolders, listingTruncated,
+    ...(listingTruncated ? { listingNote: `listing truncated after ${objects.length} keys seen in ${clean}/ — narrow the prefix; re-running lists the same head` } : {}),
+  };
 }
 
 /* Content validators live in ./content-validation.ts — a pure module with no

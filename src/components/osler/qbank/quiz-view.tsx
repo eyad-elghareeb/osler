@@ -392,8 +392,15 @@ export function QuizView({
   // An already-open tour survives pausing (its dim is click-through, so the
   // header pause button is reachable mid-tour) and then spotlights inert
   // targets over the lock. Close it on pause; skip marks it completed.
+  const walkthroughOpenRef = React.useRef(false);
+  walkthroughOpenRef.current = walkthroughOpen;
   React.useEffect(() => {
-    if (isPausedOrLocked) { setWalkthroughOpen(false); markWalkthroughCompleted("qbank-session"); }
+    // Only an actually-open tour is consumed by pausing; a session restored
+    // paused (or paused inside the 600ms delay) still gets its tour later.
+    if (isPausedOrLocked && walkthroughOpenRef.current) {
+      setWalkthroughOpen(false);
+      markWalkthroughCompleted("qbank-session");
+    }
   }, [isPausedOrLocked]);
   const bindings = useShortcutBindings();
 

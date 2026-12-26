@@ -106,6 +106,7 @@ function AlertDialogContent({
       <AlertDialogPrimitive.Content
         ref={setContentNode}
         data-slot="alert-dialog-content"
+        aria-modal="true"
         className={cn(
           // The materialise animation lives in globals.css (a CSS keyframe is
           // the only way to reach a surface tw-animate-css animates rather

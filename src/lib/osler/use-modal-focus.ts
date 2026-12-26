@@ -47,9 +47,14 @@ export function useModalFocus<T extends HTMLElement>(active: boolean) {
       // Only the topmost trap acts, and never against a different
       // aria-modal dialog that currently holds focus (Radix stacked above).
       if (trapStack[trapStack.length - 1] !== node) return;
-      const focusedDialog = (document.activeElement as HTMLElement | null)
-        ?.closest?.('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]');
-      if (focusedDialog && focusedDialog !== node && !node.contains(focusedDialog)) return;
+      // A different aria-modal dialog stacked above (DOM-following portal)
+      // owns Tab even when focus fell to body inside it. Radix wrappers
+      // carry aria-modal="true" (Radix itself does not set it).
+      const stacked = Array.from(document.querySelectorAll<HTMLElement>(
+        '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]',
+      )).some((d) => d !== node && !node.contains(d) &&
+        (node.compareDocumentPosition(d) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
+      if (stacked) return;
       const list = focusables();
       event.preventDefault();
       if (list.length === 0) {

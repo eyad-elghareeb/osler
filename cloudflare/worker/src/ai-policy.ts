@@ -207,6 +207,19 @@ export const AI_MODEL_CATALOG: readonly AiCatalogModel[] = [
   { id: "workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1214", provider: "workers-ai", kind: "chat", priceIn: 0.3, priceOut: 1.2 },
 ];
 
+/** Worst-case price estimate for a call across its targets, in micro-USD.
+ *  Used when the AI worker returns no usage header: recording $0 (the old
+ *  decisions fallback) systematically undercounted instance spend. Prices
+ *  are per 1M tokens in the mirror above; unknown models price at the
+ *  catalog maximum so an unpriced call never records as free. */
+export function estimateCostMicros(modelIds: string[], inputTokens: number, outputTokens: number): number {
+  const known = modelIds.map((id) => catalogModel(id)).filter(Boolean) as AiCatalogModel[];
+  const pool = known.length ? known : [...AI_MODEL_CATALOG];
+  const priceIn = Math.max(...pool.map((m) => m.priceIn));
+  const priceOut = Math.max(...pool.map((m) => m.priceOut));
+  return Math.max(1, Math.ceil(inputTokens * priceIn + outputTokens * priceOut));
+}
+
 /** Providers a key may point at, mirrored from the AI worker's
  *  SUPPORTED_PROVIDERS (same drift test). */
 export const AI_PROVIDERS: readonly string[] = ["deepseek", "openai", "google", "workers-ai"];
