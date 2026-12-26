@@ -51,6 +51,7 @@ export default function AdminDashboardPage() {
         title={t("admin.nav.dashboard")}
         subtitle={t("admin.dashboard.subtitle")}
         inlineIcon={LayoutDashboard}
+        eyebrow={t("admin.shell.brandAdmin")}
       >
         <div className="space-y-6">
           {/* Each block fades in on its own beat — the page never blanks, and

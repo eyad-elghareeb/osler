@@ -88,7 +88,7 @@ export function AdminTable<T>({
         /* Shimmer row loading — mirrors the real table layout (header +
          * N rows × columns) so the transition to populated content is
          * seamless. 21st.dev-inspired skeleton pattern. */
-        <div className="rounded-xl border border-border overflow-hidden">
+        <div className="osler-card overflow-hidden">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border bg-muted/40">
@@ -133,7 +133,7 @@ export function AdminTable<T>({
           actions={emptyActions}
         />
       ) : (
-        <div className="rounded-xl border border-border overflow-hidden overflow-x-auto osler-scroll-x">
+        <div className="osler-card overflow-hidden overflow-x-auto osler-scroll-x">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border bg-muted/40">

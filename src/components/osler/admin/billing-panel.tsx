@@ -230,7 +230,7 @@ export function BillingPanel() {
   if (loading) return <LoadingState label={t("admin.billing.loading")} />;
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       {/* ── What this instance sells ── */}
       <section className="space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -254,7 +254,7 @@ export function BillingPanel() {
         ) : (
           <div className="space-y-4">
             {billing.plans.map((plan, index) => (
-              <div key={index} className="rounded-lg border p-4">
+              <div key={index} className="osler-card--default">
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   <div className="space-y-1">
                     <Label htmlFor={`plan-id-${index}`}>{t("admin.billing.plan.id")}</Label>
@@ -358,7 +358,7 @@ export function BillingPanel() {
         )}
 
         {/* Packs sold on their own */}
-        <div className="rounded-lg border p-4">
+        <div className="osler-card--default">
           <h4 className="text-sm font-semibold">{t("admin.billing.packs.title")}</h4>
           <p className="mb-3 text-sm text-muted-foreground">{t("admin.billing.packs.desc")}</p>
           <PackPicker
@@ -372,7 +372,7 @@ export function BillingPanel() {
         </div>
 
         {/* Copy protection */}
-        <div className="rounded-lg border p-4">
+        <div className="osler-card--default">
           <h4 className="text-sm font-semibold">{t("admin.billing.protection.title")}</h4>
           <p className="mb-3 text-sm text-muted-foreground">{t("admin.billing.protection.desc")}</p>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -410,7 +410,7 @@ export function BillingPanel() {
           <p className="text-sm text-muted-foreground">{t("admin.billing.grant.desc")}</p>
         </div>
 
-        <div className="grid gap-3 rounded-lg border p-4 sm:grid-cols-2">
+        <div className="grid gap-3 osler-card--default sm:grid-cols-2">
           <div className="space-y-1">
             <Label htmlFor="grant-subject">{t("admin.billing.grant.subject")}</Label>
             <select
@@ -553,7 +553,7 @@ export function BillingPanel() {
           </div>
         </div>
 
-        <div className="rounded-lg border p-4">
+        <div className="osler-card--default">
           <div className="flex flex-wrap items-end gap-2">
             <div className="flex-1 space-y-1">
               <Label htmlFor="access-lookup">{t("admin.billing.access.lookup")}</Label>

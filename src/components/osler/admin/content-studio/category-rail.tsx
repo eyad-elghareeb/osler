@@ -165,9 +165,9 @@ export function CategoryRail({
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-1.5">
               <span className="truncate text-2xs font-semibold">{t("admin.banks.title")}</span>
-              <span className="rounded border border-primary/40 bg-primary/10 px-1 text-[9px] font-bold uppercase leading-4 text-primary">D1</span>
+              <span className="rounded border border-primary/40 bg-primary/10 px-1 text-2xs font-bold uppercase leading-4 text-primary">D1</span>
             </span>
-            <span className="block truncate text-[10px] text-muted-foreground">{t("admin.banks.railHint")}</span>
+            <span className="block truncate text-2xs text-muted-foreground">{t("admin.banks.railHint")}</span>
           </span>
         </button>
       )}

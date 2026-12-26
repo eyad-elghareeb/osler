@@ -342,7 +342,7 @@ export function AdminAssistantWindow() {
           assistant.setCollapsed(false);
           assistant.setOpen(true);
         }}
-        className={cn(anchorClass, "flex size-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg")}
+        className={cn(anchorClass, "flex size-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-e3")}
         aria-label={t("admin.assistant.open")}
       >
         <Bot className="size-5" />
@@ -355,7 +355,7 @@ export function AdminAssistantWindow() {
       <button
         type="button"
         onClick={() => assistant.setOpen(true)}
-        className={cn(anchorClass, "flex items-center gap-2 rounded-full bg-primary px-4 py-3 text-sm font-medium text-primary-foreground shadow-lg")}
+        className={cn(anchorClass, "flex items-center gap-2 rounded-full bg-primary px-4 py-3 text-sm font-medium text-primary-foreground shadow-e3")}
       >
         <Bot className="size-4" />
         {t("admin.assistant.open")}
@@ -414,7 +414,7 @@ export function AdminAssistantWindow() {
       <div className="fixed inset-0 z-40 bg-black/40 sm:hidden" aria-hidden="true" onClick={() => assistant.setOpen(false)} />
       <div
         className={cn(
-          "fixed z-50 flex flex-col border border-border bg-card shadow-2xl",
+          "fixed z-50 flex flex-col border border-border bg-card shadow-e4",
         // A sheet on a phone, a floating panel above it.
         "inset-x-0 bottom-0 h-[85dvh] rounded-t-2xl",
         "sm:inset-x-auto sm:bottom-[var(--osler-float-bottom)] sm:mb-4 sm:end-4 sm:h-[560px] sm:w-[420px] sm:rounded-2xl",

@@ -40,6 +40,7 @@ import { AdminCommandPalette } from "@/components/osler/admin/admin-command-pale
 import { describeBinding } from "@/lib/osler/shortcuts";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
 import { useWindowControlsOverlay } from "@/hooks/use-native";
+import { usePinnedBottomBar } from "@/hooks/use-pinned-bottom-bar";
 
 interface AdminShellProps {
   children: React.ReactNode;
@@ -331,7 +332,7 @@ function AdminShellInner({ children }: AdminShellProps) {
             padding-inline-end REPLACES this row's own inline-end padding
             (ps/pe split below), reserving the controls column exactly
             once — on the header it would stack with the row's own padding. */}
-        <div className="osler-titlebar-safe-x flex h-full w-full items-center gap-1 ps-2 pe-2 sm:gap-2 sm:ps-3 sm:pe-3">
+        <div className="osler-titlebar-safe-x flex h-full w-full items-center gap-1 ps-3 pe-3 sm:gap-2 sm:ps-4 sm:pe-4">
           {/* Logo doubles as the sidebar toggle — desktop: collapse/expand;
               mobile: open slide-in sheet. The Dashboard nav item remains the
               route home, so no separate menu button is needed. */}
@@ -358,7 +359,7 @@ function AdminShellInner({ children }: AdminShellProps) {
               <div className="truncate text-sm font-semibold leading-5 tracking-[-0.01em]">
                 {t("app.name")} · {t("admin.shell.brandAdmin")}
               </div>
-              <div className="truncate text-xs leading-4 text-muted-foreground">
+              <div className="truncate text-2xs leading-4 text-muted-foreground">
                 {t("admin.shell.tagline")}
               </div>
             </div>
@@ -392,20 +393,22 @@ function AdminShellInner({ children }: AdminShellProps) {
           {instanceAdmin && <CohortControl />}
           {/* Global admin search. The label names the shortcut so the
               keybinding is discoverable from the only control that opens it. */}
-          <Button
+          <button
             type="button"
-            variant="ghost"
-            size="icon"
             onClick={() => {
               haptic("selection");
               setPaletteOpen(true);
             }}
             aria-label={t("admin.search.shortcut", { key: describeBinding(bindings["admin.palette"] ?? "") })}
             title={t("admin.search.shortcut", { key: describeBinding(bindings["admin.palette"] ?? "") })}
-            className="size-11 shrink-0 rounded-full text-muted-foreground hover:bg-muted/60 hover:text-foreground active:bg-muted"
+            className="flex size-11 shrink-0 items-center justify-center gap-2 rounded-md text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground active:bg-muted sm:h-10 sm:w-56 sm:justify-start sm:border sm:border-border sm:bg-muted/40 sm:px-3 lg:w-72"
           >
-            <Search className="size-[1.125rem]" />
-          </Button>
+            <Search className="size-[1.125rem] shrink-0" />
+            <span className="hidden min-w-0 flex-1 truncate text-start text-sm sm:block">{t("common.search")}</span>
+            <kbd className="hidden shrink-0 rounded border border-border bg-background px-1.5 py-0.5 text-2xs font-medium text-muted-foreground lg:block">
+              {describeBinding(bindings["admin.palette"] ?? "")}
+            </kbd>
+          </button>
 
           {/* Back to the student app. The only such control — the sidebar and
               the mobile nav sheet duplicate of it are gone, so this stays
@@ -414,7 +417,7 @@ function AdminShellInner({ children }: AdminShellProps) {
             asChild
             variant="ghost"
             size="icon"
-            className="size-11 shrink-0 rounded-full text-muted-foreground hover:bg-muted/60 hover:text-foreground active:bg-muted"
+            className="size-11 shrink-0 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground active:bg-muted"
           >
             <Link
             href="/"
@@ -433,7 +436,7 @@ function AdminShellInner({ children }: AdminShellProps) {
             onClick={handleThemeToggle}
             aria-label={t("admin.shell.toggleTheme")}
             title={t("admin.shell.toggleTheme")}
-            className="size-11 shrink-0 rounded-full text-muted-foreground hover:bg-muted/60 hover:text-foreground active:bg-muted"
+            className="size-11 shrink-0 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground active:bg-muted"
           >
             {theme === "dark" ? (
               <Sun className="size-[1.125rem]" />
@@ -450,10 +453,10 @@ function AdminShellInner({ children }: AdminShellProps) {
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-11 shrink-0 gap-2 rounded-full ps-1.5 pe-2.5 hover:bg-muted/60 hover:text-foreground active:bg-muted"
+                className="h-11 shrink-0 gap-2 rounded-md ps-1.5 pe-2.5 hover:bg-muted/60 hover:text-foreground active:bg-muted"
                 aria-label={t("admin.shell.accountMenu", { name: identity.user.displayName })}
               >
-                <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-primary/80 to-primary/40 text-xs font-semibold text-primary-foreground">
+                <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-primary/80 to-primary/40 text-xs font-semibold text-primary-foreground">
                   {identity.user.displayName.slice(0, 2).toUpperCase()}
                 </div>
                 <span className="hidden max-w-28 truncate text-sm font-medium sm:block xl:max-w-36">
@@ -502,7 +505,7 @@ function AdminShellInner({ children }: AdminShellProps) {
             transitionTimingFunction: `cubic-bezier(${MOTION_EASE.standard.join(", ")})`,
           }}
           className={cn(
-            "hidden md:flex shrink-0 flex-col border-e border-border bg-muted/40 transition-[width]",
+            "hidden md:flex shrink-0 flex-col border-e border-border bg-background transition-[width]",
             sidebarCollapsed ? "w-[56px]" : "w-60",
           )}
         >
@@ -584,6 +587,13 @@ function AdminShellInner({ children }: AdminShellProps) {
         </main>
       </div>
 
+      {!pathname.startsWith("/admin/content") && (
+        <AdminMobileBar
+          items={[...workItems, ...systemItems]}
+          pathname={pathname}
+          onMore={() => setMobileNavOpen(true)}
+        />
+      )}
       <AdminCommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} isAdmin={isAdmin} />
     </div>
   );
@@ -706,7 +716,7 @@ function SidebarLink({
       }}
       title={collapsed ? label : undefined}
       className={cn(
-        "group relative flex min-h-11 items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors lg:min-h-9",
+        "group relative flex min-h-11 items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors lg:min-h-9",
         collapsed && "justify-center px-0",
         // Apple §12 (materials): hover is a subtle structural lift via the
         // dedicated sidebar-accent material — never the saturated generic
@@ -715,7 +725,7 @@ function SidebarLink({
         // weight) and confines the hue to the 16px icon + sliding tint.
         active
           ? "text-foreground"
-          : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent/80",
+          : "text-muted-foreground hover:bg-muted/60 hover:text-foreground active:bg-muted",
       )}
     >
       {/* Active indicator — tinted background behind icon + label.
@@ -728,7 +738,7 @@ function SidebarLink({
       {active && (
         <Motion.span
           layoutId={`admin-nav-active-tint-${tintScope}-${collapsed ? "collapsed" : "expanded"}`}
-          className="absolute inset-0 rounded-lg border border-primary/30 bg-primary-soft"
+          className="absolute inset-0 rounded-md border border-primary/30 bg-primary/10"
           transition={MOTION_SPRING.snappy}
         />
       )}
@@ -759,3 +769,93 @@ function SidebarLink({
   );
 }
 
+
+/** Phone navigation in the main site's floating-capsule language: the four
+ *  destinations an admin reaches for most, one tap each, with the full
+ *  drawer behind More. Same .osler-tabbar recipe as the student bar. */
+function AdminMobileBar({
+  items,
+  pathname,
+  onMore,
+}: {
+  items: NavItemDef[];
+  pathname: string;
+  onMore: () => void;
+}) {
+  const { t } = useI18n();
+  const router = useRouter();
+  const barRef = React.useRef<HTMLElement | null>(null);
+  usePinnedBottomBar(barRef);
+  const wanted = ["/admin/dashboard", "/admin/content", "/admin/review"];
+  const tabs = wanted
+    .map((href) => items.find((item) => item.href === href))
+    .filter((item): item is NavItemDef => !!item);
+  const moreActive = !tabs.some(
+    (item) => pathname === item.href || pathname.startsWith(`${item.href}/`),
+  );
+  return (
+    <nav
+      ref={barRef}
+      className="osler-tabbar osler-tap-none fixed inset-x-0 bottom-0 z-50 flex md:hidden"
+      aria-label={t("admin.shell.menu")}
+    >
+      {tabs.map((item) => {
+        const Icon = item.icon;
+        const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+        return (
+          <button
+            key={item.href}
+            type="button"
+            aria-current={active ? "page" : undefined}
+            aria-label={t(item.labelKey as never)}
+            onClick={() => {
+              haptic("selection");
+              router.push(item.href);
+            }}
+            className={cn("osler-tabbar-item osler-no-select relative", active && "active")}
+          >
+            {active && (
+              <Motion.span
+                layoutId="admin-mobile-tab-indicator"
+                className="osler-tabbar-pill"
+                transition={MOTION_SPRING.push}
+                aria-hidden="true"
+              />
+            )}
+            <span className="osler-tabbar-item-content relative">
+              <Icon className="size-5" strokeWidth={active ? 2.4 : 1.8} />
+              <span className="sr-only">{t(item.labelKey as never)}</span>
+            </span>
+            {item.badge != null && item.badge > 0 && (
+              <span className="absolute top-0.5 end-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-warning px-1 text-[10px] font-semibold text-warning-foreground">
+                {item.badge > 99 ? "99+" : item.badge}
+              </span>
+            )}
+          </button>
+        );
+      })}
+      <button
+        type="button"
+        aria-label={t("admin.shell.menu")}
+        onClick={() => {
+          haptic("selection");
+          onMore();
+        }}
+        className={cn("osler-tabbar-item osler-no-select relative", moreActive && "active")}
+      >
+        {moreActive && (
+          <Motion.span
+            layoutId="admin-mobile-tab-indicator"
+            className="osler-tabbar-pill"
+            transition={MOTION_SPRING.push}
+            aria-hidden="true"
+          />
+        )}
+        <span className="osler-tabbar-item-content relative">
+          <Menu className="size-5" strokeWidth={moreActive ? 2.4 : 1.8} />
+          <span className="sr-only">{t("admin.shell.menu")}</span>
+        </span>
+      </button>
+    </nav>
+  );
+}
