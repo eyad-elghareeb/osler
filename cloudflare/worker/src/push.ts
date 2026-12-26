@@ -598,13 +598,18 @@ export async function runPushCron(
   const reminders = await queueDueReminders(env);
   let budget = fanoutBudget(env);
   let events = 0;
+  if (budget <= 0) return { events: 0, reminders };
+  // Only as many pending rows as this run could touch, plus slack for
+  // claim failures/dropped events — reading 250 rows hourly against a
+  // 25-send budget was pure rows-read waste.
+  const pendingLimit = Math.min(250, budget + 25);
   const pending = await env.DB.prepare(
     `SELECT event_key, kind, title, body, navigate, cohort_id, user_id, fanout_cursor, fanout_attempts
      FROM push_events
      WHERE sent_at IS NULL AND created_at <= ?
        AND (claimed_at IS NULL OR claimed_at <= ?)
-     ORDER BY created_at ASC, event_key ASC LIMIT 250`,
-  ).bind(now(), now() - FANOUT_LEASE_MS).all<PendingEvent>().catch(() => null);
+     ORDER BY created_at ASC, event_key ASC LIMIT ?`,
+  ).bind(now(), now() - FANOUT_LEASE_MS, pendingLimit).all<PendingEvent>().catch(() => null);
 
   for (const event of pending?.results ?? []) {
     if (budget <= 0) break;
