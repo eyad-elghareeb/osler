@@ -334,7 +334,12 @@ export function AdminAssistantWindow() {
   // stays honestly non-modal.
   const phoneModal = isPhone && assistant.open && isAdmin;
   const modalRef = useModalFocus<HTMLDivElement>(phoneModal, { initialFocus: "container" });
-  useEscapeLayer(phoneModal, () => { assistant.setOpen(false); });
+  useEscapeLayer(phoneModal, () => {
+    // Search peels first; the sheet's own element registers so the stack
+    // does not treat its aria-modal sheet as a foreign dialog.
+    if (searchOpenRef.current) { setSearchOpen(false); return; }
+    assistant.setOpen(false);
+  }, modalRef);
 
   // Admin-only in the markup: a content admin or anyone else renders nothing at
   // all, and the route refuses them too.
@@ -434,11 +439,10 @@ export function AdminAssistantWindow() {
         "sm:inset-x-auto sm:bottom-[var(--osler-float-bottom)] sm:mb-4 sm:end-4 sm:h-[560px] sm:w-[420px] sm:rounded-2xl",
       )}
       role="dialog"
-      // Not modal, and said so: the assistant floats over the page so the admin
-      // can keep working while it is open, and nothing here traps focus or makes
-      // the page inert. On a phone it gains a backdrop that closes it on tap, but
-      // that is a dismiss target, not modality. scripts/audit-modal-a11y.mjs
-      // requires every role="dialog" to declare which it is.
+      // Modal on a phone (backdrop + trap + Escape), a non-modal dock
+      // above it so the admin can keep working beside it.
+      // scripts/audit-modal-a11y.mjs requires every role="dialog" to
+      // declare which it is.
       aria-modal={isPhone ? true : false}
       aria-label={t("admin.assistant.title")}
       onKeyDown={(event) => {
