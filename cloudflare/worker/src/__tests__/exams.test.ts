@@ -97,6 +97,30 @@ describe("exam pack parsing (mixed types)", () => {
     expect(parseExamPack(JSON.stringify({ questions: [{ id: "x", options: ["a", "b"], correct: 5 }] }))).toBeNull();
   });
 
+  it("drops auto-graded items whose answer key cannot name a displayed option", () => {
+    // A fractional index is inside the numeric bounds but no integer answer
+    // a student can send ever equals it, so the item would score zero for
+    // everyone while still counting in the total.
+    expect(parseExamPack(JSON.stringify({
+      questions: [{ id: "frac", question: "Q?", options: ["a", "b", "c"], correct: 1.5 }],
+    }))).toBeNull();
+    expect(parseExamPack(JSON.stringify({
+      passages: [{ id: "p", content: "Case", questions: [{ id: "pq", question: "Q?", options: ["a", "b"], correct: 0.5 }] }],
+    }))).toBeNull();
+    // Filtering a non-string EMQ option out of the shared list shifts every
+    // later index, so `correct: 2` (authored as "B") would grade "C" as the
+    // answer. The set is malformed as authored; drop its stems instead of
+    // silently moving the key.
+    expect(parseExamPack(JSON.stringify({
+      emqs: [{ id: "s", theme: "t", options: ["A", null, "B", "C"], stems: [{ id: "e", question: "Q?", correct: 2 }] }],
+    }))).toBeNull();
+    // The same shape in a flat MCQ: a non-string option is not displayable
+    // answer text, and keeping it leaves the key pointing at a blank choice.
+    expect(parseExamPack(JSON.stringify({
+      questions: [{ id: "blank", question: "Q?", options: ["a", 42, "c"], correct: 1 }],
+    }))).toBeNull();
+  });
+
   it("accepts a written-only or EMQ-only pack", () => {
     expect(parseExamPack(JSON.stringify({ prompts: [{ id: "w", prompt: "p", rubric: ["r"] }] }))?.length).toBe(1);
     expect(
