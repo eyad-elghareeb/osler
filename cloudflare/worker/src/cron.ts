@@ -603,11 +603,15 @@ export async function runScheduled(event: ScheduledEvent, env: Env, ctx: Executi
         await runPushCron(env, { cleanupDue: shouldRunSlowSweep(event.scheduledTime) });
         // Marker after success: it proves push ran, not just that the
         // trigger exists — a failed run must not suppress the hourly
-        // fallback that would save that hour's reminders.
-        await ensureShardSchema(env, "telemetry");
-        await telemetryDb(env).prepare(
-          "INSERT INTO analytics_job_state (name, value, updated_at) VALUES ('push_cron_seen', ?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-        ).bind(String(event.scheduledTime), event.scheduledTime).run().catch(() => undefined);
+        // fallback that would save that hour's reminders. Best-effort
+        // whole: a telemetry-shard failure after a successful fan-out
+        // is not a push failure, and must not be logged as one.
+        await (async () => {
+          await ensureShardSchema(env, "telemetry");
+          await telemetryDb(env).prepare(
+            "INSERT INTO analytics_job_state (name, value, updated_at) VALUES ('push_cron_seen', ?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+          ).bind(String(event.scheduledTime), event.scheduledTime).run();
+        })().catch(() => undefined);
       })().catch((error) => console.error("push cron failed", error)));
       return;
     }
@@ -667,10 +671,17 @@ export async function runScheduled(event: ScheduledEvent, env: Env, ctx: Executi
     // silently, so the hourly run falls back when no minute-5 run has
     // been seen in over 70 minutes (marker above).
     ctx.waitUntil((async () => {
-      await ensureShardSchema(env, "telemetry");
-      const seen = await telemetryDb(env).prepare(
-        "SELECT value FROM analytics_job_state WHERE name = 'push_cron_seen'",
-      ).first<{ value: string }>().catch(() => null);
+      // Fail open: the marker lives on the telemetry shard, push on
+      // core — a telemetry failure must not lose the hour's fan-out.
+      // An unreadable marker reads as not-seen and the fallback runs;
+      // a duplicate fan-out is deduped by the event claim leases and
+      // the reminder event keys.
+      const seen = await (async () => {
+        await ensureShardSchema(env, "telemetry");
+        return telemetryDb(env).prepare(
+          "SELECT value FROM analytics_job_state WHERE name = 'push_cron_seen'",
+        ).first<{ value: string }>();
+      })().catch(() => null);
       const last = Number(seen?.value ?? 0);
       if (!Number.isFinite(last) || event.scheduledTime - last > 70 * 60 * 1000) {
         console.warn("push minute-5 trigger not seen; running fan-out on the hourly trigger");

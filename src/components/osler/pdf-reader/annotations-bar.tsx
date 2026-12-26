@@ -140,17 +140,29 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
   const [confirmClear, setConfirmClear] = React.useState(false);
   const cancelClearRef = React.useRef<HTMLButtonElement | null>(null);
   const clearItemRef = React.useRef<HTMLButtonElement | null>(null);
-  const returnToClearRef = React.useRef(false);
+  const moreRef = React.useRef<HTMLButtonElement | null>(null);
+  const returnFocusRef = React.useRef<"clear" | "more" | null>(null);
   // Clear-confirm is a destructive choice: focus Cancel on entry, and
-  // hand focus back to the clear-page item when cancelling — otherwise
-  // the focused menuitem unmounts and keyboard users land on <body>.
+  // hand focus back when it leaves — to the clear-page item when
+  // cancelling inside the menu, to More when Escape or the clear
+  // action closes the menu with it. Otherwise the focused button
+  // unmounts and keyboard users land on <body>.
   React.useEffect(() => {
     if (confirmClear) cancelClearRef.current?.focus();
-    else if (returnToClearRef.current) {
-      returnToClearRef.current = false;
-      clearItemRef.current?.focus();
+    else if (returnFocusRef.current) {
+      const target = returnFocusRef.current === "clear" ? clearItemRef.current : moreRef.current;
+      returnFocusRef.current = null;
+      (target ?? moreRef.current)?.focus();
     }
   }, [confirmClear]);
+  // Every menu close disarms the confirm with it. Closing via More,
+  // a tool, the palette or a drag used to leave confirmClear set, so
+  // the next menu open resurfaced the destructive alertdialog —
+  // unfocused this time, its Tab trap bypassed — instead of the menu.
+  const closeMenu = React.useCallback(() => {
+    setMenu(false);
+    setConfirmClear(false);
+  }, []);
   const [compact, setCompact] = React.useState(false);
   const stageRef = React.useRef<HTMLDivElement>(null);
   const toolRefs = React.useRef<Partial<Record<ToolName, HTMLButtonElement | null>>>({});
@@ -181,18 +193,17 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
     if (!menu && !popover && !palette) return;
     const onDown = (event: PointerEvent) => {
       if (!(event.target as HTMLElement).closest("[data-osler-bar-ui]")) {
-        setMenu(false);
+        closeMenu();
         setPopover(false);
         setPalette(false);
-        setConfirmClear(false);
       }
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setMenu(false);
+        if (confirmClear) returnFocusRef.current = "more";
+        closeMenu();
         setPopover(false);
         setPalette(false);
-        setConfirmClear(false);
       }
     };
     document.addEventListener("pointerdown", onDown);
@@ -201,13 +212,23 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
       document.removeEventListener("pointerdown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [menu, popover, palette]);
+  }, [menu, popover, palette, confirmClear, closeMenu]);
+
+  // Auto-hidden chrome is inert: a panel left open under it would
+  // resurface (confirm included) when the chrome returns.
+  React.useEffect(() => {
+    if (!hidden) return;
+    setMenu(false);
+    setPopover(false);
+    setPalette(false);
+    setConfirmClear(false);
+  }, [hidden]);
 
   const armed = tool !== "none";
 
   const pick = (id: ToolName) => {
     haptic("selection");
-    setMenu(false);
+    closeMenu();
     setPalette(false);
     if (id === tool) {
       // Tapping the armed pen or marker again opens its options; tapping
@@ -378,7 +399,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
         <button
           ref={cancelClearRef}
           type="button"
-          onClick={() => { returnToClearRef.current = true; setConfirmClear(false); }}
+          onClick={() => { returnFocusRef.current = "clear"; setConfirmClear(false); }}
           className="min-h-11 flex-1 rounded-[10px] bg-foreground/[0.06] px-3 text-[13px] font-medium text-foreground/85 outline-none transition-colors hover:bg-foreground/[0.1] focus-visible:ring-2 focus-visible:ring-ring"
         >
           {labels.cancel}
@@ -387,8 +408,8 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
           type="button"
           onClick={() => {
             haptic("warning");
-            setConfirmClear(false);
-            setMenu(false);
+            returnFocusRef.current = "more";
+            closeMenu();
             onClearPage();
           }}
           className="min-h-11 flex-1 rounded-[10px] bg-destructive px-3 text-[13px] font-medium text-white outline-none transition-transform focus-visible:ring-2 focus-visible:ring-ring active:scale-95 motion-reduce:transition-none"
@@ -407,7 +428,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
       <p className="px-2.5 py-1 text-[11px] leading-snug text-foreground/50">{labels.scrollHint}</p>
       {onToggleMarks
         ? menuRow("marks", <ReaderIcon name="marks" size={18} />, labels.marks, () => {
-            setMenu(false);
+            closeMenu();
             onToggleMarks();
           })
         : null}
@@ -416,7 +437,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
         : null}
       <div className="border-t border-border/70 pt-1">
         {menuRow("minimise", <ReaderIcon name="minimise" size={18} />, labels.minimise, () => {
-          setMenu(false);
+          closeMenu();
           setMinimised(true);
         })}
       </div>
@@ -488,7 +509,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
     const dy = event.clientY - drag.y;
     if (!drag.moved && Math.hypot(dx, dy) < 8) return;
     drag.moved = true;
-    setMenu(false);
+    closeMenu();
     setPopover(false);
     setPalette(false);
     setDragOffset({ x: dx, y: dy });
@@ -657,7 +678,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
                 <button
                   type="button"
                   onClick={() => {
-                    setMenu(false);
+                    closeMenu();
                     setPalette((was) => !was);
                   }}
                   aria-haspopup="true"
@@ -676,11 +697,16 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
                 colourDots(false)
               )}
               <button
+                ref={moreRef}
                 type="button"
                 onClick={() => {
                   setPopover(false);
                   setPalette(false);
-                  setMenu((was) => !was);
+                  if (menu) closeMenu();
+                  else {
+                    setConfirmClear(false);
+                    setMenu(true);
+                  }
                 }}
                 aria-haspopup="menu"
                 aria-expanded={menu}

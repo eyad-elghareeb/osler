@@ -161,6 +161,26 @@ describe("apkg export builder", () => {
     expect(await buildApkgExport(env as any, "exp-none", NOW)).toBe(false);
   });
 
+  it("a first attempt after a day in the queue retries a transient failure; a retried one gives up", async () => {
+    // Corrupt manifest JSON throws a non-ExportFailure (transient path).
+    await bucket().put("tenants/default/content-manifests/flashcard/manifest.json", "{not json");
+    const dayAgo = NOW - 25 * 3600 * 1000;
+    // Never claimed: queue age alone must not make the ceiling terminal.
+    await queueExport("exp-queued-old", "all", null);
+    await db().prepare("UPDATE apkg_exports SET created_at = ? WHERE id = 'exp-queued-old'").bind(dayAgo).run();
+    await buildApkgExport(env as any, "exp-queued-old", NOW);
+    expect((await exportRow("exp-queued-old")).status).toBe("building");
+    // Already claimed once and stale: a day of retries is the ceiling.
+    await queueExport("exp-retried-old", "all", null);
+    await db().prepare(
+      "UPDATE apkg_exports SET created_at = ?, status = 'building', claimed_at = ? WHERE id = 'exp-retried-old'",
+    ).bind(dayAgo, NOW - 31 * 60 * 1000).run();
+    await buildApkgExport(env as any, "exp-retried-old", NOW);
+    const row = await exportRow("exp-retried-old");
+    expect(row.status).toBe("failed");
+    expect(row.error).toBe("export_build_failed");
+  });
+
   it("cleanup deletes the expired object and marks the row expired", async () => {
     await queueExport("exp-old", "pack", "flashcard-cardio-ecg");
     await buildApkgExport(env as any, "exp-old", NOW);
