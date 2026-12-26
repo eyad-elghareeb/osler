@@ -114,6 +114,28 @@ describe("sessionItemDeltas", () => {
     expect(q2.bucket).toBe(5);
   });
 
+  it("reads the composite questionTimes keys the client actually stamps", () => {
+    // qbank-studio stamps `${sourceUid}|${id}` (questionTimeKey); reading
+    // only the bare id dropped every current session's ms while attempts
+    // still counted.
+    const deltas = sessionItemDeltas(
+      session({ questionTimes: { "pack-1|q1": 20_000, "pack-1|q2": 90_000 } }),
+      keys(),
+    );
+    expect(deltas.map((d) => d.ms)).toEqual([20_000, 90_000]);
+    const counters = sessionItemCounters(deltas);
+    expect(counters.map((c) => [c.msSum, c.msCount])).toEqual([[20_000, 1], [90_000, 1]]);
+    expect(counters.every((c) => c.timeBucket != null)).toBe(true);
+  });
+
+  it("keeps the legacy bare key as fallback, composite winning when both exist", () => {
+    const deltas = sessionItemDeltas(
+      session({ questionTimes: { q1: 11_000, "pack-1|q1": 20_000, q2: 90_000 } }),
+      keys(),
+    );
+    expect(deltas.map((d) => d.ms)).toEqual([20_000, 90_000]);
+  });
+
   it("treats an unanswered item as a skip and grades multi-select exactly", () => {
     const deltas = sessionItemDeltas(
       session({
