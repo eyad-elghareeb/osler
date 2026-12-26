@@ -434,7 +434,7 @@ export const contentApi = {
       // Truncated listing with nothing converging never improves by
       // re-running (same head every time): stop instead of 200 runs.
       if (r.backfilled === 0 && r.manifestListingTruncated && !r.manifestPartial && !r.nextCursor) break;
-      if (r.backfilled === 0 && !r.manifestPartial) stalled += 1;
+      if (r.backfilled === 0 && !r.manifestPartial && r.nextCursor === cursor) stalled += 1;
       else stalled = 0;
       cursor = r.nextCursor;
       opts?.onProgress?.({ runs: runs + 1, backfilled, complete: r.complete });

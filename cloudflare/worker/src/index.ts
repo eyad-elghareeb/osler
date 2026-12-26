@@ -809,17 +809,19 @@ async function issueSession(user: UserRow, env: Env, userAgent?: string | null) 
     INSERT INTO sessions (id, user_id, active_cohort_id, token_hash, expires_at, created_at, user_agent, last_seen_at)
     SELECT ?, ?, ?, ?, ?, ?, ?, ?
     WHERE (SELECT COUNT(*) FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?) < ?
-  `).bind(sessionId, user.id, scope.cohortId, tokenHash, expiresAt, now(), ua, now(), user.id, now(), MAX_SESSIONS_PER_USER).run();
+      AND NOT EXISTS (SELECT 1 FROM account_deletion_intents d WHERE d.user_id = ?)
+  `).bind(sessionId, user.id, scope.cohortId, tokenHash, expiresAt, now(), ua, now(), user.id, now(), MAX_SESSIONS_PER_USER, user.id).run();
   if ((result.meta?.rows_written ?? 1) === 0) {
     // The cap evicts the user's oldest session. Read it first so its socket can
     // be closed: a device pushed out by a sixth login must not keep receiving
     // pokes. Awaited rather than handed to waitUntil because issueSession has no
     // request context — one hub RPC, on the rare login that hits the cap.
     const evicted = await env.DB.prepare("SELECT id FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at ASC LIMIT 1").bind(user.id, now()).first<{ id: string }>();
-    await env.DB.batch([
+    const evictResults = await env.DB.batch([
       env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id IN (SELECT id FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at ASC LIMIT 1)").bind(now(), user.id, now()),
-      env.DB.prepare("INSERT INTO sessions (id, user_id, active_cohort_id, token_hash, expires_at, created_at, user_agent, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(sessionId, user.id, scope.cohortId, tokenHash, expiresAt, now(), ua, now()),
+      env.DB.prepare("INSERT INTO sessions (id, user_id, active_cohort_id, token_hash, expires_at, created_at, user_agent, last_seen_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM account_deletion_intents d WHERE d.user_id = ?)").bind(sessionId, user.id, scope.cohortId, tokenHash, expiresAt, now(), ua, now(), user.id),
     ]);
+    if (Number((evictResults[1] as any)?.meta?.changes ?? 0) === 0) throw new SessionScopeRefused();
     if (evicted?.id) await closeRealtimeSocketsNow(env, user.id, { sessionId: evicted.id });
   }
   return { token, expiresAt, user: publicUser(user) };
@@ -876,8 +878,9 @@ async function refreshSession(request: Request, env: Env): Promise<{ token: stri
   } catch (err) {
     // Compensation: don't strand the user with no usable session if issuance
     // fails after the CAS spend.
-    await env.DB.prepare("UPDATE sessions SET revoked_at = NULL WHERE id = ? AND revoked_at = ?")
-      .bind(claims.sid, spentAt).run().catch(() => {});
+    await env.DB.prepare("UPDATE sessions SET revoked_at = NULL WHERE id = ? AND revoked_at = ? AND NOT EXISTS (SELECT 1 FROM account_deletion_intents d WHERE d.user_id = ?)")
+      .bind(claims.sid, spentAt, claims.sub).run().catch(() => {});
+    if (err instanceof SessionScopeRefused) return null;
     throw err;
   }
 }
@@ -908,10 +911,11 @@ async function issueRefreshToken(env: Env, userId: string, sessionId: string | n
   }
   batch.push(
     env.DB.prepare(
-      "INSERT INTO refresh_tokens (id, user_id, token_hash, session_id, expires_at, created_at, revoked_at, user_agent, last_used_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)"
-    ).bind(id(), userId, await sha256(refreshToken), sessionId, refreshExpiresAt, now(), ua, now())
+      "INSERT INTO refresh_tokens (id, user_id, token_hash, session_id, expires_at, created_at, revoked_at, user_agent, last_used_at) SELECT ?, ?, ?, ?, ?, ?, NULL, ?, ? WHERE NOT EXISTS (SELECT 1 FROM account_deletion_intents d WHERE d.user_id = ?)"
+    ).bind(id(), userId, await sha256(refreshToken), sessionId, refreshExpiresAt, now(), ua, now(), userId)
   );
-  await env.DB.batch(batch);
+  const batchResults = await env.DB.batch(batch);
+  if (Number((batchResults[batchResults.length - 1] as any)?.meta?.changes ?? 0) === 0) throw new SessionScopeRefused();
   return { refreshToken, refreshExpiresAt };
 }
 
@@ -958,7 +962,7 @@ async function rotateViaRefreshToken(refreshToken: string, env: Env, userAgent?:
   // (the driver's object keeps only one), which would revoke nothing and
   // 401 every rotation. Caught by the local lifecycle test.
   const row = await env.DB.prepare(
-    "SELECT rt.id AS token_id, u.* FROM refresh_tokens rt JOIN users u ON u.id = rt.user_id WHERE rt.token_hash = ? AND rt.revoked_at IS NULL AND rt.expires_at > ? AND rt.last_used_at > ?"
+    "SELECT rt.id AS token_id, u.* FROM refresh_tokens rt JOIN users u ON u.id = rt.user_id WHERE rt.token_hash = ? AND rt.revoked_at IS NULL AND rt.expires_at > ? AND rt.last_used_at > ? AND NOT EXISTS (SELECT 1 FROM account_deletion_intents d WHERE d.user_id = u.id)"
   ).bind(await sha256(refreshToken), now(), now() - REFRESH_TOKEN_TTL_MS).first<Record<string, unknown> & { token_id: string }>();
   if (!row) return null;
   const { token_id: tokenId, ...userFields } = row;
@@ -968,7 +972,12 @@ async function rotateViaRefreshToken(refreshToken: string, env: Env, userAgent?:
   const spent = await env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
     .bind(now(), tokenId).run();
   if ((spent.meta?.changes ?? 0) === 0) return null;
-  return issueSessionWithRefresh(userFields as unknown as UserRow, env, userAgent);
+  try {
+    return await issueSessionWithRefresh(userFields as unknown as UserRow, env, userAgent);
+  } catch (err) {
+    if (err instanceof SessionScopeRefused) return null;
+    throw err;
+  }
 }
 
 /**

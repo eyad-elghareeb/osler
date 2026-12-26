@@ -18,7 +18,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./env";
-import { bumpDailyCounters } from "./shared/daily";
+import { AI_AGG_VOICE_COUNTER, bumpDailyCounters } from "./shared/daily";
 import {
   readClientFrame,
   voiceCounters,
@@ -367,7 +367,7 @@ export class VoiceRelay extends DurableObject<Env> {
             ...(priorMs > 0 ? [] : [[counters.calls, 1] as const]),
             [counters.micros, finalMicros - priorMicros] as const,
             ...(state.funding === "instance"
-              ? [["ai_agg_voice_micros_inst", finalMicros - priorMicros] as const]
+              ? [[AI_AGG_VOICE_COUNTER, finalMicros - priorMicros] as const]
               : []),
             [counters.ms, finalMs - priorMs] as const,
           ]);
