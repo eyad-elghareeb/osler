@@ -603,15 +603,27 @@ export async function runPushCron(
   // claim failures/dropped events — reading 250 rows hourly against a
   // 25-send budget was pure rows-read waste.
   const pendingLimit = Math.min(250, budget + 25);
+  // Zero-cost events (claim lost, dropped, zero recipients) consume no
+  // budget: a window full of them must not end the run with budget unspent
+  // and real events behind. Refetch excluding what this run already saw,
+  // bounded passes so a pathological queue still terminates.
+  const seenEventKeys = new Set<string>();
+  let runStopped = false;
+  for (let pass = 0; pass < 4 && budget > 0 && !runStopped; pass += 1) {
+  const seen = [...seenEventKeys];
   const pending = await env.DB.prepare(
     `SELECT event_key, kind, title, body, navigate, cohort_id, user_id, fanout_cursor, fanout_attempts
      FROM push_events
      WHERE sent_at IS NULL AND created_at <= ?
        AND (claimed_at IS NULL OR claimed_at <= ?)
+       ${seen.length ? `AND event_key NOT IN (${seen.map(() => "?").join(", ")})` : ""}
      ORDER BY created_at ASC, event_key ASC LIMIT ?`,
-  ).bind(now(), now() - FANOUT_LEASE_MS, pendingLimit).all<PendingEvent>().catch(() => null);
+  ).bind(now(), now() - FANOUT_LEASE_MS, ...seen, pendingLimit).all<PendingEvent>().catch(() => null);
+  const pendingRows = pending?.results ?? [];
+  if (!pendingRows.length) break;
 
-  for (const event of pending?.results ?? []) {
+  for (const event of pendingRows) {
+    seenEventKeys.add(event.event_key);
     if (budget <= 0) break;
     // Lease, do not claim-as-sent: sent_at is stamped only after
     // the last page, so a dead invocation loses nobody.
@@ -700,7 +712,9 @@ export async function runPushCron(
         "UPDATE push_events SET claimed_at = NULL, claim_token = NULL WHERE event_key = ? AND claim_token = ? AND sent_at IS NULL",
       ).bind(event.event_key, token).run().catch(() => {});
     }
-    if (stopped) break;
+    if (stopped) { runStopped = true; break; }
+  }
+  if (pendingRows.length < pendingLimit) break;
   }
   return { events, reminders };
 }

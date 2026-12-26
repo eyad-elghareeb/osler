@@ -18,7 +18,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./env";
-import { bumpDailyCounter } from "./shared/daily";
+import { bumpDailyCounters } from "./shared/daily";
 import {
   readClientFrame,
   voiceCounters,
@@ -361,10 +361,15 @@ export class VoiceRelay extends DurableObject<Env> {
         if ((claimed.meta?.changes ?? 0) === 0) continue; // provisional landed mid-claim; re-read and settle delta
         if (finalMs > 0) {
           const counters = voiceCounters(state.funding, state.userId);
-          await Promise.all([
-            ...(priorMs > 0 ? [] : [bumpDailyCounter(this.env, counters.calls, 1)]),
-            bumpDailyCounter(this.env, counters.micros, finalMicros - priorMicros),
-            bumpDailyCounter(this.env, counters.ms, finalMs - priorMs),
+          // One batch: per-user and aggregate counters land together or
+          // not at all, so they can never diverge on partial failure.
+          await bumpDailyCounters(this.env, [
+            ...(priorMs > 0 ? [] : [[counters.calls, 1] as const]),
+            [counters.micros, finalMicros - priorMicros] as const,
+            ...(state.funding === "instance"
+              ? [["ai_agg_voice_micros_inst", finalMicros - priorMicros] as const]
+              : []),
+            [counters.ms, finalMs - priorMs] as const,
           ]);
         }
         break;

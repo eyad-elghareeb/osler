@@ -245,6 +245,9 @@ export function FloatingArticleModal({
   React.useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (e.defaultPrevented) return;
+        const modal = document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]');
+        if (modal) return; // stacked modal (mermaid/lightbox/exit) owns Escape
         if (showSidebar) { setShowSidebar(false); return; }
         if (hlCtrl.highlightMode) { hlCtrl.setHighlightMode(false); return; }
         onClose();

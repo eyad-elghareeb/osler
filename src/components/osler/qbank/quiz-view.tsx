@@ -52,7 +52,7 @@ import { WrittenEngineView, WrittenEvaluationPanel } from "./written-engine";
 import { usePinnedBottomBar } from "@/hooks/use-pinned-bottom-bar";
 import { OsceEngineView } from "./osce-engine-view";
 import { ReportTicketDialog } from "@/components/osler/report-ticket-dialog";
-import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
+import { WalkthroughDialog, isWalkthroughCompleted, markWalkthroughCompleted } from "@/components/osler/walkthrough";
 import { ArticlePickerDialog, RelatedArticlesStrip } from "./article-picker";
 import { relatedArticlesFor } from "@/lib/osler/related-articles";
 
@@ -393,7 +393,7 @@ export function QuizView({
   // header pause button is reachable mid-tour) and then spotlights inert
   // targets over the lock. Close it on pause; skip marks it completed.
   React.useEffect(() => {
-    if (isPausedOrLocked) setWalkthroughOpen(false);
+    if (isPausedOrLocked) { setWalkthroughOpen(false); markWalkthroughCompleted("qbank-session"); }
   }, [isPausedOrLocked]);
   const bindings = useShortcutBindings();
 
@@ -1301,9 +1301,16 @@ export function QuizView({
       const actionId = matchSingleChordBinding(e, bindings, "qbank");
       // Parent exit/finish dialog first: nothing answers behind it.
       if (parentDialogOpen) return;
-      // Paused before the surface gate: with a panel open the surface gate
-      // used to reject the pause shortcut, and the paused branch then
-      // swallowed the panel toggle — no keyboard path to resume at all.
+      // Modal surfaces and help outrank pause: resume must not fire behind
+      // an aria-modal overlay (their own toggle/Escape closes them first,
+      // so this cannot strand keyboard resume). Paused outranks panel
+      // toggles below: with a panel open the surface gate used to reject
+      // the pause shortcut and the paused branch swallowed the toggle.
+      if ((toolsOpen || reportOpen || articlePickerOpen || walkthroughOpen)) return;
+      if (showShortcuts) {
+        if (actionId === "qbank.shortcutsHelp") { e.preventDefault(); setShowShortcuts(false); }
+        return;
+      }
       if (isPausedOrLocked && !readonly) {
         if (actionId === "qbank.pause") {
           if (e.key === " " && (e.target as HTMLElement)?.closest?.("button, a, [role='button'], [role='radio'], [role='tab']")) return;
@@ -1318,9 +1325,7 @@ export function QuizView({
       // (tools/report/article/walkthrough) outrank panel toggles: a report
       // dialog over an open notes panel must not let the notes toggle act
       // behind the modal.
-      const surfaceToggle = (toolsOpen || reportOpen || articlePickerOpen || walkthroughOpen) ? null
-        : showShortcuts ? "qbank.shortcutsHelp"
-        : calculatorOpen ? "qbank.calculator"
+      const surfaceToggle = calculatorOpen ? "qbank.calculator"
         : labValuesOpen ? "qbank.labValues"
         : quizSettingsOpen ? "qbank.quizSettings"
         : aiAssistantOpen ? "qbank.aiAssistant"

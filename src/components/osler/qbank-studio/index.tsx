@@ -1979,7 +1979,7 @@ export function QBankStudio({
           aiAssistantOpen={aiAssistantOpen}
           quizSettingsOpen={quizSettingsOpen}
           notesOpen={notesOpen}
-          parentDialogOpen={exitConfirmOpen || finishConfirmOpen}
+          parentDialogOpen={exitConfirmOpen || finishConfirmOpen || articleModalId != null}
           navOpenMobile={navOpenMobile}
           articleTree={articleTree ?? []}
           articlesLoading={articleTree === null}
