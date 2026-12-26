@@ -414,5 +414,50 @@ export const accountSpec = {
         return "hub lists the shipped videos, ?video= opens the right one with its chapters";
       },
     },
+    {
+      name: "today's plan slices sum to the session it offers",
+      covers: ["/plan"],
+      route: "/plan",
+      async run({ page }) {
+        // The plan's promise is arithmetic: the due, weak and new slices it
+        // offers must add up to the session total in its heading, and a
+        // slice of zero must not offer a live start button. Asserting the
+        // rendered numbers against each other catches a tile or button
+        // wired to the wrong field, which a render-only check cannot.
+        await page.goto(`${BASE}/plan/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        const deadline = Date.now() + 20_000;
+        let body = "";
+        while (Date.now() < deadline) {
+          body = await text(page);
+          if (/today's session/i.test(body)) break;
+          await page.waitForTimeout(400);
+        }
+        const total = body.match(/today's session\s*·\s*(\d+)\s+items/i);
+        if (!total) throw new Error(`the plan shows no session total: ${body.slice(0, 240)}`);
+        const slices = [
+          [/open due reviews \((\d+)\)/i, "due"],
+          [/open qbank tracker \((\d+)\)/i, "weak"],
+          [/open library \((\d+)\)/i, "new"],
+        ].map(([pattern, label]) => {
+          const found = body.match(pattern);
+          if (!found) throw new Error(`the plan shows no ${label} slice button: ${body.slice(0, 240)}`);
+          return { label, count: Number(found[1]) };
+        });
+        const sum = slices.reduce((acc, slice) => acc + slice.count, 0);
+        if (sum !== Number(total[1])) {
+          throw new Error(
+            `the plan slices (${slices.map((s) => `${s.label} ${s.count}`).join(", ")}) sum to ${sum}, not the ${total[1]} items in its heading`,
+          );
+        }
+        for (const slice of slices) {
+          const button = page.getByRole("button", { name: new RegExp(`\\(${slice.count}\\)$`) }).first();
+          const disabled = await button.isDisabled().catch(() => null);
+          if (disabled !== null && disabled !== (slice.count === 0)) {
+            throw new Error(`the ${slice.label} start button is ${disabled ? "disabled" : "enabled"} for a slice of ${slice.count}`);
+          }
+        }
+        return `slices sum to the ${total[1]}-item session, zero slices offer no live button`;
+      },
+    },
   ],
 };
