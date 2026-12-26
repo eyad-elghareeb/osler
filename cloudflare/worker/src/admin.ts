@@ -31,7 +31,7 @@ import { batchBackupKey, planUndo, type BatchItemFacts, undoCategories } from ".
 import { DRY_RUN_ITEM_LIMIT, dryRunContent, dryRunVerdict, stagedRelative, type StagedFacts } from "./content-pipeline";
 import { contentServeDecision } from "./content-serve";
 import { validateContent } from "./content-validation";
-import { decryptField, hmac, id, now, passwordHash } from "./core";
+import { decryptField, hmac, id, now, passwordHash, safeDecodePathSegment } from "./core";
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
 import { telemetryDb } from "./d1";
 import { emailProviderName, emailProviderReady, sendEmail, testEmail } from "./email";
@@ -433,7 +433,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     }
     const semesterCreate = path.match(/^\/v1\/admin\/cohorts\/([^/]+)\/semesters$/);
     if (request.method === "POST" && semesterCreate) {
-      const cohortId = normalizeCohortId(decodeURIComponent(semesterCreate[1]));
+      const cohortId = normalizeCohortId(safeDecodePathSegment(semesterCreate[1]));
       if (!cohortId || !actor.canManageBatch(cohortId)) return forbidden();
       if (!cohortId || cohortId === SHARED_COHORT) return json({ error: "No such cohort", code: "cohort_unknown" }, 404, origin, log);
       const cohort = await env.DB.prepare("SELECT id, status FROM cohorts WHERE id = ?").bind(cohortId).first<{ id: string; status: string }>().catch(() => null);
@@ -473,7 +473,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     };
     const cohortPatch = path.match(/^\/v1\/admin\/cohorts\/([^/]+)$/);
     if (request.method === "PATCH" && cohortPatch) {
-      const cohortId = normalizeCohortId(decodeURIComponent(cohortPatch[1]));
+      const cohortId = normalizeCohortId(safeDecodePathSegment(cohortPatch[1]));
       // A batch_admin edits their own batch's label/flags; archiving a batch
       // (status) stays an instance act.
       if (!cohortId || !actor.canManageBatch(cohortId)) return forbidden();
@@ -490,7 +490,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     }
     const semesterPatch = path.match(/^\/v1\/admin\/semesters\/([^/]+)$/);
     if (request.method === "PATCH" && semesterPatch) {
-      const semesterId = normalizeSemesterId(decodeURIComponent(semesterPatch[1]));
+      const semesterId = normalizeSemesterId(safeDecodePathSegment(semesterPatch[1]));
       if (!semesterId) return json({ error: "No such semester", code: "semester_unknown" }, 404, origin, log);
       const existing = await env.DB.prepare("SELECT id, cohort_id FROM semesters WHERE id = ?").bind(semesterId).first<{ id: string; cohort_id: string }>().catch(() => null);
       if (!existing) return json({ error: "No such semester", code: "semester_unknown" }, 404, origin, log);
@@ -596,7 +596,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     }
     const revokeMatch = path.match(/^\/v1\/admin\/staff-grants\/([^/]+)$/);
     if (request.method === "DELETE" && revokeMatch) {
-      const grantId = decodeURIComponent(revokeMatch[1]);
+      const grantId = safeDecodePathSegment(revokeMatch[1]);
       const row = await env.DB.prepare("SELECT * FROM staff_grants WHERE id = ? AND revoked_at IS NULL").bind(grantId)
         .first<{ id: string; user_id: string; cohort_id: string | null; role: string }>().catch(() => null);
       if (!row) return json({ error: "No such grant", code: "grant_unknown" }, 404, origin, log);
@@ -1108,7 +1108,7 @@ function parseAuditDetail(raw: unknown): unknown {
     const ticketPatch = path.match(/^\/v1\/admin\/tickets\/([^/]+)$/);
     const ticketThread = path.match(/^\/v1\/admin\/tickets\/([^/]+)\/thread$/);
     if (request.method === "GET" && ticketThread) {
-      const tid = decodeURIComponent(ticketThread[1]);
+      const tid = safeDecodePathSegment(ticketThread[1]);
       const rows = await env.DB.prepare(
         "SELECT * FROM support_tickets WHERE (thread_id = ? OR id = ?) AND deleted_at IS NULL ORDER BY created_at ASC"
       ).bind(tid, tid).all();
@@ -1122,7 +1122,7 @@ function parseAuditDetail(raw: unknown): unknown {
       const status = typeof body.status === "string" && TICKET_STATUSES.has(body.status) ? body.status : null;
       const reply = body.reply === null || body.reply === undefined ? null : typeof body.reply === "string" ? body.reply.trim().slice(0, 2000) || null : undefined;
       if (!status && reply === undefined) return json({ error: "Nothing to update" }, 400, origin, log);
-      const tid = decodeURIComponent(ticketPatch[1]);
+      const tid = safeDecodePathSegment(ticketPatch[1]);
       const existing = await env.DB.prepare("SELECT * FROM support_tickets WHERE id = ?").bind(tid).first<any>();
       if (!existing || existing.deleted_at) return json({ error: "Ticket not found" }, 404, origin, log);
       if (expectedVersion !== Number(existing.version ?? 1)) {
@@ -1154,7 +1154,7 @@ function parseAuditDetail(raw: unknown): unknown {
     }
     if (request.method === "DELETE" && ticketPatch) {
       // Only resolved tickets may be deleted — an open report is actionable.
-      const tid = decodeURIComponent(ticketPatch[1]);
+      const tid = safeDecodePathSegment(ticketPatch[1]);
       const existing = await env.DB.prepare("SELECT status, thread_id, deleted_at FROM support_tickets WHERE id = ?").bind(tid).first<{ status: string; thread_id: string | null; deleted_at: number | null }>();
       if (!existing || existing.deleted_at) return json({ error: "Ticket not found" }, 404, origin, log);
       const existingThreadId = existing.thread_id ?? tid;
@@ -4343,7 +4343,7 @@ function parseAuditDetail(raw: unknown): unknown {
     // Two spellings, one decision: the Access queue's
     // `{ id, decision }` body, and the panel's per-request
     // `/semester-requests/<id>/approve|reject`.
-    const requestId = semesterDecideAlias ? decodeURIComponent(semesterDecideAlias[1]) : typeof body?.id === "string" ? body.id : "";
+    const requestId = semesterDecideAlias ? safeDecodePathSegment(semesterDecideAlias[1]) : typeof body?.id === "string" ? body.id : "";
     const decision = semesterDecideAlias ? (semesterDecideAlias[2] as "approve" | "reject")
       : body?.decision === "approve" ? "approve"
       : body?.decision === "reject" || body?.decision === "deny" ? "reject"

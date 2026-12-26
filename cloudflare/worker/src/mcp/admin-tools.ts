@@ -143,7 +143,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
       const binds: unknown[] = [];
       const q = typeof args?.q === "string" ? args.q.trim() : "";
       if (q) {
-        where.push("(username LIKE ? OR display_name LIKE ? OR email LIKE ?)");
+        where.push("(username LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\')");
         const like = `%${q.replace(/[%_\\]/g, (c: string) => `\\${c}`)}%`;
         binds.push(like, like, like);
       }

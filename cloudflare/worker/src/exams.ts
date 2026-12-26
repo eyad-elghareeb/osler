@@ -1,5 +1,6 @@
 import { adminCohortScope } from "./admin-cohort";
 import { pathUnder } from "./shared/path";
+import { safeDecodePathSegment } from "./core";
 // Osler Cloud Worker — Exam mode (v2).
 //
 // Exams are scheduled events around a content_object with
@@ -2922,7 +2923,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
    *  Moves are validated against cycles and the depth cap. */
   const folderIdPathMatch = path.match(/^\/v1\/admin\/exams\/folders\/([^/]+)$/);
   if (folderIdPathMatch && (request.method === "PATCH" || request.method === "DELETE")) {
-    const folderId = decodeURIComponent(folderIdPathMatch[1]);
+    const folderId = safeDecodePathSegment(folderIdPathMatch[1]);
     const db = examDb(env);
     const folder = await db.prepare("SELECT * FROM exam_folders WHERE id = ?").bind(folderId).first<any>();
     if (!folder) return json({ error: "Folder not found" }, 404, origin, log);

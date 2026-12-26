@@ -38,6 +38,7 @@
 import type { Env } from "./env";
 import { now } from "./core";
 import { workerOpBudget } from "./worker-plan";
+import { planLimits } from "./plan-limits";
 
 export interface PushSubscriptionRow {
   id: string;
@@ -613,16 +614,23 @@ export async function runPushCron(
   // hourly runs to reach — but an abandoned lease ages out too.
   const { sends, ceiling } = fanoutBudget(env);
   const ledger: PushLedger = { used: 3, ceiling };
+  // Bounded like every other retention sweep (pruneRowsPerRun per run):
+  // these three statements used to touch every matching row at once, so
+  // a backlog built up while the gate was closed billed the whole table
+  // in the first hourly pass. The remainder drains over successive runs;
+  // a stale row surviving one more hour is never sent either way, since
+  // the fan-out below re-checks age through these same windows.
+  const pruneLimit = planLimits().pruneRowsPerRun;
   await env.DB.prepare(
-    "UPDATE push_events SET sent_at = ?, claimed_at = NULL, claim_token = NULL WHERE sent_at IS NULL AND created_at < ? AND (claimed_at IS NULL OR claimed_at < ?)",
-  ).bind(stamp, stamp - 48 * 3600 * 1000, stamp - FANOUT_LEASE_MS).run().catch(() => {});
+    "UPDATE push_events SET sent_at = ?, claimed_at = NULL, claim_token = NULL WHERE event_key IN (SELECT event_key FROM push_events WHERE sent_at IS NULL AND created_at < ? AND (claimed_at IS NULL OR claimed_at < ?) LIMIT ?)",
+  ).bind(stamp, stamp - 48 * 3600 * 1000, stamp - FANOUT_LEASE_MS, pruneLimit).run().catch(() => {});
   // A review reminder is a chosen-time nudge: six hours late it is noise
   // (and may collide with tomorrow's), so it expires faster than content.
   await env.DB.prepare(
-    "UPDATE push_events SET sent_at = ?, claimed_at = NULL, claim_token = NULL WHERE sent_at IS NULL AND kind = 'review' AND created_at < ? AND (claimed_at IS NULL OR claimed_at < ?)",
-  ).bind(stamp, stamp - 6 * 3600 * 1000, stamp - FANOUT_LEASE_MS).run().catch(() => {});
-  await env.DB.prepare("DELETE FROM push_events WHERE sent_at IS NOT NULL AND sent_at < ?")
-    .bind(stamp - 30 * 24 * 3600 * 1000).run().catch(() => {});
+    "UPDATE push_events SET sent_at = ?, claimed_at = NULL, claim_token = NULL WHERE event_key IN (SELECT event_key FROM push_events WHERE sent_at IS NULL AND kind = 'review' AND created_at < ? AND (claimed_at IS NULL OR claimed_at < ?) LIMIT ?)",
+  ).bind(stamp, stamp - 6 * 3600 * 1000, stamp - FANOUT_LEASE_MS, pruneLimit).run().catch(() => {});
+  await env.DB.prepare("DELETE FROM push_events WHERE event_key IN (SELECT event_key FROM push_events WHERE sent_at IS NOT NULL AND sent_at < ? LIMIT ?)")
+    .bind(stamp - 30 * 24 * 3600 * 1000, pruneLimit).run().catch(() => {});
   if (!gateOpen) return { events: 0, reminders: 0 };
   let budget = sends;
   if (budget <= 0) return { events: 0, reminders: 0 };
@@ -643,14 +651,21 @@ export async function runPushCron(
   for (let pass = 0; pass < 4 && budget > 0 && !runStopped; pass += 1) {
   if (remaining(ledger) < 7) break;
   ledger.used += 1;
+  // Age guard in the WHERE, not just the cleanup above: the cleanup is
+  // bounded per run now, so a stale backlog can outlive it — and an
+  // event that never started (no cursor) past its window must still
+  // never send. A started event (cursor saved) resumes however old it
+  // is; a large cohort legitimately takes several runs to reach.
   const pending: { results?: Array<PendingEvent & { created_at: number }> } | null = await env.DB.prepare(
     `SELECT event_key, kind, title, body, navigate, cohort_id, user_id, fanout_cursor, fanout_attempts, created_at
      FROM push_events
      WHERE sent_at IS NULL AND created_at <= ?
        AND (claimed_at IS NULL OR claimed_at <= ?)
+       AND ((fanout_cursor IS NOT NULL AND fanout_cursor <> '')
+         OR (created_at > ? AND (kind <> 'review' OR created_at > ?)))
        ${keyset ? "AND ((kind = 'review') > ? OR ((kind = 'review') = ? AND (created_at > ? OR (created_at = ? AND event_key > ?))))" : ""}
      ORDER BY (kind = 'review') ASC, created_at ASC, event_key ASC LIMIT ?`,
-  ).bind(now(), now() - FANOUT_LEASE_MS, ...(keyset ? [keyset.review, keyset.review, keyset.createdAt, keyset.createdAt, keyset.eventKey] : []), pendingLimit).all<PendingEvent & { created_at: number }>().catch(() => null);
+  ).bind(now(), now() - FANOUT_LEASE_MS, now() - 48 * 3600 * 1000, now() - 6 * 3600 * 1000, ...(keyset ? [keyset.review, keyset.review, keyset.createdAt, keyset.createdAt, keyset.eventKey] : []), pendingLimit).all<PendingEvent & { created_at: number }>().catch(() => null);
   const pendingRows: Array<PendingEvent & { created_at: number }> = pending?.results ?? [];
   if (!pendingRows.length) break;
 

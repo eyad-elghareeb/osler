@@ -27,6 +27,7 @@ import { coalesce } from "./caching";
 import { planLimits } from "./plan-limits";
 import { bumpDailyCounter, dailyWriteCountOk } from "./shared/daily";
 import { pathUnder } from "./shared/path";
+import { escapeLike } from "./backfill-scope";
 import { EMPTY_BILLING, normalizePackId, readEntitlementsForUser, resolveAccess, type BillingSettings } from "./entitlements";
 
 export interface QuestionBankRow {
@@ -937,8 +938,12 @@ async function questions(ctx: QuestionBankCtx, id: string, questionId: string | 
     const where: string[] = [];
     const binds: unknown[] = [];
     if (q) {
-      where.push("stem LIKE ?");
-      binds.push(`%${q}%`);
+      // Literal substring, not a pattern: an unescaped %/_ in the search
+      // was a wildcard, so "100%" matched every 100… stem and a bare "%"
+      // enumerated the bank. escapeLike + ESCAPE, as the registry
+      // searches already do.
+      where.push("stem LIKE ? ESCAPE '\\'");
+      binds.push(`%${escapeLike(q)}%`);
     }
     if (status && QUESTION_BANK_STATUSES.includes(status as any)) {
       where.push("status = ?");
