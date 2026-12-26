@@ -92,6 +92,28 @@ describe("segmented sync kinds", () => {
     expect(Object.keys(mergedRecords).length).toBe(Object.keys(big).length + 1);
   });
 
+  it("deletes gapped and malformed zombie rows on the next push, keeping their records", async () => {
+    await ensureTables();
+    // A zombie layout the contiguous-count cleanup could never remove:
+    // notes:3 with no notes:1/notes:2, plus a malformed sibling. The read
+    // predicate serves both, so their records are part of the document —
+    // the re-pack must fold them into the plain row and delete the rows by
+    // their actual names, or they resurrect on every pull forever.
+    const seed = async (kind: string, records: Record<string, unknown>) => {
+      const payload = JSON.stringify(records);
+      await env.DB.prepare(
+        "INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) VALUES (?, ?, ?, 0, ?, ?, 1)",
+      ).bind(userId, kind, payload, payload.length, Object.keys(records).length).run();
+    };
+    await seed("notes", { n0: { id: "n0", title: "plain", body: "short", updatedAt: 1 } });
+    await seed("notes:3", { z1: { id: "z1", title: "zombie", body: "short", updatedAt: 1 } });
+    await seed("notes:abc", { z2: { id: "z2", title: "malformed", body: "short", updatedAt: 1 } });
+    await push("notes", { n1: { id: "n1", title: "new", body: "short", updatedAt: Date.now() } });
+    expect(await rows("notes")).toEqual(["notes"]);
+    const records = (await getDocument(env as any, user, "notes")).records as Record<string, unknown>;
+    expect(Object.keys(records).sort()).toEqual(["n0", "n1", "z1", "z2"]);
+  });
+
   it("returns to the plain row when the document shrinks again, leaving no stale segment", async () => {
     await ensureTables();
     await push("notes", notesOf(2_100_000));
