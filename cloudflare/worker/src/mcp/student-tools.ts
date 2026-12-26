@@ -29,6 +29,7 @@ import { searchContent } from "../search-index";
 import { blockedPacksFor, filterManifestTree, packAccessFor, type ContentReader } from "../pack-access";
 import { DEFAULT_COHORT } from "../tenant";
 import { billingSettings } from "../worker-plan";
+import { parseBooleanFlag } from "../core";
 import { ToolError, type McpCtx, type ToolDef } from "./tools";
 
 const str = (description: string) => ({ type: "string", description });
@@ -1236,7 +1237,10 @@ export const STUDENT_TOOLS: ToolDef[] = [
       // actually attempted in the app. Without this the tool is an answer-key
       // feed for any published pack, which is wrong whether or not it is sold.
       const staff = ctx.scope === "admin" || ctx.scope === "content_admin";
-      let reveal = !!args.reveal;
+      // Truthiness revealed answers for reveal: "false".
+      const revealFlag = parseBooleanFlag(args.reveal, false);
+      if (revealFlag === null) throw new ToolError("reveal must be a boolean");
+      let reveal = revealFlag;
       let revealWithheld: string | undefined;
       if (reveal && !staff && !(await hasAttemptedPack(ctx, cat, packPath))) {
         reveal = false;

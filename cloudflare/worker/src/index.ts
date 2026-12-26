@@ -197,7 +197,7 @@ import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type Vital
 import { validGatewayBaseUrl, validWebhookUrl } from "./webhook-url";
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex, syncDraftFromLive } from "./publish-guard";
-import { fanOut, isPushEndpoint, pushConfigured, pushCopy } from "./push";
+import { fanOut, isPushEndpoint, parsePushPreferenceFlags, pushConfigured, pushCopy } from "./push";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
 import { measureR2Bytes } from "./r2-size";
 import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong, resolvePublishDestination, assertNoSilentMove, folderNodeTitle, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "./r2-keys";
@@ -4486,10 +4486,9 @@ export default {
         const hasReminder = body.reminderTime !== undefined;
         const reminderTime = typeof body.reminderTime === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(body.reminderTime) ? body.reminderTime : null;
         if (body.reminderTime !== undefined && body.reminderTime !== null && body.reminderTime !== "" && !reminderTime) return json({ error: "Invalid reminder time" }, 400, origin, log);
-        const contentEnabled = body.contentEnabled === undefined ? null : body.contentEnabled === false ? 0 : 1;
-        // Enabling reviews without naming a time keeps the stored time
-        // (the cron still requires one); naming an empty time turns it off.
-        const reviewEnabled = body.reviewEnabled === undefined ? null : body.reviewEnabled && (reminderTime || !hasReminder) ? 1 : 0;
+        const flags = parsePushPreferenceFlags(body, reminderTime, hasReminder);
+        if (!flags.ok) return json({ error: `${flags.field} must be a boolean` }, 400, origin, log);
+        const { contentEnabled, reviewEnabled } = flags;
         const timezone = typeof body.timezone === "string" ? body.timezone.slice(0, 64) : null;
         try { if (timezone) new Intl.DateTimeFormat("en", { timeZone: timezone }); } catch { return json({ error: "Invalid timezone" }, 400, origin, log); }
         const language = body.language === "ar" || body.language === "en" ? body.language : null;

@@ -36,7 +36,7 @@
  */
 
 import type { Env } from "./env";
-import { now } from "./core";
+import { now, parseBooleanFlag } from "./core";
 import { workerOpBudget } from "./worker-plan";
 import { planLimits } from "./plan-limits";
 
@@ -71,6 +71,32 @@ export interface PushEnv {
 
 export function pushConfigured(env: PushEnv): boolean {
   return Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY);
+}
+
+/**
+ * The two preference flags off the wire, as stored 0/1 (null = absent,
+ * keep the stored value — partial updates are the contract). A present
+ * flag that is not a real boolean refuses: contentEnabled used to read
+ * `=== false ? 0 : 1` and reviewEnabled by truthiness, so "false"/0/null
+ * turned content notifications on and "false" turned review reminders
+ * on, answering ok to a student who spelled "off" wrong. Enabling
+ * reviews while naming an empty time still stores off (the cron needs a
+ * time); enabling without naming one keeps the stored time.
+ */
+export function parsePushPreferenceFlags(
+  body: Record<string, unknown>,
+  reminderTime: string | null,
+  hasReminder: boolean,
+): { ok: true; contentEnabled: 0 | 1 | null; reviewEnabled: 0 | 1 | null } | { ok: false; field: string } {
+  const content = body.contentEnabled === undefined ? null : parseBooleanFlag(body.contentEnabled, false);
+  if (content === null && body.contentEnabled !== undefined) return { ok: false, field: "contentEnabled" };
+  const review = body.reviewEnabled === undefined ? null : parseBooleanFlag(body.reviewEnabled, false);
+  if (review === null && body.reviewEnabled !== undefined) return { ok: false, field: "reviewEnabled" };
+  return {
+    ok: true,
+    contentEnabled: content === null ? null : content ? 1 : 0,
+    reviewEnabled: review === null ? null : review && (reminderTime || !hasReminder) ? 1 : 0,
+  };
 }
 
 /** Push services a subscription endpoint may point at. Anything else

@@ -15,6 +15,7 @@
 import { BACKFILL_CATEGORIES } from "../backfill-scope";
 import { FOLDER_ICONS, FOLDER_ICON_GROUPS, isFolderIconName } from "../folder-icons";
 import { ToolError } from "./errors";
+import { parseBooleanFlag } from "../core";
 // Type-only: the registry that owns these types imports this module back, so a
 // value import here is a cycle (and was a live import-time crash).
 import type { McpCtx, ToolDef } from "./tools";
@@ -111,7 +112,9 @@ export const FOLDER_ICON_TOOLS: ToolDef[] = [
           "Assign with set_folder_icon({ category, path, icon }). `path` is the folder inside the category (\"cardiology\" or \"cardiology/ecg\"); empty string is the category root. " +
           "A folder icon replaces the generic folder glyph on folder cards, folder headers and the library's folder list — it is how a folder stops looking like the packs inside it.",
       };
-      if (args?.includeAssignments !== false) {
+      const includeAssignments = parseBooleanFlag(args?.includeAssignments, true);
+      if (includeAssignments === null) throw new ToolError("includeAssignments must be a boolean");
+      if (includeAssignments) {
         result.assignments = assignments;
         result.assignedCount = Object.keys(assignments).length;
       }

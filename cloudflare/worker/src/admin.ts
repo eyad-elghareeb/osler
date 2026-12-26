@@ -3090,7 +3090,8 @@ function parseAuditDetail(raw: unknown): unknown {
       // so an unguarded put here overwrites a live pack's body for students and
       // leaves no record of it. Existing keys are counted and reported instead;
       // replacing them takes an explicit overwrite:true.
-      const overwrite = raw?.overwrite === true;
+      const overwrite = parseBooleanFlag(raw?.overwrite, false);
+      if (overwrite === null) return json({ error: "overwrite must be a boolean" }, 400, origin, log);
       let skippedExisting = 0;
       let overwritten = 0;
       let cursor: string | undefined = typeof raw?.cursor === "string" && raw.cursor ? raw.cursor : undefined;
@@ -3099,7 +3100,9 @@ function parseAuditDetail(raw: unknown): unknown {
       // Abandoning a copy has to be possible: the marker blocks manifest
       // rebuilds for this category, so an operator who gives up on a copy needs
       // a way to say so. It is audited like any other content change.
-      if (raw?.abandon === true) {
+      const abandon = parseBooleanFlag(raw?.abandon, false);
+      if (abandon === null) return json({ error: "abandon must be a boolean" }, 400, origin, log);
+      if (abandon) {
         await env.CONTENT.delete(markerKey);
         await auditLog(env, session.user.id, "copy_prefix_abandon", null, { to: parsed.to, marker: markerKey }, log);
         return json({ ok: true, abandoned: true, to: parsed.to, marker: markerKey }, 200, origin, log);
