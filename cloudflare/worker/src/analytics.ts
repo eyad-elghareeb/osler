@@ -1753,7 +1753,7 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
         })),
       });
     }
-    const limit = Math.max(1, Math.min(500, Number(url.searchParams.get("limit")) || 200));
+    const limit = clampInt(url.searchParams.get("limit"), 200, 500);
     const rows = await telemetryDb(env).prepare(
       "SELECT * FROM question_item_stats WHERE pack_uid = ? ORDER BY attempts DESC LIMIT ?"
     ).bind(pack, limit).all<ItemStatsRow>();

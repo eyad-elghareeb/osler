@@ -24,6 +24,7 @@
 
 import { bankCohortScope, questionBankDb, rowInScope, type CohortScope } from "./question-banks";
 import { pathUnder } from "./shared/path";
+import { clampInt } from "./r2-keys";
 
 export const DECISION_MODEL = "gemini-decision-2";
 export const DECISION_PATH = "/decisions";
@@ -756,7 +757,7 @@ export async function handleQbankAnalysisRoutes(ctx: AnalysisCtx): Promise<Respo
     if (!run) return json({ error: "Run not found" }, 404, origin, log);
     const cls = ctx.url.searchParams.get("class");
     const status = ctx.url.searchParams.get("status");
-    const limit = Math.min(200, Math.max(1, Number(ctx.url.searchParams.get("limit")) || 50));
+    const limit = clampInt(ctx.url.searchParams.get("limit"), 50, 200);
     const cursor = ctx.url.searchParams.get("cursor");
     const where: string[] = ["run_id = ?"];
     const binds: unknown[] = [run.id];

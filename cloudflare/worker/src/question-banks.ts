@@ -28,6 +28,7 @@ import { planLimits } from "./plan-limits";
 import { bumpDailyCounter, dailyWriteCountOk } from "./shared/daily";
 import { pathUnder } from "./shared/path";
 import { escapeLike } from "./backfill-scope";
+import { clampInt } from "./r2-keys";
 import { EMPTY_BILLING, normalizePackId, readEntitlementsForUser, resolveAccess, type BillingSettings } from "./entitlements";
 
 export interface QuestionBankRow {
@@ -931,8 +932,11 @@ async function questions(ctx: QuestionBankCtx, id: string, questionId: string | 
   if (!QUESTION_BANK_TABLE_PATTERN.test(table)) return ctx.json({ error: "This bank's table name is not usable", code: "invalid_table" }, 500, ctx.origin, ctx.log);
 
   if (ctx.request.method === "GET" && !questionId) {
-    const page = Math.max(1, Number(ctx.url.searchParams.get("page") ?? 1) || 1);
-    const limit = Math.min(100, Math.max(1, Number(ctx.url.searchParams.get("limit") ?? 25) || 25));
+    // clampInt, not Math.min/max over Number(): a fractional page or
+    // limit survived that expression into LIMIT/OFFSET, SQLite answered
+    // "datatype mismatch", and this list's catch reported an empty bank.
+    const page = clampInt(ctx.url.searchParams.get("page"), 1, 100000);
+    const limit = clampInt(ctx.url.searchParams.get("limit"), 25, 100);
     const q = (ctx.url.searchParams.get("q") ?? "").trim();
     const status = (ctx.url.searchParams.get("status") ?? "").trim();
     const where: string[] = [];
@@ -1314,8 +1318,11 @@ async function studentQuestions(ctx: QuestionBankCtx, id: string): Promise<Respo
   const resolved = await resolveStudentBank(ctx, id);
   if (resolved instanceof Response) return resolved;
   const { bank, bankDb } = resolved;
-  const page = Math.max(1, Number(ctx.url.searchParams.get("page") ?? 1) || 1);
-  const limit = Math.min(50, Math.max(1, Number(ctx.url.searchParams.get("limit") ?? 20) || 20));
+  // clampInt for the same reason as the admin list: a fractional
+  // page/limit is a datatype mismatch in SQLite, answered here as a
+  // 503 "bank unavailable" for a bank that is fine.
+  const page = clampInt(ctx.url.searchParams.get("page"), 1, 100000);
+  const limit = clampInt(ctx.url.searchParams.get("limit"), 20, 50);
   // Custom-test filters from the topic selector. Repeated params, because
   // chapter and tag names may themselves contain commas. Bounded so a
   // crafted URL cannot turn into an unbounded bind list.
