@@ -55,15 +55,28 @@ export function parseAnnouncementInput(raw: unknown): { ok: true; item: Announce
   if (title.length < 1 || title.length > 200) return { ok: false, code: "invalid_title" };
   if (!bodyMd.trim() || bodyMd.length > MAX_ANNOUNCEMENT_BODY_CHARS) return { ok: false, code: "invalid_body_md" };
   const level: AnnouncementLevel = r.level === "important" || r.level === "exam" ? r.level : "info";
-  const at = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : null);
+  // Absent/null is the one spelling of "no schedule". A present-but-invalid
+  // stamp used to fall through to null too: a scheduled announcement
+  // published immediately, an expiring one never expired, answering ok.
+  const at = (v: unknown): { ok: true; value: number | null } | { ok: false } =>
+    v === undefined || v === null
+      ? { ok: true, value: null }
+      : typeof v === "number" && Number.isInteger(v) && v > 0
+        ? { ok: true, value: v }
+        : { ok: false };
   const publishAt = at(r.publishAt);
+  if (!publishAt.ok) return { ok: false, code: "invalid_publish_at" };
   const expiresAt = at(r.expiresAt);
+  if (!expiresAt.ok) return { ok: false, code: "invalid_expires_at" };
+  // Only a real boolean holds an announcement back: "false"/0 used to
+  // publish, because anything but boolean false counted as publish.
+  if (r.publish !== undefined && typeof r.publish !== "boolean") return { ok: false, code: "invalid_publish" };
   // An expiry before the publish is a typo that produces an announcement nobody
   // ever sees, and it looks like a bug in the reader rather than in the input.
-  if (publishAt !== null && expiresAt !== null && expiresAt <= publishAt) return { ok: false, code: "invalid_window" };
+  if (publishAt.value !== null && expiresAt.value !== null && expiresAt.value <= publishAt.value) return { ok: false, code: "invalid_window" };
   return {
     ok: true,
-    item: { title, bodyMd, level, pinned: r.pinned === true || r.pinned === 1, publishAt, expiresAt, publish: r.publish !== false },
+    item: { title, bodyMd, level, pinned: r.pinned === true || r.pinned === 1, publishAt: publishAt.value, expiresAt: expiresAt.value, publish: r.publish !== false },
   };
 }
 

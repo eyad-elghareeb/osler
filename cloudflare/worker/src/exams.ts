@@ -2717,26 +2717,34 @@ function adminExamPublic(row: any, agg: any) {
   };
 }
 
-function parseExamConfig(body: any): { ok: true; values: Record<string, unknown> } | { ok: false; error: string } {
-  const durationMinutes = Number(body.durationMinutes);
-  if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 600) return { ok: false, error: "durationMinutes must be 1–600" };
+export function parseExamConfig(body: any): { ok: true; values: Record<string, unknown> } | { ok: false; error: string } {
+  // Numbers must arrive as numbers: Number() coercion turned true into a
+  // 1-minute duration, a 1970 availability stamp and a 1% pass mark, and
+  // "60" into a duration nobody typed as a number.
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const stamp = (v: unknown) => {
+    const n = num(v);
+    return n !== null && Number.isInteger(n) && n >= 0 ? n : null;
+  };
+  const durationMinutes = num(body.durationMinutes);
+  if (durationMinutes === null || !Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 600) return { ok: false, error: "durationMinutes must be 1–600" };
   const attemptsPolicy = body.attemptsPolicy === "multiple" ? "multiple" : body.attemptsPolicy === "single" ? "single" : null;
   if (!attemptsPolicy) return { ok: false, error: "attemptsPolicy must be 'single' or 'multiple'" };
   let maxAttempts: number | null = null;
   if (body.maxAttempts != null) {
-    maxAttempts = Number(body.maxAttempts);
-    if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 50) return { ok: false, error: "maxAttempts must be 1–50" };
+    maxAttempts = num(body.maxAttempts);
+    if (maxAttempts === null || !Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 50) return { ok: false, error: "maxAttempts must be 1–50" };
     if (attemptsPolicy !== "multiple") maxAttempts = 1;
   }
   let availableFrom: number | null = null;
   let availableUntil: number | null = null;
   if (body.availableFrom != null) {
-    availableFrom = Number(body.availableFrom);
-    if (!Number.isFinite(availableFrom) || availableFrom < 0) return { ok: false, error: "availableFrom must be an epoch-ms number" };
+    availableFrom = stamp(body.availableFrom);
+    if (availableFrom === null) return { ok: false, error: "availableFrom must be an epoch-ms number" };
   }
   if (body.availableUntil != null) {
-    availableUntil = Number(body.availableUntil);
-    if (!Number.isFinite(availableUntil) || availableUntil < 0) return { ok: false, error: "availableUntil must be an epoch-ms number" };
+    availableUntil = stamp(body.availableUntil);
+    if (availableUntil === null) return { ok: false, error: "availableUntil must be an epoch-ms number" };
   }
   if (availableFrom != null && availableUntil != null && availableUntil <= availableFrom) return { ok: false, error: "availableUntil must be after availableFrom" };
   const releasePolicy = body.releasePolicy === "immediate" ? "immediate" : body.releasePolicy === "manual" ? "manual" : null;
@@ -2745,18 +2753,33 @@ function parseExamConfig(body: any): { ok: true; values: Record<string, unknown>
   // immediate exam releases itself the moment grading finishes.
   let releaseAt: number | null = null;
   if (body.releaseAt != null) {
-    releaseAt = Number(body.releaseAt);
-    if (!Number.isFinite(releaseAt) || releaseAt < 0) return { ok: false, error: "releaseAt must be an epoch-ms number" };
+    releaseAt = stamp(body.releaseAt);
+    if (releaseAt === null) return { ok: false, error: "releaseAt must be an epoch-ms number" };
     if (releasePolicy === "immediate") releaseAt = null;
+  }
+  // Absent keeps the historical default; a present-but-unknown value is
+  // refused rather than defaulted to "full" — a typo like "score-only"
+  // used to hand students the answer key and explanations.
+  if (body.showAnswers !== undefined && body.showAnswers !== "full" && body.showAnswers !== "score_only") {
+    return { ok: false, error: "showAnswers must be 'full' or 'score_only'" };
   }
   const showAnswers = body.showAnswers === "score_only" ? "score_only" : "full";
   let passingPercent: number | null = null;
   if (body.passingPercent != null) {
-    passingPercent = Number(body.passingPercent);
-    if (!Number.isFinite(passingPercent) || passingPercent < 0 || passingPercent > 100) return { ok: false, error: "passingPercent must be 0–100" };
+    passingPercent = num(body.passingPercent);
+    if (passingPercent === null || passingPercent < 0 || passingPercent > 100) return { ok: false, error: "passingPercent must be 0–100" };
   }
   const shuffleQuestions = body.shuffleQuestions === true || body.shuffleQuestions === 1 ? 1 : 0;
   const shuffleChoices = body.shuffleChoices === true || body.shuffleChoices === 1 ? 1 : 0;
+  if (
+    body.notifyEmail !== undefined &&
+    body.notifyEmail !== true &&
+    body.notifyEmail !== false &&
+    body.notifyEmail !== 1 &&
+    body.notifyEmail !== 0
+  ) {
+    return { ok: false, error: "notifyEmail must be a boolean" };
+  }
   const notifyEmail = body.notifyEmail === false || body.notifyEmail === 0 ? 0 : 1;
   return {
     ok: true,

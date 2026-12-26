@@ -207,6 +207,14 @@ export function parseReviewState(raw: unknown): ReviewState | null {
   if (elapsedDays > 36_500 || scheduledDays > 36_500 || reps > 1_000_000 || lapses > 1_000_000) return null;
   if (dueAt <= 0 || dueAt > Date.now() + 100 * 365 * 86400_000) return null;
   if (stability === undefined || difficulty === undefined) return null;
+  // The FSRS fields have ranges of their own: stability is a positive
+  // interval in days (capped like scheduledDays), difficulty is the
+  // scheduler's 1-10 scale, and a learning step index is a handful of
+  // steps, not a counter. Outside them the stored state is one no
+  // scheduler produced and none can schedule from.
+  if (stability !== null && (stability <= 0 || stability > 36_500)) return null;
+  if (difficulty !== null && (difficulty < 1 || difficulty > 10)) return null;
+  if (learningStep > 1_000) return null;
   return { state: r.state as ReviewState["state"], dueAt, stability, difficulty, elapsedDays, scheduledDays, learningStep, reps, lapses };
 }
 
