@@ -120,9 +120,11 @@ uid verdict is the only line, which is why it fails closed on an unreadable
 manifest and on a uid no manifest publishes.
 
 `question_read`'s `reveal` flag is bounded separately, because an answer key is
-not a billing question: staff always get answers, and a student gets them only
-for a pack they have a finished session for in their own sync store. Anything
-else is an answer-key API, sold or not.
+not a billing question: a staff-scope token always gets answers, and a student
+gets them only for a pack they have a finished session for in their own sync
+store. A `student`-scope token held by a staff account is a student here (and
+for the paid verdict above): the token's scope, not the account's role, is the
+authority. Anything else is an answer-key API, sold or not.
 
 ## Failure modes this design answers
 
