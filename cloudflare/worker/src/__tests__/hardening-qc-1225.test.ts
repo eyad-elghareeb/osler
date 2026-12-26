@@ -189,8 +189,16 @@ describe("review batch history", () => {
         };
       },
       async batch(statements: any[]) {
-        for (const s of statements) binds.push(s._args);
-        return statements.map(() => ({ meta: { changes: 1 } }));
+        // D1 batch returns one result per statement, SELECTs included:
+        // the card/client-id lookups read `results` off theirs, so a fake
+        // that answers every statement with only `meta` hides the card
+        // and both reviews are refused as unknown.
+        return statements.map((s) => {
+          if (s._sql.includes("FROM cards")) return { results: [row], meta: { changes: 0 } };
+          if (s._sql.trimStart().startsWith("SELECT")) return { results: [], meta: { changes: 0 } };
+          binds.push(s._args);
+          return { results: [], meta: { changes: 1 } };
+        });
       },
     } as any;
     const state = (name: string) => ({

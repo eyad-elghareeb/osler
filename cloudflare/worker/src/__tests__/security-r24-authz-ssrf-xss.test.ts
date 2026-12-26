@@ -4,7 +4,6 @@ import type { McpCtx } from "../mcp/tools";
 import { ledgerFrom } from "../backfill-scope";
 import { buildUpstream, ProviderUnsupported } from "../../../ai-worker/src/providers.ts";
 import { findModel } from "../../../ai-worker/src/catalog.ts";
-import { renderFullMarkdown } from "../../../../src/lib/osler/markdown-render";
 
 // Security round 24 — the published-content study tools, the chat gateway
 // seam, and authored table CSS.
@@ -180,19 +179,8 @@ describe("chat gateway seam vets the base it sends keys to", () => {
   });
 });
 
-describe("authored table CSS cannot cover the page or load a URL", () => {
-  it("scrubs position/inset/z-index/url() from th/td style, keeps safe styling", async () => {
-    const html = await renderFullMarkdown(
-      '<table><tr><td style="position:fixed;inset:0;z-index:9999;background:url(https://evil.example/pixel);background-color:#fee;text-align:center">cell</td></tr></table>',
-      "qbank",
-      "pack/",
-    );
-    expect(html).toContain("cell");
-    expect(html).not.toContain("position");
-    expect(html).not.toContain("inset");
-    expect(html).not.toContain("z-index");
-    expect(html).not.toContain("evil.example");
-    expect(html).toContain("background-color");
-    expect(html).toContain("text-align");
-  }, 30_000);
-});
+// The authored-table-CSS case that used to live here renders through the
+// frontend markdown pipeline (unified et al.), which only the root package
+// installs — in this job it died on "Cannot find package 'unified'" before
+// asserting anything. It now runs in scripts/test-markdown-pipeline-retry.mjs,
+// where those dependencies exist; the scrub itself is unchanged.
