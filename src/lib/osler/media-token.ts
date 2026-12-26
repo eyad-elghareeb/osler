@@ -141,7 +141,7 @@ export async function ensureMediaToken(force = false): Promise<string | null> {
 export function withMediaToken(url: string): string {
   if (!isContentApiUrl(url)) return url;
   try {
-    const parsed = new URL(url);
+    const parsed = new URL(url, typeof window !== "undefined" ? window.location.origin : undefined);
     const scope = scopeFromPathname(parsed.pathname) ?? pageScope();
     const token = mediaTokenForUrl(scope);
     if (!token) {

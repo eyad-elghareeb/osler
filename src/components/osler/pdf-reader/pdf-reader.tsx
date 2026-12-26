@@ -191,6 +191,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   // Chrome hides while writing or scrolling and returns after 2s idle.
   const [chromeHidden, setChromeHidden] = React.useState(false);
   const chromeTimer = React.useRef<number | null>(null);
+  const userScrollAt = React.useRef(0);
   const pokeChrome = React.useCallback(() => {
     setChromeHidden(true);
     if (chromeTimer.current !== null) window.clearTimeout(chromeTimer.current);
@@ -1510,7 +1511,14 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
             containerRef.current = node;
             setContainer(node);
           }}
-          onScroll={pokeChrome}
+          onWheel={() => { userScrollAt.current = Date.now(); }}
+          onTouchMove={() => { userScrollAt.current = Date.now(); }}
+          onScroll={() => {
+            // Only the student's own scroll hides the chrome: zoom and
+            // page-jump buttons scroll programmatically, and hiding the
+            // chrome (and its focus) right after the tap strands them.
+            if (Date.now() - userScrollAt.current < 1200) pokeChrome();
+          }}
           onPointerDown={(event) => {
             // Writing hides the chrome; a plain tap to read does not.
             if (drawingTool && event.pointerType !== "mouse") pokeChrome();

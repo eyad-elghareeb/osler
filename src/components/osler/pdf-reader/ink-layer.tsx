@@ -506,7 +506,7 @@ const MarkPath = React.memo(function MarkPath({
   nibAngle: number;
   selected: boolean;
 }) {
-  const d = React.useMemo(() => pathFor(mark, { width, height }, nibAngle), [mark, width, height, nibAngle]);
+  const d = React.useMemo(() => pathFor(mark, { width, height }, nibAngle), [mark, width, height]);
   return (
     <path
       d={d}
