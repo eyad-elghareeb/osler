@@ -39,7 +39,7 @@
 
 import type { RateLimitBucket } from "../rate-buckets";
 import { readJsonBody, requestBodyText } from "../http";
-import type { McpEnv } from "./auth";
+import { deletionGuardSql, insertUnlessDeleting, type McpEnv } from "./auth";
 import { effectiveRole, parseScopes } from "../roles";
 import { loadActorScope } from "../staff-scope";
 
@@ -435,11 +435,16 @@ export async function handleAuthorizePost(request: Request, env: McpOAuthEnv, or
   }
 
   const code = `osler_ac_${randomId(32)}`;
-  await env.DB.prepare(
-    "INSERT INTO mcp_oauth_codes (code_hash, client_id, user_id, scope, redirect_uri, code_challenge, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-  )
-    .bind(await sha256B64Url(code), params.clientId, session.id, scope, params.redirectUri, params.codeChallenge, host.now() + CODE_TTL_MS, host.now())
-    .run();
+  const codeHash = await sha256B64Url(code);
+  const coded = await insertUnlessDeleting((guard) =>
+    env.DB.prepare(
+      `INSERT INTO mcp_oauth_codes (code_hash, client_id, user_id, scope, redirect_uri, code_challenge, expires_at, created_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`,
+    )
+      .bind(...(guard
+        ? [codeHash, params.clientId, session.id, scope, params.redirectUri, params.codeChallenge, host.now() + CODE_TTL_MS, host.now(), session.id]
+        : [codeHash, params.clientId, session.id, scope, params.redirectUri, params.codeChallenge, host.now() + CODE_TTL_MS, host.now()]))
+      .run());
+  if (!coded) return oauthError(403, "access_denied", "This account is being deleted", origin);
   await host.auditLog(session.id, "mcp_oauth_authorize", null, { client_id: params.clientId, client_name: check.client_name, redirect_uri: params.redirectUri, redirect_host: redirectHost, scope, ...(downgraded ? { downgraded: true } : {}) });
 
   // Best-effort cleanup of this client's expired codes (one DELETE, immune to failure).
@@ -530,11 +535,18 @@ export async function handleToken(request: Request, env: McpOAuthEnv, origin: st
   const token = `osler_mcp_${raw}`;
   const client = await env.DB.prepare("SELECT client_name FROM mcp_oauth_clients WHERE client_id = ?").bind(claimed.client_id).first<any>();
   const expiresAt = host.now() + OAUTH_TOKEN_TTL_MS;
-  await env.DB.prepare(
-    "INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, scopes, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-  )
-    .bind(crypto.randomUUID(), user.id, oauthTokenName(client?.client_name), token.slice(0, "osler_mcp_".length + 6), await sha256B64Url(token), grantedScope, host.now(), expiresAt)
-    .run();
+  const tokenHash = await sha256B64Url(token);
+  const granted = await insertUnlessDeleting((guard) =>
+    env.DB.prepare(
+      `INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, scopes, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`,
+    )
+      .bind(...(guard
+        ? [crypto.randomUUID(), user.id, oauthTokenName(client?.client_name), token.slice(0, "osler_mcp_".length + 6), tokenHash, grantedScope, host.now(), expiresAt, user.id]
+        : [crypto.randomUUID(), user.id, oauthTokenName(client?.client_name), token.slice(0, "osler_mcp_".length + 6), tokenHash, grantedScope, host.now(), expiresAt]))
+      .run());
+  if (!granted) {
+    return deny(400, "invalid_grant", "Authorizing user no longer exists", "deletion_intent", clientId);
+  }
   await host.auditLog(user.id, "mcp_oauth_token_grant", null, { client_id: claimed.client_id, scope: grantedScope, redirect_uri: claimed.redirect_uri, expires_at: expiresAt });
 
   return oauthJson(

@@ -122,6 +122,7 @@ import {
   sumDailyCounters,
   sumDailyCountersByDay,
   sumDailyCountersByDayStrict,
+  sumDailyCountersStrict,
   utcDateString,
 } from "./shared/daily";
 import {
@@ -155,7 +156,7 @@ import {
 } from "./question-quality-ae";
 import { sendEmail, sendEmailBatch, passwordResetEmail, verifyEmail, loginCodeEmail, addressChangedEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
 import { LOGIN_CODE_TTL_MS, addressProofRefusal, issueLoginCode, normalizeLoginCode, releaseLoginCode, spendLoginCode } from "./login-codes";
-import { handleMcpRequest, listApiTokens, mintApiToken, revokeApiToken, revokeApiTokens, revokePendingCredentials, touchToken, verifyApiToken, type McpHost } from "./mcp";
+import { AccountDeletionRefused, deletionGuardSql, handleMcpRequest, insertUnlessDeleting, listApiTokens, mintApiToken, revokeApiToken, revokeApiTokens, revokePendingCredentials, touchToken, verifyApiToken, type McpHost } from "./mcp";
 import { handleAuthorizeGet, handleAuthorizePost, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
 import { handleMcpUploadRequest } from "./mcp/upload-route";
 import { UserSyncHub, mintRealtimeTicket, verifyRealtimeTicket, REALTIME_TICKET_TTL_MS, MAX_REALTIME_POKE_FANOUT } from "./realtime-hub";
@@ -1171,8 +1172,14 @@ async function googleUser(env: Env, claims: any, cohortId: string = "default", s
 
 async function createAuthHandoff(env: Env, userId: string): Promise<string> {
   const ticket = `${id()}${id()}`;
-  await env.DB.prepare("INSERT INTO auth_handoffs (id, ticket_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?, ?)")
-    .bind(id(), await sha256(ticket), userId, now() + HANDOFF_TTL_MS, now()).run();
+  const ticketHash = await sha256(ticket);
+  const created = await insertUnlessDeleting((guard) =>
+    env.DB.prepare(`INSERT INTO auth_handoffs (id, ticket_hash, user_id, expires_at, created_at) SELECT ?, ?, ?, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`)
+      .bind(...(guard
+        ? [id(), ticketHash, userId, now() + HANDOFF_TTL_MS, now(), userId]
+        : [id(), ticketHash, userId, now() + HANDOFF_TTL_MS, now()]))
+      .run());
+  if (!created) throw new AccountDeletionRefused();
   return ticket;
 }
 
@@ -4025,7 +4032,7 @@ export default {
           json, readJson,
           rateLimit: (callerIp: string, bucket) => allowWithAppeal(env, callerIp, bucket),
           rateLimitUser: (userId: string, bucket) => allowWithAppeal(env, userId, bucket, { user: true }),
-          readDailyCounter, readDailyCounterStrict, bumpDailyCounter, bumpDailyCounters, sumDailyCounters, sumDailyCountersByDay, sumDailyCountersByDayStrict, auditLog,
+          readDailyCounter, readDailyCounterStrict, bumpDailyCounter, bumpDailyCounters, sumDailyCounters, sumDailyCountersByDay, sumDailyCountersByDayStrict, sumDailyCountersStrict, auditLog,
           waitUntil: (p) => ctx.waitUntil(p),
           readConfig: () => readConfigForRequest<Record<string, unknown>>(env),
           // Built above for the MCP endpoint: the assistant's tools get the
@@ -5242,7 +5249,7 @@ export default {
     } catch (error: any) {
       // A login that cannot be given a batch is a refusal the person can act on
       // ("ask an admin to add you to a batch"), not a server error.
-      if (error instanceof SessionScopeRefused) {
+      if (error instanceof SessionScopeRefused || error instanceof AccountDeletionRefused) {
         return json({ error: error.message, code: error.code }, 403, origin, log);
       }
       console.error("Unhandled error:", error);

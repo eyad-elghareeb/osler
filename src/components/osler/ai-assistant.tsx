@@ -255,7 +255,9 @@ export function AiAssistant({
             ],
       );
       setError(null);
-      setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 150);
+      // No autofocus on phone: it opens the keyboard over the panel and
+      // defeats the container-focus modal contract.
+      if (!isPhone) setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 150);
     }
   }, [open, questionContext?.stem]);
 

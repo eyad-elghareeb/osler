@@ -17,7 +17,7 @@
 // Quota is checked here, before the call, and recorded here, after it. The AI
 // worker is told who is calling and who is paying; it never decides either.
 
-import { UsageRelay, type UsageEvent } from "./ai-usage";
+import { UsageRelay, parseUsageHeader, type ParsedUsage, type UsageEvent } from "./ai-usage";
 import { coalesce } from "./caching";
 import { voiceCounters } from "./voice-protocol";
 import {
@@ -116,6 +116,7 @@ export interface AiRouteCtx {
    *  forgotten wiring is a compile error, not a silent fail-open. */
   readDailyCounterStrict: (env: any, name: string) => Promise<number>;
   sumDailyCountersByDayStrict: (env: any, namePrefix: string, fromDay: string, toDay: string) => Promise<Map<string, number>>;
+  sumDailyCountersStrict: (env: any, namePrefix: string, fromDay: string, toDay: string) => Promise<number>;
   bumpDailyCounter: (env: any, name: string, delta: number) => Promise<void>;
   /** Several bumps, one batch/subrequest. Optional so hand-built ctxs in
    *  tests keep working; recordUsage falls back to single bumps. */
@@ -548,9 +549,7 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
   const estInputTokens =
     estimateMessageTokens(messages) +
     estimateMessageTokens(feature.prompt ? [{ role: "system", content: feature.prompt }] : []);
-  const estMicros = funding === "instance"
-    ? estimateCostMicros(targets.map((t) => t.model), estInputTokens, feature.maxTokens ?? 0)
-    : 0;
+  const estMicros = estimateCostMicros(targets.map((t) => t.model), estInputTokens, feature.maxTokens ?? 0);
   if (allowance) {
     let tokensToday: number, microsToday: number;
     try {
@@ -687,7 +686,10 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
     );
   }
 
-  return relay(upstream, { ctx, funding, userId, stream });
+  return relay(upstream, {
+    ctx, funding, userId, stream,
+    estimate: { input: estInputTokens, output: feature.maxTokens ?? 0, cachedInput: 0, costUsd: estMicros / 1_000_000 },
+  });
 }
 
 /** A per-user ceiling whose number comes from config rather than the shared
@@ -725,8 +727,9 @@ async function drainStream(
  *  through this, so the two cannot count differently. */
 export function recordUsage(ctx: Pick<AiRouteCtx, "env" | "bumpDailyCounter" | "bumpDailyCounters" | "waitUntil">, funding: Funding, userId: string, usage: Partial<UsageEvent> | null): void {
   if (!usage) return;
-  const tokens = Math.max(0, Math.floor((usage.input ?? 0) + (usage.output ?? 0)));
-  const micros = toMicroUsd(usage.costUsd ?? 0);
+  const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : 0);
+  const tokens = Math.floor(num(usage.input) + num(usage.output));
+  const micros = toMicroUsd(num(usage.costUsd));
   const entries: Array<readonly [string, number]> = [
     [funding === "instance" ? `ai_calls_inst:${userId}` : `ai_calls_own:${userId}`, 1],
   ];
@@ -781,7 +784,7 @@ export function recordVoiceUsage(
  *  and the cost, and the client has no business seeing either. */
 function relay(
   upstream: Response,
-  args: { ctx: AiRouteCtx; funding: Funding; userId: string; stream: boolean },
+  args: { ctx: AiRouteCtx; funding: Funding; userId: string; stream: boolean; estimate: ParsedUsage },
 ): Response {
   const { ctx, funding, userId } = args;
   const contentType = upstream.headers.get("content-type") ?? "application/json";
@@ -800,14 +803,8 @@ function relay(
   if (!upstream.body || !contentType.includes("text/event-stream")) {
     return (async () => {
       const text = await upstream.text();
-      const header = upstream.headers.get("x-osler-ai-usage");
-      if (header) {
-        try {
-          record(JSON.parse(header));
-        } catch {
-          // an unreadable usage header costs a count, not the answer
-        }
-      }
+      const parsed = parseUsageHeader(upstream.headers.get("x-osler-ai-usage"));
+      record(parsed ?? args.estimate);
       return new Response(text, { status: upstream.status, headers });
     })() as unknown as Response;
   }
@@ -824,7 +821,7 @@ function relay(
     if (settled) return;
     settled = true;
     const usage = relayState.end();
-    if (usage) record(usage);
+    record(usage ?? args.estimate);
   };
 
   const stream = new ReadableStream<Uint8Array>({
@@ -1306,10 +1303,9 @@ async function callAssistantModel(
       costUsd: estimateCostMicros(targets.map((t) => t.model), estInput, feature.maxTokens ?? 0) / 1_000_000,
     });
   };
-  if (header) {
-    try { recordUsage(ctx, funding, userId, JSON.parse(header)); }
-    catch { recordEstimate(); }
-  } else recordEstimate();
+  const parsedUsage = parseUsageHeader(header);
+  if (parsedUsage) recordUsage(ctx, funding, userId, parsedUsage);
+  else recordEstimate();
 
   const payload = (await upstream.json().catch(() => null)) as {
     choices?: Array<{

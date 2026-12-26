@@ -167,6 +167,7 @@ function harness(opts: { isAdmin?: boolean; script?: Array<Record<string, unknow
   ctx.readDailyCounterStrict = ctx.readDailyCounter;
 
   ctx.sumDailyCountersByDayStrict = ctx.sumDailyCountersByDay;
+    ctx.sumDailyCountersStrict = ctx.sumDailyCounters;
 
   return { ctx, audits, configWrites, publishCalls, unpublishCalls, files, script, failAudit };
 }

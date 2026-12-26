@@ -31,6 +31,7 @@
  *     article modal z-[60], mermaid viewer z-[80]).
  */
 
+import { useEscapeLayer } from "@/lib/osler/escape-stack";
 import * as React from "react";
 import { m as Motion, AnimatePresence } from "framer-motion";
 import { Copy, Link2, Share2, FileDown, Download } from "lucide-react";
@@ -255,23 +256,19 @@ export function ContentContextMenu() {
     items[next]?.focus({ preventScroll: true });
   };
 
-  // Close on click-away, Escape, scroll, or resize.
+  useEscapeLayer(open, () => { close(); return true; });
+  // Close on click-away, scroll, or resize (Escape via the shared stack).
   React.useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: PointerEvent) => {
       if (!menuRef.current?.contains(e.target as Node)) close();
     };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
-    };
     const onScrollOrResize = () => close();
     document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
     window.addEventListener("scroll", onScrollOrResize, true);
     window.addEventListener("resize", onScrollOrResize);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("scroll", onScrollOrResize, true);
       window.removeEventListener("resize", onScrollOrResize);
     };

@@ -7,7 +7,7 @@
  * management helpers are consumed by the /v1/admin/tokens routes in index.ts.
  */
 
-import { generateApiToken, touchToken, verifyApiToken, type McpEnv, type TokenScope } from "./auth";
+import { AccountDeletionRefused, deletionGuardSql, generateApiToken, insertUnlessDeleting, touchToken, verifyApiToken, type McpEnv, type TokenScope } from "./auth";
 import { isStaffRole, paidGuardBucket } from "../pack-access";
 import { DEFAULT_COHORT, studentCohortAllowed } from "../tenant";
 import { ledgerFrom, type OpLedger } from "../backfill-scope";
@@ -15,7 +15,7 @@ import { SERVER_NAME, SERVER_VERSION } from "./instructions";
 import { ERR_PARSE, handleRpc, MAX_BODY_BYTES } from "./rpc";
 import type { McpCtx } from "./tools";
 
-export { TOKEN_PREFIX, verifyApiToken, touchToken, revokeApiTokens, revokePendingCredentials } from "./auth";
+export { AccountDeletionRefused, deletionGuardSql, insertUnlessDeleting, TOKEN_PREFIX, verifyApiToken, touchToken, revokeApiTokens, revokePendingCredentials } from "./auth";
 export { SERVER_NAME, SERVER_VERSION };
 
 /** Host-side helpers injected from index.ts (avoids a circular import). */
@@ -389,9 +389,13 @@ export async function mintApiToken(
         ? requestedScope === "admin" && userRole === "admin" ? "admin" : "content_admin"
         : "student";
 
-  await env.DB.prepare("INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, scopes, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-    .bind(tokenId, userId, name.slice(0, 80), prefix, tokenHash, scope, t, expiresAt)
-    .run();
+  const minted = await insertUnlessDeleting((guard) =>
+    env.DB.prepare(`INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, scopes, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`)
+      .bind(...(guard
+        ? [tokenId, userId, name.slice(0, 80), prefix, tokenHash, scope, t, expiresAt, userId]
+        : [tokenId, userId, name.slice(0, 80), prefix, tokenHash, scope, t, expiresAt]))
+      .run());
+  if (!minted) throw new AccountDeletionRefused();
   return {
     token,
     view: { id: tokenId, name: name.slice(0, 80), prefix, scope, createdAt: t, lastUsedAt: null, expiresAt, revokedAt: null },

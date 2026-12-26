@@ -201,7 +201,7 @@ export function UwWindow({
 
   // Focused window answers Escape through the shared stack; embedded
   // panels (notes editor tier) register later and peel first.
-  useEscapeLayer(win.focused && !!onClose, () => { onClose?.(); return true; });
+  useEscapeLayer(!!onClose, () => { if (!win.focused) return false; onClose?.(); return true; });
   return createPortal(
     <div
       className={cn("uw-win", maximized && "uw-win--maximized", className)}

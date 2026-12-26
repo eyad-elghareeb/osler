@@ -50,9 +50,12 @@ Web Push for iPhone/iPad, Android, and desktop. Two events only:
   a page at a time, and persists its cursor after every page.
   `sent_at` is stamped only when the last page finishes, so an event
   with more recipients than one run's send budget
-  (`PUSH_FANOUT_BUDGET_PER_RUN`, default 200) — or a run that dies
+  (`PUSH_FANOUT_BUDGET_PER_RUN`, default 25) — or a run that dies
   mid-fan-out — resumes next hour where it stopped instead of
-  dropping everyone past the first page. A transient failure (push
+  dropping everyone past the first page. A subrequest ledger also
+  bounds the whole run (40 free / 900 paid, from the plan budget):
+  D1 statements count alongside sends, so single-recipient reminders
+  run about 7/hour on free instead of dying at the subrequest wall. A transient failure (push
   service 429/5xx, refused VAPID credentials, a thrown fetch such as
   the Workers subrequest cap) stops the run at that subscription and
   retries it first next run; after 24 consecutive transient failures

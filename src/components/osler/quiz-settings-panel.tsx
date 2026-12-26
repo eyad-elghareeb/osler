@@ -115,7 +115,7 @@ export function QuizSettingsPanel({
     initialFocus: "container",
     restoreFocus: !open,
   });
-  useEscapeLayer(open, () => onClose(), modalRef);
+  useEscapeLayer(open, () => { onClose(); return true; }, modalRef);
 
   const headerTone =
     tone === "header"

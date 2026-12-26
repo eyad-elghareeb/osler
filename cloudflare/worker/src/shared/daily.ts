@@ -184,6 +184,7 @@ export async function readDailyCounterStrict(env: Env, name: string, atMs?: numb
     .prepare("SELECT n FROM daily_counters WHERE name = ? AND day = ?")
     .bind(name, utcDateString(atMs ?? now()))
     .first<{ n: number }>();
+  if (row && typeof row.n !== "number") throw new Error(`daily counter ${name} is corrupt`);
   const n = Number(row?.n ?? 0);
   if (!Number.isFinite(n) || n < 0) throw new Error(`daily counter ${name} is corrupt`);
   return n;
@@ -193,16 +194,30 @@ export async function sumDailyCountersByDayStrict(
   env: Env, namePrefix: string, fromDay: string, toDay: string,
 ): Promise<Map<string, number>> {
   const rows = await telemetryDb(env)
-    .prepare("SELECT day, COALESCE(SUM(n), 0) AS n FROM daily_counters WHERE name >= ? AND name < ? AND day >= ? AND day <= ? GROUP BY day")
+    .prepare("SELECT day, COALESCE(SUM(n), 0) AS n, MIN(n) AS min_n FROM daily_counters WHERE name >= ? AND name < ? AND day >= ? AND day <= ? GROUP BY day")
     .bind(namePrefix, `${namePrefix}\uffff`, fromDay, toDay)
-    .all<{ day: string; n: number }>();
+    .all<{ day: string; n: number; min_n: number }>();
   const map = new Map<string, number>();
   for (const row of rows.results ?? []) {
     const n = Number(row.n ?? 0);
-    if (!Number.isFinite(n) || n < 0) throw new Error("daily counter sum is corrupt");
+    if (!Number.isFinite(n) || n < 0 || typeof row.min_n !== "number" || row.min_n < 0) {
+      throw new Error("daily counter sum is corrupt");
+    }
     map.set(row.day, n);
   }
   return map;
+}
+
+export async function sumDailyCountersStrict(
+  env: Env, namePrefix: string, fromDay: string, toDay: string,
+): Promise<number> {
+  const row = await telemetryDb(env)
+    .prepare("SELECT COALESCE(SUM(n), 0) AS n FROM daily_counters WHERE name >= ? AND name < ? AND day >= ? AND day <= ?")
+    .bind(namePrefix, `${namePrefix}\uffff`, fromDay, toDay)
+    .first<{ n: number }>();
+  const n = Number(row?.n ?? 0);
+  if (!Number.isFinite(n) || n < 0) throw new Error("daily counter sum is corrupt");
+  return n;
 }
 
 /** SQL fragment appending a `delta` to the named counter's today-row —

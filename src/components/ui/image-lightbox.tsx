@@ -1,5 +1,7 @@
 "use client";
 
+import { useEscapeLayer } from "@/lib/osler/escape-stack";
+import { useModalFocus } from "@/lib/osler/use-modal-focus";
 import * as React from "react";
 import { m as Motion } from "framer-motion";
 import { X, ZoomIn, ZoomOut } from "lucide-react";
@@ -35,9 +37,9 @@ export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
   const pinchStart = React.useRef<{ dist: number; scale: number } | null>(null);
   const lastTapRef = React.useRef(0);
 
+  const modalRef = useModalFocus<HTMLDivElement>(true, { initialFocus: "container" });
+  useEscapeLayer(true, () => { onClose(); return true; }, modalRef);
   React.useEffect(() => {
-    const cb = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", cb);
     const body = document.body;
     const scrollY = window.scrollY;
     const previousBodyStyle = {
@@ -59,7 +61,6 @@ export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
     body.style.width = "100%";
     body.style.inset = "";
     return () => {
-      window.removeEventListener("keydown", cb);
       body.style.overflow = previousBodyStyle.overflow;
       body.style.position = previousBodyStyle.position;
       body.style.top = previousBodyStyle.top;
@@ -179,6 +180,11 @@ export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
 
   return (
     <Motion.div
+      ref={modalRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label={alt || t("common.close")}
+      tabIndex={-1}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}

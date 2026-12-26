@@ -104,6 +104,26 @@ export async function generateApiToken(): Promise<{ token: string; prefix: strin
   return { token, prefix: token.slice(0, TOKEN_PREFIX.length + 6), tokenHash: await sha256B64Url(token) };
 }
 
+/** A credential mint refused because the account is being deleted. */
+export class AccountDeletionRefused extends Error {
+  readonly code = "account_deleting" as const;
+  constructor() { super("This account is being deleted"); this.name = "AccountDeletionRefused"; }
+}
+export const deletionIntentTableMissing = (e: unknown) =>
+  /no such table: account_deletion_intents/i.test(String((e as any)?.message ?? e));
+export const deletionGuardSql = (expr: string) =>
+  ` AND NOT EXISTS (SELECT 1 FROM account_deletion_intents d WHERE d.user_id = ${expr})`;
+/** Atomic guarded insert; false = refused by a deletion intent. Falls back
+ *  unguarded only when the intents table does not exist yet (pre-0022). */
+export async function insertUnlessDeleting(
+  run: (guard: boolean) => Promise<{ meta?: { changes?: number } }>,
+): Promise<boolean> {
+  let r;
+  try { r = await run(true); }
+  catch (e) { if (!deletionIntentTableMissing(e)) throw e; r = await run(false); }
+  return Number(r.meta?.changes ?? 0) > 0;
+}
+
 function bearerToken(request: Request): string | null {
   const header = request.headers.get("authorization") ?? "";
   return header.startsWith("Bearer ") ? header.slice(7).trim() || null : null;

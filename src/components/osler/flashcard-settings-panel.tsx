@@ -139,7 +139,7 @@ export function FlashcardSettingsPanel({
     initialFocus: "container",
     restoreFocus: !open,
   });
-  useEscapeLayer(open && !inline, () => onClose(), modalRef);
+  useEscapeLayer(open && !inline, () => { onClose(); return true; }, modalRef);
 
   const sched = settings.scheduler;
 

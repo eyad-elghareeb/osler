@@ -28,6 +28,7 @@
 // instance-funded one becomes "unavailable" - the student cannot act on the
 // instance's key, and the text model can still grade the answer.
 
+import { parseUsageHeader } from "./ai-usage";
 import {
   callAiWorker,
   instanceProviders,
@@ -237,10 +238,9 @@ export async function handleDecisionsGrading(ctx: DecisionsCtx): Promise<Respons
         costUsd: estimateCostMicros(targets.map((t) => t.model), estInput, 0) / 1_000_000,
       });
     };
-    if (header) {
-      try { recordUsage(ctx, funding, userId, JSON.parse(header)); }
-      catch { recordEstimate(); }
-    } else recordEstimate();
+    const parsedUsage = parseUsageHeader(header);
+    if (parsedUsage) recordUsage(ctx, funding, userId, parsedUsage);
+    else recordEstimate();
     return new Response(text, {
       status: upstream.status,
       headers: { "content-type": upstream.headers.get("content-type") ?? "application/json", "cache-control": "no-store" },
