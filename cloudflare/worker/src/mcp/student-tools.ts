@@ -71,6 +71,7 @@ async function packRefusal(ctx: McpCtx, category: string, packPath: string): Pro
     contentPath: `${category}/${packPath}`,
     billing,
     scope: ctx.cohortId ? { cohortId: ctx.cohortId, semesterId: ctx.semesterId ?? null } : null,
+    request: ctx.request,
   });
   return verdict.allowed ? null : PACK_NOT_INCLUDED;
 }
@@ -80,7 +81,7 @@ async function packRefusal(ctx: McpCtx, category: string, packPath: string): Pro
 async function blockedFor(ctx: McpCtx): Promise<Set<string>> {
   const billing = billingSettings();
   if (!billing.paidPacks.length) return new Set();
-  return blockedPacksFor({ db: (ctx.env as any).DB, reader: readerOf(ctx), billing, scope: ctx.cohortId ? { cohortId: ctx.cohortId, semesterId: ctx.semesterId ?? null } : null });
+  return blockedPacksFor({ db: (ctx.env as any).DB, reader: readerOf(ctx), billing, scope: ctx.cohortId ? { cohortId: ctx.cohortId, semesterId: ctx.semesterId ?? null } : null, request: ctx.request });
 }
 
 /** The manifest uid of the pack at a path, or null when the manifest cannot

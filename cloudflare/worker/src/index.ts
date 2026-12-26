@@ -1230,7 +1230,7 @@ async function paidContentVerdict(
     return { paidPack: null, allowed: true };
   }
   const reader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
-  const verdict = await packAccessFor({ db: env.DB, reader, contentPath, billing, scope: scopeOfEnv(env) });
+  const verdict = await packAccessFor({ db: env.DB, reader, contentPath, billing, scope: scopeOfEnv(env), request });
   if (verdict.allowed) return { paidPack: verdict.paid ? verdict.packId : null, allowed: true };
   return { paidPack: verdict.packId, allowed: false, status: verdict.status, code: verdict.code, error: verdict.error };
 }
@@ -1374,6 +1374,7 @@ export default {
           db: env.DB,
           reader: () => requestReader({ request, env, url, session: () => requireUser(request, env, ctx) }),
           scope: scopeOfEnv(env),
+          request,
         }),
       };
     }
@@ -1482,7 +1483,7 @@ export default {
         // even on an instance that sells nothing.
         const searchReader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
         const blocked = searchBilling.paidPacks.length
-          ? await blockedPacksFor({ db: env.DB, reader: searchReader, billing: searchBilling, scope: scopeOfEnv(env) })
+          ? await blockedPacksFor({ db: env.DB, reader: searchReader, billing: searchBilling, scope: scopeOfEnv(env), request })
           : new Set<string>();
         // A typed number is a reference, not text: "1042" is answered by
         // looking it up in both spaces (question, ticket) and labelling each
@@ -1598,7 +1599,7 @@ export default {
         const editBilling = billingSettings();
         if (editBilling.paidPacks.length && result.events.length) {
           const editReader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
-          const editBlocked = await blockedPacksFor({ db: env.DB, reader: editReader, billing: editBilling, scope: scopeOfEnv(env) });
+          const editBlocked = await blockedPacksFor({ db: env.DB, reader: editReader, billing: editBilling, scope: scopeOfEnv(env), request });
           if (editBlocked.size) {
             const pathsByCategory = new Map<string, Map<string, string> | null>();
             for (const event of result.events) {
@@ -2211,7 +2212,7 @@ export default {
             return stampServerTiming(new Response(raw.text, { status: 200, headers: paidHeaders as any }), log.startedAt, cacheStatus, origin);
           }
           const reader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
-          const blocked = await blockedPacksFor({ db: env.DB, reader, billing, scope: scopeOfEnv(env) });
+          const blocked = await blockedPacksFor({ db: env.DB, reader, billing, scope: scopeOfEnv(env), request });
           const { manifest: visible, filtered } = filterManifestTree(raw.parsed, category, blocked);
           const body = filtered ? JSON.stringify(visible) : raw.text;
           // Reader-scoped validator: the body differs by entitlement, so
@@ -3133,7 +3134,7 @@ export default {
         const packBilling = billingSettings();
         if (!packBilling.paidPacks.length || !packUidArg) return null;
         const packReader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
-        const packBlocked = await blockedPacksFor({ db: env.DB, reader: packReader, billing: packBilling, scope: scopeOfEnv(env) });
+        const packBlocked = await blockedPacksFor({ db: env.DB, reader: packReader, billing: packBilling, scope: scopeOfEnv(env), request });
         if (!packBlocked.size) return null;
         const pathsByCategory = new Map<string, Map<string, string> | null>(
           await Promise.all(
