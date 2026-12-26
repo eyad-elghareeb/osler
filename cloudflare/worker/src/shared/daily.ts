@@ -225,8 +225,8 @@ export async function sumDailyCountersStrict(
  *  pushed into the ingest batch itself so no extra round-trip is needed. */
 export function dailyCounterBumpStmt(env: Env, name: string, delta: number, atMs?: number): D1PreparedStatement {
   return telemetryDb(env).prepare(
-    "INSERT INTO daily_counters (name, day, n) VALUES (?, ?, ?) ON CONFLICT(name, day) DO UPDATE SET n = n + excluded.n"
-  ).bind(name, utcDateString(atMs ?? now()), delta);
+    "INSERT INTO daily_counters (name, day, n) VALUES (?, ?, MAX(0, ?)) ON CONFLICT(name, day) DO UPDATE SET n = MAX(0, n + ?)"
+  ).bind(name, utcDateString(atMs ?? now()), delta, delta);
 }
 
 /** Aggregate AI counters (phase A dual-write, phase B reconcile+reads).
