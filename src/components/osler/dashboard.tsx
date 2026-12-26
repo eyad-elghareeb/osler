@@ -15,6 +15,11 @@ import {
   Flame,
   PlayCircle,
   RotateCcw,
+  ArrowUp,
+  ArrowDown,
+  Eye,
+  EyeOff,
+  SlidersHorizontal,
 } from "lucide-react";
 import {
   loadCategoryTree,
@@ -32,6 +37,7 @@ import {
   videoProgress,
   flashcardReview,
   articleHighlights,
+  settings,
   VIDEO_PROGRESS_EVENT,
   type PackProgress,
 } from "@/lib/osler/storage";
@@ -218,6 +224,56 @@ export function Dashboard({
   // identity per event) is what forced the recompute through object identity
   // rather than intent — a number says what it means.
   const [progressRev, setProgressRev] = React.useState(0);
+
+  // Dashboard layout: section order + hidden sections, saved in the synced
+  // settings store so the arrangement follows the account across devices.
+  const DASH_SECTIONS = ["stats", "streak", "insights", "quick", "recent"] as const;
+  type DashSection = (typeof DASH_SECTIONS)[number];
+  const [dashOrder, setDashOrder] = React.useState<DashSection[]>([...DASH_SECTIONS]);
+  const [dashHidden, setDashHidden] = React.useState<Set<DashSection>>(new Set());
+  const [customizing, setCustomizing] = React.useState(false);
+  React.useEffect(() => {
+    let alive = true;
+    void settings.get("dashboard-layout-v1").then((raw) => {
+      if (!alive || !raw) return;
+      try {
+        const parsed = JSON.parse(raw) as { order?: string[]; hidden?: string[] };
+        const order = (parsed.order ?? []).filter((id): id is DashSection =>
+          (DASH_SECTIONS as readonly string[]).includes(id));
+        for (const id of DASH_SECTIONS) if (!order.includes(id)) order.push(id);
+        setDashOrder(order);
+        setDashHidden(new Set((parsed.hidden ?? []).filter((id): id is DashSection =>
+          (DASH_SECTIONS as readonly string[]).includes(id))));
+      } catch {}
+    }).catch(() => undefined);
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const saveDashLayout = React.useCallback((order: DashSection[], hidden: Set<DashSection>) => {
+    setDashOrder(order);
+    setDashHidden(hidden);
+    void settings.set("dashboard-layout-v1", JSON.stringify({ order, hidden: [...hidden] })).catch(() => undefined);
+  }, []);
+  const moveSection = (id: DashSection, dir: -1 | 1) => {
+    const idx = dashOrder.indexOf(id);
+    const next = [...dashOrder];
+    const swap = idx + dir;
+    if (swap < 0 || swap >= next.length) return;
+    [next[idx], next[swap]] = [next[swap], next[idx]];
+    haptic("selection");
+    saveDashLayout(next, dashHidden);
+  };
+  const toggleSection = (id: DashSection) => {
+    const hidden = new Set(dashHidden);
+    if (hidden.has(id)) hidden.delete(id); else hidden.add(id);
+    haptic("selection");
+    saveDashLayout(dashOrder, hidden);
+  };
+  const sectionStyle = (id: DashSection): React.CSSProperties => ({
+    order: dashOrder.indexOf(id) + 10,
+    display: dashHidden.has(id) && !customizing ? "none" : undefined,
+    opacity: dashHidden.has(id) ? 0.45 : undefined,
+  });
 
   React.useEffect(() => {
     const unsubHydrated = storage.onHydrated(() => setHydrated(true));
@@ -569,7 +625,7 @@ export function Dashboard({
     // so `h-full` collapses to 0. `flex-basis: 0%` wins over `height: 100%` for
     // a flex item, so the `h-full` is inert and this box is immune.
     <div className="osler-page flex-1 min-h-0">
-      <div className="osler-page__inner--wide">
+      <div className="osler-page__inner--wide flex flex-col">
         {/* Hero — uses shared FadeIn so the same rhythm as every other page header */}
         <FadeIn y={8} preset="slow" data-walkthrough="dash-header">
           <PageHeader
@@ -743,8 +799,36 @@ export function Dashboard({
           </Motion.div>
         )}
 
+        <div className="mb-3 flex justify-end" style={{ order: 9 }}>
+          <Button size="sm" variant="ghost" aria-pressed={customizing} onClick={() => { haptic("selection"); setCustomizing((v) => !v); }}>
+            <SlidersHorizontal className="size-3.5 me-1.5" />
+            {t("dash.customize")}
+          </Button>
+        </div>
+        {customizing && (
+          <div className="mb-6 rounded-xl border border-border bg-card p-3" style={{ order: 9 }}>
+            <p className="mb-2 text-xs text-muted-foreground">{t("dash.customizeHint")}</p>
+            <ul className="space-y-1">
+              {dashOrder.map((id, idx) => (
+                <li key={id} className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-muted/50">
+                  <span className="min-w-0 flex-1 truncate text-sm font-medium">{t(`dash.section.${id}` as never)}</span>
+                  <Button size="iconSm" variant="ghost" disabled={idx === 0} onClick={() => moveSection(id, -1)} aria-label={t("dash.moveUp", { name: t(`dash.section.${id}` as never) })}>
+                    <ArrowUp className="size-3.5" />
+                  </Button>
+                  <Button size="iconSm" variant="ghost" disabled={idx === dashOrder.length - 1} onClick={() => moveSection(id, 1)} aria-label={t("dash.moveDown", { name: t(`dash.section.${id}` as never) })}>
+                    <ArrowDown className="size-3.5" />
+                  </Button>
+                  <Button size="iconSm" variant="ghost" aria-pressed={dashHidden.has(id)} onClick={() => toggleSection(id)} aria-label={t(dashHidden.has(id) ? "dash.showSection" : "dash.hideSection", { name: t(`dash.section.${id}` as never) })}>
+                    {dashHidden.has(id) ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         {/* Stat cards */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6" data-walkthrough="dash-stats">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6" data-walkthrough="dash-stats" style={sectionStyle("stats")}>
           <StatTile
             label={t("dash.packsStarted")}
             value={packsCount.display}
@@ -781,15 +865,16 @@ export function Dashboard({
 
         {/* Streak + Today — the two most glanceable cards share one row on
             wide screens and stack on phones. Both stay lightweight. */}
-        <div className="mb-6 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="mb-6 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]" style={sectionStyle("streak")}>
           <StreakCard />
           <DashboardToday progressRev={progressRev} />
         </div>
-        <DashboardInsights progressRev={progressRev} />
+        <div style={sectionStyle("insights")}><DashboardInsights progressRev={progressRev} /></div>
 
         {/* Quick actions — Stagger so the whole grid sweeps in as one rhythm.
             The variant lives on each card (not a wrapper div) so the buttons
             stay the direct grid children and keep equal-height stretching. */}
+        <div style={sectionStyle("quick")}>
         <SectionHeading>{t("dash.quickActions")}</SectionHeading>
         {/* Profile is one tap away in the tab bar / avatar menu — the quick
             action duplicated chrome navigation and left an orphan card. */}
@@ -828,10 +913,11 @@ export function Dashboard({
             hidden={!videosAvailable}
           />
         </Stagger>
+        </div>
 
         {/* Recent packs */}
         {recentPacks.length > 0 ? (
-          <>
+          <div style={sectionStyle("recent")}>
             <SectionHeading>{t("dash.recentActivity")}</SectionHeading>
             <Motion.div
               variants={staggerContainerSlow}
@@ -884,7 +970,7 @@ export function Dashboard({
                 </Motion.button>
               ))}
             </Motion.div>
-          </>
+          </div>
         ) : null}
       </div>
 
