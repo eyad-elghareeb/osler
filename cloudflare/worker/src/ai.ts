@@ -336,10 +336,10 @@ export async function handleAiRoutes(ctx: AiRouteCtx): Promise<Response | null> 
         log,
       );
     }
-    const body = await ctx.readJson(request);
-    const provider = String(body?.provider ?? "").trim();
+    const body = request.method === "DELETE" ? null : await ctx.readJson(request);
+    const provider = String(body?.provider ?? url.searchParams.get("provider") ?? "").trim();
     if (!provider) return ctx.json({ error: "provider is required" }, 400, origin, log);
-    if (!(settings.studentKeyProviders ?? []).includes(provider)) {
+    if (request.method !== "DELETE" && !(settings.studentKeyProviders ?? []).includes(provider)) {
       return ctx.json({ error: `This instance does not accept a ${provider} key` }, 400, origin, log);
     }
     if (!aiBinding(env)) return ctx.json({ error: "AI is not configured on this instance" }, 503, origin, log);
