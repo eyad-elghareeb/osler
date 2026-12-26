@@ -3183,8 +3183,14 @@ function parseAuditDetail(raw: unknown): unknown {
       // an exam pack's id, status and title were one request away, and the
       // body read below was the only thing left to fix. Admin keeps the whole
       // index; content admins get their own shelf.
-      const seesBatchShelf = actor.isInstance || actor.batches.some((c) => actor.canPublish(c));
-      if (!seesBatchShelf) { where.push("co.created_by = ?"); params.push(session.user.id); }
+      if (!actor.isInstance) {
+        const publishBatches = actor.batches.filter((c) => actor.canPublish(c));
+        if (publishBatches.length === 0) { where.push("co.created_by = ?"); params.push(session.user.id); }
+        else {
+          where.push(`(co.created_by = ? OR co.cohort_id IN (${publishBatches.map(() => "?").join(", ")}))`);
+          params.push(session.user.id, ...publishBatches);
+        }
+      }
       if (safeStatus !== "all") { where.push("co.status = ?"); params.push(safeStatus); }
       if (like) { where.push("co.title LIKE ? ESCAPE '\\'"); params.push(like); }
       // Cohort: absent means every cohort's rows - the staff cross-cohort view

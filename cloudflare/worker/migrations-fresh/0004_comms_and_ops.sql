@@ -63,7 +63,7 @@ CREATE TABLE announcement_reads (
 -- unchanged from the old chain.
 CREATE TABLE admin_audit (
   id         TEXT PRIMARY KEY,
-  actor_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  actor_id TEXT NOT NULL,
   cohort_id  TEXT REFERENCES cohorts(id) ON DELETE SET NULL,
   action     TEXT NOT NULL,
   target_id  TEXT,

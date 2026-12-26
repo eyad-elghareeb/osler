@@ -1548,10 +1548,13 @@ export const TOOLS: ToolDef[] = [
       // already a map of the answer key the publish path refuses to hand out.
       // Same created_by rule the HTTP list applies. Full admin scope still sees
       // everything.
-      const batchShelf = ctx.scope === "admin" || (ctx.publishBatches?.length ?? 0) > 0;
-      if (!batchShelf && !args?.mineOnly) {
-        where.push("co.created_by = ?");
-        params.push(ctx.userId);
+      if (ctx.scope !== "admin" && !args?.mineOnly) {
+        const publishBatches = ctx.publishBatches ?? [];
+        if (publishBatches.length === 0) { where.push("co.created_by = ?"); params.push(ctx.userId); }
+        else {
+          where.push(`(co.created_by = ? OR co.cohort_id IN (${publishBatches.map(() => "?").join(", ")}))`);
+          params.push(ctx.userId, ...publishBatches);
+        }
       }
       if (ctx.actorBatches) {
         where.push(`co.cohort_id IN (${ctx.actorBatches.map(() => "?").join(", ") || "NULL"})`);

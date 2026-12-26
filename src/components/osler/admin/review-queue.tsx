@@ -429,7 +429,7 @@ export function ReviewQueue() {
             if (pending.length === 0) break;
             if (pending.length >= before) break;
           }
-          published += groupPublished;
+          // accumulated in finally below
           // Refused keys stay selected and surface via the failure toast below;
           // only budget-truncated groups deselect with a "partly published"
           // message. A group is green only when nothing failed and nothing
@@ -439,7 +439,7 @@ export function ReviewQueue() {
           } else if (groupFailed === 0 && groupPublished > 0) {
             okDirs.add(groups[i].dir);
           }
-        } catch {}
+        } catch {} finally { published += groupPublished; }
       }
       setProgress({ kind: "publish", done: i + 1, total: groups.length, currentDir: groups[i + 1]?.dir });
     }
@@ -495,8 +495,7 @@ export function ReviewQueue() {
             const n = Math.min(res.deleted, pending.length);
             groupDeleted += n;
             pending = pending.slice(n);
-            if (res.complete || res.remaining === 0 || pending.length === 0) break;
-            if (res.deleted === 0) break;
+            if (pending.length === 0 || res.deleted === 0) break;
           }
           deleted += groupDeleted;
           if (groupDeleted > 0) okDirs.add(groups[i].dir);
