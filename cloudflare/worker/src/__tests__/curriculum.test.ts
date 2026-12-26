@@ -60,7 +60,7 @@ describe("validateCurriculumTree", () => {
   });
 
   it("requires external links to carry a url and dates to be YYYY-MM-DD", () => {
-    expect(() => validateCurriculumTree([lecture("l1", "A", { links: [{ kind: "external" }] })])).toThrow(/external links need a url/);
+    expect(() => validateCurriculumTree([lecture("l1", "A", { links: [{ kind: "external" }] })])).toThrow(/external links need an http\(s\) url/);
     expect(() => validateCurriculumTree([lecture("l1", "A", { date: "next tuesday" })])).toThrow(/YYYY-MM-DD/);
   });
 

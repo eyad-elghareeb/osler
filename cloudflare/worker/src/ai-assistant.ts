@@ -97,6 +97,7 @@ export const PUBLISH_TOOLS: ReadonlySet<string> = new Set([
   "copy_prefix",
   "regenerate_manifest_folder",
   "update_article_metadata",
+  "curriculum_write",
 ]);
 
 /** Instance-only tools: config, audit, analytics, tickets. No batch grant
@@ -110,6 +111,7 @@ export const INSTANCE_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "list_tickets",
   "get_ticket",
   "update_ticket",
+  "set_folder_icon",
 ]);
 
 /** Back-compat union: everything a plain content admin cannot reach. */

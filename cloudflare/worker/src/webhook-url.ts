@@ -152,3 +152,15 @@ export function validWebhookUrl(raw: string): Verdict {
   }
   return { ok: true };
 }
+
+/** The AI gateway base a config may name. Student and instance API keys are
+ *  sent to this host on every proxied call, so it gets the webhook rule
+ *  (https, public address) plus no userinfo: `https://googleapis.com@evil`
+ *  reads as the provider and delivers the key to the other host. */
+export function validGatewayBaseUrl(raw: string): Verdict {
+  let url: URL;
+  try { url = new URL(raw); } catch { return { ok: false, reason: "AI gateway URL is invalid" }; }
+  if (url.username || url.password) return { ok: false, reason: "AI gateway URL must not carry credentials" };
+  const verdict = validWebhookUrl(raw);
+  return verdict.ok ? verdict : { ok: false, reason: verdict.reason.replace("Webhook", "AI gateway") };
+}

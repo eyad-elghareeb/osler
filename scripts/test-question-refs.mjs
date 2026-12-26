@@ -55,6 +55,7 @@ eq(normalizeQuestionRef("12-0042,"), "12-0042", "a trailing comma is paste noise
 eq(normalizeQuestionRef('"Q-7K3M9X"'), "Q-7K3M9X", "surrounding quotes are stripped");
 eq(normalizeQuestionRef("`Q-7K3M9X`"), "Q-7K3M9X", "backticks are stripped");
 eq(normalizeQuestionRef("cardiology/acute-coronary#q-ac-001"), "CARDIOLOGY/ACUTE-CORONARY#Q-AC-001", "a path-qualified ref keeps its shape");
+eq(normalizeQuestionRef("١٠٤٢"), "1042", "Arabic-Indic digits fold to the same reference");
 eq(normalizeQuestionRef("hello world"), null, "an inner space is not an id");
 eq(normalizeQuestionRef("abc$%"), null, "a symbol outside the alphabet is not an id");
 eq(normalizeQuestionRef(""), null, "empty is not an id");
@@ -68,6 +69,16 @@ eq(parseQuestionRefList("12-0042\n12-0043\n12-0044").refs, ["12-0042", "12-0043"
 eq(parseQuestionRefList("12-0042, 12-0043,12-0044").refs, ["12-0042", "12-0043", "12-0044"], "commas split");
 eq(parseQuestionRefList("12-0042 12-0043\t12-0044").refs, ["12-0042", "12-0043", "12-0044"], "spaces and tabs split");
 eq(parseQuestionRefList("12-0042; 12-0043").refs, ["12-0042", "12-0043"], "semicolons split");
+eq(
+  parseQuestionRefList("١٠٤٢، ١٠٤٣؛ سؤال ١٠٤٤").refs,
+  ["1042", "1043", "1044"],
+  "an Arabic paste splits on Arabic punctuation and folds its digits",
+);
+eq(
+  parseQuestionRefList("1042\n١٠٤٢").duplicates,
+  ["1042"],
+  "the Arabic spelling of a pasted id is a duplicate, not a second question",
+);
 eq(
   parseQuestionRefList("- 12-0042\n- 12-0043\n1) 12-0044\n2. 12-0045").refs,
   ["12-0042", "12-0043", "12-0044", "12-0045"],
