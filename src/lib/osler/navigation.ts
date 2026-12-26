@@ -12,6 +12,9 @@ import { warmViewData } from "@/lib/osler/precache";
 import { isConstrainedDevice } from "@/lib/osler/performance";
 import { readSession, removeSession, writeSession } from "@/lib/osler/local";
 import { isPdfPath } from "@/lib/osler/pdf-file";
+import { safeReturnPath } from "@/lib/osler/safe-local-path";
+
+export { safeReturnPath };
 
 /**
  * Stable order for top-level Osler views. Used to calculate slide directions.
@@ -206,15 +209,6 @@ export function routeFor(
     default:
       return "/";
   }
-}
-
-/** A return path is only ever a same-origin absolute path. Anything
- *  else — a scheme, a protocol-relative host, a backslash trick — is
- *  not a place inside Osler and is dropped, so a shared `?from=` link
- *  cannot turn the reader's back button into an open redirect. */
-export function safeReturnPath(raw: string | null | undefined): string | null {
-  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return null;
-  return raw;
 }
 
 const PDF_RETURN_KEY = "osler:pdf-return";

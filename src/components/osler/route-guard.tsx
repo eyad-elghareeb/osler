@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { useOslerSession } from "@/lib/osler/session-context";
 import { haptic } from "@/lib/osler/native";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { isSafeLocalPath } from "@/lib/osler/safe-local-path";
 
 /** How long the boot splash may spin before it admits it is stuck. */
 const BOOT_ESCALATE_MS = 12000;
@@ -50,22 +51,6 @@ function isPublicPath(pathname: string): boolean {
     if (pathname.startsWith(prefix)) return true;
   }
   return false;
-}
-
-/**
- * Validate that a `next` redirect target is a same-origin relative path.
- * Blocks open-redirect via `?next=https://evil.com` or `?next=//evil.com`.
- * Also rejects `next=/login` to prevent infinite redirect loops.
- */
-function isSafeLocalPath(input: string | null | undefined): input is string {
-  if (!input || typeof input !== "string") return false;
-  if (input.length === 0 || input.length > 1024) return false;
-  if (!input.startsWith("/")) return false;
-  if (input.startsWith("//")) return false;
-  if (input.startsWith("/\\")) return false;
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(input)) return false;
-  if (input === "/login" || input.startsWith("/login?") || input.startsWith("/login/")) return false;
-  return true;
 }
 
 function isLoginPath(input: string): boolean {
