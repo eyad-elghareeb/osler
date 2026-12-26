@@ -67,10 +67,11 @@ async function requireBatchAdmin(ctx: McpCtx): Promise<ActorScope> {
   }
   return actor;
 }
-function batchesClause(actor: ActorScope, column: string): { clause: string; params: string[] } {
+function batchesClause(actor: ActorScope, column: string, nullMeansDefault = false): { clause: string; params: string[] } {
   if (actor.isInstance) return { clause: "", params: [] };
   const manage = actor.batches.filter((c) => actor.canManageBatch(c));
-  return { clause: ` AND COALESCE(${column}, 'default') IN (${manage.map(() => "?").join(", ") || "NULL"})`, params: manage };
+  const expr = nullMeansDefault ? `COALESCE(${column}, 'default')` : column;
+  return { clause: ` AND ${expr} IN (${manage.map(() => "?").join(", ") || "NULL"})`, params: manage };
 }
 async function targetInBatches(ctx: McpCtx, actor: ActorScope, userId: string): Promise<boolean> {
   if (actor.isInstance) return true;
@@ -156,7 +157,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
       // and a global one everyone. Pre-0044 databases retry legacy-only.
       const named = typeof args?.cohortId === "string" && args.cohortId ? args.cohortId : null;
       if (named && !actor.isInstance && !actor.canManageBatch(named)) throw new ToolError("That cohort is outside your batches.");
-      const cohorts = named ? [named] : actor.scope.global ? null : actor.batches;
+      const cohorts = named ? [named] : actor.isInstance ? null : actor.batches.filter((c) => actor.canManageBatch(c));
       const orderBy =
         args?.sort === "oldest" ? "created_at ASC" : args?.sort === "name" ? "display_name ASC" : args?.sort === "updated" ? "updated_at DESC" : "created_at DESC";
       const runList = (membership: boolean) => {
@@ -445,7 +446,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
     async run(ctx, args) {
       const actor = await requireBatchAdmin(ctx);
       const onlyPending = args?.status !== "all";
-      const scope = batchesClause(actor, "cohort_id");
+      const scope = batchesClause(actor, "cohort_id", true);
       const rows = await ctx.env.DB.prepare(
         onlyPending
           ? `SELECT * FROM access_requests WHERE status = 'pending'${scope.clause} ORDER BY created_at DESC LIMIT 200`

@@ -179,7 +179,7 @@ export function ExamResultView({ examId, attemptId, onBack, onReview }: ExamResu
                       tone === "destructive" && "text-destructive",
                     )}
                   >
-                    {scoreCount.display}
+                    <span ref={scoreCount.ref}>{scoreCount.display}</span>
                   </span>
                   <p className="mt-1 text-xs text-muted-foreground">
                     {t("exam.result.counts", { correct: String(correct), total: String(total) })}

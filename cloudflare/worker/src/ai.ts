@@ -1299,7 +1299,7 @@ function assistantIdentity(ctx: AiRouteCtx, actor: ActorScope) {
       scope,
       role: String(ctx.session.user.role ?? "student"),
       cohortId: activeCohort,
-      actorBatches: actor.isInstance ? null : actor.batches.filter((c) => actor.canManageBatch(c)),
+      actorBatches: actor.scope.global ? null : actor.batches,
       publishBatches: actor.isInstance ? null : actor.batches.filter((c) => actor.canPublish(c)),
       isInstance: actor.isInstance,
     },

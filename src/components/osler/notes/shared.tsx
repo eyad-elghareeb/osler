@@ -347,12 +347,15 @@ export function useNoteDraft() {
     [activeNote, externalChange]
   );
 
-  const cancelPendingSave = React.useCallback(() => {
+  const cancelPendingSave = React.useCallback(async () => {
     saveGenerationRef.current += 1;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = null;
     setSaveFailed(false);
     setSaving(false);
+    // An already-running write cannot be un-sent; delete must wait for it
+    // to land first or it resurrects the note over the tombstone.
+    if (saveInFlightRef.current) await saveInFlightRef.current.catch(() => false);
   }, []);
 
   const flushSave = React.useCallback(async (): Promise<boolean> => {
@@ -417,13 +420,14 @@ export function useNoteDraft() {
 
   /** Take the newer stored version, dropping the text on screen. */
   const loadExternalChange = React.useCallback(() => {
+    void cancelPendingSave();
     const stored = externalChange;
     if (!stored) return;
     setActiveNote(stored);
     activeNoteRef.current = stored;
     setExternalChange(null);
     setSaveFailed(false);
-  }, [externalChange]);
+  }, [externalChange, cancelPendingSave]);
 
   /**
    * Keep what was written: it becomes its own note pointing at the original,
@@ -431,6 +435,7 @@ export function useNoteDraft() {
    * and nothing is overwritten.
    */
   const keepMineAsCopy = React.useCallback(async () => {
+    await cancelPendingSave();
     const stored = externalChange;
     const mine = activeNoteRef.current;
     if (!stored || !mine) return;
@@ -445,7 +450,7 @@ export function useNoteDraft() {
     activeNoteRef.current = stored;
     setExternalChange(null);
     setSaveFailed(false);
-  }, [externalChange]);
+  }, [externalChange, cancelPendingSave]);
 
   return {
     activeNote,

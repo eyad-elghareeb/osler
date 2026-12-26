@@ -298,7 +298,7 @@ export function NotesPanel({
 
   const handleDelete = async (id: string) => {
     haptic("warning");
-    cancelPendingSave();
+    await cancelPendingSave();
     await notesStore.delete(id);
     if (activeNote?.id === id) {
       setActiveNote(null);

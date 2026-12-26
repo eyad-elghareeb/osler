@@ -269,6 +269,7 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
    * otherwise rebuild from the server (started on another device / storage
    * cleared) — without this the button silently no-ops. */
   const resumeExam = async (exam: ExamSummary) => {
+    if (busy) return;
     haptic("selection");
     if (active && active.examId === exam.id) {
       enterAttempt(active);
@@ -821,7 +822,7 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
         />
 
         {/* ── Start confirmation ── */}
-        <Dialog open={startTarget != null} onOpenChange={(o) => !o && setStartTarget(null)}>
+        <Dialog open={startTarget != null} onOpenChange={(o) => !o && !busy && setStartTarget(null)}>
           <DialogContent className="max-w-md">
             <DialogHeader>
               <DialogTitle>{startTarget ? t("exam.start.title", { title: startTarget.title }) : ""}</DialogTitle>
