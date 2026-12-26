@@ -489,7 +489,7 @@ async function queueDueReminders(env: PushEnv): Promise<number> {
     }
     for (let i = 0; i < inserts.length; i += 90) {
       const chunk = inserts.slice(i, i + 90);
-      const results = await env.DB.batch(chunk).catch(() => null);
+      const results = await env.DB.batch(chunk).catch((err) => { console.warn("push reminder batch failed", err); return null; });
       if (results) {
         for (const r of results) if (Number((r as any).meta?.changes ?? 0) > 0) queued += 1;
       } else {
@@ -497,7 +497,8 @@ async function queueDueReminders(env: PushEnv): Promise<number> {
         // reminders for the day. Fall back to per-row inserts.
         for (const stmt of chunk) {
           const r = await stmt.run().catch(() => null);
-          if (r && Number((r as any).meta?.changes ?? 0) > 0) queued += 1;
+          if (!r) break;
+          if (Number((r as any).meta?.changes ?? 0) > 0) queued += 1;
         }
       }
     }
