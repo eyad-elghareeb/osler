@@ -417,12 +417,16 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       const parsed = parseCreateCohort(await readJson(request).catch(() => null));
       if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
       const value = parsed.value;
-      const existing = await env.DB.prepare("SELECT id FROM cohorts WHERE id = ?").bind(value.id).first().catch(() => null);
-      if (existing) return json({ error: "A cohort with that id already exists", code: "cohort_exists" }, 409, origin, log);
       const at = now();
-      await env.DB.prepare(
-        "INSERT INTO cohorts (id, label, kind, listed, guest_open, starts_on, ends_on, sort_order, created_at, updated_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      ).bind(value.id, value.label, value.kind, value.listed ? 1 : 0, value.guestOpen ? 1 : 0, value.startsOn, value.endsOn, value.sortOrder, at, at, session.user.id).run();
+      // Guarded insert: a concurrent create of the same id landed between
+      // the old clash read and this write, and the primary key turned the
+      // loser into a 500 instead of the 409 the read promised.
+      const inserted = await env.DB.prepare(
+        `INSERT INTO cohorts (id, label, kind, listed, guest_open, starts_on, ends_on, sort_order, created_at, updated_at, created_by)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          WHERE NOT EXISTS (SELECT 1 FROM cohorts WHERE id = ?)`,
+      ).bind(value.id, value.label, value.kind, value.listed ? 1 : 0, value.guestOpen ? 1 : 0, value.startsOn, value.endsOn, value.sortOrder, at, at, session.user.id, value.id).run();
+      if ((inserted.meta?.changes ?? 0) === 0) return json({ error: "A cohort with that id already exists", code: "cohort_exists" }, 409, origin, log);
       await auditLog(env, session.user.id, "create_cohort", value.id, { label: value.label, kind: value.kind }, log);
       const registry = await readCohortRegistry(env.DB);
       return json({ ok: true, cohort: registry.find((c) => c.id === value.id) ?? null }, 201, origin, log);
@@ -437,12 +441,16 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       const parsed = parseCreateSemester(await readJson(request).catch(() => null), cohortId);
       if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
       const value = parsed.value;
-      const clash = await env.DB.prepare("SELECT id FROM semesters WHERE id = ? OR (cohort_id = ? AND slug = ?)").bind(value.id, cohortId, value.slug).first().catch(() => null);
-      if (clash) return json({ error: "A semester with that id or slug already exists", code: "semester_exists" }, 409, origin, log);
       const at = now();
-      await env.DB.prepare(
-        "INSERT INTO semesters (id, cohort_id, slug, label, starts_on, ends_on, listed, guest_open, sort_order, created_at, updated_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      ).bind(value.id, cohortId, value.slug, value.label, value.startsOn, value.endsOn, value.listed ? 1 : 0, value.guestOpen ? 1 : 0, value.sortOrder, at, at, session.user.id).run();
+      // Guarded insert, as cohort create above: the clash is decided in
+      // the statement, so a racing create answers 409, not a unique-index
+      // 500.
+      const inserted = await env.DB.prepare(
+        `INSERT INTO semesters (id, cohort_id, slug, label, starts_on, ends_on, listed, guest_open, sort_order, created_at, updated_at, created_by)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          WHERE NOT EXISTS (SELECT 1 FROM semesters WHERE id = ? OR (cohort_id = ? AND slug = ?))`,
+      ).bind(value.id, cohortId, value.slug, value.label, value.startsOn, value.endsOn, value.listed ? 1 : 0, value.guestOpen ? 1 : 0, value.sortOrder, at, at, session.user.id, value.id, cohortId, value.slug).run();
+      if ((inserted.meta?.changes ?? 0) === 0) return json({ error: "A semester with that id or slug already exists", code: "semester_exists" }, 409, origin, log);
       await auditLog(env, session.user.id, "create_semester", value.id, { cohortId, slug: value.slug, label: value.label }, log);
       const registry = await readCohortRegistry(env.DB);
       return json({ ok: true, semester: registry.find((c) => c.id === cohortId)?.semesters.find((x) => x.id === value.id) ?? null }, 201, origin, log);

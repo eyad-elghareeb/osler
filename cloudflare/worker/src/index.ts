@@ -745,12 +745,24 @@ export async function issueVerifyEmail(env: Env, userId: string, email: string, 
     const token = `${id()}${id()}`; const expiresAt = now() + RESET_TTL_MS;
     const newId = id();
     const tokenHash = await sha256(token);
+    // The cooldown rides in the INSERT itself (the password-reset pattern):
+    // the read above cannot stop concurrent resends, each of which saw the
+    // old token and mailed its own link. A fresh outstanding link for this
+    // address refuses the mint, so exactly one racer mails.
+    const stamp = now();
     const inserted = await insertUnlessDeleting((guard) => env.DB.prepare(
-      `INSERT INTO email_verify_tokens (id, user_id, token_hash, email, expires_at, created_at) SELECT ?, ?, ?, ?, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`,
-    ).bind(...(guard ? [newId, userId, tokenHash, address, expiresAt, now(), userId] : [newId, userId, tokenHash, address, expiresAt, now()])).run());
-    // Refused by a deletion intent: read as the cooldown (true, nothing
-    // sent) so an unauthenticated caller cannot tell a deleting account
-    // from a nonexistent one.
+      `INSERT INTO email_verify_tokens (id, user_id, token_hash, email, expires_at, created_at)
+       SELECT ?, ?, ?, ?, ?, ?
+       WHERE NOT EXISTS (
+         SELECT 1 FROM email_verify_tokens
+          WHERE user_id = ? AND email = ? AND used_at IS NULL AND expires_at > ? AND created_at > ?
+       )${guard ? deletionGuardSql("?") : ""}`,
+    ).bind(...(guard
+      ? [newId, userId, tokenHash, address, expiresAt, stamp, userId, address, stamp, stamp - EMAIL_RESEND_COOLDOWN_MS, userId]
+      : [newId, userId, tokenHash, address, expiresAt, stamp, userId, address, stamp, stamp - EMAIL_RESEND_COOLDOWN_MS])).run());
+    // Refused by the cooldown or a deletion intent: read as the cooldown
+    // (true, nothing sent) so an unauthenticated caller cannot tell a
+    // deleting account from a nonexistent one.
     if (!inserted) return true;
     issuedTokenId = newId;
     const link = `${env.APP_ORIGIN.replace(/\/$/, "")}/?verify=${encodeURIComponent(token)}`;
@@ -3834,12 +3846,15 @@ export default {
         const parsed = parseAccessRequest(body);
         if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
         if (!await verifyTurnstile(body?.turnstileToken, env, "osler-access")) return json({ error: "Verification failed" }, 400, origin, log);
-        const duplicate = await env.DB.prepare("SELECT id FROM access_requests WHERE email = ? AND status = 'pending'").bind(parsed.value.email).first<{ id: string }>();
-        if (!duplicate) {
-          await env.DB.prepare("INSERT INTO access_requests (id, name, email, note, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)")
-            .bind(id(), parsed.value.name, parsed.value.email, parsed.value.note, now())
-            .run();
-        }
+        // The pending-twin guard rides in the INSERT: checking first let
+        // concurrent asks from one address each file a pending row, and
+        // every duplicate could be approved into its own invite. The
+        // answer stays the same 202 either way.
+        await env.DB.prepare(
+          `INSERT INTO access_requests (id, name, email, note, status, created_at)
+           SELECT ?, ?, ?, ?, 'pending', ?
+            WHERE NOT EXISTS (SELECT 1 FROM access_requests WHERE email = ? AND status = 'pending')`,
+        ).bind(id(), parsed.value.name, parsed.value.email, parsed.value.note, now(), parsed.value.email).run();
         return json({ ok: true }, 202, origin, log);
       }
 

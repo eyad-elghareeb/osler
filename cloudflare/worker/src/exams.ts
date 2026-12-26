@@ -856,15 +856,6 @@ function folderNameOf(body: any): string | null {
   return name.length === 0 || name.length > EXAM_FOLDER_NAME_MAX ? null : name;
 }
 
-/** Case-insensitive sibling-name uniqueness (mirrors
- *  idx_exam_folders_sibling on COALESCE(parent_id,''), lower(name)). */
-async function folderSiblingTaken(db: D1Database, parentId: string | null, name: string, exceptId?: string): Promise<boolean> {
-  const row = await db.prepare(
-    `SELECT 1 FROM exam_folders WHERE COALESCE(parent_id, '') = ? AND lower(name) = lower(?) ${exceptId ? "AND id != ?" : ""} LIMIT 1`,
-  ).bind(parentId ?? "", name, ...(exceptId ? [exceptId] : [])).first();
-  return row != null;
-}
-
 /** 1-based nesting depth of a folder (0 when no id given). Parents are
  *  walked id-by-id; folder levels are single digits, so this stays O(depth). */
 async function folderDepth(db: D1Database, id: string | null): Promise<number> {
@@ -2910,14 +2901,19 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
         return json({ error: `Folders nest at most ${EXAM_FOLDER_MAX_DEPTH} levels` }, 400, origin, log);
       }
     }
-    if (await folderSiblingTaken(examDb(env), parentId, name)) {
-      return json({ error: "A sibling folder with that name already exists" }, 409, origin, log);
-    }
     const t = ctx.now();
     const id = ctx.id();
-    await examDb(env).prepare(
-      "INSERT INTO exam_folders (id, parent_id, name, position, created_by, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?, ?)"
-    ).bind(id, parentId, name, session.user.id, t, t).run();
+    // Guarded insert: the sibling check rides in the statement, so a
+    // racing create answers the 409 below instead of the sibling unique
+    // index turning the loser into a 500.
+    const inserted = await examDb(env).prepare(
+      `INSERT INTO exam_folders (id, parent_id, name, position, created_by, created_at, updated_at)
+       SELECT ?, ?, ?, 0, ?, ?, ?
+        WHERE NOT EXISTS (SELECT 1 FROM exam_folders WHERE COALESCE(parent_id, '') = ? AND lower(name) = lower(?))`
+    ).bind(id, parentId, name, session.user.id, t, t, parentId ?? "", name).run();
+    if (Number((inserted as any)?.meta?.changes ?? 0) === 0) {
+      return json({ error: "A sibling folder with that name already exists" }, 409, origin, log);
+    }
     await ctx.auditLog(env, session.user.id, "exam_folder_create", id, { name, parentId }, log);
     return json({ folder: folderPublic({ id, parent_id: parentId, name, position: 0, created_at: t, updated_at: t }) }, 201, origin, log);
   }
@@ -2975,11 +2971,20 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       } else if (parentId === folderId) {
         return json({ error: "A folder cannot be its own parent", code: "folder_cycle" }, 400, origin, log);
       }
-      if (await folderSiblingTaken(db, parentId, name, folderId)) {
+      // Guarded update, as create above: the sibling check rides in the
+      // statement (excluding this folder), so two renames racing to one
+      // name answer one 200 and one 409, never a unique-index 500. A
+      // refused update re-reads only to tell the clash apart from the
+      // folder being deleted under the rename.
+      const renamed = await db.prepare(
+        `UPDATE exam_folders SET parent_id = ?, name = ?, updated_at = ? WHERE id = ?
+           AND NOT EXISTS (SELECT 1 FROM exam_folders WHERE COALESCE(parent_id, '') = ? AND lower(name) = lower(?) AND id != ?)`,
+      ).bind(parentId, name, ctx.now(), folderId, parentId ?? "", name, folderId).run();
+      if (Number((renamed as any)?.meta?.changes ?? 0) === 0) {
+        const stillThere = await db.prepare("SELECT 1 FROM exam_folders WHERE id = ?").bind(folderId).first();
+        if (!stillThere) return json({ error: "Folder not found" }, 404, origin, log);
         return json({ error: "A sibling folder with that name already exists" }, 409, origin, log);
       }
-      await db.prepare("UPDATE exam_folders SET parent_id = ?, name = ?, updated_at = ? WHERE id = ?")
-        .bind(parentId, name, ctx.now(), folderId).run();
       await ctx.auditLog(env, session.user.id, "exam_folder_update", folderId, { name, parentId, previous: { name: folder.name, parentId: folder.parent_id } }, log);
       return json({ folder: folderPublic({ ...folder, parent_id: parentId, name }) }, 200, origin, log);
     }
