@@ -23,6 +23,7 @@ import { planBackfill, planSummary, fingerprintQuestion, validateQuestion, type 
 import { normalizeCohort } from "./tenant";
 import { normalizeSemesterId } from "./cohort-context";
 import { rateLimitUser } from "./rate-limit";
+import { coalesce } from "./caching";
 import { planLimits } from "./plan-limits";
 import { bumpDailyCounter, dailyWriteCountOk } from "./shared/daily";
 import { pathUnder } from "./shared/path";
@@ -351,15 +352,21 @@ async function questionCount(db: D1Database, dbBinding: string, tableName: strin
   const cacheKey = `${dbBinding}:${tableName}:all`;
   const cached = bankCountCache.get(cacheKey);
   if (cached && nowMs - cached.at < BANK_COUNT_CACHE_MS) return cached.count;
-  try {
-    const row = await db.prepare(`SELECT COUNT(*) AS n FROM ${tableName}`).first<{ n: number }>();
-    const count = Number(row?.n ?? 0);
-    if (bankCountCache.size > 500) bankCountCache.clear();
-    bankCountCache.set(cacheKey, { count, at: nowMs });
-    return count;
-  } catch {
-    return 0;
-  }
+  // Coalesced: a cold isolate answering a burst used to run this COUNT scan
+  // once per concurrent caller; the TTL only helped after the first landed.
+  return coalesce(`bank-count|${cacheKey}`, async () => {
+    const filled = bankCountCache.get(cacheKey);
+    if (filled && nowMs - filled.at < BANK_COUNT_CACHE_MS) return filled.count;
+    try {
+      const row = await db.prepare(`SELECT COUNT(*) AS n FROM ${tableName}`).first<{ n: number }>();
+      const count = Number(row?.n ?? 0);
+      if (bankCountCache.size > 500) bankCountCache.clear();
+      bankCountCache.set(cacheKey, { count, at: nowMs });
+      return count;
+    } catch {
+      return 0;
+    }
+  });
 }
 
 function publicBank(row: QuestionBankRow): Record<string, unknown> {
@@ -917,18 +924,16 @@ async function questions(ctx: QuestionBankCtx, id: string, questionId: string | 
     }
     const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
     try {
-      // Page and total in one query (window count), the shape the student
-      // list already uses: the separate COUNT re-scanned the bank — with a
-      // `q` LIKE that is a second full-table scan per page. An empty page
-      // past the end carries no window row, so only then is the total read
-      // on its own.
-      const rows = await bankDb
-        .prepare(`SELECT *, COUNT(*) OVER () AS total_n FROM ${table} ${clause} ORDER BY updated_at DESC LIMIT ? OFFSET ?`)
-        .bind(...binds, limit, (page - 1) * limit)
-        .all<any>();
-      const total = rows.results?.length
-        ? Number(rows.results[0].total_n ?? 0)
-        : Number((await bankDb.prepare(`SELECT COUNT(*) AS n FROM ${table} ${clause}`).bind(...binds).first<{ n: number }>())?.n ?? 0);
+      // Page and total as two statements in one batch. The window count
+      // this replaced read every matching row several times over
+      // (20,001 rows_read for a 20-row page of a 5,000-question bank);
+      // the plain page reads its rows and the COUNT scans the index once.
+      const [rows, counted] = await bankDb.batch<any>([
+        bankDb.prepare(`SELECT * FROM ${table} ${clause} ORDER BY updated_at DESC LIMIT ? OFFSET ?`)
+          .bind(...binds, limit, (page - 1) * limit),
+        bankDb.prepare(`SELECT COUNT(*) AS n FROM ${table} ${clause}`).bind(...binds),
+      ]);
+      const total = Number(counted?.results?.[0]?.n ?? 0);
       return ctx.json({ questions: (rows.results ?? []).map(publicQuestion), total, page, limit }, 200, ctx.origin, ctx.log);
     } catch {
       // A bank whose table is missing holds nothing; that is an empty list, not
@@ -1054,6 +1059,15 @@ async function questions(ctx: QuestionBankCtx, id: string, questionId: string | 
  *  bank must say so on the next load, not for a minute. */
 const bankCountCache = new Map<string, { count: number; at: number }>();
 const bankTopicsCache = new Map<string, { payload: unknown; at: number }>();
+/** Filtered totals (and, for random order, the matching id list) per bank.
+ *  The student page used to carry `COUNT(*) OVER ()`, which reads every
+ *  matching row to report a total nobody pages by: measured on a
+ *  5,000-question bank, one 20-question page cost 20,001 rows_read against
+ *  20 for the plain page. The total changes only when questions publish,
+ *  so it rides the same one-minute window as the bank counts; random order
+ *  samples from the cached ids instead of `ORDER BY RANDOM()` sorting the
+ *  whole bank per request (10,000 rows_read for the same page). */
+const bankFilterCache = new Map<string, { total: number; ids?: string[]; at: number }>();
 export const BANK_COUNT_CACHE_MS = 60_000;
 
 /** A question write in this isolate drops the cached count at once, so a
@@ -1065,6 +1079,41 @@ function invalidateBankCount(dbBinding: string, tableName: string): void {
   bankCountCache.delete(`${dbBinding}:${tableName}`);
   bankCountCache.delete(`${dbBinding}:${tableName}:all`);
   bankTopicsCache.delete(`${dbBinding}:${tableName}:topics`);
+  const prefix = `${dbBinding}:${tableName}:filter:`;
+  for (const key of bankFilterCache.keys()) if (key.startsWith(prefix)) bankFilterCache.delete(key);
+}
+
+/** The filtered total for one student-page filter set, coalesced and cached
+ *  for the bank-count window. `ids` is filled only when a random-order
+ *  request needs the sampling pool; a total-only entry upgrades in place. */
+async function bankFilterEntry(
+  bankDb: D1Database,
+  bank: QuestionBankRow,
+  filterKey: string,
+  where: string,
+  binds: unknown[],
+  nowMs: number,
+  needIds: boolean,
+): Promise<{ total: number; ids?: string[] }> {
+  const cacheKey = `${bank.db_binding}:${bank.table_name}:filter:${filterKey}`;
+  const hit = bankFilterCache.get(cacheKey);
+  if (hit && nowMs - hit.at < BANK_COUNT_CACHE_MS && (!needIds || hit.ids)) return hit;
+  return coalesce(`bank-filter|${cacheKey}|${needIds ? "ids" : "total"}`, async () => {
+    const filled = bankFilterCache.get(cacheKey);
+    if (filled && nowMs - filled.at < BANK_COUNT_CACHE_MS && (!needIds || filled.ids)) return filled;
+    let entry: { total: number; ids?: string[]; at: number };
+    if (needIds) {
+      const rows = await bankDb.prepare(`SELECT id FROM ${bank.table_name} WHERE ${where}`).bind(...binds).all<{ id: string }>();
+      const ids = (rows.results ?? []).map((r) => String(r.id));
+      entry = { total: ids.length, ids, at: nowMs };
+    } else {
+      const row = await bankDb.prepare(`SELECT COUNT(*) AS n FROM ${bank.table_name} WHERE ${where}`).bind(...binds).first<{ n: number }>();
+      entry = { total: Number(row?.n ?? 0), at: nowMs };
+    }
+    if (bankFilterCache.size > 500) bankFilterCache.clear();
+    bankFilterCache.set(cacheKey, entry);
+    return entry;
+  });
 }
 
 /**
@@ -1123,15 +1172,18 @@ async function openBanksForStudent(ctx: QuestionBankCtx): Promise<Response> {
           count = cached.count;
           available = true;
         } else {
-          try {
+          // Coalesced like the admin count: one scan per burst, not per caller.
+          const counted = await coalesce(`bank-count|${cacheKey}`, async () => {
+            const filled = bankCountCache.get(cacheKey);
+            if (filled && ctx.now() - filled.at < BANK_COUNT_CACHE_MS) return filled.count;
             const r = await bankDb.prepare(`SELECT COUNT(*) AS n FROM ${row.table_name} WHERE status = 'published'`).first<{ n: number }>();
-            count = Number(r?.n ?? 0);
-            available = true;
+            const n = Number(r?.n ?? 0);
             if (bankCountCache.size > 500) bankCountCache.clear();
-            bankCountCache.set(cacheKey, { count, at: ctx.now() });
-          } catch {
-            available = false;
-          }
+            bankCountCache.set(cacheKey, { count: n, at: ctx.now() });
+            return n;
+          }).catch(() => null);
+          if (counted === null) available = false;
+          else { count = counted; available = true; }
         }
       }
       // Never the binding or the table name: a student does not need to know
@@ -1176,47 +1228,55 @@ async function studentBankTopics(ctx: QuestionBankCtx, id: string): Promise<Resp
     return ctx.json(cached.payload, 200, ctx.origin, ctx.log);
   }
   try {
-    // One grouped scan feeds the whole UWorld-style selector: chapter is
-    // the topic, tags are its subtopics, difficulty rides along for the
-    // difficulty pills. Grouping by the tags JSON keeps the row count at
-    // distinct combinations instead of one row per question.
-    const rows = await bankDb
-      .prepare(`SELECT chapter, tags, difficulty, COUNT(*) AS n FROM ${bank.table_name} WHERE status = 'published' GROUP BY chapter, tags, difficulty`)
-      .all<{ chapter: string | null; tags: string | null; difficulty: string | null; n: number }>();
-    const topics = new Map<string, { name: string; count: number; subtopics: Map<string, number> }>();
-    const difficulties = new Map<string, number>();
-    let total = 0;
-    for (const row of rows.results ?? []) {
-      const n = Number(row.n ?? 0);
-      total += n;
-      const name = row.chapter?.trim() ?? "";
-      const topic = topics.get(name) ?? { name, count: 0, subtopics: new Map<string, number>() };
-      topic.count += n;
-      let tags: string[] = [];
-      try {
-        const parsed = JSON.parse(row.tags ?? "[]");
-        if (Array.isArray(parsed)) tags = parsed.map(String).filter(Boolean);
-      } catch { tags = []; }
-      for (const tag of tags) topic.subtopics.set(tag, (topic.subtopics.get(tag) ?? 0) + n);
-      topics.set(name, topic);
-      if (row.difficulty) difficulties.set(row.difficulty, (difficulties.get(row.difficulty) ?? 0) + n);
-    }
-    const payload = {
-      bank: { id: bank.id, name: bank.name, slug: bank.slug },
-      total,
-      topics: [...topics.values()]
-        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
-        .map((topic) => ({
-          name: topic.name,
-          count: topic.count,
-          subtopics: [...topic.subtopics.entries()]
-            .map(([name, count]) => ({ name, count }))
-            .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
-        })),
-      difficulties: [...difficulties.entries()].map(([name, count]) => ({ name, count })),
-    };
-    if (bankTopicsCache.size > 200) bankTopicsCache.clear();
-    bankTopicsCache.set(cacheKey, { payload, at: ctx.now() });
+    // Coalesced: the grouped scan is the most expensive read on this route
+    // (every published row), and a cold isolate used to run it once per
+    // concurrent Custom-tab open until the first one landed in the cache.
+    const payload = await coalesce(`bank-topics|${cacheKey}`, async () => {
+      const filled = bankTopicsCache.get(cacheKey);
+      if (filled && ctx.now() - filled.at < BANK_TOPICS_CACHE_MS) return filled.payload;
+      // One grouped scan feeds the whole UWorld-style selector: chapter is
+      // the topic, tags are its subtopics, difficulty rides along for the
+      // difficulty pills. Grouping by the tags JSON keeps the row count at
+      // distinct combinations instead of one row per question.
+      const rows = await bankDb
+        .prepare(`SELECT chapter, tags, difficulty, COUNT(*) AS n FROM ${bank.table_name} WHERE status = 'published' GROUP BY chapter, tags, difficulty`)
+        .all<{ chapter: string | null; tags: string | null; difficulty: string | null; n: number }>();
+      const topics = new Map<string, { name: string; count: number; subtopics: Map<string, number> }>();
+      const difficulties = new Map<string, number>();
+      let total = 0;
+      for (const row of rows.results ?? []) {
+        const n = Number(row.n ?? 0);
+        total += n;
+        const name = row.chapter?.trim() ?? "";
+        const topic = topics.get(name) ?? { name, count: 0, subtopics: new Map<string, number>() };
+        topic.count += n;
+        let tags: string[] = [];
+        try {
+          const parsed = JSON.parse(row.tags ?? "[]");
+          if (Array.isArray(parsed)) tags = parsed.map(String).filter(Boolean);
+        } catch { tags = []; }
+        for (const tag of tags) topic.subtopics.set(tag, (topic.subtopics.get(tag) ?? 0) + n);
+        topics.set(name, topic);
+        if (row.difficulty) difficulties.set(row.difficulty, (difficulties.get(row.difficulty) ?? 0) + n);
+      }
+      const payload = {
+        bank: { id: bank.id, name: bank.name, slug: bank.slug },
+        total,
+        topics: [...topics.values()]
+          .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+          .map((topic) => ({
+            name: topic.name,
+            count: topic.count,
+            subtopics: [...topic.subtopics.entries()]
+              .map(([name, count]) => ({ name, count }))
+              .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
+          })),
+        difficulties: [...difficulties.entries()].map(([name, count]) => ({ name, count })),
+      };
+      if (bankTopicsCache.size > 200) bankTopicsCache.clear();
+      bankTopicsCache.set(cacheKey, { payload, at: ctx.now() });
+      return payload;
+    });
     return ctx.json(payload, 200, ctx.origin, ctx.log);
   } catch {
     return ctx.json({ error: "This bank is not available right now", code: "bank_unavailable" }, 503, ctx.origin, ctx.log);
@@ -1232,8 +1292,8 @@ async function studentQuestions(ctx: QuestionBankCtx, id: string): Promise<Respo
   // Custom-test filters from the topic selector. Repeated params, because
   // chapter and tag names may themselves contain commas. Bounded so a
   // crafted URL cannot turn into an unbounded bind list.
-  const chapters = ctx.url.searchParams.getAll("chapter").slice(0, 100);
-  const tags = ctx.url.searchParams.getAll("tag").slice(0, 100);
+  const chapters = [...new Set(ctx.url.searchParams.getAll("chapter").slice(0, 100))].sort();
+  const tags = [...new Set(ctx.url.searchParams.getAll("tag").slice(0, 100))].sort();
   const difficulty = ctx.url.searchParams.get("difficulty");
   const random = ctx.url.searchParams.get("order") === "random";
   const clauses = ["status = 'published'"];
@@ -1258,18 +1318,54 @@ async function studentQuestions(ctx: QuestionBankCtx, id: string): Promise<Respo
     binds.push(difficulty);
   }
   const where = clauses.join(" AND ");
+  const filterKey = JSON.stringify([chapters, tags, difficulty ?? ""]);
+  const cols = "id, stem, options, chapter, tags, difficulty, multiple, min_select, max_select, parent_q_id, question_type, item_index";
   try {
-    // Page and total in one query (window count): the separate COUNT was a
-    // second D1 read on every page load for a number this query already
-    // walks past. An empty page past the end carries no window row, so
-    // only then is the total read on its own.
-    const rows = await bankDb
-      .prepare(`SELECT id, stem, options, chapter, tags, difficulty, multiple, min_select, max_select, parent_q_id, question_type, item_index, COUNT(*) OVER () AS total_n FROM ${bank.table_name} WHERE ${where} ORDER BY ${random ? "RANDOM()" : "updated_at DESC"} LIMIT ? OFFSET ?`)
-      .bind(...binds, limit, (page - 1) * limit)
-      .all<any>();
-    const total = rows.results?.length
-      ? { n: Number(rows.results[0].total_n ?? 0) }
-      : await bankDb.prepare(`SELECT COUNT(*) AS n FROM ${bank.table_name} WHERE ${where}`).bind(...binds).first<{ n: number }>();
+    // No window count and no ORDER BY RANDOM(): both read every matching
+    // row per page (20,001 / 10,000 rows_read measured on a 5,000-question
+    // bank for a 20-question page, against 20 for the plain page). The
+    // total rides the one-minute filter cache; random order samples ids
+    // from that cache and fetches just those rows by primary key.
+    let pageRows: any[];
+    let total: number;
+    if (random) {
+      const entry = await bankFilterEntry(bankDb, bank, filterKey, where, binds, ctx.now(), true);
+      total = entry.total;
+      const pool = [...(entry.ids ?? [])];
+      pageRows = [];
+      // Sample without replacement; a question withdrawn since the id list
+      // was cached is filtered on fetch, and one top-up round refills.
+      for (let round = 0; round < 2 && pageRows.length < limit && pool.length; round += 1) {
+        const want = Math.min(limit - pageRows.length, pool.length);
+        const picked: string[] = [];
+        for (let i = 0; i < want; i += 1) {
+          const j = Math.floor(Math.random() * pool.length);
+          picked.push(pool[j]);
+          pool[j] = pool[pool.length - 1];
+          pool.pop();
+        }
+        const fetched = await bankDb
+          .prepare(`SELECT ${cols}, status FROM ${bank.table_name} WHERE id IN (${picked.map(() => "?").join(", ")})`)
+          .bind(...picked)
+          .all<any>();
+        const byId = new Map((fetched.results ?? []).map((r) => [String(r.id), r]));
+        for (const pickedId of picked) {
+          const row = byId.get(pickedId);
+          if (row && row.status === "published") pageRows.push(row);
+        }
+      }
+    } else {
+      const [entry, rows] = await Promise.all([
+        bankFilterEntry(bankDb, bank, filterKey, where, binds, ctx.now(), false),
+        bankDb
+          .prepare(`SELECT ${cols} FROM ${bank.table_name} WHERE ${where} ORDER BY updated_at DESC LIMIT ? OFFSET ?`)
+          .bind(...binds, limit, (page - 1) * limit)
+          .all<any>(),
+      ]);
+      total = entry.total;
+      pageRows = rows.results ?? [];
+    }
+    const rows = { results: pageRows };
     return ctx.json(
       {
         bank: { id: bank.id, name: bank.name, slug: bank.slug },
@@ -1303,7 +1399,7 @@ async function studentQuestions(ctx: QuestionBankCtx, id: string): Promise<Respo
             itemIndex: r.item_index,
           };
         }),
-        total: Number(total?.n ?? 0),
+        total,
         page,
         limit,
       },

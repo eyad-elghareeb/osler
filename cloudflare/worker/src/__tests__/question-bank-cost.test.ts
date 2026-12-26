@@ -238,7 +238,7 @@ describe("what a student's page costs the bank database", () => {
     expect(second.statements).toBeLessThan(first.statements);
   });
 
-  it("admin questions page carries its total in the page query", async () => {
+  it("admin questions page reads its page plus one count, no window scan", async () => {
     const stats: Counted = { statements: 0, rows: 0, sqls: [] };
     const res = await call(
       counting(env.DB, stats),
@@ -253,7 +253,11 @@ describe("what a student's page costs the bank database", () => {
     expect(body.total).toBe(LARGE);
     expect(body.questions).toHaveLength(25);
     expect(body.questions[0].total_n).toBeUndefined();
-    // One scan of the bank table, not a COUNT scan plus a page scan.
-    expect(stats.sqls!.filter((sql) => sql.includes(large.tableName))).toHaveLength(1);
+    // Page + COUNT in one batch. The window count this replaced returned
+    // the same rows but scanned every match several times over
+    // (20,001 rows_read for a 20-row page of a 5,000-question bank).
+    const tableSqls = stats.sqls!.filter((sql) => sql.includes(large.tableName));
+    expect(tableSqls).toHaveLength(2);
+    expect(tableSqls.some((sql) => sql.includes("OVER ()"))).toBe(false);
   });
 });
