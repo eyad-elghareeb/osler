@@ -199,7 +199,9 @@ export const ADMIN_TOOLS: ToolDef[] = [
       const currentRole = effectiveRole(user.role, parseScopes(user._scopes));
       const [sessions, content] = await Promise.all([
         ctx.env.DB.prepare("SELECT COUNT(*) AS n FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?").bind(id, Date.now()).first<{ n: number }>(),
-        ctx.env.DB.prepare("SELECT id, title, status, content_type, updated_at FROM content_objects WHERE created_by = ? ORDER BY updated_at DESC LIMIT 25").bind(id).all<any>(),
+        actor.isInstance
+          ? ctx.env.DB.prepare("SELECT id, title, status, content_type, updated_at FROM content_objects WHERE created_by = ? ORDER BY updated_at DESC LIMIT 25").bind(id).all<any>()
+          : ctx.env.DB.prepare(`SELECT id, title, status, content_type, updated_at FROM content_objects WHERE created_by = ? AND cohort_id IN (${actor.batches.filter((c) => actor.canPublish(c)).map(() => "?").join(", ") || "NULL"}) ORDER BY updated_at DESC LIMIT 25`).bind(id, ...actor.batches.filter((c) => actor.canPublish(c))).all<any>(),
       ]);
       return {
         ...publicUser(user),

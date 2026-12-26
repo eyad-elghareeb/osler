@@ -451,14 +451,22 @@ async function queueDueReminders(env: PushEnv): Promise<number> {
     const rows = prefs?.results ?? [];
     if (rows.length === 0) break;
     cursor = rows[rows.length - 1].user_id;
+    const inserts: D1PreparedStatement[] = [];
+    const formatters = new Map<string, Intl.DateTimeFormat>();
     for (const pref of rows) {
       let localMinutes: number;
       let localDay: string;
       try {
-        const parts = new Intl.DateTimeFormat("en-CA", {
-          timeZone: pref.timezone || "UTC", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-          year: "numeric", month: "2-digit", day: "2-digit",
-        }).formatToParts(new Date(now()));
+        const tz = pref.timezone || "UTC";
+        let formatter = formatters.get(tz);
+        if (!formatter) {
+          formatter = new Intl.DateTimeFormat("en-CA", {
+            timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+            year: "numeric", month: "2-digit", day: "2-digit",
+          });
+          formatters.set(tz, formatter);
+        }
+        const parts = formatter.formatToParts(new Date(now()));
         const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
         localMinutes = Number(get("hour")) * 60 + Number(get("minute"));
         localDay = `${get("year")}-${get("month")}-${get("day")}`;
@@ -475,11 +483,13 @@ async function queueDueReminders(env: PushEnv): Promise<number> {
       // a late-night choice still queues exactly once a day.
       const chosenMinutes = Number(pref.reminder_time.slice(0, 2)) * 60 + Number(pref.reminder_time.slice(3, 5));
       if ((localMinutes - chosenMinutes + 1440) % 1440 >= 60) continue;
-      const inserted = await env.DB.prepare(
+      inserts.push(env.DB.prepare(
         "INSERT OR IGNORE INTO push_events (event_key, kind, title, body, navigate, user_id, created_at) VALUES (?, 'review', ?, ?, '/flashcards/', ?, ?)",
-      ).bind(`review:${pref.user_id}:${localDay}`, "Reviews due", String(pref.due_count), pref.user_id, now())
-        .run().catch(() => null);
-      if (inserted && Number((inserted as any).meta?.changes ?? 0) > 0) queued += 1;
+      ).bind(`review:${pref.user_id}:${localDay}`, "Reviews due", String(pref.due_count), pref.user_id, now()));
+    }
+    for (let i = 0; i < inserts.length; i += 90) {
+      const results = await env.DB.batch(inserts.slice(i, i + 90)).catch(() => null);
+      if (results) for (const r of results) if (Number((r as any).meta?.changes ?? 0) > 0) queued += 1;
     }
     if (rows.length < REMINDER_SCAN_PAGE) break;
   }

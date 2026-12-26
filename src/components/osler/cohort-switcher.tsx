@@ -360,11 +360,20 @@ export function CohortMenuSection() {
                               const pending = semester.requestStatus === "pending";
                               const sending = requesting === key;
                               return (
-                                <div
+                                <DropdownMenuItem
                                   key={key}
+                                  disabled={pending || sending || requesting !== null}
                                   className="flex min-h-11 items-center gap-2 px-2 py-1"
                                   data-request-semester={semester.id}
                                   data-cohort-id={cohort.cohortId}
+                                  aria-label={t(pending || sending ? "cohort.switcher.requestPendingFor" : "cohort.switcher.requestFor", {
+                                    semester: semester.name,
+                                    cohort: cohort.label,
+                                  })}
+                                  onSelect={(event) => {
+                                    event.preventDefault();
+                                    if (!pending && !sending) void request(cohort, semester);
+                                  }}
                                 >
                                   <div className="min-w-0 flex-1">
                                     <div className="truncate text-sm">{semester.name}</div>
@@ -374,46 +383,25 @@ export function CohortMenuSection() {
                                       </div>
                                     )}
                                   </div>
-                                  {pending || sending ? (
-                                    <Button
-                                      type="button"
-                                      variant="ghost"
-                                      size="sm"
-                                      disabled
-                                      aria-label={t("cohort.switcher.requestPendingFor", {
-                                        semester: semester.name,
-                                        cohort: cohort.label,
-                                      })}
-                                      className="min-h-11 shrink-0 gap-1.5 px-2.5 text-xs text-muted-foreground"
-                                    >
-                                      {sending ? (
-                                        <Loader2 className="size-3.5 animate-spin" aria-hidden />
-                                      ) : (
-                                        <Clock className="size-3.5" aria-hidden />
-                                      )}
-                                      {sending
-                                        ? t("cohort.switcher.requesting")
-                                        : t("cohort.switcher.requestPending")}
-                                    </Button>
-                                  ) : (
-                                    <Button
-                                      type="button"
-                                      variant="outline"
-                                      size="sm"
-                                      disabled={requesting !== null}
-                                      aria-label={t("cohort.switcher.requestFor", {
-                                        semester: semester.name,
-                                        cohort: cohort.label,
-                                      })}
-                                      className="min-h-11 shrink-0 px-3 text-xs"
-                                      onClick={() => void request(cohort, semester)}
-                                    >
-                                      {semester.requestStatus === "rejected"
+                                  <span className="flex min-h-11 shrink-0 items-center gap-1.5 px-2.5 text-xs text-muted-foreground">
+                                    {pending || sending ? (
+                                      <>
+                                        {sending ? (
+                                          <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                                        ) : (
+                                          <Clock className="size-3.5" aria-hidden />
+                                        )}
+                                        {sending
+                                          ? t("cohort.switcher.requesting")
+                                          : t("cohort.switcher.requestPending")}
+                                      </>
+                                    ) : (
+                                      semester.requestStatus === "rejected"
                                         ? t("cohort.switcher.requestAgain")
-                                        : t("cohort.switcher.request")}
-                                    </Button>
-                                  )}
-                                </div>
+                                        : t("cohort.switcher.request")
+                                    )}
+                                  </span>
+                                </DropdownMenuItem>
                               );
                             })}
                           </>
