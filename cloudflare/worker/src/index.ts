@@ -4479,6 +4479,7 @@ export default {
             sumDailyCounters,
             sumDailyCountersByDay,
             bumpDailyCounter,
+            bumpDailyCounters,
             waitUntil: (promise) => ctx.waitUntil(promise),
           });
           // Same response hardening as every other proxy answer.

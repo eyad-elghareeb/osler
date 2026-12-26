@@ -124,9 +124,10 @@ async function completePersistedAccountDeletionSteps(env: Env, intent: AccountDe
         ["access_requests", "DELETE FROM access_requests WHERE lower(email) = ?", [String(deletion.email ?? "").toLowerCase()]],
         // Authorship pointers on rows that outlive the account: null the
         // pointer, keep the row (an invite/bank/batch is instance history,
-        // not the student's data). content_uploads.admin_user_id is
-        // NOT NULL, so a deleted admin's staged uploads go entirely.
-        ["content_uploads", "DELETE FROM content_uploads WHERE admin_user_id = ?", [userId]],
+        // not the student's data). content_uploads is deliberately NOT
+        // deleted: its row is the only record naming the R2 multipart
+        // upload, and the cron sweep aborts + cleans it within 24h —
+        // deleting the row would leak the parts forever.
         ["invites.created_by", "UPDATE invites SET created_by = NULL WHERE created_by = ?", [userId]],
         ["access_requests.decided_by", "UPDATE access_requests SET decided_by = NULL WHERE decided_by = ?", [userId]],
         ["entitlements.granted_by", "UPDATE entitlements SET granted_by = NULL WHERE granted_by = ?", [userId]],

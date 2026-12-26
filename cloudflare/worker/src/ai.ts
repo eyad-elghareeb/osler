@@ -711,7 +711,13 @@ export function recordUsage(ctx: Pick<AiRouteCtx, "env" | "bumpDailyCounter" | "
     [funding === "instance" ? `ai_calls_inst:${userId}` : `ai_calls_own:${userId}`, 1],
   ];
   if (tokens > 0) entries.push([tokenCounter(funding, userId), tokens]);
-  if (funding === "instance" && micros > 0) entries.push([costCounter(userId), micros]);
+  if (funding === "instance" && micros > 0) {
+    entries.push([costCounter(userId), micros]);
+    // Aggregate total (phase A dual-write): name sits OUTSIDE the
+    // `ai_cost_micros_inst:` prefix range so the current prefix scan never
+    // double-counts it. Reads switch after backfill + next UTC day.
+    entries.push(["ai_agg_cost_micros_inst", micros]);
+  }
   ctx.waitUntil(bumpCounters(ctx, entries).catch(() => undefined));
 }
 
@@ -739,7 +745,10 @@ export function recordVoiceUsage(
   const micros = toMicroUsd(usage.costUsd ?? 0);
   const entries: Array<readonly [string, number]> = [];
   if (usage.durationMs > 0) entries.push([counters.calls, 1], [counters.ms, Math.floor(usage.durationMs)]);
-  if (micros > 0) entries.push([counters.micros, micros]);
+  if (micros > 0) {
+    entries.push([counters.micros, micros]);
+    if (funding === "instance") entries.push(["ai_agg_voice_micros_inst", micros]);
+  }
   if (!entries.length) return;
   ctx.waitUntil(bumpCounters(ctx, entries).catch(() => undefined));
 }
@@ -1424,10 +1433,9 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
     // The panel needs the ceiling and the number against it in the same
     // breath, or an admin cannot tell a quiet instance from a full one.
     const windows = capWindows(new Date());
-    const [instanceToday, instanceMonth] = await Promise.all([
-      ctx.sumDailyCounters(env, "ai_cost_micros_inst:", windows.day, windows.day),
-      ctx.sumDailyCounters(env, "ai_cost_micros_inst:", windows.monthStart, windows.day),
-    ]);
+    const capsByDay = await ctx.sumDailyCountersByDay(env, "ai_cost_micros_inst:", windows.monthStart, windows.day);
+    const instanceToday = capsByDay.get(windows.day) ?? 0;
+    const instanceMonth = [...capsByDay.values()].reduce((sum, n) => sum + n, 0);
     const settings = readAiSettings(await ctx.readConfig().catch(() => null));
     return json(
       {
@@ -1515,8 +1523,8 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
 
   // ── Daily usage, for the chart ──
   // Read from the same ledger the caps enforce, so the picture and the number
-  // that refuses a call cannot disagree. One sum per day rather than a new
-  // table: the ledger is already the record of what was spent and when.
+  // that refuses a call cannot disagree. One grouped scan per prefix rather
+  // than a new table: the ledger is already the record of what was spent.
   if (request.method === "GET" && url.pathname === "/v1/admin/ai/usage/daily") {
     const requestedDays = Number(url.searchParams.get("days") ?? 14);
     const days = Number.isFinite(requestedDays) ? Math.min(30, Math.max(7, Math.floor(requestedDays))) : 14;

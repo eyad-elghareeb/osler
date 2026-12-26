@@ -16,6 +16,12 @@ import { FOCUSABLE_SELECTOR, nextTrapIndex } from "./focus-trap";
  * keyboard in, `aria-modal` tells assistive technology the rest of the page is
  * inert.
  */
+/** Active traps, registration order. Only the topmost acts: a Radix dialog
+ *  stacked over a pause lock (back-press exit confirm) has its own focus
+ *  scope, and the lock's document-capture trap yanking Tab back made Tab
+ *  completely inert inside the dialog. */
+const trapStack: HTMLElement[] = [];
+
 export function useModalFocus<T extends HTMLElement>(active: boolean) {
   const ref = React.useRef<T | null>(null);
 
@@ -35,8 +41,15 @@ export function useModalFocus<T extends HTMLElement>(active: boolean) {
     const first = focusables()[0];
     (first ?? node).focus({ preventScroll: true });
 
+    trapStack.push(node);
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Tab") return;
+      // Only the topmost trap acts, and never against a different
+      // aria-modal dialog that currently holds focus (Radix stacked above).
+      if (trapStack[trapStack.length - 1] !== node) return;
+      const focusedDialog = (document.activeElement as HTMLElement | null)
+        ?.closest?.('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]');
+      if (focusedDialog && focusedDialog !== node && !node.contains(focusedDialog)) return;
       const list = focusables();
       event.preventDefault();
       if (list.length === 0) {
@@ -55,6 +68,8 @@ export function useModalFocus<T extends HTMLElement>(active: boolean) {
     // the document pulls it back in from anywhere.
     document.addEventListener("keydown", onKeyDown, true);
     return () => {
+      const at = trapStack.indexOf(node);
+      if (at >= 0) trapStack.splice(at, 1);
       document.removeEventListener("keydown", onKeyDown, true);
       // The opener may be gone (a route change closed the dialog) or inert
       // (a lock underneath re-engaged), so guard both — restoring into an

@@ -189,6 +189,8 @@ export function accountDeletionResidue(input: {
     "The user's own support threads and tickets are scrubbed (user_id nulled, username and subject replaced, context and access-token hash cleared) and their messages deleted; the scrubbed thread shells are retained. Messages this user authored in OTHER users' threads (e.g. as an admin) are retained with their text.";
   residue.priorAddresses =
     "Email/username-keyed rows (email_log, access_requests, login_failures) are matched on the account's current address and name only; rows under a previous address or username are not found by this deletion.";
+  residue.stagedUploads =
+    "Staged content uploads (content_uploads rows naming this admin) are left for the cron sweep, which aborts the R2 multipart upload and deletes the rows within 24h; deleting the row here would orphan the parts permanently.";
   residue.examOwnership =
     "Exams and exam folders this user created (exams DB created_by) are retained and stay live; only their attempts were removed.";
   residue.adminAudit =
@@ -196,7 +198,7 @@ export function accountDeletionResidue(input: {
   residue.thisRecord =
     "This intent row and its detail are retained on purpose: they are the answer to \"who deleted this account\" and are the only copy that survives the actor's own deletion.";
   residue.telemetry =
-    "Analytics and telemetry rows already written are retained under their own retention window; they carry no address or username. Per-user AI usage counters (daily_counters rows named for this user id) are among them and keep counting toward instance spend caps until the 90-day prune.";
+    "Analytics and telemetry rows already written are retained under their own retention window; they carry no address or username. Per-user AI usage counters (daily_counters rows named for this user id) are among them and keep counting toward instance spend caps until the 40-day prune.";
   residue.inviteUses =
     "invite_uses rows naming this user id are retained on purpose (migration 0028): the invite still spent a use, and the row carries no name or address.";
   residue.cohortEntitlements =
