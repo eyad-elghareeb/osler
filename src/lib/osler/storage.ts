@@ -635,6 +635,20 @@ function itemVersion(item: any): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+/** Stamp for a mutation that must outrank the record version it replaces.
+ *  Merges rank records by their wall-clock stamps, so a plain `Date.now()`
+ *  loses whenever this device's clock is behind the one that stamped the
+ *  record being deleted, edited or revived — or both land in the same
+ *  millisecond: the deletion resurrects and the edit reverts on the next
+ *  pull. Stepping past the replaced version is the rule bookmarks,
+ *  video-watch/progress and sessions already apply to their counters;
+ *  notes, highlights and folders use it through here. A missing or
+ *  non-finite version (a brand-new record) stamps plain now. */
+function stampPast(version: number | undefined | null): number {
+  const v = typeof version === "number" && Number.isFinite(version) ? version : 0;
+  return Math.max(Date.now(), v + 1);
+}
+
 /** Union of two item lists by id — later version wins, ties go to incoming.
  *  Monotonic (only adds/replaces), so it converges across devices. */
 function mergeItemArraysById<T>(current: T[], incoming: T[], version: (item: T) => number): T[] {
@@ -668,10 +682,13 @@ function isLiveHighlight(h: HighlightItem | undefined | null): boolean {
 }
 
 /** Replacement record for a deleted highlight — content dropped on purpose
- *  (readers filter tombstones out, so color/text are never observed). */
-function tombstoneHighlight(id: string): HighlightItem {
-  const now = Date.now();
-  return { id, deletedAt: now, updatedAt: now } as HighlightItem;
+ *  (readers filter tombstones out, so color/text are never observed). The
+ *  stamp steps past the live item's version (its `createdAt`): a highlight
+ *  marked on a faster clock otherwise outranks its own deletion and the
+ *  next pull resurrects it. */
+function tombstoneHighlight(existing: HighlightItem): HighlightItem {
+  const now = stampPast(itemVersion(existing));
+  return { id: existing.id, deletedAt: now, updatedAt: now } as HighlightItem;
 }
 
 /** Drops tombstones past the retention window (deterministic by deletedAt). */
@@ -2172,8 +2189,9 @@ export const sessions = {
     const key = sessionKey(id);
     const existing = getCached<SavedSession>("sessions", key);
     if (!existing || existing.deletedAt) return;
-    // Tombstone so the deletion wins the per-key union merge on every device.
-    const now = Math.max(Date.now(), sessionVersion(existing) + 1);
+    // Tombstone so the deletion wins the per-key union merge on every
+    // device, stepping past the session's own version (see stampPast).
+    const now = stampPast(sessionVersion(existing));
     const tombstone: SavedSession = { ...existing, completedAt: now, updatedAt: now, deletedAt: now };
     setCached("sessions", key, tombstone);
     idbPut("sessions", key, tombstone).catch(console.warn);
@@ -2249,7 +2267,7 @@ export const articleHighlights = {
     const incomingIds = new Set(items.filter(isLiveHighlight).map((h) => h.id));
     const tombstones = current
       .filter((h) => h && typeof h === "object" && h.id && !incomingIds.has(h.id))
-      .map((h) => (isLiveHighlight(h) ? tombstoneHighlight(h.id) : h));
+      .map((h) => (isLiveHighlight(h) ? tombstoneHighlight(h) : h));
     const merged = pruneHighlightTombstones([...items, ...tombstones]);
     setCached("articleHighlights", articleId, merged);
     idbPut("articleHighlights", articleId, merged).catch(console.warn);
@@ -2258,7 +2276,7 @@ export const articleHighlights = {
 
   clear(articleId: string) {
     const current = getCached<HighlightItem[]>("articleHighlights", articleId) ?? [];
-    const updated = pruneHighlightTombstones(current.map((h) => (isLiveHighlight(h) ? tombstoneHighlight(h.id) : h)));
+    const updated = pruneHighlightTombstones(current.map((h) => (isLiveHighlight(h) ? tombstoneHighlight(h) : h)));
     setCached("articleHighlights", articleId, updated);
     idbPut("articleHighlights", articleId, updated).catch(console.warn);
     dispatchChange("osler-article-highlights-changed");
@@ -2825,7 +2843,9 @@ export const noteFolders = {
     const next: NoteFolderRecord = {
       ...folder,
       createdAt: existing?.createdAt ?? folder.createdAt ?? Date.now(),
-      updatedAt: Date.now(),
+      // Step past the stored version (see stampPast): a rename, move or
+      // revive of a folder stamped by a faster clock must win the merge.
+      updatedAt: stampPast(existing?.updatedAt),
     };
     await idbPutFolder(next);
     if (foldersCache) {
@@ -2875,8 +2895,11 @@ export const noteFolders = {
     const folder = cached.find((f) => f.id === id && !f.deletedAt);
     if (!folder) return;
     const upTo = folder.parentId ?? null;
-    const now = Date.now();
-    const tombstone: NoteFolderRecord = { ...folder, updatedAt: now, deletedAt: now };
+    // Each record steps past its own stored version (see stampPast), not
+    // one shared now: a future-stamped folder, child or member note would
+    // otherwise outrank the tombstone/re-home and undo it on merge.
+    const tombstoneAt = stampPast(folder.updatedAt);
+    const tombstone: NoteFolderRecord = { ...folder, updatedAt: tombstoneAt, deletedAt: tombstoneAt };
     // Re-home children + member notes before notifying, so subscribers
     // never observe orphaned folderIds. Batched: the per-record save()
     // loop was one transaction AND one subscriber notify per child and
@@ -2884,14 +2907,14 @@ export const noteFolders = {
     // folder before the notes cache warmed used to leave every member
     // pointing at the deleted folder.
     const kids = (foldersCache ?? []).filter((f) => !f.deletedAt && f.parentId === id)
-      .map((kid) => ({ ...kid, parentId: upTo, updatedAt: now }));
+      .map((kid) => ({ ...kid, parentId: upTo, updatedAt: stampPast(kid.updatedAt) }));
     await idbPutRawBatch("noteFolders", [tombstone, ...kids]);
     if (foldersCache) {
       const byId = new Map([tombstone, ...kids].map((f) => [f.id, f]));
       foldersCache = foldersCache.map((f) => byId.get(f.id) ?? f);
     }
     const members = (await ensureNotesCache()).filter((n) => !n.deletedAt && n.folderId === id)
-      .map((note) => ({ ...note, folderId: upTo, updatedAt: now }));
+      .map((note) => ({ ...note, folderId: upTo, updatedAt: stampPast(note.updatedAt) }));
     if (members.length) {
       await idbPutRawBatch("notes", members);
       if (notesCache) {
@@ -3072,7 +3095,10 @@ export const notes = {
     const next: NoteRecord = {
       ...note,
       createdAt: existing?.createdAt ?? note.createdAt ?? Date.now(),
-      updatedAt: Date.now(),
+      // Step past the stored version (see stampPast): an edit or revive
+      // of a note stamped by a faster clock must win the merge, not
+      // revert on the next pull.
+      updatedAt: stampPast(existing?.updatedAt),
     };
     await idbPutNote(next);
     if (notesCache) {
@@ -3091,7 +3117,8 @@ export const notes = {
    * the whole set. The bulk move paths used to await `save` per note, so
    * filing N notes cost N transactions and N subscriber notifications -
    * each one re-rendering the notes surfaces and re-sorting the list.
-   * Same per-record rules as `save` (createdAt preserved, updatedAt now).
+   * Same per-record rules as `save` (createdAt preserved, updatedAt
+   * stepped past each note's stored version — see stampPast).
    */
   async saveMany(toSave: NoteRecord[]): Promise<void> {
     if (!toSave.length) return;
@@ -3100,7 +3127,7 @@ export const notes = {
     const next = toSave.map((note) => ({
       ...note,
       createdAt: byId.get(note.id)?.createdAt ?? note.createdAt ?? now,
-      updatedAt: now,
+      updatedAt: stampPast(byId.get(note.id)?.updatedAt),
     }));
     await idbPutRawBatch("notes", next);
     if (notesCache) {
@@ -3119,13 +3146,15 @@ export const notes = {
   /** Batch tombstone: one transaction, one notification (see saveMany). */
   async deleteMany(ids: string[]): Promise<void> {
     if (!ids.length) return;
-    const now = Date.now();
     const byId = new Map((notesCache ?? []).map((n) => [n.id, n]));
     const tombstones: NoteRecord[] = [];
     for (const id of new Set(ids)) {
       const existing = byId.get(id);
       if (existing && !existing.deletedAt) {
-        tombstones.push({ ...existing, title: "", body: "", tags: [], updatedAt: now, deletedAt: now });
+        // Each tombstone steps past its own note (see stampPast), not
+        // one shared now a future-stamped note would outrank.
+        const at = stampPast(existing.updatedAt);
+        tombstones.push({ ...existing, title: "", body: "", tags: [], updatedAt: at, deletedAt: at });
       }
     }
     if (tombstones.length) {
@@ -3145,10 +3174,12 @@ export const notes = {
   async delete(id: string): Promise<void> {
     // Tombstone instead of removing: notes merge per-key by updatedAt, so a
     // plain delete would be resurrected by the next pull from a device that
-    // still holds the note.
+    // still holds the note. The stamp steps past the note's own version
+    // (see stampPast) so a faster clock's stamp cannot outrank the delete.
     const existing = notesCache?.find((n) => n.id === id);
     if (existing && !existing.deletedAt) {
-      const tombstone: NoteRecord = { ...existing, title: "", body: "", tags: [], updatedAt: Date.now(), deletedAt: Date.now() };
+      const at = stampPast(existing.updatedAt);
+      const tombstone: NoteRecord = { ...existing, title: "", body: "", tags: [], updatedAt: at, deletedAt: at };
       await idbPutNote(tombstone);
       if (notesCache) {
         const idx = notesCache.findIndex((n) => n.id === id);

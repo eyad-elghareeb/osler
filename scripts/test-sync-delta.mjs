@@ -5,7 +5,9 @@
  * Drives the real `src/lib/osler/sync-baseline.ts` (hash/diff/plan/ack
  * rules + IndexedDB persistence), the real storage export/merge paths
  * the delta selection reads (session tombstones, note conflict copies,
- * flashcard counter maxima), and the real annotations store (cold-cache
+ * flashcard counter maxima, tombstone/edit stamps stepping past a
+ * faster clock's future stamp for notes, highlights, sessions and
+ * folders), and the real annotations store (cold-cache
  * warm, identity-migration tombstone) against the in-memory IndexedDB.
  * The cloud loop's wiring around the pure module is pinned structurally
  * at the end; the worker side of a delta body is covered by
@@ -737,6 +739,169 @@ ok(
   warmed[legacyId].updatedAt > 1000,
   "the old-id tombstone outranks the live record other devices hold",
 );
+
+/* ── tombstone clock skew: a mutation outranks the stamp it replaces ── */
+
+// A record stamped by a device whose clock runs ahead must still be
+// deletable and editable from a device whose clock is behind it (or in
+// the same millisecond): a plain Date.now() stamp loses the merge, so
+// the deletion resurrects and the edit reverts on the next pull. Each
+// case seeds the future-stamped record the way a pull/import would,
+// acts on it locally, then merges the old record back and checks the
+// local action survived. Bookmarks/video already step their counters
+// past the stamp they must outrank; this pins the same rule for notes,
+// highlights (article + annotation marks), sessions and note folders.
+{
+  const { articleHighlights, noteFolders } = storageMod;
+  const future = Date.now() + 60_000;
+  const skewNote = (id, at, extra = {}) => ({
+    id, title: id, body: "fast clock", tags: [], createdAt: at - 1000, updatedAt: at, ...extra,
+  });
+  const noteById = (id) => notes.listSync().find((n) => n.id === id);
+
+  // Notes: delete, edit, bulk delete, bulk move and revive.
+  await storage.mergeCloudSnapshot({ notes: { records: { "skew-del": skewNote("skew-del", future) } } });
+  await notes.delete("skew-del");
+  ok(noteById("skew-del")?.deletedAt > future, "note tombstone steps past a future-stamped live note");
+  eq(noteById("skew-del")?.updatedAt, noteById("skew-del")?.deletedAt, "note tombstone ranks by its deletedAt stamp");
+  await storage.mergeCloudSnapshot({ notes: { records: { "skew-del": skewNote("skew-del", future) } } });
+  eq(await notes.get("skew-del"), null, "merging the future live note back does not resurrect the deletion");
+
+  await storage.mergeCloudSnapshot({ notes: { records: { "skew-edit": skewNote("skew-edit", future) } } });
+  const editedNote = await notes.save({ ...skewNote("skew-edit", future), body: "edited here" });
+  ok(editedNote.updatedAt > future, "note edit steps past the future stamp it replaces");
+  await storage.mergeCloudSnapshot({ notes: { records: { "skew-edit": skewNote("skew-edit", future) } } });
+  eq((await notes.get("skew-edit"))?.body, "edited here", "merging the old future note back does not revert the edit");
+
+  await storage.mergeCloudSnapshot({
+    notes: { records: { "skew-bulk-1": skewNote("skew-bulk-1", future), "skew-bulk-2": skewNote("skew-bulk-2", future + 5) } },
+  });
+  await notes.deleteMany(["skew-bulk-1", "skew-bulk-2"]);
+  ok(noteById("skew-bulk-1")?.deletedAt > future, "bulk note tombstone steps past its future stamp");
+  ok(noteById("skew-bulk-2")?.deletedAt > future + 5, "each bulk tombstone steps past its own record, not a shared now");
+
+  await storage.mergeCloudSnapshot({ notes: { records: { "skew-move": skewNote("skew-move", future) } } });
+  await notes.saveMany([{ ...skewNote("skew-move", future), folderId: "somewhere" }]);
+  ok(noteById("skew-move")?.updatedAt > future, "bulk note move steps past the future stamp it replaces");
+
+  await storage.mergeCloudSnapshot({
+    notes: { records: { "skew-revive": skewNote("skew-revive", future, { body: "", deletedAt: future }) } },
+  });
+  const revivedNote = await notes.save({ ...skewNote("skew-revive", future), body: "back again" });
+  ok(revivedNote.updatedAt > future, "reviving a future-stamped note tombstone steps past it");
+  eq((await notes.get("skew-revive"))?.body, "back again", "the revived note reads live");
+
+  // Folders: delete (with re-homed child + member note), rename, revive.
+  const skewFolder = (id, at, extra = {}) => ({
+    id, name: id, parentId: null, createdAt: at - 1000, updatedAt: at, ...extra,
+  });
+  await storage.importData({
+    osler_note_folders: [
+      skewFolder("skew-parent", future),
+      skewFolder("skew-kid", future + 7, { parentId: "skew-parent" }),
+      skewFolder("skew-rename", future),
+      skewFolder("skew-folder-revive", future, { deletedAt: future }),
+    ],
+  });
+  await storage.mergeCloudSnapshot({
+    notes: { records: { "skew-member": skewNote("skew-member", future + 9, { folderId: "skew-parent" }) } },
+  });
+  await noteFolders.delete("skew-parent");
+  const folderById = (id) => noteFolders.listSync().find((f) => f.id === id);
+  ok(folderById("skew-parent")?.deletedAt > future, "folder tombstone steps past a future-stamped live folder");
+  eq(folderById("skew-kid")?.parentId, null, "deleting a folder re-homes its child");
+  ok(folderById("skew-kid")?.updatedAt > future + 7, "the re-homed child steps past its own future stamp");
+  eq(noteById("skew-member")?.folderId, null, "deleting a folder unfiles its member notes");
+  ok(noteById("skew-member")?.updatedAt > future + 9, "the unfiled member note steps past its own future stamp");
+  await storage.importData({ osler_note_folders: [skewFolder("skew-parent", future)] });
+  eq(await noteFolders.get("skew-parent"), null, "importing the future live folder back does not resurrect it");
+
+  const renamed = await noteFolders.save({ ...skewFolder("skew-rename", future), name: "renamed here" });
+  ok(renamed.updatedAt > future, "folder rename steps past the future stamp it replaces");
+  await storage.importData({ osler_note_folders: [skewFolder("skew-rename", future)] });
+  eq((await noteFolders.get("skew-rename"))?.name, "renamed here", "importing the old future folder back does not revert the rename");
+
+  const revivedFolder = await noteFolders.save(skewFolder("skew-folder-revive", future));
+  ok(revivedFolder.updatedAt > future, "reviving a future-stamped folder tombstone steps past it");
+  ok(Boolean(await noteFolders.get("skew-folder-revive")), "the revived folder reads live");
+
+  // Article highlights: remove one, clear all. The live item ranks by
+  // its createdAt, so the tombstone must step past that, not past now.
+  const skewHl = (id, at) => ({
+    id, color: "#f2b01e", text: "marked", target: "body", ranges: [],
+    createdAt: new Date(at).toISOString(),
+  });
+  await storage.mergeCloudSnapshot({
+    articleHighlights: { records: { "skew.md": [skewHl("hl-skew-1", future)] } },
+  });
+  eq(articleHighlights.get("skew.md").length, 1, "future-stamped highlight pulls in live");
+  articleHighlights.save("skew.md", []);
+  const hlTombstone = storage.exportArticleHighlights()["skew.md"]?.find((h) => h.id === "hl-skew-1");
+  ok(hlTombstone?.deletedAt > future, "highlight tombstone steps past the future createdAt it removes");
+  await storage.mergeCloudSnapshot({
+    articleHighlights: { records: { "skew.md": [skewHl("hl-skew-1", future)] } },
+  });
+  eq(articleHighlights.get("skew.md").length, 0, "merging the future live highlight back does not resurrect it");
+
+  await storage.mergeCloudSnapshot({
+    articleHighlights: { records: { "skew-clear.md": [skewHl("hl-skew-2", future)] } },
+  });
+  articleHighlights.clear("skew-clear.md");
+  const clearedTombstone = storage.exportArticleHighlights()["skew-clear.md"]?.find((h) => h.id === "hl-skew-2");
+  ok(clearedTombstone?.deletedAt > future, "clearing highlights tombstones past each future createdAt");
+
+  // Sessions: delete and post-completion edit (already stepped; pin it).
+  const skewSession = {
+    ...sessionRecord, id: "sess-skew", startedAt: future - 1000, completedAt: future, updatedAt: future,
+  };
+  await storage.mergeCloudSnapshot({ sessions: { records: { "sess-skew": skewSession } } });
+  sessions.delete("sess-skew");
+  const sessionTombstone = sessions.listSync().find((s) => s.id === "sess-skew");
+  ok(sessionTombstone?.deletedAt > future, "session tombstone steps past a future-stamped session");
+  await storage.mergeCloudSnapshot({ sessions: { records: { "sess-skew": skewSession } } });
+  eq(sessions.get("sess-skew"), null, "merging the future live session back does not resurrect it");
+
+  const skewSessionEdit = { ...sessionRecord, id: "sess-skew-edit", startedAt: future - 1000, completedAt: future, updatedAt: future };
+  await storage.mergeCloudSnapshot({ sessions: { records: { "sess-skew-edit": skewSessionEdit } } });
+  sessions.save({ ...skewSessionEdit, ratings: { 0: "easy" } });
+  ok(sessions.get("sess-skew-edit")?.updatedAt > future, "session edit steps past the future stamp it replaces");
+
+  // Annotation marks (highlight/ink/note records): remove and note edit.
+  const skewMark = (id, at, extra = {}) => ({
+    schema: 1, id, source: { path: "cardio/skew.pdf", kind: "pdf" },
+    kind: "highlight", anchor: { kind: "rects", page: 1, rects: [1, 2, 3, 4] },
+    color: "#f2b01e", note: "", createdAt: at - 1000, updatedAt: at, ...extra,
+  });
+  await annotationsStore.mergeRecords({ "skew-mark": skewMark("skew-mark", future) });
+  await annotationsStore.remove("skew-mark");
+  ok(
+    annotationsStore.exportRecords()["skew-mark"]?.deletedAt > future,
+    "annotation tombstone steps past a future-stamped mark",
+  );
+  await annotationsStore.mergeRecords({ "skew-mark": skewMark("skew-mark", future) });
+  ok(
+    Boolean(annotationsStore.exportRecords()["skew-mark"]?.deletedAt),
+    "merging the future live mark back does not resurrect it",
+  );
+
+  await annotationsStore.mergeRecords({ "skew-mark-note": skewMark("skew-mark-note", future) });
+  const notedMark = await annotationsStore.updateNote("skew-mark-note", "words here");
+  ok(notedMark?.updatedAt > future, "annotation note edit steps past the future stamp it replaces");
+
+  await annotationsStore.mergeRecords({
+    "skew-mark-revive": skewMark("skew-mark-revive", future, { deletedAt: future }),
+  });
+  const revivedMark = await annotationsStore.save({
+    id: "skew-mark-revive", kind: "highlight",
+    source: { path: "cardio/skew.pdf", kind: "pdf" },
+    anchor: { kind: "rects", page: 1, rects: [1, 2, 3, 4] }, color: "#f2b01e",
+  });
+  ok(revivedMark.updatedAt > future, "re-saving a mark over its future tombstone steps past it");
+  ok(
+    !annotationsStore.exportRecords()["skew-mark-revive"]?.deletedAt,
+    "the re-saved mark reads live",
+  );
+}
 
 /* ── account-conflict gate: guest and differing marker both block ──── */
 
