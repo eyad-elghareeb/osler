@@ -55,6 +55,11 @@ export function parseAnnouncementInput(raw: unknown): { ok: true; item: Announce
   if (title.length < 1 || title.length > 200) return { ok: false, code: "invalid_title" };
   if (!bodyMd.trim() || bodyMd.length > MAX_ANNOUNCEMENT_BODY_CHARS) return { ok: false, code: "invalid_body_md" };
   const level: AnnouncementLevel = r.level === "important" || r.level === "exam" ? r.level : "info";
+  // Pinned spelled "true" used to store unpinned. 0/1 stay, as
+  // the stored column's own spelling.
+  if (r.pinned !== undefined && typeof r.pinned !== "boolean" && r.pinned !== 0 && r.pinned !== 1) {
+    return { ok: false, code: "invalid_pinned" };
+  }
   // Absent/null is the one spelling of "no schedule". A present-but-invalid
   // stamp used to fall through to null too: a scheduled announcement
   // published immediately, an expiring one never expired, answering ok.

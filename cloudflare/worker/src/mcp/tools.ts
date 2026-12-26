@@ -16,6 +16,7 @@ import { diffPublishedBodies, recordContentEditEvent } from "../content-edit-eve
 import { escapeLike, ledgerFrom, listingPageCap, copyPageSize, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, parseBackfillScope, parseCopyPrefix, type OpLedger } from "../backfill-scope";
 import { sha1Hex, syncDraftFromLive } from "../publish-guard";
 import { readCurriculumDoc, writeCurriculumDoc, countTreeNodes, type MinimalEnv } from "../curriculum";
+import { parseBooleanFlag } from "../core";
 import { ToolError } from "./errors";
 import { EXAM_TOOLS } from "./exam-tools";
 import { FOLDER_ICON_TOOLS } from "./folder-icon-tools";
@@ -1862,7 +1863,10 @@ export const TOOLS: ToolDef[] = [
 
       const bodySha1 = await sha1Hex(finalBody);
       const sizes = { beforeChars: current.length, afterChars: finalBody.length, deltaChars: finalBody.length - current.length };
-      if (args?.dryRun === true) {
+      // dryRun: "true" is a preview request, not a write.
+      const dryRun = parseBooleanFlag(args?.dryRun, false);
+      if (dryRun === null) throw new ToolError("dryRun must be a boolean");
+      if (dryRun) {
         return { ok: true, dryRun: true, id: obj.id, applied: details, ...sizes, bodySha1, note: "Nothing was written — re-call with dryRun off to apply." };
       }
       // The write path is applyDraftBody: the same guard, 2 MB cap, title
@@ -2053,8 +2057,13 @@ export const TOOLS: ToolDef[] = [
     async run(ctx, args) {
       const packs: unknown[] = Array.isArray(args?.packs) ? args.packs : [];
       if (!packs.length || packs.length > 10) throw new ToolError("packs must be an array of 1-10 bundle entries");
-      const validateFirst = args?.validateFirst !== false;
-      const dryRun = args?.dryRun === true;
+      // A preview spelled "true" must not write, and "false" must
+      // not validate: present-but-not-boolean refuses before any pack.
+      const validateFirst = parseBooleanFlag(args?.validateFirst, true);
+      const dryRun = parseBooleanFlag(args?.dryRun, false);
+      if (validateFirst === null || dryRun === null) {
+        throw new ToolError("validateFirst and dryRun must be booleans");
+      }
       const results = [];
       for (const p of packs) {
         results.push(await batchItem((p as any)?.id ?? (p as any)?.publishedKey, () => importOnePack(ctx, (p ?? {}) as any, validateFirst, dryRun)));

@@ -2769,6 +2769,14 @@ export function parseExamConfig(body: any): { ok: true; values: Record<string, u
     passingPercent = num(body.passingPercent);
     if (passingPercent === null || passingPercent < 0 || passingPercent > 100) return { ok: false, error: "passingPercent must be 0–100" };
   }
+  // Shuffle flags refuse other spellings like notifyEmail below:
+  // "true"/"1" used to store an unshuffled exam answering ok.
+  for (const field of ["shuffleQuestions", "shuffleChoices"] as const) {
+    const v = body[field];
+    if (v !== undefined && v !== true && v !== false && v !== 1 && v !== 0) {
+      return { ok: false, error: `${field} must be a boolean` };
+    }
+  }
   const shuffleQuestions = body.shuffleQuestions === true || body.shuffleQuestions === 1 ? 1 : 0;
   const shuffleChoices = body.shuffleChoices === true || body.shuffleChoices === 1 ? 1 : 0;
   if (
