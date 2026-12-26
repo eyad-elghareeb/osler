@@ -424,7 +424,7 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
     if (/no such column: transport/i.test(String((e as any)?.message ?? e))) {
       // Column add failed earlier; claim on row existence alone.
       claimed = await (env.DB as D1Database).prepare(
-        "UPDATE ai_voice_sessions SET started_at = started_at WHERE id = ?",
+        `UPDATE ai_voice_sessions SET started_at = started_at WHERE id = ?${deletionGuardSql("user_id")}`,
       ).bind(id).run().catch(() => undefined);
     } else if (!/no such table: account_deletion_intents/i.test(String((e as any)?.message ?? e))) throw e;
     else claimed = await claim(false).catch(() => undefined);
