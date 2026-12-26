@@ -38,6 +38,8 @@ const principals = {
   studentB2: { id: `u-s2-${suffix}`, role: "student", cohort: B2 },
   target: { id: `u-tg-${suffix}`, role: "student", cohort: B1 },
   legacyGlobal: { id: `u-lg-${suffix}`, role: "student", cohort: B2 },
+  // No cohort at all: no membership row, no legacy mirror.
+  outsider: { id: `u-out-${suffix}`, role: "student", cohort: "" },
 };
 const tokens: Record<string, string> = {};
 const CONFIG = JSON.stringify({ site: { name: "Osler" }, worker: { access: { mode: "open" }, cohorts: { default: B1, hosts: {} } } });
@@ -182,15 +184,44 @@ describe("granting is strictly downward", () => {
     const inst = await call("batchAdmin", "POST", "/v1/admin/staff-grants", { username: principals.studentB1.id, role: "instance_admin" });
     expect(inst.status).toBe(403);
   });
+  it("a batch_admin cannot grant staff to a non-member of the batch", async () => {
+    // The grant itself is the access: a cohort-bound content_admin reads and
+    // authors in that batch across every semester, member or not. A scoped
+    // batch_admin naming an account from another batch — or one with no
+    // membership anywhere — would pull them into B1 past the membership
+    // checklist, which is exactly the boundary targetInScope guards on every
+    // other people route. Only an instance admin may appoint staff who hold
+    // no membership in the batch (an external teacher).
+    for (const who of [principals.studentB2.id, principals.outsider.id]) {
+      const res = await call("batchAdmin", "POST", "/v1/admin/staff-grants", { username: who, role: "content_admin", cohortId: B1 });
+      expect(res.status).toBe(403);
+      expect(res.json.code).toBe("grant_target_not_member");
+      const row = await testEnv.DB.prepare("SELECT id FROM staff_grants WHERE user_id = ? AND cohort_id = ? AND revoked_at IS NULL").bind(who, B1).first<any>();
+      expect(row).toBeFalsy();
+    }
+  });
   it("a batch_admin grant cannot strip a legacy global content_admin", async () => {
-    // Granting content_admin inside B1 is downward for the batch_admin, but
-    // the legacy-clearing side effect would demote a GLOBAL content_admin
-    // (every batch) to one batch — a cross-cohort demotion by a scoped actor.
+    // The legacy global holder is a B2 member, so the scoped grant is now
+    // refused outright; either way the legacy-clearing side effect must never
+    // demote a GLOBAL content_admin (every batch) to one batch on a scoped
+    // actor's say-so.
     const res = await call("batchAdmin", "POST", "/v1/admin/staff-grants", { username: principals.legacyGlobal.id, role: "content_admin", cohortId: B1 });
-    expect([200, 201]).toContain(res.status);
-    expect(res.json.clearedLegacyGlobal).toBe(false);
+    expect(res.status).toBe(403);
     const row = await testEnv.DB.prepare("SELECT scope FROM user_scopes WHERE user_id = ?").bind(principals.legacyGlobal.id).first<any>();
     expect(row?.scope).toBe("content_admin");
+  });
+  it("an instance admin may still appoint staff with no membership", async () => {
+    // Staff acting outside a membership is a modelled state (an external
+    // teacher): the instance admin controls membership itself, so their
+    // cohort-bound grant to a non-member stays legal and takes effect.
+    const res = await call("instance", "POST", "/v1/admin/staff-grants", { username: principals.outsider.id, role: "content_admin", cohortId: B1 });
+    expect([200, 201]).toContain(res.status);
+    const me = await call("outsider", "GET", `/c/${B1}/v1/admin/me`);
+    expect(me.status).toBe(200);
+    expect(me.json.capabilities.manageContent).toBe(true);
+    expect(me.json.scope.batches).toEqual([B1]);
+    const revoke = await call("instance", "DELETE", `/v1/admin/staff-grants/${res.json.grant.id}`);
+    expect(revoke.status).toBe(200);
   });
   it("content_admin grants nothing", async () => {
     const res = await call("contentAdmin", "POST", "/v1/admin/staff-grants", { username: principals.studentB1.id, role: "content_admin", cohortId: B1 });
