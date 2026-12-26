@@ -429,13 +429,26 @@ async function buildOne(env: Env, row: ApkgExportRow, nowMs: number): Promise<vo
   await scoped.CONTENT.put(r2Key, new Blob(built.parts as unknown as ArrayBuffer[], { type: "application/octet-stream" }), {
     httpMetadata: { contentType: "application/octet-stream" },
   });
+  // Guard on this attempt's claim stamp, not just 'building': a build
+  // that outlived the stale window may have been reclaimed by a newer
+  // attempt, and the stale finisher must not flip that attempt's row
+  // to ready (the newer finisher would then see claim-lost and delete
+  // the shared R2 key under a ready row).
   const updated = await env.DB.prepare(
     `UPDATE apkg_exports SET status = 'ready', r2_key = ?, bytes = ?, card_count = ?, media_count = ?,
        ready_at = ?, expires_at = ?, source_packs = ?, error = NULL
-     WHERE id = ? AND status = 'building'`,
-  ).bind(r2Key, built.bytes, built.cardCount, media.length, nowMs, nowMs + APKG_EXPIRY_MS, JSON.stringify([...sourcePacks]), row.id).run();
+     WHERE id = ? AND status = 'building' AND claimed_at = ?`,
+  ).bind(r2Key, built.bytes, built.cardCount, media.length, nowMs, nowMs + APKG_EXPIRY_MS, JSON.stringify([...sourcePacks]), row.id, nowMs).run();
   if (!updated.meta.changes) {
-    await scoped.CONTENT.delete(r2Key).catch(() => undefined);
+    // Delete the object only when nobody owns the key now: a newer
+    // building attempt (or the ready row it produced) writes the same
+    // key, so deleting here would remove the winner's file. A missing
+    // or terminal row owns nothing — that object is an orphan.
+    const current = await env.DB.prepare("SELECT status FROM apkg_exports WHERE id = ?")
+      .bind(row.id).first<{ status: string }>().catch(() => null);
+    if (!current || (current.status !== "building" && current.status !== "ready")) {
+      await scoped.CONTENT.delete(r2Key).catch(() => undefined);
+    }
     throw new ExportFailure("export_claim_lost");
   }
 }
@@ -443,6 +456,13 @@ async function buildOne(env: Env, row: ApkgExportRow, nowMs: number): Promise<vo
 /** Claim and build one export by id. Returns false when it was not claimable
  *  (already building elsewhere, done, or unknown). */
 export async function buildApkgExport(env: Env, id: string, nowMs = Date.now()): Promise<boolean> {
+  // Whether a previous attempt already claimed this row, read before
+  // this attempt overwrites claimed_at: the retry ceiling below is a
+  // day of retries, not a day in the queue — a first attempt that
+  // waited out a backlog must not go terminal on one transient error.
+  const prior = await env.DB.prepare("SELECT claimed_at FROM apkg_exports WHERE id = ?")
+    .bind(id).first<{ claimed_at: number | null }>();
+  if (!prior) return false;
   const claimed = await env.DB.prepare(
     `UPDATE apkg_exports SET status = 'building', claimed_at = ?
      WHERE id = ? AND (status = 'queued' OR (status = 'building' AND COALESCE(claimed_at, created_at) < ?))`,
@@ -454,15 +474,17 @@ export async function buildApkgExport(env: Env, id: string, nowMs = Date.now()):
     await buildOne(env, row, nowMs);
   } catch (error) {
     if (error instanceof ExportFailure) {
-      // Deterministic product failure: terminal, named.
-      await env.DB.prepare("UPDATE apkg_exports SET status = 'failed', error = ? WHERE id = ? AND status = 'building'")
-        .bind(error.code, id).run().catch(() => undefined);
-    } else if (nowMs - row.created_at > 24 * 3600 * 1000) {
+      // Deterministic product failure: terminal, named. Guarded on
+      // this attempt's claim stamp so a stale finisher cannot fail a
+      // newer attempt's row (claim-lost above is the sharp case).
+      await env.DB.prepare("UPDATE apkg_exports SET status = 'failed', error = ? WHERE id = ? AND status = 'building' AND claimed_at = ?")
+        .bind(error.code, id, nowMs).run().catch(() => undefined);
+    } else if (prior.claimed_at !== null && nowMs - row.created_at > 24 * 3600 * 1000) {
       // A deterministic non-ExportFailure (corrupt manifest, build bug)
       // would otherwise retry hourly forever as a poison row occupying
       // a batch slot. A day of retries is the ceiling.
-      await env.DB.prepare("UPDATE apkg_exports SET status = 'failed', error = 'export_build_failed' WHERE id = ? AND status = 'building'")
-        .bind(id).run().catch(() => undefined);
+      await env.DB.prepare("UPDATE apkg_exports SET status = 'failed', error = 'export_build_failed' WHERE id = ? AND status = 'building' AND claimed_at = ?")
+        .bind(id, nowMs).run().catch(() => undefined);
       console.error("apkg export build failed for over a day; giving up", id, error);
     } else {
       // Transient infra failure (subrequest wall, R2/D1 error): leave

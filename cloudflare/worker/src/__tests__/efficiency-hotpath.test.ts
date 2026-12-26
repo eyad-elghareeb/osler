@@ -152,9 +152,11 @@ describe("push cron cleanup cadence while the gate is closed", () => {
     const { db, calls } = pushDb();
     const env = { DB: db, ...configured, PUSH_CRON_ENABLED: "false" } as never;
     expect(await runPushCron(env, { cleanupDue: true })).toEqual({ events: 0, reminders: 0 });
+    // 48h content drop, 6h review drop, 30d sent-row delete.
     expect(calls).toHaveLength(3);
     expect(calls[0]).toMatch(/^UPDATE push_events SET sent_at/);
-    expect(calls[1]).toMatch(/^UPDATE push_events SET sent_at.*kind = 'review'/);
+    expect(calls[1]).toMatch(/^UPDATE push_events SET sent_at/);
+    expect(calls[1]).toContain("kind = 'review'");
     expect(calls[2]).toMatch(/^DELETE FROM push_events/);
   });
 

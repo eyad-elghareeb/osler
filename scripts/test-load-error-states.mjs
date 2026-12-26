@@ -164,7 +164,7 @@ check(
   "note autosave must clear the spinner on the failure path too",
 );
 check(
-  /const flushSave[\s\S]{0,900}catch \{\s*setSaveFailed\(true\);\s*return false;/.test(noteDraft),
+  /const flushSave[\s\S]{0,900}await notesStore\.save\(note\);[\s\S]{0,200}catch \{\s*setSaveFailed\(true\);\s*return false;/.test(noteDraft),
   "flushSave must not drop a rejected write",
 );
 check(
@@ -633,7 +633,7 @@ const EMPTY_STATE_ALLOWED = new Set([
   "src/components/osler/admin/analytics/analytics-cloudflare-limits.tsx",
   "src/components/osler/admin/exams-admin/folders.tsx",
 ]);
-const FAILURE_BRANCH = /(if\s*\([^)]*(?:[Ff]ailed|[Ee]rror|[Mm]issing)[^)]*\)|(?:[Ff]ailed|[Ee]rror|[Mm]issing)\s*(?:\?|\|\||&&))/;
+const FAILURE_BRANCH = /(if\s*\([^)]*(?:[Ff]ailed|[Ee]rror)[^)]*\)|(?:[Ff]ailed|[Ee]rror)\s*(?:\?|\|\||&&))/;
 for (const file of [...listAdminTsx(), ...listAdminTsx("src/components/osler/settings")]) {
   const text = read(file);
   const first = text.indexOf("<EmptyState");

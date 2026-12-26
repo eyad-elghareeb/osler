@@ -55,13 +55,12 @@ if (columns.length === 2 && !/\blg:sticky\b/.test(columns[0])) {
   );
 }
 
-// The action bar is pinned clear of the page edge and the mobile tab bar;
-// flush at bottom-0 it sat over the Structure card and hid the label
-// underneath it. It is a fixed bar now, measured by usePinnedBottomBar so
-// the page reserves exactly its height.
-if (!/usePinnedBottomBar/.test(src) || !/\bfixed inset-x-0 bottom-\[calc\(/.test(src)) {
+// The action bar is pinned flush to the bottom edge (Eyad, admin
+// polish): fixed, clear of the safe area and the mobile tab capsule,
+// and it registers its height so floating surfaces rest above it.
+if (!/\bfixed inset-x-0 bottom-\[calc\(min\(env\(safe-area-inset-bottom/.test(src) || !/usePinnedBottomBar/.test(src)) {
   failures.push(
-    "advanced-export.tsx action bar is not the pinned fixed bar — flush with the page edge it covers the option labels it scrolls over",
+    "advanced-export.tsx action bar is not the pinned fixed bottom bar — it must stay flush with the page edge, clear of the safe area, registering its height for floating surfaces",
   );
 }
 

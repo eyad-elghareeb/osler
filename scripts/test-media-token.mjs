@@ -28,7 +28,6 @@ const API = "https://api.test";
 writeFileSync(
   path.join(out, "guest-credential.js"),
   `export function resolveContentApiUrl() { return "${API}"; }
-export function isContentApiUrl(url) { try { return new URL(url).origin === "${API}"; } catch { return false; } }
 export function contentRequestHeaders() { return globalThis.__contentHeaders ?? {}; }
 export async function ensureGuestCredential() {
   globalThis.__guestMints = (globalThis.__guestMints ?? 0) + 1;
@@ -45,6 +44,9 @@ export function withGuestCredential(url) {
 // the scoped claim rules are pinned by test:cohort-identity against the real
 // module.
 export function credentialCoversScope() { return true; }
+export function isContentApiUrl(url) {
+  try { return new URL(url).origin === new URL("${API}").origin; } catch { return false; }
+}
 `,
 );
 

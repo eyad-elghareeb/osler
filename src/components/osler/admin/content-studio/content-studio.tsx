@@ -315,7 +315,9 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
     return () => { cancelled = true; };
   }, [studioPrimed, canBulkStorage]);
   const [statusFilter, setStatusFilter] = React.useState<StatusFilter>("all");
-  const [r2Missing, setR2Missing] = React.useState(false);
+  // The R2 listing answered 503 (not configured / unreachable): the
+  // failure branch for the empty state and the banner below.
+  const [r2LoadFailed, setR2LoadFailed] = React.useState(false);
   /** Irreversible bulk operations confirm first. `backfill` and `gcOrphans`
    *  walk the whole bucket with no undo; the toolbar used to fire them
    *  straight from an overflow menu. */
@@ -426,7 +428,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
     const gen = ++loadGen.current;
     const alive = () => gen === loadGen.current;
     if (!background) setUnifiedLoading(true);
-    setR2Missing(false);
+    setR2LoadFailed(false);
     try {
       const res = await adminApi.listAllContent("all");
       if (!alive()) return;
@@ -450,7 +452,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
             try {
               listed = await adminApi.listR2Keys(folder, cursor, scope);
             } catch (err: any) {
-              if (err?.status === 503) setR2Missing(true);
+              if (err?.status === 503) setR2LoadFailed(true);
               return null;
             }
             if (!alive()) return null;
@@ -483,7 +485,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
       }
     } catch (err: any) {
       if (err?.status === 503) {
-        setR2Missing(true);
+        setR2LoadFailed(true);
         setUnifiedObjects([]);
         setUnifiedR2ByCat({});
         setUnifiedStagedByCat({});
@@ -1150,7 +1152,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   // data exists. unifiedTree always carries the five category fallback
   // roots, so gating on its length would make this branch unreachable —
   // check the actual data sources instead.
-  if (r2Missing && manifestTree.length === 0 && unifiedObjects.length === 0) {
+  if (r2LoadFailed && manifestTree.length === 0 && unifiedObjects.length === 0) {
     return (
       <EmptyState
         icon={AlertCircle}
@@ -1227,7 +1229,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
           above the workspace instead of silently showing a reduced tree.
           Retrying the strip re-runs the manifest pass too, so whichever half
           failed is healed. */}
-      {r2Missing && (
+      {r2LoadFailed && (
         <div className="flex shrink-0 items-center gap-2 border-b border-destructive/30 bg-destructive-soft px-3 sm:px-4 py-2 text-xs text-destructive">
           <AlertCircle className="size-3.5 shrink-0" aria-hidden />
           <span className="min-w-0 flex-1">{t("admin.content.noR2Desc")}</span>

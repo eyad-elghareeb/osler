@@ -63,9 +63,6 @@ beforeAll(async () => {
     id TEXT PRIMARY KEY, user_id TEXT, token_hash TEXT, expires_at INTEGER,
     created_at INTEGER, revoked_at INTEGER, last_seen_at INTEGER, active_cohort_id TEXT
   )`).run();
-  await db.prepare(`CREATE TABLE IF NOT EXISTS account_deletion_intents (
-    user_id TEXT NOT NULL, state TEXT, requested_at INTEGER
-  )`).run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS user_scopes (
     user_id TEXT NOT NULL, scope TEXT NOT NULL, granted_at INTEGER NOT NULL, granted_by TEXT,
     PRIMARY KEY (user_id, scope)
@@ -79,6 +76,9 @@ beforeAll(async () => {
   )`).run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS staff_grants (
     user_id TEXT NOT NULL, cohort_id TEXT, role TEXT, revoked_at INTEGER
+  )`).run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS account_deletion_intents (
+    user_id TEXT PRIMARY KEY, created_at INTEGER
   )`).run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS user_semesters (
     user_id TEXT NOT NULL, semester_id TEXT NOT NULL, joined_at INTEGER, left_at INTEGER

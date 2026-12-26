@@ -1,11 +1,9 @@
 #!/usr/bin/env node
-/**
- * Daily study plan mix: slices sum to the session, exam pressure is honest.
- *
+/** Daily study plan mix: slices sum to the session, exam pressure is honest.
  * CLAIM: runs: buildStudyPlan from src/lib/osler/study-plan.ts, bundled
- * with esbuild and executed on the due, weak and exam-pressure cases below.
- */
-const CLAIM = "runs: buildStudyPlan from study-plan.ts, executed on the due, weak and exam-pressure cases below";
+ * and executed on the session mixes below. */
+const CLAIM = "runs: buildStudyPlan from src/lib/osler/study-plan.ts, bundled and executed on the session mixes below";
+void CLAIM;
 import { createRequire } from "node:module";
 import { runNpx } from "./lib/npx.mjs";
 
@@ -54,4 +52,4 @@ if (failures.length) {
   console.error(failures.join("\n"));
   process.exit(1);
 }
-console.log(`study plan: ok\n  ${CLAIM}`);
+console.log("study plan: ok");
