@@ -92,7 +92,7 @@ export function ExamResultView({ examId, attemptId, onBack, onReview }: ExamResu
   if (error) {
     return (
       <div className="osler-page">
-        <div className="osler-page__inner">
+        <div className="osler-page__inner space-y-4">
           <Button variant="ghost" size="sm" onClick={onBack} className="w-fit gap-1.5">
             <ChevronLeft className={cn("size-4", rtl && "rotate-180")} />
             {t("exam.result.back")}
@@ -100,7 +100,7 @@ export function ExamResultView({ examId, attemptId, onBack, onReview }: ExamResu
           <div className="rounded-xl border border-destructive/30 bg-destructive-soft p-4 text-sm text-destructive" role="alert">
             {t("exam.result.loadError", { message: error })}
           </div>
-          <Button variant="outline" size="sm" onClick={() => setRetryNonce((n) => n + 1)} className="w-fit">
+          <Button variant="outline" size="sm" onClick={() => { haptic("light"); setRetryNonce((n) => n + 1); }} className="w-fit">
             {t("common.retry")}
           </Button>
         </div>
