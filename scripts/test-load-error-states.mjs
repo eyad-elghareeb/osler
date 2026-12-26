@@ -163,7 +163,10 @@ check(
   /catch \{\s*setSaveFailed\(true\);\s*\} finally \{\s*setSaving\(false\);/.test(noteDraft),
   "note autosave must clear the spinner on the failure path too",
 );
-check(/\.catch\(\(\) => setSaveFailed\(true\)\)/.test(noteDraft), "flushSave must not drop a rejected write");
+check(
+  /const flushSave[\s\S]{0,900}catch \{\s*setSaveFailed\(true\);\s*return false;/.test(noteDraft),
+  "flushSave must not drop a rejected write",
+);
 check(
   /retrySave[\s\S]{0,400}notesStore\.save\(note\)/.test(noteDraft),
   "the retry must re-run the write, not the load",
@@ -630,7 +633,7 @@ const EMPTY_STATE_ALLOWED = new Set([
   "src/components/osler/admin/analytics/analytics-cloudflare-limits.tsx",
   "src/components/osler/admin/exams-admin/folders.tsx",
 ]);
-const FAILURE_BRANCH = /(if\s*\([^)]*(?:[Ff]ailed|[Ee]rror)[^)]*\)|(?:[Ff]ailed|[Ee]rror)\s*(?:\?|\|\||&&))/;
+const FAILURE_BRANCH = /(if\s*\([^)]*(?:[Ff]ailed|[Ee]rror|[Mm]issing)[^)]*\)|(?:[Ff]ailed|[Ee]rror|[Mm]issing)\s*(?:\?|\|\||&&))/;
 for (const file of [...listAdminTsx(), ...listAdminTsx("src/components/osler/settings")]) {
   const text = read(file);
   const first = text.indexOf("<EmptyState");
