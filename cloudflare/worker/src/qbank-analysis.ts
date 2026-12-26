@@ -770,19 +770,35 @@ export async function handleQbankAnalysisRoutes(ctx: AnalysisCtx): Promise<Respo
       binds.push(status);
     }
     if (cursor) {
-      where.push("(question_id > ?)");
-      binds.push(cursor);
+      // The cursor is the full primary key past the run: a question
+      // carries one flag row per code, so a question_id-only cursor
+      // skipped the rest of a question whose flags straddled a page
+      // boundary. A legacy bare question_id cursor (minted before this)
+      // keeps its old meaning for the one page it can still be held by.
+      const sep = cursor.lastIndexOf(":");
+      if (sep > 0) {
+        where.push("(question_id > ? OR (question_id = ? AND code > ?))");
+        binds.push(cursor.slice(0, sep), cursor.slice(0, sep), cursor.slice(sep + 1));
+      } else {
+        where.push("(question_id > ?)");
+        binds.push(cursor);
+      }
     }
-    const rows = (await env.DB.prepare(
+    const fetched = (await env.DB.prepare(
       `SELECT question_id, code, probability, margin, reason, payload, status, updated_at
-         FROM qbank_analysis_flags WHERE ${where.join(" AND ")} ORDER BY question_id LIMIT ?`,
+         FROM qbank_analysis_flags WHERE ${where.join(" AND ")} ORDER BY question_id, code LIMIT ?`,
     )
-      .bind(...binds, limit)
+      .bind(...binds, limit + 1)
       .all()).results ?? [];
+    const rows = fetched.slice(0, limit);
     return json(
       {
         flags: rows,
-        nextCursor: rows.length === limit ? (rows[rows.length - 1] as any).question_id : null,
+        // The limit+1 probe decides, so an exactly-full final page
+        // mints no cursor and costs no empty extra request.
+        nextCursor: fetched.length > limit
+          ? `${(rows[rows.length - 1] as any).question_id}:${(rows[rows.length - 1] as any).code}`
+          : null,
       },
       200,
       origin,

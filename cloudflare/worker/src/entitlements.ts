@@ -477,8 +477,15 @@ export function parseGrant(body: unknown, billing: BillingSettings, nowMs: numbe
   if (!itemKey) return { ok: false, error: kind === "plan" ? "planId is required" : "packId is required" };
   if (kind === "plan" && !billing.plans.some((plan) => plan.id === itemKey)) return { ok: false, error: "Unknown plan" };
   let expiresAt: number | null = null;
-  const days = finiteNumber(raw.expiresInDays);
-  if (days !== null && days > 0) {
+  // Absent/null is the one spelling of "never expires". A present value
+  // that is not a positive number of days used to fall through to null —
+  // a paid grant that never ends, answering ok. Invites refuse exactly
+  // this shape; grants now match.
+  if (raw.expiresInDays !== undefined && raw.expiresInDays !== null) {
+    const days = finiteNumber(raw.expiresInDays);
+    if (days === null || days <= 0) {
+      return { ok: false, error: `expiresInDays must be a number of days between 0 and ${MAX_GRANT_DAYS}, or null for no expiry` };
+    }
     if (days > MAX_GRANT_DAYS) return { ok: false, error: `expiresInDays must be at most ${MAX_GRANT_DAYS}` };
     expiresAt = nowMs + Math.floor(days * 86_400_000);
   }
