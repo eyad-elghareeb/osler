@@ -132,6 +132,7 @@ async function completePersistedAccountDeletionSteps(env: Env, intent: AccountDe
         ["ai_assistant_proposals", "DELETE FROM ai_assistant_proposals WHERE user_id = ?", [userId]],
         ["attempt_session_markers", "DELETE FROM attempt_session_markers WHERE user_id = ?", [userId]],
         ["mcp_oauth_codes", "DELETE FROM mcp_oauth_codes WHERE user_id = ?", [userId]],
+        ["login_codes", "DELETE FROM login_codes WHERE user_id = ?", [userId]],
         ["push_events", "DELETE FROM push_events WHERE user_id = ?", [userId]],
         ["access_requests", "DELETE FROM access_requests WHERE lower(email) = ?", [String(deletion.email ?? "").toLowerCase()]],
         // Authorship pointers on rows that outlive the account: null the
