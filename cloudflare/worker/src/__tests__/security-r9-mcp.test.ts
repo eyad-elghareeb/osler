@@ -331,7 +331,7 @@ describe("MCP OAuth token exchange and scope-row roles", () => {
             },
             run: async () => {
               if (sql.startsWith("INSERT INTO api_tokens")) mintedScope = args[5];
-              return {};
+              return { meta: { changes: 1 } };
             },
           }),
         }),

@@ -121,9 +121,13 @@ describe("cron slow prunes run 6-hourly, not hourly", () => {
     const off = recordingDb();
     await cleanupStale({ DB: off.fake } as any, Date.UTC(2026, 11, 25, 1));
     const offSql = off.sqls.join("\n");
-    for (const table of ["admin_audit", "email_log", "attempt_session_markers", "daily_counters", "question_choice_respondents", "question_item_sources", "ai_assistant_proposals", "ai_assistant_conversations"]) {
+    for (const table of ["admin_audit", "email_log", "attempt_session_markers", "question_choice_respondents", "question_item_sources", "ai_assistant_proposals", "ai_assistant_conversations"]) {
       expect(offSql).not.toContain(`DELETE FROM ${table}`);
     }
+    // The daily_counters retention prune is the (name, day) shape; the
+    // hourly AI-aggregate reconcile also deletes from daily_counters, by
+    // name and closed day, and that one is not a slow prune.
+    expect(offSql).not.toContain("DELETE FROM daily_counters WHERE (name, day) IN");
     expect(offSql).not.toContain("INSERT INTO analytics_rollup_state");
     // The hourly-capacity prunes still run.
     expect(offSql).toContain("DELETE FROM login_failures");
