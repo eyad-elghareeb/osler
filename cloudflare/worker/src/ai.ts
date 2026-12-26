@@ -51,6 +51,7 @@ import {
 } from "./ai-assistant";
 import { buildProposalPreview, type ProposalPreview } from "./ai-assistant-preview";
 import { responseHeaders } from "./http";
+import { pathUnder } from "./shared/path";
 import { createMcpCtx, type McpHost } from "./mcp";
 import { billingSettings } from "./worker-plan";
 import { loadActorScope, type ActorScope } from "./staff-scope";
@@ -234,8 +235,8 @@ const CAP_MESSAGES: Record<CapReason, string> = {
 export async function handleAiRoutes(ctx: AiRouteCtx): Promise<Response | null> {
   const { request, env, session, url, origin, log } = ctx;
 
-  if (url.pathname.startsWith("/v1/admin/ai")) return handleAdminAi(ctx);
-  if (!url.pathname.startsWith("/v1/ai")) return null;
+  if (pathUnder(url.pathname, "/v1/admin/ai")) return handleAdminAi(ctx);
+  if (!pathUnder(url.pathname, "/v1/ai")) return null;
 
   const userId = String(session.user.id);
   const settings = readAiSettings(await ctx.readConfig().catch(() => null));
@@ -1279,7 +1280,7 @@ function assistantIdentity(ctx: AiRouteCtx, actor: ActorScope) {
 async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
   const { request, env, url, origin, log, json } = ctx;
   const actor = await aiActor(ctx);
-  const assistantRoute = url.pathname.startsWith("/v1/admin/ai/assistant");
+  const assistantRoute = pathUnder(url.pathname, "/v1/admin/ai/assistant");
   const allowed = actor.isInstance || (assistantRoute && actor.isStaff);
   if (!allowed) return json({ error: "Forbidden" }, 403, origin, log);
 

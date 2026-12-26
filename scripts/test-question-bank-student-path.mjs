@@ -39,7 +39,7 @@ check(/bankStats:/.test(answerSection), "the student's own rate comes back separ
 
 // ── the student namespace cannot reach admin routes ────────────────────────
 check(!/question_banks/.test(studentRoutes.slice(0, studentRoutes.indexOf("return ctx.json"))), "student routes must not touch the registry's admin tables directly");
-check(/if \(!path\.startsWith\("\/v1\/question-banks"\)\) return null;/.test(studentRoutes), "the student handler owns only its own prefix");
+check(/if \(!pathUnder\(path, "\/v1\/question-banks"\)\) return null;/.test(studentRoutes), "the student handler owns only its own prefix");
 check(!/if \(!ctx\.isAdmin\) return ctx\.json\(\{ error: "Forbidden" \}/.test(studentRoutes), "the student path must not be gated on admin");
 
 // ── what a student may see of a bank ───────────────────────────────────────

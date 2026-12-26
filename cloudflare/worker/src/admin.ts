@@ -55,6 +55,7 @@ import { emailEnv, validPassword } from "./request-helpers";
 import { SEARCH_CATEGORIES, refreshCategory, searchStatus } from "./search-index";
 import { utcDateString } from "./shared/daily";
 import { r2Get } from "./shared/r2";
+import { pathUnder } from "./shared/path";
 import { TICKET_STATUSES, handleSupportThreadUpdate, mapTicketRow } from "./support";
 import { SYNC_KINDS } from "./sync-docs";
 import { getAllDocuments, type SyncUser } from "./sync-store";
@@ -182,6 +183,12 @@ async function backupCohortCoverage(env: Env): Promise<{ knownCohorts: string[];
 
 export async function handleAdmin(request: Request, env: Env, session: Session, url: URL, origin: string, log: Logger, ctx: ExecutionContext): Promise<Response | null> {
   const path = url.pathname;
+  // The family is a segment, not a string prefix: /v1/adminXYZ is an unknown
+  // path, and it must not spend the admin bucket or the actor-scope read
+  // below on its way to the same 404 (see shared/path.ts). The dispatcher
+  // asks the same question; asking it here too keeps the boundary true for
+  // any caller that dispatches loosely.
+  if (!pathUnder(path, "/v1/admin")) return null;
 
   // Every session-authed admin route funnels through here (content CRUD,
   // review, stats, audit, analytics, tickets, users). One shared `admin`
@@ -223,7 +230,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
   /* ── Question banks (admin only): /v1/admin/question-banks* ──
    * The D1 question-bank registry. Mounted before the generic admin handler so
    * its own namespace is not swallowed. */
-  if (path.startsWith("/v1/admin/question-banks")) {
+  if (pathUnder(path, "/v1/admin/question-banks")) {
     const bankCtx: QuestionBankCtx = {
       request, env, url, origin, log,
       isAdmin: actor.canPublish(cohortOf(env)),
@@ -251,7 +258,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
    * sets. This is the "now" button: it rebuilds one category (or every
    * searchable one) and answers with what actually landed, so an admin can tell
    * "indexed 412 questions" apart from "it quietly did nothing". */
-  if (path.startsWith("/v1/admin/search")) {
+  if (pathUnder(path, "/v1/admin/search")) {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     if (request.method === "GET" && path === "/v1/admin/search/status") {
       // The ceiling is the free plan's by default; a paid instance sets
@@ -301,7 +308,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
    * publishing, no instance reads. The model call reuses the admin's own Gemini
    * key from the users table through the same decrypt path the proxy uses, and
    * the same AI-gateway base, so an instance keeps its logs and limits. */
-  if (path.startsWith("/v1/admin/qbank-analysis")) {
+  if (pathUnder(path, "/v1/admin/qbank-analysis")) {
     const cfg = await readConfigForRequest<{ worker?: { ai?: { gatewayUrl?: unknown } } }>(env);
     const rawGateway = cfg?.worker?.ai?.gatewayUrl;
     const gatewayBase =
@@ -328,7 +335,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
   }
 
   /* ── Exam mode (admin only): /v1/admin/exams* ── */
-  if (path.startsWith("/v1/admin/exams")) {
+  if (pathUnder(path, "/v1/admin/exams")) {
     const examCtx: ExamRouteCtx = {
       request, env, session, url, origin, log,
       cohort: cohortOf(env),
@@ -1046,7 +1053,7 @@ function parseAuditDetail(raw: unknown): unknown {
 }
 
 /* ── Support tickets ── */
-  if (path.startsWith("/v1/admin/tickets")) {
+  if (pathUnder(path, "/v1/admin/tickets")) {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     const ticketPatch = path.match(/^\/v1\/admin\/tickets\/([^/]+)$/);
     const ticketThread = path.match(/^\/v1\/admin\/tickets\/([^/]+)\/thread$/);
@@ -1144,7 +1151,7 @@ function parseAuditDetail(raw: unknown): unknown {
 
 
   /* ── Users ── */
-  if (path.startsWith("/v1/admin/users")) {
+  if (pathUnder(path, "/v1/admin/users")) {
     if (!actor.isInstance && !actor.batches.some((c) => actor.canManageBatch(c))) return forbidden();
     // A scoped batch_admin may only touch people in their batches, and never
     // another staff member's account powers (role/password/sessions of an
@@ -1485,7 +1492,7 @@ function parseAuditDetail(raw: unknown): unknown {
   }
 
   /* ── Content ── */
-  if (path.startsWith("/v1/admin/content")) {
+  if (pathUnder(path, "/v1/admin/content")) {
     if (!actor.isStaff) return forbidden();
     if (request.method === "POST" && path === "/v1/admin/content/upload-file") {
       // Same gate as the multipart sibling and as the block above: a content
@@ -1546,7 +1553,7 @@ function parseAuditDetail(raw: unknown): unknown {
     // R2 multipart splits the object into parts sent as raw binary: no base64
     // (which also keeps atob() off the Worker's CPU budget), no single request
     // anywhere near a limit, and the ceiling becomes R2's 5 GB object size.
-    if (path.startsWith("/v1/admin/content/upload-multipart")) {
+    if (pathUnder(path, "/v1/admin/content/upload-multipart")) {
       if (!actor.isStaff) return forbidden();
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);

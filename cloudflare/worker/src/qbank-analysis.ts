@@ -23,6 +23,7 @@
  */
 
 import { bankCohortScope, questionBankDb, rowInScope, type CohortScope } from "./question-banks";
+import { pathUnder } from "./shared/path";
 
 export const DECISION_MODEL = "gemini-decision-2";
 export const DECISION_PATH = "/decisions";
@@ -597,7 +598,7 @@ async function step(ctx: AnalysisCtx, runId: string): Promise<Response> {
 
 export async function handleQbankAnalysisRoutes(ctx: AnalysisCtx): Promise<Response | null> {
   const path = ctx.url.pathname;
-  if (!path.startsWith("/v1/admin/qbank-analysis")) return null;
+  if (!pathUnder(path, "/v1/admin/qbank-analysis")) return null;
   if (!ctx.isAdmin) return ctx.json({ error: "Forbidden" }, 403, ctx.origin, ctx.log);
   const { env, json, origin, log, request, now, newId } = ctx;
 

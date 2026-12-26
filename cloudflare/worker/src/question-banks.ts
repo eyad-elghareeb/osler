@@ -25,6 +25,7 @@ import { normalizeSemesterId } from "./cohort-context";
 import { rateLimitUser } from "./rate-limit";
 import { planLimits } from "./plan-limits";
 import { bumpDailyCounter, dailyWriteCountOk } from "./shared/daily";
+import { pathUnder } from "./shared/path";
 import { EMPTY_BILLING, normalizePackId, readEntitlementsForUser, resolveAccess, type BillingSettings } from "./entitlements";
 
 export interface QuestionBankRow {
@@ -1447,7 +1448,7 @@ async function answerQuestion(ctx: QuestionBankCtx, id: string): Promise<Respons
  */
 export async function handleQuestionBankStudentRoutes(ctx: QuestionBankCtx): Promise<Response | null> {
   const path = ctx.url.pathname;
-  if (!path.startsWith("/v1/question-banks")) return null;
+  if (!pathUnder(path, "/v1/question-banks")) return null;
   if (ctx.request.method === "GET" && ctx.userId && !rateLimitUser(ctx.userId, "bank_read_user")) {
     return ctx.json({ error: "Too many requests" }, 429, ctx.origin, ctx.log);
   }
@@ -1468,7 +1469,7 @@ export async function handleQuestionBankStudentRoutes(ctx: QuestionBankCtx): Pro
  */
 export async function handleQuestionBankRoutes(ctx: QuestionBankCtx): Promise<Response | null> {
   const path = ctx.url.pathname;
-  if (!path.startsWith("/v1/admin/question-banks")) return null;
+  if (!pathUnder(path, "/v1/admin/question-banks")) return null;
   if (!ctx.isAdmin) return ctx.json({ error: "Forbidden" }, 403, ctx.origin, ctx.log);
   if (path === "/v1/admin/question-banks" && ctx.request.method === "GET") return listBanks(ctx);
   if (path === "/v1/admin/question-banks" && ctx.request.method === "POST") return createBank(ctx);

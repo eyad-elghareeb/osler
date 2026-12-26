@@ -46,7 +46,7 @@ check("a 1600×900 image passes", imageTooLargeMessage(imageDimensions(pngHeader
   // string, which would satisfy every check below.
   const source = readFileSync("cloudflare/worker/src/admin.ts", "utf8");
   const routeStart = source.indexOf('path === "/v1/admin/content/upload-file"');
-  const multipartStart = source.indexOf('path.startsWith("/v1/admin/content/upload-multipart")');
+  const multipartStart = source.indexOf('pathUnder(path, "/v1/admin/content/upload-multipart")');
   check("the upload route marker is in admin.ts", routeStart !== -1, `at=${routeStart}`);
   check("the multipart route marker is in admin.ts", multipartStart !== -1, `at=${multipartStart}`);
   const route = source.slice(routeStart);
