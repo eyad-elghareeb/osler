@@ -96,12 +96,40 @@ async function completePersistedAccountDeletionSteps(env: Env, intent: AccountDe
       add("support_messages", env.DB.prepare("DELETE FROM support_messages WHERE thread_id IN (SELECT id FROM support_threads WHERE user_id = ?)").bind(userId));
       add("support_threads.scrubbed", env.DB.prepare("UPDATE support_threads SET user_id = NULL, username = ?, subject = ?, context = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", now(), userId));
       add("support_tickets.scrubbed", env.DB.prepare("UPDATE support_tickets SET user_id = NULL, username = ?, subject = ?, message = ?, context = NULL, reply = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", "[deleted]", now(), userId));
-      add("email_log", env.DB.prepare("DELETE FROM email_log WHERE to_address = ?").bind(String(deletion.email ?? "").toLowerCase()));
+      // Case-insensitive: rows are written with the recipient as supplied,
+      // so an exact match on the lowercased address left case variants.
+      add("email_log", env.DB.prepare("DELETE FROM email_log WHERE lower(to_address) = ?").bind(String(deletion.email ?? "").toLowerCase()));
       add("email_verify_tokens", env.DB.prepare("DELETE FROM email_verify_tokens WHERE user_id = ?").bind(userId));
       add("entitlements", env.DB.prepare("DELETE FROM entitlements WHERE subject_type = 'user' AND subject_id = ?").bind(userId));
       add("push_subscriptions", env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ?").bind(userId));
       add("push_preferences", env.DB.prepare("DELETE FROM push_preferences WHERE user_id = ?").bind(userId));
       add("ai_user_keys", env.DB.prepare("DELETE FROM ai_user_keys WHERE user_id = ?").bind(userId));
+      // No-FK user-keyed tables: nothing cascades these with the users row,
+      // so without an explicit delete they retain the student's answers,
+      // assistant history, voice sessions and pending reminders forever
+      // (question_bank_attempts has no prune anywhere). Existence-guarded:
+      // several are created lazily or by later migrations, and a missing
+      // table must not fail the whole deletion batch. invite_uses is
+      // deliberately NOT here — migration 0028 retains it as the record
+      // that the invite spent a use; the residue record discloses it.
+      const optionalTables: Array<[string, string, unknown[]]> = [
+        ["question_bank_attempts", "DELETE FROM question_bank_attempts WHERE user_id = ?", [userId]],
+        ["question_bank_attempt_stats", "DELETE FROM question_bank_attempt_stats WHERE user_id = ?", [userId]],
+        ["ai_voice_sessions", "DELETE FROM ai_voice_sessions WHERE user_id = ?", [userId]],
+        ["ai_assistant_conversations", "DELETE FROM ai_assistant_conversations WHERE user_id = ?", [userId]],
+        ["ai_assistant_proposals", "DELETE FROM ai_assistant_proposals WHERE user_id = ?", [userId]],
+        ["attempt_session_markers", "DELETE FROM attempt_session_markers WHERE user_id = ?", [userId]],
+        ["mcp_oauth_codes", "DELETE FROM mcp_oauth_codes WHERE user_id = ?", [userId]],
+        ["push_events", "DELETE FROM push_events WHERE user_id = ?", [userId]],
+        ["access_requests", "DELETE FROM access_requests WHERE lower(email) = ?", [String(deletion.email ?? "").toLowerCase()]],
+      ];
+      const present = await env.DB.prepare(
+        `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${optionalTables.map(() => "?").join(", ")})`,
+      ).bind(...optionalTables.map(([table]) => table)).all<{ name: string }>().catch(() => null);
+      const presentNames = new Set((present?.results ?? []).map((row) => row.name));
+      for (const [table, sql, binds] of optionalTables) {
+        if (presentNames.has(table)) add(table, env.DB.prepare(sql).bind(...binds));
+      }
       add("users", env.DB.prepare("DELETE FROM users WHERE id = ?").bind(userId));
       add("account_deletion_intents", env.DB.prepare("UPDATE account_deletion_intents SET state = 'account_deleted' WHERE id = ? AND state = 'attempts_deleted'").bind(deletion.id));
       const results = await env.DB.batch(labelled.map((entry) => entry.stmt));

@@ -23,6 +23,7 @@ import { useQuizSettings } from "@/hooks/use-quiz-settings";
 import { useProximitySidebar } from "@/hooks/use-proximity-sidebar";
 import { haptic } from "@/lib/osler/native";
 import { rovingKeyDown } from "@/lib/osler/roving-focus";
+import { useModalFocus } from "@/lib/osler/use-modal-focus";
 import { QuestionContent } from "./quiz-view/question-content";
 import { MOTION_DURATION, MOTION_EASE_CSS, MOTION_SPRING, tabIndicator, useAnimationsEnabled } from "@/lib/osler/motion";
 import { gradeWithAI, createManualEvaluation, getApiKey, rubricVerdict } from "@/lib/osler/grading";
@@ -367,11 +368,15 @@ export function QuizView({
   // Auto-open the session tour the very first time a quiz is launched
   React.useEffect(() => {
     if (preview) return; // a preview must never consume the admin's first-run tour
+    // Never over the pause lock: a session restored mid-pause (or paused
+    // inside the 600ms) would get the tour on top of the modal overlay.
+    // Re-runs on resume, so the tour still arrives once the lock lifts.
+    if (isPausedOrLocked) return;
     if (!isWalkthroughCompleted("qbank-session")) {
       const timer = setTimeout(() => setWalkthroughOpen(true), 600);
       return () => clearTimeout(timer);
     }
-  }, []); // mount-only: check the completed flag once per session mount
+  }, [preview, isPausedOrLocked]);
   // Compact layout: phones + tablet portrait — the split panes stack below
   // 1024px (see the .osler-qbank-split media query), so the sticky tab
   // switcher and mobile navigation apply there too.
@@ -724,6 +729,10 @@ export function QuizView({
     haptic("light");
     onTogglePause();
   }, [onTogglePause, session.examAttempt]);
+  // The pause overlay and the shortcuts help are hand-rolled modals: trap
+  // Tab inside, autofocus the first control, restore focus on close.
+  const pauseOverlayRef = useModalFocus<HTMLDivElement>(isPausedOrLocked && !readonly);
+  const shortcutsRef = useModalFocus<HTMLDivElement>(showShortcuts);
   // Same shared-entry-point treatment for the three highest-frequency
   // session actions: tap and keyboard shortcut must feel identical.
   const selectWithHaptic = React.useCallback((idx: number) => {
@@ -1288,7 +1297,8 @@ export function QuizView({
         : quizSettingsOpen ? "qbank.quizSettings"
         : aiAssistantOpen ? "qbank.aiAssistant"
         : notesOpen ? "qbank.notes"
-        : navOpenMobile ? null : undefined;
+        : showShortcuts ? "qbank.shortcutsHelp"
+        : (toolsOpen || reportOpen || articlePickerOpen || walkthroughOpen || navOpenMobile) ? null : undefined;
       if (surfaceToggle !== undefined && actionId !== surfaceToggle) return;
       // In admin preview the panels these toggle are not mounted, and the
       // help overlay is fixed to the viewport — keep those shortcuts inert
@@ -1392,7 +1402,14 @@ export function QuizView({
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [q, isMCQ, submitted, selected, isExamMode, isPausedOrLocked, preview, togglePause, flagWithHaptic, goPrev, goNext, selectWithHaptic, submitWithHaptic, onToggleAiAssistant, onToggleNotes, onNewNote, onToggleQuizSettings, onToggleCalculator, onToggleLabValues, onRetry, onFinish, onExitRequest, setTool, readonly, bindings, quizSettingsState.allowRetry, onToggleStrikethrough, calculatorOpen, labValuesOpen, quizSettingsOpen, aiAssistantOpen, notesOpen, navOpenMobile]);
+  }, [q, isMCQ, submitted, selected, isExamMode, isPausedOrLocked, preview, togglePause, flagWithHaptic, goPrev, goNext, selectWithHaptic, submitWithHaptic, onToggleAiAssistant, onToggleNotes, onNewNote, onToggleQuizSettings, onToggleCalculator, onToggleLabValues, onRetry, onFinish, onExitRequest, setTool, readonly, bindings, quizSettingsState.allowRetry, onToggleStrikethrough, calculatorOpen, labValuesOpen, quizSettingsOpen, aiAssistantOpen, notesOpen, navOpenMobile, showShortcuts, toolsOpen, reportOpen, articlePickerOpen, walkthroughOpen]);
+
+  React.useEffect(() => {
+    if (!showShortcuts) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setShowShortcuts(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showShortcuts]);
 
   const currentHighlights = session.highlights?.[session.current] ?? [];
   const strikethroughs = session.strikethroughs[session.current] ?? [];
@@ -1489,6 +1506,7 @@ export function QuizView({
           aliases the overlay strip into env(safe-area-inset-top) and
           absorbing it would push the tools under the caption buttons. */}
       <header
+        inert={isPausedOrLocked && !readonly}
         data-walkthrough="qbank-session-bar"
         className={cn(
           // Preview too: the admin student-preview dialog is full-screen,
@@ -1638,7 +1656,7 @@ export function QuizView({
       </header>
 
       {/* ── Body: Question panel ─────────────────────────────────────────── */}
-      <div className="flex flex-1 min-h-0 relative">
+      <div className="flex flex-1 min-h-0 relative" inert={isPausedOrLocked && !readonly}>
 
         {/* Question navigator — mobile bottom sheet (shadcn, no backdrop
             blur). Slides up natively, respects safe areas, and gives the
@@ -1707,43 +1725,6 @@ export function QuizView({
 
         {/* Center — Question panel */}
         <main ref={questionBodyRef} className="flex-1 min-w-0 flex flex-col bg-background">
-          <AnimatePresence>
-            {isPausedOrLocked && !readonly && (
-              <Motion.div
-                initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-                className="absolute inset-0 z-30 bg-background/95 flex items-center justify-center"
-              >
-                <div className="text-center max-w-md">
-                  <div className="size-16 rounded-full bg-warning/15 border-2 border-warning/30 flex items-center justify-center mx-auto mb-4">
-                    <Pause className="size-7 text-warning" />
-                  </div>
-                  <h3 className="text-xl font-semibold tracking-tight text-foreground">{t("qbank.home.testPaused")}</h3>
-                  <p className="text-sm text-muted-foreground mt-2">
-                    {t("qbank.home.testPausedDesc")}
-                  </p>
-                  {/* The pause overlay covers the header, so repeat the frozen
-                      countdown here — the clock the exam will resume from. */}
-                  {isExamMode && session.timeEndsAt != null && (
-                    <div className="mt-4 mb-6 inline-flex items-center gap-2 rounded-lg bg-warning/15 border border-warning/30 px-3 py-1.5 text-warning">
-                      <Clock className="size-4 shrink-0" />
-                      <span className="text-base font-semibold tabular-nums">
-                        {formatTime(Math.max(0, Math.ceil((session.timeEndsAt - (session.pauseStartedAt ?? Date.now())) / 1000)))}
-                      </span>
-                      <span className="text-xs">{t("qbank.session.timeRemaining")}</span>
-                    </div>
-                  )}
-                  <div className={cn("flex flex-col sm:flex-row gap-2 sm:justify-center", !isExamMode && "mt-6")}>
-                    <Button onClick={togglePause} variant="default">
-                      <Play className="size-4 me-2" /> {t("qbank.home.resumeTest")}
-                    </Button>
-                    <Button onClick={() => { haptic("warning"); onSaveAndExit(); }} variant="outline">
-                      <LogOut className="size-4 me-2" /> {t("qbank.home.saveAndExit")}
-                    </Button>
-                  </div>
-                </div>
-              </Motion.div>
-            )}
-          </AnimatePresence>
 
           {/* Mobile tab switcher — phones AND tablets in split mode. Always
               mounted while the split layout is active (never gated on
@@ -2550,10 +2531,62 @@ export function QuizView({
         </main>
       </div>
 
+      {/* Pause lock — root-level so it covers the header and navigator as
+          well as the question; header/body go inert while it is up, so
+          neither pointer nor Tab nor native Space/Enter activation can
+          reach a covered control with the clock frozen. */}
+      <AnimatePresence>
+        {isPausedOrLocked && !readonly && (
+          <Motion.div
+            ref={pauseOverlayRef}
+            tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("qbank.home.testPaused")}
+            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            className="absolute inset-0 z-40 bg-background flex items-center justify-center px-4 safe-pt safe-pb"
+          >
+            <div className="text-center max-w-md w-full max-h-full overflow-y-auto osler-scroll py-4">
+              <div className="size-16 rounded-full bg-warning/15 border-2 border-warning/30 flex items-center justify-center mx-auto mb-4">
+                <Pause className="size-7 text-warning" />
+              </div>
+              <h3 className="text-xl font-semibold tracking-tight text-foreground">{t("qbank.home.testPaused")}</h3>
+              <p className="text-sm text-muted-foreground mt-2">
+                {t("qbank.home.testPausedDesc")}
+              </p>
+              {/* The overlay covers the header too, so repeat the frozen
+                  countdown here — the clock the exam will resume from. */}
+              {isExamMode && session.timeEndsAt != null && (
+                <div className="mt-4 mb-6 inline-flex items-center gap-2 rounded-lg bg-warning/15 border border-warning/30 px-3 py-1.5 text-warning">
+                  <Clock className="size-4 shrink-0" />
+                  <span className="text-base font-semibold tabular-nums">
+                    {formatTime(Math.max(0, Math.ceil((session.timeEndsAt - (session.pauseStartedAt ?? Date.now())) / 1000)))}
+                  </span>
+                  <span className="text-xs">{t("qbank.session.timeRemaining")}</span>
+                </div>
+              )}
+              <div className={cn("flex flex-col sm:flex-row gap-2 sm:justify-center", !isExamMode && "mt-6")}>
+                <Button onClick={togglePause} variant="default">
+                  <Play className="size-4 me-2" /> {t("qbank.home.resumeTest")}
+                </Button>
+                <Button onClick={() => { haptic("warning"); onSaveAndExit(); }} variant="outline">
+                  <LogOut className="size-4 me-2" /> {t("qbank.home.saveAndExit")}
+                </Button>
+              </div>
+            </div>
+          </Motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Keyboard shortcuts help */}
       <AnimatePresence>
         {showShortcuts && (
           <Motion.div
+            ref={shortcutsRef}
+            tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("qbank.session.keyboardShortcuts")}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}

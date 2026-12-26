@@ -272,11 +272,15 @@ export function projectUserStorageBytes(opts: {
   /** The new size of each kind that actually got written. */
   changedKindBytes: ReadonlyMap<string, number>;
 }): number {
-  const storedByKind = new Map<string, number>();
-  for (const row of opts.rows) {
-    const kind = baseKindOfRow(row?.kind ?? "");
-    storedByKind.set(kind, (storedByKind.get(kind) ?? 0) + (Number(row?.raw_bytes) || 0));
-  }
+  // A row belongs to a pushed kind by the same predicate the delete path
+  // uses (isKindRowName), not by baseKindOfRow: a malformed zombie row
+  // ("notes:abc", "NOTES:3") is deleted by the push that re-packs its kind,
+  // so counting it in the baseline AND adding the kind's new bytes
+  // double-counted it and could 413 a push that actually shrinks storage.
+  const belongsToPushed = (physicalKind: string) => {
+    for (const kind of opts.pushedKinds) if (isKindRowName(kind, physicalKind)) return true;
+    return false;
+  };
 
   let total = 0;
   for (const row of opts.rows) {
@@ -284,7 +288,7 @@ export function projectUserStorageBytes(opts: {
     const base = baseKindOfRow(physicalKind);
     const bytes = Number(row?.raw_bytes) || 0;
     if (opts.retiredKinds.has(physicalKind) || opts.retiredKinds.has(base)) continue;
-    if (opts.pushedKinds.has(base)) continue; // supplied by changedKindBytes, or by the caller's no-op fallback
+    if (belongsToPushed(physicalKind)) continue; // supplied by changedKindBytes, or by the no-op fallback below
     total += bytes;
   }
 
@@ -293,7 +297,9 @@ export function projectUserStorageBytes(opts: {
   // A pushed kind with no write behind it keeps occupying its current rows.
   for (const kind of opts.pushedKinds) {
     if (opts.changedKindBytes.has(kind)) continue;
-    total += storedByKind.get(kind) ?? 0;
+    for (const row of opts.rows) {
+      if (isKindRowName(kind, row?.kind ?? "")) total += Number(row?.raw_bytes) || 0;
+    }
   }
 
   return total;

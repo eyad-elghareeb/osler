@@ -67,6 +67,24 @@ describe("projectUserStorageBytes", () => {
     expect(total).toBe(25);
   });
 
+  it("does not double-count malformed zombie rows the push deletes", () => {
+    // "notes:abc" / "NOTES:3" are served by a notes read and deleted by the
+    // re-pack, so they belong to the pushed kind — baseline + new bytes
+    // would count them twice and could 413 a shrinking push.
+    const total = projectUserStorageBytes({
+      rows: [
+        { kind: "notes:1", raw_bytes: 100 },
+        { kind: "notes:abc", raw_bytes: 900 },
+        { kind: "NOTES:3", raw_bytes: 800 },
+        { kind: "flashcards", raw_bytes: 200 },
+      ],
+      pushedKinds: new Set(["notes"]),
+      retiredKinds: new Set(),
+      changedKindBytes: new Map([["notes", 120]]),
+    });
+    expect(total).toBe(120 + 200);
+  });
+
   it("is empty for a user with no rows", () => {
     expect(
       projectUserStorageBytes({

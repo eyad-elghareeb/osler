@@ -482,7 +482,9 @@ describe("runPushCron fan-out pagination and resume", () => {
 
   it("stops at the next page when the exam is closed mid-lease", async () => {
     await seedStudents(120);
-    const env = cronEnv() as any;
+    // Budget pinned above the 50-send page: the default (25) would stop
+    // mid-page and this test is about the page-boundary re-check.
+    const env = cronEnv({ PUSH_FANOUT_BUDGET_PER_RUN: "200" }) as any;
     await queueExamPublished(env,
       { examId: "e-close", title: "ENT final", cohortId: "batch-10", availableFrom: null });
     // Exam first in the queue, a content event behind it: dropping the
@@ -534,7 +536,7 @@ describe("runPushCron fan-out pagination and resume", () => {
 
   it("stops announcing an exam dropped mid-fan-out, and a later edit cannot revive it", async () => {
     await seedStudents(120);
-    const env = cronEnv();
+    const env = cronEnv({ PUSH_FANOUT_BUDGET_PER_RUN: "200" });
     await queueExamPublished(env,
       { examId: "e-drop", title: "ENT final", cohortId: "batch-10", availableFrom: null });
     // The admin closes/deletes the exam while the first page is sending:
