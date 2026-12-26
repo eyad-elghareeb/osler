@@ -20,7 +20,13 @@ Desktop, Cursor, …) to the platform:
 Every scope — including the authoring ones — also sees the full
 **student suite** (owner-bound to the token's own data), so an authoring
 agent can still read the operator's own planner/notes without a second
-token. Higher tiers are additive on top of that baseline.
+token. Higher tiers are additive on top of that baseline. The suite's
+published-content reads (`content_search`, `search_published_questions`,
+`question_read`) obey the same cohort confinement as the authoring tools:
+a cohort-bound staff token acting in a batch it merely belongs to (its
+grant sits elsewhere) is refused, and a `student`-scope token is treated
+as a student even when the account holds a staff role — paid-pack bypass
+and `question_read` reveal ride the token's scope, never the role.
 
 ### `student` — self-service, owner-bound
 
