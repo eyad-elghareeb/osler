@@ -1320,7 +1320,9 @@ export function QuizView({
       switch (actionId) {
         case "qbank.prev": e.preventDefault(); goPrev(); break;
         case "qbank.next": e.preventDefault(); goNext(); break;
-        case "qbank.pause": e.preventDefault(); togglePause(); break;
+        case "qbank.pause":
+          if (e.key === " " && (e.target as HTMLElement)?.closest?.("button, a, [role='button'], [role='radio'], [role='tab']")) break;
+          e.preventDefault(); togglePause(); break;
         case "qbank.flag": e.preventDefault(); flagWithHaptic(); break;
         case "qbank.submit":
           if (!isExamMode && !submitted && canSubmit) {
