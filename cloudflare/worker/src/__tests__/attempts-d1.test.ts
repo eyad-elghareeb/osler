@@ -183,3 +183,84 @@ describe("a partial replay", () => {
     expect(Number(score?.last_percent)).toBe(70);
   });
 });
+
+describe("concurrent sessions on the same item", () => {
+  it("both land in the per-question counters, neither overwrites the other", async () => {
+    const runFor = (userId: string, sessionId: string, percent: number) => applyAttemptBatch({
+      db: db(),
+      userId,
+      cohortId: "b1",
+      semesterId: "sem-7",
+      source: "session",
+      sessionId,
+      packUid: "pack-race",
+      percent,
+      items: [{ ...ITEM, sessionId, packUid: "pack-race", itemId: "q1", chosen: "2", ms: 20_000 }],
+      nowMs: 6_000,
+    });
+    for (const u of ["u-race-1", "u-race-2"]) {
+      await db().prepare("INSERT INTO users (id, username, display_name, password_hash, password_salt, created_at, updated_at) VALUES (?, ?, 'Student', 'hash', 'salt', 1000, 1000)").bind(u, u).run();
+    }
+    // A hall finishing together: both passes read the counters before
+    // either writes, so an absolute read-modify-write loses one student.
+    await Promise.all([runFor("u-race-1", "session-race-1", 80), runFor("u-race-2", "session-race-2", 80)]);
+    const stats = await db().prepare(
+      "SELECT attempts, correct, ms_sum, ms_count, options_json, time_json FROM question_item_stats WHERE pack_uid = 'pack-race' AND item_id = 'q1'",
+    ).first<any>();
+    expect(Number(stats?.attempts)).toBe(2);
+    expect(Number(stats?.correct)).toBe(2);
+    expect(Number(stats?.ms_sum)).toBe(40_000);
+    expect(Number(stats?.ms_count)).toBe(2);
+    expect(JSON.parse(stats.options_json)[2][8]).toBe(2);
+    expect(JSON.parse(stats.time_json)[2]).toBe(2);
+  });
+
+  it("a session with no percent does not erase the last score", async () => {
+    const runNull = (sessionId: string, percent: number | null) => applyAttemptBatch({
+      db: db(),
+      userId: "u1",
+      cohortId: "b1",
+      semesterId: "sem-7",
+      source: "session",
+      sessionId,
+      packUid: "pack-nullpct",
+      percent,
+      items: [{ ...ITEM, sessionId, packUid: "pack-nullpct", itemId: "q1" }],
+      nowMs: 7_000,
+    });
+    await runNull("session-nullpct-1", 80);
+    await runNull("session-nullpct-2", null);
+    const score = await db().prepare(
+      "SELECT attempts, best_percent, last_percent FROM pack_scores WHERE user_id = 'u1' AND pack_uid = 'pack-nullpct'",
+    ).first<any>();
+    expect(Number(score?.attempts)).toBe(2);
+    expect(Number(score?.best_percent)).toBe(80);
+    expect(Number(score?.last_percent)).toBe(80);
+  });
+});
+
+describe("a counter row written before the delta shape", () => {
+  it("pads a short legacy matrix instead of dropping the new cell", async () => {
+    await db().prepare(
+      `INSERT INTO question_item_stats (cohort_id, semester_id, pack_uid, item_id, attempts, correct, options_json, time_json, updated_at)
+       VALUES ('b1', 'sem-7', 'pack-legacy', 'q1', 3, 2, '[[0,0,0,0,0,0,0,0,1,0]]', '[2]', 1000)`,
+    ).run();
+    await applyAttemptBatch({
+      db: db(), userId: "u1", cohortId: "b1", semesterId: "sem-7", source: "session",
+      sessionId: "session-legacy", packUid: "pack-legacy", percent: 80,
+      items: [{ ...ITEM, sessionId: "session-legacy", packUid: "pack-legacy", itemId: "q1", chosen: "4", ms: 90_000 }],
+      nowMs: 8_000,
+    });
+    const stats = await db().prepare(
+      "SELECT attempts, correct, options_json, time_json FROM question_item_stats WHERE pack_uid = 'pack-legacy' AND item_id = 'q1'",
+    ).first<any>();
+    expect(Number(stats?.attempts)).toBe(4);
+    expect(Number(stats?.correct)).toBe(3);
+    const options = JSON.parse(stats.options_json);
+    expect(options[0][8]).toBe(1);
+    expect(options[4][8]).toBe(1);
+    const times = JSON.parse(stats.time_json);
+    expect(times[0]).toBe(2);
+    expect(times[4]).toBe(1);
+  });
+});
