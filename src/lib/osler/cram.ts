@@ -138,11 +138,21 @@ export function cramPlainText(text: string): string {
 export function oneLineWhy(explanation: string | undefined): string {
   const text = cramPlainText(explanation ?? "");
   if (!text) return "";
-  // A sentence ends at . ! or ? followed by a space or the end. Abbreviations
-  // ("e.g.", "Dr.") end mid-sentence, so a boundary needs a following capital
-  // or the end of the string.
-  const match = /^(.*?[.!?])(\s+[A-Z(]|$)/.exec(text);
-  const sentence = match ? match[1] : text;
+  // A sentence ends at . ! ? or ؟ followed by a space or the end.
+  // Abbreviations ("e.g.") end mid-sentence, so a Latin boundary needs a
+  // following capital. Arabic has no capitals, so an Arabic letter after
+  // the stop is the boundary instead — without it every Arabic explanation
+  // read as one sentence and the why carried the whole paragraph. A stop
+  // after a one-letter word is a title or an initial ("د. محمد"), never
+  // the end of the sentence, so those boundaries are skipped.
+  let sentence = text;
+  for (const boundary of text.matchAll(/[.!?؟](?=\s+[A-Z(؁-يٮ-ۓ]|\s*$)/g)) {
+    const before = text.slice(0, boundary.index);
+    const lastWord = before.slice(before.lastIndexOf(" ") + 1);
+    if (lastWord.length <= 1) continue;
+    sentence = text.slice(0, boundary.index + 1);
+    break;
+  }
   if (sentence.length <= CRAM_WHY_MAX_CHARS) return sentence;
   const cut = sentence.slice(0, CRAM_WHY_MAX_CHARS);
   const lastSpace = cut.lastIndexOf(" ");

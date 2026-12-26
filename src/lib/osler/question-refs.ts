@@ -15,6 +15,8 @@
  * rules are pinned by `scripts/test-question-refs.mjs`.
  */
 
+import { foldRefDigits } from "@/lib/osler/qid";
+
 /** Longest reference the parser will accept, in characters. */
 export const QUESTION_REF_MAX_LENGTH = 64;
 
@@ -45,7 +47,10 @@ const TRAILING_PUNCT = /[.,;:]+$/;
  */
 export function normalizeQuestionRef(raw: string): string | null {
   if (typeof raw !== "string") return null;
-  let value = raw.trim();
+  // Arabic-Indic digits name the same question as their ASCII form; fold
+  // before any rule runs so "١٠٤٢" and "1042" are one reference, not a
+  // silently dropped token.
+  let value = foldRefDigits(raw.trim());
   if (!value) return null;
   value = value.replace(LEADING_MARKER_LINE, "");
   value = value.replace(WRAPPERS, "");
@@ -77,9 +82,11 @@ export interface ParsedRefList {
  * to their first position and are reported, never silently dropped.
  */
 export function parseQuestionRefList(text: string): ParsedRefList {
-  const cleaned = String(text ?? "").replace(LEADING_MARKER_LINE, "");
+  const cleaned = foldRefDigits(String(text ?? "")).replace(LEADING_MARKER_LINE, "");
   const tokens = cleaned
-    .split(/[\s,;]+/)
+    // Arabic comma/semicolon separate a pasted Arabic list the same way
+    // their Latin forms do.
+    .split(/[\s,;،؛]+/)
     .map((token) => token.trim())
     // The number is written with its word ("سؤال 1042"), so a list copied out
     // of a screen arrives with label words in it. They are not references and

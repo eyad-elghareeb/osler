@@ -109,6 +109,14 @@ check("a number written with its word parses, and the word says which space", ()
   eq(parseRefInput("Question 1042a"), null);
 });
 
+check("Arabic-Indic digits name the same number", () => {
+  eq(parseRefInput("١٠٤٢"), { kind: "any", number: 1042 });
+  eq(parseRefInput("سؤال ١٠٤٢"), { kind: "question", number: 1042 });
+  eq(parseRefInput("تذكرة ۱۰۴۲"), { kind: "ticket", number: 1042 });
+  // Folding is not coercion: a padded Arabic number is still not a number.
+  eq(parseRefInput("٠٠٧"), null);
+});
+
 check("anything that is not a number does not parse", () => {
   for (const bad of ["", "Q-", "1042a", "Q-1042x", "0", "page 1042", "AR-Q-001", "007"]) {
     eq(parseRefInput(bad), null, `parseRefInput(${JSON.stringify(bad)})`);
