@@ -17,6 +17,7 @@
  *   and a slug only has to be unique inside its batch.
  */
 import { normalizeCohortId, normalizeSemesterId, SHARED_COHORT } from "./cohort-context";
+import { isCalendarDate } from "./core";
 
 export interface CohortRow {
   id: string;
@@ -95,7 +96,7 @@ function flag(raw: Record<string, unknown>, key: string, fallback: boolean): Par
 function date(raw: Record<string, unknown>, key: string): Parsed<string | null> {
   const value = raw[key];
   if (value === undefined || value === null || value === "") return { ok: true, value: null };
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
+  if (typeof value !== "string" || !isCalendarDate(value.trim())) {
     return { ok: false, error: `${key} must be a YYYY-MM-DD date` };
   }
   return { ok: true, value: value.trim() };
@@ -187,7 +188,10 @@ export interface CohortPatch {
 
 /** The editable fields of a cohort or a semester — the same set for both,
  *  because the panel edits them with the same controls. */
-export function parseCohortPatch(body: unknown): Parsed<CohortPatch> {
+export function parseCohortPatch(
+  body: unknown,
+  existing?: { startsOn: string | null; endsOn: string | null },
+): Parsed<CohortPatch> {
   const raw = record(body);
   const patch: CohortPatch = {};
   if (raw.label !== undefined) {
@@ -211,6 +215,15 @@ export function parseCohortPatch(body: unknown): Parsed<CohortPatch> {
     if (!range.ok) return range;
     if (raw.startsOn !== undefined) patch.startsOn = range.value.startsOn;
     if (raw.endsOn !== undefined) patch.endsOn = range.value.endsOn;
+    // A patch naming one end is still a window: checked against the
+    // stored other end, or patching endsOn before the stored startsOn
+    // stores an inverted window answering ok. Clearing an end (null)
+    // can never invert it.
+    const startsOn = raw.startsOn !== undefined ? patch.startsOn : existing?.startsOn ?? null;
+    const endsOn = raw.endsOn !== undefined ? patch.endsOn : existing?.endsOn ?? null;
+    if (startsOn && endsOn && endsOn < startsOn) {
+      return { ok: false, error: "endsOn must not be before startsOn" };
+    }
   }
   if (raw.sortOrder !== undefined) {
     const order = sortOrder(raw);

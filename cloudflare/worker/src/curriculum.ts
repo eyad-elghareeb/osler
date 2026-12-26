@@ -19,6 +19,7 @@
  */
 
 import { coalesceScoped, memoScopeId } from "./caching";
+import { isCalendarDate } from "./core";
 
 export const CURRICULUM_KEY = "_osler.curriculum.json";
 export const CONFIG_KEY = "_osler.config.json";
@@ -98,10 +99,15 @@ export function validateCurriculumTree(tree: unknown[]): number {
       seenIds.add(node.id);
       if (node.type === "folder") {
         if (typeof node.name !== "string" || !node.name.trim()) throw new Error(`Folder ${node.id} needs a name`);
+        // Absent defaults to empty; a present non-array is data the
+        // write would silently empty, so it is refused instead.
+        if (node.children !== undefined && !Array.isArray(node.children)) {
+          throw new Error(`Folder ${node.id}: children must be an array`);
+        }
         walk(Array.isArray(node.children) ? node.children : (node.children = []), depth + 1);
       } else if (node.type === "lecture") {
         if (typeof node.name !== "string" || !node.name.trim()) throw new Error(`Lecture ${node.id} needs a name`);
-        if (node.date != null && !/^\d{4}-\d{2}-\d{2}$/.test(String(node.date))) throw new Error(`Lecture ${node.id}: date must be YYYY-MM-DD`);
+        if (node.date != null && !isCalendarDate(node.date)) throw new Error(`Lecture ${node.id}: date must be YYYY-MM-DD`);
         if (node.subject != null && (typeof node.subject !== "string" || node.subject.length > 80)) throw new Error(`Lecture ${node.id}: subject must be a short string`);
         if (Array.isArray(node.links)) {
           for (const l of node.links) {
@@ -118,9 +124,14 @@ export function validateCurriculumTree(tree: unknown[]): number {
             }
             // The client drops non-external links without a uid, so accepting
             // them here would silently lose the link on import.
-            if (link.kind !== "external" && typeof link.uid !== "string") throw new Error(`Lecture ${node.id}: ${String(link.kind)} links need a uid`);
+            if (link.kind !== "external" && (typeof link.uid !== "string" || !link.uid.trim())) throw new Error(`Lecture ${node.id}: ${String(link.kind)} links need a uid`);
           }
+        } else if (node.links !== undefined) {
+          throw new Error(`Lecture ${node.id}: links must be an array`);
         } else node.links = [];
+        if (node.todos !== undefined && !Array.isArray(node.todos)) {
+          throw new Error(`Lecture ${node.id}: todos must be an array`);
+        }
         if (!Array.isArray(node.todos)) node.todos = [];
         lectures++;
       } else {
