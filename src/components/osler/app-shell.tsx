@@ -1,5 +1,6 @@
 "use client";
 
+import { useEscapeLayer } from "@/lib/osler/escape-stack";
 import { isStaffRole } from "@/lib/osler/roles";
 import * as React from "react";
 import dynamic from "next/dynamic";
@@ -438,13 +439,9 @@ export function AppShell({ children }: AppShellProps) {
     mainRef.current?.focus({ preventScroll: true });
   }, [view]);
 
-  React.useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setSearchOpen(false);
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, []);
+  // Desktop popover is non-modal: the stack closes it. Mobile sheet is a
+  // Radix modal: the stack stands down and Radix closes its own surface.
+  useEscapeLayer(searchOpen, () => { setSearchOpen(false); return true; });
 
   // Global shortcuts — resolved against the user's configured bindings so
   // Settings → Keyboard remaps actually work (the old hardcoded Ctrl+K

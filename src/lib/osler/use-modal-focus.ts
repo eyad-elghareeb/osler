@@ -22,8 +22,13 @@ import { FOCUSABLE_SELECTOR, nextTrapIndex } from "./focus-trap";
  *  completely inert inside the dialog. */
 const trapStack: HTMLElement[] = [];
 
-export function useModalFocus<T extends HTMLElement>(active: boolean) {
+export function useModalFocus<T extends HTMLElement>(
+  active: boolean,
+  options?: { initialFocus?: "first" | "container"; restoreFocus?: boolean },
+) {
   const ref = React.useRef<T | null>(null);
+  const optionsRef = React.useRef(options);
+  optionsRef.current = options;
 
   React.useEffect(() => {
     if (!active) return;
@@ -38,8 +43,14 @@ export function useModalFocus<T extends HTMLElement>(active: boolean) {
         (el) => !el.hasAttribute("disabled") && el.getClientRects().length > 0,
       );
 
-    const first = focusables()[0];
-    (first ?? node).focus({ preventScroll: true });
+    // Container focus for panels: first-focusable is the close button (SR
+    // announces "Close" instead of the dialog name) or a search field
+    // (opens the phone keyboard). Never steal focus already inside —
+    // breakpoint crossing while open must not yank it.
+    if (!node.contains(document.activeElement)) {
+      if (optionsRef.current?.initialFocus === "container") node.focus({ preventScroll: true });
+      else (focusables()[0] ?? node).focus({ preventScroll: true });
+    }
 
     trapStack.push(node);
     // Dialogs already open when this trap activates are UNDER it (or
@@ -85,6 +96,7 @@ export function useModalFocus<T extends HTMLElement>(active: boolean) {
       // (a lock underneath re-engaged), so guard both — restoring into an
       // inert subtree strands focus on body with no trap to catch Tab.
       if (
+        optionsRef.current?.restoreFocus !== false &&
         previouslyFocused &&
         document.contains(previouslyFocused) &&
         !previouslyFocused.closest("[inert]")

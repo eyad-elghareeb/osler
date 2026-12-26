@@ -118,8 +118,10 @@ import {
   dailyWriteCountOk,
   dailyWriteCountsOk,
   readDailyCounter,
+  readDailyCounterStrict,
   sumDailyCounters,
   sumDailyCountersByDay,
+  sumDailyCountersByDayStrict,
   utcDateString,
 } from "./shared/daily";
 import {
@@ -789,6 +791,13 @@ function publicUser(user: UserRow) {
 
 // ─── Session management ──────────────────────────────────────────────────────
 
+/** Worker deployed before migration 0022: no deletion-intent table yet.
+ *  Issuance falls back unguarded, matching requireUser/verifyApiToken. */
+const deletionTableMissing = (error: unknown) =>
+  /no such table: account_deletion_intents/i.test(String((error as any)?.message ?? error));
+const deletionGuard = (userExpr: string) =>
+  ` AND NOT EXISTS (SELECT 1 FROM account_deletion_intents d WHERE d.user_id = ${userExpr})`;
+
 async function issueSession(user: UserRow, env: Env, userAgent?: string | null) {
   const sessionId = id();
   const expiresAt = now() + SESSION_TTL_MS;
@@ -805,22 +814,33 @@ async function issueSession(user: UserRow, env: Env, userAgent?: string | null) 
   const payload = b64url(encoder.encode(JSON.stringify({ sub: user.id, sid: sessionId, role: user.role, exp: Math.floor(expiresAt / 1000) })));
   const token = `${payload}.${await hmac(payload, env.JWT_SECRET)}`;
   const tokenHash = await sha256(token);
-  const result = await env.DB.prepare(`
+  const insertCapped = (guard: boolean) => env.DB.prepare(`
     INSERT INTO sessions (id, user_id, active_cohort_id, token_hash, expires_at, created_at, user_agent, last_seen_at)
     SELECT ?, ?, ?, ?, ?, ?, ?, ?
-    WHERE (SELECT COUNT(*) FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?) < ?
-      AND NOT EXISTS (SELECT 1 FROM account_deletion_intents d WHERE d.user_id = ?)
-  `).bind(sessionId, user.id, scope.cohortId, tokenHash, expiresAt, now(), ua, now(), user.id, now(), MAX_SESSIONS_PER_USER, user.id).run();
+    WHERE (SELECT COUNT(*) FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?) < ?${"${guard ? deletionGuard('?') : ''}"}
+  `).bind(...(guard
+    ? [sessionId, user.id, scope.cohortId, tokenHash, expiresAt, now(), ua, now(), user.id, now(), MAX_SESSIONS_PER_USER, user.id]
+    : [sessionId, user.id, scope.cohortId, tokenHash, expiresAt, now(), ua, now(), user.id, now(), MAX_SESSIONS_PER_USER])).run();
+  let result;
+  try { result = await insertCapped(true); }
+  catch (error) { if (!deletionTableMissing(error)) throw error; result = await insertCapped(false); }
   if ((result.meta?.rows_written ?? 1) === 0) {
     // The cap evicts the user's oldest session. Read it first so its socket can
     // be closed: a device pushed out by a sixth login must not keep receiving
     // pokes. Awaited rather than handed to waitUntil because issueSession has no
     // request context — one hub RPC, on the rare login that hits the cap.
     const evicted = await env.DB.prepare("SELECT id FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at ASC LIMIT 1").bind(user.id, now()).first<{ id: string }>();
-    const evictResults = await env.DB.batch([
-      env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id IN (SELECT id FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at ASC LIMIT 1)").bind(now(), user.id, now()),
-      env.DB.prepare("INSERT INTO sessions (id, user_id, active_cohort_id, token_hash, expires_at, created_at, user_agent, last_seen_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM account_deletion_intents d WHERE d.user_id = ?)").bind(sessionId, user.id, scope.cohortId, tokenHash, expiresAt, now(), ua, now(), user.id),
+    // Eviction is guarded too: a deletion-refused login must not revoke a
+    // live session on its way to being refused.
+    const evictBatch = (guard: boolean) => env.DB.batch([
+      env.DB.prepare(`UPDATE sessions SET revoked_at = ? WHERE id IN (SELECT id FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at ASC LIMIT 1)${"${guard ? deletionGuard('?') : ''}"}`)
+        .bind(...(guard ? [now(), user.id, now(), user.id] : [now(), user.id, now()])),
+      env.DB.prepare(`INSERT INTO sessions (id, user_id, active_cohort_id, token_hash, expires_at, created_at, user_agent, last_seen_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE 1 = 1${"${guard ? deletionGuard('?') : ''}"}`)
+        .bind(...(guard ? [sessionId, user.id, scope.cohortId, tokenHash, expiresAt, now(), ua, now(), user.id] : [sessionId, user.id, scope.cohortId, tokenHash, expiresAt, now(), ua, now()])),
     ]);
+    let evictResults;
+    try { evictResults = await evictBatch(true); }
+    catch (error) { if (!deletionTableMissing(error)) throw error; evictResults = await evictBatch(false); }
     if (Number((evictResults[1] as any)?.meta?.changes ?? 0) === 0) throw new SessionScopeRefused();
     if (evicted?.id) await closeRealtimeSocketsNow(env, user.id, { sessionId: evicted.id });
   }
@@ -879,7 +899,12 @@ async function refreshSession(request: Request, env: Env): Promise<{ token: stri
     // Compensation: don't strand the user with no usable session if issuance
     // fails after the CAS spend.
     await env.DB.prepare("UPDATE sessions SET revoked_at = NULL WHERE id = ? AND revoked_at = ? AND NOT EXISTS (SELECT 1 FROM account_deletion_intents d WHERE d.user_id = ?)")
-      .bind(claims.sid, spentAt, claims.sub).run().catch(() => {});
+      .bind(claims.sid, spentAt, claims.sub).run()
+      .catch(async (error) => {
+        if (!deletionTableMissing(error)) return;
+        await env.DB.prepare("UPDATE sessions SET revoked_at = NULL WHERE id = ? AND revoked_at = ?")
+          .bind(claims.sid, spentAt).run().catch(() => {});
+      });
     if (err instanceof SessionScopeRefused) return null;
     throw err;
   }
@@ -905,16 +930,25 @@ async function issueRefreshToken(env: Env, userId: string, sessionId: string | n
   ).bind(userId, now()).all<{ id: string }>();
   const rows = active.results || [];
   const overflow = rows.length - (MAX_SESSIONS_PER_USER - 1);
-  const batch = [];
-  for (let i = 0; i < overflow; i++) {
-    batch.push(env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE id = ?").bind(now(), rows[i].id));
-  }
-  batch.push(
-    env.DB.prepare(
-      "INSERT INTO refresh_tokens (id, user_id, token_hash, session_id, expires_at, created_at, revoked_at, user_agent, last_used_at) SELECT ?, ?, ?, ?, ?, ?, NULL, ?, ? WHERE NOT EXISTS (SELECT 1 FROM account_deletion_intents d WHERE d.user_id = ?)"
-    ).bind(id(), userId, await sha256(refreshToken), sessionId, refreshExpiresAt, now(), ua, now(), userId)
-  );
-  const batchResults = await env.DB.batch(batch);
+  const tokenHash = await sha256(refreshToken);
+  const mintBatch = (guard: boolean) => {
+    const batch = [];
+    for (let i = 0; i < overflow; i++) {
+      batch.push(env.DB.prepare(`UPDATE refresh_tokens SET revoked_at = ? WHERE id = ?${"${guard ? deletionGuard('?') : ''}"}`)
+        .bind(...(guard ? [now(), rows[i].id, userId] : [now(), rows[i].id])));
+    }
+    batch.push(
+      env.DB.prepare(
+        `INSERT INTO refresh_tokens (id, user_id, token_hash, session_id, expires_at, created_at, revoked_at, user_agent, last_used_at) SELECT ?, ?, ?, ?, ?, ?, NULL, ?, ? WHERE 1 = 1${"${guard ? deletionGuard('?') : ''}"}`
+      ).bind(...(guard
+        ? [id(), userId, tokenHash, sessionId, refreshExpiresAt, now(), ua, now(), userId]
+        : [id(), userId, tokenHash, sessionId, refreshExpiresAt, now(), ua, now()]))
+    );
+    return env.DB.batch(batch);
+  };
+  let batchResults;
+  try { batchResults = await mintBatch(true); }
+  catch (error) { if (!deletionTableMissing(error)) throw error; batchResults = await mintBatch(false); }
   if (Number((batchResults[batchResults.length - 1] as any)?.meta?.changes ?? 0) === 0) throw new SessionScopeRefused();
   return { refreshToken, refreshExpiresAt };
 }
@@ -961,9 +995,13 @@ async function rotateViaRefreshToken(refreshToken: string, env: Env, userAgent?:
   // NOTE: rt columns are aliased — a bare `rt.id, u.*` collides on `id`
   // (the driver's object keeps only one), which would revoke nothing and
   // 401 every rotation. Caught by the local lifecycle test.
-  const row = await env.DB.prepare(
-    "SELECT rt.id AS token_id, u.* FROM refresh_tokens rt JOIN users u ON u.id = rt.user_id WHERE rt.token_hash = ? AND rt.revoked_at IS NULL AND rt.expires_at > ? AND rt.last_used_at > ? AND NOT EXISTS (SELECT 1 FROM account_deletion_intents d WHERE d.user_id = u.id)"
-  ).bind(await sha256(refreshToken), now(), now() - REFRESH_TOKEN_TTL_MS).first<Record<string, unknown> & { token_id: string }>();
+  const rotateLookup = (guard: boolean) => env.DB.prepare(
+    `SELECT rt.id AS token_id, u.* FROM refresh_tokens rt JOIN users u ON u.id = rt.user_id WHERE rt.token_hash = ? AND rt.revoked_at IS NULL AND rt.expires_at > ? AND rt.last_used_at > ?${"${guard ? deletionGuard('u.id') : ''}"}`
+  ).bind(refreshHash, now(), now() - REFRESH_TOKEN_TTL_MS).first<Record<string, unknown> & { token_id: string }>();
+  const refreshHash = await sha256(refreshToken);
+  let row;
+  try { row = await rotateLookup(true); }
+  catch (error) { if (!deletionTableMissing(error)) throw error; row = await rotateLookup(false); }
   if (!row) return null;
   const { token_id: tokenId, ...userFields } = row;
   // Conditional revoke (compare-and-swap): two tabs racing the same token
@@ -3987,7 +4025,7 @@ export default {
           json, readJson,
           rateLimit: (callerIp: string, bucket) => allowWithAppeal(env, callerIp, bucket),
           rateLimitUser: (userId: string, bucket) => allowWithAppeal(env, userId, bucket, { user: true }),
-          readDailyCounter, bumpDailyCounter, bumpDailyCounters, sumDailyCounters, sumDailyCountersByDay, auditLog,
+          readDailyCounter, readDailyCounterStrict, bumpDailyCounter, bumpDailyCounters, sumDailyCounters, sumDailyCountersByDay, sumDailyCountersByDayStrict, auditLog,
           waitUntil: (p) => ctx.waitUntil(p),
           readConfig: () => readConfigForRequest<Record<string, unknown>>(env),
           // Built above for the MCP endpoint: the assistant's tools get the
@@ -4485,8 +4523,10 @@ export default {
             log,
             json,
             readDailyCounter,
+            readDailyCounterStrict,
             sumDailyCounters,
             sumDailyCountersByDay,
+            sumDailyCountersByDayStrict,
             bumpDailyCounter,
             bumpDailyCounters,
             waitUntil: (promise) => ctx.waitUntil(promise),

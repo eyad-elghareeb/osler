@@ -1,5 +1,7 @@
 "use client";
 
+import { useEscapeLayer } from "@/lib/osler/escape-stack";
+import { useModalFocus } from "@/lib/osler/use-modal-focus";
 import * as React from "react";
 import { m as Motion } from "framer-motion";
 import { X, ZoomIn, ZoomOut, Download, Maximize2 } from "lucide-react";
@@ -24,17 +26,8 @@ export function MermaidModal({ svg, title, onClose }: MermaidModalProps) {
   const panStartRef = React.useRef<{ mouseX: number; mouseY: number; offX: number; offY: number } | null>(null);
   const canvasRef = React.useRef<HTMLDivElement | null>(null);
 
-  // Close on Escape — capture phase + stopPropagation so the reader/modal
-  // underneath (which also listens on window) doesn't close with it.
-  React.useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopPropagation();
-      onClose();
-    };
-    window.addEventListener("keydown", handler, true);
-    return () => window.removeEventListener("keydown", handler, true);
-  }, [onClose]);
+  const modalRef = useModalFocus<HTMLDivElement>(true, { initialFocus: "container" });
+  useEscapeLayer(true, () => { onClose(); return true; }, modalRef);
 
   // Wheel zoom — a native non-passive listener, because React's delegated
   // `onWheel` is passive and its preventDefault() would be ignored.
@@ -77,6 +70,11 @@ export function MermaidModal({ svg, title, onClose }: MermaidModalProps) {
 
   return (
     <Motion.div
+      ref={modalRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label={title ?? t("library.mermaidTitle")}
+      tabIndex={-1}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}

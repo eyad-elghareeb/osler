@@ -13,6 +13,8 @@
  * and scheduler blocks are card-specific.
  */
 
+import { useEscapeLayer } from "@/lib/osler/escape-stack";
+import { useModalFocus } from "@/lib/osler/use-modal-focus";
 import * as React from "react";
 import { m as Motion, AnimatePresence } from "framer-motion";
 import {
@@ -133,35 +135,11 @@ export function FlashcardSettingsPanel({
     disabled: inline,
   });
 
-  // Escape closes the dock, like any dialog — the same contract, phase and
-  // shape as the quiz settings dock (quiz-settings-panel.tsx), so the two
-  // docks cannot drift apart again. Capture phase: a bubble listener on
-  // window runs last, after every other handler on the page, and something
-  // between document and window can consume the key before it arrives. A
-  // modal stacked above the dock owns Escape while it is open, so the
-  // handler stands down for one (the dock itself is role="dialog" without
-  // aria-modal; a modal nested inside the dock is not stacked above it).
-  // `onClose` is a fresh function at call sites, so the subscription depends
-  // on `open` alone and reads the current callback through a ref — depending
-  // on it detached and re-attached the listener on every render, and a key
-  // arriving in that gap was lost.
-  const panelRef = React.useRef<HTMLDivElement | null>(null);
-  const onCloseRef = React.useRef(onClose);
-  React.useEffect(() => {
-    onCloseRef.current = onClose;
-  }, [onClose]);
-  React.useEffect(() => {
-    if (!open || inline) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      const modal = document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]');
-      if (modal && !panelRef.current?.contains(modal)) return;
-      e.preventDefault();
-      onCloseRef.current();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [open, inline]);
+  const modalRef = useModalFocus<HTMLDivElement>(open && !inline && isPhone, {
+    initialFocus: "container",
+    restoreFocus: !open,
+  });
+  useEscapeLayer(open && !inline, () => onClose(), modalRef);
 
   const sched = settings.scheduler;
 
@@ -169,7 +147,7 @@ export function FlashcardSettingsPanel({
     <AnimatePresence>
       {open && (
         <Motion.div
-          ref={panelRef}
+          ref={modalRef}
           initial={inline ? false : isPhone ? { y: "100%", opacity: 0 } : { x: rtl ? -360 : 360, opacity: 0 }}
           animate={inline ? undefined : isPhone ? { y: 0, opacity: 1 } : { x: 0, opacity: 1 }}
           exit={inline ? undefined : isPhone ? { y: "100%", opacity: 0 } : { x: rtl ? -360 : 360, opacity: 0 }}
@@ -192,10 +170,10 @@ export function FlashcardSettingsPanel({
                 ),
           )}
           style={inline || isPhone ? undefined : { width: "24rem", maxWidth: "92vw" }}
-          // modal-a11y-ok: a docked settings panel, not a modal — the card
-          // behind it stays interactive on purpose.
-          role="dialog"
-          aria-label={t("flash.settings.title")}
+          role={inline ? undefined : "dialog"}
+          aria-modal={inline ? undefined : isPhone ? true : false}
+          aria-label={inline ? undefined : t("flash.settings.title")}
+          tabIndex={-1}
         >
           <div className="flex items-center gap-3 px-4 py-3 border-b border-border shrink-0">
             <div className="size-9 rounded-full bg-primary/15 text-primary flex items-center justify-center shrink-0">

@@ -71,6 +71,7 @@ import {
   fromMicroUsd,
   overAllowance,
   overCap,
+  projectCapUse,
   readAiSettings,
   targetsFromModels,
   toMicroUsd,
@@ -111,6 +112,10 @@ export interface AiRouteCtx {
   sumDailyCounters: (env: any, namePrefix: string, fromDay: string, toDay: string) => Promise<number>;
   /** One grouped prefix scan instead of one scan per day (chart, caps). */
   sumDailyCountersByDay: (env: any, namePrefix: string, fromDay: string, toDay: string) => Promise<Map<string, number>>;
+  /** Strict (throwing) variants for money enforcement. Required, so a
+   *  forgotten wiring is a compile error, not a silent fail-open. */
+  readDailyCounterStrict: (env: any, name: string) => Promise<number>;
+  sumDailyCountersByDayStrict: (env: any, namePrefix: string, fromDay: string, toDay: string) => Promise<Map<string, number>>;
   bumpDailyCounter: (env: any, name: string, delta: number) => Promise<void>;
   /** Several bumps, one batch/subrequest. Optional so hand-built ctxs in
    *  tests keep working; recordUsage falls back to single bumps. */
@@ -247,13 +252,16 @@ function utcDay(): string {
  *  rows, so the instance totals are a sum over that prefix and the student's
  *  own total is the one row. Student-funded spend is in neither: their key,
  *  their bill, and no cap here may refuse it. */
-export async function readSpend(ctx: Pick<AiRouteCtx, "readDailyCounter" | "sumDailyCountersByDay">, env: any, userId: string): Promise<CapUse & { windows: ReturnType<typeof capWindows> }> {
+export async function readSpend(
+  ctx: Pick<AiRouteCtx, "readDailyCounter" | "sumDailyCountersByDay" | "readDailyCounterStrict" | "sumDailyCountersByDayStrict">,
+  env: any, userId: string, opts?: { strict?: boolean },
+): Promise<CapUse & { windows: ReturnType<typeof capWindows> }> {
   const windows = capWindows(new Date());
-  // One grouped scan for the month; today is one of its groups. Two prefix
-  // sums (today, month) scanned the same retained rows twice per AI call.
   const [byDay, studentToday] = await Promise.all([
-    ctx.sumDailyCountersByDay(env, "ai_cost_micros_inst:", windows.monthStart, windows.day),
-    ctx.readDailyCounter(env, costCounter(userId)),
+    opts?.strict
+      ? ctx.sumDailyCountersByDayStrict(env, "ai_cost_micros_inst:", windows.monthStart, windows.day)
+      : ctx.sumDailyCountersByDay(env, "ai_cost_micros_inst:", windows.monthStart, windows.day),
+    opts?.strict ? ctx.readDailyCounterStrict(env, costCounter(userId)) : ctx.readDailyCounter(env, costCounter(userId)),
   ]);
   const instanceToday = byDay.get(windows.day) ?? 0;
   const instanceMonth = [...byDay.values()].reduce((sum, n) => sum + n, 0);
@@ -537,21 +545,25 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
   const access = funding === "instance" ? await planAccessFor(env, userId) : null;
   const baseAllowance = allowanceFor(funding, feature, settings);
   const allowance = access?.plan && baseAllowance ? allowanceForPlan(baseAllowance, access) : baseAllowance;
+  const estInputTokens =
+    estimateMessageTokens(messages) +
+    estimateMessageTokens(feature.prompt ? [{ role: "system", content: feature.prompt }] : []);
+  const estMicros = funding === "instance"
+    ? estimateCostMicros(targets.map((t) => t.model), estInputTokens, feature.maxTokens ?? 0)
+    : 0;
   if (allowance) {
-    const [tokensToday, microsToday] = await Promise.all([
-      ctx.readDailyCounter(env, tokenCounter("instance", userId)),
-      ctx.readDailyCounter(env, costCounter(userId)),
-    ]);
-    // Price THIS request as well as the day so far: the body cap alone
-    // allows ~1 MB of messages, several times a free allowance, in one
-    // call that a past-usage-only check waves through. The feature's own
-    // system prompt and its output cap ride along, because both are billed.
-    const projectedTokens =
-      tokensToday +
-      estimateMessageTokens(messages) +
-      estimateMessageTokens(feature.prompt ? [{ role: "system", content: feature.prompt }] : []) +
-      (feature.maxTokens ?? 0);
-    const verdict = overAllowance({ tokensToday: projectedTokens, usdToday: fromMicroUsd(microsToday) }, allowance);
+    let tokensToday: number, microsToday: number;
+    try {
+      [tokensToday, microsToday] = await Promise.all([
+        ctx.readDailyCounterStrict(env, tokenCounter("instance", userId)),
+        ctx.readDailyCounterStrict(env, costCounter(userId)),
+      ]);
+    } catch {
+      return json({ error: "AI budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true }, 503, origin, log);
+    }
+    const projectedTokens = tokensToday + estInputTokens + (feature.maxTokens ?? 0);
+    const verdict = overAllowance(
+      { tokensToday: projectedTokens, usdToday: fromMicroUsd(microsToday + estMicros) }, allowance);
     if (verdict.over) {
       // A lapsed plan is a different sentence: the student is not being told
       // they hit a limit, they are being told the plan that set it ended.
@@ -569,6 +581,7 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
           // only that one was reached. Absent for the free tier.
           plan: access?.plan ? { id: access.plan.id, name: access.plan.name, answersPerDay: access.plan.answersPerDay ?? null } : null,
           used: { tokens: tokensToday, costUsd: fromMicroUsd(microsToday) },
+          estimatedCostUsd: fromMicroUsd(estMicros),
           resetsAt: `${utcDay()}T24:00:00Z`,
           canAddKey: true,
         },
@@ -586,17 +599,22 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
   // student who is spending their own. That is why the whole block is behind
   // `funding === "instance"` rather than inside it.
   if (funding === "instance") {
-    const spend = await readSpend(ctx, env, userId);
+    let spend;
+    try { spend = await readSpend(ctx, env, userId, { strict: true }); }
+    catch {
+      return json({ error: "AI budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true }, 503, origin, log);
+    }
     // A subscriber's own allowance is their ceiling. The per-student cap exists
     // to stop one free rider spending the instance's budget, and applying it to
     // someone who paid would refuse them because of a limit they bought past.
     // The instance-wide caps still apply: they are the operator's own bill.
     const caps = access?.plan ? { ...settings.caps, studentUsdPerDay: null } : settings.caps;
-    const verdict = overCap(funding, spend, caps);
+    const verdict = overCap(funding, projectCapUse(spend, estMicros), caps);
     if (verdict.over) {
       return json(
         {
           error: CAP_MESSAGES[verdict.reason as CapReason],
+          estimatedCostUsd: fromMicroUsd(estMicros),
           code: "ai_cap_reached",
           reason: verdict.reason,
           capUsd: verdict.capUsd,
@@ -1201,8 +1219,14 @@ async function callAssistantModel(
   // Money first: a model turn with a tool schema is the most expensive call
   // this worker makes, so it is checked before it is built.
   if (funding === "instance") {
-    const spend = await readSpend(ctx, env, userId);
-    const verdict = overCap(funding, spend, settings.caps);
+    const estInput = estimateMessageTokens(messages) + Math.ceil(JSON.stringify(tools).length / 2);
+    const estMicros = estimateCostMicros(targets.map((t) => t.model), estInput, feature.maxTokens ?? 0);
+    let spend;
+    try { spend = await readSpend(ctx, env, userId, { strict: true }); }
+    catch {
+      throw new AssistantRefusal(503, { error: "AI budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true });
+    }
+    const verdict = overCap(funding, projectCapUse(spend, estMicros), settings.caps);
     if (verdict.over) {
       throw new AssistantRefusal(429, {
         error: CAP_MESSAGES[verdict.reason as CapReason],
@@ -1215,13 +1239,18 @@ async function callAssistantModel(
       });
     }
     const allowance = allowanceFor(funding, feature, settings);
-    const [tokensToday, microsToday] = await Promise.all([
-      ctx.readDailyCounter(env, tokenCounter("instance", userId)),
-      ctx.readDailyCounter(env, costCounter(userId)),
-    ]);
-    const projectedTokens = tokensToday + estimateMessageTokens(messages)
-      + Math.ceil(JSON.stringify(tools).length / 2) + (feature.maxTokens ?? 0);
-    const allowanceVerdict = overAllowance({ tokensToday: projectedTokens, usdToday: fromMicroUsd(microsToday) }, allowance);
+    let tokensToday: number, microsToday: number;
+    try {
+      [tokensToday, microsToday] = await Promise.all([
+        ctx.readDailyCounterStrict(env, tokenCounter("instance", userId)),
+        ctx.readDailyCounterStrict(env, costCounter(userId)),
+      ]);
+    } catch {
+      throw new AssistantRefusal(503, { error: "AI budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true });
+    }
+    const projectedTokens = tokensToday + estInput + (feature.maxTokens ?? 0);
+    const allowanceVerdict = overAllowance(
+      { tokensToday: projectedTokens, usdToday: fromMicroUsd(microsToday + estMicros) }, allowance);
     if (allowanceVerdict.over) {
       throw new AssistantRefusal(429, {
         error: "You have reached today's AI allowance",

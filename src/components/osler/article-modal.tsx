@@ -1,5 +1,7 @@
 "use client";
 
+import { hasForeignAriaModal, useEscapeLayer } from "@/lib/osler/escape-stack";
+import { useModalFocus } from "@/lib/osler/use-modal-focus";
 import * as React from "react";
 import dynamic from "next/dynamic";
 import { resilientImport } from "@/lib/osler/dynamic-import";
@@ -241,25 +243,28 @@ export function FloatingArticleModal({
     }
   }, [activeId, bookmarks, t]);
 
-  // Keyboard shortcuts
+  const modalRef = useModalFocus<HTMLDivElement>(!!articleId, {
+    initialFocus: "container",
+    restoreFocus: !articleId,
+  });
+  useEscapeLayer(!!articleId, () => {
+    if (showSidebar) setShowSidebar(false);
+    else if (hlCtrl.highlightMode) hlCtrl.setHighlightMode(false);
+    else onClose();
+    return true;
+  }, modalRef);
   React.useEffect(() => {
+    if (!articleId) return;
     const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (e.defaultPrevented) return;
-        const modal = document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]');
-        if (modal) return; // stacked modal (mermaid/lightbox/exit) owns Escape
-        if (showSidebar) { setShowSidebar(false); return; }
-        if (hlCtrl.highlightMode) { hlCtrl.setHighlightMode(false); return; }
-        onClose();
-      }
       if ((e.ctrlKey || e.metaKey) && e.key === "d") {
+        if (hasForeignAriaModal(modalRef.current)) return;
         e.preventDefault();
         toggleBookmark();
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [onClose, showSidebar, hlCtrl.highlightMode, hlCtrl.setHighlightMode, toggleBookmark]);
+  }, [articleId, toggleBookmark]);
 
   // Sync activeId with articleId when closed
   React.useEffect(() => {
@@ -298,6 +303,11 @@ export function FloatingArticleModal({
           }}
         >
           <Motion.div
+            ref={modalRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label={article?.title ?? t("article.reader")}
+            tabIndex={-1}
             initial={isPhone ? { y: "100%", opacity: 0 } : { scale: 0.95, opacity: 0, y: 12 }}
             animate={isPhone ? { y: 0, opacity: 1 } : { scale: 1, opacity: 1, y: 0 }}
             exit={isPhone ? { y: "100%", opacity: 0 } : { scale: 0.95, opacity: 0, y: 12 }}

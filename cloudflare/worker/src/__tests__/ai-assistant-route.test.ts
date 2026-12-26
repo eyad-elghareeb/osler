@@ -164,6 +164,10 @@ function harness(opts: { isAdmin?: boolean; script?: Array<Record<string, unknow
     mcpHost: host,
   };
 
+  ctx.readDailyCounterStrict = ctx.readDailyCounter;
+
+  ctx.sumDailyCountersByDayStrict = ctx.sumDailyCountersByDay;
+
   return { ctx, audits, configWrites, publishCalls, unpublishCalls, files, script, failAudit };
 }
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { hasForeignAriaModal, useEscapeLayer } from "@/lib/osler/escape-stack";
 import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import * as React from "react";
 import { m as Motion } from "framer-motion";
@@ -124,6 +125,7 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
     setDisplay(entry.result);
   }, []);
 
+  useEscapeLayer(true, () => { onClose(); return true; }, ref);
   React.useEffect(() => {
     const cb = (e: KeyboardEvent) => {
       // The modal floats over the quiz, whose option inputs stay mounted
@@ -134,12 +136,10 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
       // A stacked modal (exit/finish confirm) owns the keyboard: without
       // this, Enter on its focused button was preventDefaulted into "="
       // here and Escape closed the calculator under the dialog.
-      const modal = document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]');
-      if (modal && !ref.current?.contains(modal)) return;
+      if (hasForeignAriaModal(ref.current)) return;
       if (isTextInput(e.target)) return;
       // Never hijack browser shortcuts (Ctrl/Cmd+C/V, Alt combos).
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key === "Escape") { onClose(); return; }
       // Suppress the browser default: a keypad button keeps focus after a
       // mouse click, so Enter would otherwise click it a SECOND time after
       // our synthesized key (e.g. "7" + Enter → "77").
@@ -308,6 +308,9 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
       exit={{ opacity: 0, y: 20 }}
       transition={MOTION_SPRING.soft}
       ref={ref}
+      role="dialog"
+      aria-modal="false"
+      aria-label={t("calculator.title")}
       className="fixed z-50 bg-card border border-border rounded-xl shadow-e4 w-72 overflow-hidden"
       style={pos ? { left: pos.x, top: pos.y } : { right: 16, bottom: 80 }}
     >

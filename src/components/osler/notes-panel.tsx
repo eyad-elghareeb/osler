@@ -1,5 +1,7 @@
 "use client";
 
+import { useEscapeLayer } from "@/lib/osler/escape-stack";
+import { useModalFocus } from "@/lib/osler/use-modal-focus";
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { m as Motion, AnimatePresence } from "framer-motion";
@@ -332,23 +334,22 @@ export function NotesPanel({
   //   Ctrl/⌘+Enter → done editing (flush + back to list)
   // Folder rename/create inputs swallow Escape themselves (commit on Enter,
   // cancel on Escape) — the panel must not close underneath them.
+  const modalRef = useModalFocus<HTMLDivElement>(open && variant === "sidebar" && useFullscreen, {
+    initialFocus: "container",
+    restoreFocus: !open,
+  });
+  useEscapeLayer(open, (e) => {
+    const el = e.target as HTMLElement | null;
+    // Folder rename/create inputs cancel on Escape themselves: consume
+    // the layer without closing so the key still reaches the input.
+    if (el?.closest?.("[data-folder-input]")) return true;
+    if (view === "editor") backToList();
+    else onClose?.();
+    return true;
+  }, modalRef);
   React.useEffect(() => {
     if (!open) return;
     const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (e.defaultPrevented) return;
-        // Stacked modal owns Escape (Radix preventDefaults but does not
-        // stop propagation, so bubble handlers must stand down explicitly).
-        // This panel is never aria-modal itself, so any aria-modal dialog
-        // present is stacked above it.
-        if (document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]')) return;
-        const el = e.target as HTMLElement | null;
-        if (el?.closest?.("[data-folder-input]")) return;
-        e.preventDefault();
-        if (view === "editor") backToList();
-        else onClose?.();
-        return;
-      }
       if (isTextInput(e.target)) return;
       if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && view === "editor") {
         e.preventDefault();
@@ -717,6 +718,7 @@ export function NotesPanel({
     <AnimatePresence>
       {open && (
         <Motion.div
+          ref={modalRef}
           initial={useFullscreen ? { y: "100%", opacity: 0 } : { x: rtl ? -448 : 448, opacity: 0 }}
           animate={useFullscreen ? { y: 0, opacity: 1 } : { x: 0, opacity: 1 }}
           exit={useFullscreen ? { y: "100%", opacity: 0 } : { x: rtl ? -448 : 448, opacity: 0 }}
@@ -736,9 +738,9 @@ export function NotesPanel({
               ? undefined
               : { width: resizable.width ? `${resizable.width}px` : "28rem" }
           }
-          // modal-a11y-ok: a docked notes panel, not a modal — it can sit
-          // beside the question and be resized while typing in it.
           role="dialog"
+          aria-modal={useFullscreen ? true : false}
+          tabIndex={-1}
           aria-label={t("qbank.notes.title")}
         >
           {/* Resize handle — only when in docked (non-fullscreen) sidebar mode */}

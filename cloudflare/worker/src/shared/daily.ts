@@ -176,6 +176,35 @@ export async function sumDailyCountersByDay(
   }
 }
 
+/** Strict variants for money enforcement: a failed read THROWS instead of
+ *  reading zero. Fail-open is right for display; for instance-funded caps
+ *  a D1 outage silently removed every USD ceiling but the rate limit. */
+export async function readDailyCounterStrict(env: Env, name: string, atMs?: number): Promise<number> {
+  const row = await telemetryDb(env)
+    .prepare("SELECT n FROM daily_counters WHERE name = ? AND day = ?")
+    .bind(name, utcDateString(atMs ?? now()))
+    .first<{ n: number }>();
+  const n = Number(row?.n ?? 0);
+  if (!Number.isFinite(n) || n < 0) throw new Error(`daily counter ${name} is corrupt`);
+  return n;
+}
+
+export async function sumDailyCountersByDayStrict(
+  env: Env, namePrefix: string, fromDay: string, toDay: string,
+): Promise<Map<string, number>> {
+  const rows = await telemetryDb(env)
+    .prepare("SELECT day, COALESCE(SUM(n), 0) AS n FROM daily_counters WHERE name >= ? AND name < ? AND day >= ? AND day <= ? GROUP BY day")
+    .bind(namePrefix, `${namePrefix}\uffff`, fromDay, toDay)
+    .all<{ day: string; n: number }>();
+  const map = new Map<string, number>();
+  for (const row of rows.results ?? []) {
+    const n = Number(row.n ?? 0);
+    if (!Number.isFinite(n) || n < 0) throw new Error("daily counter sum is corrupt");
+    map.set(row.day, n);
+  }
+  return map;
+}
+
 /** SQL fragment appending a `delta` to the named counter's today-row —
  *  pushed into the ingest batch itself so no extra round-trip is needed. */
 export function dailyCounterBumpStmt(env: Env, name: string, delta: number, atMs?: number): D1PreparedStatement {

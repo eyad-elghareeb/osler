@@ -232,6 +232,8 @@ function decisionsHarness(opts: {
       waits.push(promise);
     },
   };
+  ctx.readDailyCounterStrict = ctx.readDailyCounter;
+  ctx.sumDailyCountersByDayStrict = ctx.sumDailyCountersByDay;
   return { ctx, ledger, upstream, settle: async () => { await Promise.all(waits); } };
 }
 
@@ -471,6 +473,8 @@ function voiceHarness(opts: {
     readConfig: async () => ({ ai: { ...(opts.config ?? {}) } }),
     mcpHost: {} as any,
   };
+  ctx.readDailyCounterStrict = ctx.readDailyCounter;
+  ctx.sumDailyCountersByDayStrict = ctx.sumDailyCountersByDay;
   return { ctx, upstream };
 }
 

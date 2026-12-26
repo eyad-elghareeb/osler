@@ -2818,6 +2818,7 @@ export const ar = {
     /* Article modal */
     "article.searchPlaceholder": "ابحث عن مقال…",
     "article.toggleList": "تبديل قائمة المقالات",
+    "article.reader": "قارئ المقالات",
     "article.bookmarkAdd": "إضافة إشارة مرجعية",
     "article.bookmarkRemove": "إزالة الإشارة المرجعية",
     "article.notFound": "المقال غير موجود.",
