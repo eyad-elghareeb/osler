@@ -56,6 +56,21 @@ check("an out-of-range index is dropped", JSON.stringify(correctIndices(q({ corr
 
 check("the why is the first sentence", oneLineWhy("First sentence here. Second one.") === "First sentence here.");
 check("an abbreviation does not end the sentence", oneLineWhy("Give e.g. aspirin. Then review.") === "Give e.g. aspirin.");
+check(
+  "an Arabic why is the first sentence too",
+  oneLineWhy("السبب هو تضيق الصمام الأورطي. الخيارات الأخرى لا تسببه.") === "السبب هو تضيق الصمام الأورطي.",
+  oneLineWhy("السبب هو تضيق الصمام الأورطي. الخيارات الأخرى لا تسببه."),
+);
+check(
+  "an Arabic question mark ends the sentence",
+  oneLineWhy("هل هذا تضيق؟ نعم هو كذلك. شرح إضافي.") === "هل هذا تضيق؟",
+  oneLineWhy("هل هذا تضيق؟ نعم هو كذلك. شرح إضافي."),
+);
+check(
+  "a one-letter Arabic title does not end the sentence",
+  oneLineWhy("قال د. محمد إن السبب هو التضيق. ثم شرح الباقي.") === "قال د. محمد إن السبب هو التضيق.",
+  oneLineWhy("قال د. محمد إن السبب هو التضيق. ثم شرح الباقي."),
+);
 check("no explanation means no why", oneLineWhy(undefined) === "" && oneLineWhy("   ") === "");
 const long = "word ".repeat(80).trim();
 const cutWhy = oneLineWhy(long);

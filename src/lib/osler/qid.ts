@@ -112,8 +112,25 @@ export interface RefInput {
  */
 const REF_LABEL = /^(?:سؤال|سوال|تذكرة|تذكره|question|ticket)\s*[:#.\-–—]?\s*/i;
 
+/**
+ * Arabic-Indic (١٠٤٢) and extended Arabic-Indic (۱۰۴۲) digits → ASCII.
+ *
+ * Display stays Latin digits (`docs/numerals.md`), but a student typing on
+ * an Arabic keyboard, or pasting a number out of Arabic prose, produces
+ * these forms — and before this fold the reference parsers dropped the
+ * token silently instead of resolving the question it names. Input-side
+ * only: stored numbers are never rewritten by it. The search fold
+ * (`search-normalise.ts`) already treats the two digit sets as one.
+ */
+export function foldRefDigits(value: string): string {
+  return value.replace(/[٠-٩۰-۹]/g, (digit) => {
+    const cp = digit.charCodeAt(0);
+    return String(cp >= 0x06f0 ? cp - 0x06f0 : cp - 0x0660);
+  });
+}
+
 export function parseRefInput(raw: string): RefInput | null {
-  let value = String(raw ?? "").trim();
+  let value = foldRefDigits(String(raw ?? "").trim());
   if (!value) return null;
   const label = REF_LABEL.exec(value);
   if (label) {
