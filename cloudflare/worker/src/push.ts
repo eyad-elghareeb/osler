@@ -589,8 +589,8 @@ async function recipientPage(
     : [event.kind, cursor, event.cohort_id, event.cohort_id, limit];
   const page = await query(true).bind(...binds(true))
     .all<PushSubscriptionRow & { language: string | null }>()
-    .catch(() => query(false).bind(...binds(false))
-      .all<PushSubscriptionRow & { language: string | null }>().catch(() => null));
+    .catch(() => { ledger.used += 1; return query(false).bind(...binds(false))
+      .all<PushSubscriptionRow & { language: string | null }>().catch(() => null); });
   return page ? page.results ?? [] : null;
 }
 
@@ -620,7 +620,7 @@ export async function runPushCron(
   // (and may collide with tomorrow's), so it expires faster than content.
   await env.DB.prepare(
     "UPDATE push_events SET sent_at = ?, claimed_at = NULL, claim_token = NULL WHERE sent_at IS NULL AND kind = 'review' AND created_at < ? AND (claimed_at IS NULL OR claimed_at < ?)",
-  ).bind(stamp, stamp - 6 * 3600 * 1000, stamp - 6 * 3600 * 1000).run().catch(() => {});
+  ).bind(stamp, stamp - 6 * 3600 * 1000, stamp - FANOUT_LEASE_MS).run().catch(() => {});
   await env.DB.prepare("DELETE FROM push_events WHERE sent_at IS NOT NULL AND sent_at < ?")
     .bind(stamp - 30 * 24 * 3600 * 1000).run().catch(() => {});
   if (!gateOpen) return { events: 0, reminders: 0 };
