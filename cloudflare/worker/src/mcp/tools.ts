@@ -25,6 +25,7 @@ import { collectListedObjects, deleteUpload, listUploads, readUpload, stageUploa
 import { imageDimensions, imageTooLargeMessage, imageDisplayAdvisory } from "../image-probe";
 import { DEFAULT_COHORT } from "../tenant";
 import { validateAiConfig } from "../ai-policy";
+import { validGatewayBaseUrl } from "../webhook-url";
 
 /** The cohort the calling request belongs to, bound by the scope seam from
  *  the token owner's memberships/grants. The MCP server runs inside the
@@ -2344,6 +2345,10 @@ export const TOOLS: ToolDef[] = [
       required: ["key"],
     },
     async run(ctx, args) {
+      // Raw keyspace, no row to check: the request cohort is the only
+      // boundary, so prove the token belongs to it before reading bytes
+      // the paid guard would hand any staff token.
+      authoringCohort(ctx, "read_content_file");
       const bucket = requireEnv(ctx);
       const key = typeof args?.key === "string" ? args.key.trim() : "";
       const allowed = key.startsWith("content-files/") || key.startsWith("content-manifests/");
@@ -2384,6 +2389,7 @@ export const TOOLS: ToolDef[] = [
       },
     },
     async run(ctx, args) {
+      authoringCohort(ctx, "list_content_files");
       const bucket = requireEnv(ctx);
       const raw = typeof args?.prefix === "string" ? args.prefix.replace(/^\/+/, "") : "";
       if (raw.includes("..") || raw.includes("\\")) throw new ToolError("Invalid prefix");
@@ -2982,6 +2988,7 @@ export const TOOLS: ToolDef[] = [
       required: ["category"],
     },
     async run(ctx, args) {
+      authoringCohort(ctx, "get_content_manifest");
       const cat = typeof args?.category === "string" ? args.category.trim() : "";
       if (!cat) throw new ToolError("category required");
       const raw = await ctx.r2Get(`content-manifests/${cat}/manifest.json`);
@@ -3446,6 +3453,7 @@ export const TOOLS: ToolDef[] = [
       required: ["path"],
     },
     async run(ctx, args) {
+      authoringCohort(ctx, "get_article_details");
       const rel = typeof args?.path === "string" ? args.path.replace(/^\/+/, "") : "";
       if (!rel || rel.includes("..") || rel.includes("\\")) throw new ToolError("Invalid article path");
       const fileKey = `content-files/library/${rel}`;
@@ -3595,6 +3603,11 @@ export const TOOLS: ToolDef[] = [
         const verdict = validateAiConfig((args.config as Record<string, unknown>).ai);
         if (!verdict.ok) throw new ToolError(`Invalid ai config: ${verdict.errors.join("; ")}`);
       }
+      const gatewayUrl = (args.config as Record<string, any>)?.worker?.ai?.gatewayUrl;
+      if (gatewayUrl !== undefined && gatewayUrl !== null && gatewayUrl !== "" &&
+          (typeof gatewayUrl !== "string" || !validGatewayBaseUrl(gatewayUrl.trim()).ok)) {
+        throw new ToolError("Invalid worker.ai.gatewayUrl: use a public https URL without credentials");
+      }
       const serialized = JSON.stringify(args.config, null, 2);
       if (serialized.length > MAX_CONFIG_BYTES) {
         throw new ToolError(`config too large — up to ${MAX_CONFIG_BYTES / 1_000_000} MB serialized`);
@@ -3620,6 +3633,7 @@ export const TOOLS: ToolDef[] = [
     },
     async run(ctx, args) {
       if (ctx.scope === "student") throw new ToolError("curriculum_read requires an admin or content_admin API token (current scope: 'student').");
+      authoringCohort(ctx, "curriculum_read");
       const doc = await readCurriculumDoc(ctx.env as MinimalEnv);
       const tree = doc.tree;
       // Flat walk in document order — an agent links "Lecture 3: Heart
@@ -3673,7 +3687,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "curriculum_write",
-    description: "Replace the curriculum tree (folders → lectures) and store it, deriving the legacy flat courses mirror. Pass `tracks` from curriculum_read to keep them; omitting it clears them. Lecture fields: id, name, optional subject, date (YYYY-MM-DD), todos [{text, link?}], links [{kind qbank|flashcard|osce|video|library|external, uid, title?}] — non-external links REQUIRE the published content uid (external links require url instead). Exam packs are never public content. Read curriculum_read first. (Admin or content_admin only.)",
+    description: "Replace the curriculum tree (folders → lectures) and store it, deriving the legacy flat courses mirror. Pass `tracks` from curriculum_read to keep them; omitting it clears them. Lecture fields: id, name, optional subject, date (YYYY-MM-DD), todos [{text, link?}], links [{kind qbank|flashcard|osce|video|library|external, uid, title?}] — non-external links REQUIRE the published content uid (external links require url instead). Exam packs are never public content. Read curriculum_read first. (Instance admin or the cohort batch_admin only.)",
     scopes: ["admin", "content_admin"],
     inputSchema: {
       type: "object",
@@ -3684,7 +3698,10 @@ export const TOOLS: ToolDef[] = [
       required: ["tree"],
     },
     async run(ctx, args) {
-      if (ctx.scope === "student") throw new ToolError("curriculum_write requires an admin or content_admin API token (current scope: 'student').");
+      // Same gate as PUT /v1/admin/curriculum: replacing the cohort's whole
+      // teaching plan is publish-tier work, not authoring. A plain
+      // content_admin could otherwise wipe it through MCP alone.
+      requirePublish(ctx, "curriculum_write");
       const tree = args?.tree;
       if (!Array.isArray(tree)) throw new ToolError("tree must be an array of folder/lecture nodes");
       // Validate + write the dedicated doc (its own R2 file — the config

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import toolsSource from "../mcp/tools.ts?raw";
+import folderIconToolsSource from "../mcp/folder-icon-tools.ts?raw";
 import {
   ADMIN_ONLY_TOOLS,
   ASSISTANT_SYSTEM_PROMPT,
@@ -68,7 +69,7 @@ describe("assistant tools: derived from the MCP catalogue", () => {
     // Re-derived from the source at test time: a tool that starts enforcing
     // admin and is forgotten here fails this test rather than slipping into a
     // content admin's assistant.
-    const source = toolsSource;
+    const source = folderIconToolsSource + toolsSource;
     const blocks = [...source.matchAll(/\n {4}name: "([a-z_0-9]+)",/g)];
     const derived = new Set<string>();
     blocks.forEach((match, index) => {

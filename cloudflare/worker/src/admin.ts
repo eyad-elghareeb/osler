@@ -66,7 +66,7 @@ import { billingSettings, cohortSettings, invalidateWorkerPlan, isPaidPlan } fro
 import { loadAccessSettings } from "./request-scope";
 import { grantView, GRANT_TARGET_NOT_MEMBER, isMissingUserCohortsTable, loadActorScope, parseGrantInput, targetIsCohortMember, type ActorScope } from "./staff-scope";
 import { countPendingSemesterRequests, decideSemesterRequest, listSemesterRequests, semesterRequestBatches } from "./semester-requests";
-import { validWebhookUrl } from "./webhook-url";
+import { validGatewayBaseUrl, validWebhookUrl } from "./webhook-url";
 // ─── Admin helpers ───────────────────────────────────────────────────────────
 
 export function isAdmin(session: SessionRow | null): boolean { return isAdminRole(session?.user?.role); }
@@ -315,6 +315,12 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       typeof rawGateway === "string" && rawGateway.trim()
         ? rawGateway.trim().replace(/\/+$/, "")
         : "https://generativelanguage.googleapis.com/v1beta";
+    // The admin's own Gemini key rides to this host; a config stored before
+    // the write-side check (or written around it) must not aim that key at
+    // a private address or a userinfo-disguised host.
+    if (!validGatewayBaseUrl(gatewayBase).ok) {
+      return json({ error: "The configured AI gateway URL must be a public https URL", code: "invalid_gateway_url" }, 500, origin, log);
+    }
     const analysisCtx: AnalysisCtx = {
       request, env, url, origin, log,
       isAdmin: actor.canPublish(cohortOf(env)),
@@ -4320,6 +4326,21 @@ function parseAuditDetail(raw: unknown): unknown {
         const verdict = validateAiConfig((body as Record<string, unknown>).ai);
         if (!verdict.ok) {
           return json({ error: verdict.errors[0], errors: verdict.errors, code: "invalid_ai_config" }, 400, origin, log);
+        }
+      }
+      // worker.ai.gatewayUrl is where student/instance keys are sent on
+      // every proxied AI call. Refuse a private or credential-carrying
+      // base here, at the write, not in front of a student at call time.
+      const workerSection = (body as Record<string, unknown>).worker;
+      if (workerSection && typeof workerSection === "object" && !Array.isArray(workerSection)) {
+        const aiSection = (workerSection as Record<string, unknown>).ai;
+        if (aiSection && typeof aiSection === "object" && !Array.isArray(aiSection)) {
+          const gatewayUrl = (aiSection as Record<string, unknown>).gatewayUrl;
+          if (gatewayUrl !== undefined && gatewayUrl !== null && gatewayUrl !== "") {
+            if (typeof gatewayUrl !== "string" || !validGatewayBaseUrl(gatewayUrl.trim()).ok) {
+              return json({ error: "Invalid worker.ai.gatewayUrl: use a public https URL without credentials", code: "invalid_gateway_url" }, 400, origin, log);
+            }
+          }
         }
       }
       // worker.email.provider selects the delivery provider. A typo used to
