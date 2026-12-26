@@ -363,23 +363,23 @@ export async function createSemesterRequest(
     .first<{ id: string; created_at: number }>();
   if (pending) return { kind: "already_pending", requestId: pending.id, createdAt: Number(pending.created_at) };
 
-  const held = await db
-    .prepare("SELECT COUNT(*) AS n FROM semester_requests WHERE user_id = ? AND status = 'pending'")
-    .bind(input.userId)
-    .first<{ n: number }>();
-  if (Number(held?.n ?? 0) >= MAX_PENDING_SEMESTER_REQUESTS) return { kind: "too_many_pending" };
-
   const requestId = input.newId();
+  // The pending cap is decided inside the inserting statement: counting
+  // first and inserting after let concurrent asks for distinct
+  // semesters each see room under the cap and all land past it. The
+  // twin predicate stays the partial unique index's job.
   const inserted = await db
     .prepare(
       `INSERT INTO semester_requests (id, user_id, cohort_id, semester_id, status, created_at)
-       VALUES (?, ?, ?, ?, 'pending', ?)
+       SELECT ?, ?, ?, ?, 'pending', ?
+       WHERE (SELECT COUNT(*) FROM semester_requests WHERE user_id = ? AND status = 'pending') < ?
        ON CONFLICT(user_id, semester_id) WHERE status = 'pending' DO NOTHING`,
     )
-    .bind(requestId, input.userId, input.cohortId, input.semesterId, input.nowMs)
+    .bind(requestId, input.userId, input.cohortId, input.semesterId, input.nowMs, input.userId, MAX_PENDING_SEMESTER_REQUESTS)
     .run();
   if (Number(inserted.meta?.changes ?? 0) < 1) {
-    // A racing request filed first; answer with theirs, not an error.
+    // A racing request for this semester filed first; answer with
+    // theirs, not an error. No twin means the cap refused the insert.
     const raced = await db
       .prepare(
         "SELECT id, created_at FROM semester_requests WHERE user_id = ? AND semester_id = ? AND status = 'pending'",
@@ -387,7 +387,7 @@ export async function createSemesterRequest(
       .bind(input.userId, input.semesterId)
       .first<{ id: string; created_at: number }>();
     if (raced) return { kind: "already_pending", requestId: raced.id, createdAt: Number(raced.created_at) };
-    throw new Error("semester request insert conflicted with no pending row");
+    return { kind: "too_many_pending" };
   }
   return { kind: "created", requestId, createdAt: input.nowMs };
 }

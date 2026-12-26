@@ -4421,17 +4421,27 @@ export default {
         if (!rateLimit(`user:${session.user.id}`, "push:test")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const decodedLength = (value: string) => { try { return atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (value.length % 4)) % 4)).length; } catch { return 0; } };
         if (!isPushEndpoint(endpoint) || decodedLength(p256dh) !== 65 || decodedLength(auth) < 16) return json({ error: "Invalid push subscription" }, 400, origin, log);
-        const existing = await env.DB.prepare("SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ? AND endpoint != ?").bind(session.user.id, endpoint).first<any>().catch(() => null);
-        if (Number(existing?.n ?? 0) >= 10) return json({ error: "Too many devices subscribed" }, 400, origin, log);
         const stamp = now();
+        // The ten-device cap is decided inside the inserting statement,
+        // counting the student's OTHER endpoints so re-subscribing a
+        // device they already hold still lands at the cap. A count read
+        // before the insert let concurrent subscribes from distinct
+        // devices each see room and all land past ten.
         const subscribed = await insertUnlessDeleting((guard) => env.DB.prepare(
           `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent, created_at, updated_at)
-           SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?
+           WHERE (SELECT COUNT(*) FROM push_subscriptions WHERE user_id = ? AND endpoint != ?) < 10${guard ? deletionGuardSql("?") : ""}
            ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, user_agent = excluded.user_agent, updated_at = excluded.updated_at`,
         ).bind(...(guard
-          ? [crypto.randomUUID(), session.user.id, endpoint, p256dh, auth, (request.headers.get("user-agent") || "").slice(0, 256), stamp, stamp, session.user.id]
-          : [crypto.randomUUID(), session.user.id, endpoint, p256dh, auth, (request.headers.get("user-agent") || "").slice(0, 256), stamp, stamp])).run());
-        if (!subscribed) return json({ ok: true }, 200, origin, log);
+          ? [crypto.randomUUID(), session.user.id, endpoint, p256dh, auth, (request.headers.get("user-agent") || "").slice(0, 256), stamp, stamp, session.user.id, endpoint, session.user.id]
+          : [crypto.randomUUID(), session.user.id, endpoint, p256dh, auth, (request.headers.get("user-agent") || "").slice(0, 256), stamp, stamp, session.user.id, endpoint])).run());
+        if (!subscribed) {
+          // Refused by the cap or by a deletion in flight: only the cap
+          // is the student's to hear about.
+          const held = await env.DB.prepare("SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ? AND endpoint != ?").bind(session.user.id, endpoint).first<any>().catch(() => null);
+          if (Number(held?.n ?? 0) >= 10) return json({ error: "Too many devices subscribed" }, 400, origin, log);
+          return json({ ok: true }, 200, origin, log);
+        }
         await env.DB.prepare("INSERT OR IGNORE INTO push_preferences (user_id, updated_at) VALUES (?, ?)").bind(session.user.id, stamp).run();
         return json({ ok: true }, 200, origin, log);
       }
