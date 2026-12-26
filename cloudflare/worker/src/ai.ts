@@ -711,7 +711,10 @@ export function recordUsage(ctx: Pick<AiRouteCtx, "env" | "bumpDailyCounter" | "
   const entries: Array<readonly [string, number]> = [
     [funding === "instance" ? `ai_calls_inst:${userId}` : `ai_calls_own:${userId}`, 1],
   ];
-  if (tokens > 0) entries.push([tokenCounter(funding, userId), tokens]);
+  if (tokens > 0) {
+    entries.push([tokenCounter(funding, userId), tokens]);
+    if (funding === "instance") entries.push(["ai_agg_tokens_inst", tokens]);
+  }
   if (funding === "instance" && micros > 0) {
     entries.push([costCounter(userId), micros]);
     // Aggregate total (phase A dual-write): name sits OUTSIDE the
@@ -1264,21 +1267,19 @@ async function callAssistantModel(
 
   // Usage comes back in a header, like every non-streamed call.
   const header = upstream.headers.get("x-osler-ai-usage");
-  if (header) {
-    try {
-      recordUsage(ctx, funding, userId, JSON.parse(header));
-    } catch {
-      // An unreadable usage header costs a count, not the answer.
-    }
-  } else {
-    // No usage frame: record the estimate instead of nothing, or instance
-    // spend silently undercounts every such step.
+  // Missing OR corrupt usage frame: record the priced estimate instead of
+  // nothing, or instance spend silently undercounts every such step.
+  const recordEstimate = () => {
     const estInput = estimateMessageTokens(messages) + Math.ceil(JSON.stringify(tools).length / 2);
     recordUsage(ctx, funding, userId, {
       input: estInput, output: feature.maxTokens ?? 0,
       costUsd: estimateCostMicros(targets.map((t) => t.model), estInput, feature.maxTokens ?? 0) / 1_000_000,
     });
-  }
+  };
+  if (header) {
+    try { recordUsage(ctx, funding, userId, JSON.parse(header)); }
+    catch { recordEstimate(); }
+  } else recordEstimate();
 
   const payload = (await upstream.json().catch(() => null)) as {
     choices?: Array<{

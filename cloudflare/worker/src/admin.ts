@@ -2880,12 +2880,13 @@ function parseAuditDetail(raw: unknown): unknown {
       const routeLedger: OpLedger = ledgerFrom(env);
       const categories = cat === "all" ? [...BACKFILL_CATEGORIES] : [cat];
       const results: Record<string, string> = {};
-      const details: Record<string, { status: "complete" | "partial" | "incomplete" | "error"; staleFolderCount: number; staleFolders: string[] }> = {};
+      const details: Record<string, { status: "complete" | "partial" | "truncated" | "incomplete" | "error"; staleFolderCount: number; staleFolders: string[] }> = {};
       for (const c of categories) {
         try {
-          const manifest = await regenerateManifestForCategory(env, c, routeLedger);
+          const report: { listingTruncated?: boolean } = {};
+          const manifest = await regenerateManifestForCategory(env, c, routeLedger, { report });
           const staleFolders = staleManifestFolders(manifest);
-          const status = !manifest ? "incomplete" : staleFolders.length ? "partial" : "complete";
+          const status = !manifest ? "incomplete" : staleFolders.length ? "partial" : report.listingTruncated ? "truncated" : "complete";
           details[c] = { status, staleFolderCount: staleFolders.length, staleFolders: staleFolders.slice(0, 100) };
           results[c] = status === "complete" ? "ok" : status;
         } catch (e: any) {
@@ -3006,6 +3007,7 @@ function parseAuditDetail(raw: unknown): unknown {
         manifestPartial = res.partial;
         manifestListingTruncated = res.listingTruncated;
         if (manifestPartial) manifest = "partial";
+        else if (manifestListingTruncated) manifest = "truncated";
       } catch (e: any) {
         manifest = "error: " + (e?.message ?? e);
       }
@@ -3017,7 +3019,7 @@ function parseAuditDetail(raw: unknown): unknown {
       if (remaining > 0) nextCursor = undefined;
       const complete = nextCursor === undefined && remaining <= 0 && !manifestPartial && !manifestListingTruncated;
       await auditLog(env, session.user.id, "adopt_folder", null, { prefix: scope.scope, backfilled, remaining, manifestPartial, manifestListingTruncated, complete, manifest }, log);
-      return json({ ok: true, scope: scope.scope, category: scope.cat, nextCursor, verified: { keys: keys.length, dataFiles: dataFiles.length, imageFiles: imageFiles.length, truncated }, backfilled, errors: errors.slice(0, 50), manifest, manifestPartial, manifestListingTruncated, complete, remaining: complete ? 0 : Math.max(remaining, truncated || manifestPartial ? 1 : 0) }, 200, origin, log);
+      return json({ ok: true, scope: scope.scope, category: scope.cat, nextCursor, verified: { keys: keys.length, dataFiles: dataFiles.length, imageFiles: imageFiles.length, truncated }, backfilled, errors: errors.slice(0, 50), manifest, manifestPartial, manifestListingTruncated, complete, remaining: complete ? 0 : Math.max(remaining, truncated || manifestPartial || manifestListingTruncated ? 1 : 0) }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/copy-prefix") {
       // Server-side `rclone copy`: duplicate every key under one content-files/

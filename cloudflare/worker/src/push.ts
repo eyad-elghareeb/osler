@@ -639,6 +639,7 @@ export async function runPushCron(
     let completed = false;
     let stopped = false;
     let dropped = false;
+    let firstPage = true;
     while (budget > 0 && !completed && !stopped && !dropped) {
       // Re-check the event before every page, not just at claim
       // time: an exam closed/converted/deleted while this run holds
@@ -651,24 +652,28 @@ export async function runPushCron(
       // failure (stop the run and release, like a retry failure);
       // a missing row is the drop, which is not a failure — move on
       // to the next event instead of stalling the queue behind it.
-      const live = await env.DB.prepare(
-        "SELECT 1 AS ok FROM push_events WHERE event_key = ? AND claim_token = ? AND sent_at IS NULL",
-      ).bind(event.event_key, token).first().catch(() => undefined);
-      if (live === undefined) { stopped = true; break; }
-      if (!live) { dropped = true; break; }
+      // First page skips the live check: the claim just verified
+      // sent_at/token moments ago. Later pages keep it.
+      if (!firstPage) {
+        const live = await env.DB.prepare(
+          "SELECT 1 AS ok FROM push_events WHERE event_key = ? AND claim_token = ? AND sent_at IS NULL",
+        ).bind(event.event_key, token).first().catch(() => undefined);
+        if (live === undefined) { stopped = true; break; }
+        if (!live) { dropped = true; break; }
+      }
+      firstPage = false;
       const limit = Math.min(FANOUT_PAGE, budget);
       const page = await recipientPage(env, event, cursor, limit);
       if (page === null) break; // query failed: release below, retry next run
       if (page.length === 0) { completed = true; break; }
+      const goneIds: string[] = [];
       for (const sub of page) {
         const copy = event.kind === "review"
           ? pushCopy(sub.language, "review", event.body)
           : pushCopy(sub.language, event.kind === "exam" ? "exam" : "content", event.body);
         const result = await sendPush(env, sub, { title: copy.title, body: copy.body, navigate: event.navigate });
         budget -= 1;
-        if (result === "gone") {
-          await env.DB.prepare("DELETE FROM push_subscriptions WHERE id = ?").bind(sub.id).run().catch(() => {});
-        }
+        if (result === "gone") goneIds.push(sub.id);
         if (result === "retry") {
           attempts += 1;
           if (attempts < FANOUT_MAX_ATTEMPTS) {
@@ -686,6 +691,11 @@ export async function runPushCron(
           attempts = 0;
         }
         cursor = sub.id;
+      }
+      if (goneIds.length) {
+        await env.DB.batch(goneIds.map((id) =>
+          env.DB.prepare("DELETE FROM push_subscriptions WHERE id = ?").bind(id),
+        )).catch(() => {});
       }
       // Persist progress (and renew the lease) after every page.
       // Conditioned on our token: if the lease was lost mid-page,

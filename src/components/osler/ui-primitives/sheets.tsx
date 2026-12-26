@@ -412,6 +412,7 @@ export function SwipeableSheetContent({ onClose, className, children, ...props }
       <MotionSheetContent
         ref={contentRef}
         data-slot="sheet-content"
+        aria-modal="true"
         // No permanent will-change: a permanently promoted layer around an
         // editor makes iPadOS float the keyboard instead of docking it.
         // Motion promotes the layer while the drag/spring actually runs.
@@ -968,6 +969,7 @@ export function SwipeableSideSheetContent({
         {...props}
         ref={sheetRef}
         data-slot="sheet-content"
+        aria-modal="true"
         data-side={side}
         // While flying out, an outside tap acts on what it hit (the scrim
         // and body lock are released above); the handlers below keep that

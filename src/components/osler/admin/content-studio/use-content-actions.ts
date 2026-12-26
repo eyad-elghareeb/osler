@@ -1743,7 +1743,7 @@ export function useContentActions({
       invalidateContentVersion();
       clearSearchIndex();
       onMutated();
-      if (res.partial) {
+      if (res.partial || res.listingTruncated) {
         haptic("warning");
         toast({
           title: t("admin.studio.folderManifestPartial"),

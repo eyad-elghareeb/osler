@@ -42,6 +42,11 @@ export function useModalFocus<T extends HTMLElement>(active: boolean) {
     (first ?? node).focus({ preventScroll: true });
 
     trapStack.push(node);
+    // Dialogs already open when this trap activates are UNDER it (or
+    // unrelated): only modals that appear later are stacked above.
+    const preExisting = new Set(document.querySelectorAll(
+      '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]',
+    ));
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Tab") return;
       // Only the topmost trap acts, and never against a different
@@ -52,7 +57,7 @@ export function useModalFocus<T extends HTMLElement>(active: boolean) {
       // carry aria-modal="true" (Radix itself does not set it).
       const stacked = Array.from(document.querySelectorAll<HTMLElement>(
         '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]',
-      )).some((d) => d !== node && !node.contains(d) &&
+      )).some((d) => d !== node && !preExisting.has(d) && d.getAttribute("data-state") !== "closed" && !node.contains(d) &&
         (node.compareDocumentPosition(d) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
       if (stacked) return;
       const list = focusables();

@@ -75,18 +75,22 @@ async function resolveUser(request: Request, env: Env, ctx?: ExecutionContext): 
   // separately for that reason — dropping both because one is missing would
   // demote a content admin (no `_scopes`) or send a reader to the wrong batch
   // (no active cohort), and either would be debugged in the wrong file.
-  const sessionSql = (withScopes: boolean, withActiveCohort: boolean) =>
+  const sessionSql = (withScopes: boolean, withActiveCohort: boolean, withDeletionGuard = true) =>
     "SELECT s.id as _sid, s.last_seen_at as _last_seen, " +
     (withActiveCohort ? "s.active_cohort_id AS active_cohort_id, " : "") +
     (withScopes ? "(SELECT group_concat(scope) FROM user_scopes WHERE user_id = u.id) AS _scopes, " : "") +
-    "u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?";
+    "u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?" +
+    // Deletion fence: an intent (any state) kills auth immediately, even
+    // for a session issued in the race before revocation landed.
+    (withDeletionGuard ? " AND NOT EXISTS (SELECT 1 FROM account_deletion_intents d WHERE d.user_id = u.id)" : "");
   const tokenHash = await sha256(token);
   let row: Record<string, unknown> | null = null;
   let withScopes = true;
   let withActiveCohort = true;
+  let withDeletionGuard = true;
   for (;;) {
     try {
-      row = await env.DB.prepare(sessionSql(withScopes, withActiveCohort)).bind(claims.sid, tokenHash, now()).first<Record<string, unknown>>();
+      row = await env.DB.prepare(sessionSql(withScopes, withActiveCohort, withDeletionGuard)).bind(claims.sid, tokenHash, now()).first<Record<string, unknown>>();
       break;
     } catch (error) {
       // Only a missing column or table is expected here (the migration has not
@@ -95,6 +99,7 @@ async function resolveUser(request: Request, env: Env, ctx?: ExecutionContext): 
       // that would demote a content admin for one request.
       if (withScopes && isMissingScopeTable(error)) { withScopes = false; continue; }
       if (withActiveCohort && isMissingActiveCohort(error)) { withActiveCohort = false; continue; }
+      if (withDeletionGuard && /account_deletion_intents/.test(String((error as any)?.message ?? error))) { withDeletionGuard = false; continue; }
       throw error;
     }
   }

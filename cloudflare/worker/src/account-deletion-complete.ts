@@ -228,9 +228,37 @@ export async function findAccountDeletionIntent(env: Env, userId: string): Promi
   return env.DB.prepare("SELECT * FROM account_deletion_intents WHERE user_id = ?").bind(userId).first<AccountDeletionIntent>();
 }
 
+/** Fence at intent: revoke every credential and push subscription NOW,
+ *  not at the core sweep — between intent and sweep the account was fully
+ *  live and could write (or log back in) ahead of the deletion. Each
+ *  statement is existence-tolerant (lazy tables) and idempotent, so the
+ *  existing-intent path re-fences after a crash. If the audit append
+ *  ultimately fails and the intent is rolled back, the user is signed out
+ *  everywhere but the account lives — fail-safe, documented. */
+export async function fenceAccountDeletion(env: Env, userId: string): Promise<void> {
+  const at = now();
+  const statements = [
+    "UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+    "UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+    "UPDATE api_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+  ];
+  for (const sql of statements) {
+    await env.DB.prepare(sql).bind(at, userId).run().catch(() => null);
+  }
+  for (const table of ["password_reset_tokens", "email_verify_tokens", "auth_handoffs", "login_codes", "mcp_oauth_codes", "push_subscriptions", "push_preferences"]) {
+    await env.DB.prepare(`DELETE FROM ${table} WHERE user_id = ?`).bind(userId).run().catch(() => null);
+  }
+  for (const table of ["support_threads", "support_tickets"]) {
+    await env.DB.prepare(`UPDATE ${table} SET access_token_hash = NULL WHERE user_id = ?`).bind(userId).run().catch(() => null);
+  }
+}
+
 export async function beginAccountDeletion(env: Env, user: UserRow, actorId: string, mode: AccountDeletionMode): Promise<AccountDeletionIntent> {
   const existing = await findAccountDeletionIntent(env, user.id);
-  if (existing) return existing;
+  if (existing) {
+    await fenceAccountDeletion(env, user.id);
+    return existing;
+  }
 
   const intentId = id();
   const requestedAt = now();
@@ -284,7 +312,10 @@ export async function beginAccountDeletion(env: Env, user: UserRow, actorId: str
     ]);
     if (Number((results[1] as any)?.meta?.changes ?? 0) > 0) break;
     const existing = await findAccountDeletionIntent(env, user.id);
-    if (existing && existing.id !== intentId) return existing;
+    if (existing && existing.id !== intentId) {
+      await fenceAccountDeletion(env, user.id);
+      return existing;
+    }
     if (attempt === 7) {
       await env.DB.prepare("DELETE FROM account_deletion_intents WHERE id = ? AND state = 'pending'").bind(intentId).run().catch(() => null);
       throw new Error("Could not append account deletion audit entry");
@@ -293,5 +324,6 @@ export async function beginAccountDeletion(env: Env, user: UserRow, actorId: str
   }
   const intent = await findAccountDeletionIntent(env, user.id);
   if (!intent) throw new Error("Could not persist account deletion intent");
+  await fenceAccountDeletion(env, user.id);
   return intent;
 }
