@@ -88,6 +88,7 @@ export class VoiceRelay extends DurableObject<Env> {
    *  interleave at the storage read, and only a flag set before the first
    *  await stops both. The persisted flag covers hibernation. */
   private setupSeenMemory = false;
+  private openingClaim = false;
   /** `/prepare` stores what the socket will need. `/stream` (an upgrade) opens
    *  the provider socket and pairs it with the browser. Nothing else exists:
    *  there is no read route, so a session's material has one way in and one way
@@ -152,7 +153,16 @@ export class VoiceRelay extends DurableObject<Env> {
     // without it learns nothing, not even that a session already started.
     const ticket = url.searchParams.get("ticket") ?? "";
     if (!timingSafeEqual(ticket, state.ticket)) return new Response("Invalid ticket", { status: 401 });
-    if (state.startedAt) return new Response("Session already started", { status: 409 });
+    if (state.startedAt || this.openingClaim) return new Response("Session already started", { status: 409 });
+    this.openingClaim = true;
+    try {
+      return await this.openClaimed(url, state);
+    } finally {
+      this.openingClaim = false;
+    }
+  }
+
+  private async openClaimed(url: URL, state: RelaySession): Promise<Response> {
 
     // A session starts with no turn state. The buffer and the flag are instance
     // memory, and an object outlives the session it served: if a second session
@@ -167,6 +177,11 @@ export class VoiceRelay extends DurableObject<Env> {
     // failing before the browser sees a 101 is the honest order.
     const upstream = await this.openUpstream(state.upstreamUrl, state.upstreamHeaders);
     if (!upstream) return new Response("The voice provider refused the session", { status: 502 });
+    const fresh = await this.ctx.storage.get<RelaySession>(STATE_KEY);
+    if (!fresh || fresh.finalized || fresh.startedAt || fresh.ticket !== state.ticket) {
+      try { upstream.close(1001, "session superseded"); } catch { /* already gone */ }
+      return new Response("Session is over", { status: 410 });
+    }
 
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1], [TAG_CLIENT]);

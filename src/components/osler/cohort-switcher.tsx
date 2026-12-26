@@ -39,6 +39,7 @@ import { Check, ChevronDown, Clock, GraduationCap, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenuGroup,
+  DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuLabel,
@@ -99,9 +100,9 @@ export function CohortMenuSection() {
   if (!answer) {
     if (!loadFailed) return null;
     return (
-      <button type="button" onClick={() => { haptic("light"); setLoadFailed(false); setLoadNonce((n) => n + 1); }} className="flex min-h-11 w-full items-center px-3 text-start text-xs text-muted-foreground hover:text-foreground">
+      <DropdownMenuItem onSelect={(e) => { e.preventDefault(); haptic("light"); setLoadFailed(false); setLoadNonce((n) => n + 1); }} className="min-h-11 px-3 text-xs text-muted-foreground">
         {t("cohort.switcher.loadFailedRetry")}
-      </button>
+      </DropdownMenuItem>
     );
   }
 
@@ -292,12 +293,12 @@ export function CohortMenuSection() {
                   </DropdownMenuRadioItem>
                 ) : (
                   <>
-                    <button
-                      type="button"
+                    <DropdownMenuItem
                       aria-expanded={isExpanded}
                       data-cohort-toggle={cohort.cohortId}
-                      className="flex min-h-11 w-full items-center gap-2 rounded-sm px-2 py-2.5 text-start text-sm outline-none transition-colors hover:bg-accent focus-visible:bg-accent"
-                      onClick={() => {
+                      className="flex min-h-11 w-full items-center gap-2 px-2 py-2.5 text-start text-sm"
+                      onSelect={(event) => {
+                        event.preventDefault();
                         haptic("selection");
                         setExpanded(isExpanded ? null : cohort.cohortId);
                       }}
@@ -328,7 +329,7 @@ export function CohortMenuSection() {
                         )}
                         aria-hidden
                       />
-                    </button>
+                    </DropdownMenuItem>
                     {isExpanded && (
                       <div className="ms-4 border-s border-border ps-1">
                         {open.map((choice) => (

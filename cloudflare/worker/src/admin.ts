@@ -506,7 +506,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     if (!actor.isStaff) return forbidden();
     if (request.method === "GET" && path === "/v1/admin/staff-grants") {
       const userId = url.searchParams.get("userId");
-      const cohort = actor.filterFor("g.cohort_id", url.searchParams.get("cohort"), cohortOf(env));
+      const cohort = actor.filterFor("g.cohort_id", url.searchParams.get("cohort"), cohortOf(env), "manage");
       if (!cohort.ok) return forbidden();
       // A global grant has no cohort: only an instance admin lists those.
       const globalClause = actor.isInstance ? " OR g.cohort_id IS NULL" : "";
@@ -951,7 +951,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
    * are instance-wide, like the list's openCount. */
   if (request.method === "GET" && path === "/v1/admin/badges") {
     if (!actor.isStaff) return forbidden();
-    const cohort = actor.filterFor("co.cohort_id", url.searchParams.get("cohort"), cohortOf(env));
+    const cohort = actor.filterFor("co.cohort_id", url.searchParams.get("cohort"), cohortOf(env), "publish");
     if (!cohort.ok) return forbidden();
     const row = await env.DB.prepare(adminBadgesSql(cohort.clause)).bind(...cohort.params)
       .first<{ pending_count: number; open_ticket_count: number }>();
@@ -1212,7 +1212,7 @@ function parseAuditDetail(raw: unknown): unknown {
         sort: url.searchParams.get("sort"),
         // Absent narrows nothing: the list answered for every cohort before the
         // parameter existed, and it still does.
-        cohort: (() => { const f = actor.usersFilterFor(url.searchParams.get("cohort"), cohortOf(env), membership); return f.ok ? { all: !f.clause, cohort: f.cohort, clause: f.clause, params: f.params } : { all: false, cohort: "none", clause: " AND 1 = 0", params: [] }; })(),
+        cohort: (() => { const f = actor.usersFilterFor(url.searchParams.get("cohort"), cohortOf(env), membership, "manage"); return f.ok ? { all: !f.clause, cohort: f.cohort, clause: f.clause, params: f.params } : { all: false, cohort: "none", clause: " AND 1 = 0", params: [] }; })(),
       });
       const runList = (membership: boolean) => {
         const { where, binds, orderBy } = listQuery(membership);
@@ -3165,7 +3165,7 @@ function parseAuditDetail(raw: unknown): unknown {
     }
     if (request.method === "GET" && path === "/v1/admin/content/pending") {
       if (!actor.isInstance && !actor.batches.some((c) => actor.canPublish(c))) return forbidden();
-      const cohort = actor.filterFor("co.cohort_id", url.searchParams.get("cohort"), cohortOf(env));
+      const cohort = actor.filterFor("co.cohort_id", url.searchParams.get("cohort"), cohortOf(env), "publish");
       if (!cohort.ok) return forbidden();
       const rows = await env.DB.prepare("SELECT co.*, u.username as creator_username, u.display_name as creator_display_name FROM content_objects co JOIN users u ON u.id = co.created_by WHERE co.status = 'pending'" + cohort.clause + " ORDER BY co.submitted_at ASC").bind(...cohort.params).all();
       return json({ items: rows.results || [] }, 200, origin, log);
@@ -4113,7 +4113,7 @@ function parseAuditDetail(raw: unknown): unknown {
 
   if (path === "/v1/admin/invites" && request.method === "GET") {
     if (!actor.isInstance && !actor.batches.some((c) => actor.canManageBatch(c))) return forbidden();
-    const cohort = actor.filterFor("cohort_id", url.searchParams.get("cohort"), cohortOf(env));
+    const cohort = actor.filterFor("cohort_id", url.searchParams.get("cohort"), cohortOf(env), "manage");
     if (!cohort.ok) return forbidden();
     const rows = await env.DB.prepare("SELECT id, code_hint, cohort_id, semester_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at FROM invites WHERE 1 = 1" + cohort.clause + " ORDER BY created_at DESC LIMIT 200").bind(...cohort.params).all<Record<string, unknown>>();
     return json({ invites: rows.results ?? [] }, 200, origin, log);
