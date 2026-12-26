@@ -31,6 +31,7 @@ import {
   type VoiceSessionRequest,
 } from "./voice.ts";
 import { usageEventFrame, usageFromProvider } from "../../worker/src/ai-usage.ts";
+import { validGatewayBaseUrl } from "../../worker/src/webhook-url.ts";
 import {
   deleteInstanceKey,
   deleteUserKey,
@@ -180,8 +181,8 @@ interface DecisionsRequest {
    *  worker's users table. Only honoured for student funding. */
   legacyKey?: string;
   /** Optional https base (an AI Gateway the admin configured), replacing
-   *  Google's. Validated https here as well as in the main worker, because
-   *  a provider key is sent to it. */
+   *  Google's. Validated with the main worker's gateway rule here as well,
+   *  because a provider key is sent to it. */
   upstreamBase?: string;
 }
 
@@ -223,13 +224,16 @@ async function handleDecisions(request: Request, env: AiEnv): Promise<Response> 
 
   let base = DECISIONS_BASE;
   if (typeof body.upstreamBase === "string" && body.upstreamBase.trim()) {
-    try {
-      const parsed = new URL(body.upstreamBase.trim());
-      if (parsed.protocol !== "https:") throw new Error("not https");
-      base = parsed.toString().replace(/\/+$/, "");
-    } catch {
-      return json({ error: "bad_request", message: "upstreamBase must be an https URL" }, 400);
+    // The payer's key rides to this host in a header. "https" alone aimed
+    // it at private addresses and userinfo-disguised hosts; the main
+    // worker refuses those at config write and at call time, and the seam
+    // that actually sends the key enforces the same rule so a config
+    // stored before the check (or a caller that skips it) cannot either.
+    const trimmed = body.upstreamBase.trim();
+    if (!validGatewayBaseUrl(trimmed).ok) {
+      return json({ error: "bad_request", message: "upstreamBase must be a public https URL without credentials" }, 400);
     }
+    base = new URL(trimmed).toString().replace(/\/+$/, "");
   }
 
   const legacyKey = funding === "student" && typeof body.legacyKey === "string" ? body.legacyKey.trim() : "";

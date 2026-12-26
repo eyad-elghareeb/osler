@@ -15,6 +15,7 @@ import { resolveContentAsset } from "@/lib/osler/richtext";
 import { MarkdownContent } from "../markdown-content";
 import { haptic } from "@/lib/osler/native";
 import { AUTHORED_FRAME_SANDBOX } from "@/lib/osler/frame-sandbox";
+import { safeAuthoredUrl } from "@/lib/osler/safe-url";
 
 const NotesPanel = React.lazy(() =>
   import("@/components/osler/notes-panel").then((m) => ({ default: m.NotesPanel })),
@@ -196,7 +197,10 @@ export function UwExhibitSurface({
   onNotebook?: () => void;
 }) {
   const { t } = useI18n();
-  const current = items.find((item) => item.id === currentId) ?? items[0];
+  const found = items.find((item) => item.id === currentId) ?? items[0];
+  // Authored data, navigable sink: a stored javascript:/data:text/html
+  // src (written before the validator's rule) renders as nothing here.
+  const current = found ? { ...found, src: safeAuthoredUrl(found.src) ?? undefined } : found;
   const [view, setView] = React.useState<ImageView>({ scale: 1, x: 0, y: 0 });
   React.useEffect(() => setView({ scale: 1, x: 0, y: 0 }), [current?.id, open]);
   // Closing clears the current id; without this guard the component falls

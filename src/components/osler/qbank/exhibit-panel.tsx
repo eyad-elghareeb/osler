@@ -13,6 +13,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import type { Exhibit } from "@/lib/osler/types";
 import { AUTHORED_FRAME_SANDBOX } from "@/lib/osler/frame-sandbox";
+import { safeAuthoredUrl } from "@/lib/osler/safe-url";
 import { MarkdownContent } from "./markdown-content";
 import { ContentImageFigure } from "./shared";
 
@@ -44,7 +45,9 @@ export function ExhibitPanel({
 
   const ex = exhibits[Math.min(active, exhibits.length - 1)];
   const Icon = ICONS[ex.type] ?? FileText;
-  const src = ex.src ?? "";
+  // Authored data, navigable sink: a stored javascript:/data:text/html
+  // src (written before the validator's rule) renders as nothing here.
+  const src = safeAuthoredUrl(ex.src) ?? "";
   const resolve = (img: unknown) => (Array.isArray(img) ? img : img != null ? [img] : []);
 
   return (

@@ -67,6 +67,27 @@ function validateRubricRows(rubric: any[], path: string, errors: string[]): void
   });
 }
 
+/** An exhibit src a student surface may navigate or load: http(s), a
+ *  protocol-relative or pack-relative path, or a raster/media data URI.
+ *  Everything else — javascript:, data:text/html, vbscript:, file: — is a
+ *  stored script waiting for a click (document exhibits render as an
+ *  <a href>, iframe exhibits as a frame src). Judged on the compact form,
+ *  because the URL parser strips tabs/newlines anywhere in the string, so
+ *  "\tjavascript:…" is the same scheme wearing a control character. The
+ *  client mirrors this rule (src/lib/osler/safe-url.ts) for packs stored
+ *  before it existed. */
+function safeExhibitSrc(src: string): boolean {
+  const compact = src.replace(/[\u0000-\u0020\u007f]/g, "");
+  if (!compact) return false;
+  if (/^https?:\/\//i.test(compact) || compact.startsWith("//")) return compact.length <= 4096;
+  if (/^data:(image\/(png|jpe?g|gif|webp|avif|bmp|svg\+xml)|audio\/[a-z0-9.+-]+|video\/[a-z0-9.+-]+);/i.test(compact)) return true;
+  // Pack-relative asset path: no scheme at all, and no backslash spelling
+  // of a protocol-relative host ("/\evil.example" resolves off-origin).
+  if (/^[a-z][a-z0-9+.-]*:/i.test(compact)) return false;
+  if (compact.startsWith("/\\") || compact.startsWith("\\\\")) return false;
+  return compact.length <= 4096;
+}
+
 /** UWorld-style exhibits attached to a question: id + type + one payload. */
 function validateExhibits(exhibits: any, path: string, errors: string[]): void {
   if (exhibits === undefined) return;
@@ -87,6 +108,9 @@ function validateExhibits(exhibits: any, path: string, errors: string[]): void {
     const hasSrc = typeof ex.src === "string" && ex.src.trim().length > 0;
     const hasImages = ex.images != null;
     if (!hasContent && !hasSrc && !hasImages) errors.push(`${p}: exhibit needs content, src or images`);
+    if (hasSrc && !safeExhibitSrc(ex.src)) {
+      errors.push(`${p}: exhibit src must be an http(s) URL, a pack-relative path, or an image/audio/video data URI`);
+    }
   });
 }
 
