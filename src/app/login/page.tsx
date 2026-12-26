@@ -8,24 +8,7 @@ import { useOslerSession } from "@/lib/osler/session-context";
 import { startBackgroundPrecaching } from "@/lib/osler/precache";
 import { RouteReady } from "@/components/osler/route-ready";
 import { FIRST_PAINT_CARD_ID } from "@/lib/osler/first-paint-card-id";
-
-/**
- * Validate that a `next` redirect target is a same-origin relative path.
- * Blocks open-redirect via `?next=https://evil.com` or `?next=//evil.com`.
- * Also rejects `next=/login` to prevent infinite redirect loops.
- * Must match the RouteGuard's `isSafeLocalPath` exactly.
- */
-function isSafeLocalPath(input: string | null | undefined): input is string {
-  if (!input || typeof input !== "string") return false;
-  if (input.length === 0 || input.length > 1024) return false;
-  if (!input.startsWith("/")) return false;
-  if (input.startsWith("//")) return false;
-  if (input.startsWith("/\\")) return false;
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(input)) return false;
-  // Reject next=/login (or /login?...) to prevent redirect loops.
-  if (input === "/login" || input.startsWith("/login?") || input.startsWith("/login/")) return false;
-  return true;
-}
+import { isSafeLocalPath } from "@/lib/osler/safe-local-path";
 
 function LoginContent() {
   // The pre-hydration first-run card (src/lib/osler/first-paint-card.ts) covers
