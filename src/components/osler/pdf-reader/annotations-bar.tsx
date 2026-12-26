@@ -148,16 +148,16 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
   const dragRef = React.useRef<{ id: number; x: number; y: number; moved: boolean; centreDx: number; centreDy: number } | null>(null);
   const [dragOffset, setDragOffset] = React.useState<{ x: number; y: number } | null>(null);
   const vertical = isVerticalDock(dock);
-  // On a phone nine 44px targets cannot fit (396px before padding), so
-  // compact horizontal keeps the full 44px height at 40px wide and drops
-  // the dividers and gaps: 24 (grip) + 8x40 + padding = ~352px, inside a
-  // 360px phone with the grip still on-screen in RTL.
+  // Ten tools plus undo/colour/more cannot fit a phone or an iPad in
+  // portrait at full size (843px with colour dots), so compact keeps the
+  // full 44px height at 40px wide, collapses colours to one button, and
+  // the bar scrolls for presets beyond that.
   const barButton = compact && !vertical ? cn(BAR_BUTTON, "h-11 w-10") : BAR_BUTTON;
 
   React.useEffect(() => {
     const el = stageRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const measure = () => setCompact(el.clientWidth > 0 && el.clientWidth < 620);
+    const measure = () => setCompact(el.clientWidth > 0 && el.clientWidth < 900);
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
@@ -402,7 +402,12 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
       // The popover is positioned inside the dock container, not the
       // stage: measuring against the full stage pushed it roughly half a
       // bar-width off on wide screens.
-      setPopoverLeft(Math.max(92, Math.round(button.offsetLeft + button.offsetWidth / 2)));
+      // offsetLeft ignores the bar's own scroll: after scrolling to a
+      // tool, the popover landed a scroll-width to the right, off-screen.
+      const scroller = button.closest<HTMLElement>('[role="toolbar"]');
+      const raw = button.offsetLeft - (scroller?.scrollLeft ?? 0) + button.offsetWidth / 2;
+      const stageW = stageRef.current?.clientWidth ?? raw;
+      setPopoverLeft(Math.min(Math.max(92, Math.round(raw)), Math.max(92, stageW - 92)));
     };
     place();
     window.addEventListener("resize", place);
@@ -574,10 +579,10 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
                 BAR_MATERIAL,
                 "pointer-events-auto relative z-10 flex items-center gap-0.5 rounded-[20px]",
                 vertical
-                  ? "max-h-[calc(100dvh-7rem)] flex-col overflow-y-auto px-1 py-1.5"
+                  ? "max-h-[calc(100dvh-7rem)] flex-col overflow-y-auto overscroll-contain px-1 py-1.5"
                   : compact
-                    ? "max-w-[calc(100vw-1rem)] gap-0 overflow-x-auto px-1 py-1"
-                    : "max-w-[calc(100vw-1rem)] overflow-x-auto px-1.5 py-1",
+                    ? "max-w-[calc(100vw-1rem)] gap-0 overflow-x-auto overscroll-contain px-1 py-1"
+                    : "max-w-[calc(100vw-1rem)] overflow-x-auto overscroll-contain px-1.5 py-1",
               )}
             >
               <button
