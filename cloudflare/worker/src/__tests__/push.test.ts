@@ -480,6 +480,58 @@ describe("runPushCron fan-out pagination and resume", () => {
     expect(await createdAt("exam:e-old")).toBe(stale);
   }, 30_000);
 
+  it("stops at the next page when the exam is closed mid-lease", async () => {
+    await seedStudents(120);
+    const env = cronEnv() as any;
+    await queueExamPublished(env,
+      { examId: "e-close", title: "ENT final", cohortId: "batch-10", availableFrom: null });
+    // Exam first in the queue, a content event behind it: dropping the
+    // exam must not stall the rest of the run either.
+    await db().prepare("UPDATE push_events SET created_at = created_at - 1000 WHERE event_key = 'exam:e-close'").run();
+    await queueContentEvent();
+    // Close the exam in the window the old code never re-checked:
+    // after page 1's cursor is persisted (lease held, claimed_at set)
+    // and before page 2 is read. The wrapper fires dropExamPublished
+    // exactly there, the way the admin close route would.
+    let dropped = false;
+    const wrap = (stmt: any, sql: string): any => ({
+      bind: (...args: unknown[]) => wrap(stmt.bind(...args), sql),
+      run: async () => {
+        const result = await stmt.run();
+        if (!dropped && sql.includes("SET fanout_cursor")) {
+          dropped = true;
+          await dropExamPublished(env, "e-close");
+        }
+        return result;
+      },
+      all: () => stmt.all(),
+      first: () => stmt.first(),
+    });
+    env.DB = { prepare: (sql: string) => wrap(db().prepare(sql), sql) };
+    const mock = mockFetch();
+    try {
+      const result = await runPushCron(env);
+      expect(dropped).toBe(true);
+      // Page 1 of the exam announcement went out before the close;
+      // pages 2-3 must not. The content event behind it still fans
+      // out to everyone in the same run (50 + 120 sends, 1 event).
+      expect(mock.sent).toHaveLength(170);
+      expect(result.events).toBe(1);
+      const row = await eventRow("exam:e-close");
+      expect(row.sent_at).not.toBeNull();
+      expect(row.claimed_at).toBeNull();
+      expect(row.fanout_cursor).toBe(subId(50));
+      // A later edit of the closed exam must not resurrect the
+      // announcement (the dropped row is the dedupe tombstone), and
+      // the next run sends nothing more for it.
+      await syncExamPublished(cronEnv(),
+        { examId: "e-close", title: "ENT final", cohortId: "batch-10", availableFrom: Date.now() });
+      const again = await runPushCron(cronEnv());
+      expect(again.events).toBe(0);
+      expect(mock.sent).toHaveLength(170);
+    } finally { mock.restore(); }
+  }, 30_000);
+
   it("stops announcing an exam dropped mid-fan-out, and a later edit cannot revive it", async () => {
     await seedStudents(120);
     const env = cronEnv();

@@ -350,19 +350,22 @@ export async function syncExamPublished(
   }
 }
 
-/** Drop a not-yet-sent exam announcement (exam closed/converted/deleted).
- *  A tombstone, not a DELETE: deleting the row let a later PATCH sync
+/** Drop a not-yet-finished exam announcement (exam
+ *  closed/converted/deleted, before or during the fan-out). A
+ *  tombstone, not a DELETE: deleting the row let a later PATCH sync
  *  re-queue a closed exam as newly published, and the old
- *  claimed_at IS NULL guard made the drop a no-op while a fan-out lease
- *  was active, so the remaining pages still announced a gone exam.
- *  Stamping sent_at and clearing the lease stops the in-flight run (its
- *  per-page recheck and token-conditioned cursor save both fail) and
- *  keeps the key occupied, so sync's INSERT OR IGNORE cannot revive it.
- *  The 30-day sent-row cleanup removes the tombstone like any sent row. */
+ *  claimed_at IS NULL guard made the drop a no-op while a fan-out
+ *  lease was active, so the remaining pages still announced a gone
+ *  exam. Stamping sent_at and clearing the lease stops the
+ *  in-flight run at its next per-page re-check and keeps the key
+ *  occupied, so sync's INSERT OR IGNORE cannot revive it; the
+ *  30-day sent-row cleanup removes the tombstone like any sent row.
+ *  No pushConfigured gate: dropping needs no VAPID keys, and a
+ *  close that lands while keys are absent must still cancel it. */
 export async function dropExamPublished(env: PushEnv, examId: string): Promise<void> {
-  if (!pushConfigured(env)) return;
-  await env.DB.prepare("UPDATE push_events SET sent_at = ?, claimed_at = NULL, claim_token = NULL WHERE event_key = ? AND sent_at IS NULL")
-    .bind(now(), `exam:${examId}`).run().catch(() => {});
+  await env.DB.prepare(
+    "UPDATE push_events SET sent_at = ?, claimed_at = NULL, claim_token = NULL WHERE event_key = ? AND sent_at IS NULL",
+  ).bind(now(), `exam:${examId}`).run().catch(() => {});
 }
 
 export function pushCopy(language: string | null | undefined, kind: "content" | "exam" | "review" | "test", detail: string): { title: string; body: string } {
@@ -556,18 +559,24 @@ export async function runPushCron(
     let attempts = Number(event.fanout_attempts) || 0;
     let completed = false;
     let stopped = false;
-    while (budget > 0 && !completed && !stopped) {
-      // Re-own the event before every page: an exam closed/deleted
-      // mid-fan-out tombstones its announcement (dropExamPublished
-      // stamps sent_at and clears the lease), and a lease lost to
-      // another run means that run owns the cursor now. Either way
-      // this run must not send another page. One read per page of
-      // sends; a failed read stops the run and the lease release
-      // below lets the next run resume from the saved cursor.
-      const alive = await env.DB.prepare(
-        "SELECT 1 AS ok FROM push_events WHERE event_key = ? AND sent_at IS NULL AND claim_token = ?",
-      ).bind(event.event_key, token).first().catch(() => null);
-      if (!alive) { stopped = true; break; }
+    let dropped = false;
+    while (budget > 0 && !completed && !stopped && !dropped) {
+      // Re-check the event before every page, not just at claim
+      // time: an exam closed/converted/deleted while this run holds
+      // the lease has its announcement tombstoned under us (sent_at
+      // stamped, claim cleared), and a lease lost to another run
+      // means that run owns the cursor now — either way the
+      // remaining pages must not go out from here. One indexed read
+      // per page bounds the overshoot to the page already in flight
+      // when the drop landed. A failed check is a transient DB
+      // failure (stop the run and release, like a retry failure);
+      // a missing row is the drop, which is not a failure — move on
+      // to the next event instead of stalling the queue behind it.
+      const live = await env.DB.prepare(
+        "SELECT 1 AS ok FROM push_events WHERE event_key = ? AND claim_token = ? AND sent_at IS NULL",
+      ).bind(event.event_key, token).first().catch(() => undefined);
+      if (live === undefined) { stopped = true; break; }
+      if (!live) { dropped = true; break; }
       const limit = Math.min(FANOUT_PAGE, budget);
       const page = await recipientPage(env, event, cursor, limit);
       if (page === null) break; // query failed: release below, retry next run
@@ -615,10 +624,12 @@ export async function runPushCron(
         "UPDATE push_events SET sent_at = ?, claimed_at = NULL, claim_token = NULL, fanout_cursor = ?, fanout_attempts = 0 WHERE event_key = ? AND claim_token = ? AND sent_at IS NULL",
       ).bind(now(), cursor, event.event_key, token).run().catch(() => null);
       if (done && Number((done as any).meta?.changes ?? 0) > 0) events += 1;
-    } else {
+    } else if (!dropped) {
       // Budget spent, transient failure, or a failed page query:
       // release the lease so the next run resumes from the saved
-      // cursor immediately instead of waiting out the lease.
+      // cursor immediately instead of waiting out the lease. A
+      // dropped event needs no release — the drop already cleared
+      // the claim, and the run continues with the next event.
       await env.DB.prepare(
         "UPDATE push_events SET claimed_at = NULL, claim_token = NULL WHERE event_key = ? AND claim_token = ? AND sent_at IS NULL",
       ).bind(event.event_key, token).run().catch(() => {});
