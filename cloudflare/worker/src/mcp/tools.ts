@@ -166,6 +166,11 @@ export interface McpCtx {
    *  embed it so student-facing URLs resolve. Absent = tools fabricate URLs
    *  from their own request base. */
   origin?: string;
+  /** The MCP request itself, when the transport has one: per-request memos
+   *  (the paid-pack entitlement read) key on it, so a tool verdict and the
+   *  bucket guard of the same call share one D1 read. Absent in hosts that
+   *  build a context without a request — those read fresh, as before. */
+  request?: Request;
   /** Host waitUntil — keeps post-response exam work (release emails) alive. */
   waitUntil?(promise: Promise<unknown>): void;
   /** Student-only sync store (host binds the worker's own sync helpers) —
