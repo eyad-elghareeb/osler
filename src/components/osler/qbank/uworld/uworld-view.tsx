@@ -994,7 +994,7 @@ export function UWorldQuizView(props: Props) {
       )}
       <ReportTicketDialog open={reportOpen} onOpenChange={setReportOpen} source="qbank" context={reportContext} />
       <UwNotesSurface
-        open={notesOpen}
+        open={notesOpen && !toolsBanned}
         onClose={() => { win.setWindowOpen("notes", false); setNotesOpen(false); }}
         win={notesWin}
         packUid={activeItem.uid}
@@ -1002,7 +1002,7 @@ export function UWorldQuizView(props: Props) {
         currentQuestionIdx={idx}
       />
       <UwAssistantSurface
-        open={assistantOpen}
+        open={assistantOpen && !toolsBanned}
         onClose={() => { win.setWindowOpen("assistant", false); setAssistantOpen(false); }}
         win={assistantWin}
         questionContext={{
