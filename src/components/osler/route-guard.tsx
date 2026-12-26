@@ -9,49 +9,10 @@ import { useOslerSession } from "@/lib/osler/session-context";
 import { haptic } from "@/lib/osler/native";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { isSafeLocalPath } from "@/lib/osler/safe-local-path";
+import { isPublicPath } from "@/lib/osler/public-path";
 
 /** How long the boot splash may spin before it admits it is stuck. */
 const BOOT_ESCALATE_MS = 12000;
-
-/**
- * Public paths that never require an Osler session.
- *
- * NOTE: This list must stay in sync with `isPublicPath` below. Anything not
- * listed here is treated as an app route and requires a valid session.
- *
- * In static-export mode there is no server-side middleware. Route gating is
- * enforced purely client-side by this component. The trade-off vs. the old
- * middleware is that a user can navigate directly to a protected URL and
- * briefly see the page render before the redirect fires — but the page's
- * data is gated by the Worker (no bearer token = no API access), so the
- * brief flash is just the chrome, not actual content.
- */
-const PUBLIC_PATH_PREFIXES = [
-  "/_next/",
-  "/assets/",
-  "/admin/",
-  "/serwist/",
-] as const;
-
-const PUBLIC_EXACT_PATHS = new Set([
-  "/sw.js",
-  "/manifest.webmanifest",
-  "/icon.svg",
-  "/favicon.png",
-  "/favicon.ico",
-  "/robots.txt",
-  "/site.webmanifest",
-]);
-
-function isPublicPath(pathname: string): boolean {
-  // Strip trailing slash so "/login/" matches "/login".
-  const p = pathname.endsWith("/") && pathname.length > 1 ? pathname.slice(0, -1) : pathname;
-  if (PUBLIC_EXACT_PATHS.has(p)) return true;
-  for (const prefix of PUBLIC_PATH_PREFIXES) {
-    if (pathname.startsWith(prefix)) return true;
-  }
-  return false;
-}
 
 function isLoginPath(input: string): boolean {
   if (input === "/login" || input === "/login/") return true;
