@@ -287,8 +287,13 @@ function mergeNotificationSetting(remote: any, local: any, key: string): { value
 function mergeUnion(remote: Record<string, any>, local: Record<string, any>): MergeResult {
   const out: Record<string, any> = { ...remote };
   let changed = false;
+  // Device-local live exam state must never persist server-side, including
+  // copies synced before the client exclusion shipped.
+  for (const k of Object.keys(out)) {
+    if (k.startsWith("osler-exam-")) { delete out[k]; changed = true; }
+  }
   for (const [k, v] of Object.entries(local || {})) {
-    if (!isSafeRecordKey(k)) continue;
+    if (!isSafeRecordKey(k) || k.startsWith("osler-exam-")) continue;
     const notificationMerge = mergeNotificationSetting(out[k], v, k);
     if (notificationMerge) {
       if (notificationMerge.changed) { out[k] = notificationMerge.value; changed = true; }

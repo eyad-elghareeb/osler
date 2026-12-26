@@ -18,6 +18,7 @@
  */
 
 import * as React from "react";
+import { scopePrefix } from "@/lib/osler/scope-path";
 import { useRouter } from "next/navigation";
 import { m as Motion } from "framer-motion";
 import {
@@ -146,7 +147,7 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
   const closeResult = React.useCallback(() => {
     setMode("list");
     setResultTarget(null);
-    router.replace("/qbank/", { scroll: false });
+    router.replace(`${scopePrefix()}/qbank/?tab=exams`, { scroll: false });
   }, [router]);
 
   /* ── Swipe back: the result screen is a full-screen page, so it takes the

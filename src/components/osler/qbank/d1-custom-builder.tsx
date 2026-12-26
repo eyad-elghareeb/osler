@@ -101,6 +101,19 @@ export function D1CustomBuilder({
         expanded: new Set(),
       };
       setSelected((prev) => new Map(prev).set(bank.id, entry));
+      await loadTopics(bank);
+    },
+    [selected],
+  );
+
+  const loadTopics = async (bank: D1Bank) => {
+      setSelected((prev) => {
+        const current = prev.get(bank.id);
+        if (!current) return prev;
+        const next = new Map(prev);
+        next.set(bank.id, { ...current, topicsFailed: false });
+        return next;
+      });
       try {
         const topics = await listD1BankTopics(bank.id);
         setSelected((prev) => {
@@ -124,9 +137,7 @@ export function D1CustomBuilder({
           return next;
         });
       }
-    },
-    [selected],
-  );
+  };
 
   const patchSelection = React.useCallback((bankId: string, patch: Partial<BankSelection>) => {
     setSelected((prev) => {
@@ -340,7 +351,12 @@ export function D1CustomBuilder({
               </div>
             )}
             {selection.topicsFailed && (
-              <p role="alert" className="py-3 text-xs text-muted-foreground">{t("qbank.banks.loadFailedBody")}</p>
+              <div role="alert" className="flex items-center gap-3 py-3">
+                <p className="text-xs text-muted-foreground">{t("qbank.banks.loadFailedBody")}</p>
+                <Button size="sm" variant="outline" className="min-h-11" onClick={() => { haptic("light"); void loadTopics(bank); }}>
+                  {t("common.retry")}
+                </Button>
+              </div>
             )}
             {selection.topics && selection.topics.topics.length === 0 && (
               <p className="py-3 text-xs text-muted-foreground">{t("qbank.banks.empty")}</p>

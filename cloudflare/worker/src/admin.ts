@@ -364,7 +364,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       request, env, session, url, origin, log,
       cohort: cohortOf(env),
       isAdmin: actor.canPublish(cohortOf(env)),
-      actorBatches: actor.scope.global ? null : actor.batches,
+      actorBatches: actor.scope.global ? null : actor.batches.filter((c) => actor.canPublish(c)),
       json, readJson, r2Get, r2Put, auditLog, id, now,
       rateLimitUser,
       // Release emails outlive the HTTP response (bounded, best-effort).

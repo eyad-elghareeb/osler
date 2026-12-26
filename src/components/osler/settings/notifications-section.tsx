@@ -34,6 +34,7 @@ export function NotificationsSettingsSection() {
   const [reminderTime, setReminderTime] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [message, setMessage] = React.useState<string | null>(null);
+  const saveGenerationRef = React.useRef(0);
 
   const refresh = React.useCallback(async () => {
     const standalone = window.matchMedia("(display-mode: standalone)").matches
@@ -66,6 +67,7 @@ export function NotificationsSettingsSection() {
   React.useEffect(() => { void refresh(); }, [refresh]);
 
   const savePrefs = async (next: { contentEnabled: boolean; reviewEnabled: boolean; reminderTime: string }): Promise<boolean> => {
+    const generation = ++saveGenerationRef.current;
     try {
       await pushSavePreferences({
       contentEnabled: next.contentEnabled,
@@ -74,8 +76,10 @@ export function NotificationsSettingsSection() {
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         language: document.documentElement.lang === "ar" ? "ar" : "en",
       });
+      if (generation === saveGenerationRef.current) setMessage(null);
       return true;
     } catch {
+      if (generation !== saveGenerationRef.current) return true; // superseded; newer save owns state
       setMessage(t("settings.notifications.failed"));
       return false;
     }
@@ -94,7 +98,8 @@ export function NotificationsSettingsSection() {
         applicationServerKey: vapidKeyBytes(config.publicKey) as BufferSource,
       });
       await pushSubscribe(subscription.toJSON());
-      await savePrefs({ contentEnabled, reviewEnabled, reminderTime });
+      const prefsOk = await savePrefs({ contentEnabled, reviewEnabled, reminderTime });
+      if (!prefsOk) return;
       haptic("success");
       setState("on");
     } catch {
@@ -215,7 +220,7 @@ export function NotificationsSettingsSection() {
                     setReminderTime(next);
                     if (next) setReviewEnabled(true);
                     void savePrefs({ contentEnabled, reviewEnabled: next !== "", reminderTime: next }).then((ok) => {
-                      if (!ok) setReminderTime(previous);
+                      if (!ok) { setReminderTime(previous); setReviewEnabled(previous !== "" && reviewEnabled); }
                     });
                   }}
                   className="min-h-11 rounded-md border border-border bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"

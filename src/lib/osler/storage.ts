@@ -2394,7 +2394,7 @@ export const flashcardReview = {
     rating: ReviewRating,
   ) {
     const key = flashcardKey(deckUid, cardId);
-    const prev = flashcardReview.getAll()[key];
+    const prev = memoryCache.get(`flashcardReviews:${key}`) as FlashcardReviewRecord | undefined;
 
     const now = Date.now();
     // The scheduling maths lives in `@/lib/osler/srs` and is the ONLY place it
@@ -2497,7 +2497,7 @@ export const flashcardReview = {
     cardId: string,
   ): Record<ReviewRating, ScheduleOutcome> {
     return previewIntervals(
-      flashcardReview.getAll()[flashcardKey(deckUid, cardId)],
+      memoryCache.get(`flashcardReviews:${flashcardKey(deckUid, cardId)}`) as FlashcardReviewRecord | undefined,
       flashcardSchedulerConfig(),
     );
   },
@@ -2514,10 +2514,9 @@ export const flashcardReview = {
   recordsForCards(
     cards: Array<{ deckUid: string; reviewId: string }>,
   ): Record<string, RawReviewRecord> {
-    const all = flashcardReview.getAll();
     const out: Record<string, RawReviewRecord> = {};
     for (const { deckUid, reviewId } of cards) {
-      const r = all[flashcardKey(deckUid, reviewId)];
+      const r = memoryCache.get(`flashcardReviews:${flashcardKey(deckUid, reviewId)}`) as FlashcardReviewRecord | undefined;
       if (r) out[reviewId] = r;
     }
     return out;

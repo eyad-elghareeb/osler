@@ -83,6 +83,7 @@ export const en = {
     "nav.settings": "Settings",
     "nav.adminPanel": "Admin panel",
     "cohort.switcher.label": "Active cohort and semester",
+    "cohort.switcher.loadFailedRetry": "Couldn't load cohorts — retry",
     "cohort.switcher.primary": "primary",
     "cohort.switcher.group": "shared content",
     "cohort.switcher.current": "current",

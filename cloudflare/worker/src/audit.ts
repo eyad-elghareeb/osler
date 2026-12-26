@@ -34,11 +34,6 @@ export async function makeAuditEntry(env: Env, actorId: string, action: string, 
   return { id: id(), actorId, action, targetId, detailJson, prevHash, rowHash, createdAt };
 }
 
-function auditInsert(env: Env, entry: AuditEntry) {
-  return env.DB.prepare("INSERT INTO admin_audit (id, actor_id, action, target_id, detail, prev_hash, row_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-    .bind(entry.id, entry.actorId, entry.action, entry.targetId, entry.detailJson, entry.prevHash, entry.rowHash, entry.createdAt);
-}
-
 export async function auditLog(env: Env, actorId: string, action: string, targetId: string | null, detail: Record<string, unknown> | null, _log?: Logger): Promise<void> {
   try {
     // Conditional insert: the row lands only if its prev_hash is still the
@@ -53,6 +48,7 @@ export async function auditLog(env: Env, actorId: string, action: string, target
          WHERE COALESCE((SELECT row_hash FROM admin_audit ORDER BY rowid DESC LIMIT 1), '') = ?`,
       ).bind(entry.id, entry.actorId, entry.action, entry.targetId, entry.detailJson, entry.prevHash, entry.rowHash, entry.createdAt, entry.prevHash).run();
       if ((result.meta?.changes ?? 0) > 0) return;
+      await new Promise((resolve) => setTimeout(resolve, Math.random() * 20 * (attempt + 1)));
     }
     throw new Error("audit chain contention: could not append after retries");
   } catch (error: any) {

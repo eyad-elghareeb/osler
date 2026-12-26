@@ -208,13 +208,15 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
   // Open sessions are not in the counters yet; without counting them a
   // student could open many sessions in parallel, each passing the same
   // projection. Their ceilings join the projection.
-  const openRow = await env.DB.prepare(
-    `SELECT COALESCE(SUM(price_micros_per_min * max_seconds / 60), 0) AS micros,
-            COALESCE(SUM(CASE WHEN user_id = ? THEN price_micros_per_min * max_seconds / 60 ELSE 0 END), 0) AS own_micros
-     FROM ai_voice_sessions WHERE closed_at IS NULL AND funding = ? AND started_at > ?`,
-  ).bind(userId, funding, Date.now() - 24 * 60 * 60_000).first<{ micros: number; own_micros: number }>().catch(() => null);
+  const openRow = await (env.DB as D1Database).prepare(
+    `SELECT COALESCE(SUM(MAX(0, price_micros_per_min * max_seconds / 60 - COALESCE(cost_micros, 0))), 0) AS micros,
+            COALESCE(SUM(CASE WHEN user_id = ? THEN MAX(0, price_micros_per_min * max_seconds / 60 - COALESCE(cost_micros, 0)) ELSE 0 END), 0) AS own_micros,
+            COALESCE(SUM(CASE WHEN user_id = ? THEN MAX(0, max_seconds * 1000 - COALESCE(duration_ms, 0)) ELSE 0 END), 0) AS own_ms
+     FROM ai_voice_sessions WHERE closed_at IS NULL AND funding = ? AND started_at + max_seconds * 1000 > ?`,
+  ).bind(userId, userId, funding, Date.now()).first<{ micros: number; own_micros: number; own_ms: number }>().catch(() => null);
   const openMicros = Math.ceil(openRow?.micros ?? 0);
   const openOwnMicros = Math.ceil(openRow?.own_micros ?? 0);
+  const openOwnMs = Math.ceil(openRow?.own_ms ?? 0);
 
   // A paid plan carries voice minutes: the student's minute ceiling and the
   // per-student dollar ceiling that would otherwise bind first both rise to
@@ -258,7 +260,7 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
   }
 
   const minutesPerDay = limits ? limits.minutesPerDay : voice.minutesPerDayPerStudent;
-  if (minutesPerDay !== null && voiceMsToday >= minutesPerDay * 60_000) {
+  if (minutesPerDay !== null && voiceMsToday + openOwnMs + voice.maxSecondsPerSession * 1000 > minutesPerDay * 60_000 && voiceMsToday + openOwnMs >= minutesPerDay * 60_000) {
     return ctx.json(
       {
         error: "You have reached today's voice minutes",
@@ -284,6 +286,9 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
     .bind(id, userId, provider, model, funding, startedAt, voice.maxSecondsPerSession, priceMicrosPerMin)
     .run();
 
+  const abandon = async () => {
+    await (env.DB as D1Database).prepare("DELETE FROM ai_voice_sessions WHERE id = ? AND closed_at IS NULL").bind(id).run().catch(() => undefined);
+  };
   const upstream = await callAiWorker(env, "/voice/session", {
     method: "POST",
     body: JSON.stringify({
@@ -302,11 +307,12 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
   if (!upstream) {
     // No service binding: an instance that never wired the AI worker has no
     // voice either, and says so rather than failing somewhere less obvious.
-    return ctx.json({ error: "AI is not configured on this instance" }, 503, origin, log);
+    await abandon(); return ctx.json({ error: "AI is not configured on this instance" }, 503, origin, log);
   }
   if (!upstream.ok) {
     const detail = (await upstream.json().catch(() => null)) as VoicePlanResponse | null;
     const status = upstream.status === 409 ? 409 : 502;
+    await abandon();
     return ctx.json(
       { error: detail?.message ?? "Could not start a voice session", code: detail?.error ?? "voice_unavailable" },
       status,
@@ -317,7 +323,7 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
 
   const plan = (await upstream.json().catch(() => null)) as VoicePlanResponse | null;
   if (!plan?.descriptor || !plan.upstreamUrl) {
-    return ctx.json({ error: "The voice provider returned no session" }, 502, origin, log);
+    await abandon(); return ctx.json({ error: "The voice provider returned no session" }, 502, origin, log);
   }
 
   // ── How the browser reaches it ──
@@ -332,7 +338,7 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
     if (!relay) {
       // Configured for relay but the binding is missing: refuse rather than
       // silently downgrade to a session nobody can stop.
-      return ctx.json({ error: "Voice relay is not configured on this instance" }, 503, origin, log);
+      await abandon(); return ctx.json({ error: "Voice relay is not configured on this instance" }, 503, origin, log);
     }
     const ticket = `${crypto.randomUUID().replace(/-/g, "")}${crypto.randomUUID().replace(/-/g, "")}`;
     const prepared = await relay.getByName(id).fetch(
@@ -355,7 +361,7 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
         }),
       }),
     );
-    if (!prepared.ok) return ctx.json({ error: "Could not prepare the voice relay" }, 502, origin, log);
+    if (!prepared.ok) { await abandon(); return ctx.json({ error: "Could not prepare the voice relay" }, 502, origin, log); }
     const apiOrigin = new URL(request.url).origin;
     connect = {
       transport: "relay",
@@ -417,9 +423,13 @@ async function closeSession(ctx: AiRouteCtx, id: string): Promise<Response> {
   const costMicros = Math.round((row.price_micros_per_min * durationMs) / 60_000);
   const funding: Funding = row.funding === "student" ? "student" : "instance";
 
+  // Provisional only: closed_at stays NULL so the session still counts in
+  // the open-session projection and the relay's wall-clock finalize can
+  // settle the delta. A zero report must not make a running session
+  // invisible to the budget.
   const result = await db
-    .prepare("UPDATE ai_voice_sessions SET closed_at = ?, duration_ms = ?, cost_micros = ? WHERE id = ? AND closed_at IS NULL")
-    .bind(Date.now(), durationMs, costMicros, id)
+    .prepare("UPDATE ai_voice_sessions SET duration_ms = ?, cost_micros = ? WHERE id = ? AND closed_at IS NULL AND duration_ms IS NULL")
+    .bind(durationMs, costMicros, id)
     .run();
   if ((result.meta?.changes ?? 0) === 0) {
     // The relay closed it between the read and this update; report its numbers.

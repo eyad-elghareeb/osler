@@ -98,6 +98,14 @@ export function PdfViewer({
             <Download className="size-4" />
             {t("library.pdfDownload")}
           </a>
+          <button type="button" onClick={() => { haptic("light"); setFailedFor(null); }} className="flex items-center justify-center gap-2 h-11 rounded-xl border border-border bg-card text-sm font-medium">
+            {t("common.retry")}
+          </button>
+          {onBack && (
+            <button type="button" onClick={() => { haptic("selection"); onBack(); }} className="flex items-center justify-center gap-2 h-11 rounded-xl text-sm font-medium text-muted-foreground">
+              {t("common.back")}
+            </button>
+          )}
         </div>
       </div>
     );
@@ -112,6 +120,14 @@ export function PdfViewer({
           <span className="font-medium">{t("library.pdfViewer")}</span>
         </div>
         <div className="flex items-center gap-2">
+          {onBack && (
+            <button type="button" onClick={() => { haptic("selection"); onBack(); }} className="text-xs text-muted-foreground hover:text-foreground">
+              {t("common.back")}
+            </button>
+          )}
+          <button type="button" onClick={() => { haptic("light"); setFailedFor(null); }} className="text-xs text-muted-foreground hover:text-foreground">
+            {t("common.retry")}
+          </button>
           <a
             href={url}
             download

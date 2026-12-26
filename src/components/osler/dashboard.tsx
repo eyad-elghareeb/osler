@@ -487,9 +487,17 @@ export function Dashboard({
       if (deckUids.length > 0) {
         const decks = new Map(leaves.filter((n) => n.type === "flashcard").map((n) => [n.uid, n]));
         const latest = new Map<string, { at: number; reviews: number }>();
+        const deckUidSet = new Set(deckUids);
         for (const [key, r] of Object.entries(flashcardReview.getAll())) {
           if (r.deletedAt) continue;
-          const uid = deckUids.find((u) => key === u || key.startsWith(`${u}:`));
+          // Progressive colon-prefix lookup instead of O(reviews x decks).
+          let uid: string | undefined;
+          let cut = key.length;
+          while (cut > 0) {
+            const candidate = key.slice(0, cut);
+            if (deckUidSet.has(candidate)) { uid = candidate; break; }
+            cut = key.lastIndexOf(":", cut - 1);
+          }
           if (!uid) continue;
           const cur = latest.get(uid) ?? { at: 0, reviews: 0 };
           cur.at = Math.max(cur.at, r.lastReviewed ?? 0);

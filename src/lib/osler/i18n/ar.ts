@@ -83,6 +83,7 @@ export const ar = {
     "nav.settings": "الإعدادات",
     "nav.adminPanel": "لوحة الإدارة",
     "cohort.switcher.label": "المجموعة والترم الحاليين",
+    "cohort.switcher.loadFailedRetry": "تعذر تحميل الدفعات — إعادة المحاولة",
     "cohort.switcher.primary": "الأساسية",
     "cohort.switcher.group": "محتوى مشترك",
     "cohort.switcher.current": "الحالي",

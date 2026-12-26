@@ -189,6 +189,9 @@ function NavigationStackLayer({
       // The swipe-back snap-back matches via the hook's dragTransition.
       transition={MOTION_SPRING.push}
       {...dragProps}
+      // Covered layers must not take focus or read to assistive tech.
+      inert={!isTop || !isPresent}
+      aria-hidden={!isTop || !isPresent}
       style={{ ...dragProps.style, zIndex: depth + 1 }}
       className={cn("absolute inset-0 bg-background shadow-e4", className)}
     >
@@ -259,6 +262,8 @@ export function NavigationStack({
         animate={{ opacity: hasPages ? 0.85 : 1 }}
         transition={MOTION_TRANSITION.normal}
         style={{ zIndex: 0 }}
+        inert={hasPages}
+        aria-hidden={hasPages}
         className={cn("absolute inset-0", homeClassName)}
       >
         {home}
