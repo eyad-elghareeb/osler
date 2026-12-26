@@ -88,7 +88,7 @@ import { contentServeDecision } from "./content-serve";
 import { parseHttpRange } from "./http-range";
 import { getObjectMeta, setObjectMeta } from "./media-meta";
 import { mintExamAssetTicket, verifyExamAssetTicket } from "./exam-asset-ticket";
-import { dropExamPublished, queueExamPublished, syncExamPublished } from "./push";
+import { dropExamPublished, dropExamsPublished, queueExamPublished, syncExamPublished } from "./push";
 
 // The asset ticket itself lives in exam-asset-ticket.ts: the scope seam
 // verifies it too, and neither side may grow its own copy. Re-exported here
@@ -2042,11 +2042,21 @@ async function sweepScheduledReleases(env: ExamEnv): Promise<void> {
     const opened = await db.prepare(
       "UPDATE exams SET status = 'active', updated_at = ? WHERE status = 'draft' AND available_from IS NOT NULL AND available_from <= ? AND (available_until IS NULL OR available_until > ?)"
     ).bind(t, t, t).run();
+    // RETURNING rides the same statement (idle cost unchanged: still
+    // one close UPDATE, zero push statements) and names exactly the
+    // exams this pass closed, so their pending announcements can be
+    // dropped like a manual close drops its own — otherwise an exam
+    // that opened and closed while PUSH_CRON was off (or inside one
+    // fan-out interval) is announced after it already closed. The
+    // drop is one core-DB statement for the whole batch, and only
+    // when something actually closed.
     const closed = await db.prepare(
-      "UPDATE exams SET status = 'closed', updated_at = ? WHERE status = 'active' AND available_until IS NOT NULL AND available_until < ?"
-    ).bind(t, t).run();
-    if ((opened.meta.changes ?? 0) + (closed.meta.changes ?? 0) > 0) {
-      console.log(`exam window sweep: opened ${opened.meta.changes ?? 0}, closed ${closed.meta.changes ?? 0}`);
+      "UPDATE exams SET status = 'closed', updated_at = ? WHERE status = 'active' AND available_until IS NOT NULL AND available_until < ? RETURNING id"
+    ).bind(t, t).all<any>();
+    const closedIds = (closed.results ?? []).map((row: any) => String(row.id));
+    if (closedIds.length > 0) await dropExamsPublished(env, closedIds);
+    if ((opened.meta.changes ?? 0) + closedIds.length > 0) {
+      console.log(`exam window sweep: opened ${opened.meta.changes ?? 0}, closed ${closedIds.length}`);
     }
     const rows = await db.prepare(
       `SELECT * FROM exams

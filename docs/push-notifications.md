@@ -8,8 +8,11 @@ Web Push for iPhone/iPad, Android, and desktop. Two events only:
    queues like a manual one). Exams have no publish step — creation is
    the publish moment — so `POST /v1/admin/exams` queues the event
    (one per exam; an exam scheduled to open later is announced when it
-   opens, and closing/converting drops the announcement — including
-   mid-fan-out, see below). Events land in `push_events` and the
+   opens, and closing/converting/deleting drops the announcement —
+   including mid-fan-out, see below, and including an exam the
+   hourly window sweep closes because its `available_until` passed,
+   so an exam that opened and closed while the cron gate was off is
+   never announced after the fact). Events land in `push_events` and the
    hourly cron fans them out to students
    who left content alerts on and belong to the event's cohort
    (home cohort or any live `user_cohorts` membership; no cohort =
