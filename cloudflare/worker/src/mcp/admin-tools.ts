@@ -733,8 +733,16 @@ export const ADMIN_TOOLS: ToolDef[] = [
       await ctx.env.DB.prepare(
         "INSERT INTO staff_grants (id, user_id, cohort_id, role, granted_by, granted_at, note) VALUES (?, ?, ?, ?, ?, ?, ?)",
       ).bind(grantId, parsed.value.userId, parsed.value.cohortId, parsed.value.role, ctx.userId, Date.now(), parsed.value.note).run();
-      if (parsed.value.cohortId) {
-        await ctx.env.DB.prepare("DELETE FROM user_scopes WHERE user_id = ? AND scope = 'content_admin'").bind(parsed.value.userId).run().catch(() => undefined);
+      // Same rule as the panel route: replacing the legacy GLOBAL content
+      // tier with a cohort-bound grant demotes a global holder, so only an
+      // instance admin triggers the clear. A batch_admin's scoped grant must
+      // never strip a global content_admin down to their one batch.
+      if (actor.isInstance && parsed.value.cohortId && parsed.value.role !== "instance_admin") {
+        const cleared = await ctx.env.DB.prepare("DELETE FROM user_scopes WHERE user_id = ? AND scope = 'content_admin'").bind(parsed.value.userId).run().catch(() => null);
+        if (Number((cleared as any)?.meta?.changes ?? 0) > 0) {
+          await ctx.env.DB.prepare("UPDATE staff_grants SET revoked_at = ?, revoked_by = ? WHERE user_id = ? AND cohort_id IS NULL AND role = 'content_admin' AND revoked_at IS NULL")
+            .bind(Date.now(), ctx.userId, parsed.value.userId).run().catch(() => undefined);
+        }
       }
       await ctx.audit("mcp_grant_staff", parsed.value.userId, { role: parsed.value.role, cohortId: parsed.value.cohortId, via: "mcp" });
       return { ok: true, id: grantId, role: parsed.value.role, cohortId: parsed.value.cohortId };

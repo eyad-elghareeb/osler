@@ -512,9 +512,13 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       ).bind(grantId, grant.userId, grant.cohortId, grant.role, session.user.id, now(), grant.note).run();
       // A cohort-bound grant replaces the legacy GLOBAL content tier: leaving
       // the user_scopes row would keep the holder global and the separation
-      // would be a label, not a boundary.
+      // would be a label, not a boundary. That replacement is a demotion of a
+      // global holder, so only an instance admin may trigger it: a batch_admin
+      // granting content_admin in their own batch must not be able to strip a
+      // global content_admin down to that one batch (the scoped grant simply
+      // adds nothing the holder does not already reach).
       let clearedLegacy = false;
-      if (grant.cohortId && grant.role !== "instance_admin") {
+      if (actor.isInstance && grant.cohortId && grant.role !== "instance_admin") {
         const cleared = await env.DB.prepare("DELETE FROM user_scopes WHERE user_id = ? AND scope = 'content_admin'").bind(grant.userId).run().catch(() => null);
         clearedLegacy = Number(cleared?.meta?.changes ?? 0) > 0;
         if (clearedLegacy) {

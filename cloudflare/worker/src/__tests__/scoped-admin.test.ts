@@ -37,6 +37,7 @@ const principals = {
   studentB1: { id: `u-s1-${suffix}`, role: "student", cohort: B1 },
   studentB2: { id: `u-s2-${suffix}`, role: "student", cohort: B2 },
   target: { id: `u-tg-${suffix}`, role: "student", cohort: B1 },
+  legacyGlobal: { id: `u-lg-${suffix}`, role: "student", cohort: B2 },
 };
 const tokens: Record<string, string> = {};
 const CONFIG = JSON.stringify({ site: { name: "Osler" }, worker: { access: { mode: "open" }, cohorts: { default: B1, hosts: {} } } });
@@ -87,6 +88,9 @@ beforeAll(async () => {
   // Semesters inside B1.
   await db.prepare("INSERT OR IGNORE INTO semesters (id, cohort_id, slug, label, created_at, updated_at) VALUES (?,?,?,?,?,?)")
     .bind(`${B1}:s9`, B1, "s9", "Semester 9", t, t).run();
+  // A legacy GLOBAL content_admin: the tier lives only in user_scopes.
+  await db.prepare("INSERT INTO user_scopes (user_id, scope, granted_at, granted_by) VALUES (?,?,?,?)")
+    .bind(principals.legacyGlobal.id, "content_admin", t, principals.instance.id).run();
   // The scoped grants under test.
   await db.prepare("INSERT INTO staff_grants (id, user_id, role, cohort_id, granted_by, granted_at) VALUES (?,?,?,?,?,?)")
     .bind(`g-ba-${suffix}`, principals.batchAdmin.id, "batch_admin", B1, principals.instance.id, t).run();
@@ -177,6 +181,16 @@ describe("granting is strictly downward", () => {
     expect(up.status).toBe(403);
     const inst = await call("batchAdmin", "POST", "/v1/admin/staff-grants", { username: principals.studentB1.id, role: "instance_admin" });
     expect(inst.status).toBe(403);
+  });
+  it("a batch_admin grant cannot strip a legacy global content_admin", async () => {
+    // Granting content_admin inside B1 is downward for the batch_admin, but
+    // the legacy-clearing side effect would demote a GLOBAL content_admin
+    // (every batch) to one batch — a cross-cohort demotion by a scoped actor.
+    const res = await call("batchAdmin", "POST", "/v1/admin/staff-grants", { username: principals.legacyGlobal.id, role: "content_admin", cohortId: B1 });
+    expect([200, 201]).toContain(res.status);
+    expect(res.json.clearedLegacyGlobal).toBe(false);
+    const row = await testEnv.DB.prepare("SELECT scope FROM user_scopes WHERE user_id = ?").bind(principals.legacyGlobal.id).first<any>();
+    expect(row?.scope).toBe("content_admin");
   });
   it("content_admin grants nothing", async () => {
     const res = await call("contentAdmin", "POST", "/v1/admin/staff-grants", { username: principals.studentB1.id, role: "content_admin", cohortId: B1 });

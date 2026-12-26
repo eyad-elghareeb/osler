@@ -12,7 +12,11 @@ import type { OpLedger } from "../backfill-scope";
  * a large orphan pack drains over several rounds. Each round used to
  * SELECT every remaining document id of the orphan pack just to delete
  * the first budget-sized slice — rows_read proportional to the backlog,
- * every round, on top of the reconcile GROUP BY scan.
+ * every round, on top of the reconcile GROUP BY scan, which itself read
+ * every document in the slice every round just to list the packs. The
+ * delete lookup is LIMITed now and the pack list is a skip-scan over
+ * the (cohort, semester, category, pack_uid) index, so a round reads
+ * the slice it deletes, not the slice that remains.
  */
 
 const CATEGORY = "qbank";
@@ -124,15 +128,70 @@ describe("orphan backlog drain", () => {
     expect(result.complete).toBe(true);
     // Measured before the LIMIT: 3,727 rows read over the same 5 passes
     // (each round selected every remaining orphan id to delete ~100).
-    // After: 2,731. What remains is mostly the reconcile GROUP BY scan
-    // itself, once per round while the backlog drains.
+    // After the LIMIT: 2,731, mostly the reconcile GROUP BY scan once
+    // per round while the backlog drains. After the skip-scan pack
+    // list: 1,216, same 5 passes, same 1,013 rows written — what is
+    // left is the delete lookups themselves plus the completing
+    // pass's one exact COUNT.
     expect(totals.passes).toBe(5);
-    expect(totals.rowsRead).toBeLessThan(3_000);
+    expect(totals.rowsRead).toBeLessThan(1_400);
     expect(totals.rowsWritten).toBeLessThan(1_100);
     const docs = await env.DB.prepare("SELECT pack_uid, COUNT(*) AS n FROM search_docs GROUP BY pack_uid").all<any>();
     expect((docs.results ?? []).map((r: any) => [r.pack_uid, Number(r.n)])).toEqual([["keep-pack", 10]]);
     const state = await env.DB.prepare("SELECT doc_count, dirty FROM search_state WHERE category = ?").bind(CATEGORY).first<any>();
     expect(state.doc_count).toBe(10);
     expect(state.dirty).toBe(0);
+  }, 60_000);
+
+  it("drains a missing manifest by delta, doc_count exact every round", async () => {
+    await publish([{ uid: "keep-pack", docs: 10 }, { uid: "orphan-pack", docs: 500 }], 1);
+    await markSearchDirty(env, [CATEGORY], Date.now());
+    expect((await refreshCategory(env, CATEGORY)).complete).toBe(true);
+
+    // The whole manifest goes: every pack is an orphan now, drained
+    // under the same cap. The partial doc_count rides the delete delta
+    // off the previous count — no GROUP BY scan per round to recount
+    // the remainder — and stays exact while it does.
+    await env.CONTENT.delete(MANIFEST_KEY);
+    await markSearchDirty(env, [CATEGORY], Date.now());
+    const actual = async () =>
+      Number((await env.DB.prepare("SELECT COUNT(*) AS n FROM search_docs WHERE category = ?").bind(CATEGORY).first<any>())?.n ?? 0);
+    let passes = 0;
+    let result: any = null;
+    while (passes < 20) {
+      const ledger: OpLedger = { used: 0, cap: 900, rowsWritten: 0, rowsWriteCap: 300 };
+      result = await refreshCategory(env, CATEGORY, { ledger });
+      passes += 1;
+      const state = await env.DB.prepare("SELECT doc_count, dirty FROM search_state WHERE category = ?").bind(CATEGORY).first<any>();
+      expect(state.doc_count).toBe(await actual());
+      expect(state.dirty).toBe(result.complete ? 0 : 1);
+      if (result.complete) break;
+    }
+    expect(result.complete).toBe(true);
+    expect(await actual()).toBe(0);
+  }, 60_000);
+
+  it("establishes the missing-manifest count once when no baseline exists", async () => {
+    await publish([{ uid: "orphan-pack", docs: 500 }], 1);
+    await markSearchDirty(env, [CATEGORY], Date.now());
+    expect((await refreshCategory(env, CATEGORY)).complete).toBe(true);
+
+    // Documents with no state row counting them (the row is lost, the
+    // manifest with it): the delta has no baseline to ride, so the
+    // first partial round pays one COUNT and records the real
+    // remainder instead of clamping to zero behind live documents.
+    await env.CONTENT.delete(MANIFEST_KEY);
+    await env.DB.prepare("DELETE FROM search_state WHERE category = ?").bind(CATEGORY).run();
+    await markSearchDirty(env, [CATEGORY], Date.now());
+    const ledger: OpLedger = { used: 0, cap: 900, rowsWritten: 0, rowsWriteCap: 300 };
+    const result = await refreshCategory(env, CATEGORY, { ledger });
+    expect(result.complete).toBe(false);
+    const remaining = Number(
+      (await env.DB.prepare("SELECT COUNT(*) AS n FROM search_docs WHERE category = ?").bind(CATEGORY).first<any>())?.n ?? 0,
+    );
+    expect(remaining).toBeGreaterThan(0);
+    const state = await env.DB.prepare("SELECT doc_count, dirty FROM search_state WHERE category = ?").bind(CATEGORY).first<any>();
+    expect(state.doc_count).toBe(remaining);
+    expect(state.dirty).toBe(1);
   }, 60_000);
 });

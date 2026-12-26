@@ -11,9 +11,10 @@ import { ensureSearchSchema, syncPublishedState } from "../search-index";
  * the trial shape) per publish. Migration 0058 stores the previous
  * published set on search_state, so withdrawals are an in-memory
  * difference. These tests measure at the D1 boundary: the first sync
- * (no stored set) pays the scan once and records the truth; every sync
- * after it reads the one state row, and a withdrawal still deletes the
- * pack's documents immediately.
+ * (no stored set) establishes the truth once — by skip-scan over the
+ * packs, not a scan of their documents — and every sync after it
+ * reads the one state row, and a withdrawal still deletes the pack's
+ * documents immediately.
  */
 
 const CATEGORY = "qbank";
@@ -83,12 +84,14 @@ const docCount = async (pack: string) => {
 beforeEach(seedDocs);
 
 describe("syncPublishedState with a stored published set", () => {
-  it("pays the DISTINCT scan once to establish the set, then diffs in memory", async () => {
+  it("establishes the set with one skip-scan, then diffs in memory", async () => {
     const first = meteredDb();
     await syncPublishedState({ DB: first.db, CONTENT: env.CONTENT }, CATEGORY, PACKS, "1", Date.now());
-    // The establishing sync scans the slice: rows_read is the doc count.
-    expect(first.meter.sql.some((sql) => sql.includes("DISTINCT pack_uid"))).toBe(true);
-    expect(first.meter.rowsRead).toBeGreaterThanOrEqual(PACKS.length * DOCS_PER_PACK);
+    // The establishing sync asks the index which packs exist: a
+    // skip-scan, so rows_read is the pack count (plus the schema
+    // probe), not the 300 documents behind them.
+    expect(first.meter.sql.some((sql) => sql.includes("MIN(pack_uid)"))).toBe(true);
+    expect(first.meter.rowsRead).toBeLessThan(25);
 
     const second = meteredDb();
     const result = await syncPublishedState(
@@ -102,10 +105,10 @@ describe("syncPublishedState with a stored published set", () => {
     expect(result.deletedPacks).toBe(1);
     expect(await docCount("pack-b")).toBe(0);
     expect(await docCount("pack-a")).toBe(DOCS_PER_PACK);
-    // ...without scanning the slice: no DISTINCT, and rows_read is the
-    // withdrawn pack's own document ids plus the schema probe (the
+    // ...without asking the index at all: no skip-scan, and rows_read is
+    // the withdrawn pack's own document ids plus the schema probe (the
     // wrapper is a fresh handle, so the per-isolate probe re-runs), not 300.
-    expect(second.meter.sql.some((sql) => sql.includes("DISTINCT pack_uid"))).toBe(false);
+    expect(second.meter.sql.some((sql) => sql.includes("MIN(pack_uid)"))).toBe(false);
     expect(second.meter.rowsRead).toBeLessThan(DOCS_PER_PACK + 25);
   });
 
@@ -114,12 +117,12 @@ describe("syncPublishedState with a stored published set", () => {
     const metered = meteredDb();
     const result = await syncPublishedState({ DB: metered.db, CONTENT: env.CONTENT }, CATEGORY, PACKS, "2", Date.now());
     expect(result.deletedPacks).toBe(0);
-    expect(metered.meter.sql.some((sql) => sql.includes("DISTINCT"))).toBe(false);
+    expect(metered.meter.sql.some((sql) => sql.includes("MIN(pack_uid)"))).toBe(false);
     expect(metered.meter.rowsRead).toBeLessThan(25);
     for (const pack of PACKS) expect(await docCount(pack)).toBe(DOCS_PER_PACK);
   });
 
-  it("a corrupt stored set falls back to the scan and re-records the truth", async () => {
+  it("a corrupt stored set falls back to the skip-scan and re-records the truth", async () => {
     await syncPublishedState(env, CATEGORY, PACKS, "1", Date.now());
     await env.DB.prepare("UPDATE search_state SET published_uids = 'not json' WHERE category = ?").bind(CATEGORY).run();
     const metered = meteredDb();
@@ -130,7 +133,7 @@ describe("syncPublishedState with a stored published set", () => {
       "2",
       Date.now(),
     );
-    expect(metered.meter.sql.some((sql) => sql.includes("DISTINCT pack_uid"))).toBe(true);
+    expect(metered.meter.sql.some((sql) => sql.includes("MIN(pack_uid)"))).toBe(true);
     expect(result.deletedPacks).toBe(2);
     expect(await docCount("pack-b")).toBe(0);
     expect(await docCount("pack-c")).toBe(0);
