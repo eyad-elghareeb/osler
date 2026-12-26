@@ -332,12 +332,18 @@ export function AdminAssistantWindow() {
   // Phone sheet is modal in fact (backdrop blocks the page), so it is
   // modal for keyboard/SR too: trap + Escape + aria-modal. Desktop dock
   // stays honestly non-modal.
-  const phoneModal = isPhone && assistant.open && isAdmin;
+  const phoneModal = isPhone && assistant.open && !assistant.collapsed && isAdmin;
   const modalRef = useModalFocus<HTMLDivElement>(phoneModal, { initialFocus: "container" });
   useEscapeLayer(phoneModal, () => {
     // Search peels first; the sheet's own element registers so the stack
     // does not treat its aria-modal sheet as a foreign dialog.
-    if (searchOpenRef.current) { setSearchOpen(false); return; }
+    if (searchOpenRef.current) {
+      // Same teardown as closeSearch: clear the query and hand focus back
+      // to the search button instead of dropping it on the body.
+      setSearchOpen(false); setQuery(""); setActiveMatch(-1);
+      searchButtonRef.current?.focus();
+      return;
+    }
     assistant.setOpen(false);
   }, modalRef);
 
