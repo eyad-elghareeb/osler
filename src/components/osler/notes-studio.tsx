@@ -213,7 +213,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   }, []);
 
   // ── Editor draft (shared hook: debounced save + flush on exit) ────
-  const { activeNote, setActiveNote, saving, saveFailed, retrySave, updateActive, flushSave, externalChange, loadExternalChange, keepMineAsCopy } = useNoteDraft();
+  const { activeNote, setActiveNote, saving, saveFailed, retrySave, updateActive, flushSave, cancelPendingSave, externalChange, loadExternalChange, keepMineAsCopy } = useNoteDraft();
   const [view, setView] = React.useState<"grid" | "editor">("grid");
   const [tagInput, setTagInput] = React.useState("");
   const [confirmDeleteNote, setConfirmDeleteNote] = React.useState(false);
@@ -322,6 +322,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   const handleDeleteNote = React.useCallback(
     async (id: string) => {
       haptic("warning");
+      cancelPendingSave();
       await notesStore.delete(id);
       if (activeNote?.id === id) {
         setView("grid");

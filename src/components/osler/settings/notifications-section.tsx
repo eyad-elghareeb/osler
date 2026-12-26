@@ -67,8 +67,7 @@ export function NotificationsSettingsSection() {
 
   React.useEffect(() => { void refresh(); }, [refresh]);
 
-  const savePrefsNow = async (next: { contentEnabled: boolean; reviewEnabled: boolean; reminderTime: string }): Promise<boolean> => {
-    const generation = ++saveGenerationRef.current;
+  const savePrefsNow = async (next: { contentEnabled: boolean; reviewEnabled: boolean; reminderTime: string }, generation: number): Promise<boolean> => {
     try {
       await pushSavePreferences({
       contentEnabled: next.contentEnabled,
@@ -87,7 +86,8 @@ export function NotificationsSettingsSection() {
   };
 
   const savePrefs = (next: { contentEnabled: boolean; reviewEnabled: boolean; reminderTime: string }): Promise<boolean> => {
-    const run = saveQueueRef.current.then(() => savePrefsNow(next), () => savePrefsNow(next));
+    const generation = ++saveGenerationRef.current;
+    const run = saveQueueRef.current.then(() => savePrefsNow(next, generation), () => savePrefsNow(next, generation));
     saveQueueRef.current = run;
     return run;
   };

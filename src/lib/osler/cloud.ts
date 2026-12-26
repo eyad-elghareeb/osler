@@ -2076,6 +2076,7 @@ export function startCloudSync(session: CloudSession): () => void {
   let attemptedPushKinds: SyncKind[] = [];
   let timer: ReturnType<typeof setTimeout> | null = null;
   let timerDueAt: number | null = null;
+  let timerIsBackoff = false;
   // Set when a cycle must reconcile against the server's full kind-timestamp
   // list first (startup, Sync Now, offline→online, 401/409 recovery): run the
   // HEAD → pull → push sequence instead of the cheaper targeted pull / direct push.
@@ -2154,13 +2155,13 @@ export function startCloudSync(session: CloudSession): () => void {
     if (!pullOnly && dirtyKinds.size === 0) return;
     if (!navigator.onLine) {
       notifySyncStatus("offline");
-      if (timer) { clearTimeout(timer); timer = null; timerDueAt = null; }
+      if (timer) { clearTimeout(timer); timer = null; timerDueAt = null; timerIsBackoff = false; }
       timer = setTimeout(() => void runSync(pullOnly, pokeKinds), SYNC_DEBOUNCE_MS);
       return;
     }
     const delayMs = syncDelayMs({ now: Date.now(), lastSyncAt, pokeKinds, flush: opts?.flush, dirtyKinds: pullOnly ? undefined : [...dirtyKinds] });
     if (delayMs > 0) {
-      if (timer) { clearTimeout(timer); timer = null; timerDueAt = null; }
+      if (timer) { clearTimeout(timer); timer = null; timerDueAt = null; timerIsBackoff = false; }
       timer = setTimeout(() => void runSync(pullOnly, pokeKinds), delayMs);
       return;
     }
@@ -2765,15 +2766,17 @@ export function startCloudSync(session: CloudSession): () => void {
         navigator.onLine &&
         (pendingPokeKinds.length > 0 || dirtyKinds.size > 0 || conflictGateBlocked)
       ) {
-        if (timer) { clearTimeout(timer); timer = null; timerDueAt = null; }
+        if (timer) { clearTimeout(timer); timer = null; timerDueAt = null; timerIsBackoff = false; }
         if (dirtyKinds.size > 0 || conflictGateBlocked) {
           const backoff = retryDelayOverrideMs > 0
             ? retryDelayOverrideMs
             : Math.min(RETRY_BASE_MS * 2 ** retryCount, RETRY_MAX_MS);
           retryDelayOverrideMs = 0;
           retryCount += 1;
+          timerIsBackoff = true;
+          timerDueAt = Date.now() + backoff;
           timer = setTimeout(
-            () => void runSync(dirtyKinds.size === 0, pendingPokeKinds),
+            () => { timer = null; timerDueAt = null; timerIsBackoff = false; void runSync(dirtyKinds.size === 0, pendingPokeKinds); },
             backoff,
           );
         } else {
@@ -2784,7 +2787,9 @@ export function startCloudSync(session: CloudSession): () => void {
           // into a later unrelated push cycle.
           const backoff = retryDelayOverrideMs > 0 ? retryDelayOverrideMs : 1_000;
           retryDelayOverrideMs = 0;
-          timer = setTimeout(() => void runSync(true, pendingPokeKinds), backoff);
+          timerIsBackoff = true;
+          timerDueAt = Date.now() + backoff;
+          timer = setTimeout(() => { timer = null; timerDueAt = null; timerIsBackoff = false; void runSync(true, pendingPokeKinds); }, backoff);
         }
       }
     }
@@ -2805,10 +2810,11 @@ export function startCloudSync(session: CloudSession): () => void {
     // Deadline, not debounce-reset: repeated settings events (epub
     // position every 1.5s) must not postpone the cycle forever.
     const dueAt = Date.now() + SYNC_DEBOUNCE_MS;
+    if (timer && timerIsBackoff) return; // dirty events never cancel 429/quota backoff
     if (timer && timerDueAt !== null && timerDueAt <= dueAt) return;
-    if (timer) { clearTimeout(timer); timer = null; timerDueAt = null; }
+    if (timer) { clearTimeout(timer); timer = null; timerDueAt = null; timerIsBackoff = false; }
     timerDueAt = dueAt;
-    timer = setTimeout(() => { timerDueAt = null; void runSync(); }, SYNC_DEBOUNCE_MS);
+    timer = setTimeout(() => { timer = null; timerDueAt = null; void runSync(); }, SYNC_DEBOUNCE_MS);
   };
 
   // Coming back online must re-sync in BOTH directions — changes pushed by
@@ -2832,7 +2838,7 @@ export function startCloudSync(session: CloudSession): () => void {
     // Dirty kinds persist either way, so a flush the browser kills
     // mid-flight loses nothing the next cycle would not push.
     if (document.visibilityState === "hidden" && dirtyKinds.size > 0) {
-      if (timer) { clearTimeout(timer); timer = null; timerDueAt = null; }
+      if (timer) { clearTimeout(timer); timer = null; timerDueAt = null; timerIsBackoff = false; }
       void runSync(false, undefined, { flush: true });
     }
   };
@@ -2894,14 +2900,14 @@ export function startCloudSync(session: CloudSession): () => void {
     lastSyncAt = 0;
     retryCount = 0;
     forceReconcile = true;
-    if (timer) { clearTimeout(timer); timer = null; timerDueAt = null; }
+    if (timer) { clearTimeout(timer); timer = null; timerDueAt = null; timerIsBackoff = false; }
     void runSync();
   };
 
   stopSync = () => {
     stopped = true;
     persistDirtyKinds(dirtyKinds);
-    if (timer) { clearTimeout(timer); timer = null; timerDueAt = null; }
+    if (timer) { clearTimeout(timer); timer = null; timerDueAt = null; timerIsBackoff = false; }
     if (pokeTimer) {
       clearTimeout(pokeTimer);
       pokeTimer = null;

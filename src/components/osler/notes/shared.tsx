@@ -321,6 +321,8 @@ export function useNoteDraft() {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       setSaving(true);
       saveTimerRef.current = setTimeout(async () => {
+        saveTimerRef.current = null;
+        if (externalChangeRef.current) return;
         try {
           await notesStore.save(next);
           setSaveFailed(false);
@@ -333,6 +335,13 @@ export function useNoteDraft() {
     },
     [activeNote, externalChange]
   );
+
+  const cancelPendingSave = React.useCallback(() => {
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = null;
+    setSaveFailed(false);
+    setSaving(false);
+  }, []);
 
   const flushSave = React.useCallback(async (): Promise<boolean> => {
     if (externalChangeRef.current) return false;
@@ -432,6 +441,7 @@ export function useNoteDraft() {
     saveFailed,
     updateActive,
     flushSave,
+    cancelPendingSave,
     retrySave,
     externalChange,
     loadExternalChange,

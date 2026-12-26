@@ -182,8 +182,9 @@ export function NotesPanel({
   // Here we wire the outer overlay: dragging the panel away closes it.
   // The editor → list transition uses the same hook in `inner` below.
   const useFullscreen = isPhone || maximized;
+  const guardedCloseRef = React.useRef<() => Promise<void>>(async () => {});
   const outerDismiss = useSwipeBackDismiss({
-    onDismiss: () => onClose?.(),
+    onDismiss: () => void guardedCloseRef.current(),
     direction: useFullscreen ? "vertical" : "horizontal",
     rtl,
     disabled: variant === "embedded" || !onClose,
@@ -279,17 +280,25 @@ export function NotesPanel({
 
   // Debounced save for the active note (draft state lives in the shared hook;
   // flushSave persists a pending edit when leaving the editor).
-  const { activeNote, setActiveNote, saving, saveFailed, updateActive, flushSave, retrySave, externalChange, loadExternalChange, keepMineAsCopy } = useNoteDraft();
+  const { activeNote, setActiveNote, saving, saveFailed, updateActive, flushSave, cancelPendingSave, retrySave, externalChange, loadExternalChange, keepMineAsCopy } = useNoteDraft();
 
-  const backToList = React.useCallback(async () => {
-    if (externalChange) return;
-    if (!(await flushSave())) return;
+  const backToList = React.useCallback(async (): Promise<boolean> => {
+    if (externalChange) return false;
+    if (!(await flushSave())) return false;
     setView("list");
     setActiveNote(null);
+    return true;
   }, [flushSave, externalChange, setActiveNote]);
+
+  const guardedClose = React.useCallback(async () => {
+    if (view === "editor" && !(await backToList())) return;
+    onClose?.();
+  }, [view, backToList, onClose]);
+  guardedCloseRef.current = guardedClose;
 
   const handleDelete = async (id: string) => {
     haptic("warning");
+    cancelPendingSave();
     await notesStore.delete(id);
     if (activeNote?.id === id) {
       setActiveNote(null);
@@ -556,7 +565,7 @@ export function NotesPanel({
         )}
         {onClose && (
           <button
-            onClick={onClose}
+            onClick={() => void guardedClose()}
             className="size-7 rounded-lg hover:bg-muted flex items-center justify-center transition-colors"
             aria-label={t("qbank.notes.close")}
           >

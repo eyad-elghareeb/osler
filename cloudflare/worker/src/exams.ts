@@ -2894,12 +2894,18 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     const folder = await db.prepare("SELECT * FROM exam_folders WHERE id = ?").bind(folderId).first<any>();
     if (!folder) return json({ error: "Folder not found" }, 404, origin, log);
     if (ctx.actorBatches) {
+      if (ctx.actorBatches.length === 0) return json({ error: "Folder not found" }, 404, origin, log);
       const subtree = folderSubtreeIds(await loadExamFolders(env), folderId);
-      const ph = subtree.map(() => "?").join(",");
-      const outside = await db.prepare(
-        `SELECT COUNT(*) AS n FROM exams WHERE folder_id IN (${ph}) AND COALESCE(NULLIF(trim(cohort_id), ''), 'default') NOT IN (${ctx.actorBatches.map(() => "?").join(",") || "NULL"})`,
-      ).bind(...subtree, ...ctx.actorBatches).first<any>();
-      if (Number(outside?.n ?? 0) > 0) return json({ error: "Folder not found" }, 404, origin, log);
+      let outsideCount = 0;
+      for (let i = 0; i < subtree.length; i += 50) {
+        const chunk = subtree.slice(i, i + 50);
+        const ph = chunk.map(() => "?").join(",");
+        const outside = await db.prepare(
+          `SELECT COUNT(*) AS n FROM exams WHERE folder_id IN (${ph}) AND COALESCE(NULLIF(trim(cohort_id), ''), 'default') NOT IN (${ctx.actorBatches.map(() => "?").join(",")})`,
+        ).bind(...chunk, ...ctx.actorBatches).first<any>();
+        outsideCount += Number(outside?.n ?? 0);
+      }
+      if (outsideCount > 0) return json({ error: "Folder not found" }, 404, origin, log);
     }
 
     if (request.method === "PATCH") {
