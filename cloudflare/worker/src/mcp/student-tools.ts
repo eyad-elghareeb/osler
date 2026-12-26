@@ -26,7 +26,8 @@
 import { SYNC_KINDS } from "../sync-docs";
 import { CATEGORY_TYPE_MAP } from "../r2-keys";
 import { searchContent } from "../search-index";
-import { blockedPacksFor, filterManifestTree, isStaffRole, packAccessFor, type ContentReader } from "../pack-access";
+import { blockedPacksFor, filterManifestTree, packAccessFor, type ContentReader } from "../pack-access";
+import { DEFAULT_COHORT } from "../tenant";
 import { billingSettings } from "../worker-plan";
 import { ToolError, type McpCtx, type ToolDef } from "./tools";
 
@@ -43,10 +44,33 @@ const SYNC_KIND_SET = new Set<string>(SYNC_KINDS);
  * about whether a pack is paid or whether this account holds it.
  */
 
-/** This token's identity, in the shape the pack rule speaks. A staff token is
- *  staff: it reads every pack, exactly as an admin does on the content route. */
+/** The published-content reads obey the same cohort confinement as the
+ *  authoring tools. The bucket and search index a request sees are scoped
+ *  to the cohort the seam bound, and the seam binds a staff member's
+ *  ACTIVE cohort — which can be a batch they merely belong to while their
+ *  staff grant sits on another. Without this check that token read the
+ *  active batch's published tree (paid packs included, via the staff
+ *  reader below) through the study suite, the one door r20/r22's
+ *  authoringCohort confinement did not cover. A student-scope token is
+ *  already confined by its memberships at the seam; an admin token and a
+ *  global (legacy/instance) staff tier read across batches by design. */
+function requirePublishedCohort(ctx: McpCtx, actionName: string): void {
+  if (ctx.scope !== "content_admin" || !ctx.actorBatches) return;
+  const request = (ctx.env as { COHORT?: string })?.COHORT ?? DEFAULT_COHORT;
+  if (!ctx.actorBatches.includes(request)) {
+    throw new ToolError(
+      `${actionName} is scoped to cohort(s) ${ctx.actorBatches.join(", ") || "none"}; this request resolved to cohort "${request}". Name your own cohort in the path (/c/<cohort>/v1/mcp).`,
+    );
+  }
+}
+
+/** This token's identity, in the shape the pack rule speaks. The TOKEN's
+ *  scope decides, not the account's role: a student-scope token minted by
+ *  a staff account is a student token, and letting the role upgrade it
+ *  handed paid packs (and question_read reveal) to a credential that was
+ *  only ever granted the student surface. */
 function readerOf(ctx: McpCtx): ContentReader {
-  const staff = ctx.scope === "admin" || ctx.scope === "content_admin" || isStaffRole(ctx.role);
+  const staff = ctx.scope === "admin" || ctx.scope === "content_admin";
   return {
     kind: staff ? "staff" : "student",
     userId: ctx.userId,
@@ -1063,6 +1087,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
       },
     },
     async run(ctx, args) {
+      requirePublishedCohort(ctx, "content_search");
       const cats: string[] = (Array.isArray(args.categories) ? args.categories.map(String) : []).filter((c: string) => c in CATEGORY_TYPE_MAP);
       for (const c of (Array.isArray(args.categories) ? args.categories.map(String) : [])) {
         if (typeof c === "string" && !(c in CATEGORY_TYPE_MAP)) throw new ToolError(`Unknown category '${c}' — one of: ${Object.keys(CATEGORY_TYPE_MAP).join(", ")}`);
@@ -1128,6 +1153,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
       required: ["query"],
     },
     async run(ctx, args) {
+      requirePublishedCohort(ctx, "search_published_questions");
       const query = String(args?.query ?? "").trim();
       if (!query) throw new ToolError("query required");
       if (query.length > 200) throw new ToolError("query must be 200 characters or fewer");
@@ -1196,6 +1222,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
       required: ["category", "packPath"],
     },
     async run(ctx, args) {
+      requirePublishedCohort(ctx, "question_read");
       const cat = String(args.category ?? "");
       if (!(cat in CATEGORY_TYPE_MAP)) throw new ToolError(`Unknown category '${cat}' — one of: ${Object.keys(CATEGORY_TYPE_MAP).join(", ")}`);
       const packPath = safePackPath(args.packPath);
@@ -1207,7 +1234,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
       // always see answers; a student sees them only for a pack they have
       // actually attempted in the app. Without this the tool is an answer-key
       // feed for any published pack, which is wrong whether or not it is sold.
-      const staff = ctx.scope === "admin" || ctx.scope === "content_admin" || isStaffRole(ctx.role);
+      const staff = ctx.scope === "admin" || ctx.scope === "content_admin";
       let reveal = !!args.reveal;
       let revealWithheld: string | undefined;
       if (reveal && !staff && !(await hasAttemptedPack(ctx, cat, packPath))) {

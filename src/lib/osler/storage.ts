@@ -387,6 +387,28 @@ const TRACKER_EVENT = "osler-tracker-changed";
  *  pushed — a record re-edited mid-upload re-enters with a newer timestamp. */
 const trackerDirty = new Map<string, number>();
 
+/** Step a locally mutated record past the version it replaces (see
+ *  stampPast). The store mutators stamp plain `Date.now()`, so a board or
+ *  card stamped by a faster clock outranked its own edit or deletion from
+ *  a slower clock — the edit reverted and the deletion resurrected on the
+ *  next pull. `put`/`putMany` are the only local write path (remote
+ *  records arrive through `merge`, which ranks them instead), so the rule
+ *  lives here once rather than at every mutator. A brand-new record has
+ *  nothing to outrank and keeps its creation stamp; a tombstone's
+ *  `deletedAt` steps with `updatedAt` so the two never disagree. */
+function stepTrackerRecord(record: TrackerRecord): TrackerRecord {
+  const existing = getCached<TrackerRecord>(TRACKER_STORE, record.id);
+  if (!existing || record.updatedAt > existing.updatedAt) return record;
+  const at = stampPast(existing.updatedAt);
+  return {
+    ...record,
+    updatedAt: at,
+    ...(record.deletedAt != null && record.deletedAt <= existing.updatedAt
+      ? { deletedAt: at }
+      : {}),
+  } as TrackerRecord;
+}
+
 export const tracker = {
   /** One record (live or tombstone), or null. */
   record(id: string): TrackerRecord | null {
@@ -409,21 +431,28 @@ export const tracker = {
   /** Persist one record + mark it dirty for the next tracker push. */
   async put(record: TrackerRecord): Promise<void> {
     if (!record || typeof record.id !== "string" || !record.updatedAt) return;
-    setCached(TRACKER_STORE, record.id, record);
-    trackerDirty.set(record.id, record.updatedAt);
-    await idbPut(TRACKER_STORE, record.id, record).catch(console.warn);
+    const stepped = stepTrackerRecord(record);
+    setCached(TRACKER_STORE, stepped.id, stepped);
+    trackerDirty.set(stepped.id, stepped.updatedAt);
+    await idbPut(TRACKER_STORE, stepped.id, stepped).catch(console.warn);
     dispatchChange(TRACKER_EVENT);
   },
 
-  /** Persist a batch (board import / move-to-board) with one event. */
+  /** Persist a batch (board import / move-to-board) with one event. Each
+   *  record steps past its own stored version, not one shared stamp. */
   async putMany(records: TrackerRecord[]): Promise<void> {
     const entries = records.filter((r) => r && typeof r.id === "string" && r.updatedAt);
     if (!entries.length) return;
+    const stepped: TrackerRecord[] = [];
     for (const r of entries) {
-      setCached(TRACKER_STORE, r.id, r);
-      trackerDirty.set(r.id, r.updatedAt);
+      // Cache as we go so a repeated id in one batch steps past the
+      // copy this same batch just wrote.
+      const next = stepTrackerRecord(r);
+      stepped.push(next);
+      setCached(TRACKER_STORE, next.id, next);
+      trackerDirty.set(next.id, next.updatedAt);
     }
-    await idbPutBatch(TRACKER_STORE, entries.map((r) => ({ key: r.id, value: r }))).catch(console.warn);
+    await idbPutBatch(TRACKER_STORE, stepped.map((r) => ({ key: r.id, value: r }))).catch(console.warn);
     dispatchChange(TRACKER_EVENT);
   },
 
@@ -642,8 +671,9 @@ function itemVersion(item: any): number {
  *  millisecond: the deletion resurrects and the edit reverts on the next
  *  pull. Stepping past the replaced version is the rule bookmarks,
  *  video-watch/progress and sessions already apply to their counters;
- *  notes, highlights and folders use it through here. A missing or
- *  non-finite version (a brand-new record) stamps plain now. */
+ *  notes, highlights, folders, qbank progress, flashcard reviews and
+ *  tracker records use it through here. A missing or non-finite version
+ *  (a brand-new record) stamps plain now. */
 function stampPast(version: number | undefined | null): number {
   const v = typeof version === "number" && Number.isFinite(version) ? version : 0;
   return Math.max(Date.now(), v + 1);
@@ -1002,7 +1032,10 @@ export const storage = {
       // an unflagged answer leaves any prior lifetime flag untouched.
       everFlagged: flagged ? existing?.everFlagged ?? Date.now() : existing?.everFlagged,
       dismissed: finalDismissed,
-      timestamp: Date.now(),
+      // Step past the record this answer replaces (see stampPast): merges
+      // rank by `timestamp`, so a plain now loses to a future-stamped
+      // answer — or reset tombstone — from a faster clock.
+      timestamp: stampPast(existing?.timestamp),
       attempts,
       correctCount,
       firstAttemptCorrect: isFirst ? correct : existing?.firstAttemptCorrect,
@@ -1038,7 +1071,9 @@ export const storage = {
       // preserved on unflag so accumulate-mode retakes can still see it.
       everFlagged: flagged ? existing?.everFlagged ?? Date.now() : existing?.everFlagged,
       dismissed: existing?.dismissed ?? false,
-      timestamp: Date.now(),
+      // Step past the replaced record (see stampPast), or an unflag from
+      // a slower clock loses the merge and the flag comes back.
+      timestamp: stampPast(existing?.timestamp),
       attempts: existing?.attempts ?? 0,
       correctCount: existing?.correctCount ?? 0,
       firstAttemptCorrect: existing?.firstAttemptCorrect,
@@ -1069,7 +1104,6 @@ export const storage = {
    * with the user already told it was gone.
    */
   async clearAll(): Promise<void> {
-    const now = Date.now();
     const targetKeys: string[] = [];
     for (const [k, v] of memoryCache) {
       if (k.startsWith("progress:") && !(v as QuestionRecord).deletedAt) {
@@ -1079,7 +1113,10 @@ export const storage = {
     const writes: Promise<unknown>[] = [];
     for (const k of targetKeys) {
       const v = memoryCache.get(k) as QuestionRecord;
-      const record = { ...v, timestamp: now, deletedAt: now };
+      // Each tombstone steps past its own record (see stampPast), not
+      // one shared now a future-stamped answer would outrank.
+      const at = stampPast(v.timestamp);
+      const record = { ...v, timestamp: at, deletedAt: at };
       setCached("progress", k.replace("progress:", ""), record);
       writes.push(idbPut("progress", k.replace("progress:", ""), record));
     }
@@ -2362,8 +2399,14 @@ export const flashcardReview = {
     const record: FlashcardReviewRecord = {
       ease: outcome.ease,
       interval: outcome.interval,
+      // The due date stays anchored to real now: inheriting the stepped
+      // version stamp below would push the card out by the other
+      // device's clock skew on top of its interval.
       dueDate: now + outcome.dueInMinutes * 60_000,
-      lastReviewed: now,
+      // Step past the record this review replaces (see stampPast):
+      // merges rank by `lastReviewed`, so a plain now loses to a
+      // future-stamped review — or reset tombstone — from a faster clock.
+      lastReviewed: stampPast(prev?.lastReviewed),
       reviewCount: (prev?.reviewCount ?? 0) + 1,
       correctCount: rating === "good" || rating === "easy"
         ? (prev?.correctCount ?? 0) + 1
@@ -2393,6 +2436,12 @@ export const flashcardReview = {
    * every other device. The tombstone is rank-ordered by `lastReviewed` (the
    * same rule the deck reset uses), so a replay of the same op reaches the same
    * conclusion on both ends.
+   *
+   * The schedule fields restore verbatim, but `lastReviewed` steps past
+   * the review being undone (see stampPast): the restored record is older
+   * than that review by construction, so a verbatim stamp loses the
+   * merge to any synced copy of the review and the undo silently
+   * reverts on the next pull — no clock skew required.
    */
   revertReview(
     deckUid: string,
@@ -2400,23 +2449,29 @@ export const flashcardReview = {
     previous: FlashcardReviewRecord | null,
   ) {
     const key = flashcardKey(deckUid, cardId);
+    const current = getCached<FlashcardReviewRecord>("flashcardReviews", key);
     if (previous) {
-      setCached("flashcardReviews", key, previous);
-      idbPut("flashcardReviews", key, previous).catch(console.warn);
+      const restored: FlashcardReviewRecord = {
+        ...previous,
+        lastReviewed: stampPast(Math.max(previous.lastReviewed ?? 0, current?.lastReviewed ?? 0)),
+      };
+      setCached("flashcardReviews", key, restored);
+      idbPut("flashcardReviews", key, restored).catch(console.warn);
     } else {
       // Never reviewed before this one: tombstone so a synced delete wins over
       // the review that created the record on another device.
+      const at = stampPast(current?.lastReviewed);
       const tombstone: FlashcardReviewRecord = {
         ease: 0,
         interval: 0,
         dueDate: 0,
-        lastReviewed: Date.now(),
+        lastReviewed: at,
         reviewCount: 0,
         correctCount: 0,
         reps: 0,
         lapses: 0,
         relearnStep: 0,
-        deletedAt: Date.now(),
+        deletedAt: at,
       };
       setCached("flashcardReviews", key, tombstone);
       idbPut("flashcardReviews", key, tombstone).catch(console.warn);
@@ -2464,15 +2519,17 @@ export const flashcardReview = {
     // Tombstone every card's record (even ones never reviewed here) so the
     // reset out-ranks the records other devices still hold. Awaited: the
     // caller's "Deck progress reset" is only true once these writes land.
-    const now = Date.now();
+    // Each tombstone steps past its own card (see stampPast), not one
+    // shared now a future-stamped review would outrank.
     const writes: Promise<unknown>[] = [];
     for (const id of cardIds) {
       const key = flashcardKey(deckUid, id);
       const existing = getCached<FlashcardReviewRecord>("flashcardReviews", key);
       if (existing?.deletedAt) continue;
+      const at = stampPast(existing?.lastReviewed);
       const tombstone: FlashcardReviewRecord = {
-        ease: 0, interval: 0, dueDate: 0, lastReviewed: now, reviewCount: 0, correctCount: 0,
-        reps: 0, lapses: 0, relearnStep: 0, deletedAt: now,
+        ease: 0, interval: 0, dueDate: 0, lastReviewed: at, reviewCount: 0, correctCount: 0,
+        reps: 0, lapses: 0, relearnStep: 0, deletedAt: at,
       };
       setCached("flashcardReviews", key, tombstone);
       writes.push(idbPut("flashcardReviews", key, tombstone));
@@ -2484,13 +2541,14 @@ export const flashcardReview = {
   async clearAll() {
     // Tombstone every record (same semantics as clearDeck) so a full reset
     // propagates to every synced device instead of being resurrected by pulls.
-    const now = Date.now();
+    // Each tombstone steps past its own card (see stampPast).
     const writes: Promise<unknown>[] = [];
     for (const [k, v] of memoryCache) {
       if (k.startsWith("flashcardReviews:") && !(v as FlashcardReviewRecord).deletedAt) {
+        const at = stampPast((v as FlashcardReviewRecord).lastReviewed);
         const tombstone: FlashcardReviewRecord = {
-          ease: 0, interval: 0, dueDate: 0, lastReviewed: now, reviewCount: 0, correctCount: 0,
-          reps: 0, lapses: 0, relearnStep: 0, deletedAt: now,
+          ease: 0, interval: 0, dueDate: 0, lastReviewed: at, reviewCount: 0, correctCount: 0,
+          reps: 0, lapses: 0, relearnStep: 0, deletedAt: at,
         };
         setCached("flashcardReviews", k.replace("flashcardReviews:", ""), tombstone);
         writes.push(idbPut("flashcardReviews", k.replace("flashcardReviews:", ""), tombstone));

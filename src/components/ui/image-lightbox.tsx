@@ -22,7 +22,7 @@ interface ImageLightboxProps {
  *         button clears the notch / home indicator.
  */
 export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
-  const { lang } = useI18n();
+  const { lang, t } = useI18n();
   const [scale, setScale] = React.useState(1);
   const [offset, setOffset] = React.useState({ x: 0, y: 0 });
 
@@ -212,9 +212,9 @@ export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
         <span>{formatPercent(lang, Math.round(scale * 100))}</span>
         <span className="text-white/30 hidden sm:inline">|</span>
         <span className="text-white/50 hidden sm:inline">
-          Scroll to zoom · Drag to pan · Double-click to reset
+          {t("lightbox.hintDesktop")}
         </span>
-        <span className="text-white/50 sm:hidden">Pinch to zoom · double-tap to reset</span>
+        <span className="text-white/50 sm:hidden">{t("lightbox.hintTouch")}</span>
       </div>
 
       {/* Close button — top-end, safe-area aware, larger on touch */}
@@ -225,7 +225,7 @@ export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
           right: "max(env(safe-area-inset-right, 0px), 1rem)",
         }}
         onClick={(e) => { e.stopPropagation(); onClose(); }}
-        aria-label="Close lightbox"
+        aria-label={t("common.close")}
       >
         <X className="size-5" />
       </button>
@@ -242,21 +242,21 @@ export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
         <button
           onClick={(e) => { e.stopPropagation(); zoomOut(); }}
           className="size-10 sm:size-9 flex items-center justify-center rounded-full bg-white/10 text-white/90 hover:bg-white/20 transition-colors osler-touch-target"
-          aria-label="Zoom out"
+          aria-label={t("library.zoomOut")}
         >
           <ZoomOut className="size-4" />
         </button>
         <button
           onClick={(e) => { e.stopPropagation(); resetZoom(); }}
           className="px-3 h-10 sm:h-9 flex items-center justify-center rounded-full bg-white/10 text-white/90 hover:bg-white/20 transition-colors text-xs font-medium tabular-nums osler-touch-target"
-          aria-label="Reset zoom"
+          aria-label={t("library.zoomReset")}
         >
           {formatPercent(lang, Math.round(scale * 100))}
         </button>
         <button
           onClick={(e) => { e.stopPropagation(); zoomIn(); }}
           className="size-10 sm:size-9 flex items-center justify-center rounded-full bg-white/10 text-white/90 hover:bg-white/20 transition-colors osler-touch-target"
-          aria-label="Zoom in"
+          aria-label={t("library.zoomIn")}
         >
           <ZoomIn className="size-4" />
         </button>

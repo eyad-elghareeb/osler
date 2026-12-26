@@ -10,6 +10,7 @@
 // takes the provider's own model name and only the provider key.
 
 import type { ChatRequest, GatewayConfig } from "./contract.ts";
+import { validGatewayBaseUrl } from "../../worker/src/webhook-url.ts";
 import { clampMaxTokens, type ModelEntry } from "./catalog.ts";
 
 export const DEFAULT_GATEWAY_BASE = "https://gateway.ai.cloudflare.com";
@@ -36,7 +37,18 @@ export class ProviderUnsupported extends Error {
 
 function gatewayBase(gateway: GatewayConfig): string {
   const base = (gateway.baseUrl || DEFAULT_GATEWAY_BASE).replace(/\/+$/, "");
-  return `${base}/v1/${gateway.accountId}/${gateway.id}`;
+  // The payer's provider key and the gateway token ride to this host, so
+  // the seam that sends them vets the base itself — the same rule the
+  // /decisions seam enforces (r22) and the main worker enforces at config
+  // write. A caller that skips the write-side check must not be able to
+  // aim those keys at a private address or a userinfo-disguised host.
+  if (!validGatewayBaseUrl(base).ok) {
+    throw new ProviderUnsupported("gateway", "gateway base must be a public https URL without credentials");
+  }
+  // accountId/id are single path segments: encoded, a stored value like
+  // "../../evil" or "g?x=1" stays a (nonexistent) gateway name instead of
+  // traversing to another path on the gateway host with the keys attached.
+  return `${base}/v1/${encodeURIComponent(gateway.accountId)}/${encodeURIComponent(gateway.id)}`;
 }
 
 /** Build the upstream request. The body is the caller's, with three fields

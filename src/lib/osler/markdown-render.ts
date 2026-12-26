@@ -296,6 +296,50 @@ function schemaFor(base: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
+/** Declarations an authored table cell may not carry: anything that moves
+ *  the cell over the page or loads a resource. The sanitizer permits the
+ *  `style` attribute on th/td (authored shading/alignment) but never judges
+ *  its values, so `position:fixed;inset:0;z-index:9999` pinned a cell over
+ *  the whole question and `background:url(…)` phoned home on render — the
+ *  same banned set the mermaid scrubber enforces (mermaid-frame.ts). */
+const BANNED_CELL_CSS_PROPS = new Set([
+  "position", "inset", "top", "left", "right", "bottom", "z-index",
+  "behavior", "-moz-binding",
+]);
+
+function scrubCellStyle(css: string): string {
+  return css
+    .split(";")
+    .filter((decl) => {
+      const colon = decl.indexOf(":");
+      if (colon < 0) return decl.trim() === "";
+      const prop = decl.slice(0, colon).trim().toLowerCase();
+      const value = decl.slice(colon + 1);
+      if (BANNED_CELL_CSS_PROPS.has(prop)) return false;
+      return !/url\s*\(/i.test(value)
+        && !/expression\s*\(|javascript:|-moz-binding/i.test(value);
+    })
+    .join(";");
+}
+
+/** Rehype plugin: scrub th/td `style` values after sanitization. Runs on
+ *  the sanitized tree, so it only ever sees the attributes the schema
+ *  already allowed; a style left empty is removed outright. */
+function cellStyleScrubber() {
+  const visit = (node: { type?: string; tagName?: string; properties?: Record<string, unknown>; children?: unknown[] }) => {
+    if (node.type === "element" && (node.tagName === "th" || node.tagName === "td")) {
+      const style = node.properties?.style;
+      if (typeof style === "string") {
+        const scrubbed = scrubCellStyle(style);
+        if (scrubbed.trim()) node.properties!.style = scrubbed;
+        else delete node.properties!.style;
+      }
+    }
+    for (const child of node.children ?? []) visit(child as never);
+  };
+  return (tree: unknown) => visit(tree as never);
+}
+
 /**
  * Bounded cache. A session touches maybe dozens of distinct question stems, and
  * an unbounded map would retain every string ever rendered — on a device that
@@ -390,7 +434,8 @@ export async function renderFullMarkdown(
     chain = chain
       .use(p.remarkRehype as never, { allowDangerousHtml: true })
       .use(p.rehypeRaw as never)
-      .use(p.rehypeSanitize as never, schemaFor(p.defaultSchema));
+      .use(p.rehypeSanitize as never, schemaFor(p.defaultSchema))
+      .use(cellStyleScrubber as never);
     if (math) chain = chain.use(texRenderer as never, { katex: math.katex });
     const file = await chain
       // Raw nodes at this point are only texRenderer's KaTeX output (rehype-raw

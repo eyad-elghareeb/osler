@@ -40,6 +40,8 @@ export const ar = {
     "common.next": "التالي",
     "common.previous": "السابق",
     "common.close": "إغلاق",
+    "lightbox.hintDesktop": "مرّر للتكبير · اسحب للتحريك · انقر مرتين للإعادة",
+    "lightbox.hintTouch": "قرّب إصبعيك للتكبير · انقر مرتين للإعادة",
     "common.expand": "توسيع",
     "common.collapse": "طي",
     "common.confirm": "تأكيد",

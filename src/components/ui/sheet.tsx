@@ -5,6 +5,7 @@ import * as SheetPrimitive from "@radix-ui/react-dialog"
 import { XIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { useI18n } from "@/components/osler/i18n-provider"
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
   return <SheetPrimitive.Root data-slot="sheet" {...props} />
@@ -60,6 +61,7 @@ function SheetContent({
   /** Extra classes for the scrim — e.g. a z-index above a host modal. */
   overlayClassName?: string
 }) {
+  const { t } = useI18n()
   return (
     <SheetPortal>
       <SheetOverlay className={overlayClassName} />
@@ -89,7 +91,7 @@ function SheetContent({
         {children}
         <SheetPrimitive.Close className="osler-sheet-close ring-offset-background focus-visible:ring-ring data-[state=open]:bg-secondary absolute top-4 end-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus-visible:ring-2 focus-visible:ring-offset-2 focus:outline-hidden disabled:pointer-events-none">
           <XIcon className="size-4" />
-          <span className="sr-only">Close</span>
+          <span className="sr-only">{t("common.close")}</span>
         </SheetPrimitive.Close>
       </SheetPrimitive.Content>
     </SheetPortal>
