@@ -55,11 +55,13 @@ if (columns.length === 2 && !/\blg:sticky\b/.test(columns[0])) {
   );
 }
 
-// The action bar floats clear of the page edge; flush at bottom-0 it sat
-// over the Structure card and hid the label underneath it.
-if (!/\bsticky bottom-3\b/.test(src)) {
+// The action bar is pinned clear of the page edge and the mobile tab bar;
+// flush at bottom-0 it sat over the Structure card and hid the label
+// underneath it. It is a fixed bar now, measured by usePinnedBottomBar so
+// the page reserves exactly its height.
+if (!/usePinnedBottomBar/.test(src) || !/\bfixed inset-x-0 bottom-\[calc\(/.test(src)) {
   failures.push(
-    "advanced-export.tsx action bar is not sticky bottom-3 — flush with the page edge it covers the option labels it scrolls over",
+    "advanced-export.tsx action bar is not the pinned fixed bar — flush with the page edge it covers the option labels it scrolls over",
   );
 }
 
