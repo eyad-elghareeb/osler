@@ -262,6 +262,19 @@ export function UWorldQuizView(props: Props) {
   const isTutor = session.mode === "tutor";
   const isExam = !!session.examAttempt && !session.isReview;
   const toolsBanned = (!!session.examAttempt || session.mode === "timed") && !session.isReview;
+  // A session swap (tutor → timed/exam) reuses this component, so a notes or
+  // assistant window opened in tutor mode would otherwise stay registered in
+  // the window manager while render-gated away: win.anyOpen would keep the
+  // keyboard handler early-returning for the whole timed block, with no
+  // visible window to close, and the surface would spontaneously reopen in
+  // review. Force-close on ban, state and registry together.
+  React.useEffect(() => {
+    if (!toolsBanned) return;
+    setNotesOpen(false);
+    setAssistantOpen(false);
+    win.setWindowOpen("notes", false);
+    win.setWindowOpen("assistant", false);
+  }, [toolsBanned, win.setWindowOpen]);
   // The exam-pause lock covers the whole session with one Resume button; keep
   // the keyboard in it instead of letting Tab reach the question behind.
   const pauseRef = useModalFocus<HTMLDivElement>(Boolean(session.examPaused) && !isExam);

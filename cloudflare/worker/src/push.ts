@@ -528,14 +528,27 @@ async function recipientPage(
   limit: number,
 ): Promise<(PushSubscriptionRow & { language: string | null })[] | null> {
   if (event.user_id) {
-    const page = await env.DB.prepare(
+    // Targeted events still honour a cohort restriction when one is set, and
+    // the users join drops orphaned subscription/preference rows whose
+    // account is gone — the branch exists only to drive from the user index
+    // instead of scanning every subscription per reminder.
+    const query = (membership: boolean) => env.DB.prepare(
       `SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, p.language FROM push_subscriptions s
        JOIN push_preferences p ON p.user_id = s.user_id
          AND (CASE WHEN ? = 'review' THEN p.review_enabled ELSE p.content_enabled END) = 1
+       JOIN users u ON u.id = s.user_id
        WHERE s.user_id = ? AND s.id > ?
+         AND (? IS NULL OR u.cohort_id = ?${membership ? `
+          OR EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = u.id AND uc.cohort_id = ? AND uc.left_at IS NULL)` : ""})
        ORDER BY s.id LIMIT ?`,
-    ).bind(event.kind, event.user_id, cursor, limit)
-      .all<PushSubscriptionRow & { language: string | null }>().catch(() => null);
+    );
+    const binds = (membership: boolean) => membership
+      ? [event.kind, event.user_id, cursor, event.cohort_id, event.cohort_id, event.cohort_id, limit]
+      : [event.kind, event.user_id, cursor, event.cohort_id, event.cohort_id, limit];
+    const page = await query(true).bind(...binds(true))
+      .all<PushSubscriptionRow & { language: string | null }>()
+      .catch(() => query(false).bind(...binds(false))
+        .all<PushSubscriptionRow & { language: string | null }>().catch(() => null));
     return page ? page.results ?? [] : null;
   }
   const query = (membership: boolean) => env.DB.prepare(
@@ -544,14 +557,13 @@ async function recipientPage(
        AND (CASE WHEN ? = 'review' THEN p.review_enabled ELSE p.content_enabled END) = 1
      JOIN users u ON u.id = s.user_id
      WHERE s.id > ?
-       AND (? IS NULL OR s.user_id = ?)
        AND (? IS NULL OR u.cohort_id = ?${membership ? `
         OR EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = u.id AND uc.cohort_id = ? AND uc.left_at IS NULL)` : ""})
      ORDER BY s.id LIMIT ?`,
   );
   const binds = (membership: boolean) => membership
-    ? [event.kind, cursor, event.user_id, event.user_id, event.cohort_id, event.cohort_id, event.cohort_id, limit]
-    : [event.kind, cursor, event.user_id, event.user_id, event.cohort_id, event.cohort_id, limit];
+    ? [event.kind, cursor, event.cohort_id, event.cohort_id, event.cohort_id, limit]
+    : [event.kind, cursor, event.cohort_id, event.cohort_id, limit];
   const page = await query(true).bind(...binds(true))
     .all<PushSubscriptionRow & { language: string | null }>()
     .catch(() => query(false).bind(...binds(false))

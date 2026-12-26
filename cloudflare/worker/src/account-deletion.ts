@@ -192,7 +192,9 @@ export function accountDeletionResidue(input: {
   residue.thisRecord =
     "This intent row and its detail are retained on purpose: they are the answer to \"who deleted this account\" and are the only copy that survives the actor's own deletion.";
   residue.telemetry =
-    "Analytics and telemetry rows already written are retained under their own retention window; they carry no address or username.";
+    "Analytics and telemetry rows already written are retained under their own retention window; they carry no address or username. Per-user AI usage counters (daily_counters rows named for this user id) are among them and keep counting toward instance spend caps until the 90-day prune.";
+  residue.inviteUses =
+    "invite_uses rows naming this user id are retained on purpose (migration 0028): the invite still spent a use, and the row carries no name or address.";
   residue.cohortEntitlements =
     "Grants held by the user's COHORT are not touched: they belong to the cohort, not to the student, so deleting one student neither revokes them nor is a leftover of this deletion. Only this user's own (subject_type = 'user') grants were removed.";
   residue.examAttempts = input.examDatabaseBound
