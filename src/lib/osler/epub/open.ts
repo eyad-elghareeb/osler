@@ -19,6 +19,8 @@ import { chaptersFromNav, chaptersFromSpine } from "./manifest";
 import { installRemoteResourceBlock } from "./remote";
 import { EPUB_CHAPTERS_TIMEOUT_MS, EPUB_COVER_TIMEOUT_MS, EPUB_ENGINE_TIMEOUT_MS, EPUB_READY_TIMEOUT_MS, EPUB_RTL_LANGS } from "./tokens";
 import { EpubOpenError, type EpubMetadata, type EpubTocEntry, type OpenEpubBook } from "./types";
+import { contentRequestHeaders, ensureGuestCredential } from "../guest-credential";
+import { ensureMediaToken, withMediaToken } from "../media-token";
 
 function readingDir(language: string): "ltr" | "rtl" {
   const primary = language.trim().toLowerCase().split(/[-_]/)[0];
@@ -294,9 +296,23 @@ export async function fetchEpubArchive(
   signal?: AbortSignal,
   onProgress?: (progress: EpubDownloadProgress) => void,
 ): Promise<Blob> {
+  // Same credential dance as every other content fetch (content.ts): the
+  // shell's fileUrl was built at render time, so its media token may be
+  // absent (signed-in tab, none minted yet) or expired (15-minute TTL, the
+  // shell is cached for the session). A bare fetch of that URL 401s on a
+  // cloud instance and read as "the book couldn't be downloaded" — mint
+  // first, present the session/guest headers, and retry once on 401 with
+  // fresh credentials.
+  await ensureMediaToken();
+  const attempt = () => fetch(withMediaToken(url), { signal, headers: contentRequestHeaders() });
   let res: Response;
   try {
-    res = await fetch(url, { signal });
+    res = await attempt();
+    if (res.status === 401) {
+      await ensureGuestCredential(true);
+      await ensureMediaToken(true);
+      res = await attempt();
+    }
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
     throw new EpubOpenError("network", "the book request failed");

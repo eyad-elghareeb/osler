@@ -584,12 +584,12 @@
        floating capsule's height + the gap under it + breathing room. */
     padding-bottom: calc(min(env(safe-area-inset-bottom, 0px), 2.5rem) + 4.75rem);
   }
-  /* Admin has no mobile tab bar, but it has the floating assistant pill
-     (44px + its 16px margin) resting over the bottom corner at every
-     width. Reserve its space here instead of the tab bar's, so the last
-     card can scroll fully clear of the pill rather than ending under it. */
+  /* Admin now has the same floating capsule as the student app, and the
+     assistant pill floats ABOVE it (pinned-bottom + 16px margin + 44px
+     pill). Reserve capsule (4rem incl. gap) + margin + pill + breathing
+     room so the last card can scroll fully clear of both. */
   .admin-shell .osler-page {
-    padding-bottom: calc(min(env(safe-area-inset-bottom, 0px), 2.5rem) + 4.75rem);
+    padding-bottom: calc(min(env(safe-area-inset-bottom, 0px), 2.5rem) + 8.25rem);
   }
   /* Settings carries its tab-bar reserve as padding on the CONTENT, not on
      the scroller: iOS Safari ignores padding-bottom on an overflow:auto
@@ -602,10 +602,14 @@
     padding-bottom: 0;
   }
 }
-/* The same assistant-pill reserve above the mobile breakpoint: the pill
-   floats over admin pages at desktop widths too. */
-.admin-shell .osler-page {
-  padding-bottom: calc(min(env(safe-area-inset-bottom, 0px), 2.5rem) + 4.75rem);
+/* The assistant-pill reserve above the mobile breakpoint, where there is
+   no capsule under it: the pill floats over admin pages at desktop
+   widths too. Scoped to min-width so it cannot override the taller
+   mobile reserve above (same specificity, later in the file). */
+@media (min-width: 768px) {
+  .admin-shell .osler-page {
+    padding-bottom: calc(min(env(safe-area-inset-bottom, 0px), 2.5rem) + 4.75rem);
+  }
 }
 .osler-page.osler-tabbar-pad::after,
 .osler-page .osler-tabbar-pad::after {

@@ -58,3 +58,20 @@ let invalid=false; try { await fetchEpubArchive("https://example.test/bad.epub")
 if(!invalid) failures.push("non-ZIP body did not fail fast as invalid");
 if(failures.length){ for(const f of failures) console.error("FAIL: "+f); process.exit(1); }
 console.log("PASS: legacy data-URI decoded; invalid body fails fast");
+
+// Stale/absent media token on the shell URL: first fetch 401s, the reader
+// must mint fresh credentials and retry once instead of reporting the book
+// as undownloadable (Ophthalmology Lecture Notes on TEST, 2026-12-26).
+let attempts = 0;
+globalThis.fetch = (async () => {
+  attempts += 1;
+  return attempts === 1
+    ? new Response("unauthorized", { status: 401 })
+    : new Response(zipBytes, { status: 200 });
+}) as unknown as typeof fetch;
+const retried = await fetchEpubArchive("https://example.test/stale-token.epub");
+if (attempts !== 2 || retried.size !== zipBytes.length) {
+  console.error(`FAIL: 401 was not retried once (attempts=${attempts})`);
+  process.exit(1);
+}
+console.log("PASS: 401 retried once with fresh credentials");

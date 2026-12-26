@@ -29,6 +29,7 @@ import { SegmentedControl, SectionHeading } from "@/components/osler/ui-primitiv
 import { haptic } from "@/lib/osler/native";
 import { rovingKeyDown } from "@/lib/osler/roving-focus";
 import { useToast } from "@/hooks/use-toast";
+import { usePinnedBottomBar } from "@/hooks/use-pinned-bottom-bar";
 import { ensureUiLang } from "@/lib/osler/i18n";
 import {
   buildPart,
@@ -101,6 +102,10 @@ function ScrollSegment<T extends string>({
 export function AdvancedExport() {
   const { t } = useI18n();
   const { toast } = useToast();
+  const actionBarRef = React.useRef<HTMLDivElement | null>(null);
+  // The bar owns the bottom edge; floating surfaces (assistant pill) rest
+  // above it instead of covering the Generate button.
+  usePinnedBottomBar(actionBarRef);
 
   // ── Selection state ──
   const [format, setFormat] = React.useState<ExportFormat>("pdf");
@@ -326,7 +331,7 @@ export function AdvancedExport() {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 pb-28 md:pb-24">
       {/* Format tabs — the selection and the tag filter are shared by both. */}
       <div role="tablist" aria-label={t("admin.export.format")} onKeyDown={rovingKeyDown('[role="tab"]')} className="flex gap-1 border-b border-border">
         {tabButton("pdf", t("admin.export.format.pdf"), FileText)}
@@ -684,11 +689,16 @@ export function AdvancedExport() {
       </div>
 
       {/* ── Action bar ──
-          Floating clear of the page edge (bottom-3, not bottom-0) with a
-          translucent backdrop, so it reads as a dock over the options
-          instead of a card swallowing the label it happens to cover. */}
-      <div className="osler-card--default safe-pb sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-3 bg-card/90 py-3 shadow-e2 backdrop-blur">
-        <div className="text-sm">
+          Pinned flush to the bottom of the page (Eyad, 2026-12-26: not a
+          floating card). Fixed to the content column: past the sidebar on
+          md+, above the mobile capsule on phones. Registered as a pinned
+          bottom bar so the assistant pill floats above it. */}
+      <div
+        ref={actionBarRef}
+        className="fixed inset-x-0 bottom-[calc(min(env(safe-area-inset-bottom,0px),2.5rem)+4rem)] z-40 border-y border-border bg-card/95 backdrop-blur md:start-[var(--admin-sidebar-w,240px)] md:bottom-0 md:border-b-0"
+      >
+        <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 md:px-6 lg:px-8">
+        <div className="min-w-0 text-sm">
           {parts.length === 0 ? (
             <span className="text-muted-foreground">{t("admin.export.nothingSelected")}</span>
           ) : (
@@ -712,6 +722,7 @@ export function AdvancedExport() {
               ? t("admin.export.action.pdf")
               : t("admin.export.action.csv")}
         </Button>
+        </div>
       </div>
     </div>
   );

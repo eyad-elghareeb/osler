@@ -20,7 +20,7 @@ function makeEnv(existingId: string | null, throwOnUpdate = false, existingEmail
   const prepare = (sql: string) => ({
     bind: (...args: any[]) => ({
       async run() {
-        if (sql.startsWith("INSERT")) rows.set(String(args[0]), { id: String(args[0]), email: String(args[3]), usedAt: null });
+        if (sql.startsWith("INSERT")) { rows.set(String(args[0]), { id: String(args[0]), email: String(args[3]), usedAt: null }); return { meta: { changes: 1 } }; }
         else if (sql.startsWith("DELETE")) rows.delete(String(args[0]));
         else if (sql.startsWith("UPDATE")) {
           if (throwOnUpdate) throw new Error("revoke failed");

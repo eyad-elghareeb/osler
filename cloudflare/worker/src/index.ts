@@ -744,8 +744,12 @@ export async function issueVerifyEmail(env: Env, userId: string, email: string, 
     if (existing && Number(existing.created_at) > now() - EMAIL_RESEND_COOLDOWN_MS) return true;
     const token = `${id()}${id()}`; const expiresAt = now() + RESET_TTL_MS;
     const newId = id();
+    const tokenHash = await sha256(token);
+    const inserted = await insertUnlessDeleting((guard) => env.DB.prepare(
+      `INSERT INTO email_verify_tokens (id, user_id, token_hash, email, expires_at, created_at) SELECT ?, ?, ?, ?, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`,
+    ).bind(...(guard ? [newId, userId, tokenHash, address, expiresAt, now(), userId] : [newId, userId, tokenHash, address, expiresAt, now()])).run());
+    if (!inserted) return false;
     issuedTokenId = newId;
-    await env.DB.prepare("INSERT INTO email_verify_tokens (id, user_id, token_hash, email, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(newId, userId, await sha256(token), address, expiresAt, now()).run();
     const link = `${env.APP_ORIGIN.replace(/\/$/, "")}/?verify=${encodeURIComponent(token)}`;
     const { html, text } = verifyEmail(link);
     const sent = await sendEmail(emailEnv(env), env.DB, { to: address, subject: "Verify your Osler email address", text, html });
@@ -818,7 +822,7 @@ async function issueSession(user: UserRow, env: Env, userAgent?: string | null) 
   const insertCapped = (guard: boolean) => env.DB.prepare(`
     INSERT INTO sessions (id, user_id, active_cohort_id, token_hash, expires_at, created_at, user_agent, last_seen_at)
     SELECT ?, ?, ?, ?, ?, ?, ?, ?
-    WHERE (SELECT COUNT(*) FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?) < ?${"${guard ? deletionGuard('?') : ''}"}
+    WHERE (SELECT COUNT(*) FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?) < ?${guard ? deletionGuard("?") : ""}
   `).bind(...(guard
     ? [sessionId, user.id, scope.cohortId, tokenHash, expiresAt, now(), ua, now(), user.id, now(), MAX_SESSIONS_PER_USER, user.id]
     : [sessionId, user.id, scope.cohortId, tokenHash, expiresAt, now(), ua, now(), user.id, now(), MAX_SESSIONS_PER_USER])).run();
@@ -834,9 +838,9 @@ async function issueSession(user: UserRow, env: Env, userAgent?: string | null) 
     // Eviction is guarded too: a deletion-refused login must not revoke a
     // live session on its way to being refused.
     const evictBatch = (guard: boolean) => env.DB.batch([
-      env.DB.prepare(`UPDATE sessions SET revoked_at = ? WHERE id IN (SELECT id FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at ASC LIMIT 1)${"${guard ? deletionGuard('?') : ''}"}`)
+      env.DB.prepare(`UPDATE sessions SET revoked_at = ? WHERE id IN (SELECT id FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at ASC LIMIT 1)${guard ? deletionGuard("?") : ""}`)
         .bind(...(guard ? [now(), user.id, now(), user.id] : [now(), user.id, now()])),
-      env.DB.prepare(`INSERT INTO sessions (id, user_id, active_cohort_id, token_hash, expires_at, created_at, user_agent, last_seen_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE 1 = 1${"${guard ? deletionGuard('?') : ''}"}`)
+      env.DB.prepare(`INSERT INTO sessions (id, user_id, active_cohort_id, token_hash, expires_at, created_at, user_agent, last_seen_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE 1 = 1${guard ? deletionGuard("?") : ""}`)
         .bind(...(guard ? [sessionId, user.id, scope.cohortId, tokenHash, expiresAt, now(), ua, now(), user.id] : [sessionId, user.id, scope.cohortId, tokenHash, expiresAt, now(), ua, now()])),
     ]);
     let evictResults;
@@ -935,12 +939,12 @@ async function issueRefreshToken(env: Env, userId: string, sessionId: string | n
   const mintBatch = (guard: boolean) => {
     const batch = [];
     for (let i = 0; i < overflow; i++) {
-      batch.push(env.DB.prepare(`UPDATE refresh_tokens SET revoked_at = ? WHERE id = ?${"${guard ? deletionGuard('?') : ''}"}`)
+      batch.push(env.DB.prepare(`UPDATE refresh_tokens SET revoked_at = ? WHERE id = ?${guard ? deletionGuard("?") : ""}`)
         .bind(...(guard ? [now(), rows[i].id, userId] : [now(), rows[i].id])));
     }
     batch.push(
       env.DB.prepare(
-        `INSERT INTO refresh_tokens (id, user_id, token_hash, session_id, expires_at, created_at, revoked_at, user_agent, last_used_at) SELECT ?, ?, ?, ?, ?, ?, NULL, ?, ? WHERE 1 = 1${"${guard ? deletionGuard('?') : ''}"}`
+        `INSERT INTO refresh_tokens (id, user_id, token_hash, session_id, expires_at, created_at, revoked_at, user_agent, last_used_at) SELECT ?, ?, ?, ?, ?, ?, NULL, ?, ? WHERE 1 = 1${guard ? deletionGuard("?") : ""}`
       ).bind(...(guard
         ? [id(), userId, tokenHash, sessionId, refreshExpiresAt, now(), ua, now(), userId]
         : [id(), userId, tokenHash, sessionId, refreshExpiresAt, now(), ua, now()]))
@@ -997,7 +1001,7 @@ async function rotateViaRefreshToken(refreshToken: string, env: Env, userAgent?:
   // (the driver's object keeps only one), which would revoke nothing and
   // 401 every rotation. Caught by the local lifecycle test.
   const rotateLookup = (guard: boolean) => env.DB.prepare(
-    `SELECT rt.id AS token_id, u.* FROM refresh_tokens rt JOIN users u ON u.id = rt.user_id WHERE rt.token_hash = ? AND rt.revoked_at IS NULL AND rt.expires_at > ? AND rt.last_used_at > ?${"${guard ? deletionGuard('u.id') : ''}"}`
+    `SELECT rt.id AS token_id, u.* FROM refresh_tokens rt JOIN users u ON u.id = rt.user_id WHERE rt.token_hash = ? AND rt.revoked_at IS NULL AND rt.expires_at > ? AND rt.last_used_at > ?${guard ? deletionGuard("u.id") : ""}`
   ).bind(refreshHash, now(), now() - REFRESH_TOKEN_TTL_MS).first<Record<string, unknown> & { token_id: string }>();
   const refreshHash = await sha256(refreshToken);
   let row;
@@ -2755,14 +2759,17 @@ export default {
             // link already in the inbox stays valid instead of being
             // invalidated by a mail-bomb, and provider quota is not spent.
             // The response below is the same {ok:true} either way.
-            const inserted = await env.DB.prepare(
+            const resetHash = await sha256(token);
+            const inserted = await insertUnlessDeleting((guard) => env.DB.prepare(
               `INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at, created_at)
                SELECT ?, ?, ?, ?, ?
                WHERE NOT EXISTS (
                  SELECT 1 FROM password_reset_tokens WHERE user_id = ? AND created_at > ?
-               )`,
-            ).bind(tokenId, user.id, await sha256(token), expiresAt, now(), user.id, now() - EMAIL_RESEND_COOLDOWN_MS).run();
-            if ((inserted.meta?.rows_written ?? 0) >= 1) {
+               )${guard ? deletionGuardSql("?") : ""}`,
+            ).bind(...(guard
+              ? [tokenId, user.id, resetHash, expiresAt, now(), user.id, now() - EMAIL_RESEND_COOLDOWN_MS, user.id]
+              : [tokenId, user.id, resetHash, expiresAt, now(), user.id, now() - EMAIL_RESEND_COOLDOWN_MS])).run());
+            if (inserted) {
               const link = `${env.APP_ORIGIN.replace(/\/$/, "")}/?reset=${encodeURIComponent(token)}`;
               try {
                 const { html, text } = passwordResetEmail(link);
@@ -4289,10 +4296,19 @@ export default {
           const token = `${id()}${id()}`; const expiresAt = now() + RESET_TTL_MS;
           // Same single-active-link invariant as the unauthenticated request:
           // a fresh link revokes earlier outstanding ones.
-          await env.DB.batch([
+          const resetHash = await sha256(token);
+          const mintReset = (guard: boolean) => env.DB.batch([
             env.DB.prepare("UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL").bind(now(), session.user.id),
-            env.DB.prepare("INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)").bind(id(), session.user.id, await sha256(token), expiresAt, now()),
+            env.DB.prepare(
+              `INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at, created_at) SELECT ?, ?, ?, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`,
+            ).bind(...(guard
+              ? [id(), session.user.id, resetHash, expiresAt, now(), session.user.id]
+              : [id(), session.user.id, resetHash, expiresAt, now()])),
           ]);
+          let mintResults;
+          try { mintResults = await mintReset(true); }
+          catch (error) { if (!deletionTableMissing(error)) throw error; mintResults = await mintReset(false); }
+          if (Number((mintResults[1] as any)?.meta?.changes ?? 0) === 0) return json({ ok: true }, 200, origin, log);
           const link = `${env.APP_ORIGIN.replace(/\/$/, "")}/?reset=${encodeURIComponent(token)}`;
           try {
             const { html, text } = passwordResetEmail(link);

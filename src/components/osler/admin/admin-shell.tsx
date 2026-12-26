@@ -80,6 +80,14 @@ export function AdminShell({ children }: AdminShellProps) {
 function AdminShellInner({ children }: AdminShellProps) {
   const { t, rtl } = useI18n();
   const bindings = useShortcutBindings();
+  const paletteBinding = bindings["admin.palette"] ?? "";
+  const paletteKeyLabel = describeBinding(paletteBinding, {
+    then: t("settings.shortcuts.then"),
+    disabled: t("settings.shortcuts.disabled"),
+  });
+  const searchLabel = paletteBinding.trim()
+    ? t("admin.search.shortcut", { key: paletteKeyLabel })
+    : t("admin.search.title");
   const router = useRouter();
   const pathname = usePathname();
   const { settings, update, theme, toggleTheme } = useAdminSettings();
@@ -316,6 +324,8 @@ function AdminShellInner({ children }: AdminShellProps) {
         "admin-shell osler-shell-height h-screen supports-[height:100dvh]:h-[100dvh] flex flex-col bg-background overflow-hidden",
         rtl && "rtl",
       )}
+      // Bottom-pinned page bars (export) offset past the sidebar by this.
+      style={{ "--admin-sidebar-w": sidebarCollapsed ? "56px" : "240px" } as React.CSSProperties}
     >
       {/* Top bar — opaque like the main AppShell header. The previous
           translucent + backdrop-blur recipe forced a full-screen blur pass
@@ -327,7 +337,7 @@ function AdminShellInner({ children }: AdminShellProps) {
           bar's top-right corner, so .osler-wco-bar makes the strip
           draggable and .osler-titlebar-safe-x reserves the controls
           column (JS-measured, env fallback). */}
-      <header className="osler-wco-bar z-40 shrink-0 h-[calc(3.5rem+var(--osler-top-inset,0px))] border-b border-border bg-background osler-titlebar-pt">
+      <header className="osler-wco-bar z-40 shrink-0 h-[calc(3rem+var(--osler-top-inset,0px))] border-b border-border bg-background osler-titlebar-pt">
         {/* Single carrier of .osler-titlebar-safe-x: its !important
             padding-inline-end REPLACES this row's own inline-end padding
             (ps/pe split below), reserving the controls column exactly
@@ -399,14 +409,14 @@ function AdminShellInner({ children }: AdminShellProps) {
               haptic("selection");
               setPaletteOpen(true);
             }}
-            aria-label={t("admin.search.shortcut", { key: describeBinding(bindings["admin.palette"] ?? "") })}
-            title={t("admin.search.shortcut", { key: describeBinding(bindings["admin.palette"] ?? "") })}
-            className="flex size-11 shrink-0 items-center justify-center gap-2 rounded-md text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground active:bg-muted sm:h-10 sm:w-56 sm:justify-start sm:border sm:border-border sm:bg-muted/40 sm:px-3 lg:w-72"
+            aria-label={searchLabel}
+            title={searchLabel}
+            className="flex size-11 shrink-0 items-center justify-center gap-2 rounded-md text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground active:bg-muted lg:h-10 lg:w-64 lg:justify-start lg:border lg:border-border lg:bg-muted/40 lg:px-3 xl:w-72"
           >
             <Search className="size-[1.125rem] shrink-0" />
-            <span className="hidden min-w-0 flex-1 truncate text-start text-sm sm:block">{t("common.search")}</span>
-            <kbd className="hidden shrink-0 rounded border border-border bg-background px-1.5 py-0.5 text-2xs font-medium text-muted-foreground lg:block">
-              {describeBinding(bindings["admin.palette"] ?? "")}
+            <span className="hidden min-w-0 flex-1 truncate text-start text-sm lg:block">{t("common.search")}</span>
+            <kbd className="hidden shrink-0 rounded border border-border bg-background px-1.5 py-0.5 text-2xs font-medium text-muted-foreground xl:block">
+              {paletteKeyLabel}
             </kbd>
           </button>
 
@@ -495,10 +505,8 @@ function AdminShellInner({ children }: AdminShellProps) {
       </header>
 
       <div className="flex flex-1 min-h-0 overflow-hidden">
-        {/* Desktop sidebar. Reads as a distinct plane from the content well
-            rather than a translucent card floating over the page: `bg-muted`
-            gives a real surface difference in every theme, where `bg-card/60`
-            only tinted whatever happened to be behind it. */}
+        {/* Desktop sidebar, flush with the content plane like the main
+            site: same background, separated by the hairline border only. */}
         <aside
           style={{
             transitionDuration: `${MOTION_DURATION.quick * 1000}ms`,
@@ -527,7 +535,7 @@ function AdminShellInner({ children }: AdminShellProps) {
               <SheetTitle>{t("admin.shell.brandAdmin")}</SheetTitle>
             </SheetHeader>
             <div className="flex h-full flex-col">
-              <div className="h-[calc(3.5rem+var(--osler-top-inset,0px))] shrink-0 border-b border-border flex items-center px-4 osler-titlebar-pt">
+              <div className="h-[calc(3rem+var(--osler-top-inset,0px))] shrink-0 border-b border-border flex items-center px-4 osler-titlebar-pt">
                 <div className="flex items-center gap-2.5">
                   <OslerMark variant="line" className="size-5 text-primary shrink-0" />
                   <div className="leading-tight">
@@ -591,6 +599,7 @@ function AdminShellInner({ children }: AdminShellProps) {
         <AdminMobileBar
           items={[...workItems, ...systemItems]}
           pathname={pathname}
+          moreOpen={mobileNavOpen}
           onMore={() => setMobileNavOpen(true)}
         />
       )}
@@ -776,10 +785,12 @@ function SidebarLink({
 function AdminMobileBar({
   items,
   pathname,
+  moreOpen,
   onMore,
 }: {
   items: NavItemDef[];
   pathname: string;
+  moreOpen: boolean;
   onMore: () => void;
 }) {
   const { t } = useI18n();
@@ -827,7 +838,7 @@ function AdminMobileBar({
               <span className="sr-only">{t(item.labelKey as never)}</span>
             </span>
             {item.badge != null && item.badge > 0 && (
-              <span className="absolute top-0.5 end-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-warning px-1 text-[10px] font-semibold text-warning-foreground">
+              <span className="absolute top-0.5 end-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-warning px-1 text-2xs leading-none font-semibold text-warning-foreground">
                 {item.badge > 99 ? "99+" : item.badge}
               </span>
             )}
@@ -837,6 +848,8 @@ function AdminMobileBar({
       <button
         type="button"
         aria-label={t("admin.shell.menu")}
+        aria-haspopup="dialog"
+        aria-expanded={moreOpen}
         onClick={() => {
           haptic("selection");
           onMore();

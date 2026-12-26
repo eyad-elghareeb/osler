@@ -79,7 +79,10 @@ function onKeyDown(event: KeyboardEvent) {
   if (target?.tagName === "SELECT") return;
   // Priority first (embedded notes must peel before their host window,
   // whose effect registers after the child's), then LIFO.
-  const ordered = [...layers].sort((a, b) => b.priority - a.priority);
+  const ordered = layers
+    .map((layer, index) => ({ layer, index }))
+    .sort((a, b) => b.layer.priority - a.layer.priority || b.index - a.index)
+    .map(({ layer }) => layer);
   for (const layer of ordered) {
     let result: boolean | void;
     try { result = layer.handler(event); }

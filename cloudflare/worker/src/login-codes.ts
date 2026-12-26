@@ -30,6 +30,8 @@
  * attacker is stopped by the attempt cap long before 10^6 guesses.
  */
 
+import { deletionGuardSql, insertUnlessDeleting } from "./mcp/auth";
+
 export const LOGIN_CODE_DIGITS = 6;
 
 /** How long a code stays usable. Long enough to survive a slow mail hop and a
@@ -147,17 +149,23 @@ export async function issueLoginCode(
   const { userId, purpose, nowMs } = input;
   const code = generateLoginCode();
   const expiresAt = nowMs + LOGIN_CODE_TTL_MS;
-  const result = await db
+  const codeHash = await loginCodeHash(userId, purpose, code);
+  // Deletion-guarded like every other credential mint: a code minted after
+  // the deletion fence would resurrect if the intent rolled back. Refusal
+  // reads as the cooldown to the caller — no new oracle.
+  const inserted = await insertUnlessDeleting((guard) => db
     .prepare(
       `INSERT INTO login_codes (id, user_id, purpose, code_hash, attempts, expires_at, consumed_at, created_at)
        SELECT ?, ?, ?, ?, 0, ?, NULL, ?
        WHERE NOT EXISTS (
          SELECT 1 FROM login_codes WHERE user_id = ? AND purpose = ? AND created_at > ?
-       )`,
+       )${guard ? deletionGuardSql("?") : ""}`,
     )
-    .bind(crypto.randomUUID(), userId, purpose, await loginCodeHash(userId, purpose, code), expiresAt, nowMs, userId, purpose, nowMs - LOGIN_CODE_RESEND_MS)
-    .run();
-  if ((result.meta?.rows_written ?? 0) < 1) {
+    .bind(...(guard
+      ? [crypto.randomUUID(), userId, purpose, codeHash, expiresAt, nowMs, userId, purpose, nowMs - LOGIN_CODE_RESEND_MS, userId]
+      : [crypto.randomUUID(), userId, purpose, codeHash, expiresAt, nowMs, userId, purpose, nowMs - LOGIN_CODE_RESEND_MS]))
+    .run());
+  if (!inserted) {
     return { retryAfterMs: LOGIN_CODE_RESEND_MS };
   }
   // The new code is the only live one. Best-effort: a failure here leaves an

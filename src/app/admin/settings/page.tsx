@@ -287,10 +287,10 @@ function AdminSettingsView() {
         title={t("admin.settings.title")}
         subtitle={t("admin.settings.subtitle")}
       >
-        <div className="grid grid-cols-1 md:grid-cols-[220px_1fr] lg:grid-cols-[260px_1fr] gap-6 mt-6">
-            <aside className="md:sticky md:top-0 md:self-start">
+        <div className="grid grid-cols-1 lg:grid-cols-[220px_1fr] xl:grid-cols-[260px_1fr] gap-6 mt-6">
+            <aside className="lg:sticky lg:top-0 lg:self-start">
               <div className="osler-section-heading">{t("admin.settings.sidebarTitle")}</div>
-              <nav className="space-y-0.5">
+              <nav className="flex flex-wrap gap-1 lg:block lg:space-y-0.5">
                 {sections.map((s) => {
                   const I = s.icon;
                   const active = section === s.id;
@@ -302,7 +302,7 @@ function AdminSettingsView() {
                       key={s.id}
                       onClick={() => pickSection(s.id)}
                       className={cn(
-                        "relative h-9 w-full justify-start text-start font-medium",
+                        "relative h-9 w-auto justify-start text-start font-medium lg:w-full",
                         active
                           ? "border border-primary/30 bg-primary-soft text-foreground"
                           : "text-muted-foreground hover:text-foreground hover:bg-muted/60",
