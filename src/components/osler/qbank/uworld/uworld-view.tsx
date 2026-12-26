@@ -260,7 +260,8 @@ export function UWorldQuizView(props: Props) {
   // clock (timerLost), it does not expire on the spot.
   const isTimed = session.mode === "timed" && session.timeEndsAt != null;
   const isTutor = session.mode === "tutor";
-  const isExam = (!!session.examAttempt || session.mode === "timed") && !session.isReview;
+  const isExam = !!session.examAttempt && !session.isReview;
+  const toolsBanned = (!!session.examAttempt || session.mode === "timed") && !session.isReview;
   // The exam-pause lock covers the whole session with one Resume button; keep
   // the keyboard in it instead of letting Tab reach the question behind.
   const pauseRef = useModalFocus<HTMLDivElement>(Boolean(session.examPaused) && !isExam);
@@ -748,14 +749,14 @@ export function UWorldQuizView(props: Props) {
           >
             <UwIco n="full" /><span>{t("uworld.fullScreen")}</span>
           </button>
-          {!isExam && <button className="tb" aria-label={t("uworld.assistant")} onClick={() => { haptic("selection"); win.setWindowOpen("assistant", true); setAssistantOpen(true); }}><UwIco n="chat" /><span>{t("uworld.assistant")}</span></button>}
+          {!toolsBanned && <button className="tb" aria-label={t("uworld.assistant")} onClick={() => { haptic("selection"); win.setWindowOpen("assistant", true); setAssistantOpen(true); }}><UwIco n="chat" /><span>{t("uworld.assistant")}</span></button>}
           {q?.exhibits && q.exhibits.length > 0 && (
             <button className="tb" aria-label={t("qbank.exhibit.title")} onClick={() => { haptic("selection"); openQuestionExhibits(); }}>
               <UwIco n="book" /><span>{t("qbank.exhibit.title")}</span>
             </button>
           )}
           <button className={cn("tb tb-lab", lab && "on")} aria-label={t("uworld.labValues")} aria-pressed={lab} onClick={toggleLab}><UwIco n="flask" /><span>{t("uworld.labValues")}</span></button>
-          {!isExam && <button className="tb" aria-label={t("uworld.notes")} onClick={() => { haptic("selection"); win.setWindowOpen("notes", true); setNotesOpen(true); }}><UwIco n="notes" /><span>{t("uworld.notes")}</span></button>}
+          {!toolsBanned && <button className="tb" aria-label={t("uworld.notes")} onClick={() => { haptic("selection"); win.setWindowOpen("notes", true); setNotesOpen(true); }}><UwIco n="notes" /><span>{t("uworld.notes")}</span></button>}
           <button className={cn("tb tb-calc", calc && "on")} aria-label={t("uworld.calculator")} aria-pressed={calc} onClick={toggleCalc}><UwIco n="calc" /><span>{t("uworld.calculator")}</span></button>
           <button className="tb" aria-label={t("uworld.reverseColor")} aria-pressed={rev} onClick={() => { haptic("selection"); setRev((v) => !v); }}><UwIco n="contrast" /><span>{t("uworld.reverseColor")}</span></button>
           <button className="tb zoom" aria-label={t("uworld.textZoom")} onClick={() => { haptic("selection"); setZoom(zoom % 3 + 1); }}>
@@ -958,7 +959,7 @@ export function UWorldQuizView(props: Props) {
             </button>
           ))}
           <div className="bsp" />
-          {!isExam && (
+          {!toolsBanned && (
           <button
             className="tb sm"
             aria-label={t("uworld.library")}
