@@ -19,7 +19,7 @@ import { json, cors, SECURITY_HEADERS, stampServerTiming } from "./http";
 import { cohortOf } from "./tenant";
 import { requireUser } from "./shared/session";
 import { contentAccessGranted, guestWriteCounter, unauthWriteDailyCapFor } from "./shared/access";
-import { bumpCachedDailyCounter, bumpDailyCounter, dailyCounterBumpStmt, dailyWriteCountOk, readDailyCounter, utcDateString } from "./shared/daily";
+import { bumpCachedDailyCounter, bumpDailyCounter, bumpDailyCounters, dailyCounterBumpStmt, dailyWriteCountOk, dailyWriteCountsOk, readDailyCounter, utcDateString } from "./shared/daily";
 import { ADMIN_ANALYTICS_EDGE_TTL_S, ANALYTICS_SERIES_EDGE_TTL_S, CONTENT_ANALYTICS_EDGE_TTL_S, matchCachedAdminJson, putCachedAdminJson, serveCachedAdminJson } from "./shared/edge-json";
 import { percentile } from "./shared/stats";
 import { r2Get } from "./shared/r2";
@@ -311,9 +311,16 @@ export async function handleAnalyticsIngest(request: Request, env: Env, origin: 
   // Shed cheapest-information-first so a scarce budget is spent on the panels
   // that actually diagnose regressions. See analytics-shed.ts for the ordering
   // and why arrival order made a positional splice wrong.
-  const analyticsAtCap = !(await dailyWriteCountOk(env, "analytics", planLimits().analyticsDailyWriteCap));
-  const jsErrorAtCap = !(await dailyWriteCountOk(env, "analytics_js_error", planLimits().analyticsJsErrorDailyWriteCap));
-  const presenceAtCap = !(await dailyWriteCountOk(env, "analytics_presence", planLimits().analyticsPresenceDailyWriteCap));
+  // One statement for the three budgets this batch charges, not three
+  // sequential point reads (dailyWriteCountsOk).
+  const [analyticsOk, jsErrorOk, presenceOk] = await dailyWriteCountsOk(env, [
+    ["analytics", planLimits().analyticsDailyWriteCap],
+    ["analytics_js_error", planLimits().analyticsJsErrorDailyWriteCap],
+    ["analytics_presence", planLimits().analyticsPresenceDailyWriteCap],
+  ]);
+  const analyticsAtCap = !analyticsOk;
+  const jsErrorAtCap = !jsErrorOk;
+  const presenceAtCap = !presenceOk;
   const { kept, droppedPings, droppedJsErrors, droppedEvents } = planShed(candidates, { analyticsAtCap, jsErrorAtCap, presenceAtCap });
 
   // Any accepted batch also refreshes this session's presence row, so an
@@ -445,8 +452,11 @@ export async function handleQuestionStatsReport(
   if (refusal) return refusal;
   if (answers.length === 0) return json({ ok: true, accepted: 0 }, 200, origin, log);
   await ensureShardSchema(env, "telemetry");
-  if (!(await dailyWriteCountOk(env, "qstats", planLimits().qbankStatsDailyWriteCap))
-    || !(await dailyWriteCountOk(env, "unauth", unauthWriteDailyCapFor(!!session)))) {
+  const [qstatsOk, unauthOk] = await dailyWriteCountsOk(env, [
+    ["qstats", planLimits().qbankStatsDailyWriteCap],
+    ["unauth", unauthWriteDailyCapFor(!!session)],
+  ]);
+  if (!qstatsOk || !unauthOk) {
     return json({ error: "Choice stats daily write cap reached" }, 429, origin, log);
   }
 
@@ -1046,11 +1056,14 @@ function questionQualityPackCounter(userId: string, packUid: string): string {
  */
 export async function allowQuestionQualitySession(env: Env, userId: string, packUid: string): Promise<boolean> {
   const userCounter = questionQualityUserCounter(userId);
-  if (!(await dailyWriteCountOk(env, userCounter, QUESTION_QUALITY_SESSIONS_PER_USER_PER_DAY))) return false;
   const packCounter = packUid ? questionQualityPackCounter(userId, packUid) : "";
-  if (packCounter && !(await dailyWriteCountOk(env, packCounter, QUESTION_QUALITY_SESSIONS_PER_PACK_PER_DAY))) return false;
-  await bumpDailyCounter(env, userCounter, 1);
-  if (packCounter) await bumpDailyCounter(env, packCounter, 1);
+  const capsOk = await dailyWriteCountsOk(env, [
+    [userCounter, QUESTION_QUALITY_SESSIONS_PER_USER_PER_DAY],
+    ...(packCounter ? [[packCounter, QUESTION_QUALITY_SESSIONS_PER_PACK_PER_DAY] as const] : []),
+  ]);
+  if (capsOk.some((ok) => !ok)) return false;
+  // One batch for both bumps: same billed rows, one subrequest.
+  await bumpDailyCounters(env, [[userCounter, 1], ...(packCounter ? [[packCounter, 1] as const] : [])]);
   return true;
 }
 

@@ -643,7 +643,9 @@ export async function runScheduled(event: ScheduledEvent, env: Env, ctx: Executi
     // Web Push fan-out (content events + due-review reminders). Gated
     // inside runPushCron on PUSH_CRON_ENABLED: manual test sends come
     // first, the hourly fan-out only after a real device received one.
-    ctx.waitUntil(runPushCron(env).catch((error) => console.error("push cron failed", error)));
+    // While the gate is closed its stale-event cleanup rides the 6h
+    // slow sweep instead of sending two statements every hour.
+    ctx.waitUntil(runPushCron(env, { cleanupDue: slowSweep }).catch((error) => console.error("push cron failed", error)));
     // Precompute student-facing answer stats on the daily rollup as well: the
     // twice-daily window is still honoured on the hourly trigger for instances
     // that deploy only one cron expression (older instances).

@@ -116,6 +116,7 @@ import {
   bumpDailyCounters,
   dailyCounterBumpStmt,
   dailyWriteCountOk,
+  dailyWriteCountsOk,
   readDailyCounter,
   sumDailyCounters,
   utcDateString,
@@ -3050,9 +3051,12 @@ export default {
         // write quota login and sync need. The per-credential budget is what
         // stops one device from spending the shared backstop alone.
         const presenceBudget = guestWriteCounter(aid);
-        if (!(await dailyWriteCountOk(env, presenceBudget, planLimits().guestWriteDailyCap))
-          || !(await dailyWriteCountOk(env, "unauth", unauthWriteDailyCapFor(!!presenceSession)))
-          || !(await dailyWriteCountOk(env, "guest_presence", planLimits().guestPresenceDailyWriteCap))) {
+        const presenceCapsOk = await dailyWriteCountsOk(env, [
+          [presenceBudget, planLimits().guestWriteDailyCap],
+          ["unauth", unauthWriteDailyCapFor(!!presenceSession)],
+          ["guest_presence", planLimits().guestPresenceDailyWriteCap],
+        ]);
+        if (presenceCapsOk.some((ok) => !ok)) {
           return json({ ok: true }, 200, origin, log);
         }
         try {
