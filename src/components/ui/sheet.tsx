@@ -67,6 +67,7 @@ function SheetContent({
       <SheetOverlay className={overlayClassName} />
       <SheetPrimitive.Content
         data-slot="sheet-content"
+        aria-modal="true"
         data-side={side}
         className={cn(
           // Enter at the slow motion token (280ms), exit faster — surfaces

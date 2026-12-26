@@ -427,10 +427,13 @@ export const contentApi = {
     const errors: string[] = [];
     for (; runs < maxRuns; runs++) {
       if (opts?.shouldCancel?.()) break;
-      const r = await req<{ ok: boolean; backfilled: number; complete: boolean; nextCursor?: string; manifestPartial?: boolean; errors?: string[]; verified: { keys: number; dataFiles: number; imageFiles: number; truncated: boolean } }>("/v1/admin/content/adopt-folder", "POST", { prefix, limit: opts?.limit ?? 20, cursor });
+      const r = await req<{ ok: boolean; backfilled: number; complete: boolean; nextCursor?: string; manifestPartial?: boolean; manifestListingTruncated?: boolean; errors?: string[]; verified: { keys: number; dataFiles: number; imageFiles: number; truncated: boolean } }>("/v1/admin/content/adopt-folder", "POST", { prefix, limit: opts?.limit ?? 20, cursor });
       backfilled += r.backfilled;
       verified = r.verified;
       if (r.errors?.length) errors.push(...r.errors);
+      // Truncated listing with nothing converging never improves by
+      // re-running (same head every time): stop instead of 200 runs.
+      if (r.backfilled === 0 && r.manifestListingTruncated && !r.manifestPartial) break;
       if (r.backfilled === 0 && !r.manifestPartial) stalled += 1;
       else stalled = 0;
       cursor = r.nextCursor;

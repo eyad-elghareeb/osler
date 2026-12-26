@@ -64,6 +64,7 @@ import {
   catalogModel,
   effectiveFeature,
   effectiveFeatures,
+  estimateCostMicros,
   estimateMessageTokens,
   cachePolicyFor,
   featureConfig,
@@ -1214,7 +1215,8 @@ async function callAssistantModel(
       ctx.readDailyCounter(env, tokenCounter("instance", userId)),
       ctx.readDailyCounter(env, costCounter(userId)),
     ]);
-    const projectedTokens = tokensToday + estimateMessageTokens(messages) + (feature.maxTokens ?? 0);
+    const projectedTokens = tokensToday + estimateMessageTokens(messages)
+      + Math.ceil(JSON.stringify(tools).length / 2) + (feature.maxTokens ?? 0);
     const allowanceVerdict = overAllowance({ tokensToday: projectedTokens, usdToday: fromMicroUsd(microsToday) }, allowance);
     if (allowanceVerdict.over) {
       throw new AssistantRefusal(429, {
@@ -1268,6 +1270,14 @@ async function callAssistantModel(
     } catch {
       // An unreadable usage header costs a count, not the answer.
     }
+  } else {
+    // No usage frame: record the estimate instead of nothing, or instance
+    // spend silently undercounts every such step.
+    const estInput = estimateMessageTokens(messages) + Math.ceil(JSON.stringify(tools).length / 2);
+    recordUsage(ctx, funding, userId, {
+      input: estInput, output: feature.maxTokens ?? 0,
+      costUsd: estimateCostMicros(targets.map((t) => t.model), estInput, feature.maxTokens ?? 0) / 1_000_000,
+    });
   }
 
   const payload = (await upstream.json().catch(() => null)) as {
