@@ -58,6 +58,14 @@ const PUBLIC_API: RegExp[] = [
   // already embeds anonymously, so this exposes nothing new — without it
   // the public-metadata handler for the route was unreachable signed-out.
   /^\/v1\/curriculum$/,
+  // No handler answers this yet: it is the declared-modules read the module
+  // registry and the Instance Manager design name (scripts/modules/registry.mjs,
+  // docs/cohort-native-schema.md §9), public by design because a module-id
+  // list is what the app needs before anyone signs in. It stays listed so
+  // the probe an older Instance Manager makes gets the auth gate's answer
+  // rather than a scope refusal, and so the handler, when it lands, is born
+  // public on purpose instead of by accident. Exact path only — a sibling
+  // or child is an ordinary scoped path (pinned in request-scope.test.ts).
   /^\/v1\/instance\/modules$/,
   /^\/v1\/content-version$/,
   /^\/v1\/auth\//,

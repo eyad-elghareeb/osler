@@ -547,9 +547,13 @@ named, exactly like a move. Unchecking closes the membership row
 as history and access ends.
 
 The primary is the home batch: a fresh session lands there, the legacy
-mirrors (`users.cohort_id`, the admin list filter, entitlement cohort)
-keep reading it, and moving the primary does **not** strip the other
-memberships — only the checklist removes one. Each membership carries its
+mirrors (`users.cohort_id`, entitlement cohort) keep reading it, and moving
+the primary does **not** strip the other memberships — only the checklist
+removes one. The admin people list (panel and MCP `list_users`) is not a
+mirror: it filters by live membership (`user_cohorts` with `left_at IS
+NULL`), so a second membership lists the student in that batch too, with
+the home column covering pre-membership rows and a database that has not
+applied the cohort chain. Each membership carries its
 own semester pointer (`user_cohorts.semester_id`), so switching into MRCP
 never drags batch 61's semester along, and a URL naming 61's semester
 while acting in MRCP is refused.

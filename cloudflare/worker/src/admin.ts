@@ -55,6 +55,7 @@ import { emailEnv, validPassword } from "./request-helpers";
 import { SEARCH_CATEGORIES, refreshCategory, searchStatus } from "./search-index";
 import { utcDateString } from "./shared/daily";
 import { r2Get } from "./shared/r2";
+import { pathUnder } from "./shared/path";
 import { TICKET_STATUSES, handleSupportThreadUpdate, mapTicketRow } from "./support";
 import { SYNC_KINDS } from "./sync-docs";
 import { getAllDocuments, type SyncUser } from "./sync-store";
@@ -63,7 +64,7 @@ import { MAX_UPLOAD_BYTES, MULTIPART_DEFAULT_PART_BYTES, MULTIPART_MAX_PARTS, MU
 import { claimUploadSlot, findUploadForAdmin } from "./upload-slots";
 import { billingSettings, cohortSettings, invalidateWorkerPlan, isPaidPlan } from "./worker-plan";
 import { loadAccessSettings } from "./request-scope";
-import { grantView, GRANT_TARGET_NOT_MEMBER, loadActorScope, parseGrantInput, targetIsCohortMember, type ActorScope } from "./staff-scope";
+import { grantView, GRANT_TARGET_NOT_MEMBER, isMissingUserCohortsTable, loadActorScope, parseGrantInput, targetIsCohortMember, type ActorScope } from "./staff-scope";
 import { countPendingSemesterRequests, decideSemesterRequest, listSemesterRequests, semesterRequestBatches } from "./semester-requests";
 import { validWebhookUrl } from "./webhook-url";
 // ─── Admin helpers ───────────────────────────────────────────────────────────
@@ -182,6 +183,12 @@ async function backupCohortCoverage(env: Env): Promise<{ knownCohorts: string[];
 
 export async function handleAdmin(request: Request, env: Env, session: Session, url: URL, origin: string, log: Logger, ctx: ExecutionContext): Promise<Response | null> {
   const path = url.pathname;
+  // The family is a segment, not a string prefix: /v1/adminXYZ is an unknown
+  // path, and it must not spend the admin bucket or the actor-scope read
+  // below on its way to the same 404 (see shared/path.ts). The dispatcher
+  // asks the same question; asking it here too keeps the boundary true for
+  // any caller that dispatches loosely.
+  if (!pathUnder(path, "/v1/admin")) return null;
 
   // Every session-authed admin route funnels through here (content CRUD,
   // review, stats, audit, analytics, tickets, users). One shared `admin`
@@ -223,7 +230,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
   /* ── Question banks (admin only): /v1/admin/question-banks* ──
    * The D1 question-bank registry. Mounted before the generic admin handler so
    * its own namespace is not swallowed. */
-  if (path.startsWith("/v1/admin/question-banks")) {
+  if (pathUnder(path, "/v1/admin/question-banks")) {
     const bankCtx: QuestionBankCtx = {
       request, env, url, origin, log,
       isAdmin: actor.canPublish(cohortOf(env)),
@@ -251,7 +258,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
    * sets. This is the "now" button: it rebuilds one category (or every
    * searchable one) and answers with what actually landed, so an admin can tell
    * "indexed 412 questions" apart from "it quietly did nothing". */
-  if (path.startsWith("/v1/admin/search")) {
+  if (pathUnder(path, "/v1/admin/search")) {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     if (request.method === "GET" && path === "/v1/admin/search/status") {
       // The ceiling is the free plan's by default; a paid instance sets
@@ -301,7 +308,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
    * publishing, no instance reads. The model call reuses the admin's own Gemini
    * key from the users table through the same decrypt path the proxy uses, and
    * the same AI-gateway base, so an instance keeps its logs and limits. */
-  if (path.startsWith("/v1/admin/qbank-analysis")) {
+  if (pathUnder(path, "/v1/admin/qbank-analysis")) {
     const cfg = await readConfigForRequest<{ worker?: { ai?: { gatewayUrl?: unknown } } }>(env);
     const rawGateway = cfg?.worker?.ai?.gatewayUrl;
     const gatewayBase =
@@ -328,7 +335,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
   }
 
   /* ── Exam mode (admin only): /v1/admin/exams* ── */
-  if (path.startsWith("/v1/admin/exams")) {
+  if (pathUnder(path, "/v1/admin/exams")) {
     const examCtx: ExamRouteCtx = {
       request, env, session, url, origin, log,
       cohort: cohortOf(env),
@@ -1046,7 +1053,7 @@ function parseAuditDetail(raw: unknown): unknown {
 }
 
 /* ── Support tickets ── */
-  if (path.startsWith("/v1/admin/tickets")) {
+  if (pathUnder(path, "/v1/admin/tickets")) {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     const ticketPatch = path.match(/^\/v1\/admin\/tickets\/([^/]+)$/);
     const ticketThread = path.match(/^\/v1\/admin\/tickets\/([^/]+)\/thread$/);
@@ -1144,7 +1151,7 @@ function parseAuditDetail(raw: unknown): unknown {
 
 
   /* ── Users ── */
-  if (path.startsWith("/v1/admin/users")) {
+  if (pathUnder(path, "/v1/admin/users")) {
     if (!actor.isInstance && !actor.batches.some((c) => actor.canManageBatch(c))) return forbidden();
     // A scoped batch_admin may only touch people in their batches, and never
     // another staff member's account powers (role/password/sessions of an
@@ -1164,7 +1171,11 @@ function parseAuditDetail(raw: unknown): unknown {
       // Attribute filters + sort live in admin-users.ts (pure, unit-tested).
       // Every filter is tri-state ("1" / "0" / absent); unknown role/sort
       // values fall back to no-constraint / default order (never 500).
-      const { where, binds, orderBy } = buildAdminUsersListQuery({
+      // Membership, not the home-cohort column: a student checked into a
+      // second batch lists there too (usersFilterFor). A database that has
+      // not applied the cohort chain has no user_cohorts, so the same list
+      // retries on the legacy column alone instead of 500ing.
+      const listQuery = (membership: boolean) => buildAdminUsersListQuery({
         q: url.searchParams.get("q"),
         role: url.searchParams.get("role"),
         hasPassword: url.searchParams.get("hasPassword"),
@@ -1175,22 +1186,30 @@ function parseAuditDetail(raw: unknown): unknown {
         sort: url.searchParams.get("sort"),
         // Absent narrows nothing: the list answered for every cohort before the
         // parameter existed, and it still does.
-        cohort: (() => { const f = actor.filterFor("users.cohort_id", url.searchParams.get("cohort"), cohortOf(env)); return f.ok ? { all: !f.clause, cohort: f.cohort, clause: f.clause, params: f.params } : { all: false, cohort: "none", clause: " AND 1 = 0", params: [] }; })(),
+        cohort: (() => { const f = actor.usersFilterFor(url.searchParams.get("cohort"), cohortOf(env), membership); return f.ok ? { all: !f.clause, cohort: f.cohort, clause: f.clause, params: f.params } : { all: false, cohort: "none", clause: " AND 1 = 0", params: [] }; })(),
       });
+      const runList = (membership: boolean) => {
+        const { where, binds, orderBy } = listQuery(membership);
+        return Promise.all([
+          // The list carries the scopes for the same reason: a content admin is a
+          // scope row, and the panel must not list them as students. The fallback
+          // is the pre-migration shape.
+          env.DB.prepare(`SELECT users.*, (SELECT group_concat(scope) FROM user_scopes us2 WHERE us2.user_id = users.id) AS _scopes FROM users ${where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`).bind(...binds, limit, offset).all()
+            .catch((error) => {
+              if (!isMissingScopeTable(error)) throw error;
+              return env.DB.prepare(`SELECT * FROM users ${where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`).bind(...binds, limit, offset).all();
+            }),
+          env.DB.prepare(`SELECT COUNT(*) as n FROM users ${where}`).bind(...binds).first(),
+        ]);
+      };
       // Guest pagination refetches guests alone; skipping the account
       // queries keeps a guest page turn from re-reading the users list.
       const guestsOnly = url.searchParams.get("guestsOnly") === "1";
-      const [rows, total] = guestsOnly ? [{ results: [] }, { n: 0 }] as const : await Promise.all([
-        // The list carries the scopes for the same reason: a content admin is a
-        // scope row, and the panel must not list them as students. The fallback
-        // is the pre-migration shape.
-        env.DB.prepare(`SELECT users.*, (SELECT group_concat(scope) FROM user_scopes us2 WHERE us2.user_id = users.id) AS _scopes FROM users ${where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`).bind(...binds, limit, offset).all()
-          .catch((error) => {
-            if (!isMissingScopeTable(error)) throw error;
-            return env.DB.prepare(`SELECT * FROM users ${where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`).bind(...binds, limit, offset).all();
-          }),
-        env.DB.prepare(`SELECT COUNT(*) as n FROM users ${where}`).bind(...binds).first(),
-      ]);
+      const [rows, total] = guestsOnly ? [{ results: [] }, { n: 0 }] as const : await runList(true)
+        .catch((error) => {
+          if (!isMissingUserCohortsTable(error)) throw error;
+          return runList(false);
+        });
       // Guests (local-only sessions, reported via /v1/guest/presence) ride
       // along so the admin Users section shows every learner by name.
       // guest_presence lives in core; each guest's answered-question count
@@ -1485,7 +1504,7 @@ function parseAuditDetail(raw: unknown): unknown {
   }
 
   /* ── Content ── */
-  if (path.startsWith("/v1/admin/content")) {
+  if (pathUnder(path, "/v1/admin/content")) {
     if (!actor.isStaff) return forbidden();
     if (request.method === "POST" && path === "/v1/admin/content/upload-file") {
       // Same gate as the multipart sibling and as the block above: a content
@@ -1546,7 +1565,7 @@ function parseAuditDetail(raw: unknown): unknown {
     // R2 multipart splits the object into parts sent as raw binary: no base64
     // (which also keeps atob() off the Worker's CPU budget), no single request
     // anywhere near a limit, and the ceiling becomes R2's 5 GB object size.
-    if (path.startsWith("/v1/admin/content/upload-multipart")) {
+    if (pathUnder(path, "/v1/admin/content/upload-multipart")) {
       if (!actor.isStaff) return forbidden();
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);

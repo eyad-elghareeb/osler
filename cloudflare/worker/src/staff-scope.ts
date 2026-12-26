@@ -55,6 +55,45 @@ export interface ActorScope {
   filterFor(column: string, requested: string | null | undefined, requestCohort: string):
     | { ok: true; clause: string; params: string[]; cohort: string }
     | { ok: false };
+  /**
+   * The same decision as `filterFor`, spelled for the PEOPLE list: a student
+   * belongs to a batch through a live `user_cohorts` membership, not only
+   * through the home-cohort column, so a second membership (the checklist)
+   * must list them in that batch too. `membership: false` is the pre-0044
+   * spelling for a database with no `user_cohorts` table yet.
+   */
+  usersFilterFor(requested: string | null | undefined, requestCohort: string, membership?: boolean):
+    | { ok: true; clause: string; params: string[]; cohort: string }
+    | { ok: false };
+}
+
+/**
+ * "This account is in one of these batches", for a query over `users`.
+ * Membership is the authority and the legacy column covers rows that predate
+ * it (or a database that has not applied 0044, where the caller retries with
+ * `membership: false` after `isMissingUserCohortsTable`). `null` cohorts is
+ * every batch (no predicate); an empty list is no batch (`1 = 0`), never an
+ * unfiltered query. A membership that was left does not count.
+ */
+export function usersCohortPredicate(
+  cohorts: readonly string[] | null,
+  membership = true,
+): { clause: string; params: string[] } {
+  if (cohorts === null) return { clause: "", params: [] };
+  if (!cohorts.length) return { clause: " AND 1 = 0", params: [] };
+  const marks = cohorts.map(() => "?").join(", ");
+  const home = cohorts.length === 1 ? "users.cohort_id = ?" : `users.cohort_id IN (${marks})`;
+  if (!membership) return { clause: ` AND ${home}`, params: [...cohorts] };
+  const member = cohorts.length === 1 ? "uc.cohort_id = ?" : `uc.cohort_id IN (${marks})`;
+  return {
+    clause: ` AND (${home} OR EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = users.id AND ${member} AND uc.left_at IS NULL))`,
+    params: [...cohorts, ...cohorts],
+  };
+}
+
+/** A database that predates the cohort chain has no membership table. */
+export function isMissingUserCohortsTable(error: unknown): boolean {
+  return /no such table:\s*user_cohorts\b/i.test(error instanceof Error ? error.message : String(error));
 }
 
 export function actorScopeFrom(input: {
@@ -73,6 +112,27 @@ export function actorScopeFrom(input: {
   const isInstance = grants.some((g) => g.cohortId === null && g.role === "instance_admin");
   const covers = (cohortId: string | null | undefined) =>
     typeof cohortId === "string" && cohortId.length > 0 && scope.covers(cohortId);
+  // Which batches a list read answers for: null = every batch (global actor,
+  // absent/`all`), a list = exactly those, refused = a scoped actor naming a
+  // batch that is not theirs. `filterFor` and `usersFilterFor` spell the same
+  // selection for a cohort column and for people respectively.
+  const cohortSelection = (
+    requested: string | null | undefined,
+    requestCohort: string,
+  ): { ok: true; cohorts: string[] | null; cohort: string } | { ok: false } => {
+    const raw = (requested ?? "").trim().toLowerCase();
+    if (scope.global) {
+      if (!raw || raw === "all") return { ok: true, cohorts: null, cohort: "all" };
+      const cohort = normalizeCohortId(raw) ?? requestCohort;
+      return { ok: true, cohorts: [cohort], cohort };
+    }
+    if (raw && raw !== "all") {
+      const cohort = normalizeCohortId(raw);
+      if (!cohort || !scope.covers(cohort)) return { ok: false };
+      return { ok: true, cohorts: [cohort], cohort };
+    }
+    return { ok: true, cohorts: [...scope.batches], cohort: "all" };
+  };
   return {
     scope,
     grants,
@@ -88,19 +148,20 @@ export function actorScopeFrom(input: {
     rolesIn: (cohortId) => scope.rolesIn(cohortId),
     mayGrant: (role, cohortId) => scope.mayGrant(role, cohortId),
     filterFor: (column, requested, requestCohort) => {
-      const raw = (requested ?? "").trim().toLowerCase();
-      if (scope.global) {
-        if (!raw || raw === "all") return { ok: true, clause: "", params: [], cohort: "all" };
-        const cohort = normalizeCohortId(raw) ?? requestCohort;
-        return { ok: true, clause: ` AND ${column} = ?`, params: [cohort], cohort };
-      }
-      if (raw && raw !== "all") {
-        const cohort = normalizeCohortId(raw);
-        if (!cohort || !scope.covers(cohort)) return { ok: false };
-        return { ok: true, clause: ` AND ${column} = ?`, params: [cohort], cohort };
+      const selection = cohortSelection(requested, requestCohort);
+      if (!selection.ok) return selection;
+      if (selection.cohorts === null) return { ok: true, clause: "", params: [], cohort: "all" };
+      if (selection.cohorts.length === 1 && selection.cohort !== "all") {
+        return { ok: true, clause: ` AND ${column} = ?`, params: [...selection.cohorts], cohort: selection.cohort };
       }
       const clause = scope.filterClause(column);
       return { ok: true, clause: ` AND ${clause.sql}`, params: clause.params, cohort: "all" };
+    },
+    usersFilterFor: (requested, requestCohort, membership = true) => {
+      const selection = cohortSelection(requested, requestCohort);
+      if (!selection.ok) return selection;
+      const predicate = usersCohortPredicate(selection.cohorts, membership);
+      return { ok: true, ...predicate, cohort: selection.cohort };
     },
   };
 }

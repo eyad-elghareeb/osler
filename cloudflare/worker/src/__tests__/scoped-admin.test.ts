@@ -161,6 +161,41 @@ describe("cohort confinement", () => {
     const detail = await call("batchAdmin", "GET", `/v1/admin/users/${principals.studentB2.id}`);
     expect([403, 404]).toContain(detail.status);
   });
+  it("users list follows live memberships, not only the home cohort column", async () => {
+    // Multi-membership: home batch B2, also a live member of B1. The
+    // checklist made them a B1 student, so B1's people list must show them
+    // even though users.cohort_id still says B2. A membership they LEFT
+    // must not resurrect them.
+    const db = testEnv.DB;
+    const t = Date.now();
+    const multi = `u-multi-${suffix}`;
+    const lefty = `u-lefty-${suffix}`;
+    for (const id of [multi, lefty]) {
+      await db.prepare("INSERT INTO users (id, username, display_name, role, cohort_id, sync_shard, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)")
+        .bind(id, id, id, "student", B2, 1, t, t).run();
+      await db.prepare("INSERT INTO user_cohorts (user_id, cohort_id, role, is_primary, source, joined_at) VALUES (?,?, 'student', 1, 'manual', ?)")
+        .bind(id, B2, t).run();
+    }
+    await db.prepare("INSERT INTO user_cohorts (user_id, cohort_id, role, is_primary, source, joined_at) VALUES (?,?, 'student', 0, 'manual', ?)")
+      .bind(multi, B1, t).run();
+    await db.prepare("INSERT INTO user_cohorts (user_id, cohort_id, role, is_primary, source, joined_at, left_at) VALUES (?,?, 'student', 0, 'manual', ?, ?)")
+      .bind(lefty, B1, t, t + 1).run();
+
+    const scoped = await call("batchAdmin", "GET", "/v1/admin/users?cohort=all&limit=100");
+    expect(scoped.status).toBe(200);
+    const scopedIds = scoped.json.users.map((u: any) => u.id);
+    expect(scopedIds).toContain(multi);
+    expect(scopedIds).not.toContain(lefty);
+    expect(scopedIds).not.toContain(principals.studentB2.id);
+    expect(scoped.json.total).toBe(scopedIds.length);
+
+    const named = await call("instance", "GET", `/v1/admin/users?cohort=${B1}&limit=100`);
+    expect(named.status).toBe(200);
+    const namedIds = named.json.users.map((u: any) => u.id);
+    expect(namedIds).toContain(multi);
+    expect(namedIds).not.toContain(lefty);
+    expect(named.json.total).toBe(namedIds.length);
+  });
   it("instance surfaces refuse scoped staff", async () => {
     for (const path of ["/v1/admin/stats", "/v1/admin/audit", "/v1/admin/ai/status", "/v1/admin/ai/caps"]) {
       const res = await call("batchAdmin", "GET", path);

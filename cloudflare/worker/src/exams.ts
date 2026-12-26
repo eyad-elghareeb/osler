@@ -1,4 +1,5 @@
 import { adminCohortScope } from "./admin-cohort";
+import { pathUnder } from "./shared/path";
 // Osler Cloud Worker — Exam mode (v2).
 //
 // Exams are scheduled events around a content_object with
@@ -1438,7 +1439,7 @@ async function applyQuestionStats(
 export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | null> {
   const { request, env, session, url, origin, log, json } = ctx;
   const path = url.pathname;
-  if (!path.startsWith("/v1/exams")) return null;
+  if (!pathUnder(path, "/v1/exams")) return null;
   if (!examsAvailable(env)) {
     /* List routes answer 200 with the flag (the hub paints a calm "not
      * configured" state); action routes 503 below. */
@@ -2719,7 +2720,7 @@ export async function examAttemptAggregates(
 export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response | null> {
   const { request, env, session, url, origin, log, json } = ctx;
   const path = url.pathname;
-  if (!path.startsWith("/v1/admin/exams")) return null;
+  if (!pathUnder(path, "/v1/admin/exams")) return null;
   if (!ctx.isAdmin) return json({ error: "Forbidden" }, 403, origin, log);
   if (!examsAvailable(env)) {
     /* List routes answer 200 with the flag (the console paints a "not
