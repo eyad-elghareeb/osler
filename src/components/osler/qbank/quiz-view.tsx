@@ -1300,7 +1300,10 @@ export function QuizView({
       // A paused session is a modal state — the overlay owns the screen, so
       // nothing behind it may change. Only the pause toggle (and help) answer.
       if (isPausedOrLocked) {
-        if (actionId === "qbank.pause") { e.preventDefault(); togglePause(); }
+        if (actionId === "qbank.pause") {
+          if (e.key === " " && (e.target as HTMLElement)?.closest?.("button, a, [role='button'], [role='radio'], [role='tab']")) return;
+          e.preventDefault(); togglePause();
+        }
         else if (actionId === "qbank.shortcutsHelp") { e.preventDefault(); setShowShortcuts((s) => !s); }
         return;
       }
