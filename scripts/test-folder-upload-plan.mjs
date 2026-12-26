@@ -1,5 +1,12 @@
 #!/usr/bin/env node
-/** Folder-upload preview plan: duplicate decisions must be explicit. */
+/**
+ * Folder-upload preview plan: duplicate decisions must be explicit.
+ *
+ * CLAIM: runs: the upload-plan helpers from
+ * src/components/osler/admin/content-studio/upload-plan.ts, bundled with
+ * esbuild and executed on the path and duplicate cases below.
+ */
+const CLAIM = "runs: the upload-plan helpers from upload-plan.ts, executed on the path and duplicate cases below";
 import { createRequire } from "node:module";
 import { runNpx } from "./lib/npx.mjs";
 
@@ -117,7 +124,7 @@ if (failures.length) {
   console.error(failures.join("\n"));
   process.exit(1);
 }
-console.log("folder upload plan: ok");
+console.log(`folder upload plan: ok\n  ${CLAIM}`);
 
 // Replace must not disable an earlier keep-both row: its final path differs.
 {
