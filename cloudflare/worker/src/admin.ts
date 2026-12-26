@@ -1512,7 +1512,12 @@ function parseAuditDetail(raw: unknown): unknown {
       // content_admin token (mcp/upload-route.ts). Requiring admin here meant a
       // content_admin was refused by the panel's own dropzone while the same
       // account could stage through MCP - one capability, two answers.
-      if (!actor.isStaff) return forbidden();
+      // Staff SOMEWHERE is not staff HERE: an unscoped request resolves to
+      // the caller's student membership, so a content_admin of another
+      // batch reached this route scoped to a batch they only study in and
+      // staged files into its bucket. The cohort being written is the
+      // authority, exactly as create/import already ask canAuthor.
+      if (!actor.isStaff || !actor.canAuthor(cohortOf(env))) return forbidden();
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       // readJsonLarge (not readJson): base64 data-URI bodies for binary files
@@ -1566,7 +1571,9 @@ function parseAuditDetail(raw: unknown): unknown {
     // (which also keeps atob() off the Worker's CPU budget), no single request
     // anywhere near a limit, and the ceiling becomes R2's 5 GB object size.
     if (pathUnder(path, "/v1/admin/content/upload-multipart")) {
-      if (!actor.isStaff) return forbidden();
+      // Same cohort authority as upload-file above: staging into a batch
+      // needs a grant in that batch, not a grant in some other one.
+      if (!actor.isStaff || !actor.canAuthor(cohortOf(env))) return forbidden();
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const action = path.slice("/v1/admin/content/upload-multipart".length);
@@ -3252,7 +3259,10 @@ function parseAuditDetail(raw: unknown): unknown {
      * Returns 200 + object row, or 404 if no managed object claims the key.
      */
     if (request.method === "GET" && path === "/v1/admin/content/by-r2-key") {
-      if (!actor.isStaff) return forbidden();
+      // The row returned is this cohort's (drafts included): staff of
+      // another batch, scoped here only by a student membership, must not
+      // enumerate it. canAuthor is the same question create/import ask.
+      if (!actor.isStaff || !actor.canAuthor(cohortOf(env))) return forbidden();
       const key = (url.searchParams.get("key") || "").trim();
       if (!key || !key.startsWith("content-files/")) return json({ error: "key must start with content-files/" }, 400, origin, log);
       if (key.includes("..") || key.includes("\\")) return json({ error: "Invalid key" }, 400, origin, log);
@@ -3312,7 +3322,11 @@ function parseAuditDetail(raw: unknown): unknown {
      * making a new one (idempotent).
      */
     if (request.method === "POST" && path === "/v1/admin/content/adopt") {
-      if (!actor.isStaff) return forbidden();
+      // Adopting copies this cohort's published pack into a draft owned by
+      // the caller: that is authoring in this cohort, so it needs a grant
+      // here — a grant in another batch plus a student membership here
+      // (the unscoped scope) is not one.
+      if (!actor.isStaff || !actor.canAuthor(cohortOf(env))) return forbidden();
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const body = await readJson(request);
       const key = typeof body.key === "string" ? body.key.trim() : "";
@@ -3339,7 +3353,10 @@ function parseAuditDetail(raw: unknown): unknown {
       // created another content_object every time: drafts have
       // published_r2_key = NULL and never match the basename shape below.
       try {
-        const byOrigin = await env.DB.prepare("SELECT * FROM content_objects WHERE origin_r2_key = ?").bind(key).first<any>();
+        // Cohort-scoped like the published-key check below: the same
+        // relative key exists in every batch, and an unscoped match handed
+        // back another batch's object id instead of adopting this one's.
+        const byOrigin = await env.DB.prepare("SELECT * FROM content_objects WHERE origin_r2_key = ? AND cohort_id = ?").bind(key, cohortOf(env)).first<any>();
         if (byOrigin) {
           return json({ id: byOrigin.id, r2KeyBase: byOrigin.r2_key_base, status: byOrigin.status, adopted: false, alreadyExisted: true }, 200, origin, log);
         }
@@ -3353,7 +3370,7 @@ function parseAuditDetail(raw: unknown): unknown {
       } catch {}
       const candidateTypes = CATEGORY_TYPE_TO_TYPE[category] || [];
       for (const ct of candidateTypes) {
-        const row = await env.DB.prepare("SELECT * FROM content_objects WHERE content_type = ? AND r2_key_base LIKE ?").bind(ct, `content/${ct}/%`).all<any>();
+        const row = await env.DB.prepare("SELECT * FROM content_objects WHERE content_type = ? AND r2_key_base LIKE ? AND cohort_id = ?").bind(ct, `content/${ct}/%`, cohortOf(env)).all<any>();
         for (const obj of row.results || []) {
           if (fileSegment === expectedKeyFor(obj.content_type, obj.id)) {
             return json({ id: obj.id, r2KeyBase: obj.r2_key_base, status: obj.status, adopted: false, alreadyExisted: true }, 200, origin, log);
