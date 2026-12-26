@@ -1730,6 +1730,8 @@ export const ar = {
     "flash.answer": "إجابة",
     "flash.cloze": "املأ الفراغ",
     "flash.ratePrompt": "ما مدى معرفتك بهذا؟",
+    "flash.swipe.hint": "اسحب للتقييم أو استخدم الأزرار",
+    "flash.swipe.rated": "تم التقييم: {rating}",
     "flash.firstCardHint": "المسافة تقلب البطاقة، و1-4 للتقييم",
     "flash.rateHint": "اكشف الإجابة لتقييم هذه البطاقة",
 

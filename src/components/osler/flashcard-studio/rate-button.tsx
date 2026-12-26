@@ -115,6 +115,7 @@ export function RateButton({
       type="button"
       variant="outline"
       disabled={disabled}
+      aria-label={`${label} (${shortcut})`}
       onClick={() => onRate(rating)}
       className={cn(
         "h-auto w-full flex-col gap-0.5 px-1.5 py-2 rounded-xl border-2 transition-[border-color,box-shadow,background-color,transform,width]",
