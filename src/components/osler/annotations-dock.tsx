@@ -42,6 +42,7 @@ import {
   DEFAULT_TOOL_SETTINGS,
   TOOL_SETTINGS_KEY,
   normaliseToolSettings,
+  readPenPresets,
   readToolSettings,
   serialiseToolSettings,
   type AnnotationToolId,
@@ -483,7 +484,11 @@ export function AnnotationsFromReading({ scope = "all" }: { scope?: "all" | "pdf
         if (read.tools) {
           const restored = normaliseToolSettings(read.tools);
           setPens(restored);
-          void settings.set(TOOL_SETTINGS_KEY, serialiseToolSettings(restored)).catch(() => {});
+          // Keep the student's extra pens: a backup of the five base
+          // pens must not delete presets it never knew about.
+          void settings.get(TOOL_SETTINGS_KEY)
+            .then((raw) => settings.set(TOOL_SETTINGS_KEY, serialiseToolSettings(restored, readPenPresets(raw))))
+            .catch(() => {});
         }
         return annotationsStore.importAll(read.items).then((live) => {
           setBackupNote(t("annotations.backup.restored", { count: live.length }));

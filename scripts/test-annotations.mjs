@@ -649,7 +649,15 @@ eq(typeof X.setExperimentalOn, "function", "the flag can be turned on deliberate
 // migration the reader would keep the lighter pen however the defaults change.
 const oldPen = { colour: "#2f6fed", size: 2, opacity: 0.9, pressure: true, tilt: true, nibAngle: Math.PI / 4 };
 eq(T.readToolSettings(JSON.stringify({ pen: oldPen })).pen.opacity, 1, "an untouched old pen comes back at full opacity");
-eq(T.readToolSettings(JSON.stringify({ pen: oldPen })).pen.tilt, false, "and no pen claims to record tilt any more");
+eq(T.readToolSettings(JSON.stringify({ pen: oldPen })).pen.tilt, true, "tilt shapes the line again (v4)");
+eq(T.readToolSettings(JSON.stringify({ pen: { ...oldPen, pressure: false, tilt: false }, v: 3 })).pen.pressure, true, "a v3 constant-width record gets pressure back");
+eq(T.readToolSettings(JSON.stringify({ pen: { ...oldPen, pressure: false, tilt: false }, v: 3 })).mono.pressure, false, "the technical pen stays constant");
+const preset = { id: "p1", tool: "pen", colour: "#e5484d", size: 3, opacity: 0.8, nibAngle: Math.PI / 3 };
+const withPresets = T.serialiseToolSettings(T.DEFAULT_TOOL_SETTINGS, [preset, { ...preset, id: "p2", colour: "#30a46c" }]);
+eq(T.readPenPresets(withPresets).length, 2, "extra pens survive a write and a read, unlimited");
+eq(T.readPenPresets(withPresets)[0].colour, "#e5484d", "with their own colour");
+eq(T.readPenPresets(JSON.stringify({ presets: [{ id: "x", tool: "nope" }, null, 7] })).length, 0, "junk presets are dropped, not crashed on");
+eq(T.readPenPresets(null).length, 0, "no record, no presets");
 eq(T.readToolSettings(JSON.stringify({ pen: { ...oldPen, opacity: 0.6 } })).pen.opacity, 0.6, "a pen the student dimmed itself is left alone");
 const written = T.serialiseToolSettings({ ...T.DEFAULT_TOOL_SETTINGS, pen: { ...T.DEFAULT_TOOL_SETTINGS.pen, opacity: 0.9 } });
 eq(T.readToolSettings(written).pen.opacity, 0.9, "and a dimmed pen survives a write and a read, so the migration runs once");

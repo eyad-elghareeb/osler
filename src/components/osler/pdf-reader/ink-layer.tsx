@@ -280,7 +280,17 @@ function widthFraction(tool: InkToolName, weight: number): number {
 function tiltGainFor(tool: InkMark["tool"]): number {
   if (tool === "pencil") return 1.1;
   if (tool === "pen") return 0.7;
+  if (tool === "chisel" || tool === "marker") return 0.5;
   return 0;
+}
+
+/** Pressure as a width factor with a fixed light-line floor: the lightest
+ *  touch still lays a visible line at 35% of the picked weight, full
+ *  pressure reaches 115%. Touch reports a constant 0.5, which lands near
+ *  the picked weight. */
+export function pressureWidthFactor(pressure: number): number {
+  const p = Math.min(1, Math.max(0, Number.isFinite(pressure) ? pressure : 0.5));
+  return 0.35 + p * 0.8;
 }
 
 /**
@@ -363,7 +373,7 @@ function pathFor(
     // multipliers: pressure, speed and tilt are recorded, never rendered.
     const width = mark.tapered === false
       ? 0.5
-      : Math.min(1, Math.max(0.02, pressure * speedWidthFactor(speed) * tiltAt(i)));
+      : Math.min(1.2, Math.max(0.18, pressureWidthFactor(pressure) * speedWidthFactor(speed) * tiltAt(i)));
     samples.push([points[i * 2] * box.width, points[i * 2 + 1] * box.height, width]);
     pointsOut.push({ x: points[i * 2] * box.width, y: points[i * 2 + 1] * box.height });
     pressuresOut.push(width);
@@ -375,7 +385,10 @@ function pathFor(
   // it is only a fatter pen. `strokeOutline` takes the nib's angle and offsets
   // every sample along that fixed direction - pulling along the nib draws thin,
   // pulling across it draws broad, which is what a chisel does.
-  if (mark.tool === "chisel" && nibAngle !== undefined && pointsOut.length > 1) {
+  // The highlighter has a real flat tip too, held at the same nib angle
+  // the student set for the chisel: pulling along the edge draws the thin
+  // line, across it the broad band — not a round pen made wide.
+  if ((mark.tool === "chisel" || mark.tool === "marker") && nibAngle !== undefined && pointsOut.length > 1) {
     const outline = strokeOutline(
       pointsOut,
       pressuresOut,
@@ -386,7 +399,7 @@ function pathFor(
       mark.tapered !== false,
       nibAngle,
       mark.tilts,
-      0,
+      tiltGainFor(mark.tool),
     );
     return smoothPath(outline.map((point) => [point.x, point.y] as [number, number]));
   }
@@ -611,7 +624,7 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
     // as a glitch. Only a very long stroke strides, and it keeps its last
     // sample so the nib never lags. One stride for every per-sample
     // array, so pressures stay aligned with points.
-    const stride = current.points.length > 1600 ? 2 : 1;
+    const stride = current.points.length > 2400 ? 3 : current.points.length > 900 ? 2 : 1;
     let preview: InkMark = stride === 1
       ? current
       : {
@@ -997,10 +1010,8 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
       }
 
       event.preventDefault();
-      // Constant width, settled: the weight the student picked is the
-      // weight from the first sample to the last, whatever the pressure,
-      // speed or lean of the hand. Pressure and tilt are still recorded
-      // with the stroke, so the data is there if the rule ever changes.
+      // Pressure and tilt shape the width around the picked weight, with
+      // a fixed light-line floor so the lightest touch still shows.
       const nib = Math.max(1, widthFraction(tool as InkToolName, weight) * hit.box.width);
       drawing.current = {
         page: hit.box.page,
@@ -1030,8 +1041,10 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
         // was left at: a free highlighter that covers the words is
         // just a wide pen.
         opacity: tool === "marker" ? Math.min(opacity, 0.55) : tool === "pencil" ? Math.min(opacity, 0.75) : tool === "mono" ? 1 : opacity,
-        tapered: false,
-        nib: tool === "chisel" ? nibAngle : undefined,
+        // Pressure and tilt shape the line (Eyad, 2026-12-26); the
+        // technical pen and the ruler stay constant on purpose.
+        tapered: tool !== "mono" && tool !== "ruler",
+        nib: tool === "chisel" || tool === "marker" ? nibAngle : undefined,
       };
       draftRef.current = next;
       // One render to give the wet path its colour and opacity; from here the
@@ -1183,15 +1196,15 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
       // About half a CSS pixel of travel: denser than that is bytes for
       // nothing, sparser is what made curves come out as chords.
       if (Math.hypot(u - lastX, v - lastY) < 0.0007) return;
-      const next: InkMark = {
-        ...current,
-        points: [...current.points, u, v],
-        pressures: [...(current.pressures ?? []), samplePressure],
-        speeds: [...(current.speeds ?? []), speedOf(event, u, v)],
-        tilts: [...(current.tilts ?? []), altitudeOf(event)],
-        azimuths: [...(current.azimuths ?? []), azimuthOf(event)],
-      };
-      draftRef.current = next;
+      // Mutate the draft's arrays in place: spreading five arrays per
+      // sample made a long stroke O(n^2) in copies before any drawing.
+      // The draft object is not React state after its first render, so
+      // nothing observes the mutation until the stroke commits.
+      current.points.push(u, v);
+      (current.pressures ??= []).push(samplePressure);
+      (current.speeds ??= []).push(speedOf(event, u, v));
+      (current.tilts ??= []).push(altitudeOf(event));
+      (current.azimuths ??= []).push(azimuthOf(event));
       scheduleWet();
     };
 
