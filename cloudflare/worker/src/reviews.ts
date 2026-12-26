@@ -266,6 +266,31 @@ export async function applyReviewBatch(input: {
   reviews: ReviewRequestItem[];
   nowMs: number;
 }): Promise<ReviewBatchResult> {
+  try {
+    return await applyReviewBatchOnce(input);
+  } catch (error) {
+    // Two flushes of the same outbox (a retry racing the original, two
+    // devices) both read "this client id is not stored yet"; the loser's
+    // write batch then dies on the (user_id, client_review_id) unique
+    // index and EVERY review in it rolls back, so the device retries a
+    // batch that can only fail the same way until the winner's row is
+    // read. One re-run is the whole fix: the second read sees the stored
+    // id, plans it as the duplicate it is, and the rest of the batch
+    // lands. Only that constraint retries — anything else is a real
+    // failure the caller must see.
+    const message = error instanceof Error ? error.message : String(error ?? "");
+    if (!/UNIQUE constraint failed: card_reviews\.user_id, card_reviews\.client_review_id/i.test(message)) throw error;
+    return applyReviewBatchOnce(input);
+  }
+}
+
+async function applyReviewBatchOnce(input: {
+  db: D1Database;
+  userId: string;
+  readableCohorts: readonly string[];
+  reviews: ReviewRequestItem[];
+  nowMs: number;
+}): Promise<ReviewBatchResult> {
   const { db, userId, readableCohorts, reviews, nowMs } = input;
   const result: ReviewBatchResult = { accepted: 0, duplicates: 0, stale: 0, refused: [] };
   if (!reviews.length) return result;

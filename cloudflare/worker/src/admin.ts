@@ -1425,10 +1425,20 @@ function parseAuditDetail(raw: unknown): unknown {
         const user = await adminUserRow(env, targetId);
         if (!user) return json({ error: "User not found" }, 404, origin, log);
         if (targetId === session.user.id && body.role && body.role !== "admin") return json({ error: "You cannot demote yourself" }, 400, origin, log);
-        const newRole = isRole(body.role) ? body.role : user.role;
+        // The fallback is the EFFECTIVE role, never the stored column: a
+        // content_admin is stored as `student` plus a user_scopes row, so
+        // falling back to `user.role` turned every name/cohort-only edit
+        // into a silent demotion (scope row deleted below, global staff
+        // grant revoked by the sync) — including by a batch_admin, who may
+        // not touch role tiers at all. An unknown role word is refused for
+        // the same reason: silently keeping "the current role" while the
+        // caller believes they set one is how the demotion hid.
+        const currentRole = effectiveRole(user.role, parseScopes(user._scopes));
+        if (body.role !== undefined && !isRole(body.role)) return json({ error: "role must be one of: student, content_admin, admin", code: "invalid_role" }, 400, origin, log);
+        const newRole = isRole(body.role) ? body.role : currentRole;
         // Role tiers are instance acts (staff grants are the scoped path);
         // a batch_admin edits name/cohort inside their batches only.
-        if (!actor.isInstance && body.role !== undefined && newRole !== effectiveRole(user.role, parseScopes(user._scopes))) return forbidden();
+        if (!actor.isInstance && newRole !== currentRole) return forbidden();
         const newName = typeof body.displayName === "string" ? body.displayName.trim().slice(0, 80) || user.display_name : user.display_name;
         const fromCohort = user.cohort_id?.trim() || "default";
         let cohortId = fromCohort;
@@ -1477,9 +1487,12 @@ function parseAuditDetail(raw: unknown): unknown {
         await syncMembership(env.DB, { userId: targetId, cohortId, source: "manual", grantedBy: session.user.id, nowMs: now() });
         await syncStaffGrant(env.DB, { userId: targetId, role: newRole, grantedBy: session.user.id, nowMs: now() });
         await auditLog(env, session.user.id, "change_role", targetId, cohortChanged
-          ? { from: user.role, to: newRole, displayName: newName, cohortId, cohortFrom: fromCohort, cohortTo: cohortId, reason, entitlements: cohortMove }
-          : { from: user.role, to: newRole, displayName: newName, cohortId }, log);
-        const updated = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first<any>();
+          ? { from: currentRole, to: newRole, displayName: newName, cohortId, cohortFrom: fromCohort, cohortTo: cohortId, reason, entitlements: cohortMove }
+          : { from: currentRole, to: newRole, displayName: newName, cohortId }, log);
+        // adminUserRow, not a bare SELECT *: the response reports the
+        // effective role, and a bare row has no _scopes, so a content_admin
+        // came back as "student" even when the edit preserved the tier.
+        const updated = await adminUserRow(env, targetId);
         return json(cohortChanged ? { ...adminPublicUser(updated), cohortMove } : adminPublicUser(updated), 200, origin, log);
       }
       if (request.method === "DELETE") {

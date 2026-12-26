@@ -4787,19 +4787,45 @@ export default {
         // R2 object. An identical pending export is the same job asked
         // twice: answer with the row that already exists instead of
         // queueing a twin.
-        const pending = await env.DB.prepare(
-          "SELECT id, scope, scope_ref, include_media, cohort_id, semester_id FROM apkg_exports WHERE user_id = ? AND status IN ('queued', 'building') ORDER BY created_at ASC LIMIT 6",
-        ).bind(session.user.id).all<{ id: string; scope: string; scope_ref: string | null; include_media: number | null; cohort_id: string; semester_id: string | null }>();
-        const pendingRows = pending.results ?? [];
+        const readPending = () => env.DB.prepare(
+          "SELECT id, scope, scope_ref, include_media, cohort_id, semester_id, status FROM apkg_exports WHERE user_id = ? AND status IN ('queued', 'building') ORDER BY created_at ASC LIMIT 6",
+        ).bind(session.user.id).all<{ id: string; scope: string; scope_ref: string | null; include_media: number | null; cohort_id: string; semester_id: string | null; status: string }>();
+        const pendingRows = (await readPending()).results ?? [];
         const twin = findExportTwin(pendingRows, parsed.request, resolution.cohortId, resolution.semesterId);
-        if (twin) return json({ ok: true, id: twin.id, status: "queued", scope: parsed.request.scope, scopeRef: parsed.request.scopeRef, deduplicated: true }, 202, origin, log);
+        if (twin) return json({ ok: true, id: twin.id, status: twin.status, scope: parsed.request.scope, scopeRef: parsed.request.scopeRef, deduplicated: true }, 202, origin, log);
         if (pendingRows.length >= 5) return json({ error: "Too many exports already queued", code: "export_queue_full" }, 429, origin, log);
         const id = crypto.randomUUID();
         const at = now();
-        await env.DB.prepare(
+        // The read above cannot hold either bound: concurrent identical
+        // requests (a double-tap, the client retrying a slow POST) all read
+        // "no twin, queue has room" and each queued its own build, and
+        // concurrent distinct ones walked past the cap the same way. The
+        // twin test and the cap are therefore re-decided inside the one
+        // statement that writes — the twin predicate mirrors findExportTwin
+        // exactly, NULLs included — and a refused insert re-reads the queue
+        // to answer with whichever bound now stands.
+        const inserted = await env.DB.prepare(
           `INSERT INTO apkg_exports (id, user_id, cohort_id, semester_id, scope, scope_ref, status, created_at, include_media)
-           VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?)`,
-        ).bind(id, session.user.id, resolution.cohortId, resolution.semesterId, parsed.request.scope, parsed.request.scopeRef, at, parsed.request.includeMedia ? 1 : 0).run();
+           SELECT ?, ?, ?, ?, ?, ?, 'queued', ?, ?
+            WHERE (SELECT COUNT(*) FROM apkg_exports WHERE user_id = ? AND status IN ('queued', 'building')) < 5
+              AND NOT EXISTS (
+                SELECT 1 FROM apkg_exports
+                 WHERE user_id = ? AND status IN ('queued', 'building')
+                   AND scope = ? AND scope_ref IS ? AND cohort_id = ? AND semester_id IS ?
+                   AND (include_media IS NULL OR include_media <> 0) = ?
+              )
+           RETURNING id`,
+        ).bind(
+          id, session.user.id, resolution.cohortId, resolution.semesterId, parsed.request.scope, parsed.request.scopeRef, at, parsed.request.includeMedia ? 1 : 0,
+          session.user.id,
+          session.user.id, parsed.request.scope, parsed.request.scopeRef, resolution.cohortId, resolution.semesterId, parsed.request.includeMedia ? 1 : 0,
+        ).first<{ id: string }>();
+        if (!inserted) {
+          const racedRows = (await readPending()).results ?? [];
+          const racedTwin = findExportTwin(racedRows, parsed.request, resolution.cohortId, resolution.semesterId);
+          if (racedTwin) return json({ ok: true, id: racedTwin.id, status: racedTwin.status, scope: parsed.request.scope, scopeRef: parsed.request.scopeRef, deduplicated: true }, 202, origin, log);
+          return json({ error: "Too many exports already queued", code: "export_queue_full" }, 429, origin, log);
+        }
         // Build promptly after the response; the hourly cron claims whatever
         // this attempt could not finish, so a dropped waitUntil is a delay,
         // never a lost export.
