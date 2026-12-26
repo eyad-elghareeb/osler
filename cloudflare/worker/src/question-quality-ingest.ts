@@ -23,6 +23,7 @@
  * uses. The source row is written LAST in the same batch.
  */
 
+import { coalesce } from "./caching";
 import { sessionPoints, type LearningPoint } from "./question-quality-ae";
 import {
   emptyOptionMatrix,
@@ -102,6 +103,16 @@ export function resetQuestionQualityCache(): void {
 export async function loadPackAnswerKey(deps: ItemStatsDeps, packUid: string): Promise<PackAnswerKey | null> {
   const hit = keyCache.get(packUid);
   if (hit && deps.now() - hit.at < KEY_CACHE_TTL_MS) return hit.key;
+  // Coalesced: a class finishing one pack together pushed at once, and
+  // each push paid the registry read + R2 read the cache exists to avoid.
+  return coalesce(`pack-answer-key|${packUid}`, async () => {
+    const filled = keyCache.get(packUid);
+    if (filled && deps.now() - filled.at < KEY_CACHE_TTL_MS) return filled.key;
+    return readPackAnswerKey(deps, packUid);
+  });
+}
+
+async function readPackAnswerKey(deps: ItemStatsDeps, packUid: string): Promise<PackAnswerKey | null> {
   let key: PackAnswerKey | null = null;
   try {
     const base = await deps.resolvePackBase(packUid);

@@ -83,7 +83,7 @@ import { emailEnv } from "./request-helpers";
 import { MAX_REALTIME_POKE_FANOUT, type UserSyncHub } from "./realtime-hub";
 import type { RateLimitBucket } from "./rate-buckets";
 import { recastCacheScope, requestBodyText } from "./http";
-import { etagMatches, notModifiedIfMatches, quotedEtag, rangeSliceHit, storableRangeSlice } from "./caching";
+import { coalesce, etagMatches, notModifiedIfMatches, quotedEtag, rangeSliceHit, storableRangeSlice } from "./caching";
 import { contentServeDecision } from "./content-serve";
 import { parseHttpRange } from "./http-range";
 import { getObjectMeta, setObjectMeta } from "./media-meta";
@@ -1238,8 +1238,10 @@ async function getContentObject(ctx: ExamRouteCtx, contentId: string): Promise<a
  * draft is read on start, resume, autosave-grace submits, sweeps and admin
  * panels — caching the parse removes an R2 GET + JSON.parse from each of
  * those requests during exam-hall bursts.
+ *
+ * Exported for the regression test: the burst cost is the point.
  */
-async function loadExamPack(ctx: ExamRouteCtx, exam: any): Promise<{ pack: ExamItem[]; obj: any } | null> {
+export async function loadExamPack(ctx: ExamRouteCtx, exam: any): Promise<{ pack: ExamItem[]; obj: any } | null> {
   const obj = await getContentObject(ctx, exam.content_id);
   if (!obj) return null;
   const draftKey = `${obj.r2_key_base}/draft.json`;
@@ -1247,15 +1249,26 @@ async function loadExamPack(ctx: ExamRouteCtx, exam: any): Promise<{ pack: ExamI
   if (cached && Date.now() - cached.at < PACK_CACHE_TTL_MS) {
     return { pack: cached.items, obj };
   }
-  const draft = await ctx.r2Get(ctx.env, draftKey);
-  const pack = parseExamPack(draft);
+  // Coalesced: the cache only helps after the first parse lands, so a
+  // cold isolate at exam start paid one R2 GET + full-pack JSON.parse
+  // per student in the herd. One load fills the cache for the burst; a
+  // missing/invalid draft is shared for the burst and retried by the
+  // next caller, never cached.
+  const pack = await coalesce(`exam-pack|${draftKey}`, async (): Promise<ExamItem[] | null> => {
+    const filled = packCache.get(draftKey);
+    if (filled && Date.now() - filled.at < PACK_CACHE_TTL_MS) return filled.items;
+    const draft = await ctx.r2Get(ctx.env, draftKey);
+    const parsed = parseExamPack(draft);
+    if (!parsed) return null;
+    if (packCache.size >= PACK_CACHE_MAX) {
+      // Simple eviction: drop the oldest entry.
+      const oldest = packCache.keys().next().value;
+      if (oldest) packCache.delete(oldest);
+    }
+    packCache.set(draftKey, { at: Date.now(), items: parsed });
+    return parsed;
+  });
   if (!pack) return null;
-  if (packCache.size >= PACK_CACHE_MAX) {
-    // Simple eviction: drop the oldest entry.
-    const oldest = packCache.keys().next().value;
-    if (oldest) packCache.delete(oldest);
-  }
-  packCache.set(draftKey, { at: Date.now(), items: pack });
   return { pack, obj };
 }
 

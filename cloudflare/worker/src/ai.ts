@@ -18,6 +18,7 @@
 // worker is told who is calling and who is paying; it never decides either.
 
 import { UsageRelay, type UsageEvent } from "./ai-usage";
+import { coalesce } from "./caching";
 import { voiceCounters } from "./voice-protocol";
 import {
   ASSISTANT_SYSTEM_PROMPT,
@@ -136,6 +137,15 @@ const legacyKeyCache = new Map<string, { has: boolean; at: number }>();
 export async function hasLegacyGeminiKey(env: any, userId: string): Promise<boolean> {
   const cached = legacyKeyCache.get(userId);
   if (cached && Date.now() - cached.at < KEY_CACHE_TTL_MS) return cached.has;
+  // Coalesced: a cold burst for one student ran the point read per caller.
+  return coalesce(`ai-legacy-key|${userId}`, async () => {
+    const filled = legacyKeyCache.get(userId);
+    if (filled && Date.now() - filled.at < KEY_CACHE_TTL_MS) return filled.has;
+    return readLegacyGeminiKey(env, userId);
+  });
+}
+
+async function readLegacyGeminiKey(env: any, userId: string): Promise<boolean> {
   let has = false;
   try {
     const row = await env.DB.prepare(
@@ -168,6 +178,15 @@ export async function callAiWorker(env: any, path: string, init: RequestInit = {
 
 export async function instanceProviders(env: any): Promise<string[]> {
   if (instanceKeyCache && Date.now() - instanceKeyCache.at < KEY_CACHE_TTL_MS) return instanceKeyCache.providers;
+  // Coalesced: this list is the same for every student, so a cold burst
+  // paid one service-binding hop per caller to learn one answer.
+  return coalesce("ai-instance-providers", async () => {
+    if (instanceKeyCache && Date.now() - instanceKeyCache.at < KEY_CACHE_TTL_MS) return instanceKeyCache.providers;
+    return readInstanceProviders(env);
+  });
+}
+
+async function readInstanceProviders(env: any): Promise<string[]> {
   const response = await callAiWorker(env, "/keys/instance");
   if (!response || !response.ok) return instanceKeyCache?.providers ?? [];
   const body = await response.json().catch(() => null) as { providers?: string[] } | null;
@@ -179,6 +198,16 @@ export async function instanceProviders(env: any): Promise<string[]> {
 export async function studentProviders(env: any, userId: string): Promise<string[]> {
   const cached = studentKeyCache.get(userId);
   if (cached && Date.now() - cached.at < KEY_CACHE_TTL_MS) return cached.providers;
+  // Coalesced per student, like the instance list above.
+  return coalesce(`ai-student-providers|${userId}`, async () => {
+    const filled = studentKeyCache.get(userId);
+    if (filled && Date.now() - filled.at < KEY_CACHE_TTL_MS) return filled.providers;
+    return readStudentProviders(env, userId);
+  });
+}
+
+async function readStudentProviders(env: any, userId: string): Promise<string[]> {
+  const cached = studentKeyCache.get(userId);
   const response = await callAiWorker(env, `/keys/user?userId=${encodeURIComponent(userId)}`);
   if (!response || !response.ok) return cached?.providers ?? [];
   const body = await response.json().catch(() => null) as { providers?: string[] } | null;

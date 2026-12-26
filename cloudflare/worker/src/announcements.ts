@@ -21,6 +21,8 @@
  * belongs to the batch, so it outlives the staff member who wrote it.
  */
 
+import { coalesce } from "./caching";
+
 export type AnnouncementLevel = "info" | "important" | "exam";
 
 export interface AnnouncementInput {
@@ -185,6 +187,25 @@ export async function readAnnouncementsMemoised(input: {
   const key = `${cohortId}|${semesterId ?? ""}`;
   const hit = announcementsRouteMemo.get(key);
   if (hit && nowMs < hit.expires) return hit.items;
+  // Coalesced like the other cohort memos: the memo only helps after the
+  // first read lands, so a cold isolate answering a poll burst ran the
+  // batch once per caller. One compute fills the memo for the burst; the
+  // boundary bound below is computed from the first caller's clock, which
+  // is the same instant the burst arrived at.
+  return coalesce(`announcements|${key}`, async () => {
+    const filled = announcementsRouteMemo.get(key);
+    if (filled && nowMs < filled.expires) return filled.items;
+    return readAnnouncementsUncached(db, cohortId, semesterId, nowMs, key);
+  });
+}
+
+async function readAnnouncementsUncached(
+  db: D1Database,
+  cohortId: string,
+  semesterId: string | null,
+  nowMs: number,
+  key: string,
+): Promise<AnnouncementListItem[]> {
 
   const clause = announcementVisibilityClause({ cohortId, semesterId, nowMs });
   // The boundary read deliberately drops the live-window clauses: it is
