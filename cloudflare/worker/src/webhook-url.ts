@@ -88,12 +88,31 @@ function ipv6NotPublic(groups: number[]): boolean {
   if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && (g5 === 0xffff || g5 === 0)) {
     return ipv4NotPublic(embedded);
   }
-  // NAT64 well-known prefix 64:ff9b::/96 translates to the embedded IPv4.
+  // NAT64 well-known prefix 64:ff9b::/96 translates to the embedded IPv4,
+  // and so does the local-use NAT64 prefix 64:ff9b:1::/48 (RFC 6052) -
+  // checking only the well-known form left 64:ff9b:1::a9fe:a9fe, the
+  // link-local metadata address in a translator's clothing, allowed.
   if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
+    return ipv4NotPublic(embedded);
+  }
+  if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0x0001) {
     return ipv4NotPublic(embedded);
   }
   // 6to4 2002::/16 embeds its relay IPv4 in the next two groups.
   if (g0 === 0x2002) return ipv4NotPublic([g1 >> 8, g1 & 0xff, g2 >> 8, g2 & 0xff]);
+  // Teredo 2001:0000::/32 tunnels to an IPv4 the last groups encode XORed;
+  // benchmarking 2001:0002::/48 and ORCHIDv2 2001:0020::/28 are special
+  // registries inside global space, and 3fff::/20 is documentation. None is
+  // a public destination a hook may name.
+  if (g0 === 0x2001 && g1 === 0x0000) return true;
+  if (g0 === 0x2001 && g1 === 0x0002) return true;
+  if (g0 === 0x2001 && (g1 & 0xfff0) === 0x0020) return true;
+  if (g0 === 0x3fff && (g1 & 0xf000) === 0) return true;
+  // Everything else must be global unicast, 2000::/3. A denylist of the
+  // special ranges missed the ones nobody listed - site-local fec0::/10,
+  // discard-only 100::/64, SRv6 SIDs 5f00::/16 - so the allowlist is the
+  // rule and the transition forms above are its only exceptions.
+  if ((g0 & 0xe000) !== 0x2000) return true;
   return false;
 }
 
@@ -102,7 +121,12 @@ export function validWebhookUrl(raw: string): Verdict {
   let url: URL;
   try { url = new URL(raw); } catch { return { ok: false, reason: "Webhook URL is invalid" }; }
   if (url.protocol !== "https:") return { ok: false, reason: "Webhook URL must use https" };
-  const host = url.hostname.toLowerCase();
+  // A trailing dot is the same DNS name ("localhost." resolves exactly
+  // where "localhost" does, and "printer.local." is still mDNS space), so
+  // the name checks run on the undotted form or they check a spelling the
+  // resolver never sees. IP literals arrive already normalised by the URL
+  // parser, trailing dot included, so only names need this.
+  const host = url.hostname.toLowerCase().replace(/\.+$/, "");
   if (host === "localhost" || host.endsWith(".localhost")) return { ok: false, reason: "Localhost webhooks are not allowed" };
   for (const suffix of [".local", ".internal", ".lan", ".home", ".corp", ".intranet"]) {
     if (host.endsWith(suffix)) return { ok: false, reason: "Internal webhook hostnames are not allowed" };

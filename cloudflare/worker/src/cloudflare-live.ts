@@ -152,6 +152,7 @@ async function cfFetch(url: string, token: string, init: RequestInit): Promise<C
     const res = await fetch(url, {
       ...init,
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(init.headers ?? {}) },
+      redirect: "manual",
       signal: ctrl.signal,
     });
     if (!res.ok) {

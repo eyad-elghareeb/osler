@@ -536,6 +536,7 @@ async function step(ctx: AnalysisCtx, runId: string): Promise<Response> {
         method: "POST",
         headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
         body: JSON.stringify(body),
+        redirect: "manual",
         signal: AbortSignal.timeout(30_000),
       });
       if (!res.ok) {
