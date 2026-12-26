@@ -68,6 +68,7 @@ function ensureVoiceTable(env: { DB: D1Database }): Promise<void> {
   await env.DB.prepare(
     "CREATE INDEX IF NOT EXISTS ai_voice_sessions_user ON ai_voice_sessions (user_id, started_at)",
   ).run();
+  await env.DB.prepare("ALTER TABLE ai_voice_sessions ADD COLUMN transport TEXT").run().catch(() => undefined);
   })();
   schemaReady = run;
   run.catch(() => { if (schemaReady === run) schemaReady = null; });
@@ -371,6 +372,8 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
   } else {
     connect = { transport: "websocket", url: plan.upstreamUrl, protocol: plan.protocol ?? "gemini-live/1" };
   }
+  await (env.DB as D1Database).prepare("UPDATE ai_voice_sessions SET transport = ? WHERE id = ?")
+    .bind(plan.transport === "relay" ? "relay" : "websocket", id).run().catch(() => undefined);
 
   return ctx.json(
     {
@@ -427,10 +430,12 @@ async function closeSession(ctx: AiRouteCtx, id: string): Promise<Response> {
   // the open-session projection and the relay's wall-clock finalize can
   // settle the delta. A zero report must not make a running session
   // invisible to the budget.
-  const result = await db
-    .prepare("UPDATE ai_voice_sessions SET duration_ms = ?, cost_micros = ? WHERE id = ? AND closed_at IS NULL AND duration_ms IS NULL")
-    .bind(durationMs, costMicros, id)
-    .run();
+  const direct = (row as { transport?: string | null }).transport === "websocket";
+  const result = direct
+    ? await db.prepare("UPDATE ai_voice_sessions SET closed_at = ?, duration_ms = ?, cost_micros = ? WHERE id = ? AND closed_at IS NULL AND duration_ms IS NULL")
+        .bind(Date.now(), durationMs, costMicros, id).run()
+    : await db.prepare("UPDATE ai_voice_sessions SET duration_ms = ?, cost_micros = ? WHERE id = ? AND closed_at IS NULL AND duration_ms IS NULL")
+        .bind(durationMs, costMicros, id).run();
   if ((result.meta?.changes ?? 0) === 0) {
     // The relay closed it between the read and this update; report its numbers.
     const fresh = await db.prepare("SELECT duration_ms, cost_micros FROM ai_voice_sessions WHERE id = ?").bind(id).first<VoiceSessionRow>();

@@ -193,7 +193,8 @@ function FlashcardStudioInner({
   // One batched due-count pass for the whole tree (see useDeckDueCounts) —
   // the deck grid, the subdecks header and every child row read from this
   // map instead of each walking the review cache.
-  const dueByUid = useDeckDueCounts(tree, leafContent);
+  const [mode, setMode] = React.useState<ViewMode>("decks");
+  const dueByUid = useDeckDueCounts(tree, leafContent, mode !== "study");
 
   // Universal content-language filter (Settings → Language): root leaves are
   // filtered by lang; branches stay intact so the user can still drill in.
@@ -203,8 +204,6 @@ function FlashcardStudioInner({
       (node) => node.items.length > 0 || (node.lang ?? "en") === contentFilter,
     );
   }, [tree, contentFilter]);
-
-  const [mode, setMode] = React.useState<ViewMode>("decks");
 
   // Deep-nesting drill path: uids from the root down to the open folder
   // (mirrors the QBank Content tab's selectedFolders and the Videos hub's
@@ -379,6 +378,7 @@ function FlashcardStudioInner({
   // these records: they store cumulative counters and a single lastReviewed
   // timestamp, not a per-review log. Do not relabel this as "retention".
   React.useEffect(() => {
+    if (mode === "study") return;
     const compute = () => {
       const reviews = flashcardReview.getAll();
       const now = Date.now();
@@ -475,7 +475,7 @@ function FlashcardStudioInner({
     };
     compute();
     return flashcardReview.subscribe(compute);
-  }, [leafContent, tree]);
+  }, [leafContent, tree, mode]);
 
   /* The library's four states as one ordered row, so the bar and its legend
    * cannot drift apart: both render from this list, in this order, with these

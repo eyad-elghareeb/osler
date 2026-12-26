@@ -242,7 +242,7 @@ export function D1CustomBuilder({
         bankCount: selectedBanks.length,
         bankNames: bankNamesKey ? bankNamesKey.split("\0") : [],
         available,
-        ready: topicsReady,
+        ready: topicsReady && available > 0,
       },
       topicsReady && available > 0 ? fetchPool : null,
     );
