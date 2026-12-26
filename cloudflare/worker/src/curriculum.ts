@@ -109,7 +109,13 @@ export function validateCurriculumTree(tree: unknown[]): number {
               throw new Error(`Lecture ${node.id}: each link needs kind one of ${[...LINK_KINDS].join("|")}`);
             }
             const link = l as Record<string, unknown>;
-            if (link.kind === "external" && typeof link.url !== "string") throw new Error(`Lecture ${node.id}: external links need a url`);
+            // http(s) only, the same rule the client normalizer and the
+            // tracker apply: a stored javascript:/data: href is a click
+            // away from running in a reader's session, and the server is
+            // the one writer every consumer trusts.
+            if (link.kind === "external" && (typeof link.url !== "string" || link.url.length > 2048 || !/^https?:\/\/\S+$/.test(link.url))) {
+              throw new Error(`Lecture ${node.id}: external links need an http(s) url`);
+            }
             // The client drops non-external links without a uid, so accepting
             // them here would silently lose the link on import.
             if (link.kind !== "external" && typeof link.uid !== "string") throw new Error(`Lecture ${node.id}: ${String(link.kind)} links need a uid`);

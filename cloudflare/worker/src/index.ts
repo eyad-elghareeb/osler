@@ -190,7 +190,7 @@ import {
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
 import { diffPublishedBodies, recordContentEditEvent, listContentEditEvents } from "./content-edit-events";
 import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
-import { validWebhookUrl } from "./webhook-url";
+import { validGatewayBaseUrl, validWebhookUrl } from "./webhook-url";
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex, syncDraftFromLive } from "./publish-guard";
 import { fanOut, isPushEndpoint, pushConfigured, pushCopy } from "./push";
@@ -4448,10 +4448,8 @@ export default {
           : "https://generativelanguage.googleapis.com/v1beta";
         // The base URL is instance config (admin-editable), and the user's key
         // is concatenated into it: require https before that happens.
-        try {
-          if (new URL(gatewayBase).protocol !== "https:") throw new Error("not https");
-        } catch {
-          return json({ error: "The configured AI gateway URL must be an https URL" }, 500, origin, log);
+        if (!validGatewayBaseUrl(gatewayBase).ok) {
+          return json({ error: "The configured AI gateway URL must be a public https URL" }, 500, origin, log);
         }
         if (decisionsEndpoint) {
           const response = await handleDecisionsGrading({

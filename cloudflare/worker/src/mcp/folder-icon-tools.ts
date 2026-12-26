@@ -36,6 +36,14 @@ function normalizeFolderPath(raw: unknown): string {
   return clean;
 }
 
+function requireAdmin(ctx: McpCtx, actionName: string) {
+  if (ctx.scope !== "admin") {
+    throw new ToolError(
+      `${actionName} requires an API token with 'admin' privilege (current scope: '${ctx.scope}'). Folder icons are instance config.`,
+    );
+  }
+}
+
 function requireStaff(ctx: McpCtx, actionName: string) {
   if (ctx.scope !== "admin" && ctx.scope !== "content_admin") {
     throw new ToolError(
@@ -116,7 +124,7 @@ export const FOLDER_ICON_TOOLS: ToolDef[] = [
       "Assign or clear one content folder's icon. `icon` must be a name from `list_folder_icons`; pass null to remove the icon and go back to the plain folder glyph. " +
       "Writes the instance config's `folderIcons` map and rebuilds that category's manifest, which is what carries the icon to students. " +
       "Use it to make a subject's folder readable at a glance (cardiology → heart-pulse, pharmacology → pill, finals → graduation-cap). " +
-      "Admin or content_admin only.",
+      "Admin only (instance config).",
     scopes: ["admin", "content_admin"],
     inputSchema: {
       type: "object",
@@ -131,7 +139,11 @@ export const FOLDER_ICON_TOOLS: ToolDef[] = [
       required: ["category", "path", "icon"],
     },
     async run(ctx, args) {
-      requireStaff(ctx, "set_folder_icon");
+      // folderIcons live in the instance config, and every other door to
+      // that document (PUT /v1/admin/config, update_config) is instance-
+      // admin only. A cohort-bound staff token must not rewrite a global
+      // map — or rebuild another batch's manifest — through this tool.
+      requireAdmin(ctx, "set_folder_icon");
       const category = String(args?.category ?? "").trim();
       if (!CATEGORIES.includes(category)) {
         throw new ToolError(`Unknown category "${category}". Use one of: ${CATEGORIES.join(", ")}`);

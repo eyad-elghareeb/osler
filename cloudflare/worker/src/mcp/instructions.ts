@@ -330,7 +330,7 @@ Alongside the authoring machinery above, an admin or content_admin token ALSO ca
 
 They can preview the student experience directly (e.g. organize a demo planner for a walkthrough, sanity-check what students see), but they are NOT a window into any student's data — ownership is enforced by identity, not by trust.
 
-### Curriculum (admin + content_admin)
+### Curriculum (read: admin + content_admin in your cohort; write: instance admin or batch_admin)
 
 \`curriculum_read\` fetches the instance curriculum the tracker imports from; \`curriculum_write\` replaces the tree (folders → lectures with \`links\` to Osler content and \`todos\`) and derives the legacy \`courses\` mirror. This is the structure behind "link the ECG lecture to the pack, the article and two videos" — edit the tree, write once, and students pick it up in the tracker's curriculum picker on next load.
 `;

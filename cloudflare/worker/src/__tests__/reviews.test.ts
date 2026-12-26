@@ -137,6 +137,7 @@ function fakeDb(cards: Record<string, unknown>[], seenClientIds: string[] = []) 
       return {
         bind(...params: unknown[]) {
           return {
+            sql, params,
             all: async () => ({
               results: sql.includes("FROM cards")
                 ? cards.filter((c) => params.includes(c.id))
@@ -147,8 +148,13 @@ function fakeDb(cards: Record<string, unknown>[], seenClientIds: string[] = []) 
       };
     },
     async batch(list: { sql?: string }[]) {
-      for (const s of list as unknown as { sql: string; params: unknown[] }[]) statements.push(s);
-      return [];
+      // Reads ride the batch too now; only writes are recorded.
+      const out: { results: unknown[] }[] = [];
+      for (const s of list as unknown as { sql: string; params: unknown[]; all: () => Promise<{ results: unknown[] }> }[]) {
+        if (s.sql.trimStart().startsWith("SELECT")) out.push(await s.all());
+        else { statements.push(s); out.push({ results: [] }); }
+      }
+      return out;
     },
   };
   return { db: db as any, statements };

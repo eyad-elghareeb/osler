@@ -190,15 +190,18 @@ describe("a question withdrawn while the bank stays open", () => {
     await env.DB.prepare(`UPDATE ${openBank.tableName} SET status = 'draft' WHERE id = ?`).bind(`${openBank.id}-q2`).run();
 
     const after = await (await call(handleQuestionBankStudentRoutes, "GET", `/v1/question-banks/${openBank.id}/questions`))!.json<any>();
-    expect(after.total).toBe(2);
     expect(after.questions.map((q: any) => q.id)).not.toContain(`${openBank.id}-q2`);
-    // The list count is cached for a minute per isolate (the cost trade
-    // from the round-2 hardening): the question itself is already gone
-    // from the list above and unanswerable below, and the count catches
-    // up when the window passes. A withdrawal through the editor route
-    // invalidates this isolate's entry at once; this direct UPDATE is
-    // the out-of-band path, so it waits out the window.
+    // The list count and the page total are cached for a minute per
+    // isolate (the cost trade from the round-2 hardening, extended to
+    // the page total in round 5: the window count that kept it fresh
+    // read every matching row per page). The question itself is already
+    // gone from the list above and unanswerable below, and the counts
+    // catch up when the window passes. A withdrawal through the editor
+    // route invalidates this isolate's entries at once; this direct
+    // UPDATE is the out-of-band path, so it waits out the window.
     clock += 61_000;
+    const retotalled = await (await call(handleQuestionBankStudentRoutes, "GET", `/v1/question-banks/${openBank.id}/questions`))!.json<any>();
+    expect(retotalled.total).toBe(2);
     const recounted = await (await call(handleQuestionBankStudentRoutes, "GET", "/v1/question-banks"))!.json<any>();
     expect(recounted.banks.find((b: any) => b.id === openBank.id).questions).toBe(2);
 
