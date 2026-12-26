@@ -35,6 +35,7 @@ export function NotificationsSettingsSection() {
   const [busy, setBusy] = React.useState(false);
   const [message, setMessage] = React.useState<string | null>(null);
   const saveGenerationRef = React.useRef(0);
+  const saveQueueRef = React.useRef<Promise<boolean>>(Promise.resolve(true));
 
   const refresh = React.useCallback(async () => {
     const standalone = window.matchMedia("(display-mode: standalone)").matches
@@ -66,7 +67,7 @@ export function NotificationsSettingsSection() {
 
   React.useEffect(() => { void refresh(); }, [refresh]);
 
-  const savePrefs = async (next: { contentEnabled: boolean; reviewEnabled: boolean; reminderTime: string }): Promise<boolean> => {
+  const savePrefsNow = async (next: { contentEnabled: boolean; reviewEnabled: boolean; reminderTime: string }): Promise<boolean> => {
     const generation = ++saveGenerationRef.current;
     try {
       await pushSavePreferences({
@@ -83,6 +84,12 @@ export function NotificationsSettingsSection() {
       setMessage(t("settings.notifications.failed"));
       return false;
     }
+  };
+
+  const savePrefs = (next: { contentEnabled: boolean; reviewEnabled: boolean; reminderTime: string }): Promise<boolean> => {
+    const run = saveQueueRef.current.then(() => savePrefsNow(next), () => savePrefsNow(next));
+    saveQueueRef.current = run;
+    return run;
   };
 
   const enable = async () => {
@@ -109,6 +116,7 @@ export function NotificationsSettingsSection() {
 
   const disable = async () => {
     setBusy(true);
+    await saveQueueRef.current.catch(() => false);
     try {
       const registration = await navigator.serviceWorker.ready;
       const subscription = await registration.pushManager.getSubscription();

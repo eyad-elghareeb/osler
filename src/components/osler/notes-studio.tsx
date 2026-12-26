@@ -248,20 +248,21 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   );
 
   // ── Actions ───────────────────────────────────────────────────────
-  const backToGrid = React.useCallback(() => {
-    // Never silently discard: a failed save or unresolved conflict keeps
-    // the editor open until the student retries or resolves it.
-    if (externalChange || saveFailed) {
+  const backToGrid = React.useCallback(async () => {
+    if (externalChange) {
       haptic("warning");
       toast({ title: t("qbank.notes.editor.saveFailedRetry"), variant: "destructive" });
-      if (saveFailed) void retrySave();
       return;
     }
-    flushSave();
+    if (!(await flushSave())) {
+      haptic("warning");
+      toast({ title: t("qbank.notes.editor.saveFailedRetry"), variant: "destructive" });
+      return;
+    }
     setView("grid");
     setActiveNote(null);
     setConfirmDeleteNote(false);
-  }, [flushSave, setActiveNote, externalChange, saveFailed, retrySave, t]);
+  }, [flushSave, setActiveNote, externalChange, t]);
 
   const pushFolder = React.useCallback((id: string) => {
     if (clickGuardedRef.current()) return;
@@ -322,9 +323,13 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
     async (id: string) => {
       haptic("warning");
       await notesStore.delete(id);
-      if (activeNote?.id === id) backToGrid();
+      if (activeNote?.id === id) {
+        setView("grid");
+        setActiveNote(null);
+        setConfirmDeleteNote(false);
+      }
     },
-    [activeNote?.id, backToGrid],
+    [activeNote?.id, setActiveNote],
   );
 
   /** Two-step delete on the note grid (click again within 2.5s). */

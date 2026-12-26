@@ -297,10 +297,14 @@ export function useNoteDraft() {
    * keep what they wrote as its own note.
    */
   const [externalChange, setExternalChange] = React.useState<NoteRecord | null>(null);
+  const externalChangeRef = React.useRef<NoteRecord | null>(null);
+  externalChangeRef.current = externalChange;
   // A rejected write used to leave the editor on its green "Saved" check (the
   // spinner cleared only on the success path), so a note that never reached
   // IndexedDB looked saved. The editor reads this instead of guessing.
   const [saveFailed, setSaveFailed] = React.useState(false);
+  const saveFailedRef = React.useRef(false);
+  saveFailedRef.current = saveFailed;
   const saveTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeNoteRef = React.useRef<NoteRecord | null>(null);
   activeNoteRef.current = activeNote;
@@ -330,21 +334,24 @@ export function useNoteDraft() {
     [activeNote, externalChange]
   );
 
-  const flushSave = React.useCallback(() => {
-    // Nothing may be written while a newer stored copy is unresolved, not even
-    // on the way out: the student's text is kept in the editor until they pick.
-    if (externalChange) return;
-    if (!saveTimerRef.current) return;
-    clearTimeout(saveTimerRef.current);
+  const flushSave = React.useCallback(async (): Promise<boolean> => {
+    if (externalChangeRef.current) return false;
+    if (!saveTimerRef.current && !saveFailedRef.current) return true;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = null;
     const note = activeNoteRef.current;
-    if (!note) return;
+    if (!note) return true;
     setSaving(true);
-    void notesStore
-      .save(note)
-      .then(() => setSaveFailed(false))
-      .catch(() => setSaveFailed(true))
-      .finally(() => setSaving(false));
+    try {
+      await notesStore.save(note);
+      setSaveFailed(false);
+      return true;
+    } catch {
+      setSaveFailed(true);
+      return false;
+    } finally {
+      setSaving(false);
+    }
   }, []);
 
   /** Re-run the write that failed, not the load: the note in the editor is the

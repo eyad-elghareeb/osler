@@ -170,21 +170,27 @@ export function AchievementToasts() {
 
   React.useEffect(() => {
     reconcile();
+    let coalesceTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleReconcile = () => {
+      if (coalesceTimer) return;
+      coalesceTimer = setTimeout(() => { coalesceTimer = null; reconcile(); }, 400);
+    };
     const unsubscribers = [
-      storage.subscribe(reconcile),
-      achievementsStore.subscribe(reconcile),
-      sessions.subscribe(reconcile),
-      flashcardReview.subscribe(reconcile),
-      notesStore.subscribe(reconcile),
+      storage.subscribe(scheduleReconcile),
+      achievementsStore.subscribe(scheduleReconcile),
+      sessions.subscribe(scheduleReconcile),
+      flashcardReview.subscribe(scheduleReconcile),
+      notesStore.subscribe(scheduleReconcile),
       storage.onHydrated(reconcile),
     ];
-    const onFocus = () => reconcile();
+    const onFocus = () => scheduleReconcile();
     const onVisible = () => {
-      if (document.visibilityState === "visible") reconcile();
+      if (document.visibilityState === "visible") scheduleReconcile();
     };
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
+      if (coalesceTimer) clearTimeout(coalesceTimer);
       for (const unsub of unsubscribers) unsub();
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisible);

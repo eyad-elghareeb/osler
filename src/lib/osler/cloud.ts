@@ -2154,13 +2154,13 @@ export function startCloudSync(session: CloudSession): () => void {
     if (!pullOnly && dirtyKinds.size === 0) return;
     if (!navigator.onLine) {
       notifySyncStatus("offline");
-      if (timer) clearTimeout(timer);
+      if (timer) { clearTimeout(timer); timer = null; timerDueAt = null; }
       timer = setTimeout(() => void runSync(pullOnly, pokeKinds), SYNC_DEBOUNCE_MS);
       return;
     }
     const delayMs = syncDelayMs({ now: Date.now(), lastSyncAt, pokeKinds, flush: opts?.flush, dirtyKinds: pullOnly ? undefined : [...dirtyKinds] });
     if (delayMs > 0) {
-      if (timer) clearTimeout(timer);
+      if (timer) { clearTimeout(timer); timer = null; timerDueAt = null; }
       timer = setTimeout(() => void runSync(pullOnly, pokeKinds), delayMs);
       return;
     }
@@ -2765,7 +2765,7 @@ export function startCloudSync(session: CloudSession): () => void {
         navigator.onLine &&
         (pendingPokeKinds.length > 0 || dirtyKinds.size > 0 || conflictGateBlocked)
       ) {
-        if (timer) clearTimeout(timer);
+        if (timer) { clearTimeout(timer); timer = null; timerDueAt = null; }
         if (dirtyKinds.size > 0 || conflictGateBlocked) {
           const backoff = retryDelayOverrideMs > 0
             ? retryDelayOverrideMs
@@ -2806,7 +2806,7 @@ export function startCloudSync(session: CloudSession): () => void {
     // position every 1.5s) must not postpone the cycle forever.
     const dueAt = Date.now() + SYNC_DEBOUNCE_MS;
     if (timer && timerDueAt !== null && timerDueAt <= dueAt) return;
-    if (timer) clearTimeout(timer);
+    if (timer) { clearTimeout(timer); timer = null; timerDueAt = null; }
     timerDueAt = dueAt;
     timer = setTimeout(() => { timerDueAt = null; void runSync(); }, SYNC_DEBOUNCE_MS);
   };
@@ -2832,7 +2832,7 @@ export function startCloudSync(session: CloudSession): () => void {
     // Dirty kinds persist either way, so a flush the browser kills
     // mid-flight loses nothing the next cycle would not push.
     if (document.visibilityState === "hidden" && dirtyKinds.size > 0) {
-      if (timer) clearTimeout(timer);
+      if (timer) { clearTimeout(timer); timer = null; timerDueAt = null; }
       void runSync(false, undefined, { flush: true });
     }
   };
@@ -2894,14 +2894,14 @@ export function startCloudSync(session: CloudSession): () => void {
     lastSyncAt = 0;
     retryCount = 0;
     forceReconcile = true;
-    if (timer) clearTimeout(timer);
+    if (timer) { clearTimeout(timer); timer = null; timerDueAt = null; }
     void runSync();
   };
 
   stopSync = () => {
     stopped = true;
     persistDirtyKinds(dirtyKinds);
-    if (timer) clearTimeout(timer);
+    if (timer) { clearTimeout(timer); timer = null; timerDueAt = null; }
     if (pokeTimer) {
       clearTimeout(pokeTimer);
       pokeTimer = null;

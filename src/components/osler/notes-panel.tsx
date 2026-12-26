@@ -281,11 +281,12 @@ export function NotesPanel({
   // flushSave persists a pending edit when leaving the editor).
   const { activeNote, setActiveNote, saving, saveFailed, updateActive, flushSave, retrySave, externalChange, loadExternalChange, keepMineAsCopy } = useNoteDraft();
 
-  const backToList = React.useCallback(() => {
-    flushSave();
+  const backToList = React.useCallback(async () => {
+    if (externalChange) return;
+    if (!(await flushSave())) return;
     setView("list");
     setActiveNote(null);
-  }, [flushSave]);
+  }, [flushSave, externalChange, setActiveNote]);
 
   const handleDelete = async (id: string) => {
     haptic("warning");

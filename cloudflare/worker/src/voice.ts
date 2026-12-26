@@ -334,6 +334,10 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
   // reaches the browser. A provider that cannot be relayed would come back as
   // `websocket`, and then the URL below is the only thing the browser gets.
   let connect: Record<string, unknown>;
+  if (plan.transport !== "relay" && funding === "instance") {
+    await abandon();
+    return ctx.json({ error: "Voice relay is required for instance-funded sessions" }, 503, origin, log);
+  }
   if (plan.transport === "relay") {
     const relay = env.VOICE_RELAY as DurableObjectNamespace | undefined;
     if (!relay) {
