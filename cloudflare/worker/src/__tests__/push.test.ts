@@ -578,4 +578,62 @@ describe("runPushCron fan-out pagination and resume", () => {
       expect((await eventRow("content:active:today")).sent_at).toBeNull();
     } finally { mock.restore(); }
   }, 30_000);
+
+  it("sweep closing an exam by its window drops its pending announcement, idle sweep costs no push statement", async () => {
+    const { sweepExpiredExamAttempts } = await import("../exams");
+    const nowMs = Date.now();
+    // Minimal exams shape in the same D1 (ensureExamSchema fills the
+    // rest); push_events is the core table from beforeEach.
+    await db().prepare(
+      `CREATE TABLE IF NOT EXISTS exams (
+        id TEXT PRIMARY KEY, content_id TEXT NOT NULL DEFAULT 'c', title TEXT NOT NULL DEFAULT 'T',
+        duration_minutes INTEGER NOT NULL DEFAULT 60, available_from INTEGER, available_until INTEGER,
+        release_policy TEXT NOT NULL DEFAULT 'manual', release_at INTEGER, released_at INTEGER,
+        status TEXT NOT NULL DEFAULT 'active', created_by TEXT NOT NULL DEFAULT 'admin',
+        created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)`,
+    ).run();
+    await db().prepare("DELETE FROM exams").run();
+    const seedExam = (id: string, until: number | null) =>
+      db().prepare("INSERT INTO exams (id, available_from, available_until, status, created_at, updated_at) VALUES (?, ?, ?, 'active', ?, ?)")
+        .bind(id, nowMs - 3600 * 1000, until, nowMs, nowMs);
+    await db().batch([
+      seedExam("e-swept-1", nowMs - 1000),
+      seedExam("e-swept-2", nowMs - 2000),
+      seedExam("e-still-open", nowMs + 3600 * 1000),
+    ]);
+    const env = cronEnv() as any;
+    for (const id of ["e-swept-1", "e-swept-2", "e-still-open"]) {
+      await queueExamPublished(env, { examId: id, title: id, cohortId: "batch-10", availableFrom: null });
+    }
+    // Count push_events statements the sweep sends: idle must be zero,
+    // closing two exams exactly one (not one per exam).
+    let pushStatements = 0;
+    let totalStatements = 0;
+    const counting = {
+      prepare(sql: string) {
+        totalStatements += 1;
+        if (/push_events/.test(sql)) pushStatements += 1;
+        return db().prepare(sql);
+      },
+      batch: (stmts: unknown[]) => (db() as any).batch(stmts),
+    };
+    const sweepEnv = { DB: counting, EXAMS_DB: counting } as never;
+    await sweepExpiredExamAttempts(sweepEnv);
+    expect(pushStatements).toBe(1);
+    expect((await eventRow("exam:e-swept-1")).sent_at).not.toBeNull();
+    expect((await eventRow("exam:e-swept-2")).sent_at).not.toBeNull();
+    expect((await eventRow("exam:e-still-open")).sent_at).toBeNull();
+    const statuses = await db().prepare("SELECT id, status FROM exams ORDER BY id").all<any>();
+    expect(statuses.results.map((r: any) => `${r.id}:${r.status}`))
+      .toEqual(["e-still-open:active", "e-swept-1:closed", "e-swept-2:closed"]);
+    // Idle: nothing left to close, so no push statement at all, and
+    // the whole exam sweep is its usual four statements (open UPDATE,
+    // close UPDATE, release SELECT, expired-attempts SELECT) — the
+    // RETURNING drop adds nothing when nothing closes.
+    pushStatements = 0;
+    totalStatements = 0;
+    await sweepExpiredExamAttempts(sweepEnv);
+    expect(pushStatements).toBe(0);
+    expect(totalStatements).toBe(4);
+  }, 30_000);
 });
