@@ -548,6 +548,7 @@ async function recipientPage(
   event: PendingEvent,
   cursor: string,
   limit: number,
+  ledger: PushLedger,
 ): Promise<(PushSubscriptionRow & { language: string | null })[] | null> {
   if (event.user_id) {
     // Targeted events still honour a cohort restriction when one is set, and
@@ -569,8 +570,8 @@ async function recipientPage(
       : [event.kind, event.user_id, cursor, event.cohort_id, event.cohort_id, limit];
     const page = await query(true).bind(...binds(true))
       .all<PushSubscriptionRow & { language: string | null }>()
-      .catch(() => query(false).bind(...binds(false))
-        .all<PushSubscriptionRow & { language: string | null }>().catch(() => null));
+      .catch(() => { ledger.used += 1; return query(false).bind(...binds(false))
+        .all<PushSubscriptionRow & { language: string | null }>().catch(() => null); });
     return page ? page.results ?? [] : null;
   }
   const query = (membership: boolean) => env.DB.prepare(
@@ -696,7 +697,7 @@ export async function runPushCron(
       const limit = Math.min(FANOUT_PAGE, budget, remaining(ledger) - (wasFirstPage ? 1 : 2) - 3);
       if (limit < 1) break;
       ledger.used += 1;
-      const page = await recipientPage(env, event, cursor, limit);
+      const page = await recipientPage(env, event, cursor, limit, ledger);
       if (page === null) break; // query failed: release below, retry next run
       if (page.length === 0) { completed = true; break; }
       const goneIds: string[] = [];
