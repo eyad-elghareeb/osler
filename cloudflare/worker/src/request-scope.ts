@@ -538,17 +538,37 @@ export function withScope<T extends { CONTENT?: R2Bucket }>(
  * harmless, a stale "guests open" after the door was shut is not, and 30
  * seconds bounds both.
  */
-let policyCache: { policy: AccessPolicy; fromRow: boolean; at: number } | null = null;
+type PolicyState = { policy: AccessPolicy; fromRow: boolean };
+/** Keyed by the D1 binding itself: one binding per isolate in production,
+ *  and a different database (a test fake, a second instance in one process)
+ *  can never be answered from another database's row. The in-flight promise
+ *  rides beside the entry so a cold-isolate burst — every scoped request
+ *  reads the policy — shares one D1 read instead of one per request. A
+ *  rejection is dropped on settle, never memoised: the next caller retries,
+ *  exactly as before. */
+const policyCache = new WeakMap<object, {
+  entry?: PolicyState & { at: number };
+  inFlight?: Promise<PolicyState>;
+}>();
 const POLICY_TTL_MS = 30_000;
 
-async function loadPolicyState(env: Env, nowMs: number = Date.now()): Promise<{ policy: AccessPolicy; fromRow: boolean }> {
-  if (policyCache && nowMs - policyCache.at < POLICY_TTL_MS) return policyCache;
-  const row = await env.DB.prepare(
-    "SELECT access_mode, guests, requests_open, require_email, require_email_verified, guest_renewal_days FROM instance_settings WHERE id = 1",
-  ).first<Record<string, unknown>>();
-  const state = { policy: normalizeAccessPolicy(row), fromRow: !!row };
-  policyCache = { ...state, at: nowMs };
-  return state;
+async function loadPolicyState(env: Env, nowMs: number = Date.now()): Promise<PolicyState> {
+  const slot = policyCache.get(env.DB) ?? {};
+  if (slot.entry && nowMs - slot.entry.at < POLICY_TTL_MS) return slot.entry;
+  if (slot.inFlight) return slot.inFlight;
+  const inFlight = (async (): Promise<PolicyState> => {
+    const row = await env.DB.prepare(
+      "SELECT access_mode, guests, requests_open, require_email, require_email_verified, guest_renewal_days FROM instance_settings WHERE id = 1",
+    ).first<Record<string, unknown>>();
+    const state = { policy: normalizeAccessPolicy(row), fromRow: !!row };
+    slot.entry = { ...state, at: nowMs };
+    return state;
+  })();
+  slot.inFlight = inFlight;
+  policyCache.set(env.DB, slot);
+  const drop = () => { if (slot.inFlight === inFlight) slot.inFlight = undefined; };
+  inFlight.then(drop, drop);
+  return inFlight;
 }
 
 export async function loadAccessPolicy(env: Env, nowMs: number = Date.now()): Promise<AccessPolicy | null> {
