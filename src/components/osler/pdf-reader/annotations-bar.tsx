@@ -527,6 +527,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
   return (
     <div
       aria-hidden={hidden || undefined}
+      inert={hidden || undefined}
       className={cn(
         "pointer-events-none absolute inset-0 z-10 transition-opacity duration-300 motion-reduce:transition-none",
         hidden && "opacity-0 [&_*]:!pointer-events-none",

@@ -4034,7 +4034,12 @@ function parseAuditDetail(raw: unknown): unknown {
       if (!Array.isArray(eventsList) || !eventsList.every((e) => typeof e === "string")) {
         return json({ error: "events must be a JSON array of event names" }, 400, origin, log);
       }
-      await env.DB.prepare("INSERT INTO webhooks (id, url, events, secret, enabled, created_by, created_at) VALUES (?, ?, ?, ?, 1, ?, ?)").bind(id(), body.url, body.events, body.secret || null, session.user.id, now()).run();
+      const webhookMinted = await insertUnlessDeleting((guard) => env.DB.prepare(
+        `INSERT INTO webhooks (id, url, events, secret, enabled, created_by, created_at) SELECT ?, ?, ?, ?, 1, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`,
+      ).bind(...(guard
+        ? [id(), body.url, body.events, body.secret || null, session.user.id, now(), session.user.id]
+        : [id(), body.url, body.events, body.secret || null, session.user.id, now()])).run());
+      if (!webhookMinted) return forbidden();
       await auditLog(env, session.user.id, "create_webhook", null, { url: body.url, events: body.events }, log);
       return json({ ok: true }, 201, origin, log);
     }
