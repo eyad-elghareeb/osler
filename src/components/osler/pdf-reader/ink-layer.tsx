@@ -388,7 +388,10 @@ function pathFor(
   // The highlighter has a real flat tip too, held at the same nib angle
   // the student set for the chisel: pulling along the edge draws the thin
   // line, across it the broad band — not a round pen made wide.
-  if ((mark.tool === "chisel" || mark.tool === "marker") && nibAngle !== undefined && pointsOut.length > 1) {
+  // Only strokes recorded with a nib get the flat edge: a highlight drawn
+  // before the real tip existed has no nib and must keep the round shape
+  // it was drawn with, whatever the slider says now.
+  if ((mark.tool === "chisel" || mark.tool === "marker") && mark.nib !== undefined && pointsOut.length > 1) {
     const outline = strokeOutline(
       pointsOut,
       pressuresOut,
@@ -397,7 +400,7 @@ function pathFor(
       1.6,
       1,
       mark.tapered !== false,
-      nibAngle,
+      mark.nib,
       mark.tilts,
       tiltGainFor(mark.tool),
     );

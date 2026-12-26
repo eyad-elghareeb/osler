@@ -520,7 +520,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
       // Editing colour/weight while a preset is active edits that preset,
       // so the chip the student taps next time is the pen they left.
       setPenPresets((prev) => prev.map((preset) => (
-        preset.id === activePresetId
+        preset.id === activePresetId && preset.tool === penInHand
           ? { ...preset, colour: patch.colour ?? preset.colour, size: patch.size ?? preset.size, opacity: patch.opacity ?? preset.opacity, nibAngle: patch.nibAngle ?? preset.nibAngle }
           : preset
       )));
@@ -1516,6 +1516,11 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
             if (drawingTool && event.pointerType !== "mouse") pokeChrome();
             else if (drawingTool && event.pointerType === "mouse" && event.button === 0) pokeChrome();
           }}
+          onPointerMove={(event) => {
+            // A stroke longer than the 2s idle must not get the chrome
+            // back mid-line: movement with the pen down renews the hide.
+            if (drawingTool && event.buttons > 0) pokeChrome();
+          }}
           className="osler-pdf-scroll osler-page absolute inset-0 overflow-auto overscroll-contain !pb-0"
           style={{ touchAction: "pan-x pan-y", WebkitOverflowScrolling: "touch" }}
           aria-label={title}
@@ -1586,6 +1591,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
         {status === "ready" && (
           <div
             aria-hidden={chromeHidden || undefined}
+            inert={chromeHidden || undefined}
             className={cn(
               "pointer-events-none absolute inset-x-0 z-20 flex items-start justify-between gap-2 px-2 transition-opacity duration-300 motion-reduce:transition-none",
               chromeHidden && "opacity-0 [&_*]:!pointer-events-none",
@@ -1868,7 +1874,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
       {status === "ready" && (
         <AnnotationsBar
           tool={tool}
-          onTool={setTool}
+          onTool={(next) => { setActivePresetId(null); setTool(next); }}
           settings={activePen}
           onSettings={patchPen}
           toolColours={barToolColours}

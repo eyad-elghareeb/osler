@@ -60,7 +60,7 @@ export function isContentApiUrl(url: string): boolean {
   const apiUrl = resolveContentApiUrl();
   if (!apiUrl) return false;
   try {
-    const target = new URL(url);
+    const target = new URL(url, typeof window !== "undefined" ? window.location.origin : undefined);
     const api = new URL(apiUrl);
     if (target.origin !== api.origin) return false;
     const base = api.pathname.replace(/\/$/, "");
