@@ -219,19 +219,17 @@ export async function handleDecisionsGrading(ctx: DecisionsCtx): Promise<Respons
   const text = await upstream.text();
   if (upstream.ok) {
     const header = upstream.headers.get("x-osler-ai-usage");
-    if (header) {
-      try {
-        recordUsage(ctx, funding, userId, JSON.parse(header));
-      } catch {
-        // An unreadable usage header costs a count, not the grade.
-      }
-    } else {
+    const recordEstimate = () => {
       const estInput = estimateDecisionsTokens(ctx.body);
       recordUsage(ctx, funding, userId, {
         input: estInput, output: 0,
         costUsd: estimateCostMicros(targets.map((t) => t.model), estInput, 0) / 1_000_000,
       });
-    }
+    };
+    if (header) {
+      try { recordUsage(ctx, funding, userId, JSON.parse(header)); }
+      catch { recordEstimate(); }
+    } else recordEstimate();
     return new Response(text, {
       status: upstream.status,
       headers: { "content-type": upstream.headers.get("content-type") ?? "application/json", "cache-control": "no-store" },

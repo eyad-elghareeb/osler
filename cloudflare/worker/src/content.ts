@@ -1010,9 +1010,20 @@ async function fanOutManifestToSemesters(env: Env, category: string, ledger?: Op
   // cap-40 budget per semester let S=2 break the free 50-subrequest wall
   // mid-publish. Semesters that cannot start within the reserve are
   // reported skipped instead of swallowed.
-  const log = ledger ?? ledgerFrom(env);
+  // Fan-out gets the invocation's remaining subrequest wall (free ~50),
+  // not the caller's op budget: an ordinary publish legitimately spends
+  // most of cap 40 before fan-out, and sharing that ledger skipped every
+  // semester. Bounded by the wall, charged back to the caller after.
+  const wall = ledger && ledger.cap > 40 ? ledger.cap : 50;
+  const log: OpLedger = { used: 0, cap: Math.max(0, Math.min(ledger?.cap ?? 40, wall - (ledger?.used ?? 0))) };
   const reserve = opReserve(log.cap);
   log.used += 1; // semesters query
+  // Rotate the starting semester hourly so a tight budget does not
+  // starve the same tail semesters every publish.
+  if (semesters.length > 1) {
+    const start = Math.floor(Date.now() / 3600000) % semesters.length;
+    semesters = [...semesters.slice(start), ...semesters.slice(0, start)];
+  }
   for (const semesterId of semesters) {
     try {
       // Only a semester that HAS a manifest can be stale: without one,
@@ -1036,11 +1047,12 @@ async function fanOutManifestToSemesters(env: Env, category: string, ledger?: Op
       console.error(`semester manifest fanout failed (${env.COHORT}/${semesterId}/${category}):`, e);
     }
   }
+  if (ledger) ledger.used += log.used;
   if (skipped.length) console.warn(`semester manifest fanout skipped (${env.COHORT}/${category}): ${skipped.join(", ")}`);
   return { skipped };
 }
 
-export async function regenerateManifestForCategory(env: Env, category: string, ledger?: OpLedger, opts?: { poke?: boolean }): Promise<any> {
+export async function regenerateManifestForCategory(env: Env, category: string, ledger?: OpLedger, opts?: { poke?: boolean; report?: { listingTruncated?: boolean } }): Promise<any> {
   const log = ledger ?? ledgerFrom(env);
   const reserve = opReserve(log.cap);
   if (!env.CONTENT) return null;
@@ -1085,6 +1097,7 @@ export async function regenerateManifestForCategory(env: Env, category: string, 
   // A reader in a semester also sees the batch-wide objects, so the semester's
   // manifest lists them too. Semester entries win on a shared path.
   if (await mergeBatchWideObjects(env, prefix, objects, log, reserve)) listingTruncated = true;
+  if (opts?.report) opts.report.listingTruncated = listingTruncated;
   const folders = new Map<string, { files: string[]; images: string[]; sizes: Record<string, number>; etags: Record<string, string> }>();
   // An unfinished folder copy leaves a marker in the destination. Rebuilding
   // from that tree would publish a half-copied set of files to students, and a
@@ -1971,9 +1984,10 @@ export async function regenerateManifestForScope(
   const clean = scopeFolder.trim().replace(/^\/+|\/+$/g, "");
   // Category root (or empty scope) is just a full rebuild.
   if (!clean) {
-    const m = await regenerateManifestForCategory(env, category, log);
+    const report: { listingTruncated?: boolean } = {};
+    const m = await regenerateManifestForCategory(env, category, log, { report });
     const staleFolders = staleManifestFolders(m);
-    return { manifest: m, partial: !m || staleFolders.length > 0, staleFolders, listingTruncated: !m };
+    return { manifest: m, partial: !m || staleFolders.length > 0, staleFolders, listingTruncated: !m || !!report.listingTruncated };
   }
   if (clean.includes("..") || clean.includes("\\")) throw new Error("Invalid scope folder");
   const scopePrefix = `content-files/${category}/${clean}/`;
