@@ -295,9 +295,9 @@ export function AccessPanel() {
   const inviteMode = preview?.mode === "invite";
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       {/* Mode + dry run */}
-      <section className="rounded-lg border border-border p-4">
+      <section className="osler-card--default">
         <div className="flex flex-wrap items-center gap-2">
           {inviteMode ? <ShieldCheck className="h-4 w-4 text-success" aria-hidden /> : <ShieldAlert className="h-4 w-4 text-warning" aria-hidden />}
           <Badge variant="outline" className={inviteMode ? "border-success/30 text-success" : "border-warning/30 text-warning"}>
@@ -405,7 +405,7 @@ export function AccessPanel() {
               const target = [cohort, semester].filter(Boolean).join(" · ");
               const rowBusy = busy?.startsWith(`semester:${request.id}:`) ?? false;
               return (
-                <li key={request.id} className="rounded-lg border border-border p-3">
+                <li key={request.id} className="osler-card--compact">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="text-sm font-medium">{student}</p>
@@ -514,7 +514,7 @@ export function AccessPanel() {
         {invites.length === 0 ? (
           <EmptyState icon={KeyRound} title={t("admin.access.invites.empty")} description={t("admin.access.invites.emptyHint")} />
         ) : (
-          <div className="overflow-x-auto osler-scroll-x rounded-lg border border-border">
+          <div className="osler-card overflow-x-auto osler-scroll-x">
             <table className="w-full min-w-[34rem] text-sm">
               <thead className="bg-muted/40 text-start">
                 <tr>
@@ -571,7 +571,7 @@ export function AccessPanel() {
         ) : (
           <ul className="space-y-2">
             {visibleRequests.map((req) => (
-              <li key={req.id} className="rounded-lg border border-border p-3">
+              <li key={req.id} className="osler-card--compact">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-sm font-medium">{req.name}</p>
