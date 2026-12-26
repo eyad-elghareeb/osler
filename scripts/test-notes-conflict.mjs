@@ -93,7 +93,7 @@ check(/conflictOf\?: string;/.test(storage), "the note record must carry the mar
 const shared = readFileSync("src/components/osler/notes/shared.tsx", "utf8");
 check(/const \[externalChange, setExternalChange\]/.test(shared), "the draft hook must track an external change");
 check(/if \(externalChange\) return;\n      if \(saveTimerRef\.current\) clearTimeout/.test(shared), "autosave must not be scheduled while a newer copy waits");
-check(/if \(externalChange\) return;\n    if \(!saveTimerRef\.current\) return;/.test(shared), "flushing on the way out must not overwrite it either");
+check(/const flushSave[\s\S]{0,200}if \(externalChangeRef\.current\) return false;/.test(shared), "flushing on the way out must not overwrite it either");
 check(/notesStore\.subscribe\(\(\) => void check\(\)\)/.test(shared), "the hook must notice the stored note changing");
 check(/conflictOf: mine\.id/.test(shared), "keeping the student's text must mark it as a conflicted copy");
 check(/role="status"/.test(shared) && /notes\.conflict\.loadNewer/.test(shared) && /notes\.conflict\.keepMine/.test(shared), "the editor must offer both choices in a live region");
