@@ -1977,7 +1977,8 @@ export const TOOLS: ToolDef[] = [
     async run(ctx, args) {
       const ids: unknown[] = Array.isArray(args?.ids) ? args.ids : [];
       if (!ids.length || ids.length > 10) throw new ToolError("ids must be an array of 1-10 content object ids");
-      const wantImages = args?.includeImages === true;
+      const wantImages = parseBooleanFlag(args?.includeImages, false);
+      if (wantImages === null) throw new ToolError("includeImages must be a boolean");
       const packs: unknown[] = [];
       const failed: { id: unknown; error: string }[] = [];
       let bytes = 0;
@@ -3365,7 +3366,8 @@ export const TOOLS: ToolDef[] = [
       // Same rule as the HTTP route: never replace an existing destination key
       // without being asked. This loop has none of the publish guards, so an
       // unguarded put destroys a live body with no record.
-      const overwrite = args?.overwrite === true;
+      const overwrite = parseBooleanFlag(args?.overwrite, false);
+      if (overwrite === null) throw new ToolError("overwrite must be a boolean");
       let skippedExisting = 0;
       let overwritten = 0;
       let cursor: string | undefined = typeof args?.cursor === "string" && args.cursor ? args.cursor : undefined;
