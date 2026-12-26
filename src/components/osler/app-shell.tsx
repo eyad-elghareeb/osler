@@ -1147,6 +1147,8 @@ function MobileScrollAwayBar({
         "[contain:layout_paint]",
         (hidden || immersive) && "pointer-events-none",
       )}
+      inert={hidden || immersive ? true : undefined}
+      aria-hidden={hidden || immersive || undefined}
     >
       {/* .osler-titlebar-safe-x reserves the WCO caption-controls column on
           this row (physical padding-right, only under data-wco) so the user

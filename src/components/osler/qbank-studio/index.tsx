@@ -2382,7 +2382,7 @@ export function QBankStudio({
           tone="header"
         />
         <NotesPanel
-          open={notesOpen}
+          open={notesOpen && !timedExamActive}
           boundaryOpen={notesOpen}
           onClose={() => setNotesOpen(false)}
           createSignal={notesCreateSeq}

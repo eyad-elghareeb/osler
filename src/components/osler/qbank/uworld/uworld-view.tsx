@@ -260,7 +260,7 @@ export function UWorldQuizView(props: Props) {
   // clock (timerLost), it does not expire on the spot.
   const isTimed = session.mode === "timed" && session.timeEndsAt != null;
   const isTutor = session.mode === "tutor";
-  const isExam = !!session.examAttempt && !session.isReview;
+  const isExam = (!!session.examAttempt || session.mode === "timed") && !session.isReview;
   // The exam-pause lock covers the whole session with one Resume button; keep
   // the keyboard in it instead of letting Tab reach the question behind.
   const pauseRef = useModalFocus<HTMLDivElement>(Boolean(session.examPaused) && !isExam);

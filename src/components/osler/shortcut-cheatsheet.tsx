@@ -34,6 +34,10 @@ export function ShortcutCheatsheet() {
   const immersive = useImmersiveMode();
 
   React.useEffect(() => {
+    if (immersive) setOpen(false);
+  }, [immersive]);
+
+  React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "?" || e.ctrlKey || e.metaKey || e.altKey) return;
       // Never steal the key from a field the user is typing into — `?` is a
