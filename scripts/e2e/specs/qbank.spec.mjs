@@ -768,9 +768,11 @@ export const qbankSpec = {
         const pause = page.getByRole("button", { name: /^\s*pause\s*$/i }).first();
         if (!(await pause.count())) throw new Error("the session has no Pause control");
         await pause.click();
-        // A paused session is a modal state: the toolbar's own control flips to
-        // Resume, and the question behind it must not answer to the keyboard.
-        const resume = page.getByRole("button", { name: /^\s*resume\s*$/i }).first();
+        // A paused session is a modal state: the pause lock covers the
+        // toolbar, so the control a student can actually press is the
+        // modal's own Resume Test, and the question behind it must not
+        // answer to the keyboard.
+        const resume = page.getByRole("button", { name: /resume test|استئناف الاختبار/i }).first();
         const paused = await resume.waitFor({ timeout: 15_000 }).then(() => true).catch(() => false);
         if (!paused) {
           throw new Error("pressing Pause left no Resume control: the session did not enter its paused state");

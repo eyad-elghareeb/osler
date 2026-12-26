@@ -200,7 +200,7 @@ export const floatingSpec = {
   role: "student",
   flows: [
     {
-      name: "toasts and the shortcut hint rest above the pinned action bar",
+      name: "toasts rest above the pinned action bar and nav chords stay out of the session",
       covers: ["/qbank"],
       route: "/qbank",
       viewport: { width: 820, height: 1000 },
@@ -286,32 +286,25 @@ export const floatingSpec = {
         await dialog.getByRole("button", { name: /cancel|إلغاء/i }).first().click();
         await dialog.waitFor({ state: "detached", timeout: 10_000 }).catch(() => {});
 
-        for (const width of [820, 1280]) {
-          await page.setViewportSize({ width, height: 1000 });
-          const bar = await pinnedBar(page);
-          if (!bar) throw new Error(`no pinned action bar on the bottom edge at ${width}`);
-          // The hint: the first key of a chord shows the half-typed prefix.
-          await page.keyboard.press("g");
-          const hint = page.locator('[role="status"] kbd').first();
-          await hint.waitFor({ timeout: 10_000 });
-          const hintBox = await boxOf(hint);
-          await page.keyboard.press("Escape");
-          if (hintBox.bottom > bar.top) {
-            throw new Error(
-              `hint covers the pinned action bar at ${width}: hint ${hintBox.top}-${hintBox.bottom}, ` +
-                `bar top ${bar.top}, overlap ${hintBox.bottom - bar.top}px`,
-            );
-          }
-          const entry = measured.get(width);
-          entry.hintBox = hintBox;
-          entry.bar = bar;
+        // The shortcut hint used to be measured here too, but global nav
+        // chords are gated out of an immersive session for exam integrity
+        // (app-shell: enabled: !immersive), so no hint can appear over this
+        // bar. Pin that instead: a half-typed `g` shows nothing and the
+        // session stays put.
+        await page.keyboard.press("g");
+        await page.waitForTimeout(400);
+        const hint = page.locator('[role="status"] kbd').first();
+        if (await hint.count()) {
+          throw new Error("the nav-chord hint appeared inside an immersive session");
         }
+        const stillSession = (await page.locator("body").innerText()).includes("Question 1 of 2");
+        if (!stillSession) throw new Error("a nav chord moved the student out of the session");
         return [820, 1280]
           .map((width) => {
-            const { toastBox, hintBox, bar } = measured.get(width);
-            return `${width}: toast ${toastBox.top}-${toastBox.bottom}, hint ${hintBox.top}-${hintBox.bottom}, bar top ${bar.top}`;
+            const { toastBox, bar } = measured.get(width);
+            return `${width}: toast ${toastBox.top}-${toastBox.bottom}, bar top ${bar.top}`;
           })
-          .join("; ");
+          .join("; ") + "; no nav-chord hint in session";
       },
     },
   ],
