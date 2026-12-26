@@ -111,10 +111,9 @@ export function ExamResultView({ examId, attemptId, onBack, onReview }: ExamResu
   const gradingPending = !!data.gradingPending;
   const total = data.totalQuestions ?? 0;
   const correct = data.correctCount ?? 0;
-  const answered = data.questions ? data.questions.filter((q) => q.chosen !== null && q.chosen !== "").length : total;
+  const answered = data.questions ? data.questions.filter((q) => q.chosen !== null && String(q.chosen).trim() !== "").length : total;
   const pendingCount = data.questions ? data.questions.filter((q) => q.pending).length : 0;
   const incorrect = Math.max(0, answered - correct - pendingCount);
-  const pct = data.scorePercent ?? (total > 0 ? Math.round((correct / total) * 100) : 0);
   const tone = gradingPending ? "warning" : passed === false ? "destructive" : passed === true ? "success" : "primary";
   const verdictKey = gradingPending
     ? "exam.result.gradingPendingTitle"

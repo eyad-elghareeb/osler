@@ -249,18 +249,26 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
 
   // ── Actions ───────────────────────────────────────────────────────
   const backToGrid = React.useCallback(() => {
+    // Never silently discard: a failed save or unresolved conflict keeps
+    // the editor open until the student retries or resolves it.
+    if (externalChange || saveFailed) {
+      haptic("warning");
+      toast({ title: t("qbank.notes.editor.saveFailedRetry"), variant: "destructive" });
+      if (saveFailed) void retrySave();
+      return;
+    }
     flushSave();
     setView("grid");
     setActiveNote(null);
     setConfirmDeleteNote(false);
-  }, [flushSave, setActiveNote]);
+  }, [flushSave, setActiveNote, externalChange, saveFailed, retrySave, t]);
 
   const pushFolder = React.useCallback((id: string) => {
     if (clickGuardedRef.current()) return;
     haptic("selection");
     setUnfiledOpen(false);
     setFolderPath((p) => (p[p.length - 1] === id ? p : [...p, id]));
-    setSelectedIds([]); setSelectMode(false); setTagFilter(null);
+    setSelectedIds([]); setSelectMode(false); setTagFilter(null); setConfirmBulkDelete(false); setCreatingFolder(false);
   }, []);
 
   const pushUnfiled = React.useCallback(() => {
@@ -268,13 +276,13 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
     haptic("selection");
     setCreatingFolder(false);
     setUnfiledOpen(true);
-    setSelectedIds([]); setSelectMode(false); setTagFilter(null);
+    setSelectedIds([]); setSelectMode(false); setTagFilter(null); setConfirmBulkDelete(false); setCreatingFolder(false);
   }, []);
 
   const popFolder = React.useCallback(() => {
     if (folderPath.length === 0) return;
     haptic("selection");
-    setSelectedIds([]); setSelectMode(false); setTagFilter(null);
+    setSelectedIds([]); setSelectMode(false); setTagFilter(null); setConfirmBulkDelete(false); setCreatingFolder(false);
     setFolderPath((p) => p.slice(0, -1));
   }, [folderPath.length]);
 
@@ -282,6 +290,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   const popLayer = React.useCallback(() => {
     if (unfiledOpen) {
       haptic("selection");
+      setSelectedIds([]); setSelectMode(false); setTagFilter(null); setConfirmBulkDelete(false);
       setUnfiledOpen(false);
       return;
     }

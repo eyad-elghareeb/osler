@@ -2075,6 +2075,7 @@ export function startCloudSync(session: CloudSession): () => void {
   // PUT) — the 400 catch quarantines exactly these, never the whole set.
   let attemptedPushKinds: SyncKind[] = [];
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let timerDueAt: number | null = null;
   // Set when a cycle must reconcile against the server's full kind-timestamp
   // list first (startup, Sync Now, offline→online, 401/409 recovery): run the
   // HEAD → pull → push sequence instead of the cheaper targeted pull / direct push.
@@ -2801,8 +2802,13 @@ export function startCloudSync(session: CloudSession): () => void {
       }
     }
     persistDirtyKinds(dirtyKinds);
+    // Deadline, not debounce-reset: repeated settings events (epub
+    // position every 1.5s) must not postpone the cycle forever.
+    const dueAt = Date.now() + SYNC_DEBOUNCE_MS;
+    if (timer && timerDueAt !== null && timerDueAt <= dueAt) return;
     if (timer) clearTimeout(timer);
-    timer = setTimeout(() => void runSync(), SYNC_DEBOUNCE_MS);
+    timerDueAt = dueAt;
+    timer = setTimeout(() => { timerDueAt = null; void runSync(); }, SYNC_DEBOUNCE_MS);
   };
 
   // Coming back online must re-sync in BOTH directions — changes pushed by

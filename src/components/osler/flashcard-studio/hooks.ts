@@ -86,13 +86,16 @@ import {
 export function useDeckDueCounts(
   roots: ContentTreeNode[],
   leafContent: Map<string, AnyContent>,
+  enabled = true,
 ): Map<string, number> {
   const [reviewTick, setReviewTick] = React.useState(0);
+  const cachedRef = React.useRef<Map<string, number>>(new Map());
   React.useEffect(
-    () => flashcardReview.subscribe(() => setReviewTick((t) => t + 1)),
-    [],
+    () => flashcardReview.subscribe(() => { if (enabled) setReviewTick((t) => t + 1); }),
+    [enabled],
   );
   return React.useMemo(() => {
+    if (!enabled) return cachedRef.current;
     // EVERY node, not just the roots and their leaves: a branch's due count is
     // the sum over its leaves, and a root whose only child is a folder (Learn's
     // `clinical-rotation/…` shape) used to be the only node missing from this
@@ -123,8 +126,9 @@ export function useDeckDueCounts(
       for (const uid of collectLeafUids(node)) sum += perLeaf.get(uid) ?? 0;
       out.set(node.uid, sum);
     }
+    cachedRef.current = out;
     return out;
-  }, [roots, leafContent, reviewTick]);
+  }, [roots, leafContent, reviewTick, enabled]);
 }
 
 /**

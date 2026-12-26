@@ -343,7 +343,10 @@ function normalizeBookmarkEntry(v: any): { a?: number; d?: number } {
   return { a: 0 };
 }
 
-export function mergeKind(remote: Record<string, any>, local: Record<string, any>, kind: SyncKind): MergeResult {
+export function mergeKind(remoteIn: Record<string, any>, localIn: Record<string, any>, kind: SyncKind): MergeResult {
+  const strip = (doc: Record<string, any>) => Object.fromEntries(Object.entries(doc || {}).filter(([k]) => !k.startsWith("osler-exam-")));
+  const remote = strip(remoteIn);
+  const local = strip(localIn);
   // Flashcards are the one timestamp kind whose counters must not go backwards:
   // two devices that each reviewed the same card produced two records, newest
   // `lastReviewed` won the WHOLE record, and the deck's review count dropped

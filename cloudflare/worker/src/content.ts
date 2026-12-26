@@ -757,11 +757,11 @@ async function bumpContentVersion(env: Env): Promise<string> {
  * R2 — otherwise poked clients request ?v=<new> while it is still missing and
  * negative-cache the 404 under an immutable key for 30s.
  */
-async function propagateContentVersion(env: Env, version: string): Promise<void> {
+async function propagateContentVersion(env: Env, version: string, opts?: { poke?: boolean }): Promise<void> {
   try {
     const flags = await getCacheFlags(env);
     if (flags.purgeOnPublish) await purgePublishedCache(Object.keys(CATEGORY_TYPE_MAP), env.COHORT, env.COHORT_DEFAULT, env.SEMESTER);
-    if (flags.realtimePoke) await pokeContentVersion(env, version);
+    if (flags.realtimePoke && opts?.poke !== false) await pokeContentVersion(env, version);
   } catch (e) {
     console.warn("content version propagation failed:", e);
   }
@@ -1020,14 +1020,14 @@ async function fanOutManifestToSemesters(env: Env, category: string): Promise<vo
         CONTENT: semesterScopedBucket(env.CONTENT, "", `s/${semesterId}/`),
         CONTENT_SHARED: env.CONTENT,
       };
-      await regenerateManifestForCategory(semesterEnv, category);
+      await regenerateManifestForCategory(semesterEnv, category, undefined, { poke: false });
     } catch (e) {
       console.error(`semester manifest fanout failed (${env.COHORT}/${semesterId}/${category}):`, e);
     }
   }
 }
 
-export async function regenerateManifestForCategory(env: Env, category: string, ledger?: OpLedger): Promise<any> {
+export async function regenerateManifestForCategory(env: Env, category: string, ledger?: OpLedger, opts?: { poke?: boolean }): Promise<any> {
   const log = ledger ?? ledgerFrom(env);
   const reserve = opReserve(log.cap);
   if (!env.CONTENT) return null;
@@ -1325,7 +1325,7 @@ export async function regenerateManifestForCategory(env: Env, category: string, 
   });
   await fanOutManifestToSemesters(env, category);
   // New manifest is durable — now it is safe to evict old entries and poke.
-  await propagateContentVersion(env, manifest.version);
+  await propagateContentVersion(env, manifest.version, opts);
   // Hand the new tree to the search index, exactly as persistManifestTree
   // does for the incremental paths. This full-regeneration path wrote the
   // manifest directly and skipped that hand-off, so the FIRST publish in a
@@ -1780,7 +1780,7 @@ export async function updateManifestIncremental(env: Env, category: string, touc
         `after the incremental pass; rebuilding its folder subtree`,
     );
     const scoped = await regenerateManifestForScope(env, category, verdict.folder, undefined, log);
-    return scoped ?? { escalated: true };
+    return scoped && !scoped.partial ? scoped.manifest : null;
   }
 
   // Ensure intermediate branch folders exist for all paths
@@ -1810,7 +1810,7 @@ export async function updateManifestIncremental(env: Env, category: string, touc
 /** Rebuild the manifest tree from a flattened path→node map and persist it.
  *  Shared finalize for the incremental updater and the scoped rebuilder: reset
  *  child lists, reattach parents, roll up counts, bump the content version. */
-export async function persistManifestTree(env: Env, category: string, flatNodes: Map<string, any>, ledger?: OpLedger, presentationOverride?: ContentPresentation | null): Promise<any> {
+export async function persistManifestTree(env: Env, category: string, flatNodes: Map<string, any>, ledger?: OpLedger, presentationOverride?: ContentPresentation | null, opts?: { poke?: boolean }): Promise<any> {
   if (!env.CONTENT) return null;
   const manifestKey = `content-manifests/${category}/manifest.json`;
   const parentType = CATEGORY_TYPE_MAP[category] || null;
@@ -1895,7 +1895,7 @@ export async function persistManifestTree(env: Env, category: string, flatNodes:
     httpMetadata: { contentType: "application/json" },
   });
   await fanOutManifestToSemesters(env, category);
-  await propagateContentVersion(env, updatedManifest.version);
+  await propagateContentVersion(env, updatedManifest.version, opts);
   // Any manifest change is a content change, and this is the one place every
   // publish, unpublish, rename, delete, adopt and backfill passes through.
   //

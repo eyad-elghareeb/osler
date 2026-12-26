@@ -1300,7 +1300,7 @@ function assistantIdentity(ctx: AiRouteCtx, actor: ActorScope) {
       role: scope,
       cohortId: activeCohort,
       actorBatches: actor.scope.global ? null : actor.batches,
-      publishBatches: actor.scope.global ? null : actor.grants.filter((g) => g.role === "batch_admin").map((g) => g.cohortId as string),
+      publishBatches: actor.isInstance ? null : actor.batches.filter((c) => actor.canPublish(c)),
       isInstance: actor.isInstance,
     },
   };

@@ -329,25 +329,30 @@ export class VoiceRelay extends DurableObject<Env> {
       // billing while the session kept running on the instance key; now
       // the relay overwrites the provisional client numbers and bumps the
       // counters by the delta only.
-      const prior = await this.env.DB.prepare(
-        "SELECT closed_at, duration_ms, cost_micros FROM ai_voice_sessions WHERE id = ?",
-      ).bind(state.sessionId).first<{ closed_at: number | null; duration_ms: number | null; cost_micros: number | null }>();
-      const priorMs = prior?.duration_ms ?? 0;
-      const priorMicros = prior?.cost_micros ?? 0;
-      const finalMs = Math.max(durationMs, priorMs);
-      const finalMicros = Math.max(costMicros, priorMicros);
-      const claimed = await this.env.DB.prepare(
-        "UPDATE ai_voice_sessions SET closed_at = ?, duration_ms = ?, cost_micros = ? WHERE id = ? AND closed_at IS NULL AND duration_ms IS ?",
-      )
-        .bind(Date.now(), finalMs, finalMicros, state.sessionId, prior?.duration_ms ?? null)
-        .run();
-      if ((claimed.meta?.changes ?? 0) > 0 && finalMs > 0 && (finalMs > priorMs || !prior?.closed_at)) {
-        const counters = voiceCounters(state.funding, state.userId);
-        await Promise.all([
-          ...(priorMs > 0 ? [] : [bumpDailyCounter(this.env, counters.calls, 1)]),
-          bumpDailyCounter(this.env, counters.micros, finalMicros - priorMicros),
-          bumpDailyCounter(this.env, counters.ms, finalMs - priorMs),
-        ]);
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const prior = await this.env.DB.prepare(
+          "SELECT closed_at, duration_ms, cost_micros FROM ai_voice_sessions WHERE id = ?",
+        ).bind(state.sessionId).first<{ closed_at: number | null; duration_ms: number | null; cost_micros: number | null }>();
+        if (!prior || prior.closed_at) break;
+        const priorMs = prior.duration_ms ?? 0;
+        const priorMicros = prior.cost_micros ?? 0;
+        const finalMs = Math.max(durationMs, priorMs);
+        const finalMicros = Math.max(costMicros, priorMicros);
+        const claimed = await this.env.DB.prepare(
+          "UPDATE ai_voice_sessions SET closed_at = ?, duration_ms = ?, cost_micros = ? WHERE id = ? AND closed_at IS NULL AND duration_ms IS ?",
+        )
+          .bind(Date.now(), finalMs, finalMicros, state.sessionId, prior.duration_ms ?? null)
+          .run();
+        if ((claimed.meta?.changes ?? 0) === 0) continue; // provisional landed mid-claim; re-read and settle delta
+        if (finalMs > 0) {
+          const counters = voiceCounters(state.funding, state.userId);
+          await Promise.all([
+            ...(priorMs > 0 ? [] : [bumpDailyCounter(this.env, counters.calls, 1)]),
+            bumpDailyCounter(this.env, counters.micros, finalMicros - priorMicros),
+            bumpDailyCounter(this.env, counters.ms, finalMs - priorMs),
+          ]);
+        }
+        break;
       }
     } catch {
       // A failed write must not leave the object holding a session forever; the

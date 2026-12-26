@@ -146,7 +146,7 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
   // admin-role gate below deliberately does not apply to this scope.
   const actor = await loadActorScope(env.DB, row.id, role).catch(() => null);
   const actorBatches = actor && !actor.scope.global ? actor.batches : null;
-  const publishBatches = actor && !actor.scope.global ? actor.batches.filter((c) => actor.canPublish(c)) : null;
+  const publishBatches = actor ? (actor.isInstance ? null : actor.batches.filter((c) => actor.canPublish(c))) : null;
   if (row.scopes === "student") {
     return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role, cohortId: row.membership_cohort_id ?? row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope: "student", actorBatches, publishBatches, isInstance: !!actor?.isInstance };
   }
