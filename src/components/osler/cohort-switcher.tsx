@@ -271,7 +271,7 @@ export function CohortMenuSection() {
                     className="min-h-11 cursor-pointer py-2.5 ps-8 pe-2"
                     onSelect={(event) => event.preventDefault()}
                   >
-                    <span className="min-w-0 truncate">
+                    <span className="min-w-0 break-words leading-snug">
                       {cohort.label}
                       {suffix ? ` · ${suffix}` : ""}
                     </span>
@@ -295,7 +295,7 @@ export function CohortMenuSection() {
                         {cohortActive && <Check className="size-4 text-primary" />}
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate font-medium">{cohort.label}</span>
+                        <span className="block break-words font-medium leading-snug">{cohort.label}</span>
                         {(suffix || (cohortActive && active?.semester)) && (
                           <span className="block truncate text-xs text-muted-foreground">
                             {[
