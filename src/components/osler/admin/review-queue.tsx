@@ -392,6 +392,7 @@ export function ReviewQueue() {
     setProgress({ kind: "publish", done: 0, total: groups.length, currentDir: groups[0].dir });
     let published = 0;
     let truncated = 0;
+    const publishedCategories = new Set<string>();
     const okDirs = new Set<string>();
     for (let i = 0; i < groups.length; i++) {
       const keys = groups[i].keys.map((k) => k.key);
@@ -407,13 +408,15 @@ export function ReviewQueue() {
           const toDst = (staged: string) => staged.startsWith("content-staging/")
             ? `content-files/${staged.slice("content-staging/".length)}`
             : staged;
-          for (let run = 0; run < 50 && pending.length > 0; run++) {
+          for (let run = 0; pending.length > 0; run++) {
             const before = pending.length;
-            const dstToStaged = new Map(pending.map((k) => [toDst(k), k]));
-            const res = await adminApi.publishStaged(pending);
+            const slice = pending.slice(0, 14);
+            const dstToStaged = new Map(slice.map((k) => [toDst(k), k]));
+            const res = await adminApi.publishStaged(slice, { deferManifest: true });
+            for (const dst of res.published) publishedCategories.add(dst.replace(/^content-files\//, "").split("/")[0]);
             groupPublished += res.published.length;
             groupFailed += Array.isArray(res.failedKeys) ? res.failedKeys.length : (res.failed ?? 0);
-            groupRemaining = res.remaining;
+            groupRemaining = pending.length;
             const finished = new Set<string>();
             for (const dst of res.published) {
               const staged = dstToStaged.get(dst);
@@ -422,8 +425,9 @@ export function ReviewQueue() {
             for (const k of res.failedKeys ?? []) finished.add(k);
             for (const k of res.skippedKeys ?? []) finished.add(k);
             pending = pending.filter((k) => !finished.has(k));
-            if (res.complete || res.remaining === 0 || pending.length === 0) break;
-            if (res.published.length === 0 && pending.length >= before) break;
+            groupRemaining = pending.length;
+            if (pending.length === 0) break;
+            if (pending.length >= before) break;
           }
           published += groupPublished;
           // Refused keys stay selected and surface via the failure toast below;
@@ -439,7 +443,19 @@ export function ReviewQueue() {
       }
       setProgress({ kind: "publish", done: i + 1, total: groups.length, currentDir: groups[i + 1]?.dir });
     }
-    if (published > 0) toast({ title: t("admin.toast.publishedStaged", { n: String(published) }) });
+    if (published > 0) {
+      for (const cat of publishedCategories) {
+        try {
+          let guard = 0;
+          for (;;) {
+            const regen = await adminApi.regenerateManifest(cat);
+            const status = (regen as { details?: Record<string, { status?: string }> })?.details?.[cat]?.status;
+            if (status !== "partial" || ++guard >= 24) break;
+          }
+        } catch { /* stale manifest surfaces on next publish */ }
+      }
+      toast({ title: t("admin.toast.publishedStaged", { n: String(published) }) });
+    }
     if (truncated > 0) {
       toast({
         title: t("admin.studio.publishStagedTruncatedGroups", { n: String(truncated) }),
@@ -474,8 +490,8 @@ export function ReviewQueue() {
         try {
           // Deletes are head-of-list too — send only what is still pending.
           let pending = [...new Set(keys)];
-          for (let run = 0; run < 50 && pending.length > 0; run++) {
-            const res = await adminApi.discardStaged(pending);
+          for (let run = 0; pending.length > 0; run++) {
+            const res = await adminApi.discardStaged(pending.slice(0, 40));
             const n = Math.min(res.deleted, pending.length);
             groupDeleted += n;
             pending = pending.slice(n);

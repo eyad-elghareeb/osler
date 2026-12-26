@@ -52,7 +52,7 @@ export interface ActorScope {
    * request cohort); a scoped actor asking for another batch is FORBIDDEN,
    * and absent/`all` means "all of MY batches", spelled as an IN clause.
    */
-  filterFor(column: string, requested: string | null | undefined, requestCohort: string):
+  filterFor(column: string, requested: string | null | undefined, requestCohort: string, tier?: "author" | "publish" | "manage"):
     | { ok: true; clause: string; params: string[]; cohort: string }
     | { ok: false };
   /**
@@ -62,7 +62,7 @@ export interface ActorScope {
    * must list them in that batch too. `membership: false` is the pre-0044
    * spelling for a database with no `user_cohorts` table yet.
    */
-  usersFilterFor(requested: string | null | undefined, requestCohort: string, membership?: boolean):
+  usersFilterFor(requested: string | null | undefined, requestCohort: string, membership?: boolean, tier?: "author" | "publish" | "manage"):
     | { ok: true; clause: string; params: string[]; cohort: string }
     | { ok: false };
 }
@@ -119,19 +119,24 @@ export function actorScopeFrom(input: {
   const cohortSelection = (
     requested: string | null | undefined,
     requestCohort: string,
+    tier: "author" | "publish" | "manage" = "author",
   ): { ok: true; cohorts: string[] | null; cohort: string } | { ok: false } => {
     const raw = (requested ?? "").trim().toLowerCase();
-    if (scope.global) {
+    const globalForTier = tier === "author" ? scope.global : isInstance;
+    const batchesForTier = tier === "author"
+      ? [...scope.batches]
+      : scope.batches.filter((c) => scope.holds("instance_admin", c) || scope.holds("batch_admin", c));
+    if (globalForTier) {
       if (!raw || raw === "all") return { ok: true, cohorts: null, cohort: "all" };
       const cohort = normalizeCohortId(raw) ?? requestCohort;
       return { ok: true, cohorts: [cohort], cohort };
     }
     if (raw && raw !== "all") {
       const cohort = normalizeCohortId(raw);
-      if (!cohort || !scope.covers(cohort)) return { ok: false };
+      if (!cohort || !batchesForTier.includes(cohort)) return { ok: false };
       return { ok: true, cohorts: [cohort], cohort };
     }
-    return { ok: true, cohorts: [...scope.batches], cohort: "all" };
+    return { ok: true, cohorts: batchesForTier, cohort: "all" };
   };
   return {
     scope,
@@ -147,18 +152,18 @@ export function actorScopeFrom(input: {
       typeof cohortId === "string" && (scope.holds("instance_admin", cohortId) || scope.holds("batch_admin", cohortId)),
     rolesIn: (cohortId) => scope.rolesIn(cohortId),
     mayGrant: (role, cohortId) => scope.mayGrant(role, cohortId),
-    filterFor: (column, requested, requestCohort) => {
-      const selection = cohortSelection(requested, requestCohort);
+    filterFor: (column, requested, requestCohort, tier) => {
+      const selection = cohortSelection(requested, requestCohort, tier);
       if (!selection.ok) return selection;
       if (selection.cohorts === null) return { ok: true, clause: "", params: [], cohort: "all" };
       if (selection.cohorts.length === 1 && selection.cohort !== "all") {
         return { ok: true, clause: ` AND ${column} = ?`, params: [...selection.cohorts], cohort: selection.cohort };
       }
-      const clause = scope.filterClause(column);
-      return { ok: true, clause: ` AND ${clause.sql}`, params: clause.params, cohort: "all" };
+      if (selection.cohorts.length === 0) return { ok: true, clause: " AND 1 = 0", params: [], cohort: "all" };
+      return { ok: true, clause: ` AND ${column} IN (${selection.cohorts.map(() => "?").join(", ")})`, params: [...selection.cohorts], cohort: "all" };
     },
-    usersFilterFor: (requested, requestCohort, membership = true) => {
-      const selection = cohortSelection(requested, requestCohort);
+    usersFilterFor: (requested, requestCohort, membership = true, tier) => {
+      const selection = cohortSelection(requested, requestCohort, tier);
       if (!selection.ok) return selection;
       const predicate = usersCohortPredicate(selection.cohorts, membership);
       return { ok: true, ...predicate, cohort: selection.cohort };

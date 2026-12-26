@@ -419,10 +419,11 @@ export function useNoteDraft() {
   }, [activeNote?.id]);
 
   /** Take the newer stored version, dropping the text on screen. */
-  const loadExternalChange = React.useCallback(() => {
-    void cancelPendingSave();
+  const loadExternalChange = React.useCallback(async () => {
     const stored = externalChange;
     if (!stored) return;
+    await cancelPendingSave();
+    await notesStore.save(stored).catch(() => {});
     setActiveNote(stored);
     activeNoteRef.current = stored;
     setExternalChange(null);
