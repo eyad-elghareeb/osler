@@ -35,8 +35,14 @@ runNpx([
   "--outfile=out/.navigation.cjs", "--log-level=error",
 ]);
 
+runNpx([
+  "esbuild", "src/lib/osler/safe-local-path.ts", "--bundle", "--platform=node", "--format=cjs",
+  "--outfile=out/.safe-local-path.cjs", "--log-level=error",
+]);
+
 const requireBundle = createRequire(import.meta.url);
 const { routeFor, directionFor, VIEW_ORDER, safeReturnPath } = requireBundle("../out/.navigation.cjs");
+const { isSafeLocalPath } = requireBundle("../out/.safe-local-path.cjs");
 
 const failures = [];
 const eq = (actual, expected, label) => {
@@ -89,6 +95,26 @@ eq(routeFor("pdfs", { article: "ent/book.pdf", from: "//evil.example/" }), "/pdf
 eq(safeReturnPath("/learn/"), "/learn/", "a same-origin path is a return path");
 eq(safeReturnPath("\\evil.example"), null, "a backslash path is not a return path");
 eq(safeReturnPath(null), null, "no return path is no return path");
+// The URL parser strips tabs and newlines anywhere in the string, so
+// "/\t/evil.example" resolves to https://evil.example/ — a protocol-relative
+// host wearing a control character. A shared ?from=/%09/evil.example link
+// must not turn the reader's back button into that redirect.
+for (const [spelling, label] of [["/\t/evil.example/", "tab"], ["/\n/evil.example/", "newline"], ["/\r/evil.example/", "carriage return"], ["/\t\\evil.example/", "tab then backslash"]]) {
+  eq(safeReturnPath(spelling), null, `a ${label}-spelled protocol-relative return path is dropped`);
+  eq(routeFor("pdfs", { article: "ent/book.pdf", from: spelling }), "/pdfs/?article=ent%2Fbook.pdf",
+    `a ${label}-spelled return path never rides into a PDF link`);
+  // The same spelling in a post-login ?next= is the same redirect.
+  eq(isSafeLocalPath(spelling), false, `a ${label}-spelled protocol-relative next path is refused`);
+}
+
+// --- post-login next ---------------------------------------------------------
+eq(isSafeLocalPath("/"), true, "the site root is a safe next path");
+eq(isSafeLocalPath("/qbank/?tab=exams"), true, "an app route with a query is a safe next path");
+eq(isSafeLocalPath("//evil.example/"), false, "a protocol-relative next path is refused");
+eq(isSafeLocalPath("/\\evil.example/"), false, "a backslash next path is refused");
+eq(isSafeLocalPath("https://evil.example/"), false, "an absolute next URL is refused");
+eq(isSafeLocalPath("/login"), false, "next=/login would loop and is refused");
+eq(isSafeLocalPath(null), false, "no next path is not a safe next path");
 
 // --- qbank -----------------------------------------------------------------
 eq(routeFor("qbank", { uid: "pack-1" }), "/qbank/?uid=pack-1", "a qbank pack uid");
