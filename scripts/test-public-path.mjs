@@ -15,6 +15,9 @@
  * own sign-in redirect. Segment boundaries still apply: a sibling
  * like `/administrator` is not the admin surface.
  */
+const CLAIM =
+  "runs: the bundled public-path classifier over bare, slashed, child and sibling spellings of every public prefix";
+
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { runNpx } from "./lib/npx.mjs";
@@ -60,4 +63,4 @@ if (failures.length) {
   for (const failure of failures) console.error(`  ${failure}`);
   process.exit(1);
 }
-console.log("test:public-path - ok");
+console.log(`test:public-path - ok\n  ${CLAIM}`);
