@@ -322,7 +322,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   const handleDeleteNote = React.useCallback(
     async (id: string) => {
       haptic("warning");
-      cancelPendingSave();
+      await cancelPendingSave();
       await notesStore.delete(id);
       if (activeNote?.id === id) {
         setView("grid");
