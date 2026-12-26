@@ -79,6 +79,7 @@ import {
 
 export type OslerView =
   | "dashboard"
+  | "plan"
   | "learn"
   | "library"
   | "pdfs"
@@ -115,6 +116,7 @@ export const LEARN_SUBVIEWS: ReadonlySet<OslerView> = new Set([
  */
 const VIEW_ORDER: OslerView[] = [
   "dashboard",
+  "plan",
   "qbank",
   "learn",
   "library",

@@ -134,6 +134,12 @@ export function DashboardToday({ progressRev }: DashboardTodayProps) {
               onClick={() => navigate("qbank", { tab: "tracker" })}
             />
           )}
+          <TodayRow
+            icon={Target}
+            label={t("plan.title")}
+            value={t("plan.openToday")}
+            onClick={() => navigate("plan")}
+          />
           {examTitle && (
             <TodayRow
               icon={FileBadge}
