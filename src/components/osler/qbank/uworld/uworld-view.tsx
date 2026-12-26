@@ -255,7 +255,10 @@ export function UWorldQuizView(props: Props) {
   // choices — they must render as MCQs, not as written prompts.
   const isMCQ = questionIsMcq(q, session.examAttempt);
   const correct = revealed && (q ? questionIsCorrect(session, q, idx) : false);
-  const isTimed = session.mode === "timed";
+  // Timed only with a stored deadline, matching QBankTimer and the resume
+  // policy: a legacy timed session with no timeEndsAt resumes without a
+  // clock (timerLost), it does not expire on the spot.
+  const isTimed = session.mode === "timed" && session.timeEndsAt != null;
   const isTutor = session.mode === "tutor";
   const isExam = !!session.examAttempt && !session.isReview;
   // The exam-pause lock covers the whole session with one Resume button; keep
@@ -322,8 +325,10 @@ export function UWorldQuizView(props: Props) {
   const remainingSec = React.useMemo(() => {
     if (session.isReview) return 0;
     if (session.timeEndsAt) return Math.max(0, Math.ceil((session.timeEndsAt - clockNow) / 1000));
-    return Math.max(0, Math.ceil((session.examTimeRemaining - (clockNow - session.startedAt)) / 1000));
-  }, [session.isReview, session.timeEndsAt, session.examTimeRemaining, session.startedAt, clockNow]);
+    // examTimeRemaining is SECONDS (minutes × 60 at session start), not ms:
+    // subtracting elapsed ms from it read as zero after a few seconds.
+    return Math.max(0, Math.ceil(session.examTimeRemaining - (clockNow - session.startedAt - (session.pausedMs ?? 0)) / 1000));
+  }, [session.isReview, session.timeEndsAt, session.examTimeRemaining, session.startedAt, session.pausedMs, clockNow]);
   const elapsedSec = React.useMemo(
     () => Math.max(0, Math.floor((clockNow - session.startedAt - (session.pausedMs ?? 0)) / 1000)),
     [clockNow, session.startedAt, session.pausedMs],

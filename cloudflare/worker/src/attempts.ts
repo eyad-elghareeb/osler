@@ -178,13 +178,17 @@ const OPTION_INDEX = /^[0-9]{1,2}$/;
  * makes the matrix an option-by-ability table rather than a popularity count.
  */
 export function bumpItemStats(existing: ItemStats, item: AttemptItemInput, decile: number): ItemStats {
+  // No duration is not a fast duration: an untimed or skipped item used to
+  // land in the under-5s bucket (timeBucket(null) is 0), inflating the
+  // fastest cell with every item that simply has no ms.
+  const ms = typeof item.ms === "number" && Number.isFinite(item.ms) && item.ms >= 0 ? item.ms : null;
   const next: ItemStats = {
     attempts: existing.attempts + 1,
     correct: existing.correct + (item.correct && !item.skipped ? 1 : 0),
     wrong: existing.wrong + (!item.correct && !item.skipped ? 1 : 0),
     skipped: existing.skipped + (item.skipped ? 1 : 0),
-    msSum: existing.msSum + (typeof item.ms === "number" ? item.ms : 0),
-    msCount: existing.msCount + (typeof item.ms === "number" ? 1 : 0),
+    msSum: existing.msSum + (ms ?? 0),
+    msCount: existing.msCount + (ms !== null ? 1 : 0),
     flagCount: existing.flagCount + (item.flagged ? 1 : 0),
     revealedCount: existing.revealedCount + (item.revealed ? 1 : 0),
     options: existing.options.map((row) => [...row]),
@@ -198,9 +202,11 @@ export function bumpItemStats(existing: ItemStats, item: AttemptItemInput, decil
     while (row.length < 10) row.push(0);
     row[d] += 1;
   }
-  const bucket = timeBucket(item.ms);
-  while (next.times.length <= bucket) next.times.push(0);
-  next.times[bucket] += 1;
+  if (ms !== null) {
+    const bucket = timeBucket(ms);
+    while (next.times.length <= bucket) next.times.push(0);
+    next.times[bucket] += 1;
+  }
   return next;
 }
 
