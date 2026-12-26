@@ -212,7 +212,7 @@ export async function sumDailyCountersStrict(
   env: Env, namePrefix: string, fromDay: string, toDay: string,
 ): Promise<number> {
   const row = await telemetryDb(env)
-    .prepare("SELECT COALESCE(SUM(n), 0) AS n FROM daily_counters WHERE name >= ? AND name < ? AND day >= ? AND day <= ?")
+    .prepare("SELECT COALESCE(SUM(n), 0) AS n, MIN(n) AS min_n FROM daily_counters WHERE name >= ? AND name < ? AND day >= ? AND day <= ?")
     .bind(namePrefix, `${namePrefix}\uffff`, fromDay, toDay)
     .first<{ n: number; min_n: number | null }>();
   const n = Number(row?.n ?? 0);

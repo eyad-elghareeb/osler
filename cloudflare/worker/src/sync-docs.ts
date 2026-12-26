@@ -149,6 +149,16 @@ function mergeFlashcardReviews(remote: Record<string, any>, local: Record<string
       changed = true;
     }
   }
+  // Expired tombstones prune like mergeItemLists: full-record tombstones
+  // otherwise eat the sync quota forever.
+  for (const [key, value] of Object.entries(out)) {
+    const deletedAt = Number(value?.deletedAt);
+    if (Number.isFinite(deletedAt) && deletedAt > 1_000_000_000_000 && Date.now() - deletedAt > TOMBSTONE_TTL_MS
+      && itemTime(value, { field: "lastReviewed" }) <= deletedAt) {
+      delete out[key];
+      changed = true;
+    }
+  }
   const json = changed ? JSON.stringify(out) : "";
   return { records: out, changed, json };
 }
@@ -174,6 +184,14 @@ function mergeBy(remote: Record<string, any>, local: Record<string, any>, cfg: {
         out[key] = value;
         changed = true;
       }
+    }
+  }
+  for (const [key, value] of Object.entries(out)) {
+    const deletedAt = Number(value?.deletedAt);
+    if (Number.isFinite(deletedAt) && deletedAt > 1_000_000_000_000 && Date.now() - deletedAt > TOMBSTONE_TTL_MS
+      && itemTime(value, cfg) <= deletedAt) {
+      delete out[key];
+      changed = true;
     }
   }
   const json = changed ? JSON.stringify(out) : "";
@@ -324,6 +342,13 @@ function mergeBookmarkEntries(remote: Record<string, any>, local: Record<string,
     const merged = { a: Math.max(inc.a ?? 0, cur.a ?? 0), ...(inc.d || cur.d ? { d: Math.max(inc.d ?? 0, cur.d ?? 0) } : {}) };
     if (!(k in out) || JSON.stringify(out[k]) !== JSON.stringify(merged)) {
       out[k] = merged;
+      changed = true;
+    }
+  }
+  for (const [k, v] of Object.entries(out)) {
+    const entry = normalizeBookmarkEntry(v);
+    if (entry.d && entry.d > 1_000_000_000_000 && Date.now() - entry.d > TOMBSTONE_TTL_MS && (entry.a ?? 0) <= entry.d) {
+      delete out[k];
       changed = true;
     }
   }
