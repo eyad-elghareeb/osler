@@ -14,6 +14,7 @@ import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { resilientImport } from "@/lib/osler/dynamic-import";
 import { withChunkBoundary } from "@/components/osler/lazy-tools";
 import dynamic from "next/dynamic";
+import { usePathname, useRouter } from "next/navigation";
 import { type AiSettingsTab } from "@/components/osler/settings/ai-hub-section";
 
 
@@ -178,6 +179,8 @@ export function Settings({
   initialAiTab?: AiSettingsTab;
 }) {
   const { t, rtl } = useI18n();
+  const router = useRouter();
+  const pathname = usePathname();
   const isMobile = useIsMobile();
   // On desktop `section` always holds the visible section. On mobile we
   // also track whether we're on the home list (`mobileHome`) — when true
@@ -250,24 +253,21 @@ export function Settings({
     }
     setSection(id);
     setMobileHome(false);
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.set("section", id);
-      if (id !== "support") { url.searchParams.delete("thread"); url.searchParams.delete("ticket"); }
-      window.history.replaceState(window.history.state, "", url);
-    } catch { /* URL sync is best-effort */ }
+    const params = new URLSearchParams(window.location.search);
+    params.set("section", id);
+    if (id !== "support") { params.delete("thread"); params.delete("ticket"); }
+    router.replace(`${pathname}?${params.toString()}`, { scroll: false });
   };
 
   const goHome = () => {
     haptic("selection");
     setMobileHome(true);
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.delete("section");
-      url.searchParams.delete("thread");
-      url.searchParams.delete("ticket");
-      window.history.replaceState(window.history.state, "", url);
-    } catch { /* URL sync is best-effort */ }
+    const params = new URLSearchParams(window.location.search);
+    params.delete("section");
+    params.delete("thread");
+    params.delete("ticket");
+    const qs = params.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
   };
 
   // The iOS NavigationController-style back swipe, parallax, and stacked

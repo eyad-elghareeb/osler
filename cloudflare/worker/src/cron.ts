@@ -283,7 +283,7 @@ export async function cleanupStale(env: Env, scheduledTime: number, _log?: Logge
       // Lockout rows past their lock window are dead weight - drop them.
       env.DB.prepare("DELETE FROM login_failures WHERE (identifier, ip) IN (SELECT identifier, ip FROM login_failures WHERE locked_until IS NOT NULL AND locked_until < ? LIMIT ?)").bind(now() - LOGIN_LOCKOUT_MS, pruneLimit),
       ...(slowPrune ? [
-        env.DB.prepare("DELETE FROM admin_audit WHERE rowid IN (SELECT rowid FROM admin_audit WHERE created_at < ? ORDER BY rowid ASC LIMIT ?)").bind(cutoff, pruneLimit),
+        env.DB.prepare("DELETE FROM admin_audit WHERE rowid IN (SELECT rowid FROM admin_audit WHERE created_at < ? AND rowid < COALESCE((SELECT MIN(rowid) FROM admin_audit WHERE created_at >= ?), 9223372036854775807) ORDER BY rowid ASC LIMIT ?)").bind(cutoff, cutoff, pruneLimit),
         // Email delivery log: 90 days of accountability, then drop.
         env.DB.prepare("DELETE FROM email_log WHERE id IN (SELECT id FROM email_log WHERE created_at < ? LIMIT ?)").bind(now() - 90 * 24 * 60 * 60 * 1000, pruneLimit),
       ] : []),

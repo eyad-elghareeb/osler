@@ -232,7 +232,11 @@ export async function beginAccountDeletion(env: Env, user: UserRow, actorId: str
     if (Number((results[1] as any)?.meta?.changes ?? 0) > 0) break;
     const existing = await findAccountDeletionIntent(env, user.id);
     if (existing && existing.id !== intentId) return existing;
-    if (attempt === 7) throw new Error("Could not append account deletion audit entry");
+    if (attempt === 7) {
+      await env.DB.prepare("DELETE FROM account_deletion_intents WHERE id = ? AND state = 'pending'").bind(intentId).run().catch(() => null);
+      throw new Error("Could not append account deletion audit entry");
+    }
+    await new Promise((r) => setTimeout(r, 5 + Math.random() * 25));
   }
   const intent = await findAccountDeletionIntent(env, user.id);
   if (!intent) throw new Error("Could not persist account deletion intent");
