@@ -251,10 +251,10 @@ Sessions are revoked in the following scenarios:
 | --- | --- |
 | `POST /v1/auth/logout` | Current session revoked |
 | `POST /v1/auth/refresh` | Presented session revoked, fresh session issued (rotation) |
-| `POST /v1/account/password` | All OTHER sessions for the user revoked (the current one is preserved and a new one is issued) |
-| `POST /v1/auth/reset/confirm` | ALL sessions for the user revoked |
-| `POST /v1/admin/users/:id/reset-password` | ALL sessions for the target user revoked |
-| `DELETE /v1/admin/users/:id/sessions` | ALL active sessions for the target user revoked |
+| `POST /v1/account/password` | All OTHER sessions for the user revoked (the current one is preserved and a new one is issued); MCP/api tokens revoked and pending codes/links deleted |
+| `POST /v1/auth/reset/confirm` | ALL sessions for the user revoked; MCP/api tokens revoked and pending codes/links deleted |
+| `POST /v1/admin/users/:id/reset-password` | ALL sessions for the target user revoked; MCP/api tokens revoked and pending codes/links deleted |
+| `DELETE /v1/admin/users/:id/sessions` | ALL active sessions, refresh tokens and MCP/api tokens for the target user revoked |
 | `DELETE /v1/admin/users/:id` | Sessions deleted along with the user (cascade) |
 | `DELETE /v1/account` | Sessions deleted along with the user (cascade) |
 | Session cap exceeded on new login | Oldest N sessions revoked to maintain cap of 12 |

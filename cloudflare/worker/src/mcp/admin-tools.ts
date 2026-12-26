@@ -26,6 +26,7 @@ import { planUndo, undoCategories, type BatchItemFacts } from "../content-batch-
 import { effectiveRole, parseScopes, ROLES, roleWritePlan, type Role } from "../roles";
 import { syncMembership, syncStaffGrant } from "../scope-sync";
 import { requireConfirmation, ToolError, type McpCtx, type ToolDef } from "./tools";
+import { revokeApiTokens } from "./auth";
 import { grantView, GRANT_TARGET_NOT_MEMBER, isMissingUserCohortsTable, loadActorScope, parseGrantInput, targetIsCohortMember, usersCohortPredicate, type ActorScope } from "../staff-scope";
 import { parseCreateSemester, readCohortRegistry } from "../cohort-admin";
 
@@ -308,7 +309,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
     name: "revoke_user_sessions",
     scopes: ["admin", "content_admin"],
     description:
-      "Sign an account out everywhere: revoke every live session and refresh token. The account and its data stay; it has to sign in again. The offboarding step that follows a role change or a lost device. Audited. (Admin only).",
+      "Sign an account out everywhere: revoke every live session, refresh token and MCP/api token. The account and its data stay; it has to sign in again and mint fresh tokens. The offboarding step that follows a role change or a lost device. Audited. (Admin only).",
     inputSchema: {
       type: "object",
       properties: { id: str("User id") },
@@ -322,12 +323,15 @@ export const ADMIN_TOOLS: ToolDef[] = [
       const user = await ctx.env.DB.prepare("SELECT id, username FROM users WHERE id = ?").bind(id).first<any>();
       if (!user) throw new ToolError("User not found");
       const stamp = Date.now();
-      const [sessions, refresh] = await Promise.all([
+      const [sessions, refresh, apiTokens] = await Promise.all([
         ctx.env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(stamp, id).run(),
         ctx.env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(stamp, id).run(),
+        // Sign-out-everywhere that left api tokens live would leave the
+        // account answering through MCP after offboarding.
+        revokeApiTokens(ctx.env.DB, id, stamp),
       ]);
-      await ctx.audit("mcp_revoke_sessions", id, { username: user.username, sessions: (sessions as any)?.meta?.changes ?? null, refreshTokens: (refresh as any)?.meta?.changes ?? null, via: "mcp" });
-      return { ok: true, userId: id, sessionsRevoked: (sessions as any)?.meta?.changes ?? null, refreshTokensRevoked: (refresh as any)?.meta?.changes ?? null };
+      await ctx.audit("mcp_revoke_sessions", id, { username: user.username, sessions: (sessions as any)?.meta?.changes ?? null, refreshTokens: (refresh as any)?.meta?.changes ?? null, apiTokens: (apiTokens as any)?.meta?.changes ?? null, via: "mcp" });
+      return { ok: true, userId: id, sessionsRevoked: (sessions as any)?.meta?.changes ?? null, refreshTokensRevoked: (refresh as any)?.meta?.changes ?? null, apiTokensRevoked: (apiTokens as any)?.meta?.changes ?? null };
     },
   },
 

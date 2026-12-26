@@ -112,8 +112,8 @@ Sessions can be revoked in three ways:
 
 1. **User-initiated**: `POST /v1/auth/logout` revokes the current session.
 2. **Token rotation**: `POST /v1/auth/refresh` revokes the presented session and issues a fresh one — a refreshed token can never be replayed.
-3. **Password change/reset**: All other sessions for the user are revoked (the current session is preserved on password change, revoked on reset).
-4. **Admin-initiated**: `DELETE /v1/admin/users/:id/sessions` revokes all sessions for a user.
+3. **Password change/reset**: All other sessions for the user are revoked (the current session is preserved on password change, revoked on reset). Moving the email address does the same. Each of these also revokes the account's MCP/api tokens and deletes pending credential-minting artifacts (unexchanged OAuth codes, Google handoff tickets, login/address codes, other reset links): a stolen session can mint a long-lived api token, so recovery that left it live would not be recovery. The user mints fresh tokens afterwards.
+4. **Admin-initiated**: `DELETE /v1/admin/users/:id/sessions` (and the MCP `revoke_user_sessions` tool) revokes all sessions, refresh tokens and MCP/api tokens for a user — sign-out-everywhere includes the long-lived tokens, or an offboarded account keeps answering through MCP.
 
 Revoked sessions are deleted by the hourly cron trigger.
 
@@ -169,7 +169,7 @@ return mismatch === 0;
 2. If the email exists and Resend is configured, an email is sent with a single-use token (valid for 30 minutes).
 3. The endpoint always returns `{ok: true}` regardless of whether the email exists, to prevent email enumeration.
 4. User visits the reset link and submits a new password via `POST /v1/auth/reset/confirm`.
-5. The token is marked used, the password is updated, and all existing sessions for the user are revoked.
+5. The token is marked used, the password is updated, and all existing sessions, refresh tokens and MCP/api tokens for the user are revoked (pending OAuth codes, handoff tickets, login codes and other reset links are deleted too).
 
 Tokens are stored in D1 as `sha256(token)` (not plaintext), so a D1 leak doesn't reveal valid reset links.
 
