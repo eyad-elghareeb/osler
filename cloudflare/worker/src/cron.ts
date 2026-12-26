@@ -75,28 +75,106 @@ export function shouldRunSlowPrune(scheduledTime: number): boolean {
  * unbounded. Both the grouped counts and the PERCENTAGES the student renders
  * are computed here, with the privacy min-sample gate applied. Admin keeps
  * reading the raw table at minSample=0.
+ *
+ * The candidate scan is bounded by a persisted watermark
+ * (analytics_job_state 'qstats_cache_refresh'): the GROUP BY below used to
+ * walk every (pack, question, choice) counter row ever recorded — measured
+ * 38,401 rows read for an idle run over a 19,200-row fixture — three times
+ * a day, just to learn nothing had changed. With a watermark from the last
+ * completed pass, candidates come from the question_choice_stats_updated
+ * index range past it, so an idle run reads the state row, the index
+ * ceiling and an empty window. The unbounded scan remains the fallback
+ * when there is no watermark yet, the min-sample gate changed (every
+ * cached blob is stale), or the watermark sits past the table's ceiling
+ * (a restored/truncated stats table). A pass that hits the per-run cap
+ * does not advance the watermark, so the backlog it deferred is
+ * re-derived next run instead of being skipped.
  */
-async function refreshQuestionStatsCache(env: Env): Promise<void> {
+const QSTATS_REFRESH_STATE = "qstats_cache_refresh";
+const QSTATS_REFRESH_PER_RUN = 500;
+// The watermark trails the pass start by a minute: a counter row
+// committed while a pass runs can carry an updated_at at or below the
+// ceiling that pass captured, and the overlap makes the next pass
+// re-derive it from the window instead of trusting that it was seen.
+// It never trails the ceiling itself — on an idle table the ceiling is
+// the last answer ever recorded, and trailing it would re-read that
+// final minute's rows on every pass forever.
+const QSTATS_WATERMARK_OVERLAP_MS = 60_000;
+
+interface QstatsRefreshWatermark {
+  maxUpdated: number;
+  minSample: number;
+}
+
+function parseQstatsWatermark(value: string | null | undefined): QstatsRefreshWatermark | null {
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(value) as Partial<QstatsRefreshWatermark>;
+    const maxUpdated = Number(parsed?.maxUpdated);
+    const minSample = Number(parsed?.minSample);
+    if (!Number.isFinite(maxUpdated) || maxUpdated < 0 || !Number.isFinite(minSample)) return null;
+    return { maxUpdated, minSample };
+  } catch {
+    return null;
+  }
+}
+
+/** Exported for the regression test: the candidate scan it runs is the
+ *  thing that billed the whole stats table three times a day. */
+export async function refreshQuestionStatsCache(env: Env): Promise<void> {
   await ensureShardSchema(env, "telemetry");
   const db = telemetryDb(env);
   const minSample = qstatsMinSample(env);
+  const passStartedAt = now();
   try {
+    // Capture the ceiling first: rows landing during the pass carry a
+    // later updated_at (or fall inside the overlap), so advancing the
+    // watermark to this ceiling can never skip them. MAX over the
+    // updated_at index is one row, not a scan.
+    const ceilingRow = await db.prepare(
+      "SELECT MAX(updated_at) AS max_updated FROM question_choice_stats",
+    ).first<{ max_updated: number | null }>();
+    if (ceilingRow?.max_updated == null) return;
+    const ceiling = Number(ceilingRow.max_updated);
+    if (!Number.isFinite(ceiling)) return;
+    const stateRow = await db.prepare(
+      "SELECT value FROM analytics_job_state WHERE name = ?",
+    ).bind(QSTATS_REFRESH_STATE).first<{ value: string }>().catch(() => null);
+    const watermark = parseQstatsWatermark(stateRow?.value);
+    const windowed = watermark !== null
+      && watermark.minSample === minSample
+      && watermark.maxUpdated <= ceiling;
     // No separate read of the cache table: the HAVING below already
     // returns only uids whose source moved past the cached watermark
     // (or whose min-sample gate changed), so loading every cached row
     // — one per pack uid, ~750 on the trial content — to re-check
     // that in JS billed the whole table on every run for nothing.
-    const sources = await db.prepare(`SELECT s.uid AS uid, MAX(s.updated_at) AS max_updated,
+    // LIMIT is cap+1 so a backlog is visible: processing a full cap
+    // with more behind it must not advance the watermark.
+    // INDEXED BY on the windowed form: left to itself the planner walks
+    // the (uid, qid, choice) primary key to serve GROUP BY uid without a
+    // sort and filters updated_at row by row — measured MORE rows read
+    // than the unbounded scan it replaced. The index is created by both
+    // the telemetry migration and the shard bootstrap, so naming it
+    // cannot strand an instance that has the table.
+    const candidateSql = `SELECT s.uid AS uid, MAX(s.updated_at) AS max_updated,
                MAX(COALESCE(c.min_sample, -1)) AS cached_min_sample
-        FROM question_choice_stats s
+        FROM question_choice_stats s ${windowed ? "INDEXED BY question_choice_stats_updated" : ""}
         LEFT JOIN question_choice_stats_cache c ON c.uid = s.uid
+        ${windowed ? "WHERE s.updated_at > ? AND s.updated_at <= ?" : ""}
         GROUP BY s.uid
         HAVING MAX(s.updated_at) > COALESCE(c.source_max_updated, -1)
            OR COALESCE(c.min_sample, -1) != ?
         ORDER BY (c.uid IS NULL) DESC, COALESCE(c.computed_at, 0) ASC
-        LIMIT 500`).bind(minSample).all<{ uid: string; max_updated: number; cached_min_sample: number }>();
+        LIMIT ${QSTATS_REFRESH_PER_RUN + 1}`;
+    const sources = windowed
+      ? await db.prepare(candidateSql).bind(watermark.maxUpdated, ceiling, minSample)
+        .all<{ uid: string; max_updated: number; cached_min_sample: number }>()
+      : await db.prepare(candidateSql).bind(minSample)
+        .all<{ uid: string; max_updated: number; cached_min_sample: number }>();
+    const candidates = sources.results ?? [];
     const computedAt = now();
-    for (const source of sources.results ?? []) {
+    for (const source of candidates.slice(0, QSTATS_REFRESH_PER_RUN)) {
       const rows = await db.prepare(
         "SELECT qid, choice, options_count, count FROM question_choice_stats WHERE uid = ?"
       ).bind(source.uid).all<ChoiceCountRow>();
@@ -109,6 +187,25 @@ async function refreshQuestionStatsCache(env: Env): Promise<void> {
            computed_at = excluded.computed_at, source_max_updated = excluded.source_max_updated,
             min_sample = excluded.min_sample`
       ).bind(source.uid, JSON.stringify(stats), JSON.stringify(toPercentages(stats)), computedAt, source.max_updated, minSample).run();
+    }
+    // Advance only on a complete pass. A windowed pass never moves the
+    // watermark backwards (an idle table's ceiling can sit inside the
+    // overlap); a full pass restamps it outright, which is also what
+    // heals a watermark left past the ceiling by a restore. One row
+    // write per completed pass, and only when the value moved.
+    if (candidates.length <= QSTATS_REFRESH_PER_RUN) {
+      const reached = Math.max(0, Math.min(ceiling, passStartedAt - QSTATS_WATERMARK_OVERLAP_MS));
+      const nextMax = windowed ? Math.max(watermark.maxUpdated, reached) : reached;
+      if (!watermark || watermark.maxUpdated !== nextMax || watermark.minSample !== minSample) {
+        await db.prepare(
+          `INSERT INTO analytics_job_state (name, value, updated_at) VALUES (?, ?, ?)
+           ON CONFLICT(name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+        ).bind(
+          QSTATS_REFRESH_STATE,
+          JSON.stringify({ maxUpdated: nextMax, minSample } satisfies QstatsRefreshWatermark),
+          computedAt,
+        ).run();
+      }
     }
   } catch (error) {
     // Cached reads have a live fallback, so a failed precompute is not fatal.
