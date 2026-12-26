@@ -52,7 +52,7 @@ import { HomeView } from "../qbank/home-view";
 import { ResultsView } from "@/components/osler/lazy-tools";
 import { UWorldQuizRouter } from "@/components/osler/qbank/uworld/uworld-router";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
-import { nodeFromPack, QuizMode, TestMode, HomeTab, SessionData, SessionQuestion, contentToQuestions, archiveDisplacedActive, saveSession, getLastFolderUid, remapSessionIndexMaps, questionTimeKey, readQuestionTimeMs, rubricScoreRatio, multiSelectScore, multiSelectAnswer, writtenVerdict, questionIsMcq } from "../qbank/shared";
+import { nodeFromPack, QuizMode, TestMode, HomeTab, SessionData, SessionQuestion, contentToQuestions, archiveDisplacedActive, saveSession, getLastFolderUid, remapSessionIndexMaps, questionTimeKey, readQuestionTimeMs, rubricScoreRatio, multiSelectScore, multiSelectAnswer, writtenVerdict, questionIsMcq, questionIsAnswered } from "../qbank/shared";
 import { useSelfLoadedPack } from "./hooks";
 
 
@@ -2432,19 +2432,11 @@ export function QBankStudio({
               <AlertDialogDescription>
                 {session?.examAttempt
                   ? t("qbank.finishConfirm.examBody", {
-                      answered: session.questions.filter((q, i) =>
-                        session.answers[i] !== undefined ||
-                        (session.multiAnswers?.[i]?.length ?? 0) > 0 ||
-                        Boolean(session.writtenDrafts[q.id]?.text?.trim()),
-                      ).length,
+                      answered: session.questions.filter((q, i) => questionIsAnswered(session, q, i)).length,
                       total: session.questions.length,
                     })
                   : t("qbank.finishConfirm.body", {
-                      answered: session.questions.filter((q, i) =>
-                        session.answers[i] !== undefined ||
-                        (session.multiAnswers?.[i]?.length ?? 0) > 0 ||
-                        Boolean(session.writtenDrafts[q.id]?.text?.trim()),
-                      ).length,
+                      answered: session.questions.filter((q, i) => questionIsAnswered(session, q, i)).length,
                       total: session.questions.length,
                     })}
               </AlertDialogDescription>

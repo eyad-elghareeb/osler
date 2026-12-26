@@ -670,7 +670,8 @@ export function UploadDialog({
       if (status === "complete") return true;
       // Only a partial pass converges by looping; error/incomplete would
       // just repeat the same failing rebuild 24 times.
-      if (status && status !== "partial") return false;
+      if (status === "partial") continue;
+      if (status) return false;
       const partial = regen.partial === true || regen.listingTruncated === true;
       if (!partial) return true;
     }
@@ -846,7 +847,7 @@ export function UploadDialog({
     }
     setPendingPublish(remainingPublish);
     setManifestPending(nextManifestPending);
-    if (landed.length > 0 || published || manifestPending !== null) checkCacheRef.current.clear();
+    if (landed.length > 0 || published || manifestPending !== null || nextManifestPending !== null) checkCacheRef.current.clear();
     setUploading(false);
     // Only upload failures stay queued; landed-but-unpublished keys live in
     // pendingPublish, so retry never re-uploads what landed and never loses

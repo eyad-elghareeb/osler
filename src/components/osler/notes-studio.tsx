@@ -260,6 +260,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
     haptic("selection");
     setUnfiledOpen(false);
     setFolderPath((p) => (p[p.length - 1] === id ? p : [...p, id]));
+    setSelectedIds([]); setSelectMode(false); setTagFilter(null);
   }, []);
 
   const pushUnfiled = React.useCallback(() => {
@@ -267,11 +268,13 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
     haptic("selection");
     setCreatingFolder(false);
     setUnfiledOpen(true);
+    setSelectedIds([]); setSelectMode(false); setTagFilter(null);
   }, []);
 
   const popFolder = React.useCallback(() => {
     if (folderPath.length === 0) return;
     haptic("selection");
+    setSelectedIds([]); setSelectMode(false); setTagFilter(null);
     setFolderPath((p) => p.slice(0, -1));
   }, [folderPath.length]);
 
@@ -844,15 +847,15 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
           <SelectItem value="title">{t("qbank.notes.sort.title")}</SelectItem>
         </SelectContent>
       </Select>
-      {tags.length > 0 && (
+      {(tags.length > 0 || tagFilter) && (
         <div className="flex flex-wrap items-center gap-1.5">
           <Tag className="size-3 text-muted-foreground" />
-          {tags.map((tag) => (
+          {(tagFilter && !tags.includes(tagFilter) ? [tagFilter, ...tags] : tags).map((tag) => (
             <button
               key={tag}
               onClick={() => {
                 haptic("selection");
-                setTagFilter((cur) => (cur === tag ? null : tag));
+                setTagFilter((cur) => (cur === tag ? null : tag)); setSelectedIds([]);
               }}
               className={cn(
                 "px-2 py-0.5 rounded-full text-2xs border transition-colors",
@@ -1368,6 +1371,7 @@ function FolderCard({
       tabIndex={0}
       aria-label={folder.name}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget || e.repeat) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           onOpen();
@@ -1397,7 +1401,7 @@ function FolderCard({
             <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
               <button
                 aria-label={t("notes.page.folderMenu")}
-                className="size-7 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-opacity md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 focus-visible:bg-muted"
+                className="size-7 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100 focus-visible:bg-muted"
               >
                 <MoreHorizontal className="size-4" />
               </button>

@@ -1696,7 +1696,7 @@ export async function updateManifestIncremental(env: Env, category: string, touc
         // folder instead of `images/`.
         directImages.push(rel);
       } else if (!rel.includes("/")) {
-        if (!isArticleMetaFileName(rel)) {
+        if (!isArticleMetaFileName(rel) && rel !== QID_INDEX_FILE && rel !== COPY_MARKER_FILE) {
           if (rel.match(/\.(json|md|html|htm|pdf|epub)$/i)) {
             directFiles.push(rel);
             if (typeof o.size === "number") sizes[rel] = o.size;
@@ -1779,8 +1779,8 @@ export async function updateManifestIncremental(env: Env, category: string, touc
       `updateManifestIncremental: ${raw} exists in R2 but is absent from the ${category} manifest ` +
         `after the incremental pass; rebuilding its folder subtree`,
     );
-    await regenerateManifestForScope(env, category, verdict.folder, undefined, log);
-    return;
+    const scoped = await regenerateManifestForScope(env, category, verdict.folder, undefined, log);
+    return scoped ?? { escalated: true };
   }
 
   // Ensure intermediate branch folders exist for all paths
@@ -2282,7 +2282,7 @@ export async function propagateContentWrite(env: Env, key: string): Promise<void
       // A single direct write only touches its own folder: the incremental
       // update is O(folder), where a full category regen per file made a
       // 1,000-file script upload pay 1,000 regens + fan-outs + pokes.
-      if (key.startsWith("content-files/")) {
+      if (key.startsWith("content-files/") && !(env as { SEMESTER?: string }).SEMESTER) {
         const rel = key.slice("content-files/".length);
         const manifest = await updateManifestIncremental(env, regenCategory, [rel]).catch(() => null);
         if (manifest) return;

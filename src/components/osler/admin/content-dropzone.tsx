@@ -263,6 +263,7 @@ export async function filesToDropped(
 ): Promise<DroppedFile[]> {
   const dropped: DroppedFile[] = [];
   const failed: string[] = [];
+  let eagerJsonBytes = 0;
   for (const file of files) {
     try {
       const rel = relativePaths?.get(file) ?? file.name;
@@ -271,9 +272,9 @@ export async function filesToDropped(
       // dropped body held ~267MB of base64 for a 1,000-image folder and
       // could OOM the tab before the upload cap was even evaluated. The
       // uploader re-reads each file as its turn comes.
-      const body = /\.json$/i.test(file.name) && file.size <= 2 * 1024 * 1024
-        ? await readAsUploadBody(file)
-        : undefined;
+      const eager = /\.json$/i.test(file.name) && file.size <= 2 * 1024 * 1024 && eagerJsonBytes + file.size <= 16 * 1024 * 1024;
+      if (eager) eagerJsonBytes += file.size;
+      const body = eager ? await readAsUploadBody(file) : undefined;
       dropped.push({
         file,
         contentType: guessContentType(file.name),

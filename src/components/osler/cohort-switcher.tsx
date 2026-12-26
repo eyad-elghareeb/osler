@@ -79,6 +79,8 @@ export function CohortMenuSection() {
   const { t } = useI18n();
   const { toast } = useToast();
   const [answer, setAnswer] = React.useState<MyCohorts | null>(null);
+  const [loadFailed, setLoadFailed] = React.useState(false);
+  const [loadNonce, setLoadNonce] = React.useState(0);
   const [switching, setSwitching] = React.useState(false);
   const [requesting, setRequesting] = React.useState<string | null>(null);
   // Every cohort starts collapsed; the active one is only marked.
@@ -87,12 +89,21 @@ export function CohortMenuSection() {
   React.useEffect(() => {
     let cancelled = false;
     fetchMyCohorts().then((next) => {
-      if (!cancelled && next) setAnswer(next);
+      if (cancelled) return;
+      if (next) { setAnswer(next); setLoadFailed(false); }
+      else setLoadFailed(true);
     });
     return () => { cancelled = true; };
-  }, []);
+  }, [loadNonce]);
 
-  if (!answer) return null;
+  if (!answer) {
+    if (!loadFailed) return null;
+    return (
+      <button type="button" onClick={() => { haptic("light"); setLoadFailed(false); setLoadNonce((n) => n + 1); }} className="flex min-h-11 w-full items-center px-3 text-start text-xs text-muted-foreground hover:text-foreground">
+        {t("cohort.switcher.loadFailedRetry")}
+      </button>
+    );
+  }
 
   const memberships = answer.memberships;
   const choices = memberships.flatMap(openChoices);

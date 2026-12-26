@@ -2426,7 +2426,7 @@ async function collectWrittenGradingItems(ctx: ExamRouteCtx, examIdFilter: strin
   // scoped admin must never receive another cohort's prompts, model
   // answers, rubrics, or student answers.
   const cohortClause = ctx.actorBatches
-    ? ` AND e.cohort_id IN (${ctx.actorBatches.map(() => "?").join(", ") || "NULL"})`
+    ? ` AND COALESCE(NULLIF(trim(e.cohort_id), ''), 'default') IN (${ctx.actorBatches.map(() => "?").join(", ") || "NULL"})`
     : "";
   const rows = await db.prepare(
     `SELECT a.id, a.exam_id, a.user_id, a.answers, a.answers_compressed, a.question_results, a.question_results_compressed, e.title AS exam_title FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
@@ -2784,7 +2784,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     // query and keeps its own session-cohort rule untouched.
     const cohort = adminCohortScope(ctx.cohort ?? "default", ctx.url.searchParams.get("cohort"), "e.cohort_id");
     if (ctx.actorBatches) {
-      cohort.clause += ` AND e.cohort_id IN (${ctx.actorBatches.map(() => "?").join(", ") || "NULL"})`;
+      cohort.clause += ` AND COALESCE(NULLIF(trim(e.cohort_id), ''), 'default') IN (${ctx.actorBatches.map(() => "?").join(", ") || "NULL"})`;
       cohort.params.push(...ctx.actorBatches);
     }
     const rows = await db.prepare(
@@ -2968,7 +2968,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
               a.answers, a.answers_compressed, a.question_results, a.question_results_compressed,
               e.title AS exam_title
        FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
-       WHERE a.grading_status = 'pending' AND a.status IN ('submitted','expired')${ctx.actorBatches ? ` AND e.cohort_id IN (${ctx.actorBatches.map(() => "?").join(", ") || "NULL"})` : ""}
+       WHERE a.grading_status = 'pending' AND a.status IN ('submitted','expired')${ctx.actorBatches ? ` AND COALESCE(NULLIF(trim(e.cohort_id), ''), 'default') IN (${ctx.actorBatches.map(() => "?").join(", ") || "NULL"})` : ""}
        ORDER BY a.submitted_at ASC LIMIT 100`
     ).bind(...(ctx.actorBatches ?? [])).all<any>();
     const attempts = rows.results ?? [];

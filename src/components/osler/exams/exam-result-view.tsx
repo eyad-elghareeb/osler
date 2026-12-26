@@ -83,7 +83,7 @@ export function ExamResultView({ examId, attemptId, onBack, onReview }: ExamResu
   }, [attemptId, data]);
 
   // Count-up animation for the hero score (reduced-motion safe).
-  const scoreCount = useCountUp(data ? Math.round(((data.correctCount ?? 0) / Math.max(1, data.totalQuestions ?? 0)) * 100) : 0, lang === "ar" ? { prefix: "٪" } : { suffix: "%" });
+  const scoreCount = useCountUp(data ? Math.round(data.scorePercent ?? ((data.correctCount ?? 0) / Math.max(1, data.totalQuestions ?? 0)) * 100) : 0, lang === "ar" ? { prefix: "٪" } : { suffix: "%" });
 
   if (error) {
     return (
@@ -111,8 +111,10 @@ export function ExamResultView({ examId, attemptId, onBack, onReview }: ExamResu
   const gradingPending = !!data.gradingPending;
   const total = data.totalQuestions ?? 0;
   const correct = data.correctCount ?? 0;
-  const incorrect = Math.max(0, total - correct);
-  const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
+  const answered = data.questions ? data.questions.filter((q) => q.chosen !== null && q.chosen !== "").length : total;
+  const pendingCount = data.questions ? data.questions.filter((q) => q.pending).length : 0;
+  const incorrect = Math.max(0, answered - correct - pendingCount);
+  const pct = data.scorePercent ?? (total > 0 ? Math.round((correct / total) * 100) : 0);
   const tone = gradingPending ? "warning" : passed === false ? "destructive" : passed === true ? "success" : "primary";
   const verdictKey = gradingPending
     ? "exam.result.gradingPendingTitle"
@@ -228,7 +230,7 @@ export function ExamResultView({ examId, attemptId, onBack, onReview }: ExamResu
                 </div>
 
                 <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <StatTile compact label={t("qbank.home.answeredLabel")} value={`${total}/${total}`} icon={ListChecks} color="primary" />
+                  <StatTile compact label={t("qbank.home.answeredLabel")} value={`${answered}/${total}`} icon={ListChecks} color="primary" />
                   <StatTile compact label={t("exam.result.attemptLabel")} value={`#${data.attempt.attemptNumber}`} icon={FileBadge} color="info" />
                   <StatTile compact label={t("qbank.home.totalTime")} value={timeSpentMin != null ? `${timeSpentMin}m` : "—"} icon={Clock} color="info" />
                   <StatTile

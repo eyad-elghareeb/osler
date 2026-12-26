@@ -664,6 +664,7 @@ export function NoteCard({
       tabIndex={0}
       aria-label={note.title || t("qbank.notes.card.untitled")}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget || e.repeat) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           if (selectMode) onToggleSelect?.();
@@ -732,7 +733,7 @@ export function NoteCard({
       {!selectMode && (
       <div className={cn(
         "flex items-center justify-end gap-1 mt-2 pt-2 border-t border-border transition-opacity",
-        confirming ? "opacity-100" : "md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 focus-within:opacity-100",
+        confirming ? "opacity-100" : "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100 focus-within:opacity-100",
       )}>
         {onOpenInQBank && (
           <button
