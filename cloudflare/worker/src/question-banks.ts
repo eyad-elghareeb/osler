@@ -407,15 +407,15 @@ interface CreateBody {
  * migration makes. Only the missing-column failure retries — anything else
  * is the caller's error to surface.
  */
-async function runBankRegistryWrite(db: D1Database, write: () => Promise<unknown>): Promise<void> {
+async function runBankRegistryWrite<T>(db: D1Database, write: () => Promise<T>): Promise<T> {
   try {
-    await write();
+    return await write();
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (!/paid_pack_id|semester_id/.test(message)) throw err;
     await db.prepare("ALTER TABLE question_banks ADD COLUMN paid_pack_id TEXT").run().catch(() => {});
     await db.prepare("ALTER TABLE question_banks ADD COLUMN semester_id TEXT").run().catch(() => {});
-    await write();
+    return write();
   }
 }
 
@@ -525,15 +525,6 @@ async function createBank(ctx: QuestionBankCtx): Promise<Response> {
   if (semester.value && !(await semesterBelongsToCohort(db, scope.cohort, semester.value))) {
     return ctx.json({ error: `No active semester "${semester.value}" in cohort "${scope.cohort}"`, code: "invalid_semester" }, 400, ctx.origin, ctx.log);
   }
-  const existing = await db
-    .prepare("SELECT id FROM question_banks WHERE slug = ? AND cohort_id = ? AND COALESCE(semester_id, '') = ?")
-    .bind(slug, scope.cohort, semester.value ?? "")
-    .first<{ id: string }>()
-    .catch(async () => db.prepare("SELECT id FROM question_banks WHERE slug = ? AND cohort_id = ?").bind(slug, scope.cohort).first<{ id: string }>());
-  if (existing) {
-    return ctx.json({ error: `A bank with the slug "${slug}" already exists in cohort "${scope.cohort}"${semester.value ? ` semester "${semester.value}"` : ""}`, code: "slug_taken" }, 409, ctx.origin, ctx.log);
-  }
-
   const nowMs = ctx.now();
   const row: QuestionBankRow = {
     id: ctx.newId(),
@@ -550,15 +541,46 @@ async function createBank(ctx: QuestionBankCtx): Promise<Response> {
     paid_pack_id: paid.value,
     semester_id: semester.value,
   };
-  await runBankRegistryWrite(db, () =>
+  // Both clashes are decided inside the inserting statement. The slug
+  // check used to be a read the insert did not repeat, so concurrent
+  // creates of one slug answered one 201 and the rest a unique-index 500
+  // instead of the 409 the read promised. And the table name was never
+  // checked at all: a second bank — another cohort, another paid pack —
+  // naming the first bank's table silently served its questions under
+  // the new bank's scope, because the CREATE TABLE below is IF NOT
+  // EXISTS. A table belongs to one bank per binding; the same name on
+  // another binding is another database's table and stays allowed.
+  const inserted = await runBankRegistryWrite(db, () =>
     db
       .prepare(
         `INSERT INTO question_banks (id, slug, name, db_binding, table_name, media_prefix, status, created_at, updated_at, created_by, cohort_id, paid_pack_id, semester_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          WHERE NOT EXISTS (
+                  SELECT 1 FROM question_banks
+                   WHERE slug = ? AND cohort_id = ? AND COALESCE(semester_id, '') = ?)
+            AND NOT EXISTS (
+                  SELECT 1 FROM question_banks
+                   WHERE db_binding = ? AND table_name = ?)
+         RETURNING id`,
       )
-      .bind(row.id, row.slug, row.name, row.db_binding, row.table_name, row.media_prefix, row.status, row.created_at, row.updated_at, row.created_by, row.cohort_id, row.paid_pack_id, row.semester_id)
-      .run(),
+      .bind(
+        row.id, row.slug, row.name, row.db_binding, row.table_name, row.media_prefix, row.status, row.created_at, row.updated_at, row.created_by, row.cohort_id, row.paid_pack_id, row.semester_id,
+        slug, scope.cohort, semester.value ?? "",
+        dbBinding, tableName,
+      )
+      .first<{ id: string }>(),
   );
+  if (!inserted) {
+    const slugClash = await db
+      .prepare("SELECT id FROM question_banks WHERE slug = ? AND cohort_id = ? AND COALESCE(semester_id, '') = ?")
+      .bind(slug, scope.cohort, semester.value ?? "")
+      .first<{ id: string }>()
+      .catch(async () => db.prepare("SELECT id FROM question_banks WHERE slug = ? AND cohort_id = ?").bind(slug, scope.cohort).first<{ id: string }>());
+    if (slugClash) {
+      return ctx.json({ error: `A bank with the slug "${slug}" already exists in cohort "${scope.cohort}"${semester.value ? ` semester "${semester.value}"` : ""}`, code: "slug_taken" }, 409, ctx.origin, ctx.log);
+    }
+    return ctx.json({ error: `A bank already uses the table "${tableName}" on binding "${dbBinding}"`, code: "table_taken" }, 409, ctx.origin, ctx.log);
+  }
   // The table is created with the row, in this order, and the row is removed if
   // the table cannot be made: a registry row that points at no table is worse
   // than a refused create, because it looks like a working empty bank.

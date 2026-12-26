@@ -202,7 +202,21 @@ async function deliverTicket(ticket: SupportTicket): Promise<SupportTicket> {
   const next: SupportTicket = { ...ticket, attempts: (ticket.attempts ?? 0) + 1, lastAttemptAt: Date.now(), lastError: undefined, nextAttemptAt: undefined, dead: false };
   try {
     const result = await submitSupportTicket({ ...next, context: next.context as Record<string, unknown> | undefined });
-    return { ...next, synced: true, accessToken: result.accessToken ?? next.accessToken, ticketNo: result.ticketNo ?? next.ticketNo, lastError: undefined, nextAttemptAt: undefined };
+    // The Worker refiles under a fresh id when the client-chosen one
+    // collided with another student's ticket; adopt the row the message
+    // actually landed in, or the receipt polls a stranger's ticket (and
+    // never sees its own reply). The flush map is keyed by the old id, so
+    // the persisted receipt is replaced in place.
+    const adoptedId = typeof result.id === "string" && result.id ? result.id : next.id;
+    return {
+      ...next,
+      id: adoptedId,
+      threadId: typeof result.threadId === "string" && result.threadId ? result.threadId : next.threadId,
+      context: next.context && next.context.threadId === next.id && adoptedId !== next.id
+        ? { ...next.context, threadId: typeof result.threadId === "string" && result.threadId ? result.threadId : adoptedId }
+        : next.context,
+      synced: true, accessToken: result.accessToken ?? next.accessToken, ticketNo: result.ticketNo ?? next.ticketNo, lastError: undefined, nextAttemptAt: undefined,
+    };
   } catch (error) {
     const status = error instanceof CloudApiError ? error.status : 0;
     const permanent = status >= 400 && status < 500 && status !== 408 && status !== 425 && status !== 429;
