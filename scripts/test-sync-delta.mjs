@@ -6,8 +6,9 @@
  * rules + IndexedDB persistence), the real storage export/merge paths
  * the delta selection reads (session tombstones, note conflict copies,
  * flashcard counter maxima, tombstone/edit stamps stepping past a
- * faster clock's future stamp for notes, highlights, sessions and
- * folders), and the real annotations store (cold-cache
+ * faster clock's future stamp for notes, highlights, sessions,
+ * folders, qbank progress, flashcards and tracker records), and the
+ * real annotations store (cold-cache
  * warm, identity-migration tombstone) against the in-memory IndexedDB.
  * The cloud loop's wiring around the pure module is pinned structurally
  * at the end; the worker side of a delta body is covered by
@@ -750,9 +751,10 @@ ok(
 // acts on it locally, then merges the old record back and checks the
 // local action survived. Bookmarks/video already step their counters
 // past the stamp they must outrank; this pins the same rule for notes,
-// highlights (article + annotation marks), sessions and note folders.
+// highlights (article + annotation marks), sessions, note folders,
+// qbank progress, flashcard reviews and tracker records.
 {
-  const { articleHighlights, noteFolders } = storageMod;
+  const { articleHighlights, flashcardReview, noteFolders, tracker } = storageMod;
   const future = Date.now() + 60_000;
   const skewNote = (id, at, extra = {}) => ({
     id, title: id, body: "fast clock", tags: [], createdAt: at - 1000, updatedAt: at, ...extra,
@@ -901,6 +903,191 @@ ok(
     !annotationsStore.exportRecords()["skew-mark-revive"]?.deletedAt,
     "the re-saved mark reads live",
   );
+
+  // QBank progress: re-answer, unflag, revive over a reset tombstone,
+  // then a full clear. Merges rank by `timestamp`.
+  const skewAnswer = (qid, at, extra = {}) => ({
+    uid: "skew-pack", qid, engine: "quiz", selected: 1, correct: true,
+    flagged: false, timestamp: at, attempts: 1, correctCount: 1,
+    firstAttemptCorrect: true, firstAttemptAt: at - 1000, ...extra,
+  });
+  await storage.mergeCloudSnapshot({ qbank: { records: { "skew-pack:q1": skewAnswer("q1", future) } } });
+  storage.recordAnswer("skew-pack", "q1", "quiz", { selected: 2, correct: false });
+  ok(storage.getRecord("skew-pack", "q1")?.timestamp > future, "re-answer steps past the future stamp it replaces");
+  await storage.mergeCloudSnapshot({ qbank: { records: { "skew-pack:q1": skewAnswer("q1", future) } } });
+  eq(
+    [storage.getRecord("skew-pack", "q1")?.correct, storage.getRecord("skew-pack", "q1")?.selected],
+    [false, 2],
+    "merging the old future answer back does not revert the re-answer",
+  );
+
+  await storage.mergeCloudSnapshot({
+    qbank: { records: { "skew-pack:q2": skewAnswer("q2", future, { flagged: true, everFlagged: future }) } },
+  });
+  storage.setFlagged("skew-pack", "q2", "quiz", false);
+  ok(storage.getRecord("skew-pack", "q2")?.timestamp > future, "unflag steps past the future stamp it replaces");
+  await storage.mergeCloudSnapshot({
+    qbank: { records: { "skew-pack:q2": skewAnswer("q2", future, { flagged: true, everFlagged: future }) } },
+  });
+  eq(storage.getRecord("skew-pack", "q2")?.flagged, false, "merging the old future flag back does not re-flag");
+
+  await storage.mergeCloudSnapshot({
+    qbank: { records: { "skew-pack:q3": skewAnswer("q3", future, { deletedAt: future }) } },
+  });
+  eq(storage.getRecord("skew-pack", "q3"), null, "future progress tombstone pulls in deleted");
+  storage.recordAnswer("skew-pack", "q3", "quiz", { selected: 0, correct: true });
+  ok(storage.getRecord("skew-pack", "q3")?.timestamp > future, "answering over a future reset tombstone steps past it");
+  await storage.mergeCloudSnapshot({
+    qbank: { records: { "skew-pack:q3": skewAnswer("q3", future, { deletedAt: future }) } },
+  });
+  ok(Boolean(storage.getRecord("skew-pack", "q3")), "merging the future reset tombstone back does not re-delete the answer");
+
+  await storage.mergeCloudSnapshot({
+    qbank: { records: { "skew-pack:q4": skewAnswer("q4", future), "skew-pack:q5": skewAnswer("q5", future + 5) } },
+  });
+  await storage.clearAll();
+  const clearedProgress = storage.exportProgressRecords();
+  ok(clearedProgress["skew-pack:q4"]?.deletedAt > future, "progress clear tombstone steps past its future stamp");
+  ok(
+    clearedProgress["skew-pack:q5"]?.deletedAt > future + 5,
+    "each progress clear tombstone steps past its own record, not a shared now",
+  );
+  await storage.mergeCloudSnapshot({
+    qbank: { records: { "skew-pack:q4": skewAnswer("q4", future), "skew-pack:q5": skewAnswer("q5", future + 5) } },
+  });
+  eq(
+    [storage.getRecord("skew-pack", "q4"), storage.getRecord("skew-pack", "q5")],
+    [null, null],
+    "merging the future live answers back does not resurrect cleared progress",
+  );
+
+  // Flashcard reviews: review, undo (restore + first-review tombstone),
+  // deck reset and full reset. Merges rank by `lastReviewed`. The review
+  // case stamps a month ahead so the due date can prove it stays anchored
+  // to real now instead of inheriting the stepped version stamp.
+  const farFuture = Date.now() + 30 * 86_400_000;
+  const skewCard = (at, extra = {}) => ({
+    ease: 2.5, interval: 3, dueDate: at, lastReviewed: at,
+    reviewCount: 5, correctCount: 3, reps: 5, lapses: 2, relearnStep: 0, ...extra,
+  });
+  await storage.mergeCloudSnapshot({ flashcards: { records: { "deck-skew:c1": skewCard(farFuture) } } });
+  const reviewed = flashcardReview.recordReview("deck-skew", "c1", "good");
+  ok(reviewed.record.lastReviewed > farFuture, "flashcard review steps past the future stamp it replaces");
+  ok(reviewed.record.dueDate < farFuture, "the due date stays anchored to real now, not the stepped stamp");
+  await storage.mergeCloudSnapshot({ flashcards: { records: { "deck-skew:c1": skewCard(farFuture) } } });
+  eq(
+    flashcardReview.getAll()["deck-skew:c1"]?.interval,
+    reviewed.record.interval,
+    "merging the old future card back does not revert the review schedule",
+  );
+
+  await storage.mergeCloudSnapshot({ flashcards: { records: { "deck-skew:c2": skewCard(future) } } });
+  const undone = flashcardReview.recordReview("deck-skew", "c2", "good");
+  flashcardReview.revertReview("deck-skew", "c2", undone.previous);
+  const restoredCard = flashcardReview.getAll()["deck-skew:c2"];
+  ok(restoredCard?.lastReviewed > undone.record.lastReviewed, "undo stamps past the review it replaces");
+  eq(restoredCard?.interval, undone.previous.interval, "undo restores the previous schedule");
+  await storage.mergeCloudSnapshot({ flashcards: { records: { "deck-skew:c2": undone.record } } });
+  eq(
+    flashcardReview.getAll()["deck-skew:c2"]?.interval,
+    undone.previous.interval,
+    "merging the undone review back does not undo the undo",
+  );
+
+  // Same undo on an ordinary clock: the restored record is older than
+  // the review it replaces, so verbatim restore loses to a synced copy
+  // of that review on the next pull even with no skew at all.
+  await storage.mergeCloudSnapshot({
+    flashcards: { records: { "deck-skew:c2b": skewCard(Date.now() - 10_000) } },
+  });
+  const undonePlain = flashcardReview.recordReview("deck-skew", "c2b", "good");
+  flashcardReview.revertReview("deck-skew", "c2b", undonePlain.previous);
+  ok(
+    flashcardReview.getAll()["deck-skew:c2b"]?.lastReviewed > undonePlain.record.lastReviewed,
+    "undo stamps past the review it replaces on an ordinary clock too",
+  );
+  await storage.mergeCloudSnapshot({ flashcards: { records: { "deck-skew:c2b": undonePlain.record } } });
+  eq(
+    flashcardReview.getAll()["deck-skew:c2b"]?.interval,
+    undonePlain.previous.interval,
+    "merging a synced copy of the undone review back does not undo the undo",
+  );
+
+  const firstReview = flashcardReview.recordReview("deck-skew", "c3", "good");
+  flashcardReview.revertReview("deck-skew", "c3", firstReview.previous);
+  const firstTombstone = flashcardReview.getAll()["deck-skew:c3"];
+  ok(firstTombstone?.deletedAt > firstReview.record.lastReviewed, "undoing a first review tombstones past that review");
+  await storage.mergeCloudSnapshot({ flashcards: { records: { "deck-skew:c3": firstReview.record } } });
+  ok(
+    Boolean(flashcardReview.getAll()["deck-skew:c3"]?.deletedAt),
+    "merging the undone first review back does not resurrect it",
+  );
+
+  await storage.mergeCloudSnapshot({
+    flashcards: { records: { "deck-skew2:c4": skewCard(future), "deck-skew2:c5": skewCard(future + 5) } },
+  });
+  await flashcardReview.clearDeck("deck-skew2", ["c4", "c5"]);
+  ok(flashcardReview.getAll()["deck-skew2:c4"]?.deletedAt > future, "deck reset tombstone steps past its future stamp");
+  ok(
+    flashcardReview.getAll()["deck-skew2:c5"]?.deletedAt > future + 5,
+    "each deck reset tombstone steps past its own card, not a shared now",
+  );
+  await storage.mergeCloudSnapshot({
+    flashcards: { records: { "deck-skew2:c4": skewCard(future), "deck-skew2:c5": skewCard(future + 5) } },
+  });
+  ok(
+    Boolean(flashcardReview.getAll()["deck-skew2:c4"]?.deletedAt) &&
+      Boolean(flashcardReview.getAll()["deck-skew2:c5"]?.deletedAt),
+    "merging the future live cards back does not resurrect a reset deck",
+  );
+
+  await storage.mergeCloudSnapshot({ flashcards: { records: { "deck-skew3:c6": skewCard(future) } } });
+  await flashcardReview.clearAll();
+  ok(flashcardReview.getAll()["deck-skew3:c6"]?.deletedAt > future, "full flashcard reset steps past each future stamp");
+
+  // Tracker records: edit and board+card delete through the put seam the
+  // store mutators stamp with plain now. Merges rank by `updatedAt`.
+  const skewBoard = {
+    id: "bd-skew", type: "board", title: "fast clock", subjects: [], fields: [],
+    prefs: { groupBy: "status", view: "kanban" }, createdAt: future - 1000, updatedAt: future,
+  };
+  const skewItem = (id, at, extra = {}) => ({
+    id, type: "item", boardId: "bd-skew", title: "fast clock", status: "not_started",
+    subjectId: null, fieldValues: {}, dueDate: null, todos: [], links: [], notes: "",
+    createdAt: at - 1000, updatedAt: at, ...extra,
+  });
+  await storage.mergeCloudSnapshot({
+    tracker: { records: { "bd-skew": skewBoard, "it-skew": skewItem("it-skew", future), "it-skew-del": skewItem("it-skew-del", future + 5) } },
+  });
+  await tracker.put({ ...tracker.record("it-skew"), title: "edited here", updatedAt: Date.now() });
+  ok(tracker.record("it-skew")?.updatedAt > future, "tracker edit steps past the future stamp it replaces");
+  eq(
+    tracker.takeDirty()["it-skew"],
+    tracker.record("it-skew")?.updatedAt,
+    "the dirty queue carries the stepped tracker stamp",
+  );
+  await storage.mergeCloudSnapshot({ tracker: { records: { "it-skew": skewItem("it-skew", future) } } });
+  eq(tracker.record("it-skew")?.title, "edited here", "merging the old future card back does not revert the edit");
+
+  await tracker.putMany([
+    { ...tracker.record("bd-skew"), deletedAt: Date.now(), updatedAt: Date.now() },
+    { ...tracker.record("it-skew-del"), deletedAt: Date.now(), updatedAt: Date.now() },
+  ]);
+  ok(tracker.record("bd-skew")?.deletedAt > future, "tracker board tombstone steps past its future stamp");
+  ok(
+    tracker.record("it-skew-del")?.deletedAt > future + 5,
+    "each tracker tombstone steps past its own record, not a shared now",
+  );
+  await storage.mergeCloudSnapshot({
+    tracker: { records: { "bd-skew": skewBoard, "it-skew-del": skewItem("it-skew-del", future + 5) } },
+  });
+  ok(
+    tracker.record("bd-skew")?.deletedAt != null && tracker.record("it-skew-del")?.deletedAt != null,
+    "merging the future live board/card back does not resurrect the deletion",
+  );
+
+  await tracker.put(skewItem("it-skew-new", 1000, { boardId: "bd-other", title: "brand new" }));
+  eq(tracker.record("it-skew-new")?.updatedAt, 1000, "a brand-new tracker record keeps the stamp it was created with");
 }
 
 /* ── account-conflict gate: guest and differing marker both block ──── */
