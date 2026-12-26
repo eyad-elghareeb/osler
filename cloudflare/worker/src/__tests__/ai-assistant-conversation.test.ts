@@ -35,6 +35,7 @@ function ctxFor(userId: string, method: string, path: string, body?: unknown): A
     readDailyCounter: async () => 0,
     bumpDailyCounter: async () => undefined,
     sumDailyCounters: async () => 0,
+    sumDailyCountersByDay: async () => new Map(),
     auditLog: async () => undefined,
     waitUntil: () => undefined,
     readConfig: async () => ({}),

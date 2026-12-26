@@ -74,7 +74,8 @@ describe("the record names what was NOT removed", () => {
     expect(residue.contentBucketObjects).toContain("4 R2 object(s)");
     expect(residue.contentBucketObjects).toContain("NOT deleted");
     expect(residue.examAttempts).toContain("7");
-    expect(residue.supportThreads).toContain("RETAINED");
+    expect(residue.supportThreads).toContain("messages deleted");
+    expect(residue.supportThreads).toContain("OTHER users");
     expect(residue.cohortEntitlements).toContain("COHORT");
     expect(residue.thisRecord).toContain("retained");
   });

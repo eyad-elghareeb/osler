@@ -143,6 +143,11 @@ function harness(opts: { isAdmin?: boolean; script?: Array<Record<string, unknow
       for (const [name, value] of ledger) if (name.startsWith(prefix)) total += value;
       return total;
     },
+    sumDailyCountersByDay: async (_env, prefix) => {
+      let total = 0;
+      for (const [name, value] of ledger) if (name.startsWith(prefix)) total += value;
+      return new Map([[new Date().toISOString().slice(0, 10), total]]);
+    },
     auditLog: async (_env, _actor, action, _target, detail) => {
       if (failAudit.value) throw new Error("audit unavailable");
       audits.push({ action, detail });

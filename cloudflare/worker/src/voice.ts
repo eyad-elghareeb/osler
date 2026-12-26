@@ -200,7 +200,12 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
   const side = funding === "instance" ? "inst" : "own";
   const [studentMicros, instanceMicros, voiceMsToday] = await Promise.all([
     ctx.readDailyCounter(env, counters.micros),
-    ctx.sumDailyCounters(env, `ai_voice_micros_${side}:`, windows.day, windows.day),
+    // Instance total is only read by the instance-funded cap below; summing
+    // every student's own-key voice spend for a discarded value was a full
+    // prefix scan per student-funded session.
+    funding === "instance"
+      ? ctx.sumDailyCounters(env, `ai_voice_micros_${side}:`, windows.day, windows.day)
+      : Promise.resolve(0),
     ctx.readDailyCounter(env, counters.ms),
   ]);
 

@@ -3000,7 +3000,7 @@ function parseAuditDetail(raw: unknown): unknown {
       let manifestPartial = false;
       try {
         const folder = scope.scope.slice(`content-files/${scope.cat}/`.length).replace(/\/+$/g, "");
-        const res = await regenerateManifestForScope(env, scope.cat, folder, preloaded);
+        const res = await regenerateManifestForScope(env, scope.cat, folder, preloaded, ledger);
         manifest = res.manifest ? "ok" : "empty";
         manifestPartial = res.partial;
         if (manifestPartial) manifest = "partial";

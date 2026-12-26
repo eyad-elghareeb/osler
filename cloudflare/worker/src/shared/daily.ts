@@ -154,6 +154,28 @@ export async function sumDailyCounters(
   }
 }
 
+/** sumDailyCounters grouped by day, in ONE prefix scan. The PK is
+ *  (name, day), so every prefix sum visits every retained day-row of every
+ *  user under the prefix; asking per day (the admin chart asked 60 times,
+ *  readSpend asked twice for today+month where month ⊃ today) multiplies
+ *  that scan for numbers one grouped pass already knows. */
+export async function sumDailyCountersByDay(
+  env: Env,
+  namePrefix: string,
+  fromDay: string,
+  toDay: string,
+): Promise<Map<string, number>> {
+  try {
+    const rows = await telemetryDb(env)
+      .prepare("SELECT day, COALESCE(SUM(n), 0) AS n FROM daily_counters WHERE name >= ? AND name < ? AND day >= ? AND day <= ? GROUP BY day")
+      .bind(namePrefix, `${namePrefix}\uffff`, fromDay, toDay)
+      .all<{ day: string; n: number }>();
+    return new Map((rows.results ?? []).map((row) => [row.day, Number(row.n ?? 0)]));
+  } catch {
+    return new Map();
+  }
+}
+
 /** SQL fragment appending a `delta` to the named counter's today-row —
  *  pushed into the ingest batch itself so no extra round-trip is needed. */
 export function dailyCounterBumpStmt(env: Env, name: string, delta: number, atMs?: number): D1PreparedStatement {
