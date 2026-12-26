@@ -4646,10 +4646,24 @@ export default {
         const row = await env.DB.prepare("SELECT gemini_api_key FROM users WHERE id = ?").bind(session.user.id).first<any>();
         const decryptedKey = row?.gemini_api_key ? await decryptField(row.gemini_api_key, env.GEMINI_ENCRYPTION_KEY) : null;
         if (!decryptedKey) return json({ error: "No Gemini API key saved" }, 400, origin, log);
-        const voiceSettings = readAiSettings(await readConfigForRequest<Record<string, unknown>>(env)).voice ?? DEFAULT_VOICE;
+        const aiSettings = readAiSettings(await readConfigForRequest<Record<string, unknown>>(env));
+        const voiceSettings = aiSettings.voice ?? DEFAULT_VOICE;
         // The admin's voice switch and model bind the legacy shim too:
         // it used to mint any Live model with voice turned off.
         if (!voiceSettings.enabled) return json({ error: "Voice is turned off on this instance", code: "voice_off" }, 403, origin, log);
+        // So do the student-key provider allowlist and the daily minutes
+        // cap: the shim bypassed both, minting unlimited sessions on the
+        // legacy key while the real route enforced them.
+        if (!(aiSettings.studentKeyProviders ?? []).includes("google")) {
+          return json({ error: "Student keys are not allowed for voice on this instance", code: "voice_student_key_off" }, 403, origin, log);
+        }
+        const voiceMsCounter = `ai_voice_ms_own:${session.user.id}`;
+        if (voiceSettings.minutesPerDayPerStudent !== null) {
+          const usedMs = await readDailyCounter(env, voiceMsCounter);
+          if (usedMs >= voiceSettings.minutesPerDayPerStudent * 60_000) {
+            return json({ error: "You have reached today's voice minutes", code: "ai_voice_minutes_reached" }, 429, origin, log);
+          }
+        }
         const minted = await callAiWorker(env, "/voice/session", {
           method: "POST",
           body: JSON.stringify({
@@ -4669,6 +4683,16 @@ export default {
         if (!minted.ok || !plan?.credential) {
           return json({ error: plan?.message ?? "Could not start a voice session" }, minted.status === 409 ? 409 : 502, origin, log);
         }
+        // Deletion may have landed during the mint; the token must not
+        // outlive the account. Missing intents table = pre-0022 instance.
+        const deleting = await env.DB.prepare(
+          "SELECT 1 AS ok FROM account_deletion_intents WHERE user_id = ?",
+        ).bind(session.user.id).first().catch(() => null);
+        if (deleting) return json({ error: "This account is being deleted", code: "account_deleting" }, 409, origin, log);
+        // The legacy client never reports duration and there is no relay
+        // to finalize, so settle the full ceiling at mint — otherwise
+        // the minutes cap above leaks every session.
+        await bumpDailyCounters(env, [[voiceMsCounter, voiceSettings.maxSecondsPerSession * 1000]]);
         return json({ token: plan.credential, expiresAt: plan.expiresAt ?? null }, 200, origin, log);
       }
 

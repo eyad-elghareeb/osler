@@ -416,7 +416,7 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
   // the row-existence check alone.)
   const claim = (guard: boolean) =>
     (env.DB as D1Database).prepare(
-      `UPDATE ai_voice_sessions SET transport = ? WHERE id = ?${guard ? deletionGuardSql("user_id") : ""}`,
+      `UPDATE ai_voice_sessions SET transport = ? WHERE id = ?${guard ? deletionGuardSql("ai_voice_sessions.user_id") : ""}`,
     ).bind(plan.transport === "relay" ? "relay" : "websocket", id).run();
   let claimed: { meta?: { changes?: number } } | undefined;
   try { claimed = await claim(true); }
@@ -424,12 +424,17 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
     if (/no such column: transport/i.test(String((e as any)?.message ?? e))) {
       // Column add failed earlier; claim on row existence alone.
       claimed = await (env.DB as D1Database).prepare(
-        "UPDATE ai_voice_sessions SET started_at = started_at WHERE id = ?",
+        `UPDATE ai_voice_sessions SET started_at = started_at WHERE id = ?${deletionGuardSql("ai_voice_sessions.user_id")}`,
       ).bind(id).run().catch(() => undefined);
     } else if (!/no such table: account_deletion_intents/i.test(String((e as any)?.message ?? e))) throw e;
     else claimed = await claim(false).catch(() => undefined);
   }
-  if (claimed && Number(claimed.meta?.changes ?? 0) === 0) {
+  if (!claimed) {
+    // Claim could not be verified: fail closed, no ticket leaves.
+    await abandon();
+    return ctx.json({ error: "Voice budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true }, 503, origin, log);
+  }
+  if (Number(claimed.meta?.changes ?? 0) === 0) {
     await abandon();
     return ctx.json({ error: "This account is being deleted", code: "account_deleting" }, 409, origin, log);
   }
