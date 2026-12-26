@@ -53,7 +53,7 @@ function recordingDb() {
   return { db, seen };
 }
 
-async function runCron(utcHour: number, cohorts = ["default"]) {
+async function runCron(utcHour: number, cohorts: string[] = ["default"], cron = "0 * * * *") {
   __setWorkerPlanForTests(false, 0, undefined, {
     defaultCohort: "default",
     hosts: {},
@@ -85,7 +85,7 @@ async function runCron(utcHour: number, cohorts = ["default"]) {
     passThroughOnException() {},
   } as any;
   await worker.scheduled(
-    { cron: "0 * * * *", scheduledTime: Date.UTC(2026, 0, 15, utcHour), noRetry() {} } as any,
+    { cron, scheduledTime: Date.UTC(2026, 0, 15, utcHour), noRetry() {} } as any,
     env,
     ctx,
   );
@@ -126,11 +126,18 @@ describe("slow sweeps run 6-hourly, not hourly", () => {
     // fan-out gate is closed: off-cadence the push queue costs zero
     // statements, on-cadence its two cleanup statements still run so
     // the queue cannot accumulate and flood out when the gate opens.
-    await runCron(5); // warm isolate caches first
-    const off = await runCron(5);
+    // Push owns the minute-5 trigger now; the hourly run sends no
+    // push statements at all, and the push trigger's cleanup (three
+    // statements: 48h drop, 6h review drop, 30d delete) rides the
+    // slow sweep while the gate is closed.
+    // No minute-5 marker in the probe DB, so the hourly fallback runs
+    // the cleanup itself (old-trigger instances must not lose push).
+    const hourly = await runCron(6);
+    expect(hourly.filter((sql) => /push_events/.test(sql))).toHaveLength(3);
+    const off = await runCron(5, ["default"], "5 * * * *");
     expect(off.some((sql) => /push_events/.test(sql))).toBe(false);
-    const on = await runCron(6);
-    expect(on.filter((sql) => /push_events/.test(sql))).toHaveLength(2);
+    const on = await runCron(6, ["default"], "5 * * * *");
+    expect(on.filter((sql) => /push_events/.test(sql))).toHaveLength(3);
   });
 
   it("the hourly jobs a student waits on stay hourly", async () => {

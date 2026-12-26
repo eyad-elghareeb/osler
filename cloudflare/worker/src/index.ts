@@ -4646,10 +4646,34 @@ export default {
         const row = await env.DB.prepare("SELECT gemini_api_key FROM users WHERE id = ?").bind(session.user.id).first<any>();
         const decryptedKey = row?.gemini_api_key ? await decryptField(row.gemini_api_key, env.GEMINI_ENCRYPTION_KEY) : null;
         if (!decryptedKey) return json({ error: "No Gemini API key saved" }, 400, origin, log);
-        const voiceSettings = readAiSettings(await readConfigForRequest<Record<string, unknown>>(env)).voice ?? DEFAULT_VOICE;
+        const aiSettings = readAiSettings(await readConfigForRequest<Record<string, unknown>>(env));
+        const voiceSettings = aiSettings.voice ?? DEFAULT_VOICE;
         // The admin's voice switch and model bind the legacy shim too:
         // it used to mint any Live model with voice turned off.
         if (!voiceSettings.enabled) return json({ error: "Voice is turned off on this instance", code: "voice_off" }, 403, origin, log);
+        // So do the student-key provider allowlist and the daily minutes
+        // cap: the shim bypassed both, minting unlimited sessions on the
+        // legacy key while the real route enforced them.
+        if (!(aiSettings.studentKeyProviders ?? []).includes("google")) {
+          return json({ error: "Student keys are not allowed for voice on this instance", code: "voice_student_key_off" }, 403, origin, log);
+        }
+        const voiceMsCounter = `ai_voice_ms_own:${session.user.id}`;
+        if (voiceSettings.minutesPerDayPerStudent !== null) {
+          const usedMs = await readDailyCounterStrict(env, voiceMsCounter).catch(() => null);
+          if (usedMs === null) {
+            return json({ error: "Voice budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true }, 503, origin, log);
+          }
+          if (usedMs >= voiceSettings.minutesPerDayPerStudent * 60_000) {
+            return json({ error: "You have reached today's voice minutes", code: "ai_voice_minutes_reached" }, 429, origin, log);
+          }
+        }
+        // Reserve the full ceiling before the mint (the legacy client
+        // never reports duration): parallel mints then see each other's
+        // charge instead of all passing the same read. Refunded below
+        // when no token leaves.
+        const reserveMs = voiceSettings.maxSecondsPerSession * 1000;
+        await bumpDailyCounters(env, [[voiceMsCounter, reserveMs]]);
+        const refundReserve = () => bumpDailyCounters(env, [[voiceMsCounter, -reserveMs]]);
         const minted = await callAiWorker(env, "/voice/session", {
           method: "POST",
           body: JSON.stringify({
@@ -4662,13 +4686,28 @@ export default {
             legacyKey: decryptedKey,
           }),
         });
-        if (!minted) return json({ error: "AI is not configured on this instance" }, 503, origin, log);
+        if (!minted) { await refundReserve(); return json({ error: "AI is not configured on this instance" }, 503, origin, log); }
         const plan = (await minted.json().catch(() => null)) as
           | { credential?: string; expiresAt?: string; message?: string }
           | null;
         if (!minted.ok || !plan?.credential) {
+          await refundReserve();
           return json({ error: plan?.message ?? "Could not start a voice session" }, minted.status === 409 ? 409 : 502, origin, log);
         }
+        // Deletion may have landed during the mint; the token must not
+        // outlive the account. Missing intents table = pre-0022 instance.
+        let deleting: unknown = null;
+        try {
+          deleting = await env.DB.prepare(
+            "SELECT 1 AS ok FROM account_deletion_intents WHERE user_id = ?",
+          ).bind(session.user.id).first();
+        } catch (e) {
+          if (!/no such table: account_deletion_intents/i.test(String((e as any)?.message ?? e))) {
+            await refundReserve();
+            return json({ error: "Voice budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true }, 503, origin, log);
+          }
+        }
+        if (deleting) { await refundReserve(); return json({ error: "This account is being deleted", code: "account_deleting" }, 409, origin, log); }
         return json({ token: plan.credential, expiresAt: plan.expiresAt ?? null }, 200, origin, log);
       }
 

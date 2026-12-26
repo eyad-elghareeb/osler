@@ -162,6 +162,25 @@ export class VoiceRelay extends DurableObject<Env> {
     }
   }
 
+  /** Deletion gate: session row live + no deletion intent. One D1 read. */
+  private async deletionGate(state: RelaySession): Promise<"ok" | "deleted" | "unavailable"> {
+    let gate: { live: number; deleting: number } | null = null;
+    try {
+      gate = await this.env.DB.prepare(
+        `SELECT EXISTS(SELECT 1 FROM ai_voice_sessions WHERE id = ? AND user_id = ? AND closed_at IS NULL) AS live,
+                EXISTS(SELECT 1 FROM account_deletion_intents WHERE user_id = ?) AS deleting`,
+      ).bind(state.sessionId, state.userId, state.userId).first<{ live: number; deleting: number }>();
+    } catch (e) {
+      if (/no such table: account_deletion_intents/i.test(String((e as any)?.message ?? e))) {
+        gate = await this.env.DB.prepare(
+          "SELECT EXISTS(SELECT 1 FROM ai_voice_sessions WHERE id = ? AND user_id = ? AND closed_at IS NULL) AS live, 0 AS deleting",
+        ).bind(state.sessionId, state.userId).first<{ live: number; deleting: number }>().catch(() => null);
+      }
+    }
+    if (!gate) return "unavailable";
+    return gate.live && !gate.deleting ? "ok" : "deleted";
+  }
+
   private async openClaimed(url: URL, state: RelaySession): Promise<Response> {
 
     // A session starts with no turn state. The buffer and the flag are instance
@@ -173,10 +192,28 @@ export class VoiceRelay extends DurableObject<Env> {
     this.modelSpoke = false;
     this.setupSeenMemory = false;
 
+    // Deletion gate at connect: the hand-out claim checks at mint, but
+    // the ticket then lives 120s. A deleted account must not open the
+    // provider socket. One D1 read, only after a valid ticket.
+    const gate = await this.deletionGate(state);
+    if (gate === "unavailable") return new Response("Voice budget is temporarily unavailable", { status: 503 });
+    if (gate === "deleted") {
+      await this.finalize("account_deleted");
+      return new Response("Session is over", { status: 410 });
+    }
+
     // The provider socket first: if it cannot be opened there is no session, and
     // failing before the browser sees a 101 is the honest order.
     const upstream = await this.openUpstream(state.upstreamUrl, state.upstreamHeaders);
     if (!upstream) return new Response("The voice provider refused the session", { status: 502 });
+    // Re-gate: deletion may have landed during the upstream handshake.
+    const regate = await this.deletionGate(state);
+    if (regate !== "ok") {
+      try { upstream.close(1001, "account deleted"); } catch { /* already gone */ }
+      if (regate === "deleted") await this.finalize("account_deleted");
+      return new Response(regate === "deleted" ? "Session is over" : "Voice budget is temporarily unavailable",
+        { status: regate === "deleted" ? 410 : 503 });
+    }
     const fresh = await this.ctx.storage.get<RelaySession>(STATE_KEY);
     if (!fresh || fresh.finalized || fresh.startedAt || fresh.ticket !== state.ticket) {
       try { upstream.close(1001, "session superseded"); } catch { /* already gone */ }

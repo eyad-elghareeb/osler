@@ -594,6 +594,23 @@ export async function runScheduled(event: ScheduledEvent, env: Env, ctx: Executi
     // and one daily rollup. Branch on the cron expression so the daily run
     // does not repeat cleanup/publish/exam work. Never use a per-minute cron
     // here — exam deadlines have a grace window and the hourly sweep is enough.
+    // Push owns its own trigger (minute 5): its subrequest ledger is
+    // sized for a whole invocation, and sharing the hourly one with
+    // search/cleanup/apkg/exams meant whichever job reached the wall
+    // second lost nondeterministically.
+    if (event.cron === "5 * * * *") {
+      ctx.waitUntil((async () => {
+        await runPushCron(env, { cleanupDue: shouldRunSlowSweep(event.scheduledTime) });
+        // Marker after success: it proves push ran, not just that the
+        // trigger exists — a failed run must not suppress the hourly
+        // fallback that would save that hour's reminders.
+        await ensureShardSchema(env, "telemetry");
+        await telemetryDb(env).prepare(
+          "INSERT INTO analytics_job_state (name, value, updated_at) VALUES ('push_cron_seen', ?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        ).bind(String(event.scheduledTime), event.scheduledTime).run().catch(() => undefined);
+      })().catch((error) => console.error("push cron failed", error)));
+      return;
+    }
     const isDailyRollup = event.cron === DAILY_ROLLUP_CRON;
     if (isDailyRollup) {
       ctx.waitUntil(refreshQuestionStatsCache(env));
@@ -645,12 +662,21 @@ export async function runScheduled(event: ScheduledEvent, env: Env, ctx: Executi
     // Exam mode: grade in-progress attempts whose deadline passed without
     // an explicit submit (their last autosaved answers become the verdict).
     ctx.waitUntil(sweepExpiredExamAttempts(env));
-    // Web Push fan-out (content events + due-review reminders). Gated
-    // inside runPushCron on PUSH_CRON_ENABLED: manual test sends come
-    // first, the hourly fan-out only after a real device received one.
-    // While the gate is closed its stale-event cleanup rides the 6h
-    // slow sweep instead of sending two statements every hour.
-    ctx.waitUntil(runPushCron(env, { cleanupDue: slowSweep }).catch((error) => console.error("push cron failed", error)));
+    // Web Push fan-out runs on its own trigger (minute 5, above). An
+    // instance whose triggers were never updated would lose push
+    // silently, so the hourly run falls back when no minute-5 run has
+    // been seen in over 70 minutes (marker above).
+    ctx.waitUntil((async () => {
+      await ensureShardSchema(env, "telemetry");
+      const seen = await telemetryDb(env).prepare(
+        "SELECT value FROM analytics_job_state WHERE name = 'push_cron_seen'",
+      ).first<{ value: string }>().catch(() => null);
+      const last = Number(seen?.value ?? 0);
+      if (!Number.isFinite(last) || event.scheduledTime - last > 70 * 60 * 1000) {
+        console.warn("push minute-5 trigger not seen; running fan-out on the hourly trigger");
+        await runPushCron(env, { cleanupDue: slowSweep });
+      }
+    })().catch((error) => console.error("push cron fallback failed", error)));
     // Precompute student-facing answer stats on the daily rollup as well: the
     // twice-daily window is still honoured on the hourly trigger for instances
     // that deploy only one cron expression (older instances).

@@ -333,8 +333,21 @@ export function AdminAssistantWindow() {
   // modal for keyboard/SR too: trap + Escape + aria-modal. Desktop dock
   // stays honestly non-modal.
   const phoneModal = isPhone && assistant.open && !assistant.collapsed && isAdmin;
-  const modalRef = useModalFocus<HTMLDivElement>(phoneModal, { initialFocus: "container" });
-  useEscapeLayer(phoneModal, () => {
+  const modalRef = useModalFocus<HTMLDivElement>(phoneModal, { initialFocus: "container", restoreFocus: false });
+  // The launcher unmounts in the same commit the dialog mounts, so focus
+  // would strand on <body> on open and again on close/collapse (and the
+  // trap's restore can only capture body). Move it explicitly both ways.
+  const launcherRef = React.useRef<HTMLButtonElement | null>(null);
+  const wasOpenRef = React.useRef(false);
+  const windowOpen = assistant.open && !assistant.collapsed && isAdmin;
+  React.useEffect(() => {
+    if (windowOpen && !wasOpenRef.current) modalRef.current?.focus({ preventScroll: true });
+    if (!windowOpen && wasOpenRef.current) launcherRef.current?.focus({ preventScroll: true });
+    wasOpenRef.current = windowOpen;
+  }, [windowOpen, modalRef]);
+  // Escape layer registers whenever the window is open (desktop dock
+  // included, like other panels); only the trap is phone-modal.
+  useEscapeLayer(assistant.open && !assistant.collapsed && isAdmin, () => {
     // Search peels first; the sheet's own element registers so the stack
     // does not treat its aria-modal sheet as a foreign dialog.
     if (searchOpenRef.current) {
@@ -360,7 +373,10 @@ export function AdminAssistantWindow() {
   if (assistant.collapsed) {
     return (
       <button
+        ref={launcherRef}
         type="button"
+        aria-haspopup="dialog"
+        aria-controls="admin-assistant-window"
         onClick={() => {
           assistant.setCollapsed(false);
           assistant.setOpen(true);
@@ -376,7 +392,10 @@ export function AdminAssistantWindow() {
   if (!assistant.open) {
     return (
       <button
+        ref={launcherRef}
         type="button"
+        aria-haspopup="dialog"
+        aria-controls="admin-assistant-window"
         onClick={() => assistant.setOpen(true)}
         className={cn(anchorClass, "flex items-center gap-2 rounded-full bg-primary px-4 py-3 text-sm font-medium text-primary-foreground shadow-e3")}
       >
@@ -444,6 +463,7 @@ export function AdminAssistantWindow() {
         "inset-x-0 bottom-0 h-[85dvh] rounded-t-2xl",
         "sm:inset-x-auto sm:bottom-[var(--osler-float-bottom)] sm:mb-4 sm:end-4 sm:h-[560px] sm:w-[420px] sm:rounded-2xl",
       )}
+      id="admin-assistant-window"
       role="dialog"
       // Modal on a phone (backdrop + trap + Escape), a non-modal dock
       // above it so the admin can keep working beside it.

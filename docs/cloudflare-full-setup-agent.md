@@ -78,7 +78,7 @@ and [What is verified, and what is not](#what-is-verified-and-what-is-not)).
 | Exams database (exams, attempts, stats) | D1 | binding `EXAMS_DB`, database `osler-exams` | Yes for exam mode; create it anyway (Step 6) |
 | Content storage (web-admin content) | R2 | binding `CONTENT`, bucket `osler-content` | The binding ships active — create the bucket, or remove the block (Step 7) |
 | Realtime sync hub, rate limiter, voice relay | Durable Objects | `USER_SYNC_HUB`, `RATE_LIMIT_WINDOW`, `VOICE_RELAY` | Automatic on deploy (migrations `v1`–`v3` in `wrangler.toml`) |
-| Cleanup + stats rollup | Cron triggers | `0 * * * *`, `17 3 * * *` | Automatic on deploy |
+| Cleanup + stats rollup | Cron triggers | `0 * * * *`, `5 * * * *`, `17 3 * * *` | Automatic on deploy |
 | Email relay (optional) | Workers | `osler-email` (`cloudflare/email-worker/`) | Optional (Step 15) |
 | AI provider worker (optional) | Workers, private service binding | `osler-ai` (`cloudflare/ai-worker/`), binding `AI_SERVICE` | Optional (Step 16) |
 | Config cache / email queue / telemetry sink | KV / Queues / Analytics Engine | `CONFIG_CACHE` / `EMAIL_QUEUE` / `TELEMETRY_AE` | Optional, shipped commented out (Step 16) |

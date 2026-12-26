@@ -25,6 +25,7 @@ import {
   type AiRouteCtx,
 } from "./ai";
 import { voiceLimitsForPlan } from "./entitlements";
+import { deletionGuardSql, insertUnlessDeleting } from "./mcp/auth";
 import {
   DEFAULT_VOICE,
   capWindows,
@@ -303,13 +304,22 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
   // ── The session ──
   const id = crypto.randomUUID().replace(/-/g, "").slice(0, 32);
   const startedAt = Date.now();
-  await env.DB.prepare(
-    `INSERT INTO ai_voice_sessions
-       (id, user_id, provider, model, funding, started_at, max_seconds, price_micros_per_min)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  )
-    .bind(id, userId, provider, model, funding, startedAt, voice.maxSecondsPerSession, priceMicrosPerMin)
-    .run();
+  // A voice session is a live credential and a running bill: mint it
+  // through the deletion guard like every other credential, or an
+  // in-flight create lands after the purge and the deleted account
+  // keeps a working instance-funded session.
+  const minted = await insertUnlessDeleting((guard) =>
+    env.DB.prepare(
+      `INSERT INTO ai_voice_sessions
+         (id, user_id, provider, model, funding, started_at, max_seconds, price_micros_per_min)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`,
+    )
+      .bind(id, userId, provider, model, funding, startedAt, voice.maxSecondsPerSession, priceMicrosPerMin, ...(guard ? [userId] : []))
+      .run(),
+  );
+  if (!minted) {
+    return ctx.json({ error: "This account is being deleted", code: "account_deleting" }, 409, origin, log);
+  }
 
   const abandon = async () => {
     await (env.DB as D1Database).prepare("DELETE FROM ai_voice_sessions WHERE id = ? AND closed_at IS NULL").bind(id).run().catch(() => undefined);
@@ -400,8 +410,34 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
   } else {
     connect = { transport: "websocket", url: plan.upstreamUrl, protocol: plan.protocol ?? "gemini-live/1" };
   }
-  await (env.DB as D1Database).prepare("UPDATE ai_voice_sessions SET transport = ? WHERE id = ?")
-    .bind(plan.transport === "relay" ? "relay" : "websocket", id).run().catch(() => undefined);
+  // Re-check at hand-out: deletion may have landed during the upstream
+  // call and purged the row. The conditional update is the claim — zero
+  // changes means no ticket leaves. (Missing intents table: fall back to
+  // the row-existence check alone.)
+  const claim = (guard: boolean) =>
+    (env.DB as D1Database).prepare(
+      `UPDATE ai_voice_sessions SET transport = ? WHERE id = ?${guard ? deletionGuardSql("ai_voice_sessions.user_id") : ""}`,
+    ).bind(plan.transport === "relay" ? "relay" : "websocket", id).run();
+  let claimed: { meta?: { changes?: number } } | undefined;
+  try { claimed = await claim(true); }
+  catch (e) {
+    if (/no such column: transport/i.test(String((e as any)?.message ?? e))) {
+      // Column add failed earlier; claim on row existence alone.
+      claimed = await (env.DB as D1Database).prepare(
+        `UPDATE ai_voice_sessions SET started_at = started_at WHERE id = ?${deletionGuardSql("ai_voice_sessions.user_id")}`,
+      ).bind(id).run().catch(() => undefined);
+    } else if (!/no such table: account_deletion_intents/i.test(String((e as any)?.message ?? e))) throw e;
+    else claimed = await claim(false).catch(() => undefined);
+  }
+  if (!claimed) {
+    // Claim could not be verified: fail closed, no ticket leaves.
+    await abandon();
+    return ctx.json({ error: "Voice budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true }, 503, origin, log);
+  }
+  if (Number(claimed.meta?.changes ?? 0) === 0) {
+    await abandon();
+    return ctx.json({ error: "This account is being deleted", code: "account_deleting" }, 409, origin, log);
+  }
 
   return ctx.json(
     {
