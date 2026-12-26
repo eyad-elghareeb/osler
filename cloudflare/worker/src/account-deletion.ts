@@ -186,7 +186,11 @@ export function accountDeletionResidue(input: {
       `${input.contentObjects} R2 object(s) under content/<id>/ are NOT deleted: the content_objects rows that named them are removed, the bytes in the content bucket are not. Delete the prefix by hand if the uploads must go.`;
   }
   residue.supportThreads =
-    "Support threads and tickets are scrubbed (user_id nulled, username and subject replaced, context and access-token hash cleared) and then RETAINED, so the other side of a conversation keeps its history.";
+    "The user's own support threads and tickets are scrubbed (user_id nulled, username and subject replaced, context and access-token hash cleared) and their messages deleted; the scrubbed thread shells are retained. Messages this user authored in OTHER users' threads (e.g. as an admin) are retained with their text.";
+  residue.priorAddresses =
+    "Email/username-keyed rows (email_log, access_requests, login_failures) are matched on the account's current address and name only; rows under a previous address or username are not found by this deletion.";
+  residue.examOwnership =
+    "Exams and exam folders this user created (exams DB created_by) are retained and stay live; only their attempts were removed.";
   residue.adminAudit =
     "admin_audit rows that name this user as their target are retained: they are the record of what admins did, not part of the account.";
   residue.thisRecord =

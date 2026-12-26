@@ -122,13 +122,25 @@ async function completePersistedAccountDeletionSteps(env: Env, intent: AccountDe
         ["mcp_oauth_codes", "DELETE FROM mcp_oauth_codes WHERE user_id = ?", [userId]],
         ["push_events", "DELETE FROM push_events WHERE user_id = ?", [userId]],
         ["access_requests", "DELETE FROM access_requests WHERE lower(email) = ?", [String(deletion.email ?? "").toLowerCase()]],
+        // Authorship pointers on rows that outlive the account: null the
+        // pointer, keep the row (an invite/bank/batch is instance history,
+        // not the student's data). content_uploads.admin_user_id is
+        // NOT NULL, so a deleted admin's staged uploads go entirely.
+        ["content_uploads", "DELETE FROM content_uploads WHERE admin_user_id = ?", [userId]],
+        ["invites.created_by", "UPDATE invites SET created_by = NULL WHERE created_by = ?", [userId]],
+        ["access_requests.decided_by", "UPDATE access_requests SET decided_by = NULL WHERE decided_by = ?", [userId]],
+        ["entitlements.granted_by", "UPDATE entitlements SET granted_by = NULL WHERE granted_by = ?", [userId]],
+        ["question_banks.created_by", "UPDATE question_banks SET created_by = NULL WHERE created_by = ?", [userId]],
+        ["qbank_analysis_runs.created_by", "UPDATE qbank_analysis_runs SET created_by = NULL WHERE created_by = ?", [userId]],
+        ["content_publish_batches.actor_id", "UPDATE content_publish_batches SET actor_id = NULL WHERE actor_id = ?", [userId]],
       ];
+      const tableOf = (label: string) => label.split(".")[0];
       const present = await env.DB.prepare(
         `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${optionalTables.map(() => "?").join(", ")})`,
-      ).bind(...optionalTables.map(([table]) => table)).all<{ name: string }>().catch(() => null);
+      ).bind(...optionalTables.map(([label]) => tableOf(label))).all<{ name: string }>().catch(() => null);
       const presentNames = new Set((present?.results ?? []).map((row) => row.name));
-      for (const [table, sql, binds] of optionalTables) {
-        if (presentNames.has(table)) add(table, env.DB.prepare(sql).bind(...binds));
+      for (const [label, sql, binds] of optionalTables) {
+        if (presentNames.has(tableOf(label))) add(label, env.DB.prepare(sql).bind(...binds));
       }
       add("users", env.DB.prepare("DELETE FROM users WHERE id = ?").bind(userId));
       add("account_deletion_intents", env.DB.prepare("UPDATE account_deletion_intents SET state = 'account_deleted' WHERE id = ? AND state = 'attempts_deleted'").bind(deletion.id));

@@ -48,11 +48,22 @@ export function useModalFocus<T extends HTMLElement>(active: boolean) {
       list[nextIndex]?.focus({ preventScroll: true });
     };
 
-    node.addEventListener("keydown", onKeyDown);
+    // Document-level, capture phase: a node-local listener only traps Tab
+    // while focus is already inside. A backdrop click or a stacked dialog
+    // restoring focus to a now-inert opener strands focus on body, and Tab
+    // then walks the page behind the aria-modal surface. Intercepting at
+    // the document pulls it back in from anywhere.
+    document.addEventListener("keydown", onKeyDown, true);
     return () => {
-      node.removeEventListener("keydown", onKeyDown);
-      // The opener may be gone (a route change closed the dialog), so guard.
-      if (previouslyFocused && document.contains(previouslyFocused)) {
+      document.removeEventListener("keydown", onKeyDown, true);
+      // The opener may be gone (a route change closed the dialog) or inert
+      // (a lock underneath re-engaged), so guard both — restoring into an
+      // inert subtree strands focus on body with no trap to catch Tab.
+      if (
+        previouslyFocused &&
+        document.contains(previouslyFocused) &&
+        !previouslyFocused.closest("[inert]")
+      ) {
         previouslyFocused.focus({ preventScroll: true });
       }
     };

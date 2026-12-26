@@ -205,6 +205,7 @@ export function QuizView({
   onTimeUp,
   onExitRequest,
   peerStats,
+  parentDialogOpen = false,
   onHighlightAdd,
   onHighlightRemove,
   onHighlightClearAll,
@@ -253,6 +254,9 @@ export function QuizView({
   /** Aggregated peer-choice stats keyed `${sourceUid}::${questionId}`.
    *  Optional — absent/empty renders no percentage labels. */
   peerStats?: Record<string, QuestionChoiceStats>;
+  /** Parent-owned exit/finish dialog is open: session shortcuts must not
+   *  act behind it (the dialog traps focus, not this handler). */
+  parentDialogOpen?: boolean;
   /** Session-bound highlight callbacks — all mutations go through these. */
   onHighlightAdd: (questionIdx: number, item: HighlightItem) => void;
   onHighlightRemove: (questionIdx: number, id: string) => void;
@@ -1292,7 +1296,8 @@ export function QuizView({
       // Open surfaces own the keyboard: calculator/lab/settings/nav/AI/notes
       // keystrokes must not also act on the session behind them. Only the
       // toggle that closes the open surface answers.
-      const surfaceToggle = calculatorOpen ? "qbank.calculator"
+      const surfaceToggle = parentDialogOpen ? null
+        : calculatorOpen ? "qbank.calculator"
         : labValuesOpen ? "qbank.labValues"
         : quizSettingsOpen ? "qbank.quizSettings"
         : aiAssistantOpen ? "qbank.aiAssistant"
@@ -1402,7 +1407,7 @@ export function QuizView({
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [q, isMCQ, submitted, selected, isExamMode, isPausedOrLocked, preview, togglePause, flagWithHaptic, goPrev, goNext, selectWithHaptic, submitWithHaptic, onToggleAiAssistant, onToggleNotes, onNewNote, onToggleQuizSettings, onToggleCalculator, onToggleLabValues, onRetry, onFinish, onExitRequest, setTool, readonly, bindings, quizSettingsState.allowRetry, onToggleStrikethrough, calculatorOpen, labValuesOpen, quizSettingsOpen, aiAssistantOpen, notesOpen, navOpenMobile, showShortcuts, toolsOpen, reportOpen, articlePickerOpen, walkthroughOpen]);
+  }, [q, isMCQ, submitted, selected, isExamMode, isPausedOrLocked, preview, togglePause, flagWithHaptic, goPrev, goNext, selectWithHaptic, submitWithHaptic, onToggleAiAssistant, onToggleNotes, onNewNote, onToggleQuizSettings, onToggleCalculator, onToggleLabValues, onRetry, onFinish, onExitRequest, setTool, readonly, bindings, quizSettingsState.allowRetry, onToggleStrikethrough, calculatorOpen, labValuesOpen, quizSettingsOpen, aiAssistantOpen, notesOpen, navOpenMobile, showShortcuts, toolsOpen, reportOpen, articlePickerOpen, walkthroughOpen, parentDialogOpen]);
 
   React.useEffect(() => {
     if (!showShortcuts) return;

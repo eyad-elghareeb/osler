@@ -4,6 +4,7 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { menuNavTarget } from "@/lib/osler/menu-nav";
+import { useModalFocus } from "@/lib/osler/use-modal-focus";
 
 /** Verbatim port of the reference clone's toolbar icon set. */
 export function UwIco({ n, s = 26 }: { n: string; s?: number }) {
@@ -195,12 +196,15 @@ export function UwModal({
   children: React.ReactNode;
   actions: React.ReactNode;
 }) {
-  const boxRef = React.useRef<HTMLDivElement>(null);
+  // aria-modal has to mean it: trap Tab inside (document-level guard),
+  // restore focus to the trigger on close. Without this Tab walked into
+  // the runner and Space/Enter activated timer/end/choices behind the
+  // end/settings/time-up modals.
+  const boxRef = useModalFocus<HTMLDivElement>(true);
 
-  // Escape dismisses via the modal's cancel/close action (never its confirm),
-  // and focus enters the dialog and returns to the trigger on close.
+  // Escape dismisses via the modal's cancel/close action (never its
+  // confirm), and initial focus lands on that safe action.
   React.useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
     const box = boxRef.current;
     const cancel = box?.querySelector<HTMLElement>(".mo-f .no") ?? box?.querySelector<HTMLElement>(".mo-f button");
     cancel?.focus();
@@ -211,11 +215,8 @@ export function UwModal({
       cancel?.click();
     };
     window.addEventListener("keydown", onKey, true);
-    return () => {
-      window.removeEventListener("keydown", onKey, true);
-      previous?.focus();
-    };
-  }, []);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [boxRef]);
 
   // Portal to body so the runner's full-screen stacking context cannot trap
   // its own modals beneath studio dialogs mounted later at the same z-index.

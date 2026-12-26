@@ -189,6 +189,7 @@ export function UWorldQuizView(props: Props) {
     onWrittenDraftChange,
     onRubricToggle,
     articleTree,
+    parentDialogOpen = false,
     preview = false,
   } = props;
 
@@ -275,6 +276,20 @@ export function UWorldQuizView(props: Props) {
     win.setWindowOpen("notes", false);
     win.setWindowOpen("assistant", false);
   }, [toolsBanned, win.setWindowOpen]);
+  // Pause is a lock, not a suggestion: windows portal above it, so an open
+  // notes/assistant/lab/calculator/exhibit would stay fully usable with the
+  // clock frozen. Force-close all of them on pause, registry included.
+  React.useEffect(() => {
+    if (!session.examPaused) return;
+    setNotesOpen(false);
+    setAssistantOpen(false);
+    setLab(false);
+    setCalc(false);
+    setExhibitId(null);
+    for (const id of ["notes", "assistant", "labvalues", "calculator", "exhibit"] as const) {
+      win.setWindowOpen(id, false);
+    }
+  }, [session.examPaused, win.setWindowOpen]);
   // The exam-pause lock covers the whole session with one Resume button; keep
   // the keyboard in it instead of letting Tab reach the question behind.
   const pauseRef = useModalFocus<HTMLDivElement>(Boolean(session.examPaused) && !isExam);
@@ -470,7 +485,7 @@ export function UWorldQuizView(props: Props) {
   // Keyboard: A-E / 1-5 select, arrows move, Enter submits — exactly the clone.
   React.useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (modal || session.examPaused || reportOpen || win.anyOpen || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (modal || session.examPaused || reportOpen || parentDialogOpen || win.anyOpen || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.isComposing || isTextInput(e.target)) return;
       const k = e.key.toUpperCase();
       if (e.key === "ArrowRight") { e.preventDefault(); handleNext(); }

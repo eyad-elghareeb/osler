@@ -1015,6 +1015,21 @@ export function QBankStudio({
   React.useEffect(() => {
     if (timedExamActive) setNotesOpen(false);
   }, [timedExamActive]);
+  // Pause lock: parent panels paint above the runner's overlay, so any of
+  // them left open is unlimited AI/notes/article/lab time with the clock
+  // frozen. Force-close every panel on pause (they do not restore on
+  // resume — reopening is one tap, and a restored AI panel would also
+  // re-focus its input over the resumed question).
+  const sessionPaused = !!session?.examPaused;
+  React.useEffect(() => {
+    if (!sessionPaused) return;
+    setCalculatorOpen(false);
+    setLabValuesOpen(false);
+    setArticleModalId(null);
+    setAiAssistantOpen(false);
+    setQuizSettingsOpen(false);
+    setNotesOpen(false);
+  }, [sessionPaused]);
   // Incremented to request "create a note now" from the qbank.notesNew
   // shortcut — NotesPanel consumes it via its `createSignal` prop.
   const [notesCreateSeq, setNotesCreateSeq] = React.useState(0);
@@ -1964,6 +1979,7 @@ export function QBankStudio({
           aiAssistantOpen={aiAssistantOpen}
           quizSettingsOpen={quizSettingsOpen}
           notesOpen={notesOpen}
+          parentDialogOpen={exitConfirmOpen || finishConfirmOpen}
           navOpenMobile={navOpenMobile}
           articleTree={articleTree ?? []}
           articlesLoading={articleTree === null}
