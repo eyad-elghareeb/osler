@@ -150,11 +150,18 @@ sessionBearer = "session-token";
 adoptGuestCredential(guestBatch, Date.now() + 3600_000);
 eq(contentRequestHeaders(), { "x-osler-guest": guestBatch }, "a guest credential for the page batch stays the cheap credential");
 
-adoptGuestCredential(token(BATCH, "sem-7"), Date.now() + 3600_000);
+// Keep the adopted credential itself for the expectation below: token()
+// stamps exp from Date.now(), so minting a second look-alike for the
+// comparison races the clock — cross a millisecond boundary between the
+// two mints and the payloads differ by exactly 1ms of exp, which flaked
+// this assertion. The header must present the adopted credential, not a
+// freshly minted twin.
+const guestSem7 = token(BATCH, "sem-7");
+adoptGuestCredential(guestSem7, Date.now() + 3600_000);
 globalThis.location = { pathname: `/c/${BATCH}/s/sem-8/qbank` };
 eq(contentRequestHeaders(), { authorization: "Bearer session-token" }, "a guest credential for another semester does not shadow the session");
 globalThis.location = { pathname: `/c/${BATCH}/s/sem-7/qbank` };
-eq(contentRequestHeaders(), { "x-osler-guest": token(BATCH, "sem-7") }, "a guest credential for the page semester stays the cheap credential");
+eq(contentRequestHeaders(), { "x-osler-guest": guestSem7 }, "a guest credential for the page semester stays the cheap credential");
 
 /* ── URL credentials: a mismatched claim is never attached ── */
 adoptGuestCredential(guestDefault, Date.now() + 3600_000);
