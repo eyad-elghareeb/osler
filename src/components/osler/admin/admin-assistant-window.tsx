@@ -318,6 +318,24 @@ export function AdminAssistantWindow() {
     if (distanceFromBottom < 80) node.scrollTop = node.scrollHeight;
   }, [assistant.activity]);
 
+  // Hooks above every early return: the component stays mounted while
+  // closed, so a hook below the closed/collapsed returns changes the
+  // hook count on open and crashes React.
+  const [isPhone, setIsPhone] = React.useState(false);
+  React.useEffect(() => {
+    const mq = window.matchMedia("(max-width: 639px)");
+    const sync = () => setIsPhone(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+  // Phone sheet is modal in fact (backdrop blocks the page), so it is
+  // modal for keyboard/SR too: trap + Escape + aria-modal. Desktop dock
+  // stays honestly non-modal.
+  const phoneModal = isPhone && assistant.open && isAdmin;
+  const modalRef = useModalFocus<HTMLDivElement>(phoneModal, { initialFocus: "container" });
+  useEscapeLayer(phoneModal, () => { assistant.setOpen(false); });
+
   // Admin-only in the markup: a content admin or anyone else renders nothing at
   // all, and the route refuses them too.
   if (!isAdmin) return null;
@@ -400,20 +418,6 @@ export function AdminAssistantWindow() {
       transcriptExportFilename(format, now),
     );
   };
-
-  const [isPhone, setIsPhone] = React.useState(false);
-  React.useEffect(() => {
-    const mq = window.matchMedia("(max-width: 639px)");
-    const sync = () => setIsPhone(mq.matches);
-    sync();
-    mq.addEventListener("change", sync);
-    return () => mq.removeEventListener("change", sync);
-  }, []);
-  // Phone sheet is modal in fact (backdrop blocks the page), so it is
-  // modal for keyboard/SR too: trap + Escape + aria-modal. Desktop dock
-  // stays honestly non-modal.
-  const modalRef = useModalFocus<HTMLDivElement>(isPhone, { initialFocus: "container" });
-  useEscapeLayer(isPhone, () => { assistant.setOpen(false); });
 
   return (
     <>
