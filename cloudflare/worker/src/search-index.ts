@@ -168,6 +168,9 @@ export interface SearchHit {
 export interface SearchPage {
   items: SearchHit[];
   total: number;
+  /** True when `total` is a lower bound: the candidate pool filled, so
+   *  more documents match than were ranked (see runMatch). */
+  totalCapped: boolean;
   /** False when no category has ever been indexed on this instance. */
   built: boolean;
   /** True when a publish has landed since the last rebuild. */
@@ -216,6 +219,11 @@ export async function ensureSearchSchema(db: D1Database): Promise<void> {
       `CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(title, body, tokenize = 'unicode61 remove_diacritics 2')`,
     )
     .run();
+  // The query path orders by FTS5's `rank` column (a top-k walk) instead
+  // of bm25() (a full walk of every match); the weights bm25(8, 2) used
+  // to carry inline live in the table's rank config instead. Migration
+  // 0066 sets the same config on existing instances.
+  await db.prepare(`INSERT INTO search_fts(search_fts, rank) VALUES('rank', 'bm25(8.0, 2.0)')`).run().catch(() => {});
   await db.prepare(`CREATE VIRTUAL TABLE IF NOT EXISTS search_vocab USING fts5vocab(search_fts, 'row')`).run();
   await db
     .prepare(
@@ -2447,7 +2455,7 @@ export async function searchContent(
     null,
   );
   if (!parsed) {
-    return { ok: true, page: { items: [], total: 0, built, stale, indexedAt, corrected: [] } };
+    return { ok: true, page: { items: [], total: 0, totalCapped: false, built, stale, indexedAt, corrected: [] } };
   }
 
   const published = await publishedSets(env, relevant);
@@ -2509,7 +2517,63 @@ export async function searchContent(
   }
 }
 
-/** Exported for tests: the one-query total contract below. */
+/** Candidates ranked per search. The pool is the whole cost control:
+ *  FTS5's `rank` top-k walk reads ~2 rows per candidate, so a common
+ *  term costs ~1,000 rows_read whatever the library size, against five
+ *  rows per match (40,034 at 8,000 matches) for the old full walk. */
+const SEARCH_POOL = 500;
+
+/** The title boost, in JS over the bounded pool. The values are the ones
+ *  the SQL form used: title is the query 4.0, starts with it 2.0, holds
+ *  it as whole words 1.2, plus 0.4 per query token present as a word
+ *  (article/clitic forms included, four tokens at most). `title_fold`
+ *  is folded text — alphanumerics and single spaces. */
+function titleBoost(titleFold: string, tokens: string[], folded: string): number {
+  let boost = titleFold === folded ? 4.0
+    : titleFold.startsWith(folded) ? 2.0
+    : ` ${titleFold} `.includes(` ${folded} `) ? 1.2
+    : 0;
+  const padded = ` ${titleFold} `;
+  for (const token of tokens.slice(0, 4)) {
+    const forms = new Set(queryVariants(token));
+    if (/^[\u0621-\u064a]+$/.test(token) && !token.startsWith("ال")) forms.add(`ال${token}`);
+    if (Array.from(forms).slice(0, 5).some((form) => padded.includes(` ${form}`))) boost += 0.4;
+  }
+  return boost;
+}
+
+/**
+ * One bounded MATCH walk, not a full one.
+ *
+ * Measured on an 8,000-document index: the old query — bm25() over
+ * every match, a COUNT(*) OVER () window for the total, title boosts
+ * in the ORDER BY — billed 40,034 rows_read for a common term's
+ * 20-row page (five per match), and each piece alone forced the full
+ * walk (bm25() 24,001, the count join 16,001, a second ORDER BY key
+ * 24,001). FTS5's own `rank` column with a plain `ORDER BY rank
+ * LIMIT n` is the one form SQLite answers as a top-k walk: 40
+ * rows_read for the same page, 400 for a 200-candidate pool. The
+ * bm25 column weights (title 8, body 2) live in the table's rank
+ * config (migration 0066), so `rank` IS the old score.
+ *
+ * So: fetch the best SEARCH_POOL candidates by rank, apply the title
+ * boosts to those in JS, sort, slice the page, join display columns
+ * back for the page rows only. When the pool does not fill the
+ * ranking and total are exact, identical to the full walk. When it
+ * fills, a document outside the pool cannot be boosted into the page
+ * and `total` is the pool size with `totalCapped` set — a lower
+ * bound, named as one. The pool is wide (500 against a 20-row page)
+ * because the boosts exist for title-phrase documents bm25 under-
+ * ranks; with the title column weighted 8x those sit near the top of
+ * the pool, not beyond it.
+ *
+ * CROSS JOIN is load-bearing, not style. With a plain JOIN the planner
+ * drives from the covering index on search_docs(cohort_id, semester_id,
+ * category, pack_uid) — the filter's equality columns — and evaluates
+ * the FTS MATCH once per document row in the cohort. CROSS JOIN, which
+ * SQLite treats as a join-order constraint, makes the FTS postings
+ * drive and probes search_docs by primary key.
+ */
 export async function runMatch(
   db: D1Database,
   match: string,
@@ -2518,117 +2582,54 @@ export async function runMatch(
   limit: number,
   offset: number,
   filter: { sql: string; binds: string[] },
-): Promise<{ items: SearchHit[]; total: number }> {
-  // One MATCH scan, not two: COUNT(*) OVER () rides the page query and
-  // reports the full match total on every returned row, replacing the
-  // separate COUNT(*) MATCH that re-walked the same FTS postings (and
-  // the same search_docs join) before the page query walked them again.
-  // The window sits in an outer query because SQLite refuses bm25()
-  // beside a window function ("unable to use function bm25 in the
-  // requested context"); the inner query is the old page query minus
-  // its LIMIT, and the title boosts move to the outer ORDER BY over the
-  // already-computed score.
-  //
-  // The boosts exist because bm25 alone cannot see what a student means by
-  // typing a phrase: a stem that repeats `chest pain` in its explanation
-  // outscored the stem titled "Approach to acute chest pain syndrome", and
-  // the old boost only fired when the title STARTED with the whole query —
-  // which an Arabic title carrying the article (`الم الصدر` for a query of
-  // `الم صدر`) never does. So, in descending strength: the title is the
-  // query, the title starts with the query, the query appears in the title
-  // as whole words, and each query token appears in the title as a word
-  // (article and clitic forms included, capped at four tokens so the probe
-  // count per candidate row stays bounded). `title_fold` is folded text —
-  // alphanumerics and single spaces — so no LIKE metacharacter can arrive
-  // through a bind.
-  // CROSS JOIN is load-bearing, not style. With a plain JOIN the planner
-  // drives from the covering index on search_docs(cohort_id, semester_id,
-  // category, pack_uid) — the filter's equality columns — and evaluates
-  // the FTS MATCH once per document row in the cohort (`SCAN search_fts
-  // VIRTUAL TABLE INDEX 0:=M2` in EXPLAIN QUERY PLAN). Measured locally
-  // (SQLite, 8,000 docs, a two-token query matching 7,012): the plain
-  // join did not finish in 60s; CROSS JOIN, which SQLite treats as a
-  // join-order constraint, makes the FTS postings drive and probes
-  // search_docs by primary key — the same count in ~9ms. The wider the
-  // cohort, the worse the plain join gets, and D1 has no ANALYZE stats
-  // to talk the planner out of it.
-  //
-  // The candidate layer carries only id/title_fold/score. The display
-  // columns (title, snippet, pack title) used to ride through the sort
-  // for every match; now the page layer joins search_docs back for the
-  // LIMIT rows only. Same rows, same order, same total — the rank key
-  // is computed once in the middle layer and the outer ORDER BY replays
-  // it, because a join is free to return the page out of order.
-  //
-  // Word-boundary boosts use instr() over the space-padded title_fold
-  // instead of LIKE '% form%': identical semantics on folded text
-  // (alphanumerics and single spaces, so no metacharacter can arrive
-  // through a bind), without LIKE's pattern machinery per candidate row.
-  const boostBinds: string[] = [folded, `${folded}%`, ` ${folded} `];
-  const tokenBoosts: string[] = [];
-  for (const token of tokens.slice(0, 4)) {
-    const forms = new Set(queryVariants(token));
-    if (/^[\u0621-\u064a]+$/.test(token) && !token.startsWith("ال")) forms.add(`ال${token}`);
-    const probes = Array.from(forms).slice(0, 5).map((form) => {
-      boostBinds.push(` ${form}`);
-      return `instr(' ' || title_fold || ' ', ?) > 0`;
-    });
-    if (probes.length) tokenBoosts.push(`(CASE WHEN ${probes.join(" OR ")} THEN 0.4 ELSE 0 END)`);
-  }
-  const titleBoost = `(CASE
-           WHEN title_fold = ? THEN 4.0
-           WHEN title_fold LIKE ? THEN 2.0
-           WHEN instr(' ' || title_fold || ' ', ?) > 0 THEN 1.2
-           ELSE 0 END${tokenBoosts.length ? ` + ${tokenBoosts.join(" + ")}` : ""})`;
-  const rows = await db
+): Promise<{ items: SearchHit[]; total: number; totalCapped: boolean }> {
+  const pool = Math.max(SEARCH_POOL, offset + limit);
+  const candidates = await db
     .prepare(
-      `SELECT d.id, d.category, d.kind, d.pack_uid, d.pack_title, d.item_id, d.item_index,
-              d.title, d.snippet, p.score AS score, p.total_count AS total_count
-         FROM (
-           SELECT id, score, (score - ${titleBoost}) AS rank, COUNT(*) OVER () AS total_count FROM (
-             SELECT d.id AS id, d.title_fold AS title_fold,
-                    bm25(search_fts, 8.0, 2.0) AS score
-               FROM search_fts
-               CROSS JOIN search_docs d ON d.id = search_fts.rowid
-              WHERE search_fts MATCH ? ${filter.sql}
-           )
-           ORDER BY rank ASC, id ASC
-           LIMIT ? OFFSET ?
-         ) p
-         CROSS JOIN search_docs d ON d.id = p.id
-        ORDER BY p.rank ASC, p.id ASC`,
+      `SELECT d.id AS id, d.title_fold AS title_fold, search_fts.rank AS score
+         FROM search_fts
+         CROSS JOIN search_docs d ON d.id = search_fts.rowid
+        WHERE search_fts MATCH ? ${filter.sql}
+        ORDER BY score
+        LIMIT ?`,
     )
-    // Bind order is textual: the boost probes sit in the middle
-    // layer's SELECT, ahead of the MATCH in the layer below it.
-    .bind(...boostBinds, match, ...filter.binds, limit, offset)
+    .bind(match, ...filter.binds, pool)
     .all<any>();
-  const page = rows.results ?? [];
-  let total = page.length ? Number(page[0].total_count ?? 0) : 0;
-  if (!page.length && offset > 0) {
-    // An empty page past the end carries no window total, and the caller
-    // still needs the real total to render pagination. Only this case
-    // pays the standalone count; an empty first page is simply zero.
-    const countRow = await db
-      .prepare(
-        `SELECT COUNT(*) AS n FROM search_fts CROSS JOIN search_docs d ON d.id = search_fts.rowid
-          WHERE search_fts MATCH ? ${filter.sql}`,
-      )
-      .bind(match, ...filter.binds)
-      .first<{ n: number }>();
-    total = Number(countRow?.n ?? 0);
-  }
-  const items = page.map((row) => ({
-    kind: String(row.kind),
-    category: String(row.category),
-    packUid: String(row.pack_uid),
-    packTitle: String(row.pack_title),
-    itemId: row.item_id == null ? null : String(row.item_id),
-    itemIndex: row.item_index == null ? null : Number(row.item_index),
-    title: String(row.title),
-    snippet: makeSnippet(String(row.snippet), tokens),
-    score: Number(row.score),
-  }));
-  return { items, total };
+  const ranked = (candidates.results ?? [])
+    .map((row) => ({
+      id: Number(row.id),
+      score: Number(row.score),
+      rank: Number(row.score) - titleBoost(String(row.title_fold), tokens, folded),
+    }))
+    .sort((a, b) => a.rank - b.rank || a.id - b.id);
+  const total = ranked.length;
+  const totalCapped = total >= pool;
+  const page = ranked.slice(offset, offset + limit);
+  if (!page.length) return { items: [], total, totalCapped };
+  const display = await db
+    .prepare(
+      `SELECT id, category, kind, pack_uid, pack_title, item_id, item_index, title, snippet
+         FROM search_docs WHERE id IN (${page.map(() => "?").join(",")})`,
+    )
+    .bind(...page.map((row) => row.id))
+    .all<any>();
+  const byId = new Map((display.results ?? []).map((row) => [Number(row.id), row]));
+  const items = page.flatMap((entry) => {
+    const row = byId.get(entry.id);
+    if (!row) return [];
+    return [{
+      kind: String(row.kind),
+      category: String(row.category),
+      packUid: String(row.pack_uid),
+      packTitle: String(row.pack_title),
+      itemId: row.item_id == null ? null : String(row.item_id),
+      itemIndex: row.item_index == null ? null : Number(row.item_index),
+      title: String(row.title),
+      snippet: makeSnippet(String(row.snippet), tokens),
+      score: entry.score,
+    }];
+  });
+  return { items, total, totalCapped };
 }
 
 /** Per-category state for the admin panel. */

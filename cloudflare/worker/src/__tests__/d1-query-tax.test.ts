@@ -97,7 +97,7 @@ describe("token/session cleanup runs every 6h", () => {
   });
 });
 
-describe("search total rides the page query", () => {
+describe("search total rides the bounded pool query", () => {
   beforeEach(async () => {
     await ensureSearchSchema(db());
     await db().prepare("DELETE FROM search_fts").run();
@@ -138,12 +138,13 @@ describe("search total rides the page query", () => {
     expect(count()).toBe(1);
   });
 
-  it("an empty page past the end falls back to the count for the total", async () => {
+  it("an empty page past the end reports the pool total with no fallback count", async () => {
     const { fake, count } = countingDb();
     const page = await runMatch(fake, "potassium", ["potassium"], "potassium", 2, 10, { sql: "", binds: [] });
     expect(page.items).toHaveLength(0);
     expect(page.total).toBe(3);
-    expect(count()).toBe(2);
+    expect(page.totalCapped).toBe(false);
+    expect(count()).toBe(1);
   });
 
   it("an empty first page is zero with no fallback count", async () => {
