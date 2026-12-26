@@ -3411,13 +3411,54 @@ html[dir="rtl"] input::placeholder {
 
 /* Tab underline indicator uses `inset-x-0` so no manual flip needed. */
 
-/* Letter-spacing tracking-wider is awkward in Arabic; relax it. */
+/* Arabic design pass (Apple WWDC22 "Design for Arabic"):
+ * 1. Arabic is a connected script — any letter-spacing, positive or
+ *    negative, breaks letter joins or misplaces the kashida linkage.
+ *    Tracking is therefore always 0 in Arabic, not just for the wide
+ *    utilities: `tracking-tight` on a heading (-0.025em) squeezes joins
+ *    shut exactly where the eye lands first.
+ * 2. Arabic has no uppercase, and Arabic faces are drawn to match Latin
+ *    lowercase volume. Labels designed as small uppercase Latin therefore
+ *    read optically smaller in Arabic; Apple compensates +10% font size.
+ *    Applied to the label recipes only, never to body copy.
+ * 3. Arabic glyphs are taller than Latin (dots, vocalization, diacritics),
+ *    so headings need more line-height than the Latin tight leading or
+ *    marks clip against the line above. */
+html.osler-ar .tracking-tighter,
+html.osler-ar .tracking-tight,
+html.osler-ar .tracking-normal,
+html.osler-ar .tracking-wide,
 html.osler-ar .tracking-wider,
-html.osler-ar .tracking-widest {
+html.osler-ar .tracking-widest,
+html.osler-ar .osler-page-header__title,
+html.osler-ar .osler-display,
+html.osler-ar .osler-display-bold,
+html.osler-ar .osler-section-heading {
   letter-spacing: 0;
 }
 html.osler-ar .uppercase {
   text-transform: none;
+}
+html.osler-ar .osler-page-header__eyebrow,
+html.osler-ar .osler-section-heading,
+html.osler-ar .osler-stat-tile__label {
+  font-size: 110%;
+  line-height: 1.6;
+}
+html.osler-ar .osler-page-header__title,
+html.osler-ar h1,
+html.osler-ar h2,
+html.osler-ar h3 {
+  line-height: 1.5;
+}
+/* Optical sizing where the face supports it (Cairo is variable): small
+ * sizes favour legibility, display sizes favour form — the same split
+ * SF Arabic makes automatically. */
+html.osler-ar body,
+.osler-content-ar,
+:lang(ar).osler-prose,
+:lang(ar).library-article {
+  font-optical-sizing: auto;
 }
 
 /* Better line-height for Arabic (Arabic glyphs need more vertical room) */
