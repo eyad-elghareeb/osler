@@ -40,6 +40,30 @@ Web Push for iPhone/iPad, Android, and desktop. Two events only:
   validated as a same-app path on both sides.
 - A push is never silent (Apple revokes a subscription whose push
   shows nothing). 404/410 from a push service deletes the row.
+- Fan-out is paginated and resumable (migration
+  `0065_push_fanout_cursor.sql`): the cron leases an event instead of
+  marking it sent up front, reads recipients in subscription-id order
+  a page at a time, and persists its cursor after every page.
+  `sent_at` is stamped only when the last page finishes, so an event
+  with more recipients than one run's send budget
+  (`PUSH_FANOUT_BUDGET_PER_RUN`, default 200) — or a run that dies
+  mid-fan-out — resumes next hour where it stopped instead of
+  dropping everyone past the first page. A transient failure (push
+  service 429/5xx, refused VAPID credentials, a thrown fetch such as
+  the Workers subrequest cap) stops the run at that subscription and
+  retries it first next run; after 24 consecutive transient failures
+  at the same subscription it is skipped so it cannot block the
+  queue. Due-review reminders queue as ordinary pending events
+  (deduplicated per student per local day) and the preference scan
+  pages past 500 students, so neither the dedupe row nor the scan
+  cap can lose a reminder.
+- The service worker handles `pushsubscriptionchange`: it
+  re-subscribes with the old subscription's options and stashes the
+  new subscription in Cache Storage, and the app posts it to
+  `POST /v1/push/subscriptions` on next open (the worker has no
+  session token of its own). The stash is cleared at logout and when
+  notifications are turned off, so it can never be posted under a
+  different account on a shared device.
 - `POST /v1/push/test` sends a test to the student's own devices
   (rate-limited). Manual sends come first.
 
@@ -50,13 +74,17 @@ Web Push for iPhone/iPad, Android, and desktop. Two events only:
    `wrangler secret put VAPID_PUBLIC_KEY`,
    `wrangler secret put VAPID_PRIVATE_KEY` (base64url raw private
    scalar), and `VAPID_SUBJECT` (`mailto:` or `https:` contact).
-3. Apply migration `0062_push_notifications.sql`.
+3. Apply migrations `0062_push_notifications.sql` and
+   `0065_push_fanout_cursor.sql` (the fan-out reads the cursor/lease
+   columns 0065 adds, so apply it before deploying the Worker).
 4. Deploy, enable notifications on a real device, and send the test
    from Settings → Notifications.
 5. Only after a test push lands on a real device, set
    `PUSH_CRON_ENABLED=true` (Worker var) so the hourly cron starts
    the content/reminder fan-out. Without it, only manual test sends
-   go out.
+   go out — but the stale-event cleanup still runs every hour, so
+   events queued during the manual-test phase older than 48h are
+   dropped instead of flooding out when the gate opens.
 
 Without VAPID keys the feature is off and every surface says so
 plainly: the settings section shows "not set up on this instance

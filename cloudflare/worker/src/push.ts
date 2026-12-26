@@ -18,7 +18,17 @@
  *
  * Cron fan-out is gated on PUSH_CRON_ENABLED="true": manual test sends
  * first, and only once a push has landed on a real device does the
- * hourly cron start notifying everyone.
+ * hourly cron start notifying everyone. The stale-event cleanup runs
+ * whether or not the gate is open, so the queue cannot accumulate
+ * during the manual-test phase and flood out when the gate opens.
+ *
+ * Fan-out is paginated and resumable (migration 0065): an event is
+ * leased, not claimed-as-sent, subscriptions are read in id order a
+ * page at a time, and the cursor is persisted after every page.
+ * sent_at is stamped only when the last page finishes, so a run that
+ * dies — or simply spends its per-run send budget — leaves the event
+ * pending and the next hourly run resumes where it stopped instead
+ * of silently dropping every recipient past the first page.
  */
 
 import type { Env } from "./env";
@@ -46,6 +56,10 @@ export interface PushEnv {
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
   PUSH_CRON_ENABLED?: string;
+  /** Sends one cron run may spend before leaving the rest of the
+   *  queue for the next run (the cursor makes that lossless).
+   *  Defaults to 200; clamped to 1..1000. */
+  PUSH_FANOUT_BUDGET_PER_RUN?: string;
 }
 
 export function pushConfigured(env: PushEnv): boolean {
@@ -172,10 +186,16 @@ async function encryptPayload(sub: PushSubscriptionRow, plaintext: string): Prom
   return new Uint8Array([...salt, ...recordSize, asPublic.length, ...asPublic, ...ciphertext]);
 }
 
-export type SendResult = "sent" | "gone" | "failed";
+export type SendResult = "sent" | "gone" | "failed" | "retry";
 
 /** Send one notification to one subscription. 404/410 mean the
- *  subscription is dead; the caller deletes the row. */
+ *  subscription is dead; the caller deletes the row. "retry" is a
+ *  transient failure (push service 429/5xx, or the fetch itself
+ *  threw — which is also what the Workers subrequest cap looks
+ *  like): the fan-out stops at that subscription and resumes from
+ *  it next run. "failed" is permanent for this subscription
+ *  (unusable keys/endpoint, other 4xx) and the fan-out moves past
+ *  it, so one broken row cannot block everyone behind it. */
 export async function sendPush(
   env: PushEnv,
   sub: PushSubscriptionRow,
@@ -187,8 +207,17 @@ export async function sendPush(
     web_push: 8030,
     notification: { title: payload.title, body: payload.body, navigate: safeNavigate(payload.navigate) },
   });
+  let jwt: string;
+  let encrypted: Uint8Array;
   try {
-    const [jwt, encrypted] = await Promise.all([vapidJwt(env, sub.endpoint), encryptPayload(sub, body)]);
+    [jwt, encrypted] = await Promise.all([vapidJwt(env, sub.endpoint), encryptPayload(sub, body)]);
+  } catch {
+    // Unusable subscription keys (or a malformed VAPID key): this
+    // subscription can never be sent to, so move past it. A bad
+    // VAPID key surfaces on the manual test send, not here.
+    return "failed";
+  }
+  try {
     const response = await fetchFn(sub.endpoint, {
       method: "POST",
       // Never follow a redirect off the allowlisted push host: the
@@ -205,13 +234,23 @@ export async function sendPush(
       body: encrypted as BodyInit,
     });
     if (response.status === 404 || response.status === 410) return "gone";
-    return response.ok ? "sent" : "failed";
+    if (response.ok) return "sent";
+    // 401/403 here mean the VAPID credentials were refused — a
+    // configuration problem the admin can fix, not a dead
+    // subscription — so they retry like a 5xx instead of burning
+    // every recipient the run touches.
+    return response.status === 429 || response.status >= 500 || response.status === 401 || response.status === 403
+      ? "retry"
+      : "failed";
   } catch {
-    return "failed";
+    return "retry";
   }
 }
 
-/** Fan one payload out to a set of subscriptions, deleting the dead. */
+/** Fan one payload out to a set of subscriptions, deleting the dead.
+ *  Used for the manual test send (one student's own devices); the
+ *  cron fan-out below pages through the queue instead. A transient
+ *  failure counts as failed here — there is no queue to resume. */
 export async function fanOut(
   env: PushEnv,
   subs: PushSubscriptionRow[],
@@ -220,7 +259,7 @@ export async function fanOut(
   const counts = { sent: 0, gone: 0, failed: 0 };
   for (const sub of subs) {
     const result = await sendPush(env, sub, payload);
-    counts[result] += 1;
+    counts[result === "retry" ? "failed" : result] += 1;
     if (result === "gone") {
       await env.DB.prepare("DELETE FROM push_subscriptions WHERE id = ?").bind(sub.id).run().catch(() => {});
     }
@@ -290,7 +329,7 @@ export async function syncExamPublished(
   // stale-drop honest: editing an old exam while the cron gate is
   // off must not revive its announcement as fresh.
   const updated = await env.DB.prepare(
-    "UPDATE push_events SET body = ?, cohort_id = ?, created_at = CASE WHEN ? > ? THEN ? ELSE created_at END WHERE event_key = ? AND sent_at IS NULL",
+    "UPDATE push_events SET body = ?, cohort_id = ?, created_at = CASE WHEN ? > ? THEN ? ELSE created_at END WHERE event_key = ? AND sent_at IS NULL AND claimed_at IS NULL",
   ).bind(event.title.slice(0, 160), event.cohortId ?? null, opensAt, now(), opensAt, `exam:${event.examId}`).run().catch(() => null);
   if (!updated || Number((updated as any).meta?.changes ?? 0) === 0) {
     // No pending row: either already sent (queueExamPublished's
@@ -306,7 +345,7 @@ export async function syncExamPublished(
  *  the fan-out ran). */
 export async function dropExamPublished(env: PushEnv, examId: string): Promise<void> {
   if (!pushConfigured(env)) return;
-  await env.DB.prepare("DELETE FROM push_events WHERE event_key = ? AND sent_at IS NULL")
+  await env.DB.prepare("DELETE FROM push_events WHERE event_key = ? AND sent_at IS NULL AND claimed_at IS NULL")
     .bind(`exam:${examId}`).run().catch(() => {});
 }
 
@@ -323,87 +362,227 @@ export function pushCopy(language: string | null | undefined, kind: "content" | 
   return { title: "Osler notifications are on", body: "This is a test notification. New content and review reminders will arrive here." };
 }
 
-/** The hourly fan-out, run from cron only when PUSH_CRON_ENABLED. */
-export async function runPushCron(env: PushEnv): Promise<{ events: number; reminders: number }> {
-  if (!pushConfigured(env) || env.PUSH_CRON_ENABLED !== "true") return { events: 0, reminders: 0 };
-  let events = 0;
-  // Events queued during the manual-test phase must not flood out when
-  // the gate opens: anything older than 48h is dropped, not sent.
-  await env.DB.prepare("UPDATE push_events SET sent_at = ? WHERE sent_at IS NULL AND created_at < ?").bind(now(), now() - 48 * 3600 * 1000).run().catch(() => {});
-  await env.DB.prepare("DELETE FROM push_events WHERE sent_at IS NOT NULL AND sent_at < ?").bind(now() - 30 * 24 * 3600 * 1000).run().catch(() => {});
-  const pending = await env.DB.prepare(
-    "SELECT event_key, kind, title, body, navigate, cohort_id FROM push_events WHERE sent_at IS NULL AND created_at <= ? ORDER BY created_at ASC LIMIT 5",
-  ).bind(now()).all<{ event_key: string; kind: string; title: string; body: string; navigate: string; cohort_id: string | null }>().catch(() => null);
-  for (const event of pending?.results ?? []) {
-    // Claim atomically so overlapping cron triggers never double-send.
-    const claim = await env.DB.prepare("UPDATE push_events SET sent_at = ? WHERE event_key = ? AND sent_at IS NULL").bind(now(), event.event_key).run().catch(() => null);
-    if (!claim || Number((claim as any).meta?.changes ?? 0) === 0) continue;
-    // Only the cohort the content was published for (NULL = everyone),
-    // and only students who left content alerts on.
-    // Membership, not home batch: a student in the cohort through
-    // user_cohorts (multi-membership) is eligible even when their
-    // account's home cohort is another batch — same rule as the
-    // realtime content poke. The home-cohort clause stays for
-    // accounts with no membership row; the fallback query covers
-    // instances where user_cohorts does not exist yet.
-    const subsQuery = (membership: boolean) => env.DB.prepare(
-      `SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, p.language FROM push_subscriptions s
-       JOIN push_preferences p ON p.user_id = s.user_id AND p.content_enabled = 1
-       JOIN users u ON u.id = s.user_id
-       WHERE (? IS NULL OR u.cohort_id = ?${membership ? `
-          OR EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = u.id AND uc.cohort_id = ? AND uc.left_at IS NULL)` : ""})
-       ORDER BY s.id LIMIT 200`,
-    );
-    const subs = await subsQuery(true)
-      .bind(event.cohort_id, event.cohort_id, event.cohort_id)
-      .all<PushSubscriptionRow & { language: string | null }>()
-      .catch(() => subsQuery(false).bind(event.cohort_id, event.cohort_id)
-        .all<PushSubscriptionRow & { language: string | null }>().catch(() => null));
-    for (const sub of subs?.results ?? []) {
-      const copy = pushCopy(sub.language, event.kind === "exam" ? "exam" : "content", event.body);
-      const result = await sendPush(env, sub, { title: copy.title, body: copy.body, navigate: event.navigate });
-      if (result === "gone") await env.DB.prepare("DELETE FROM push_subscriptions WHERE id = ?").bind(sub.id).run().catch(() => {});
+/** Subscriptions read per page. The cursor is persisted after each
+ *  page, so a crash mid-page re-sends at most one page (at-least-once
+ *  within the page, exactly-once across pages). */
+const FANOUT_PAGE = 50;
+/** How long a fan-out lease lasts without a heartbeat. Pages renew
+ *  it; a crashed run's event becomes claimable again after this. */
+const FANOUT_LEASE_MS = 15 * 60 * 1000;
+/** Consecutive transient failures at the same subscription before
+ *  the fan-out skips it: a push service outage retries hourly, but
+ *  one subscription that always 500s must not block the queue. */
+const FANOUT_MAX_ATTEMPTS = 24;
+/** Preference rows read per page when scanning for due reminders. */
+const REMINDER_SCAN_PAGE = 500;
+
+function fanoutBudget(env: PushEnv): number {
+  const parsed = Number(env.PUSH_FANOUT_BUDGET_PER_RUN);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.min(1000, Math.floor(parsed)) : 200;
+}
+
+interface PendingEvent {
+  event_key: string;
+  kind: string;
+  title: string;
+  body: string;
+  navigate: string;
+  cohort_id: string | null;
+  user_id: string | null;
+  fanout_cursor: string | null;
+  fanout_attempts: number;
+}
+
+/** Queue due-review reminders as ordinary pending events.
+ *
+ *  The dedupe row used to be written already-sent BEFORE fanOut ran,
+ *  so a crash (or the old LIMIT 500 scan never reaching a student)
+ *  lost the reminder for that day. Now the row is the queue entry:
+ *  INSERT OR IGNORE still deduplicates one per student per local
+ *  day, sent_at stays NULL until the fan-out actually finishes, and
+ *  the scan pages through every matching preference row by user_id
+ *  instead of stopping at the first 500. Only students with at
+ *  least one subscribed device queue, so subscribing later in the
+ *  same hour still gets that day's reminder. */
+async function queueDueReminders(env: PushEnv): Promise<number> {
+  let queued = 0;
+  let cursor = "";
+  for (;;) {
+    const prefs = await env.DB.prepare(
+      `SELECT p.user_id, p.reminder_time, p.timezone, p.due_count FROM push_preferences p
+       WHERE p.review_enabled = 1 AND p.reminder_time IS NOT NULL AND p.due_count > 0
+         AND p.due_reported_at > ? AND p.user_id > ?
+         AND EXISTS (SELECT 1 FROM push_subscriptions s WHERE s.user_id = p.user_id)
+       ORDER BY p.user_id LIMIT ${REMINDER_SCAN_PAGE}`,
+    ).bind(now() - 36 * 3600 * 1000, cursor)
+      .all<{ user_id: string; reminder_time: string; timezone: string | null; due_count: number }>()
+      .catch(() => null);
+    const rows = prefs?.results ?? [];
+    if (rows.length === 0) break;
+    cursor = rows[rows.length - 1].user_id;
+    for (const pref of rows) {
+      let localHour: number;
+      let localDay: string;
+      try {
+        const parts = new Intl.DateTimeFormat("en-CA", {
+          timeZone: pref.timezone || "UTC", hour: "2-digit", hourCycle: "h23",
+          year: "numeric", month: "2-digit", day: "2-digit",
+        }).formatToParts(new Date(now()));
+        const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+        localHour = Number(get("hour"));
+        localDay = `${get("year")}-${get("month")}-${get("day")}`;
+      } catch {
+        continue;
+      }
+      // The cron runs hourly: fire at the first run at or after the
+      // chosen time, never before it (19:30 -> the 20:00 run).
+      const chosenMinutes = Number(pref.reminder_time.slice(0, 2)) * 60 + Number(pref.reminder_time.slice(3, 5));
+      if (!(localHour * 60 >= chosenMinutes && localHour * 60 < chosenMinutes + 60)) continue;
+      const inserted = await env.DB.prepare(
+        "INSERT OR IGNORE INTO push_events (event_key, kind, title, body, navigate, user_id, created_at) VALUES (?, 'review', ?, ?, '/flashcards/', ?, ?)",
+      ).bind(`review:${pref.user_id}:${localDay}`, "Reviews due", String(pref.due_count), pref.user_id, now())
+        .run().catch(() => null);
+      if (inserted && Number((inserted as any).meta?.changes ?? 0) > 0) queued += 1;
     }
-    events += 1;
+    if (rows.length < REMINDER_SCAN_PAGE) break;
   }
-  // Due-review reminders: only students who chose a time, whose local
-  // hour is that time, and whose due report is fresh (<36h) and >0.
-  // One per student per local day, deduplicated through push_events.
-  let reminders = 0;
-  const prefs = await env.DB.prepare(
-    `SELECT user_id, reminder_time, timezone, due_count, language FROM push_preferences
-     WHERE review_enabled = 1 AND reminder_time IS NOT NULL AND due_count > 0 AND due_reported_at > ?
-     LIMIT 500`,
-  ).bind(now() - 36 * 3600 * 1000).all<{ user_id: string; reminder_time: string; timezone: string | null; due_count: number; language: string | null }>().catch(() => null);
-  for (const pref of prefs?.results ?? []) {
-    let localHour: number;
-    let localDay: string;
-    try {
-      const parts = new Intl.DateTimeFormat("en-CA", {
-        timeZone: pref.timezone || "UTC", hour: "2-digit", hourCycle: "h23",
-        year: "numeric", month: "2-digit", day: "2-digit",
-      }).formatToParts(new Date(now()));
-      const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
-      localHour = Number(get("hour"));
-      localDay = `${get("year")}-${get("month")}-${get("day")}`;
-    } catch {
-      continue;
+  return queued;
+}
+
+/** One page of an event's recipients, strictly after the cursor.
+ *  Only the cohort the content was published for (NULL = everyone),
+ *  only the targeted student for a reminder, and only students who
+ *  left the relevant alerts on. Membership, not home batch: a
+ *  student in the cohort through user_cohorts (multi-membership) is
+ *  eligible even when their account's home cohort is another batch
+ *  — same rule as the realtime content poke. The home-cohort clause
+ *  stays for accounts with no membership row; the fallback query
+ *  covers instances where user_cohorts does not exist yet. */
+async function recipientPage(
+  env: PushEnv,
+  event: PendingEvent,
+  cursor: string,
+  limit: number,
+): Promise<(PushSubscriptionRow & { language: string | null })[] | null> {
+  const query = (membership: boolean) => env.DB.prepare(
+    `SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, p.language FROM push_subscriptions s
+     JOIN push_preferences p ON p.user_id = s.user_id
+       AND (CASE WHEN ? = 'review' THEN p.review_enabled ELSE p.content_enabled END) = 1
+     JOIN users u ON u.id = s.user_id
+     WHERE s.id > ?
+       AND (? IS NULL OR s.user_id = ?)
+       AND (? IS NULL OR u.cohort_id = ?${membership ? `
+        OR EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = u.id AND uc.cohort_id = ? AND uc.left_at IS NULL)` : ""})
+     ORDER BY s.id LIMIT ?`,
+  );
+  const binds = (membership: boolean) => membership
+    ? [event.kind, cursor, event.user_id, event.user_id, event.cohort_id, event.cohort_id, event.cohort_id, limit]
+    : [event.kind, cursor, event.user_id, event.user_id, event.cohort_id, event.cohort_id, limit];
+  const page = await query(true).bind(...binds(true))
+    .all<PushSubscriptionRow & { language: string | null }>()
+    .catch(() => query(false).bind(...binds(false))
+      .all<PushSubscriptionRow & { language: string | null }>().catch(() => null));
+  return page ? page.results ?? [] : null;
+}
+
+/** The hourly fan-out, run from cron only when PUSH_CRON_ENABLED.
+ *  Cleanup runs regardless of the gate (see the file header). */
+export async function runPushCron(env: PushEnv): Promise<{ events: number; reminders: number }> {
+  const stamp = now();
+  // Events queued during the manual-test phase must not flood out
+  // when the gate opens: anything pending for over 48h is dropped,
+  // not sent. An event a fan-out is actively progressing (fresh
+  // lease) is exempt — a large cohort legitimately takes several
+  // hourly runs to reach — but an abandoned lease ages out too.
+  await env.DB.prepare(
+    "UPDATE push_events SET sent_at = ?, claimed_at = NULL, claim_token = NULL WHERE sent_at IS NULL AND created_at < ? AND (claimed_at IS NULL OR claimed_at < ?)",
+  ).bind(stamp, stamp - 48 * 3600 * 1000, stamp - 48 * 3600 * 1000).run().catch(() => {});
+  await env.DB.prepare("DELETE FROM push_events WHERE sent_at IS NOT NULL AND sent_at < ?")
+    .bind(stamp - 30 * 24 * 3600 * 1000).run().catch(() => {});
+  if (!pushConfigured(env) || env.PUSH_CRON_ENABLED !== "true") return { events: 0, reminders: 0 };
+
+  const reminders = await queueDueReminders(env);
+  let budget = fanoutBudget(env);
+  let events = 0;
+  const pending = await env.DB.prepare(
+    `SELECT event_key, kind, title, body, navigate, cohort_id, user_id, fanout_cursor, fanout_attempts
+     FROM push_events
+     WHERE sent_at IS NULL AND created_at <= ?
+       AND (claimed_at IS NULL OR claimed_at <= ?)
+     ORDER BY created_at ASC, event_key ASC LIMIT 250`,
+  ).bind(now(), now() - FANOUT_LEASE_MS).all<PendingEvent>().catch(() => null);
+
+  for (const event of pending?.results ?? []) {
+    if (budget <= 0) break;
+    // Lease, do not claim-as-sent: sent_at is stamped only after
+    // the last page, so a dead invocation loses nobody.
+    const token = crypto.randomUUID();
+    const claim = await env.DB.prepare(
+      "UPDATE push_events SET claimed_at = ?, claim_token = ? WHERE event_key = ? AND sent_at IS NULL AND (claimed_at IS NULL OR claimed_at <= ?)",
+    ).bind(now(), token, event.event_key, now() - FANOUT_LEASE_MS).run().catch(() => null);
+    if (!claim || Number((claim as any).meta?.changes ?? 0) === 0) continue;
+
+    let cursor = event.fanout_cursor ?? "";
+    let attempts = Number(event.fanout_attempts) || 0;
+    let completed = false;
+    let stopped = false;
+    while (budget > 0 && !completed && !stopped) {
+      const limit = Math.min(FANOUT_PAGE, budget);
+      const page = await recipientPage(env, event, cursor, limit);
+      if (page === null) break; // query failed: release below, retry next run
+      if (page.length === 0) { completed = true; break; }
+      for (const sub of page) {
+        const copy = event.kind === "review"
+          ? pushCopy(sub.language, "review", event.body)
+          : pushCopy(sub.language, event.kind === "exam" ? "exam" : "content", event.body);
+        const result = await sendPush(env, sub, { title: copy.title, body: copy.body, navigate: event.navigate });
+        budget -= 1;
+        if (result === "gone") {
+          await env.DB.prepare("DELETE FROM push_subscriptions WHERE id = ?").bind(sub.id).run().catch(() => {});
+        }
+        if (result === "retry") {
+          attempts += 1;
+          if (attempts < FANOUT_MAX_ATTEMPTS) {
+            // Stop at this subscription: the cursor stays behind
+            // it, so the next run retries it first. Ending the
+            // whole run is deliberate — a 5xx/429/subrequest-cap
+            // failure will hit every event behind this one too.
+            stopped = true;
+            break;
+          }
+          // Poisoned subscription: skip it rather than block the
+          // queue for another day.
+          attempts = 0;
+        } else {
+          attempts = 0;
+        }
+        cursor = sub.id;
+      }
+      // Persist progress (and renew the lease) after every page.
+      // Conditioned on our token: if the lease was lost mid-page,
+      // another run owns the event now and we must not clobber
+      // its cursor.
+      const saved = await env.DB.prepare(
+        "UPDATE push_events SET fanout_cursor = ?, fanout_attempts = ?, claimed_at = ? WHERE event_key = ? AND claim_token = ? AND sent_at IS NULL",
+      ).bind(cursor, attempts, now(), event.event_key, token).run().catch(() => null);
+      if (!saved || Number((saved as any).meta?.changes ?? 0) === 0) { stopped = true; break; }
+      if (!stopped && page.length < limit) completed = true;
     }
-    // The cron runs hourly: fire at the first run at or after the
-    // chosen time, never before it (19:30 -> the 20:00 run).
-    const chosenMinutes = Number(pref.reminder_time.slice(0, 2)) * 60 + Number(pref.reminder_time.slice(3, 5));
-    if (!(localHour * 60 >= chosenMinutes && localHour * 60 < chosenMinutes + 60)) continue;
-    const key = `review:${pref.user_id}:${localDay}`;
-    const inserted = await env.DB.prepare(
-      "INSERT OR IGNORE INTO push_events (event_key, kind, title, body, navigate, created_at, sent_at) VALUES (?, 'review', ?, ?, '/flashcards/', ?, ?)",
-    ).bind(key, "Reviews due", `${pref.due_count} cards are waiting for review.`, now(), now()).run().catch(() => null);
-    if (!inserted || Number((inserted as any).meta?.changes ?? 0) === 0) continue;
-    const subs = await env.DB.prepare(
-      "SELECT id, user_id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ? LIMIT 10",
-    ).bind(pref.user_id).all<PushSubscriptionRow>().catch(() => null);
-    const copy = pushCopy(pref.language, "review", String(pref.due_count));
-    await fanOut(env, subs?.results ?? [], { title: copy.title, body: copy.body, navigate: "/flashcards/" });
-    reminders += 1;
+
+    if (completed) {
+      const done = await env.DB.prepare(
+        "UPDATE push_events SET sent_at = ?, claimed_at = NULL, claim_token = NULL, fanout_cursor = ?, fanout_attempts = 0 WHERE event_key = ? AND claim_token = ? AND sent_at IS NULL",
+      ).bind(now(), cursor, event.event_key, token).run().catch(() => null);
+      if (done && Number((done as any).meta?.changes ?? 0) > 0) events += 1;
+    } else {
+      // Budget spent, transient failure, or a failed page query:
+      // release the lease so the next run resumes from the saved
+      // cursor immediately instead of waiting out the lease.
+      await env.DB.prepare(
+        "UPDATE push_events SET claimed_at = NULL, claim_token = NULL WHERE event_key = ? AND claim_token = ? AND sent_at IS NULL",
+      ).bind(event.event_key, token).run().catch(() => {});
+    }
+    if (stopped) break;
   }
   return { events, reminders };
 }

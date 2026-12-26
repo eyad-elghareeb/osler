@@ -977,6 +977,12 @@ let syncStarted = false;
 export function startNotificationsSync(): void {
   if (syncStarted || typeof window === "undefined") return;
   syncStarted = true;
+  // A subscription the push service rotated while the app was closed
+  // sits in the service worker's stash; post it under this session
+  // so the device keeps receiving notifications.
+  void import("@/lib/osler/cloud")
+    .then((m) => m.reconcilePushSubscription())
+    .catch(() => {});
   void refreshNotifications();
   const check = () => {
     if (document.visibilityState === "visible") void refreshNotifications();

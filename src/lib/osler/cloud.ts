@@ -1453,6 +1453,10 @@ export async function logoutCloudAccount(session: CloudSession | null): Promise<
   // time-boxed — a service worker that never answers must not hold
   // the revoke open. The browser subscription itself is left alone;
   // signing back in and re-enabling reassigns the same endpoint.
+  // A stashed rotated subscription must not survive logout either:
+  // reconcilePushSubscription would otherwise post it under whoever
+  // signs in next on this shared device, without them opting in.
+  void clearPushSubscriptionStash();
   let pushEndpoint: string | undefined;
   try {
     const registration = await Promise.race([
@@ -3034,6 +3038,45 @@ export async function pushSavePreferences(prefs: {
 }): Promise<void> {
   await requestWithAuthRetry("/v1/push/preferences", { method: "PUT", body: JSON.stringify(prefs) });
 }
+/** Cache the service worker stashes a rotated subscription in after
+ *  `pushsubscriptionchange` (src/sw.ts — keep these in sync). The
+ *  worker has no session token, so the app posts the stash. */
+const PUSH_SUBSCRIPTION_STASH_CACHE = "osler-push-v1";
+const PUSH_SUBSCRIPTION_STASH_KEY = "/__osler/push-subscription";
+
+export async function clearPushSubscriptionStash(): Promise<void> {
+  try {
+    const cache = await caches.open(PUSH_SUBSCRIPTION_STASH_CACHE);
+    await cache.delete(PUSH_SUBSCRIPTION_STASH_KEY);
+  } catch {
+    // No Cache Storage (or no stash): nothing to clear.
+  }
+}
+
+/** Post a subscription the service worker stashed after
+ *  `pushsubscriptionchange`, so a rotated endpoint replaces the dead
+ *  row instead of silently ending this device's notifications.
+ *  No-op (one local cache read) when there is no stash or no signed-in
+ *  session; the stash survives until it can be posted under a session
+ *  or is cleared at logout / when notifications are turned off. */
+export async function reconcilePushSubscription(): Promise<void> {
+  if (typeof caches === "undefined" || !readCloudSession()) return;
+  try {
+    const cache = await caches.open(PUSH_SUBSCRIPTION_STASH_CACHE);
+    const stashed = await cache.match(PUSH_SUBSCRIPTION_STASH_KEY);
+    if (!stashed) return;
+    const subscription = (await stashed.json()) as PushSubscriptionJSON;
+    if (!subscription?.endpoint) {
+      await cache.delete(PUSH_SUBSCRIPTION_STASH_KEY);
+      return;
+    }
+    await pushSubscribe(subscription);
+    await cache.delete(PUSH_SUBSCRIPTION_STASH_KEY);
+  } catch {
+    // Offline or a Worker error: keep the stash for the next open.
+  }
+}
+
 export async function pushTest(): Promise<{ ok: boolean; sent: number }> {
   return requestWithAuthRetry("/v1/push/test", { method: "POST" });
 }
