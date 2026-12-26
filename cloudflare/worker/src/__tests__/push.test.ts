@@ -76,7 +76,7 @@ describe("sendPush", () => {
   });
 });
 
-import { fanOut, pushCopy, queueExamPublished, runPushCron, syncExamPublished } from "../push";
+import { dropExamPublished, fanOut, pushCopy, queueExamPublished, runPushCron, syncExamPublished } from "../push";
 import examsSource from "../exams.ts?raw";
 import cronSource from "../cron.ts?raw";
 
@@ -137,6 +137,9 @@ describe("exam publish hook", () => {
     expect(src).toContain("await queueExamPublished(env,");
     expect(src).toContain("await syncExamPublished(env,");
     expect(src).toContain("await dropExamPublished(env, examId);");
+    // Close, convert, delete and a PATCH of a closed/converted exam all
+    // drop the announcement; deleting the exam used to leave it queued.
+    expect(src.split("await dropExamPublished(env, examId);").length - 1).toBeGreaterThanOrEqual(4);
   });
 
   it("scheduled content publish is not silent", () => {
@@ -475,6 +478,35 @@ describe("runPushCron fan-out pagination and resume", () => {
     await syncExamPublished(env,
       { examId: "e-old", title: "Old", cohortId: "batch-10", availableFrom: Date.now() - 3600 * 1000 });
     expect(await createdAt("exam:e-old")).toBe(stale);
+  }, 30_000);
+
+  it("stops announcing an exam dropped mid-fan-out, and a later edit cannot revive it", async () => {
+    await seedStudents(120);
+    const env = cronEnv();
+    await queueExamPublished(env,
+      { examId: "e-drop", title: "ENT final", cohortId: "batch-10", availableFrom: null });
+    // The admin closes/deletes the exam while the first page is sending:
+    // the drop must land even though a fan-out lease is active, and no
+    // later page may go out for an exam that no longer exists.
+    let dropped = false;
+    const sent: string[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (url: string) => {
+      sent.push(String(url).split("/").pop()!);
+      if (!dropped) { dropped = true; await dropExamPublished(env, "e-drop"); }
+      return new Response(null, { status: 201 });
+    }) as never;
+    try {
+      await runPushCron(env);
+      expect(sent).toHaveLength(50);
+      expect((await eventRow("exam:e-drop")).sent_at).not.toBeNull();
+      // A PATCH after the drop syncs the announcement: it must not
+      // re-queue a closed/deleted exam as newly published.
+      await syncExamPublished(env,
+        { examId: "e-drop", title: "ENT final", cohortId: "batch-10", availableFrom: Date.now() - 3600 * 1000 });
+      await runPushCron(env);
+      expect(sent).toHaveLength(50);
+    } finally { globalThis.fetch = original; }
   }, 30_000);
 
   it("drops stale pending events outside the cron gate, sparing an active fan-out", async () => {

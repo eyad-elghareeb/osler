@@ -346,12 +346,19 @@ export async function syncExamPublished(
   }
 }
 
-/** Drop a not-yet-sent exam announcement (exam closed/converted before
- *  the fan-out ran). */
+/** Drop a not-yet-sent exam announcement (exam closed/converted/deleted).
+ *  A tombstone, not a DELETE: deleting the row let a later PATCH sync
+ *  re-queue a closed exam as newly published, and the old
+ *  claimed_at IS NULL guard made the drop a no-op while a fan-out lease
+ *  was active, so the remaining pages still announced a gone exam.
+ *  Stamping sent_at and clearing the lease stops the in-flight run (its
+ *  per-page recheck and token-conditioned cursor save both fail) and
+ *  keeps the key occupied, so sync's INSERT OR IGNORE cannot revive it.
+ *  The 30-day sent-row cleanup removes the tombstone like any sent row. */
 export async function dropExamPublished(env: PushEnv, examId: string): Promise<void> {
   if (!pushConfigured(env)) return;
-  await env.DB.prepare("DELETE FROM push_events WHERE event_key = ? AND sent_at IS NULL AND claimed_at IS NULL")
-    .bind(`exam:${examId}`).run().catch(() => {});
+  await env.DB.prepare("UPDATE push_events SET sent_at = ?, claimed_at = NULL, claim_token = NULL WHERE event_key = ? AND sent_at IS NULL")
+    .bind(now(), `exam:${examId}`).run().catch(() => {});
 }
 
 export function pushCopy(language: string | null | undefined, kind: "content" | "exam" | "review" | "test", detail: string): { title: string; body: string } {
@@ -538,6 +545,17 @@ export async function runPushCron(env: PushEnv): Promise<{ events: number; remin
     let completed = false;
     let stopped = false;
     while (budget > 0 && !completed && !stopped) {
+      // Re-own the event before every page: an exam closed/deleted
+      // mid-fan-out tombstones its announcement (dropExamPublished
+      // stamps sent_at and clears the lease), and a lease lost to
+      // another run means that run owns the cursor now. Either way
+      // this run must not send another page. One read per page of
+      // sends; a failed read stops the run and the lease release
+      // below lets the next run resume from the saved cursor.
+      const alive = await env.DB.prepare(
+        "SELECT 1 AS ok FROM push_events WHERE event_key = ? AND sent_at IS NULL AND claim_token = ?",
+      ).bind(event.event_key, token).first().catch(() => null);
+      if (!alive) { stopped = true; break; }
       const limit = Math.min(FANOUT_PAGE, budget);
       const page = await recipientPage(env, event, cursor, limit);
       if (page === null) break; // query failed: release below, retry next run
