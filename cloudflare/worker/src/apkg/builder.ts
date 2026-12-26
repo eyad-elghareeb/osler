@@ -457,6 +457,13 @@ export async function buildApkgExport(env: Env, id: string, nowMs = Date.now()):
       // Deterministic product failure: terminal, named.
       await env.DB.prepare("UPDATE apkg_exports SET status = 'failed', error = ? WHERE id = ? AND status = 'building'")
         .bind(error.code, id).run().catch(() => undefined);
+    } else if (nowMs - row.created_at > 24 * 3600 * 1000) {
+      // A deterministic non-ExportFailure (corrupt manifest, build bug)
+      // would otherwise retry hourly forever as a poison row occupying
+      // a batch slot. A day of retries is the ceiling.
+      await env.DB.prepare("UPDATE apkg_exports SET status = 'failed', error = 'export_build_failed' WHERE id = ? AND status = 'building'")
+        .bind(id).run().catch(() => undefined);
+      console.error("apkg export build failed for over a day; giving up", id, error);
     } else {
       // Transient infra failure (subrequest wall, R2/D1 error): leave
       // the row 'building' so stale-reclaim retries it instead of
