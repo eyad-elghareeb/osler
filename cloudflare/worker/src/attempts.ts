@@ -342,8 +342,14 @@ export async function applyAttemptBatch(input: {
        VALUES (?, ?, ?, ?, 1, ?, ?, ?)
        ON CONFLICT(user_id, cohort_id, semester_id, pack_uid) DO UPDATE SET
          attempts = attempts + 1,
-         best_percent = MAX(COALESCE(best_percent, 0), COALESCE(excluded.last_percent, 0)),
-         last_percent = excluded.last_percent,
+         -- A session that reports no percent must not erase the score the
+         -- percentile route reads back: null means "not reported", and the
+         -- old unconditional assignment turned it into "no score" (and a
+         -- best of 0) for a student who had one.
+         best_percent = CASE WHEN excluded.last_percent IS NULL THEN best_percent
+                             WHEN best_percent IS NULL THEN excluded.last_percent
+                             ELSE MAX(best_percent, excluded.last_percent) END,
+         last_percent = COALESCE(excluded.last_percent, last_percent),
          last_at = excluded.last_at`,
     ).bind(userId, cohortId, semesterId, input.packUid, percent, percent, input.nowMs),
   ] : [];
@@ -356,13 +362,18 @@ export async function applyAttemptBatch(input: {
        ON CONFLICT(cohort_id, semester_id, source, item_key, bucket) DO UPDATE SET n = n + 1`,
     ).bind(cohortId, semesterId, input.packUid, bucketOf(percent)));
   }
-  // The score/histogram write and the per-question counter read below are
-  // independent; run them together instead of as two sequential trips.
-  const scoreWrite = statements.length ? db.batch(statements) : Promise.resolve();
-
-  // Per-question counters, folded in memory then written once per item. The
-  // decile the option matrix is indexed by is the answering student's own, so
-  // the matrix stays an option-by-ability table.
+  // Per-question counters as DELTAS, incremented in place. The decile the
+  // option matrix is indexed by is the answering student's own, so the
+  // matrix stays an option-by-ability table.
+  //
+  // This used to read every counter row, fold in memory, and write the
+  // absolute totals back. Two students finishing the same pack together
+  // both read attempts=N and both wrote N+1 — a hall submitting at the
+  // bell lost most of its counts, silently, in exactly the statistics a
+  // teacher reads to judge the question. The sibling ingest
+  // (question-quality-ingest.ts) already increments in place with
+  // json_set; this is the same shape, and it also drops the chunked
+  // counter reads (up to three D1 statements per session) entirely.
   const decile = percent === null ? 0 : bucketOf(percent);
   // Only the items that actually landed: a partial replay (some rows
   // already stored, the rest new) used to fold the duplicates into the
@@ -374,55 +385,70 @@ export async function applyAttemptBatch(input: {
     list.push(item);
     byItem.set(item.itemId, list);
   }
-  const itemIds = [...byItem.keys()];
-  const existing = new Map<string, ItemStats>();
-  // Chunk reads in one batch, alongside the score write: a 200-question
-  // session used to pay three sequential lookup trips here alone.
-  const readStatements: D1PreparedStatement[] = [];
-  for (let i = 0; i < itemIds.length; i += 90) {
-    const chunk = itemIds.slice(i, i + 90);
-    readStatements.push(db.prepare(
-      `SELECT item_id, attempts, correct, wrong, skipped, ms_sum, ms_count, flag_count, revealed_count, options_json, time_json
-         FROM question_item_stats
-        WHERE cohort_id = ? AND semester_id = ? AND pack_uid = ? AND item_id IN (${chunk.map(() => "?").join(", ")})`,
-    ).bind(cohortId, semesterId, input.packUid, ...chunk));
-  }
-  const [, readResults] = await Promise.all([
-    scoreWrite,
-    readStatements.length ? db.batch<Record<string, unknown>>(readStatements) : Promise.resolve([]),
-  ]);
-  for (const rows of readResults) {
-    for (const row of rows.results ?? []) {
-      const parsed = parseItemStats({ options_json: row.options_json as string, times_json: row.time_json as string });
-      existing.set(String(row.item_id), {
-        attempts: Number(row.attempts ?? 0), correct: Number(row.correct ?? 0), wrong: Number(row.wrong ?? 0),
-        skipped: Number(row.skipped ?? 0), msSum: Number(row.ms_sum ?? 0), msCount: Number(row.ms_count ?? 0),
-        flagCount: Number(row.flag_count ?? 0), revealedCount: Number(row.revealed_count ?? 0),
-        options: parsed.options, times: parsed.times,
-      });
-    }
-  }
-  const stats: D1PreparedStatement[] = [];
+  // Matrices start as a full zero grid so every json_set path below is an
+  // in-range update: json_set on a missing path is a silent no-op, not an
+  // append. Rows written before this shape grew only to the highest
+  // option/bucket seen, so the UPDATE first pads a short matrix with zero
+  // rows (one json_insert appending the whole grid, guarded so a full
+  // matrix is left alone) before incrementing its cells.
+  const zeroRow = JSON.stringify(new Array(10).fill(0));
+  const zeroMatrix = JSON.stringify(Array.from({ length: 12 }, () => new Array(10).fill(0)));
+  const zeroTimes = JSON.stringify(new Array(5).fill(0));
+  const padOptions = `(CASE WHEN json_valid(options_json) AND json_type(options_json) = 'array' AND json_array_length(options_json) >= 12 THEN options_json ELSE json_insert(CASE WHEN json_valid(options_json) AND json_type(options_json) = 'array' THEN options_json ELSE '[]' END${", '$[#]', json(?)".repeat(12)}) END)`;
+  const padTimes = `(CASE WHEN json_valid(time_json) AND json_type(time_json) = 'array' AND json_array_length(time_json) >= 5 THEN time_json ELSE json_insert(CASE WHEN json_valid(time_json) AND json_type(time_json) = 'array' THEN time_json ELSE '[]' END${", '$[#]', 0".repeat(5)}) END)`;
   for (const [itemId, list] of byItem) {
-    let next = existing.get(itemId) ?? { ...EMPTY_ITEM_STATS };
-    for (const item of list) next = bumpItemStats(next, item, decile);
-    stats.push(db.prepare(
+    let delta = EMPTY_ITEM_STATS;
+    for (const item of list) delta = bumpItemStats(delta, item, decile);
+    // Create the row if this item is new; a conflict writes nothing, so
+    // the steady state stays one billed row per item per session.
+    statements.push(db.prepare(
       `INSERT INTO question_item_stats
          (cohort_id, semester_id, pack_uid, item_id, attempts, correct, wrong, skipped, ms_sum, ms_count,
           flag_count, revealed_count, options_json, time_json, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(cohort_id, semester_id, pack_uid, item_id) DO UPDATE SET
-         attempts = excluded.attempts, correct = excluded.correct, wrong = excluded.wrong, skipped = excluded.skipped,
-         ms_sum = excluded.ms_sum, ms_count = excluded.ms_count, flag_count = excluded.flag_count,
-         revealed_count = excluded.revealed_count, options_json = excluded.options_json,
-         time_json = excluded.time_json, updated_at = excluded.updated_at`,
-    ).bind(
-      cohortId, semesterId, input.packUid, itemId,
-      next.attempts, next.correct, next.wrong, next.skipped, next.msSum, next.msCount,
-      next.flagCount, next.revealedCount, JSON.stringify(next.options), JSON.stringify(next.times), input.nowMs,
-    ));
+       VALUES (?, ?, ?, ?, 0, 0, 0, 0, 0, 0, 0, 0, ?, ?, ?)
+       ON CONFLICT(cohort_id, semester_id, pack_uid, item_id) DO NOTHING`,
+    ).bind(cohortId, semesterId, input.packUid, itemId, zeroMatrix, zeroTimes, input.nowMs));
+    const binds: unknown[] = [
+      delta.attempts, delta.correct, delta.wrong, delta.skipped, delta.msSum, delta.msCount,
+      delta.flagCount, delta.revealedCount,
+    ];
+    // Options past the tracked grid (QQ_MAX_OPTIONS in question-quality.ts)
+    // are not read back by any panel; their scalars above still count.
+    let optionsExpr = padOptions;
+    binds.push(...new Array(12).fill(zeroRow));
+    for (let option = 0; option < Math.min(delta.options.length, 12); option += 1) {
+      for (let d = 0; d < 10; d += 1) {
+        const cell = delta.options[option]?.[d] ?? 0;
+        if (!cell) continue;
+        const path = `'$[${option}][${d}]'`;
+        // Extract from the stored column, not the padded expression: each
+        // cell is set once, a missing legacy cell reads null -> 0, and the
+        // padded expression (with its binds) is embedded only once.
+        optionsExpr = `json_set(${optionsExpr}, ${path}, COALESCE(json_extract(options_json, ${path}), 0) + ?)`;
+        binds.push(cell);
+      }
+    }
+    let timesExpr = padTimes;
+    for (let bucket = 0; bucket < Math.min(delta.times.length, 5); bucket += 1) {
+      const cell = delta.times[bucket] ?? 0;
+      if (!cell) continue;
+      const path = `'$[${bucket}]'`;
+      timesExpr = `json_set(${timesExpr}, ${path}, COALESCE(json_extract(time_json, ${path}), 0) + ?)`;
+      binds.push(cell);
+    }
+    binds.push(input.nowMs, cohortId, semesterId, input.packUid, itemId);
+    statements.push(db.prepare(
+      `UPDATE question_item_stats SET
+         attempts = attempts + ?, correct = correct + ?, wrong = wrong + ?, skipped = skipped + ?,
+         ms_sum = ms_sum + ?, ms_count = ms_count + ?, flag_count = flag_count + ?,
+         revealed_count = revealed_count + ?, options_json = ${optionsExpr}, time_json = ${timesExpr},
+         updated_at = ?
+       WHERE cohort_id = ? AND semester_id = ? AND pack_uid = ? AND item_id = ?`,
+    ).bind(...binds));
   }
-  if (stats.length) await db.batch(stats);
+  // One batch: the score, the histogram and the counters are the same fact
+  // seen four ways, and D1 batches are atomic.
+  if (statements.length) await db.batch(statements);
   return result;
 }
 

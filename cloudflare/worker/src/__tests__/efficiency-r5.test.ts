@@ -201,7 +201,7 @@ describe("ingest lookups ride one batch", () => {
     expect(stats.trips).toBe(2);
   });
 
-  it("attempt batch: counter reads batch alongside the score write", async () => {
+  it("attempt batch: counters increment in place, no counter reads", async () => {
     await db.prepare(`CREATE TABLE IF NOT EXISTS attempt_items (
       id TEXT PRIMARY KEY, user_id TEXT, cohort_id TEXT, semester_id TEXT, source TEXT, session_id TEXT,
       exam_id TEXT, pack_uid TEXT, item_id TEXT, item_index INTEGER, correct INTEGER, skipped INTEGER,
@@ -233,9 +233,10 @@ describe("ingest lookups ride one batch", () => {
       percent: 50, items: items as never, nowMs: Date.now(),
     });
     expect(result.inserted).toBe(200);
-    // Insert batch, score write + counter reads together, counter write:
-    // 4 trips, and no per-chunk .all() for the stats lookup.
-    expect(stats.trips).toBe(4);
-    expect(stats.sqls.filter((sql) => sql.includes("FROM question_item_stats"))).toHaveLength(3);
+    // Insert batch, then score + histogram + counter increments in one
+    // atomic batch: 2 trips, and the counters are never read back at all
+    // (the read-modify-write this replaced lost concurrent counts).
+    expect(stats.trips).toBe(2);
+    expect(stats.sqls.filter((sql) => sql.includes("FROM question_item_stats"))).toHaveLength(0);
   });
 });
