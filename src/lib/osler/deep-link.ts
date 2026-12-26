@@ -34,6 +34,7 @@ import { routeFor, type OslerRouteParams } from "./navigation";
 import { isPdfPath } from "./pdf-file";
 import type { OslerView } from "@/components/osler/app-shell";
 import type { TrackerLink } from "./tracker/types";
+import { safeAuthoredUrl } from "./safe-url";
 
 /** Manifest pack uids are engine-prefixed; item ids inside a pack are not. */
 const PACK_UID = /^(quiz|bank|written|mixed|flashcard|video|library|osce)-/;
@@ -83,7 +84,13 @@ export function linkToRoute(link: TrackerLink): { view: OslerView; params: Osler
  * turns it into one when copying.
  */
 export function contentHref(link: TrackerLink): string {
-  if (link.kind === "external") return link.url ?? "#";
+  if (link.kind === "external") {
+    // The writers all require http(s), but a stored link predates rules:
+    // a javascript:/data: href here executes in the reader's session on
+    // click, so the sink re-checks rather than trusting the record.
+    const safe = safeAuthoredUrl(link.url);
+    return safe && /^https?:\/\//i.test(safe) ? safe : "#";
+  }
   const route = linkToRoute(link);
   if (!route) return "#";
   return routeFor(route.view, route.params);

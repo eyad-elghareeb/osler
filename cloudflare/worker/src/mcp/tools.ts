@@ -1901,6 +1901,11 @@ export const TOOLS: ToolDef[] = [
       required: ["prefix"],
     },
     async run(ctx, args) {
+      // Raw keyspace, bulk edition: the same cohort boundary the single-file
+      // readers enforce. Without it a cohort-bound token naming another
+      // batch in the path downloaded that batch's whole published tree —
+      // paid packs included — 200 files at a time.
+      authoringCohort(ctx, "download_folder");
       const raw = typeof args?.prefix === "string" ? args.prefix.trim().replace(/^\/+|\/+$/g, "") : "";
       if (!/^(content-files|content-staging|content-manifests)(\/|$)/.test(raw)) {
         throw new ToolError("prefix must start with content-files/, content-staging/, or content-manifests/");
