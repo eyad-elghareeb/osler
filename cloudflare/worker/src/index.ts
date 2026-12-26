@@ -4659,11 +4659,21 @@ export default {
         }
         const voiceMsCounter = `ai_voice_ms_own:${session.user.id}`;
         if (voiceSettings.minutesPerDayPerStudent !== null) {
-          const usedMs = await readDailyCounter(env, voiceMsCounter);
+          const usedMs = await readDailyCounterStrict(env, voiceMsCounter).catch(() => null);
+          if (usedMs === null) {
+            return json({ error: "Voice budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true }, 503, origin, log);
+          }
           if (usedMs >= voiceSettings.minutesPerDayPerStudent * 60_000) {
             return json({ error: "You have reached today's voice minutes", code: "ai_voice_minutes_reached" }, 429, origin, log);
           }
         }
+        // Reserve the full ceiling before the mint (the legacy client
+        // never reports duration): parallel mints then see each other's
+        // charge instead of all passing the same read. Refunded below
+        // when no token leaves.
+        const reserveMs = voiceSettings.maxSecondsPerSession * 1000;
+        await bumpDailyCounters(env, [[voiceMsCounter, reserveMs]]);
+        const refundReserve = () => bumpDailyCounters(env, [[voiceMsCounter, -reserveMs]]);
         const minted = await callAiWorker(env, "/voice/session", {
           method: "POST",
           body: JSON.stringify({
@@ -4676,23 +4686,28 @@ export default {
             legacyKey: decryptedKey,
           }),
         });
-        if (!minted) return json({ error: "AI is not configured on this instance" }, 503, origin, log);
+        if (!minted) { await refundReserve(); return json({ error: "AI is not configured on this instance" }, 503, origin, log); }
         const plan = (await minted.json().catch(() => null)) as
           | { credential?: string; expiresAt?: string; message?: string }
           | null;
         if (!minted.ok || !plan?.credential) {
+          await refundReserve();
           return json({ error: plan?.message ?? "Could not start a voice session" }, minted.status === 409 ? 409 : 502, origin, log);
         }
         // Deletion may have landed during the mint; the token must not
         // outlive the account. Missing intents table = pre-0022 instance.
-        const deleting = await env.DB.prepare(
-          "SELECT 1 AS ok FROM account_deletion_intents WHERE user_id = ?",
-        ).bind(session.user.id).first().catch(() => null);
-        if (deleting) return json({ error: "This account is being deleted", code: "account_deleting" }, 409, origin, log);
-        // The legacy client never reports duration and there is no relay
-        // to finalize, so settle the full ceiling at mint — otherwise
-        // the minutes cap above leaks every session.
-        await bumpDailyCounters(env, [[voiceMsCounter, voiceSettings.maxSecondsPerSession * 1000]]);
+        let deleting: unknown = null;
+        try {
+          deleting = await env.DB.prepare(
+            "SELECT 1 AS ok FROM account_deletion_intents WHERE user_id = ?",
+          ).bind(session.user.id).first();
+        } catch (e) {
+          if (!/no such table: account_deletion_intents/i.test(String((e as any)?.message ?? e))) {
+            await refundReserve();
+            return json({ error: "Voice budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true }, 503, origin, log);
+          }
+        }
+        if (deleting) { await refundReserve(); return json({ error: "This account is being deleted", code: "account_deleting" }, 409, origin, log); }
         return json({ token: plan.credential, expiresAt: plan.expiresAt ?? null }, 200, origin, log);
       }
 

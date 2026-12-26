@@ -173,6 +173,28 @@ export class VoiceRelay extends DurableObject<Env> {
     this.modelSpoke = false;
     this.setupSeenMemory = false;
 
+    // Deletion gate at connect: the hand-out claim checks at mint, but
+    // the ticket then lives 120s. A deleted account must not open the
+    // provider socket. One D1 read, only after a valid ticket.
+    let gate: { live: number; deleting: number } | null = null;
+    try {
+      gate = await this.env.DB.prepare(
+        `SELECT EXISTS(SELECT 1 FROM ai_voice_sessions WHERE id = ? AND user_id = ? AND closed_at IS NULL) AS live,
+                EXISTS(SELECT 1 FROM account_deletion_intents WHERE user_id = ?) AS deleting`,
+      ).bind(state.sessionId, state.userId, state.userId).first<{ live: number; deleting: number }>();
+    } catch (e) {
+      if (/no such table: account_deletion_intents/i.test(String((e as any)?.message ?? e))) {
+        gate = await this.env.DB.prepare(
+          "SELECT EXISTS(SELECT 1 FROM ai_voice_sessions WHERE id = ? AND user_id = ? AND closed_at IS NULL) AS live, 0 AS deleting",
+        ).bind(state.sessionId, state.userId).first<{ live: number; deleting: number }>().catch(() => null);
+      }
+    }
+    if (!gate) return new Response("Voice budget is temporarily unavailable", { status: 503 });
+    if (!gate.live || gate.deleting) {
+      await this.finalize("account_deleted");
+      return new Response("Session is over", { status: 410 });
+    }
+
     // The provider socket first: if it cannot be opened there is no session, and
     // failing before the browser sees a 101 is the honest order.
     const upstream = await this.openUpstream(state.upstreamUrl, state.upstreamHeaders);
