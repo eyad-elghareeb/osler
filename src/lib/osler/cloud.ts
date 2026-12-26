@@ -1447,8 +1447,24 @@ export async function logoutCloudAccount(session: CloudSession | null): Promise<
   const refreshToken = readRefreshToken();
   clearCloudSession();
   if (!session) return;
+  // This device's push endpoint rides along so the Worker deletes the
+  // subscription row with the session: a shared device must not keep
+  // showing the signed-out student's notifications. Best-effort and
+  // time-boxed — a service worker that never answers must not hold
+  // the revoke open. The browser subscription itself is left alone;
+  // signing back in and re-enabling reassigns the same endpoint.
+  let pushEndpoint: string | undefined;
   try {
-    await request("/v1/auth/logout", { method: "POST", body: JSON.stringify({ refreshToken }) }, session.token);
+    const registration = await Promise.race([
+      navigator.serviceWorker?.getRegistration(),
+      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 1500)),
+    ]);
+    pushEndpoint = (await registration?.pushManager.getSubscription())?.endpoint;
+  } catch {
+    // No service worker, no subscription to clean up.
+  }
+  try {
+    await request("/v1/auth/logout", { method: "POST", body: JSON.stringify({ refreshToken, pushEndpoint }) }, session.token);
   } catch {
     // Revoking is best effort; the session is already gone locally.
   }
