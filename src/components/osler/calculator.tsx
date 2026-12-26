@@ -130,6 +130,12 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
       // behind it. Without this guard, typing an answer behind the calculator
       // (or any field on the page) pressed its buttons: `c` cleared the
       // equation, digits and `+`/`-` were swallowed into it.
+      if (e.defaultPrevented) return;
+      // A stacked modal (exit/finish confirm) owns the keyboard: without
+      // this, Enter on its focused button was preventDefaulted into "="
+      // here and Escape closed the calculator under the dialog.
+      const modal = document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]');
+      if (modal && !ref.current?.contains(modal)) return;
       if (isTextInput(e.target)) return;
       // Never hijack browser shortcuts (Ctrl/Cmd+C/V, Alt combos).
       if (e.ctrlKey || e.metaKey || e.altKey) return;

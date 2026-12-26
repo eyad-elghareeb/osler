@@ -336,6 +336,12 @@ export function NotesPanel({
     if (!open) return;
     const handler = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (e.defaultPrevented) return;
+        // Stacked modal owns Escape (Radix preventDefaults but does not
+        // stop propagation, so bubble handlers must stand down explicitly).
+        // This panel is never aria-modal itself, so any aria-modal dialog
+        // present is stacked above it.
+        if (document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]')) return;
         const el = e.target as HTMLElement | null;
         if (el?.closest?.("[data-folder-input]")) return;
         e.preventDefault();
