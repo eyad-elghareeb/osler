@@ -198,28 +198,47 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
   const windows = capWindows(new Date());
   const counters = voiceCounters(funding, userId);
   const side = funding === "instance" ? "inst" : "own";
-  const [studentMicros, instanceMicros, voiceMsToday] = await Promise.all([
-    ctx.readDailyCounter(env, counters.micros),
-    // Instance total is only read by the instance-funded cap below; summing
-    // every student's own-key voice spend for a discarded value was a full
-    // prefix scan per student-funded session.
-    funding === "instance"
-      ? ctx.sumDailyCounters(env, `ai_voice_micros_${side}:`, windows.day, windows.day)
-      : Promise.resolve(0),
-    ctx.readDailyCounter(env, counters.ms),
-  ]);
+  // Instance-funded budget reads are strict, like chat: a D1 failure must
+  // not read zero and silently remove the voice caps.
+  let studentMicros: number, instanceMicros: number, voiceMsToday: number;
+  try {
+    [studentMicros, instanceMicros, voiceMsToday] = await Promise.all([
+      funding === "instance" ? ctx.readDailyCounterStrict(env, counters.micros) : ctx.readDailyCounter(env, counters.micros),
+      funding === "instance"
+        ? ctx.sumDailyCountersStrict(env, `ai_voice_micros_${side}:`, windows.day, windows.day)
+        : Promise.resolve(0),
+      ctx.readDailyCounter(env, counters.ms),
+    ]);
+  } catch {
+    return ctx.json(
+      { error: "Voice budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true },
+      503, origin, log,
+    );
+  }
 
   const priceMicrosPerMin = voice.priceMicrosPerMin;
   const projectedMicros = Math.ceil((priceMicrosPerMin * voice.maxSecondsPerSession) / 60);
   // Open sessions are not in the counters yet; without counting them a
   // student could open many sessions in parallel, each passing the same
   // projection. Their ceilings join the projection.
-  const openRow = await (env.DB as D1Database).prepare(
+  let openRow;
+  try {
+    openRow = await (env.DB as D1Database).prepare(
     `SELECT COALESCE(SUM(MAX(0, price_micros_per_min * max_seconds / 60 - COALESCE(cost_micros, 0))), 0) AS micros,
             COALESCE(SUM(CASE WHEN user_id = ? THEN MAX(0, price_micros_per_min * max_seconds / 60 - COALESCE(cost_micros, 0)) ELSE 0 END), 0) AS own_micros,
             COALESCE(SUM(CASE WHEN user_id = ? THEN MAX(0, max_seconds * 1000 - COALESCE(duration_ms, 0)) ELSE 0 END), 0) AS own_ms
      FROM ai_voice_sessions WHERE closed_at IS NULL AND funding = ? AND started_at + max_seconds * 1000 > ?`,
-  ).bind(userId, userId, funding, Date.now()).first<{ micros: number; own_micros: number; own_ms: number }>().catch(() => null);
+  ).bind(userId, userId, funding, Date.now()).first<{ micros: number; own_micros: number; own_ms: number }>()
+    .catch((error) => {
+      if (funding === "instance") throw error;
+      return null;
+    });
+  } catch {
+    return ctx.json(
+      { error: "Voice budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true },
+      503, origin, log,
+    );
+  }
   const openMicros = Math.ceil(openRow?.micros ?? 0);
   const openOwnMicros = Math.ceil(openRow?.own_micros ?? 0);
   const openOwnMs = Math.ceil(openRow?.own_ms ?? 0);

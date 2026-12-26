@@ -56,6 +56,7 @@ function ctxFor(opts: {
   } as AiRouteCtx;
   ctx.readDailyCounterStrict = ctx.readDailyCounter;
   ctx.sumDailyCountersByDayStrict = ctx.sumDailyCountersByDay;
+    ctx.sumDailyCountersStrict = ctx.sumDailyCounters;
   return { ctx, reads };
 }
 

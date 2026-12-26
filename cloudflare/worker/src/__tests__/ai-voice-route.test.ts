@@ -118,6 +118,7 @@ function harness(options: {
   ctx.readDailyCounterStrict = ctx.readDailyCounter;
 
   ctx.sumDailyCountersByDayStrict = ctx.sumDailyCountersByDay;
+    ctx.sumDailyCountersStrict = ctx.sumDailyCounters;
 
   return { ctx, ledger, upstream, providers, prepared };
 }

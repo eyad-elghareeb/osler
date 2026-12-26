@@ -310,7 +310,7 @@ describe("runPushCron fan-out pagination and resume", () => {
     try {
       // Budget pinned at 200/run: the old code claimed the event
       // and silently dropped recipients 201-250 forever.
-      const first = await runPushCron(cronEnv({ PUSH_FANOUT_BUDGET_PER_RUN: "200" }));
+      const first = await runPushCron(cronEnv({ PUSH_FANOUT_BUDGET_PER_RUN: "200", BULK_OP_BUDGET: "900" }));
       expect(first.events).toBe(0);
       expect(mock.sent).toHaveLength(200);
       let row = await eventRow("content:pack-1:today");
@@ -318,7 +318,7 @@ describe("runPushCron fan-out pagination and resume", () => {
       expect(row.fanout_cursor).toBe(subId(200));
       expect(row.claimed_at).toBeNull();
 
-      const second = await runPushCron(cronEnv({ PUSH_FANOUT_BUDGET_PER_RUN: "200" }));
+      const second = await runPushCron(cronEnv({ PUSH_FANOUT_BUDGET_PER_RUN: "200", BULK_OP_BUDGET: "900" }));
       expect(second.events).toBe(1);
       expect(mock.sent).toHaveLength(250);
       expect(new Set(mock.sent).size).toBe(250);
@@ -376,7 +376,7 @@ describe("runPushCron fan-out pagination and resume", () => {
       expect(row.fanout_attempts).toBe(1);
 
       failThird = false;
-      const second = await runPushCron(cronEnv({ PUSH_FANOUT_BUDGET_PER_RUN: "200" }));
+      const second = await runPushCron(cronEnv({ PUSH_FANOUT_BUDGET_PER_RUN: "200", BULK_OP_BUDGET: "900" }));
       expect(second.events).toBe(1);
       expect(mock.sent).toEqual([subId(1), subId(2), subId(3), subId(3), subId(4), subId(5)]);
       row = await eventRow("content:pack-1:today");
@@ -484,7 +484,7 @@ describe("runPushCron fan-out pagination and resume", () => {
     await seedStudents(120);
     // Budget pinned above the 50-send page: the default (25) would stop
     // mid-page and this test is about the page-boundary re-check.
-    const env = cronEnv({ PUSH_FANOUT_BUDGET_PER_RUN: "200" }) as any;
+    const env = cronEnv({ PUSH_FANOUT_BUDGET_PER_RUN: "200", BULK_OP_BUDGET: "900" }) as any;
     await queueExamPublished(env,
       { examId: "e-close", title: "ENT final", cohortId: "batch-10", availableFrom: null });
     // Exam first in the queue, a content event behind it: dropping the
@@ -536,7 +536,7 @@ describe("runPushCron fan-out pagination and resume", () => {
 
   it("stops announcing an exam dropped mid-fan-out, and a later edit cannot revive it", async () => {
     await seedStudents(120);
-    const env = cronEnv({ PUSH_FANOUT_BUDGET_PER_RUN: "200" });
+    const env = cronEnv({ PUSH_FANOUT_BUDGET_PER_RUN: "200", BULK_OP_BUDGET: "900" });
     await queueExamPublished(env,
       { examId: "e-drop", title: "ENT final", cohortId: "batch-10", availableFrom: null });
     // The admin closes/deletes the exam while the first page is sending:

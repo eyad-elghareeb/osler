@@ -36,6 +36,31 @@ export interface UsageEvent extends Usage {
 
 export const USAGE_EVENT_NAME = "osler-usage";
 
+export interface ParsedUsage { input: number; output: number; cachedInput: number; costUsd: number }
+const MAX_USAGE_TOKENS = 4_000_000;
+const MAX_USAGE_USD = 100;
+/** Shape-validate a usage frame. Parseable-but-corrupt headers ({}, null,
+ *  negative, Infinity via 1e999, string numbers) used to record as zero —
+ *  or poison counters — instead of falling back to the priced estimate. */
+export function parseUsageEvent(value: unknown): ParsedUsage | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const v = value as Record<string, unknown>;
+  const num = (x: unknown, max: number) =>
+    typeof x === "number" && Number.isFinite(x) && x >= 0 && x <= max ? x : null;
+  const input = num(v.input, MAX_USAGE_TOKENS);
+  const output = num(v.output, MAX_USAGE_TOKENS);
+  const costUsd = num(v.costUsd, MAX_USAGE_USD);
+  const cachedInput = v.cachedInput === undefined ? 0 : num(v.cachedInput, MAX_USAGE_TOKENS);
+  if (input === null || output === null || costUsd === null || cachedInput === null) return null;
+  if (cachedInput > input) return null;
+  if (input + output === 0 && costUsd === 0) return null;
+  return { input, output, cachedInput, costUsd };
+}
+export function parseUsageHeader(header: string | null): ParsedUsage | null {
+  if (!header) return null;
+  try { return parseUsageEvent(JSON.parse(header)); } catch { return null; }
+}
+
 /** The bytes the AI worker appends to a streamed answer. */
 export function usageEventFrame(event: UsageEvent): string {
   return `event: ${USAGE_EVENT_NAME}\ndata: ${JSON.stringify(event)}\n\n`;
@@ -105,7 +130,7 @@ export class UsageRelay {
       if (data) {
         try {
           const parsed = JSON.parse(data) as UsageEvent;
-          if (parsed && typeof parsed === "object") this.usage = parsed;
+          if (parseUsageEvent(parsed)) this.usage = parsed;
         } catch {
           // A malformed usage line costs an undercounted call, nothing else.
         }

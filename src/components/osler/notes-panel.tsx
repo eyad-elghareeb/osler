@@ -334,7 +334,7 @@ export function NotesPanel({
   //   Ctrl/⌘+Enter → done editing (flush + back to list)
   // Folder rename/create inputs swallow Escape themselves (commit on Enter,
   // cancel on Escape) — the panel must not close underneath them.
-  const modalRef = useModalFocus<HTMLDivElement>(open && variant === "sidebar" && useFullscreen, {
+  const modalRef = useModalFocus<HTMLDivElement>(open && mounted && variant === "sidebar" && useFullscreen, {
     initialFocus: "container",
     restoreFocus: !open,
   });
@@ -346,7 +346,7 @@ export function NotesPanel({
     if (view === "editor") backToList();
     else onClose?.();
     return true;
-  }, modalRef);
+  }, modalRef, 1);
   React.useEffect(() => {
     if (!open) return;
     const handler = (e: KeyboardEvent) => {

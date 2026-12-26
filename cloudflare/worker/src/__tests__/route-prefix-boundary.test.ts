@@ -62,6 +62,7 @@ function aiCtx(path: string): AiRouteCtx {
     sumDailyCounters: async () => 0,
     sumDailyCountersByDay: async () => new Map(),
     sumDailyCountersByDayStrict: async () => new Map(),
+    sumDailyCountersStrict: async () => 0,
     auditLog: async () => undefined,
     waitUntil: () => undefined,
     readConfig: async () => ({}),

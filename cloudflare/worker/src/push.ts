@@ -37,6 +37,7 @@
 
 import type { Env } from "./env";
 import { now } from "./core";
+import { workerOpBudget } from "./worker-plan";
 
 export interface PushSubscriptionRow {
   id: string;
@@ -64,6 +65,7 @@ export interface PushEnv {
    *  queue for the next run (the cursor makes that lossless).
    *  Defaults to 25 (free-plan safe); clamped to 0..1000. */
   PUSH_FANOUT_BUDGET_PER_RUN?: string;
+  BULK_OP_BUDGET?: string | number;
 }
 
 export function pushConfigured(env: PushEnv): boolean {
@@ -407,15 +409,22 @@ const FANOUT_MAX_ATTEMPTS = 24;
 /** Preference rows read per page when scanning for due reminders. */
 const REMINDER_SCAN_PAGE = 500;
 
-function fanoutBudget(env: PushEnv): number {
+/** Sends per run AND the subrequest ceiling for the whole run. The send
+ *  budget alone undercounted: 25 single-recipient reminders cost ~129
+ *  subrequests (claim+page+send+save+done each) against a ~50 free wall.
+ *  The ceiling comes from the plan (40 free / 900 paid), never from the
+ *  send count — raising sends on free must not raise the wall. */
+function fanoutBudget(env: PushEnv): { sends: number; ceiling: number } {
+  let sends = 25;
   if (env.PUSH_FANOUT_BUDGET_PER_RUN !== undefined && env.PUSH_FANOUT_BUDGET_PER_RUN !== "") {
     const parsed = Number(env.PUSH_FANOUT_BUDGET_PER_RUN);
-    if (Number.isFinite(parsed)) return Math.max(0, Math.min(1000, Math.floor(parsed)));
+    if (Number.isFinite(parsed)) sends = Math.max(0, Math.min(1000, Math.floor(parsed)));
   }
-  // Free-plan safe default: ~50 subrequests/invocation shared with other
-  // cron work; sends plus D1 overhead must fit with cursor-save headroom.
-  return 25;
+  return { sends, ceiling: workerOpBudget(env) };
 }
+
+interface PushLedger { used: number; ceiling: number }
+const remaining = (l: PushLedger) => l.ceiling - l.used;
 
 interface PendingEvent {
   event_key: string;
@@ -440,10 +449,15 @@ interface PendingEvent {
  *  instead of stopping at the first 500. Only students with at
  *  least one subscribed device queue, so subscribing later in the
  *  same hour still gets that day's reminder. */
-async function queueDueReminders(env: PushEnv): Promise<number> {
+async function queueDueReminders(env: PushEnv, ledger: PushLedger, sends: number): Promise<number> {
   let queued = 0;
   let cursor = "";
   for (;;) {
+    // Queue at most what this run could send, and always leave the
+    // fan-out reserve (pending + one claim gate) untouched.
+    if (queued >= sends) break;
+    if (remaining(ledger) < 1 + Math.ceil(Math.min(500, sends - queued) / 90) + 8) break;
+    ledger.used += 1;
     const prefs = await env.DB.prepare(
       `SELECT p.user_id, p.reminder_time, p.timezone, p.due_count FROM push_preferences p
        WHERE p.review_enabled = 1 AND p.reminder_time IS NOT NULL AND p.due_count > 0
@@ -492,7 +506,10 @@ async function queueDueReminders(env: PushEnv): Promise<number> {
         "INSERT OR IGNORE INTO push_events (event_key, kind, title, body, navigate, user_id, created_at) VALUES (?, 'review', ?, ?, '/flashcards/', ?, ?)",
       ).bind(`review:${pref.user_id}:${localDay}`, "Reviews due", String(pref.due_count), pref.user_id, now()));
     }
+    inserts.splice(Math.max(0, sends - queued));
     for (let i = 0; i < inserts.length; i += 90) {
+      if (remaining(ledger) < 1 + 8) break;
+      ledger.used += 1;
       const chunk = inserts.slice(i, i + 90);
       const results = await env.DB.batch(chunk).catch((err) => { console.warn("push reminder batch failed", err); return null; });
       if (results) {
@@ -501,6 +518,8 @@ async function queueDueReminders(env: PushEnv): Promise<number> {
         // Batch is transactional: one failure would lose the whole chunk's
         // reminders for the day. Fall back to per-row inserts.
         for (const stmt of chunk) {
+          if (remaining(ledger) < 1 + 8) break;
+          ledger.used += 1;
           const r = await stmt.run().catch(() => null);
           if (!r) break;
           if (Number((r as any).meta?.changes ?? 0) > 0) queued += 1;
@@ -588,17 +607,18 @@ export async function runPushCron(
   // not sent. An event a fan-out is actively progressing (fresh
   // lease) is exempt — a large cohort legitimately takes several
   // hourly runs to reach — but an abandoned lease ages out too.
+  const { sends, ceiling } = fanoutBudget(env);
+  const ledger: PushLedger = { used: 2, ceiling };
   await env.DB.prepare(
     "UPDATE push_events SET sent_at = ?, claimed_at = NULL, claim_token = NULL WHERE sent_at IS NULL AND created_at < ? AND (claimed_at IS NULL OR claimed_at < ?)",
   ).bind(stamp, stamp - 48 * 3600 * 1000, stamp - 48 * 3600 * 1000).run().catch(() => {});
   await env.DB.prepare("DELETE FROM push_events WHERE sent_at IS NOT NULL AND sent_at < ?")
     .bind(stamp - 30 * 24 * 3600 * 1000).run().catch(() => {});
   if (!gateOpen) return { events: 0, reminders: 0 };
-
-  const reminders = await queueDueReminders(env);
-  let budget = fanoutBudget(env);
+  let budget = sends;
+  if (budget <= 0) return { events: 0, reminders: 0 };
+  const reminders = await queueDueReminders(env, ledger, sends);
   let events = 0;
-  if (budget <= 0) return { events: 0, reminders };
   // Only as many pending rows as this run could touch, plus slack for
   // claim failures/dropped events — reading 250 rows hourly against a
   // 25-send budget was pure rows-read waste.
@@ -612,6 +632,8 @@ export async function runPushCron(
   let keyset: { createdAt: number; eventKey: string } | null = null;
   let runStopped = false;
   for (let pass = 0; pass < 4 && budget > 0 && !runStopped; pass += 1) {
+  if (remaining(ledger) < 7) break;
+  ledger.used += 1;
   const pending: { results?: Array<PendingEvent & { created_at: number }> } | null = await env.DB.prepare(
     `SELECT event_key, kind, title, body, navigate, cohort_id, user_id, fanout_cursor, fanout_attempts, created_at
      FROM push_events
@@ -626,6 +648,10 @@ export async function runPushCron(
   for (const event of pendingRows) {
     keyset = { createdAt: Number(event.created_at) || 0, eventKey: event.event_key };
     if (budget <= 0) break;
+    // Never claim work whose progress cannot be saved and finished:
+    // claim + recipient page + one send + gone/save/done reserve.
+    if (remaining(ledger) < 6) { runStopped = true; break; }
+    ledger.used += 1;
     // Lease, do not claim-as-sent: sent_at is stamped only after
     // the last page, so a dead invocation loses nobody.
     const token = crypto.randomUUID();
@@ -655,14 +681,18 @@ export async function runPushCron(
       // First page skips the live check: the claim just verified
       // sent_at/token moments ago. Later pages keep it.
       if (!firstPage) {
+        ledger.used += 1;
         const live = await env.DB.prepare(
           "SELECT 1 AS ok FROM push_events WHERE event_key = ? AND claim_token = ? AND sent_at IS NULL",
         ).bind(event.event_key, token).first().catch(() => undefined);
         if (live === undefined) { stopped = true; break; }
         if (!live) { dropped = true; break; }
       }
+      const wasFirstPage = firstPage;
       firstPage = false;
-      const limit = Math.min(FANOUT_PAGE, budget);
+      const limit = Math.min(FANOUT_PAGE, budget, remaining(ledger) - (wasFirstPage ? 1 : 2) - 3);
+      if (limit < 1) break;
+      ledger.used += 1;
       const page = await recipientPage(env, event, cursor, limit);
       if (page === null) break; // query failed: release below, retry next run
       if (page.length === 0) { completed = true; break; }
@@ -671,6 +701,7 @@ export async function runPushCron(
         const copy = event.kind === "review"
           ? pushCopy(sub.language, "review", event.body)
           : pushCopy(sub.language, event.kind === "exam" ? "exam" : "content", event.body);
+        ledger.used += 1;
         const result = await sendPush(env, sub, { title: copy.title, body: copy.body, navigate: event.navigate });
         budget -= 1;
         if (result === "gone") goneIds.push(sub.id);
@@ -693,6 +724,7 @@ export async function runPushCron(
         cursor = sub.id;
       }
       if (goneIds.length) {
+        ledger.used += 1;
         await env.DB.batch(goneIds.map((id) =>
           env.DB.prepare("DELETE FROM push_subscriptions WHERE id = ?").bind(id),
         )).catch(() => {});
@@ -701,6 +733,7 @@ export async function runPushCron(
       // Conditioned on our token: if the lease was lost mid-page,
       // another run owns the event now and we must not clobber
       // its cursor.
+      ledger.used += 1;
       const saved = await env.DB.prepare(
         "UPDATE push_events SET fanout_cursor = ?, fanout_attempts = ?, claimed_at = ? WHERE event_key = ? AND claim_token = ? AND sent_at IS NULL",
       ).bind(cursor, attempts, now(), event.event_key, token).run().catch(() => null);
@@ -709,6 +742,7 @@ export async function runPushCron(
     }
 
     if (completed) {
+      ledger.used += 1;
       const done = await env.DB.prepare(
         "UPDATE push_events SET sent_at = ?, claimed_at = NULL, claim_token = NULL, fanout_cursor = ?, fanout_attempts = 0 WHERE event_key = ? AND claim_token = ? AND sent_at IS NULL",
       ).bind(now(), cursor, event.event_key, token).run().catch(() => null);
@@ -719,6 +753,7 @@ export async function runPushCron(
       // cursor immediately instead of waiting out the lease. A
       // dropped event needs no release — the drop already cleared
       // the claim, and the run continues with the next event.
+      ledger.used += 1;
       await env.DB.prepare(
         "UPDATE push_events SET claimed_at = NULL, claim_token = NULL WHERE event_key = ? AND claim_token = ? AND sent_at IS NULL",
       ).bind(event.event_key, token).run().catch(() => {});

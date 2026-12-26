@@ -23,6 +23,7 @@ export type EscapeHandler = (event: KeyboardEvent) => boolean | void;
 interface Layer {
   handler: EscapeHandler;
   element: () => HTMLElement | null;
+  priority: number;
 }
 
 const layers: Layer[] = [];
@@ -57,12 +58,32 @@ export function hasForeignAriaModal(self?: HTMLElement | null): boolean {
   );
 }
 
+/** Any aria-modal dialog other than `self` is above it for keyboard
+ *  purposes — registered layers included. (hasForeignAriaModal is the
+ *  Escape-arbitration question; this is the "may my shortcuts run" one.) */
+export function hasModalAbove(self?: HTMLElement | null): boolean {
+  if (typeof document === "undefined") return false;
+  return Array.from(document.querySelectorAll<HTMLElement>(MODAL_SELECTOR)).some(
+    (d) => d !== self && d.getAttribute("data-state") !== "closed" && !(self && d.contains(self)),
+  );
+}
+
 function onKeyDown(event: KeyboardEvent) {
   if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.repeat) return;
   if (!layers.length) return;
   if (hasForeignAriaModal()) return;
-  for (let i = layers.length - 1; i >= 0; i--) {
-    const result = layers[i].handler(event);
+  // Radix Select/Dropdown/Popover are non-modal poppers: Escape belongs
+  // to the open popper, not the panel under it. Same for a native select.
+  const target = event.target as HTMLElement | null;
+  if (target?.closest?.('[data-radix-popper-content-wrapper], [role="listbox"], [role="menu"]')) return;
+  if (target?.tagName === "SELECT") return;
+  // Priority first (embedded notes must peel before their host window,
+  // whose effect registers after the child's), then LIFO.
+  const ordered = [...layers].sort((a, b) => b.priority - a.priority);
+  for (const layer of ordered) {
+    let result: boolean | void;
+    try { result = layer.handler(event); }
+    catch { event.preventDefault(); return; }
     if (result !== false) {
       // Consumed: preventDefault only, never stopPropagation — target
       // handlers (folder rename cancel, Radix autofocus) still see it.
@@ -99,6 +120,7 @@ export function useEscapeLayer(
   active: boolean,
   handler: EscapeHandler,
   elementRef?: React.RefObject<HTMLElement | null>,
+  priority = 0,
 ) {
   const handlerRef = React.useRef(handler);
   handlerRef.current = handler;
@@ -107,6 +129,7 @@ export function useEscapeLayer(
     return registerEscapeLayer({
       handler: (event) => handlerRef.current(event),
       element: () => elementRef?.current ?? null,
+      priority,
     });
   }, [active]);
 }

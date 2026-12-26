@@ -1,6 +1,6 @@
 "use client";
 
-import { hasForeignAriaModal, useEscapeLayer } from "@/lib/osler/escape-stack";
+import { hasModalAbove, useEscapeLayer } from "@/lib/osler/escape-stack";
 import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import * as React from "react";
 import { m as Motion } from "framer-motion";
@@ -136,7 +136,7 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
       // A stacked modal (exit/finish confirm) owns the keyboard: without
       // this, Enter on its focused button was preventDefaulted into "="
       // here and Escape closed the calculator under the dialog.
-      if (hasForeignAriaModal(ref.current)) return;
+      if (hasModalAbove(ref.current)) return;
       if (isTextInput(e.target)) return;
       // Never hijack browser shortcuts (Ctrl/Cmd+C/V, Alt combos).
       if (e.ctrlKey || e.metaKey || e.altKey) return;

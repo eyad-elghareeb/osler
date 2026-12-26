@@ -54,7 +54,7 @@ function stubDb(opts: StubDbOpts = {}) {
             onTokenInsert?.(args[5]);
             onTokenRow?.(args);
           }
-          return {};
+          return { meta: { changes: 1 } };
         },
       }),
     }),

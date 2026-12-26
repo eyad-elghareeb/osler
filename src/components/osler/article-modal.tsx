@@ -1,6 +1,6 @@
 "use client";
 
-import { hasForeignAriaModal, useEscapeLayer } from "@/lib/osler/escape-stack";
+import { hasModalAbove, useEscapeLayer } from "@/lib/osler/escape-stack";
 import { useModalFocus } from "@/lib/osler/use-modal-focus";
 import * as React from "react";
 import dynamic from "next/dynamic";
@@ -257,7 +257,7 @@ export function FloatingArticleModal({
     if (!articleId) return;
     const handler = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "d") {
-        if (hasForeignAriaModal(modalRef.current)) return;
+        if (hasModalAbove(modalRef.current)) return;
         e.preventDefault();
         toggleBookmark();
       }
