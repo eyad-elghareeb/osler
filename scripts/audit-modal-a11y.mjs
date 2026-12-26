@@ -89,6 +89,7 @@ function jsxElements(sourceFile) {
 let dialogs = 0;
 let modals = 0;
 let panels = 0;
+let conditional = 0;
 
 for (const root of ROOTS) {
   for (const file of files(join(ROOT, root))) {
@@ -98,7 +99,8 @@ for (const root of ROOTS) {
 
     for (const element of jsxElements(sourceFile)) {
       const role = attr(element, "role");
-      if (!role || attributeText(role, src) !== "dialog") continue;
+      const roleText = role ? attributeText(role, src) : "";
+      if (!role || !(roleText === "dialog" || roleText.includes('"dialog"'))) continue;
       dialogs++;
 
       const ariaModal = attr(element, "aria-modal");
@@ -109,8 +111,13 @@ for (const root of ROOTS) {
       const optedOut = window.includes(OPT_OUT);
 
       const { line } = sourceFile.getLineAndCharacterOfPosition(element.getStart());
+      // Conditional modality: fullscreen phone = modal, desktop dock =
+      // non-modal, declared in one expression. Both branches must be
+      // explicit literals; the scrim rule still applies to the false arm.
+      const isConditional = modality != null && /\btrue\b/.test(modality) && /\bfalse\b/.test(modality);
+      if (isConditional) conditional++;
       if (modality === "true") modals++;
-      else if (modality === "false" || optedOut) {
+      else if (modality === "false" || isConditional || optedOut) {
         panels++;
         // Second rule, learned from a real defect: a dialog that declares
         // `aria-modal="false"` is telling assistive tech the page behind is
@@ -149,5 +156,5 @@ if (failures.length) {
   process.exit(1);
 }
 console.log(
-  `ok: ${dialogs} dialog(s) declare their modality (${modals} modal, ${panels} deliberately non-modal)`,
+  `ok: ${dialogs} dialog(s) declare their modality (${modals} modal, ${conditional} conditional phone-modal/desktop-dock, ${panels - conditional} deliberately non-modal)`,
 );

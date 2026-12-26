@@ -214,7 +214,8 @@ export const AI_MODEL_CATALOG: readonly AiCatalogModel[] = [
  *  catalog maximum so an unpriced call never records as free. */
 export function estimateCostMicros(modelIds: string[], inputTokens: number, outputTokens: number): number {
   const known = modelIds.map((id) => catalogModel(id)).filter(Boolean) as AiCatalogModel[];
-  const pool = known.length ? known : [...AI_MODEL_CATALOG];
+  // An unknown fallback could be the one that runs: price it at catalog max.
+  const pool = known.length && known.length === modelIds.length ? known : [...known, ...AI_MODEL_CATALOG];
   const priceIn = Math.max(...pool.map((m) => m.priceIn));
   const priceOut = Math.max(...pool.map((m) => m.priceOut));
   return Math.max(1, Math.ceil(inputTokens * priceIn + outputTokens * priceOut));
@@ -325,6 +326,18 @@ export interface CapUse {
 }
 
 export type CapReason = "instance_day" | "instance_month" | "student_day";
+
+/** Cap use with THIS request priced in. Caps used to judge past spend
+ *  only, so one expensive call just under a cap crossed it entirely and
+ *  was discovered by the next request. Micros arithmetic, no float drift. */
+export function projectCapUse(use: CapUse, estMicros: number): CapUse {
+  const est = estMicros / 1_000_000;
+  return {
+    instanceUsdToday: use.instanceUsdToday + est,
+    instanceUsdThisMonth: use.instanceUsdThisMonth + est,
+    studentUsdToday: use.studentUsdToday + est,
+  };
+}
 
 /** Whether the next call would cross a cap. Instance-funded calls only: a
  *  student spending their own money is not spending the instance's, so no cap

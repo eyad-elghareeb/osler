@@ -1,5 +1,7 @@
 "use client";
 
+import { useEscapeLayer } from "@/lib/osler/escape-stack";
+import { useModalFocus } from "@/lib/osler/use-modal-focus";
 import * as React from "react";
 import { m as Motion, AnimatePresence } from "framer-motion";
 import {
@@ -150,6 +152,15 @@ export function AiAssistant({
   const isPhone = platform.isPhone;
   // Disable swipe while the inner settings panel is open so the user
   // doesn't lose their API-key form mid-edit.
+  const modalRef = useModalFocus<HTMLDivElement>(isOverlay && !!open && isPhone, {
+    initialFocus: "container",
+    restoreFocus: !open,
+  });
+  useEscapeLayer(isOverlay && !!open, () => {
+    if (showSettings) setShowSettings(false);
+    else onClose?.();
+    return true;
+  }, modalRef);
   const dismissProps = useSwipeBackDismiss({
     onDismiss: () => onClose?.(),
     direction: isPhone ? "vertical" : "horizontal",
@@ -710,6 +721,11 @@ export function AiAssistant({
       <AnimatePresence>
         {open && (
           <Motion.div
+            ref={modalRef}
+            role="dialog"
+            aria-modal={isPhone ? true : false}
+            aria-label={t("ai.title")}
+            tabIndex={-1}
             initial={isPhone ? { y: "100%", opacity: 0 } : { x: rtl ? -360 : 360, opacity: 0 }}
             animate={isPhone ? { y: 0, opacity: 1 } : { x: 0, opacity: 1 }}
             exit={isPhone ? { y: "100%", opacity: 0 } : { x: rtl ? -360 : 360, opacity: 0 }}

@@ -55,7 +55,7 @@ for (const needle of ["button:not([disabled])", "a[href]", "[tabindex]:not([tabi
 // The trap is only useful where it is actually wired up. Every hand-rolled
 // modal in the app has to show one of the mechanisms: the shared hook, its own
 // focus move, or a documented reason it does not trap.
-const MECHANISMS = ["useModalFocus", ".focus(", "modal-a11y-ok"];
+const MECHANISMS = ["useModalFocus", ".focus(", "modal-a11y-ok", "DialogPrimitive", "SheetPrimitive"];
 const modalFiles = [];
 for (const root of ["src/components/osler", "src/app"]) {
   const stack = [join(ROOT, root)];
@@ -66,7 +66,7 @@ for (const root of ["src/components/osler", "src/app"]) {
       if (entry.isDirectory()) stack.push(full);
       else if (entry.name.endsWith(".tsx")) {
         const text = readFileSync(full, "utf8");
-        if (!/aria-modal="true"/.test(text)) continue;
+        if (!/aria-modal="true"|aria-modal=\{[^}]*\btrue\b/.test(text)) continue;
         modalFiles.push(relative(ROOT, full));
         if (!MECHANISMS.some((needle) => text.includes(needle))) {
           failures.push(`${relative(ROOT, full)} declares a modal dialog but never moves focus or traps it`);

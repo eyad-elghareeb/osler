@@ -54,6 +54,8 @@ function ctxFor(opts: {
     }),
     mcpHost: {} as any,
   } as AiRouteCtx;
+  ctx.readDailyCounterStrict = ctx.readDailyCounter;
+  ctx.sumDailyCountersByDayStrict = ctx.sumDailyCountersByDay;
   return { ctx, reads };
 }
 

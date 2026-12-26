@@ -134,11 +134,22 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
     // the legacy column is then the only cohort there is. Any other failure
     // propagates — a broken read must not demote a token to invalid.
     if (!/no such (table|column)/i.test(String(error))) throw error;
-    try {
-      row = await lookup(false);
-    } catch (error2) {
-      if (!/no such table: account_deletion_intents/i.test(String(error2))) throw error2;
-      row = await lookup(false, false);
+    // Drop only the piece that is missing: a missing deletion table must
+    // not cost the membership cohort (legacy column may be a stale batch).
+    if (/no such table: account_deletion_intents/i.test(String(error))) {
+      try {
+        row = await lookup(true, false);
+      } catch (error2) {
+        if (!/no such (table|column)/i.test(String(error2))) throw error2;
+        row = await lookup(false, false);
+      }
+    } else {
+      try {
+        row = await lookup(false);
+      } catch (error2) {
+        if (!/no such table: account_deletion_intents/i.test(String(error2))) throw error2;
+        row = await lookup(false, false);
+      }
     }
   }
   if (!row) return null;

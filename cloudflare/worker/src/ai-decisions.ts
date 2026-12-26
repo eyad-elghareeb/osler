@@ -47,6 +47,7 @@ import {
   fromMicroUsd,
   overAllowance,
   overCap,
+  projectCapUse,
   targetsFromModels,
   type AiSettings,
   type Funding,
@@ -69,6 +70,8 @@ export interface DecisionsCtx {
   readDailyCounter: AiRouteCtx["readDailyCounter"];
   sumDailyCounters: AiRouteCtx["sumDailyCounters"];
   sumDailyCountersByDay: AiRouteCtx["sumDailyCountersByDay"];
+  readDailyCounterStrict: AiRouteCtx["readDailyCounterStrict"];
+  sumDailyCountersByDayStrict: AiRouteCtx["sumDailyCountersByDayStrict"];
   bumpDailyCounter: AiRouteCtx["bumpDailyCounter"];
   bumpDailyCounters?: AiRouteCtx["bumpDailyCounters"];
   waitUntil: AiRouteCtx["waitUntil"];
@@ -140,15 +143,21 @@ export async function handleDecisionsGrading(ctx: DecisionsCtx): Promise<Respons
     const access = await planAccessFor(env, userId);
     const baseAllowance = allowanceFor(funding, feature, settings);
     const allowance = access?.plan && baseAllowance ? allowanceForPlan(baseAllowance, access) : baseAllowance;
+    const estInput = estimateDecisionsTokens(ctx.body);
+    const estMicros = estimateCostMicros(targets.map((t) => t.model), estInput, 0);
     if (allowance) {
-      const [tokensToday, microsToday] = await Promise.all([
-        ctx.readDailyCounter(env, `ai_tokens_inst:${userId}`),
-        ctx.readDailyCounter(env, `ai_cost_micros_inst:${userId}`),
-      ]);
-      // Price this request too, as chat does: the rubric + answer body is
-      // the input the provider bills, at zero output tokens.
-      const projected = tokensToday + estimateDecisionsTokens(ctx.body);
-      const verdict = overAllowance({ tokensToday: projected, usdToday: fromMicroUsd(microsToday) }, allowance);
+      let tokensToday: number, microsToday: number;
+      try {
+        [tokensToday, microsToday] = await Promise.all([
+          ctx.readDailyCounterStrict(env, `ai_tokens_inst:${userId}`),
+          ctx.readDailyCounterStrict(env, `ai_cost_micros_inst:${userId}`),
+        ]);
+      } catch {
+        return unavailable(ctx, "AI budget is temporarily unavailable");
+      }
+      const projected = tokensToday + estInput;
+      const verdict = overAllowance(
+        { tokensToday: projected, usdToday: fromMicroUsd(microsToday + estMicros) }, allowance);
       if (verdict.over) {
         return ctx.json(
           {
@@ -164,9 +173,11 @@ export async function handleDecisionsGrading(ctx: DecisionsCtx): Promise<Respons
         );
       }
     }
-    const spend = await readSpend(ctx, env, userId);
+    let spend;
+    try { spend = await readSpend(ctx, env, userId, { strict: true }); }
+    catch { return unavailable(ctx, "AI budget is temporarily unavailable"); }
     const caps = access?.plan ? { ...settings.caps, studentUsdPerDay: null } : settings.caps;
-    const capVerdict = overCap(funding, spend, caps);
+    const capVerdict = overCap(funding, projectCapUse(spend, estMicros), caps);
     if (capVerdict.over) {
       return ctx.json(
         {

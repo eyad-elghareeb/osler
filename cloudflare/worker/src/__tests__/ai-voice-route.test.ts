@@ -115,6 +115,10 @@ function harness(options: {
     mcpHost: {} as any,
   };
 
+  ctx.readDailyCounterStrict = ctx.readDailyCounter;
+
+  ctx.sumDailyCountersByDayStrict = ctx.sumDailyCountersByDay;
+
   return { ctx, ledger, upstream, providers, prepared };
 }
 

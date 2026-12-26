@@ -2823,6 +2823,7 @@ export const en = {
     /* Article modal */
     "article.searchPlaceholder": "Search articles\u2026",
     "article.toggleList": "Toggle article list",
+    "article.reader": "Article reader",
     "article.bookmarkAdd": "Bookmark article",
     "article.bookmarkRemove": "Remove bookmark",
     "article.notFound": "Article not found.",

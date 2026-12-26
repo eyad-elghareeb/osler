@@ -1,5 +1,7 @@
 "use client";
 
+import { useEscapeLayer } from "@/lib/osler/escape-stack";
+import { useModalFocus } from "@/lib/osler/use-modal-focus";
 import * as React from "react";
 import { m as Motion, AnimatePresence } from "framer-motion";
 import { FlaskConical, X, Search } from "lucide-react";
@@ -114,6 +116,11 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
   // unaffected.
   const isOverlay = open !== undefined;
   const isPhone = platform.isPhone;
+  const modalRef = useModalFocus<HTMLDivElement>(isOverlay && !!open && isPhone, {
+    initialFocus: "container",
+    restoreFocus: !open,
+  });
+  useEscapeLayer(isOverlay && !!open, () => { onClose(); return true; }, modalRef);
   const dismissProps = useSwipeBackDismiss({
     onDismiss: () => onClose(),
     direction: isPhone ? "vertical" : "horizontal",
@@ -263,6 +270,11 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
       <AnimatePresence>
         {open && (
           <Motion.div
+            ref={modalRef}
+            role="dialog"
+            aria-modal={isPhone ? true : false}
+            aria-label={t("lab.title")}
+            tabIndex={-1}
             initial={isPhone ? { y: "100%", opacity: 0 } : { x: rtl ? -360 : 360, opacity: 0 }}
             animate={isPhone ? { y: 0, opacity: 1 } : { x: 0, opacity: 1 }}
             exit={isPhone ? { y: "100%", opacity: 0 } : { x: rtl ? -360 : 360, opacity: 0 }}

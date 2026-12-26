@@ -6,6 +6,7 @@
  * on Pointer Events so it works with mouse, touch and Apple Pencil.
  */
 
+import { useEscapeLayer } from "@/lib/osler/escape-stack";
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { Maximize2, Minimize2, X } from "lucide-react";
@@ -198,17 +199,9 @@ export function UwWindow({
   const { t } = useI18n();
   const { rect, maximized, toggleMaximize, handleProps, headerProps, zIndex } = win;
 
-  React.useEffect(() => {
-    if (!onClose) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || !win.focused) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      onClose();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose, win.focused]);
+  // Focused window answers Escape through the shared stack; embedded
+  // panels (notes editor tier) register later and peel first.
+  useEscapeLayer(win.focused && !!onClose, () => { onClose?.(); return true; });
   return createPortal(
     <div
       className={cn("uw-win", maximized && "uw-win--maximized", className)}

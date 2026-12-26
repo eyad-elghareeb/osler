@@ -108,6 +108,10 @@ function harness(opts: {
     readConfig: async () => config,
   };
 
+  ctx.readDailyCounterStrict = ctx.readDailyCounter;
+
+  ctx.sumDailyCountersByDayStrict = ctx.sumDailyCountersByDay;
+
   return { ctx, ledger, calls };
 }
 
@@ -174,7 +178,7 @@ describe("POST /v1/ai/chat: the instance ceiling", () => {
   });
 
   it("counts what it spends, so the next call sees it", async () => {
-    const { ctx, ledger } = harness({ config: { ai: { providers: ["deepseek"], features: { explain: { enabled: true, model: "deepseek/deepseek-flash" } }, defaultAllowance: { tokensPerDay: 100_000, usdPerDay: 5 }, caps: { instanceUsdPerDay: 0.0001, instanceUsdPerMonth: 40, studentUsdPerDay: 0.25 } } } });
+    const { ctx, ledger } = harness({ config: { ai: { providers: ["deepseek"], features: { explain: { enabled: true, model: "deepseek/deepseek-flash" } }, defaultAllowance: { tokensPerDay: 100_000, usdPerDay: 5 }, caps: { instanceUsdPerDay: 0.01, instanceUsdPerMonth: 40, studentUsdPerDay: 0.25 } } } });
     const first = await handleAiRoutes(ctx);
     expect(first!.status).toBe(200);
     // The harness's waitUntil is a no-op, so the write is awaited by the relay
