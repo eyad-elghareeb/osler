@@ -363,9 +363,21 @@ export async function syncExamPublished(
  *  No pushConfigured gate: dropping needs no VAPID keys, and a
  *  close that lands while keys are absent must still cancel it. */
 export async function dropExamPublished(env: PushEnv, examId: string): Promise<void> {
-  await env.DB.prepare(
-    "UPDATE push_events SET sent_at = ?, claimed_at = NULL, claim_token = NULL WHERE event_key = ? AND sent_at IS NULL",
-  ).bind(now(), `exam:${examId}`).run().catch(() => {});
+  await dropExamsPublished(env, [examId]);
+}
+
+/** The same drop for a batch of exams (the window sweep closing
+ *  several at once): one statement per 90 ids — the IN() chunk the
+ *  rest of the worker uses, safely under D1's bind limit — instead
+ *  of one statement per exam. An empty batch sends nothing, so an
+ *  idle sweep stays at zero push statements. */
+export async function dropExamsPublished(env: PushEnv, examIds: string[]): Promise<void> {
+  for (let i = 0; i < examIds.length; i += 90) {
+    const chunk = examIds.slice(i, i + 90);
+    await env.DB.prepare(
+      `UPDATE push_events SET sent_at = ?, claimed_at = NULL, claim_token = NULL WHERE sent_at IS NULL AND event_key IN (${chunk.map(() => "?").join(",")})`,
+    ).bind(now(), ...chunk.map((id) => `exam:${id}`)).run().catch(() => {});
+  }
 }
 
 export function pushCopy(language: string | null | undefined, kind: "content" | "exam" | "review" | "test", detail: string): { title: string; body: string } {
