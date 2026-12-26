@@ -2090,6 +2090,7 @@ export const en = {
     "library.epub.startOver": "Start from the beginning",
     "library.epub.by": "by {name}",
     "library.resume.inProgress": "In progress",
+    "library.continue.title": "Continue where you left off",
     "library.resume.continue": "Continue reading",
     "library.resume.continueAria": "Continue reading {title}",
     "library.htmlArtifact": "Interactive Tool",

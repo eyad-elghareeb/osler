@@ -44,7 +44,7 @@ import {
   type Article,
 } from "@/lib/osler/articles";
 import { contentFileUrl } from "@/lib/osler/content-url";
-import { articleBookmarks, epubPositions, storage } from "@/lib/osler/storage";
+import { articleBookmarks, epubPositions, libraryRecent, storage } from "@/lib/osler/storage";
 import { NextActionStrip } from "@/components/osler/next-action-strip";
 import {
   LINE_HEIGHTS,
@@ -432,6 +432,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
   }, [initialPackUid, tree, forwardPdfToShelf]);
 
   const openArticleByFile = React.useCallback((filePath: string) => {
+    libraryRecent.record(filePath);
     setActiveFile(filePath);
     setSidebarOpen(false);
     // The address bar is the share target: a reload must reopen the same
@@ -734,31 +735,50 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
     ]
       .filter(Boolean)
       .join(" · ") || resumeBook?.article.specialty;
-  const resumeStrip = resumeBook ? (
-    <NextActionStrip
-      icon={BookOpen}
-      eyebrow={t("library.resume.inProgress")}
-      title={resumeBook.article.title}
-      // With a percent the meta rides beside the bar; a legacy record has
-      // no bar, so the meta is the description line instead.
-      description={resumeBook.percent === undefined ? resumeMeta : undefined}
-      descriptionClassName="text-2xs"
-      progress={
-        resumeBook.percent !== undefined
-          ? {
-              value: resumeBook.percent,
-              label: t("library.epub.progress", { n: resumeBook.percent }),
-              detail: resumeMeta,
-            }
-          : undefined
-      }
-      actionLabel={t("library.resume.continue")}
-      actionAriaLabel={t("library.resume.continueAria", { title: resumeBook.article.title })}
-      actionIcon={BookOpen}
-      onAction={() => openArticleByFile(resumeBook.article.file)}
-    />
+  const continueItems = React.useMemo(() => {
+    void positionsTick;
+    const byFile = new Map(visibleArticles.map((a) => [a.file, a]));
+    const items: Array<{ article: ArticleMeta; percent?: number; at: number }> = [];
+    if (resumeBook) items.push({ article: resumeBook.article, percent: resumeBook.percent, at: resumeBook.at });
+    for (const entry of libraryRecent.list()) {
+      if (items.length >= 3) break;
+      const article = byFile.get(entry.file);
+      if (!article || entry.file === activeFile) continue;
+      if (items.some((item) => item.article.file === entry.file)) continue;
+      items.push({ article, at: entry.at });
+    }
+    return items;
+  }, [visibleArticles, activeFile, positionsTick, resumeBook]);
+  const resumeStrip = continueItems.length > 0 ? (
+    <section aria-label={t("library.continue.title")} className="space-y-2">
+      <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
+        {t("library.continue.title")}
+      </h2>
+      {continueItems.map((item) => (
+        <NextActionStrip
+          key={item.article.file}
+          icon={BookOpen}
+          eyebrow={t("library.resume.inProgress")}
+          title={item.article.title}
+          description={item.percent === undefined ? item.article.specialty : undefined}
+          descriptionClassName="text-2xs"
+          progress={
+            item.percent !== undefined
+              ? {
+                  value: item.percent,
+                  label: t("library.epub.progress", { n: item.percent }),
+                  detail: resumeMeta,
+                }
+              : undefined
+          }
+          actionLabel={t("library.resume.continue")}
+          actionAriaLabel={t("library.resume.continueAria", { title: item.article.title })}
+          actionIcon={BookOpen}
+          onAction={() => openArticleByFile(item.article.file)}
+        />
+      ))}
+    </section>
   ) : null;
-
   const notesPanel = (
     <NotesPanel open={notesOpen} boundaryOpen={notesOpen} onClose={() => setNotesOpen(false)} variant="sidebar" />
   );
