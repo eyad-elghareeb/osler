@@ -1854,7 +1854,7 @@ function parseAuditDetail(raw: unknown): unknown {
       const body = await readJson(request);
       const destination = normalizedUploadRelPath(body.destination);
       const rawPaths = Array.isArray(body.paths) ? body.paths : null;
-      if (!destination || !(destination.split("/")[0] in CATEGORY_TYPE_MAP) || !rawPaths || rawPaths.length > 1000) {
+      if (!destination || !(Object.hasOwn(CATEGORY_TYPE_MAP, destination.split("/")[0])) || !rawPaths || rawPaths.length > 1000) {
         return json({ error: "destination and up to 1000 paths required" }, 400, origin, log);
       }
       const paths: string[] = [];
@@ -1868,39 +1868,76 @@ function parseAuditDetail(raw: unknown): unknown {
       // Group candidates by parent folder and list each parent once per
       // keyspace (immediate children only, via delimiter): a 1,000-file
       // folder is a handful of lists, not 2,000 heads, and a huge category
-      // root no longer truncates the check for a five-file drop. The list
-      // budget keeps one request inside the free-plan subrequest cap; past
-      // it the answer is honestly `truncated` and the client blocks saving.
-      const parents = [...new Set(paths.map((p) => p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : ""))];
+      // root no longer truncates the check for a five-file drop. Ancestor
+      // folders are listed too, so a file/folder collision (candidate
+      // `cardio` beside existing `cardio/heart.json`, or candidate
+      // `cardio/heart.json` where a file `cardio` sits) is reported
+      // instead of creating a shadow node. In a semester scope the
+      // batch-wide bucket is listed as well: semester readers see
+      // batch-wide content, so a semester upload must be asked before it
+      // shadows it. The list budget keeps one request inside the free-plan
+      // subrequest cap; past it the answer is honestly `truncated` and
+      // the client blocks saving (and chunks by parent to stay under it).
+      const parentSet = new Set<string>();
+      for (const path of paths) {
+        const parts = path.split("/");
+        for (let i = 0; i < parts.length; i += 1) parentSet.add(parts.slice(0, i).join("/"));
+      }
+      const parents = [...parentSet];
       const wanted = new Map<string, string>();
       for (const p of paths) wanted.set(p.toLowerCase(), p);
       const found: Record<"content-staging" | "content-files", Set<string>> = {
         "content-staging": new Set(),
         "content-files": new Set(),
       };
+      const buckets = env.CONTENT_SHARED && env.CONTENT_SHARED !== env.CONTENT
+        ? [env.CONTENT, env.CONTENT_SHARED]
+        : [env.CONTENT];
       let listOps = 0;
       let truncated = false;
-      for (const scope of ["content-staging", "content-files"] as const) {
-        for (const parent of parents) {
-          const prefix = `${scope}/${destination}/${parent ? `${parent}/` : ""}`;
+      const tasks: Array<{ bucket: typeof env.CONTENT; scope: "content-staging" | "content-files"; parent: string }> = [];
+      for (const bucket of buckets) {
+        for (const scope of ["content-staging", "content-files"] as const) {
+          for (const parent of parents) tasks.push({ bucket, scope, parent });
+        }
+      }
+      let taskCursor = 0;
+      const workers = Array.from({ length: Math.min(8, tasks.length) }, async () => {
+        while (taskCursor < tasks.length) {
+          const task = tasks[taskCursor];
+          taskCursor += 1;
+          const prefix = `${task.scope}/${destination}/${task.parent ? `${task.parent}/` : ""}`;
           let cursor: string | undefined;
           do {
             if (listOps >= 40) { truncated = true; break; }
             listOps += 1;
-            const listed: any = await env.CONTENT.list({ prefix, limit: 1000, cursor, delimiter: "/" });
+            const listed: any = await task.bucket.list({ prefix, limit: 1000, cursor, delimiter: "/" });
             for (const object of listed.objects || []) {
               const key = String(object.key || "");
               if (!key.startsWith(prefix)) continue;
-              const rel = `${parent ? `${parent}/` : ""}${key.slice(prefix.length)}`;
+              const rel = `${task.parent ? `${task.parent}/` : ""}${key.slice(prefix.length)}`;
               const candidate = wanted.get(rel.normalize("NFC").toLowerCase());
-              if (candidate) found[scope].add(candidate);
+              if (candidate) found[task.scope].add(candidate);
+              // An existing file that is an ancestor of a candidate blocks
+              // the whole subtree under it.
+              for (const path of paths) {
+                if (path.toLowerCase().startsWith(`${rel.normalize("NFC").toLowerCase()}/`)) {
+                  found[task.scope].add(path);
+                }
+              }
+            }
+            for (const delimited of listed.delimitedPrefixes || []) {
+              const key = String(delimited || "");
+              if (!key.startsWith(prefix)) continue;
+              const rel = `${task.parent ? `${task.parent}/` : ""}${key.slice(prefix.length).replace(/\/$/, "")}`;
+              const candidate = wanted.get(rel.normalize("NFC").toLowerCase());
+              if (candidate) found[task.scope].add(candidate);
             }
             cursor = listed.truncated ? listed.cursor : undefined;
           } while (cursor);
-          if (truncated) break;
         }
-        if (truncated) break;
-      }
+      });
+      await Promise.all(workers);
       return json({
         ok: true,
         staged: [...found["content-staging"]],
@@ -2044,7 +2081,7 @@ function parseAuditDetail(raw: unknown): unknown {
           errors,
         });
       }
-      const report = dryRunContent(facts, (cat) => cat in CATEGORY_TYPE_MAP);
+      const report = dryRunContent(facts, (cat) => Object.hasOwn(CATEGORY_TYPE_MAP, cat));
       await auditLog(env, session.user.id, "content_dry_run", null, { checked: keys.length, publishable: report.counts.publishable, blocked: report.counts.blocked }, log);
       return json({
         ok: true,
@@ -2101,7 +2138,7 @@ function parseAuditDetail(raw: unknown): unknown {
       }
       const outcome = await publishStagedBatch(env.CONTENT, head, {
         maxPerRun: maxKeys,
-        isCategory: (cat) => cat in CATEGORY_TYPE_MAP,
+        isCategory: (cat) => Object.hasOwn(CATEGORY_TYPE_MAP, cat),
         contentTypeFor: (rel) => guessImageContentType(rel),
         onError: (key, e) => console.error("publish-batch copy failed:", key, e),
       });
@@ -2250,7 +2287,7 @@ function parseAuditDetail(raw: unknown): unknown {
       const pubReserve = opReserve(pubLedger.cap);
       const outcome = await publishStagedBatch(env.CONTENT, keys, {
         maxPerRun: Math.min(MAX_PUBLISH_PER_RUN, Math.max(1, Math.floor((pubLedger.cap - pubReserve - 12) / 3))),
-        isCategory: (cat) => cat in CATEGORY_TYPE_MAP,
+        isCategory: (cat) => Object.hasOwn(CATEGORY_TYPE_MAP, cat),
         contentTypeFor: (rel) => guessImageContentType(rel),
         onError: (key, e) => console.error("publish-staged copy failed:", key, e),
       });
@@ -2381,7 +2418,7 @@ function parseAuditDetail(raw: unknown): unknown {
       const prefix = typeof body.prefix === "string" ? body.prefix.trim().replace(/^\/+|\/+$/g, "") : "";
       if (!prefix || prefix.includes("..") || prefix.includes("\\")) return json({ error: "Invalid prefix" }, 400, origin, log);
       const cat = prefix.split("/")[0];
-      if (!cat || !(cat in CATEGORY_TYPE_MAP)) return json({ error: "Invalid prefix" }, 400, origin, log);
+      if (!cat || !(Object.hasOwn(CATEGORY_TYPE_MAP, cat))) return json({ error: "Invalid prefix" }, 400, origin, log);
       // Each delete is one subrequest; the invocation ledger caps the run
       // (free-safe by default) and the caller re-invokes until complete —
       // already-deleted keys vanish from the list, so resuming is
@@ -2451,7 +2488,7 @@ function parseAuditDetail(raw: unknown): unknown {
       if (to.startsWith(from + "/")) return json({ error: "Cannot move a folder inside itself" }, 400, origin, log);
       if (from.includes("..") || from.includes("\\") || to.includes("..") || to.includes("\\")) return json({ error: "Invalid key" }, 400, origin, log);
       const cat = from.split("/")[0];
-      if (!cat || !(cat in CATEGORY_TYPE_MAP)) return json({ error: "Invalid prefix" }, 400, origin, log);
+      if (!cat || !(Object.hasOwn(CATEGORY_TYPE_MAP, cat))) return json({ error: "Invalid prefix" }, 400, origin, log);
       const toCat = to.split("/")[0];
       if (toCat !== cat) return json({ error: "Cannot move across categories" }, 400, origin, log);
       // The destination grows by every source relative path appended to it, so
@@ -2815,7 +2852,7 @@ function parseAuditDetail(raw: unknown): unknown {
         }
       }
       if (!cat) return json({ error: "category required" }, 400, origin, log);
-      if (cat !== "all" && !(cat in CATEGORY_TYPE_MAP)) return json({ error: "Invalid category" }, 400, origin, log);
+      if (cat !== "all" && !(Object.hasOwn(CATEGORY_TYPE_MAP, cat))) return json({ error: "Invalid category" }, 400, origin, log);
       if (cat.includes("..") || cat.includes("\\")) return json({ error: "Invalid category" }, 400, origin, log);
       // One ledger shared across categories: later categories draw from what
       // is left (converging via the per-file cache) instead of each spending
@@ -3911,7 +3948,7 @@ function parseAuditDetail(raw: unknown): unknown {
         if (staleKey && staleKey.startsWith("content-files/")) {
           const rel = staleKey.slice("content-files/".length);
           const cat = rel.split("/")[0];
-          if (cat && cat in CATEGORY_TYPE_MAP) {
+          if (cat && Object.hasOwn(CATEGORY_TYPE_MAP, cat)) {
             try { await updateManifestIncremental(env, cat, [rel]); } catch (e) { try { await regenerateManifestForCategory(env, cat); } catch {} }
           }
         }
@@ -3932,7 +3969,7 @@ function parseAuditDetail(raw: unknown): unknown {
         if (pubKey && pubKey.startsWith("content-files/")) {
           const rel = pubKey.slice("content-files/".length);
           const cat = rel.split("/")[0];
-          if (cat && cat in CATEGORY_TYPE_MAP) {
+          if (cat && Object.hasOwn(CATEGORY_TYPE_MAP, cat)) {
             try { await updateManifestIncremental(env, cat, [rel]); } catch (e) { try { await regenerateManifestForCategory(env, cat); } catch {} }
           }
         }

@@ -743,9 +743,13 @@ export function ResultsView({
                 <p className="text-sm text-muted-foreground">
                   {t(repeatsEmpty === "clean"
                     ? "qbank.results.repeatedClean"
-                    : repeatsEmpty === "untagged"
-                      ? "qbank.results.repeatedUntagged"
-                      : "qbank.results.repeatedNone")}
+                    : repeatsEmpty === "unanswered"
+                      ? "qbank.results.repeatedUnanswered"
+                      : repeatsEmpty === "untagged"
+                        ? "qbank.results.repeatedUntagged"
+                        : repeatsEmpty === "below"
+                          ? "qbank.results.repeatedBelow"
+                          : "qbank.results.repeatedNone")}
                 </p>
               ) : (
                 <>

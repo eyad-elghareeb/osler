@@ -476,6 +476,10 @@ export function UploadDialog({
   const [checkNonce, setCheckNonce] = React.useState(0);
   const [checkedSignature, setCheckedSignature] = React.useState("");
   const [pendingPublish, setPendingPublish] = React.useState<string[]>([]);
+  // Category whose student index still needs rebuilding after a publish
+  // landed. Kept as its own retryable state so a manifest failure is never
+  // a dead end with an empty queue.
+  const [manifestPending, setManifestPending] = React.useState<string | null>(null);
   const checkCacheRef = React.useRef(new Map<string, { staged: Set<string>; published: Set<string>; truncated: boolean }>());
   const [progress, setProgress] = React.useState<{ name: string; fraction: number } | null>(null);
 
@@ -486,6 +490,11 @@ export function UploadDialog({
       setCheckState("idle");
       setCheckedSignature("");
       setPendingPublish([]);
+      setManifestPending(null);
+      // A cached duplicate answer is only valid inside one open: the next
+      // open must re-check, or a file created since would be overwritten
+      // with no decision.
+      checkCacheRef.current.clear();
       setExisting({ staged: new Set(), published: new Set() });
       return;
     }
@@ -535,8 +544,15 @@ export function UploadDialog({
     });
   }, [items, resolved]);
   const saveCount = resolved.filter((entry) => entry.save).length;
-  const totalBytes = items.reduce((sum, item) => sum + item.dropped.file.size, 0);
-  const overCap = items.length > MAX_UPLOAD_FILES || totalBytes > MAX_UPLOAD_BYTES_TOTAL;
+  // The cap counts what will actually be saved: unchecking rows must be
+  // able to bring a drop under it.
+  const includedItems = items.filter((item) => item.include);
+  const totalBytes = includedItems.reduce((sum, item) => sum + item.dropped.file.size, 0);
+  const overCap = includedItems.length > MAX_UPLOAD_FILES || totalBytes > MAX_UPLOAD_BYTES_TOTAL;
+  // While landed keys await publish (or the index awaits rebuild), the
+  // destination and mode are locked: retrying under a different category
+  // would split one folder across two homes and regen the wrong index.
+  const destinationLocked = pendingPublish.length > 0 || manifestPending !== null;
 
   // Duplicate discovery happens before a byte is saved. The server is asked
   // about the exact candidate paths only (including keep-both final names,
@@ -572,7 +588,44 @@ export function UploadDialog({
     let alive = true;
     setCheckState("checking");
     const timer = setTimeout(() => {
-      adminApi.checkUploadDuplicates(destination, candidatePaths)
+      // Chunk by parent folder: the server lists each parent in two
+      // keyspaces under a 40-list budget, so one request covers ~16
+      // parents; a folder spread over more subfolders is several requests
+      // merged here instead of a permanent "truncated" block. Path count
+      // per request stays under the server's 1,000 cap too (keep-both
+      // final names double the candidate list).
+      const byParent = new Map<string, string[]>();
+      for (const path of candidatePaths) {
+        const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+        const group = byParent.get(parent) ?? [];
+        group.push(path);
+        byParent.set(parent, group);
+      }
+      const chunks: string[][] = [];
+      let chunk: string[] = [];
+      let chunkParents = 0;
+      for (const group of byParent.values()) {
+        if (chunk.length > 0 && (chunkParents >= 16 || chunk.length + group.length > 900)) {
+          chunks.push(chunk);
+          chunk = [];
+          chunkParents = 0;
+        }
+        chunk.push(...group);
+        chunkParents += 1;
+      }
+      if (chunk.length > 0) chunks.push(chunk);
+      (async () => {
+        const staged = new Set<string>();
+        const published = new Set<string>();
+        let truncated = false;
+        for (const paths of chunks) {
+          const res = await adminApi.checkUploadDuplicates(destination, paths);
+          for (const path of res.staged) staged.add(path);
+          for (const path of res.published) published.add(path);
+          truncated = truncated || res.truncated;
+        }
+        return { staged: [...staged], published: [...published], truncated };
+      })()
         .then((res) => {
           if (!alive) return;
           const value = {
@@ -602,20 +655,43 @@ export function UploadDialog({
     !overCap &&
     (mode === "draft" || canPublish) &&
     ((uploadPlanReady(resolved) && checkReady) ||
-      (mode === "publish" && pendingPublish.length > 0 && saveCount === 0 && !resolved.some((entry) => entry.blocked)));
+      (mode === "publish" && pendingPublish.length > 0 && saveCount === 0 && !resolved.some((entry) => entry.blocked)) ||
+      (manifestPending !== null && saveCount === 0 && pendingPublish.length === 0));
 
-  async function publishLanded(keys: string[]): Promise<{ published: number; remainingKeys: string[]; manifestStale: boolean }> {
+  async function rebuildManifest(manifestCategory: string): Promise<boolean> {
+    // One regen pass is budget-bounded on the free plan and can report
+    // partial; loop until it converges instead of publishing into a stale
+    // index. The category route answers details[cat].status, not a
+    // top-level partial flag.
+    for (let pass = 0; pass < 24; pass += 1) {
+      const regen = await adminApi.regenerateManifest(manifestCategory);
+      const status = regen.details?.[manifestCategory]?.status;
+      const partial = status ? status !== "complete" : regen.partial === true || regen.listingTruncated === true;
+      if (!partial) return true;
+    }
+    return false;
+  }
+
+  async function publishLanded(keys: string[]): Promise<{ published: number; remainingKeys: string[]; manifestStale: boolean; manifestCategory: string }> {
     let pending = [...new Set(keys)];
     let published = 0;
+    let skipped = 0;
+    // The manifest category comes from the keys themselves, never from the
+    // dialog's current destination controls.
+    const manifestCategory = pending[0]?.replace(/^content-staging\//, "").split("/")[0] ?? category;
     // No fixed run cap: each run is server-bounded, and the loop ends when
-    // nothing is pending or a run makes no progress. Manifest regeneration
-    // is deferred across batches and done once at the end — a 1,000-file
-    // publish used to rebuild the whole category manifest ~72 times.
+    // nothing is pending or a run makes no progress. Only the head slice is
+    // sent per run (the server processes a bounded batch), so a 1,000-file
+    // publish does not re-upload the whole pending list ~167 times.
+    // Manifest regeneration is deferred across batches and done once at
+    // the end.
     while (pending.length > 0) {
       const before = pending.length;
-      const dstToStaged = new Map(pending.map((key) => [key.replace(/^content-staging\//, "content-files/"), key]));
-      const res = await adminApi.publishStaged(pending, { deferManifest: true });
+      const slice = pending.slice(0, 14);
+      const dstToStaged = new Map(slice.map((key) => [key.replace(/^content-staging\//, "content-files/"), key]));
+      const res = await adminApi.publishStaged(slice, { deferManifest: true });
       published += res.published.length;
+      skipped += (res.skippedKeys ?? []).length;
       const finished = new Set<string>();
       for (const dst of res.published) {
         const staged = dstToStaged.get(dst);
@@ -629,10 +705,11 @@ export function UploadDialog({
       if (pending.length >= before) break;
     }
     let manifestStale = false;
-    if (published > 0) {
+    // Skipped keys mean an earlier attempt already moved them; if that
+    // attempt died before regen, this retry must still rebuild the index.
+    if (published > 0 || skipped > 0) {
       try {
-        const regen = await adminApi.regenerateManifest(category);
-        manifestStale = regen.partial === true || regen.listingTruncated === true;
+        manifestStale = !(await rebuildManifest(manifestCategory));
       } catch {
         manifestStale = true;
       }
@@ -640,7 +717,7 @@ export function UploadDialog({
       invalidateContentVersion();
       clearSearchIndex();
     }
-    return { published, remainingKeys: pending, manifestStale };
+    return { published, remainingKeys: pending, manifestStale, manifestCategory };
   }
 
   async function handleUpload() {
@@ -655,22 +732,27 @@ export function UploadDialog({
     // per file in series, and a folder of videos should not open unbounded
     // multipart uploads either.
     let cursor = 0;
+    let finishedCount = 0;
     const workers = Array.from({ length: Math.min(4, Math.max(1, toSave.length)) }, async () => {
       while (cursor < toSave.length) {
         const entry = toSave[cursor];
         cursor += 1;
         const item = byId.get(entry.id)!;
         const dropped = { ...item.dropped, relativePath: entry.finalPath! };
-        setProgress({ name: item.dropped.file.name, fraction: 0 });
         try {
-          landedById.set(entry.id, await uploadStagedFile(dropped, destination, (fraction) =>
-            setProgress({ name: item.dropped.file.name, fraction })));
+          landedById.set(entry.id, await uploadStagedFile(dropped, destination, () => undefined));
         } catch (err) {
           failedIds.add(entry.id);
           toast({
             title: t("admin.content.browser.uploadFailed", { name: item.dropped.file.name }),
             description: errText(err),
             variant: "destructive",
+          });
+        } finally {
+          finishedCount += 1;
+          setProgress({
+            name: item.dropped.file.name,
+            fraction: toSave.length > 0 ? finishedCount / toSave.length : 1,
           });
         }
       }
@@ -681,7 +763,31 @@ export function UploadDialog({
 
     let published = false;
     let complete = failedIds.size === 0;
-    let remainingPublish: string[] = [];
+    // Pending keys survive any path that does not publish them.
+    let remainingPublish: string[] = [...pendingPublish];
+    let nextManifestPending = manifestPending;
+    if (manifestPending !== null && landed.length === 0 && pendingPublish.length === 0 && failedIds.size === 0) {
+      try {
+        const rebuilt = await rebuildManifest(manifestPending);
+        nextManifestPending = rebuilt ? null : manifestPending;
+        published = rebuilt;
+        complete = rebuilt;
+        if (rebuilt) {
+          clearContentCache();
+          invalidateContentVersion();
+          clearSearchIndex();
+          haptic("success");
+          toast({ title: t("admin.content.upload.published", { n: 0 }) });
+        } else {
+          haptic("error");
+          toast({ title: t("admin.studio.manifestStaleWarning"), variant: "destructive" });
+        }
+      } catch (err) {
+        complete = false;
+        haptic("error");
+        toast({ title: t("admin.studio.manifestStaleWarning"), description: errText(err), variant: "destructive" });
+      }
+    } else
     if (mode === "publish" && (landed.length > 0 || pendingPublish.length > 0)) {
       const keysToPublish = [...new Set([...pendingPublish, ...landed])];
       if (failedIds.size > 0) {
@@ -698,6 +804,7 @@ export function UploadDialog({
         try {
           const result = await publishLanded(keysToPublish);
           remainingPublish = result.remainingKeys;
+          nextManifestPending = result.manifestStale ? result.manifestCategory : null;
           published = remainingPublish.length === 0 && !result.manifestStale;
           complete = published;
           if (published) {
@@ -727,16 +834,26 @@ export function UploadDialog({
       toast({ title: t("admin.content.dropzone.stagedUploaded", { n: landed.length, dest: destinationLabel }) });
     }
     setPendingPublish(remainingPublish);
+    setManifestPending(nextManifestPending);
+    if (landed.length > 0) checkCacheRef.current.clear();
     setUploading(false);
     // Only upload failures stay queued; landed-but-unpublished keys live in
     // pendingPublish, so retry never re-uploads what landed and never loses
     // what did not. The parent closes the dialog only on `complete`.
     setItems((prev) => prev.filter((item) => failedIds.has(item.id)));
-    if (landed.length > 0 || pendingPublish.length > 0) {
+    if (landed.length > 0 || pendingPublish.length > 0 || manifestPending !== null) {
       onStagedUploaded({ destination, keys: landed, published, complete });
     }
   }
 
+  // A duplicate decision belongs to the destination it was made for:
+  // changing category/subpath clears every decision so the new
+  // destination's duplicates are asked about afresh.
+  const clearDecisions = React.useCallback(() => {
+    setItems((prev) => prev.some((item) => item.decision)
+      ? prev.map((item) => ({ ...item, decision: undefined }))
+      : prev);
+  }, []);
   const patchItem = React.useCallback((id: string, patch: Partial<UploadQueueItem>) =>
     setItems((prev) => prev.map((item) => item.id === id ? { ...item, ...patch } : item)), []);
   const handlePathChange = React.useCallback((id: string, path: string) => {
@@ -786,7 +903,7 @@ export function UploadDialog({
           <DialogTitle>{t("admin.content.dropzone.title")}</DialogTitle>
         </DialogHeader>
         <div className="space-y-3 py-2">
-          <p className="text-xs text-muted-foreground">{t("admin.content.upload.stagedDesc")}</p>
+          <p className="text-xs text-muted-foreground">{t(mode === "publish" ? "admin.content.upload.publishDesc" : "admin.content.upload.stagedDesc")}</p>
 
           {canAdmin && (
             <div className="space-y-1.5 border border-border rounded-lg p-2.5 bg-card/60">
@@ -794,7 +911,7 @@ export function UploadDialog({
                 {t("admin.content.upload.destination")}
               </label>
               <div className="flex items-center gap-2">
-                <Select aria-label={t("admin.content.upload.destination")} value={category} onValueChange={setCategory} disabled={uploading}>
+                <Select aria-label={t("admin.content.upload.destination")} value={category} onValueChange={(value) => { clearDecisions(); setCategory(value); }} disabled={uploading || destinationLocked}>
                   <SelectTrigger className="w-28 h-8 shrink-0 text-xs"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {CATEGORIES.map((cat) => (
@@ -808,15 +925,16 @@ export function UploadDialog({
                   <span className="shrink-0">{mode === "publish" ? "content-files/" : "content-staging/"}</span>
                   <Input aria-label={t("admin.content.upload.destination")}
                     value={subpath}
-                    disabled={uploading}
-                    onChange={(e) => setSubpath(e.target.value)}
+                    disabled={uploading || destinationLocked}
+                    dir="ltr"
+                    onChange={(e) => { clearDecisions(); setSubpath(e.target.value); }}
                     placeholder="cardiology/…"
                     className="flex-1 h-8 font-mono text-xs"
                   />
                 </div>
               </div>
               <p className="text-2xs text-muted-foreground/80 break-all" dir="ltr">
-                {t("admin.content.upload.destinationPreview", { dest: destinationLabel })}
+                {t(mode === "publish" ? "admin.content.upload.destinationPreviewPublish" : "admin.content.upload.destinationPreview", { dest: destinationLabel })}
               </p>
             </div>
           )}
@@ -851,11 +969,9 @@ export function UploadDialog({
                   ? "admin.content.upload.preview.checkFailed"
                   : "admin.content.upload.preview.truncated")}
               </span>
-              {checkState === "failed" && (
-                <Button size="sm" variant="outline" onClick={() => setCheckNonce((n) => n + 1)}>
-                  {t("admin.content.upload.preview.retryCheck")}
-                </Button>
-              )}
+              <Button size="sm" variant="outline" onClick={() => { checkCacheRef.current.clear(); setCheckNonce((n) => n + 1); }}>
+                {t("admin.content.upload.preview.retryCheck")}
+              </Button>
             </div>
           )}
 
@@ -871,7 +987,12 @@ export function UploadDialog({
             />
           )}
 
-          {(items.length > 0 || pendingPublish.length > 0) && (
+          {manifestPending !== null && pendingPublish.length === 0 && (
+            <p className="rounded-md border border-warning/40 bg-warning-soft px-2 py-1.5 text-xs">
+              {t("admin.studio.manifestStaleWarning")}
+            </p>
+          )}
+          {(items.length > 0 || pendingPublish.length > 0 || manifestPending !== null) && (
             <fieldset className="grid gap-2 sm:grid-cols-2">
               {(["draft", "publish"] as const).map((value) => (
                 <label
@@ -887,7 +1008,7 @@ export function UploadDialog({
                     name="folder-upload-mode"
                     value={value}
                     checked={mode === value}
-                    disabled={uploading || (value === "publish" && !canPublish)}
+                    disabled={uploading || destinationLocked || (value === "publish" && !canPublish)}
                     onChange={() => { haptic("selection"); setMode(value); }}
                     className="mt-0.5 size-4 shrink-0 accent-primary"
                   />

@@ -188,10 +188,10 @@ export const FolderUploadPreview = React.memo(function FolderUploadPreview({
   const byId = React.useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
   const unresolved = items.filter((item) => item.blocked === "duplicate-undecided").length;
   const invalid = items.filter((item) => item.blocked === "invalid-path").length;
+  const collisions = items.filter((item) => item.blocked === "final-path-collision").length;
   const saving = items.filter((item) => item.save).length;
   // A 1,000-file folder must not mount 1,000 inputs and selects at once.
   const [rowLimit, setRowLimit] = React.useState(ROW_PAGE);
-  React.useEffect(() => { setRowLimit(ROW_PAGE); }, [items.length]);
 
   const budget = { left: rowLimit };
   const renderNode = (node: UploadTreeNode, depth: number): React.ReactNode => (
@@ -247,12 +247,12 @@ export const FolderUploadPreview = React.memo(function FolderUploadPreview({
           ))}
         </div>
       )}
-      {(unresolved > 0 || invalid > 0) && (
-        <p className="rounded-md border border-warning/40 bg-warning-soft px-2 py-1.5 text-xs text-foreground">
-          {unresolved > 0
-            ? t("admin.content.upload.preview.unresolved", { n: unresolved })
-            : t("admin.content.upload.preview.invalidCount", { n: invalid })}
-        </p>
+      {(unresolved > 0 || invalid > 0 || collisions > 0) && (
+        <div className="space-y-1 rounded-md border border-warning/40 bg-warning-soft px-2 py-1.5 text-xs text-foreground">
+          {unresolved > 0 && <p>{t("admin.content.upload.preview.unresolved", { n: unresolved })}</p>}
+          {invalid > 0 && <p>{t("admin.content.upload.preview.invalidCount", { n: invalid })}</p>}
+          {collisions > 0 && <p>{t("admin.content.upload.preview.collisionCount", { n: collisions })}</p>}
+        </div>
       )}
       <div className="max-h-64 min-w-0 overflow-x-hidden overflow-y-auto rounded-lg border border-border bg-background/50 p-2 osler-scroll-y">
         {renderNode(tree, 0)}

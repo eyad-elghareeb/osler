@@ -118,3 +118,16 @@ if (failures.length) {
   process.exit(1);
 }
 console.log("folder upload plan: ok");
+
+// Replace must not disable an earlier keep-both row: its final path differs.
+{
+  const rows = resolveUploadPlan([
+    { id: "a", path: "x.json", include: true },
+    { id: "b", path: "x.json", include: true, decision: "keep-both" },
+    { id: "c", path: "x.json", include: true, decision: "replace" },
+  ], { staged: new Set(), published: new Set() });
+  const byId = Object.fromEntries(rows.map((r) => [r.id, r]));
+  if (byId.a.save) throw new Error("replace should disable the plain earlier row");
+  if (!byId.b.save || byId.b.finalPath !== "x (2).json") throw new Error("keep-both row must survive a later replace");
+  if (!byId.c.save) throw new Error("replace keeper must save");
+}

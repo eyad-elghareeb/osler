@@ -26,7 +26,7 @@ const WEAK_ACCURACY_CEILING = 80;
 export function StudyPlan() {
   const { t } = useI18n();
   const { navigate } = useOslerRouter();
-  const [exam, setExam] = React.useState<{ title: string; days: number | null } | null>(null);
+  const [exam, setExam] = React.useState<{ title: string; days: number | null; closing: boolean } | null>(null);
   const [dataRev, setDataRev] = React.useState(0);
 
   // Due/weak must survive hydration and sync: opening /plan directly used to
@@ -36,12 +36,10 @@ export function StudyPlan() {
     const unsubHydrated = storage.onHydrated(bump);
     const unsubProgress = storage.subscribe(bump);
     window.addEventListener("osler-flashcard-changed", bump);
-    window.addEventListener("osler-settings-changed", bump);
     return () => {
       unsubHydrated();
       unsubProgress();
       window.removeEventListener("osler-flashcard-changed", bump);
-      window.removeEventListener("osler-settings-changed", bump);
     };
   }, []);
 
@@ -82,22 +80,28 @@ export function StudyPlan() {
         .sort((a, b) => (a.availableFrom ?? 0) - (b.availableFrom ?? 0))[0];
       // No future start: an already-open exam only creates pressure when its
       // deadline is actually close, not for a term-long practice window.
-      const closing = upcoming ? undefined : exams
+      const closing = exams
         .filter((candidate) =>
           canStartExam(candidate, now) &&
           candidate.availableUntil != null &&
           candidate.availableUntil > now &&
           candidate.availableUntil - now <= 14 * 86_400_000)
         .sort((a, b) => (a.availableUntil ?? 0) - (b.availableUntil ?? 0))[0];
-      const next = upcoming ?? closing;
+      // Whichever date bites first: an exam closing tomorrow outranks one
+      // starting in two months.
+      const next = closing && (!upcoming || (closing.availableUntil ?? Infinity) < (upcoming.availableFrom ?? Infinity))
+        ? closing
+        : upcoming;
       if (!alive) return;
       if (!next) {
         setExam(null);
         return;
       }
-      const at = upcoming ? next.availableFrom : next.availableUntil;
+      const isClosing = next === closing;
+      const at = isClosing ? next.availableUntil : next.availableFrom;
       setExam({
         title: next.title,
+        closing: isClosing,
         days: at == null ? null : Math.max(0, Math.ceil((at - now) / 86_400_000)),
       });
     };
@@ -137,7 +141,7 @@ export function StudyPlan() {
             <StatTile label={t("plan.weak")} value={plan.weak} icon={Target} color="destructive" />
             <StatTile label={t("plan.fresh")} value={plan.fresh} icon={Sparkles} color="info" />
             <StatTile
-              label={t("plan.examIn")}
+              label={t(exam?.closing ? "plan.examClosesIn" : "plan.examIn")}
               value={exam?.days == null ? "—" : t("plan.days", { n: exam.days })}
               icon={CalendarClock}
               color="primary"
@@ -162,7 +166,7 @@ export function StudyPlan() {
             )}
             {exam && (
               <p className="mt-2 text-sm font-medium">
-                {t("plan.nextExam", { title: exam.title })}
+                {t(exam.closing ? "plan.closingExam" : "plan.nextExam", { title: exam.title })}
               </p>
             )}
             {weak.length > 0 && (

@@ -29,9 +29,9 @@ const BULK_ROUTES = [
   "/v1/admin/content/upload-multipart/part",
   "/v1/admin/content/upload-multipart/complete",
   "/v1/admin/content/publish-staged",
-  // A folder upload is one request per file (up to the 1,000-file cap) plus
-  // a duplicate check per candidate set — bulk by construction.
-  "/v1/admin/content/upload-duplicates",
+  // A folder upload is one request per file (up to the 1,000-file cap) —
+  // bulk by construction.
+  "/v1/admin/content/upload-file",
   "/v1/admin/content/r2-rename-prefix",
   "/v1/mcp",
   "/v1/mcp/",
@@ -44,6 +44,9 @@ const INTERACTIVE_ROUTES = [
   "/v1/admin/content",
   "/v1/admin/content/r2-keys",
   "/v1/admin/content/objects",
+  // The duplicate check is a debounced interactive preview; keeping it on
+  // the interactive bucket caps existence-oracle probing by low-tier staff.
+  "/v1/admin/content/upload-duplicates",
   "/v1/admin/review",
   "/v1/admin/users",
   "/v1/admin/audit",

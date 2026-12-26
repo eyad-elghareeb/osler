@@ -44,6 +44,7 @@ import {
 } from "@/lib/osler/search";
 import { VIEW_PLACEHOLDER_KEY } from "@/lib/osler/search/placeholder-keys";
 import { searchQuestions, type QuestionSearch } from "@/lib/osler/search-remote";
+import { accountScopedKey } from "@/lib/osler/storage";
 import { useI18n } from "./i18n-provider";
 import type { StringKey } from "@/lib/osler/i18n";
 import { cn } from "@/lib/utils";
@@ -122,7 +123,7 @@ export function GlobalSearchPanel({
   const [recent, setRecent] = React.useState<SearchResult[]>([]);
   React.useEffect(() => {
     try {
-      const raw = readLocal("osler-search-recent");
+      const raw = readLocal(accountScopedKey("osler-search-recent"));
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) {
@@ -141,7 +142,7 @@ export function GlobalSearchPanel({
     setRecent((prev) => {
       const next = [item, ...prev.filter((r) => r.id !== item.id)].slice(0, 5);
       try {
-        writeLocal("osler-search-recent", JSON.stringify(next));
+        writeLocal(accountScopedKey("osler-search-recent"), JSON.stringify(next));
       } catch {}
       return next;
     });
@@ -156,7 +157,7 @@ export function GlobalSearchPanel({
   const clearRecent = React.useCallback(() => {
     setRecent([]);
     try {
-      removeLocal("osler-search-recent");
+      removeLocal(accountScopedKey("osler-search-recent"));
     } catch {}
   }, []);
 
@@ -260,6 +261,14 @@ export function GlobalSearchPanel({
   }, [index, query, view, kindFilter, remote, localHits]);
 
   const grouped = React.useMemo(() => groupResults(results), [results]);
+  // Browse collects only the first page; count the rest so the overflow
+  // line can say how much typing would narrow.
+  const browseHidden = React.useMemo(() => {
+    if (!index || query.trim() || !kindFilter || kindFilter === "question") return 0;
+    let total = 0;
+    for (const r of index) if (r.kind === kindFilter) total += 1;
+    return Math.max(0, total - MAX_RESULTS_PER_GROUP);
+  }, [index, query, kindFilter]);
 
   // Cap rows per group: an ultra-short query can otherwise match hundreds of
   // items and mount them all in one frame (visible hitch when the panel
@@ -269,9 +278,9 @@ export function GlobalSearchPanel({
       grouped.map((g) => ({
         ...g,
         items: g.items.slice(0, MAX_RESULTS_PER_GROUP),
-        hidden: Math.max(0, g.items.length - MAX_RESULTS_PER_GROUP),
+        hidden: Math.max(0, g.items.length - MAX_RESULTS_PER_GROUP) + (g.kind === kindFilter ? browseHidden : 0),
       })),
-    [grouped],
+    [grouped, browseHidden, kindFilter],
   );
 
   // Flat list of results for keyboard navigation (preserves group order).
@@ -279,6 +288,11 @@ export function GlobalSearchPanel({
 
   // Reset active index when the query or kind filter changes.
   React.useEffect(() => { setActiveIdx(0); }, [query, kindFilter]);
+  // Async results can replace the list under a stale index; Enter must
+  // never target a row that no longer exists.
+  React.useEffect(() => {
+    setActiveIdx((i) => Math.min(i, Math.max(0, flat.length - 1)));
+  }, [flat.length]);
 
   // True when the last active-index change came from the keyboard. Hovering
   // rows also moves the highlight (for mouse users) but must not yank the
@@ -403,7 +417,7 @@ export function GlobalSearchPanel({
           {query || kindFilter ? (
             <button
               type="button"
-              onClick={() => { setQuery(""); setKindFilter(null); }}
+              onClick={() => { setQuery(""); setKindFilter(null); inputRef.current?.focus({ preventScroll: true }); }}
               className="flex size-7 -me-1 items-center justify-center rounded-full bg-muted text-muted-foreground hover:bg-muted-foreground/20 hover:text-foreground shrink-0 transition-colors"
               aria-label={t("search.clear")}
             >
@@ -434,7 +448,7 @@ export function GlobalSearchPanel({
             key={chip.kind ?? "all"}
             type="button"
             aria-pressed={kindFilter === chip.kind}
-            onClick={() => { haptic("selection"); setKindFilter(chip.kind); }}
+            onClick={() => { haptic("selection"); setKindFilter(chip.kind); inputRef.current?.focus({ preventScroll: true }); }}
             className={cn(
               "min-h-8 rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
               kindFilter === chip.kind
