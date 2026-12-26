@@ -163,7 +163,13 @@ describe("search refresh resume progress", () => {
     expect(state.dirty).toBe(0);
     const outcome = await searchContent(env, { query: "heart failure management" });
     expect(outcome.ok).toBe(true);
-    if (outcome.ok) expect(outcome.page.total).toBe(2000);
+    // All 2,000 docs match, but search bounds its candidate pool (#650):
+    // total is the pool size as a flagged lower bound, not an exact count
+    // bought by scanning every match. doc_count above stays exact.
+    if (outcome.ok) {
+      expect(outcome.page.total).toBe(500);
+      expect(outcome.page.totalCapped).toBe(true);
+    }
     // The qid index written by the completing pass names every pack, not
     // just the tail that pass happened to read.
     const qid = await env.CONTENT.get(`content-files/${CATEGORY}/qid-index.json`);

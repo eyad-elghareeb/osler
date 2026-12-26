@@ -122,7 +122,25 @@ try {
     secondHtml.slice(0, 200),
   );
 
-  // --- 3. The synchronous subset, as the plain-text fallback.
+  // --- 3. Authored table CSS cannot cover the page or load a URL. The
+  // sanitizer allows `style` on th/td, so declaration values are judged:
+  // position/inset/z-index/url() are scrubbed, safe cell styling survives.
+  // (Moved from the worker suite, whose job never installs the root
+  // markdown dependencies this pipeline imports.)
+  const tableHtml = await renderFullMarkdown(
+    '<table><tr><td style="position:fixed;inset:0;z-index:9999;background:url(https://evil.example/pixel);background-color:#fee;text-align:center">cell</td></tr></table>',
+    "qbank",
+    "pack/",
+  );
+  check("table cell text survives", tableHtml.includes("cell"), tableHtml);
+  check("table CSS position is scrubbed", !tableHtml.includes("position"), tableHtml);
+  check("table CSS inset is scrubbed", !tableHtml.includes("inset"), tableHtml);
+  check("table CSS z-index is scrubbed", !tableHtml.includes("z-index"), tableHtml);
+  check("table CSS url() is scrubbed", !tableHtml.includes("evil.example"), tableHtml);
+  check("safe table background-color survives", tableHtml.includes("background-color"), tableHtml);
+  check("safe table text-align survives", tableHtml.includes("text-align"), tableHtml);
+
+  // --- 4. The synchronous subset, as the plain-text fallback.
   const plain = renderRichText(MARKDOWN, "ebm", "packs/revision-methods", {
     plainFallback: true,
   });
