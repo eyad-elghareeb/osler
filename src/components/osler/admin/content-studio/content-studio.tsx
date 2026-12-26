@@ -94,7 +94,6 @@ import { MoveContentDialog } from "./move-dialog";
 import { ImportBundleDialog } from "./import-dialog";
 import { PdfImportDialog } from "./pdf-import-dialog";
 import { ExportBundleDialog } from "./export-dialog";
-import type { BundlePack } from "./bundle";
 import { ContentSearchModal } from "./search-modal";
 import {
   CONTENT_TYPE_IDS,
@@ -380,7 +379,6 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   const [exportOpen, setExportOpen] = React.useState(false);
   /** Nodes the export dialog will bundle (set by whichever entry opened it). */
   const [exportNodes, setExportNodes] = React.useState<ContentTreeNode[]>([]);
-  const [importPreload, setImportPreload] = React.useState<BundlePack[] | null>(null);
   const [uploadPreload, setUploadPreload] = React.useState<{ files: DroppedFile[]; destination: string } | null>(null);
   const openExportDialog = React.useCallback((nodes: ContentTreeNode | ContentTreeNode[]) => {
     haptic("selection");
@@ -1626,18 +1624,26 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
       <UploadDialog
         open={uploadOpen}
         onClose={() => { setUploadOpen(false); setUploadPreload(null); }}
-        onStagedUploaded={() => { setUploadOpen(false); setUploadPreload(null); loadUnified(); }}
-        canAdmin={capabilities.manageUsers}
-        canPublish={capabilities.publishDirect}
+        onStagedUploaded={({ complete }) => {
+          // A partial upload/publish keeps the dialog open with its failures
+          // and unpublished keys queued for retry; only a complete save
+          // closes it. The tree refreshes either way.
+          if (complete) {
+            setUploadOpen(false);
+            setUploadPreload(null);
+          }
+          loadUnified();
+        }}
+        canAdmin={capabilities.manageContent}
+        canPublish={canBulkStorage}
         initialFiles={uploadPreload?.files}
         initialDestination={uploadPreload?.destination}
       />
       <ImportBundleDialog
         open={importOpen}
-        onClose={() => { setImportOpen(false); setImportPreload(null); }}
+        onClose={() => setImportOpen(false)}
         preview={actions.previewBundleImport}
         runImport={actions.importBundleContent}
-        initialPacks={importPreload}
       />
       <PdfImportDialog
         open={pdfImportOpen}

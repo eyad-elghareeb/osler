@@ -125,7 +125,14 @@ export function GlobalSearchPanel({
       const raw = readLocal("osler-search-recent");
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) setRecent(parsed.slice(0, 5));
+        if (Array.isArray(parsed)) {
+          // Recents saved before PDFs had their own kind still say
+          // "article" — reclassify by file so the icon/filter agree.
+          setRecent(parsed.slice(0, 5).map((r: SearchResult) =>
+            r.kind === "article" && r.payload?.type === "article" && /\.pdf$/i.test(r.payload.file)
+              ? { ...r, kind: "pdf" as const }
+              : r));
+        }
       }
     } catch {}
   }, []);
@@ -177,7 +184,9 @@ export function GlobalSearchPanel({
   // allowed to turn a failure into an empty list.
   React.useEffect(() => {
     const q = query.trim();
-    if (q.length < 2) {
+    // Articles/PDFs filter: the Worker question search cannot contribute,
+    // so do not spend the request (or flash its notices) at all.
+    if (q.length < 2 || (kindFilter !== null && kindFilter !== "question")) {
       setRemote({ state: "idle" });
       return;
     }
@@ -194,7 +203,7 @@ export function GlobalSearchPanel({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query, remoteNonce]);
+  }, [query, remoteNonce, kindFilter]);
 
   // Buffered keystrokes keep arriving until the input owns focus; mirror
   // them in. Once focused the shell stops buffering, so this never fights
@@ -217,13 +226,30 @@ export function GlobalSearchPanel({
     if (autoFocus) inputRef.current?.focus({ preventScroll: true });
   }, [autoFocus]);
 
+  // The index scan depends only on the query: switching a quick-filter
+  // chip re-filters the cached hits instead of rescanning thousands of rows.
+  const localHits = React.useMemo(() => {
+    if (!index || !query.trim()) return [];
+    return searchAll(index, query);
+  }, [index, query]);
+
   const results = React.useMemo(() => {
-    const local = index
-      ? (query.trim() ? searchAll(index, query) : kindFilter ? index : [])
-      : [];
+    // Empty-query browse of one kind: cap while collecting so grouping
+    // never walks thousands of rows to render eight.
+    const browse: SearchResult[] = [];
+    if (index && !query.trim() && kindFilter && kindFilter !== "question") {
+      for (const r of index) {
+        if (r.kind !== kindFilter) continue;
+        browse.push(r);
+        if (browse.length >= MAX_RESULTS_PER_GROUP) break;
+      }
+    }
+    const local = query.trim() ? localHits : browse;
     // Server hits and local hits are one list by the time anything is grouped:
     // the student does not care which half answered.
-    const questions = remote.state === "ok" ? remote.result.items : [];
+    const questions = remote.state === "ok" && (kindFilter === null || kindFilter === "question")
+      ? remote.result.items
+      : [];
     const base = [...questions, ...local];
     // Browse chips filter by content kind directly — typing a translated
     // label into the query matched only the nav row, never the content.
@@ -231,7 +257,7 @@ export function GlobalSearchPanel({
     // A browse chip is an explicit kind choice — sub-view filters would drop
     // that kind on pages like Library and make the chip appear broken.
     return kindFilter ? scoped : filterByView(scoped, view);
-  }, [index, query, view, kindFilter, remote]);
+  }, [index, query, view, kindFilter, remote, localHits]);
 
   const grouped = React.useMemo(() => groupResults(results), [results]);
 
@@ -321,18 +347,18 @@ export function GlobalSearchPanel({
           {retryButton(() => setIndexNonce((n) => n + 1))}
         </div>
       )}
-      {remote.state === "failed" && (
+      {(kindFilter === null || kindFilter === "question") && remote.state === "failed" && (
         <div className="mx-2 mb-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive flex items-center gap-2">
           <span className="flex-1">{t("search.questionsFailed")}</span>
           {retryButton(() => setRemoteNonce((n) => n + 1))}
         </div>
       )}
-      {!indexFailed && remote.state === "ok" && !remote.result.built && query.trim().length >= 2 && (
+      {!indexFailed && (kindFilter === null || kindFilter === "question") && remote.state === "ok" && !remote.result.built && query.trim().length >= 2 && (
         <div className="mx-2 mb-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
           {t("search.questionsNotSetUp")}
         </div>
       )}
-      {remote.state === "ok" && remote.result.corrected.length > 0 && (
+      {(kindFilter === null || kindFilter === "question") && remote.state === "ok" && remote.result.corrected.length > 0 && (
         <div className="mx-2 mb-2 text-xs text-muted-foreground">
           {t("search.showingFor", { term: remote.result.corrected.join(", ") })}
         </div>
@@ -399,7 +425,11 @@ export function GlobalSearchPanel({
           { kind: "question", label: t("search.group.questions") },
           { kind: "article", label: t("search.group.articles") },
           { kind: "pdf", label: t("search.group.pdfs") },
-        ] as const).map((chip) => (
+        ] as Array<{ kind: SearchKind | null; label: string }>).concat(
+          kindFilter && !["question", "article", "pdf"].includes(kindFilter)
+            ? [{ kind: kindFilter, label: t(SEARCH_GROUP_LABEL_KEY[kindFilter]) }]
+            : [],
+        ).map((chip) => (
           <button
             key={chip.kind ?? "all"}
             type="button"
@@ -501,6 +531,7 @@ export function GlobalSearchPanel({
                 {([
                   { kind: "qbank", icon: ListChecks, label: t("nav.qbank") },
                   { kind: "article", icon: BookOpen, label: t("nav.library") },
+                  { kind: "pdf", icon: FileText, label: t("search.group.pdfs") },
                   { kind: "flashcard", icon: Layers, label: t("nav.flashcards") },
                   { kind: "video", icon: VideoIcon, label: t("nav.videos") },
                 ] as const).map((cat) => {
@@ -531,7 +562,9 @@ export function GlobalSearchPanel({
                 claim the topic is absent when we could not look. */}
             {!indexFailed && remote.state !== "failed" ? (
               <div className="px-3 py-8 text-center text-sm text-muted-foreground">
-                {query ? t("search.noResults", { query }) : t("search.noResultsEmpty")}
+                {kindFilter === "question" && query.trim().length < 2
+                  ? t("search.questionsPrompt")
+                  : query ? t("search.noResults", { query }) : t("search.noResultsEmpty")}
               </div>
             ) : (
               <div className="pb-6" />

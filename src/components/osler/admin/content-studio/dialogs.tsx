@@ -71,10 +71,16 @@ import { CATEGORIES, folderPathOf, isDraftsFolder } from "./types";
 import { parseContentPrefix } from "./folder-prefix";
 import { FolderUploadPreview } from "./folder-upload-preview";
 import {
+  initialUploadPath,
+  normalizeUploadPath,
+  normalizeUploadSubpath,
   resolveUploadPlan,
   uploadPlanReady,
   type DuplicateDecision,
 } from "./upload-plan";
+import { clearContentCache } from "@/lib/osler/content";
+import { invalidateContentVersion } from "@/lib/osler/content-version";
+import { clearSearchIndex } from "@/lib/osler/search";
 import { cn } from "@/lib/utils";
 import type { DialogState } from "./use-content-actions";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
@@ -411,13 +417,20 @@ function isHiddenUploadPath(path: string): boolean {
   );
 }
 
-function queueItem(dropped: DroppedFile): UploadQueueItem {
-  const path = dropped.relativePath ?? dropped.file.name;
+function uploadPathFlags(dropped: DroppedFile, path: string): { hidden: boolean; invalidJson: boolean } {
   const hidden = isHiddenUploadPath(path);
   let invalidJson = false;
   if (/\.json$/i.test(path) && dropped.body !== undefined) {
     try { JSON.parse(dropped.body); } catch { invalidJson = true; }
   }
+  return { hidden, invalidJson };
+}
+
+function queueItem(dropped: DroppedFile, destination: string): UploadQueueItem {
+  // Fold a dropped folder's matching first segment exactly once, here, so
+  // the preview path is the exact key that will be written and checked.
+  const path = initialUploadPath(dropped.relativePath ?? dropped.file.name, destination);
+  const { hidden, invalidJson } = uploadPathFlags(dropped, path);
   return {
     id: `${path}:${dropped.file.size}:${dropped.file.lastModified}:${Math.random().toString(36).slice(2)}`,
     dropped,
@@ -427,6 +440,9 @@ function queueItem(dropped: DroppedFile): UploadQueueItem {
     invalidJson,
   };
 }
+
+const MAX_UPLOAD_FILES = 1000;
+const MAX_UPLOAD_BYTES_TOTAL = 2 * 1024 * 1024 * 1024;
 
 export function UploadDialog({
   open,
@@ -439,7 +455,7 @@ export function UploadDialog({
 }: {
   open: boolean;
   onClose: () => void;
-  onStagedUploaded: (info: { destination: string; keys: string[]; published: boolean }) => void;
+  onStagedUploaded: (info: { destination: string; keys: string[]; published: boolean; complete: boolean }) => void;
   canAdmin: boolean;
   canPublish?: boolean;
   initialFiles?: DroppedFile[];
@@ -458,6 +474,9 @@ export function UploadDialog({
   });
   const [checkState, setCheckState] = React.useState<"idle" | "checking" | "ready" | "failed" | "truncated">("idle");
   const [checkNonce, setCheckNonce] = React.useState(0);
+  const [checkedSignature, setCheckedSignature] = React.useState("");
+  const [pendingPublish, setPendingPublish] = React.useState<string[]>([]);
+  const checkCacheRef = React.useRef(new Map<string, { staged: Set<string>; published: Set<string>; truncated: boolean }>());
   const [progress, setProgress] = React.useState<{ name: string; fraction: number } | null>(null);
 
   React.useEffect(() => {
@@ -465,64 +484,47 @@ export function UploadDialog({
       setItems([]);
       setMode("draft");
       setCheckState("idle");
+      setCheckedSignature("");
+      setPendingPublish([]);
+      setExisting({ staged: new Set(), published: new Set() });
       return;
     }
+    // Every open starts from the destination it was opened with — never a
+    // stale one from the last session. A root/__drafts__ drop passes "" and
+    // must land on the default, not wherever the previous upload went.
+    let nextCategory = "qbank";
+    let nextSubpath = "";
     if (initialDestination) {
       const [head, ...rest] = initialDestination.split("/");
       if (CATEGORIES.some((cat) => cat.folder === head)) {
-        setCategory(head);
-        setSubpath(rest.join("/"));
+        nextCategory = head;
+        nextSubpath = rest.join("/");
       } else {
-        setSubpath(initialDestination);
+        nextSubpath = initialDestination;
       }
     }
-    if (initialFiles?.length) setItems(initialFiles.map(queueItem));
-  }, [open, initialDestination, initialFiles]);
+    setCategory(nextCategory);
+    setSubpath(nextSubpath);
+    const startDestination = nextSubpath ? `${nextCategory}/${nextSubpath}` : nextCategory;
+    setItems(initialFiles?.length ? initialFiles.map((file) => queueItem(file, startDestination)) : []);
+    // initialFiles identity changes per render in the parent; open/initialDestination are the real triggers.
+  }, [open, initialDestination]);
 
-  const destination = subpath.trim() ? `${category}/${subpath.trim().replace(/^\/+|\/+$/g, "")}` : category;
-  const destinationLabel = `content-staging/${destination}/`;
-
-  // Duplicate discovery happens before a byte is saved: one bounded listing
-  // per keyspace under the destination, never a request per file. A failed
-  // or truncated check blocks saving instead of pretending there are no
-  // duplicates to overwrite.
-  React.useEffect(() => {
-    if (!open || items.length === 0) return;
-    let alive = true;
-    setCheckState("checking");
-    const collect = async (scope: "content-staging" | "content-files") => {
-      const found = new Set<string>();
-      let cursor: string | undefined;
-      for (let page = 0; page < 10; page += 1) {
-        const listed = await adminApi.listR2Keys(destination, cursor, scope);
-        for (const item of listed.items || []) {
-          const prefix = `${scope}/${destination}/`;
-          if (item.key.startsWith(prefix)) found.add(item.key.slice(prefix.length));
-        }
-        if (!listed.cursor) return { found, truncated: false };
-        cursor = listed.cursor;
-      }
-      return { found, truncated: true };
-    };
-    Promise.all([collect("content-staging"), collect("content-files")])
-      .then(([staged, published]) => {
-        if (!alive) return;
-        setExisting({ staged: staged.found, published: published.found });
-        setCheckState(staged.truncated || published.truncated ? "truncated" : "ready");
-      })
-      .catch(() => {
-        if (alive) setCheckState("failed");
-      });
-    return () => { alive = false; };
-  }, [open, destination, items.length, checkNonce]);
+  const normalizedSubpath = normalizeUploadSubpath(subpath);
+  const destination = normalizedSubpath ? `${category}/${normalizedSubpath}` : category;
+  const destinationValid = normalizedSubpath !== null;
+  const destinationLabel = mode === "publish"
+    ? `content-files/${destination}/`
+    : `content-staging/${destination}/`;
 
   const resolved = React.useMemo(
     () => resolveUploadPlan(items, existing),
     [items, existing],
   );
-  const previewItems = React.useMemo(
-    () => resolved.map((entry) => {
-      const item = items.find((candidate) => candidate.id === entry.id)!;
+  const previewItems = React.useMemo(() => {
+    const byId = new Map(items.map((item) => [item.id, item]));
+    return resolved.map((entry) => {
+      const item = byId.get(entry.id)!;
       return {
         ...entry,
         name: item.dropped.file.name,
@@ -530,91 +532,252 @@ export function UploadDialog({
         hidden: item.hidden,
         invalidJson: item.invalidJson,
       };
-    }),
-    [items, resolved],
-  );
+    });
+  }, [items, resolved]);
   const saveCount = resolved.filter((entry) => entry.save).length;
-  const ready = uploadPlanReady(resolved) && checkState === "ready" && (mode === "draft" || canPublish);
+  const totalBytes = items.reduce((sum, item) => sum + item.dropped.file.size, 0);
+  const overCap = items.length > MAX_UPLOAD_FILES || totalBytes > MAX_UPLOAD_BYTES_TOTAL;
 
-  async function publishLanded(keys: string[]): Promise<number> {
+  // Duplicate discovery happens before a byte is saved. The server is asked
+  // about the exact candidate paths only (including keep-both final names,
+  // so a generated `name (2).ext` is itself checked before it can overwrite
+  // an existing one), debounced so typing a subpath does not list R2 per
+  // keystroke, and cached per destination+candidate set. A failed or
+  // truncated check blocks saving instead of pretending there are no
+  // duplicates to overwrite.
+  const candidatePaths = React.useMemo(() => {
+    const paths = new Set<string>();
+    for (const entry of resolved) {
+      if (!entry.include || !entry.normalizedPath) continue;
+      paths.add(entry.normalizedPath);
+      if (entry.finalPath) paths.add(entry.finalPath);
+    }
+    return [...paths].sort();
+  }, [resolved]);
+  const checkSignature = destinationValid && candidatePaths.length > 0
+    ? `${destination}\n${candidatePaths.join("\n")}`
+    : "";
+  React.useEffect(() => {
+    if (!open || !checkSignature) {
+      if (open && items.length > 0 && !destinationValid) setCheckState("failed");
+      return;
+    }
+    const cached = checkCacheRef.current.get(checkSignature);
+    if (cached) {
+      setExisting({ staged: cached.staged, published: cached.published });
+      setCheckedSignature(checkSignature);
+      setCheckState(cached.truncated ? "truncated" : "ready");
+      return;
+    }
+    let alive = true;
+    setCheckState("checking");
+    const timer = setTimeout(() => {
+      adminApi.checkUploadDuplicates(destination, candidatePaths)
+        .then((res) => {
+          if (!alive) return;
+          const value = {
+            staged: new Set(res.staged),
+            published: new Set(res.published),
+            truncated: res.truncated,
+          };
+          checkCacheRef.current.set(checkSignature, value);
+          setExisting({ staged: value.staged, published: value.published });
+          setCheckedSignature(checkSignature);
+          setCheckState(res.truncated ? "truncated" : "ready");
+        })
+        .catch(() => {
+          if (alive) setCheckState("failed");
+        });
+    }, 400);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+    // candidatePaths is folded into checkSignature; destination likewise.
+  }, [open, checkSignature, checkNonce]);
+
+  const checkReady = checkState === "ready" && checkedSignature === checkSignature;
+  const ready =
+    destinationValid &&
+    !overCap &&
+    (mode === "draft" || canPublish) &&
+    ((uploadPlanReady(resolved) && checkReady) ||
+      (mode === "publish" && pendingPublish.length > 0 && saveCount === 0 && !resolved.some((entry) => entry.blocked)));
+
+  async function publishLanded(keys: string[]): Promise<{ published: number; remainingKeys: string[]; manifestStale: boolean }> {
     let pending = [...new Set(keys)];
     let published = 0;
-    for (let run = 0; run < 50 && pending.length > 0; run += 1) {
+    // No fixed run cap: each run is server-bounded, and the loop ends when
+    // nothing is pending or a run makes no progress. Manifest regeneration
+    // is deferred across batches and done once at the end — a 1,000-file
+    // publish used to rebuild the whole category manifest ~72 times.
+    while (pending.length > 0) {
       const before = pending.length;
       const dstToStaged = new Map(pending.map((key) => [key.replace(/^content-staging\//, "content-files/"), key]));
-      const res = await adminApi.publishStaged(pending);
+      const res = await adminApi.publishStaged(pending, { deferManifest: true });
       published += res.published.length;
       const finished = new Set<string>();
       for (const dst of res.published) {
         const staged = dstToStaged.get(dst);
         if (staged) finished.add(staged);
       }
-      for (const key of res.failedKeys ?? []) finished.add(key);
       for (const key of res.skippedKeys ?? []) finished.add(key);
+      // Failed keys stay pending: they are still staged and retryable from
+      // this dialog instead of being silently dropped from the queue.
       pending = pending.filter((key) => !finished.has(key));
-      if (res.complete || res.remaining === 0 || pending.length === 0) break;
-      if (res.published.length === 0 && pending.length >= before) break;
+      if (pending.length === 0) break;
+      if (pending.length >= before) break;
     }
-    return published;
+    let manifestStale = false;
+    if (published > 0) {
+      try {
+        const regen = await adminApi.regenerateManifest(category);
+        manifestStale = regen.partial === true || regen.listingTruncated === true;
+      } catch {
+        manifestStale = true;
+      }
+      clearContentCache();
+      invalidateContentVersion();
+      clearSearchIndex();
+    }
+    return { published, remainingKeys: pending, manifestStale };
   }
 
   async function handleUpload() {
-    if (!ready) return;
+    if (!ready || uploading) return;
     haptic("light");
     setUploading(true);
     const byId = new Map(items.map((item) => [item.id, item]));
     const toSave = resolved.filter((entry) => entry.save && entry.finalPath);
     const failedIds = new Set<string>();
-    const landed: string[] = [];
-    for (const entry of toSave) {
-      const item = byId.get(entry.id)!;
-      const dropped = { ...item.dropped, relativePath: entry.finalPath! };
-      setProgress({ name: item.dropped.file.name, fraction: 0 });
-      try {
-        landed.push(await uploadStagedFile(dropped, destination, (fraction) =>
-          setProgress({ name: item.dropped.file.name, fraction })));
-      } catch (err) {
-        failedIds.add(entry.id);
-        toast({
-          title: t("admin.content.browser.uploadFailed", { name: item.dropped.file.name }),
-          description: String(err),
-          variant: "destructive",
-        });
-      }
-    }
-    setProgress(null);
-
-    let published = false;
-    if (mode === "publish" && landed.length > 0 && failedIds.size === 0) {
-      try {
-        const count = await publishLanded(landed);
-        published = count === landed.length;
-        if (published) {
-          toast({ title: t("admin.content.upload.published", { n: count }) });
-        } else {
+    const landedById = new Map<string, string>();
+    // Bounded concurrency: a folder of small files should not pay one RTT
+    // per file in series, and a folder of videos should not open unbounded
+    // multipart uploads either.
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(4, Math.max(1, toSave.length)) }, async () => {
+      while (cursor < toSave.length) {
+        const entry = toSave[cursor];
+        cursor += 1;
+        const item = byId.get(entry.id)!;
+        const dropped = { ...item.dropped, relativePath: entry.finalPath! };
+        setProgress({ name: item.dropped.file.name, fraction: 0 });
+        try {
+          landedById.set(entry.id, await uploadStagedFile(dropped, destination, (fraction) =>
+            setProgress({ name: item.dropped.file.name, fraction })));
+        } catch (err) {
+          failedIds.add(entry.id);
           toast({
-            title: t("admin.content.upload.publishPartial", { n: landed.length - count }),
+            title: t("admin.content.browser.uploadFailed", { name: item.dropped.file.name }),
+            description: errText(err),
             variant: "destructive",
           });
         }
-      } catch (err) {
+      }
+    });
+    await Promise.all(workers);
+    setProgress(null);
+    const landed = [...landedById.values()];
+
+    let published = false;
+    let complete = failedIds.size === 0;
+    let remainingPublish: string[] = [];
+    if (mode === "publish" && (landed.length > 0 || pendingPublish.length > 0)) {
+      const keysToPublish = [...new Set([...pendingPublish, ...landed])];
+      if (failedIds.size > 0) {
+        // Do not publish a partial folder and call it done: what landed
+        // stays staged, the failures stay queued, and the retry publishes
+        // the whole set together.
+        remainingPublish = keysToPublish;
+        complete = false;
         toast({
-          title: t("admin.content.upload.publishPartial", { n: landed.length }),
-          description: String(err),
+          title: t("admin.content.upload.publishPartial", { n: failedIds.size }),
           variant: "destructive",
         });
+      } else {
+        try {
+          const result = await publishLanded(keysToPublish);
+          remainingPublish = result.remainingKeys;
+          published = remainingPublish.length === 0 && !result.manifestStale;
+          complete = published;
+          if (published) {
+            haptic("success");
+            toast({ title: t("admin.content.upload.published", { n: result.published }) });
+          } else {
+            haptic("error");
+            toast({
+              title: t("admin.content.upload.publishPartial", { n: Math.max(remainingPublish.length, result.manifestStale ? 1 : 0) }),
+              description: result.manifestStale ? t("admin.studio.manifestStaleWarning") : undefined,
+              variant: "destructive",
+            });
+          }
+        } catch (err) {
+          remainingPublish = keysToPublish;
+          complete = false;
+          haptic("error");
+          toast({
+            title: t("admin.content.upload.publishPartial", { n: keysToPublish.length }),
+            description: errText(err),
+            variant: "destructive",
+          });
+        }
       }
     } else if (landed.length > 0) {
+      if (complete) haptic("success");
       toast({ title: t("admin.content.dropzone.stagedUploaded", { n: landed.length, dest: destinationLabel }) });
     }
+    setPendingPublish(remainingPublish);
     setUploading(false);
-    // Only failures stay queued, so retry never re-uploads what landed.
+    // Only upload failures stay queued; landed-but-unpublished keys live in
+    // pendingPublish, so retry never re-uploads what landed and never loses
+    // what did not. The parent closes the dialog only on `complete`.
     setItems((prev) => prev.filter((item) => failedIds.has(item.id)));
-    if (landed.length > 0) onStagedUploaded({ destination, keys: landed, published });
+    if (landed.length > 0 || pendingPublish.length > 0) {
+      onStagedUploaded({ destination, keys: landed, published, complete });
+    }
   }
 
-  const patchItem = (id: string, patch: Partial<UploadQueueItem>) =>
-    setItems((prev) => prev.map((item) => item.id === id ? { ...item, ...patch } : item));
+  const patchItem = React.useCallback((id: string, patch: Partial<UploadQueueItem>) =>
+    setItems((prev) => prev.map((item) => item.id === id ? { ...item, ...patch } : item)), []);
+  const handlePathChange = React.useCallback((id: string, path: string) => {
+    setItems((prev) => prev.map((item) => {
+      if (item.id !== id) return item;
+      // Renaming re-runs the hidden/invalid checks: a row renamed to `.env`
+      // or to a `.json` name with a broken body must leave the save list,
+      // not sail through on the flags computed when it was dropped.
+      const flags = uploadPathFlags(item.dropped, path);
+      return {
+        ...item,
+        path,
+        decision: undefined,
+        ...flags,
+        include: item.include && !flags.hidden && !flags.invalidJson,
+      };
+    }));
+  }, []);
+  const handleIncludeChange = React.useCallback((id: string, include: boolean) => {
+    setItems((prev) => prev.map((item) =>
+      item.id === id ? { ...item, include: include && !item.hidden && !item.invalidJson } : item));
+  }, []);
+  const handleDecisionChange = React.useCallback((id: string, decision: DuplicateDecision) => {
+    haptic("selection");
+    patchItem(id, { decision });
+  }, [patchItem]);
+  const handleRemove = React.useCallback((id: string) => {
+    setItems((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+  const handleApplyDecisionToAll = React.useCallback((decision: DuplicateDecision) => {
+    haptic("selection");
+    setItems((prev) => {
+      const byId = new Map(resolved.map((entry) => [entry.id, entry]));
+      // Only undecided duplicates take the shortcut; a decision the admin
+      // already made row by row is not overwritten.
+      return prev.map((item) => {
+        const entry = byId.get(item.id);
+        return entry?.blocked === "duplicate-undecided" ? { ...item, decision } : item;
+      });
+    });
+  }, [resolved]);
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && !uploading && onClose()}>
@@ -642,7 +805,7 @@ export function UploadDialog({
                   </SelectContent>
                 </Select>
                 <div className="flex items-center flex-1 min-w-0 font-mono text-xs text-muted-foreground">
-                  <span className="shrink-0">content-staging/</span>
+                  <span className="shrink-0">{mode === "publish" ? "content-files/" : "content-staging/"}</span>
                   <Input aria-label={t("admin.content.upload.destination")}
                     value={subpath}
                     disabled={uploading}
@@ -658,9 +821,21 @@ export function UploadDialog({
             </div>
           )}
 
+          {!destinationValid && (
+            <p className="rounded-md border border-warning/40 bg-warning-soft px-2 py-1.5 text-xs">
+              {t("admin.content.upload.preview.invalidDestination")}
+            </p>
+          )}
+          {overCap && (
+            <p className="rounded-md border border-warning/40 bg-warning-soft px-2 py-1.5 text-xs">
+              {t("admin.content.upload.preview.tooLarge", { n: items.length })}
+            </p>
+          )}
+
           <ContentDropzone
             compact={items.length > 0}
-            onFiles={(files) => setItems((prev) => [...prev, ...files.map(queueItem)])}
+            disabled={uploading}
+            onFiles={(files) => setItems((prev) => [...prev, ...files.map((file) => queueItem(file, destination))])}
           />
 
           {items.length > 0 && checkState === "checking" && (
@@ -688,19 +863,15 @@ export function UploadDialog({
             <FolderUploadPreview
               items={previewItems}
               disabled={uploading}
-              onPathChange={(id, path) => patchItem(id, { path, decision: undefined })}
-              onIncludeChange={(id, include) => patchItem(id, { include })}
-              onDecisionChange={(id, decision) => patchItem(id, { decision })}
-              onRemove={(id) => setItems((prev) => prev.filter((item) => item.id !== id))}
-              onApplyDecisionToAll={(decision) =>
-                setItems((prev) => prev.map((item) => {
-                  const entry = resolved.find((candidate) => candidate.id === item.id);
-                  return entry?.duplicate && item.include ? { ...item, decision } : item;
-                }))}
+              onPathChange={handlePathChange}
+              onIncludeChange={handleIncludeChange}
+              onDecisionChange={handleDecisionChange}
+              onRemove={handleRemove}
+              onApplyDecisionToAll={handleApplyDecisionToAll}
             />
           )}
 
-          {items.length > 0 && (
+          {(items.length > 0 || pendingPublish.length > 0) && (
             <fieldset className="grid gap-2 sm:grid-cols-2">
               {(["draft", "publish"] as const).map((value) => (
                 <label
@@ -717,7 +888,7 @@ export function UploadDialog({
                     value={value}
                     checked={mode === value}
                     disabled={uploading || (value === "publish" && !canPublish)}
-                    onChange={() => setMode(value)}
+                    onChange={() => { haptic("selection"); setMode(value); }}
                     className="mt-0.5 size-4 shrink-0 accent-primary"
                   />
                   <span className="min-w-0">
@@ -757,7 +928,7 @@ export function UploadDialog({
             {uploading ? (
               <><Loader2 className="me-1.5 size-3.5 animate-spin" />{t("admin.content.dropzone.uploading", { n: saveCount })}</>
             ) : (
-              <><Upload className="me-1.5 size-3.5" />{t(mode === "publish" ? "admin.content.upload.publishNow" : "admin.content.upload.saveDraft", { n: saveCount })}</>
+              <><Upload className="me-1.5 size-3.5" />{t(mode === "publish" ? "admin.content.upload.publishNow" : "admin.content.upload.saveDraft", { n: saveCount + (mode === "publish" ? pendingPublish.length : 0) })}</>
             )}
           </Button>
         </DialogFooter>

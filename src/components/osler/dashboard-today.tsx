@@ -79,7 +79,7 @@ export function DashboardToday({ progressRev }: DashboardTodayProps) {
   const weakTopic = React.useMemo(() => {
     void progressRev;
     const stats = summarizeMetrics(storage.allRecords());
-    return weakestTopics(stats.topicStats, 3, 1)[0] ?? null;
+    return weakestTopics(stats.topicStats, 3, 3).find((topic) => topic.accuracy != null && topic.accuracy < 80) ?? null;
   }, [progressRev]);
 
   React.useEffect(() => {
@@ -109,8 +109,8 @@ export function DashboardToday({ progressRev }: DashboardTodayProps) {
     return () => { alive = false; cleanup?.(); };
   }, []);
 
-  const hasRows = due > 0 || weakTopic || examTitle;
-  if (!hasRows) return null;
+  // No early return: a brand-new student with nothing due is exactly who
+  // the plan row exists for.
 
   return (
     <FadeIn y={8} delay={0.05}>

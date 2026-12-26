@@ -31,7 +31,7 @@ export const RATE_LIMIT_BUCKETS = new Map<string, { count: number; expiresAt: nu
  * exact regression the split exists to prevent, and nothing else would notice.
  */
 export function adminRateBucket(path: string): "admin" | "admin:bulk" {
-  return /^\/v1\/admin\/content\/(adopt-folder|backfill|copy-prefix|gc-orphans|discard-staged|regenerate-manifest|verify-prefix|r2-delete-prefix|upload-multipart|publish-staged|r2-rename-prefix)(\/|$|\?)/.test(path) ||
+  return /^\/v1\/admin\/content\/(adopt-folder|backfill|copy-prefix|gc-orphans|discard-staged|regenerate-manifest|verify-prefix|r2-delete-prefix|upload-multipart|upload-file|upload-duplicates|publish-staged|r2-rename-prefix)(\/|$|\?)/.test(path) ||
     // NOT \b: a hyphen is a non-word character, so `/^\/v1\/mcp\b/` also matches
     // `/v1/mcp-authorize` — the interactive OAuth page — and charged it to the
     // bulk bucket.

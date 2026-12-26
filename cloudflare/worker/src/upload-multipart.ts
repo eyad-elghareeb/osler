@@ -18,14 +18,24 @@
  *  complete an upload under a key that was never validated. */
 export function contentWriteKeyError(key: string): string | null {
   if (!key) return "key required";
-  if (key.length > 1024) return "key too long";
-  // Only the content keyspaces are writable, and keys must stay inside them —
-  // reject traversal (`..`), backslash paths, and absolute paths so a bad or
-  // malicious key can't create an object outside content-files/. Control
-  // characters are rejected too: such a key is creatable yet never cleanly
-  // servable, matching the read path's stance.
+  // R2's key limit is bytes, not characters: an Arabic name can pass a
+  // character count and still fail mid-batch at the bucket.
+  if (new TextEncoder().encode(key).length > 1024) return "key too long";
+  // Only the content keyspaces are writable, and keys must stay inside them.
+  // Segment-wise, not substring: `a..b.json` is a legitimate name, while an
+  // empty segment (`//`), a `.` segment, or a `__drafts__` overlay segment
+  // creates a shadow key beside the real one that duplicate checks and
+  // manifests never see. Control and bidi/zero-width characters are rejected
+  // too: such a key is creatable yet never cleanly servable, and a bidi
+  // control can make one extension display as another.
   const isContentKey = key.startsWith("content-files/") || key.startsWith("content-staging/") || key.startsWith("content-manifests/");
-  const isSafePath = !key.includes("..") && !key.includes("\\") && !key.startsWith("/") && !/[\u0000-\u001f\u007f]/.test(key);
+  const segments = key.split("/");
+  const isSafePath =
+    !key.includes("\\") &&
+    !key.startsWith("/") &&
+    !/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069?#%]/.test(key) &&
+    segments.length > 1 &&
+    segments.every((segment) => segment.trim() === segment && segment !== "" && segment !== "." && segment !== ".." && segment.toLowerCase() !== "__drafts__");
   if (!isContentKey || !isSafePath) return "Invalid key";
   return null;
 }

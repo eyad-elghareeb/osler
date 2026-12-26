@@ -330,13 +330,23 @@ export const contentApi = {
   /** List raw R2 keys under a prefix: content-files/ (default), content-staging/, or content/ (managed draft bases, for the bundle image pass). */
   listR2Keys:      (prefix: string, cursor?: string, scope?: "content-files" | "content-staging" | "content") =>
                                                     req<{ items: Array<{ key: string; size: number; uploaded: string | null }>; cursor: string | null }>(`/v1/admin/content/r2-keys?prefix=${encodeURIComponent(prefix)}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}${scope && scope !== "content-files" ? `&scope=${scope}` : ""}`),
+  /** Duplicate check for the folder-upload preview: send the exact candidate
+   *  paths, get back only which of them already exist in staging/published.
+   *  Staff-scoped (canAuthor), unlike the instance-only r2-keys listing, and
+   *  it never enumerates sibling files to the caller. */
+  checkUploadDuplicates: (destination: string, paths: string[]) =>
+    req<{ ok: boolean; staged: string[]; published: string[]; truncated: boolean }>(
+      "/v1/admin/content/upload-duplicates",
+      "POST",
+      { destination, paths },
+    ),
   /** Delete an R2 key (content-files/, content-staging/ and content-manifests/ allowed). */
   deleteR2Key:     (key: string)                 => req<{ ok: boolean }>(`/v1/admin/content/r2-key?key=${encodeURIComponent(key)}`, "DELETE"),
   /** Move staged keys (content-staging/) into content-files/ so students can
    *  see them, then rebuild manifests for the affected categories. The worker
    *  bounds each run (free-plan subrequest cap) and reports the remainder —
    *  loop until `complete` for large staged folders. */
-  publishStaged:   (keys: string[])            => req<{ ok: boolean; published: string[]; remaining: number; complete: boolean; failed: number; failedKeys?: string[]; skippedKeys?: string[]; manifestStale?: boolean }>("/v1/admin/content/publish-staged", "POST", { keys }),
+  publishStaged:   (keys: string[], opts?: { deferManifest?: boolean }) => req<{ ok: boolean; published: string[]; remaining: number; complete: boolean; failed: number; failedKeys?: string[]; skippedKeys?: string[]; manifestStale?: boolean }>("/v1/admin/content/publish-staged", "POST", { keys, deferManifest: opts?.deferManifest === true }),
   /** Delete staged keys (content-staging/) without publishing them. Bounded
    *  per run — loop until `complete`. */
   discardStaged:   (keys: string[])            => req<{ ok: boolean; deleted: number; remaining: number; complete: boolean }>("/v1/admin/content/discard-staged", "POST", { keys }),

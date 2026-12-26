@@ -43,6 +43,18 @@ describe("contentWriteKeyError", () => {
   it("rejects an over-long key", () => {
     expect(contentWriteKeyError("content-files/" + "a".repeat(1024))).toBe("key too long");
   });
+
+  it("rejects shadow segments but allows a dotted name", () => {
+    expect(contentWriteKeyError("content-files/qbank//a.json")).toBe("Invalid key");
+    expect(contentWriteKeyError("content-files/qbank/./a.json")).toBe("Invalid key");
+    expect(contentWriteKeyError("content-files/qbank/__drafts__/a.json")).toBe("Invalid key");
+    expect(contentWriteKeyError("content-files/qbank/a..b.json")).toBeNull();
+    expect(contentWriteKeyError("content-files/qbank/a\u202eb.json")).toBe("Invalid key");
+  });
+
+  it("measures key length in bytes, not characters", () => {
+    expect(contentWriteKeyError("content-files/qbank/" + "ع".repeat(520) + ".json")).toBe("key too long");
+  });
 });
 
 describe("planParts", () => {

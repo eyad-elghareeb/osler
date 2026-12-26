@@ -1062,44 +1062,115 @@ function FlashcardStudioInner({
   /** Where the current press started, so a scroll-drag inside the card is not
    *  mistaken for a tap. A long answer scrolls under the thumb; without this,
    *  dragging it revealed the back the moment the finger lifted. */
-  const tapStartRef = React.useRef<{ x: number; y: number } | null>(null);
+  const tapStartRef = React.useRef<{
+    x: number;
+    y: number;
+    pointerId: number;
+    pointerType: string;
+    lastY: number;
+    scrollEl: HTMLElement | null;
+    scrolling: boolean;
+  } | null>(null);
+  const cardSwipeRef = React.useRef<HTMLDivElement | null>(null);
+  const suppressClickRef = React.useRef(false);
+  const [swipeCandidate, setSwipeCandidate] = React.useState<ReviewRating | null>(null);
+  const [swipeAnnouncement, setSwipeAnnouncement] = React.useState("");
+
+  function resetSwipeVisual() {
+    if (cardSwipeRef.current) cardSwipeRef.current.style.transform = "";
+    setSwipeCandidate(null);
+  }
 
   function handleCardPointerDown(e: React.PointerEvent<HTMLDivElement>) {
-    tapStartRef.current = { x: e.clientX, y: e.clientY };
+    if (!e.isPrimary || e.button !== 0) return;
+    const target = e.target as HTMLElement;
+    if (target.closest("a, button, input, textarea, select, label, img, [role='button'], [data-no-flip]")) {
+      tapStartRef.current = null;
+      return;
+    }
+    tapStartRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      pointerId: e.pointerId,
+      pointerType: e.pointerType,
+      lastY: e.clientY,
+      scrollEl: target.closest(".osler-scroll") as HTMLElement | null,
+      scrolling: false,
+    };
+    if (flipped && e.pointerType !== "mouse") {
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* capture is best-effort */ }
+    }
   }
 
   // Swipe-to-grade, only once the answer is revealed: right = Good,
   // left = Again, up = Easy, down = Hard. The rating buttons below stay
   // the accessible alternative (and the only path before flipping), and
-  // every swipe rating is announced for screen readers.
-  const [swipeOffset, setSwipeOffset] = React.useState<{ x: number; y: number } | null>(null);
-  const [swipeAnnouncement, setSwipeAnnouncement] = React.useState("");
+  // every swipe rating is announced for screen readers. A vertical drag
+  // that can scroll a long answer scrolls it instead — that gesture never
+  // grades, even when it reaches the end of the answer.
   function handleCardPointerMove(e: React.PointerEvent<HTMLDivElement>) {
     const start = tapStartRef.current;
-    if (!start || !flipped) return;
+    if (!start || !flipped || e.pointerId !== start.pointerId || start.pointerType === "mouse") return;
     const dx = e.clientX - start.x;
     const dy = e.clientY - start.y;
-    if (Math.hypot(dx, dy) > 12) setSwipeOffset({ x: dx, y: dy });
+    const stepY = e.clientY - start.lastY;
+    start.lastY = e.clientY;
+    const scrollEl = start.scrollEl;
+    const canScroll = scrollEl !== null && scrollEl.scrollHeight > scrollEl.clientHeight + 1;
+    if (canScroll && Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 8) {
+      const wantsDown = dy < 0;
+      const atEdge = wantsDown
+        ? scrollEl.scrollTop >= scrollEl.scrollHeight - scrollEl.clientHeight - 1
+        : scrollEl.scrollTop <= 0;
+      if (start.scrolling || !atEdge) {
+        start.scrolling = true;
+        scrollEl.scrollTop -= stepY;
+        resetSwipeVisual();
+        return;
+      }
+    }
+    if (start.scrolling) return;
+    if (Math.hypot(dx, dy) > 12 && cardSwipeRef.current) {
+      // Transform the DOM node directly: a setState per pointermove
+      // re-rendered the whole studio at pointer rate.
+      cardSwipeRef.current.style.transform =
+        `translate(${dx * 0.35}px, ${dy * 0.35}px) rotate(${dx * 0.02}deg)`;
+      const rating: ReviewRating =
+        Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? "good" : "again") : dy < 0 ? "easy" : "hard";
+      setSwipeCandidate((prev) => (prev === rating ? prev : rating));
+    }
   }
   function handleCardPointerUp(e: React.PointerEvent<HTMLDivElement>) {
     const start = tapStartRef.current;
-    setSwipeOffset(null);
-    if (!start || !flipped) return;
+    resetSwipeVisual();
+    if (!start || e.pointerId !== start.pointerId) return;
+    if (!flipped || start.scrolling || start.pointerType === "mouse") return;
     const dx = e.clientX - start.x;
     const dy = e.clientY - start.y;
     if (Math.max(Math.abs(dx), Math.abs(dy)) < 64) return;
     const rating: ReviewRating =
       Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? "good" : "again") : dy < 0 ? "easy" : "hard";
-    tapStartRef.current = null;
+    // The click that naturally follows pointerup must not flip the next
+    // card open. tapStartRef stays set for the tap guard as a second line.
+    suppressClickRef.current = true;
     setSwipeAnnouncement(t("flash.swipe.rated", {
       rating: t(`flash.session.rate${rating[0].toUpperCase()}${rating.slice(1)}` as never),
     }));
     rateCard(rating);
   }
+  function handleCardPointerCancel(e: React.PointerEvent<HTMLDivElement>) {
+    if (tapStartRef.current?.pointerId === e.pointerId) tapStartRef.current = null;
+    resetSwipeVisual();
+  }
 
   /** A tap on the card reveals it — unless it landed on a link or control
    *  inside the rich text, which must keep its own behaviour. */
   function handleCardTap(e: React.MouseEvent<HTMLDivElement>) {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      tapStartRef.current = null;
+      return;
+    }
     const start = tapStartRef.current;
     tapStartRef.current = null;
     // A drag is a scroll, not a tap. `click` still fires after a short drag on
@@ -2196,19 +2267,23 @@ function FlashcardStudioInner({
           <div className="w-full h-full flex items-center justify-center">
             <div
               key={`${activeSession?.id ?? "session"}:${currentCard.reviewId}`}
-              className={cn("w-full h-full", flashcardWidthClass(flashSettings.cardWidth))}
+              ref={cardSwipeRef}
+              className={cn("relative w-full h-full", flashcardWidthClass(flashSettings.cardWidth))}
               onClick={handleCardTap}
               onPointerDown={handleCardPointerDown}
               onPointerMove={handleCardPointerMove}
               onPointerUp={handleCardPointerUp}
-              onPointerCancel={() => setSwipeOffset(null)}
-              style={swipeOffset ? {
-                transform: `translate(${swipeOffset.x * 0.35}px, ${swipeOffset.y * 0.35}px) rotate(${swipeOffset.x * 0.02}deg)`,
-                touchAction: "none",
-              } : { touchAction: flipped ? "none" : undefined }}
-              aria-label={flipped ? t("flash.swipe.hint") : undefined}
+              onPointerCancel={handleCardPointerCancel}
+              style={{ touchAction: flipped ? "none" : undefined }}
             >
               {renderFlashcardFace(currentCard, flipped)}
+              {swipeCandidate && (
+                <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center" aria-hidden="true">
+                  <span className="rounded-full border border-primary/40 bg-card px-3 py-1 text-xs font-semibold shadow-e2">
+                    {t(`flash.session.rate${swipeCandidate[0].toUpperCase()}${swipeCandidate.slice(1)}` as never)}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         </div>

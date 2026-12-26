@@ -42,7 +42,7 @@ function difficultyLevel(difficulty?: string): 1 | 2 | 3 | null {
 export function topicBreakdown(session: SessionData, max = 6): AccuracyBucket[] {
   const byTag = new Map<string, AccuracyBucket>();
   session.questions.forEach((q, i) => {
-    for (const tag of q.tags ?? []) {
+    for (const tag of new Set(q.tags ?? [])) {
       const bucket = byTag.get(tag) ?? { key: tag, label: tag, total: 0, answered: 0, correct: 0 };
       bucket.total++;
       if (questionIsAnswered(session, q, i)) bucket.answered++;
@@ -103,7 +103,7 @@ function insightItems(session: SessionData, indices: number[]): { avgMs: number 
 export function topicInsights(session: SessionData, max = 6): InsightBucket[] {
   const byTag = new Map<string, { bucket: AccuracyBucket; indices: number[] }>();
   session.questions.forEach((q, i) => {
-    for (const tag of q.tags ?? []) {
+    for (const tag of new Set(q.tags ?? [])) {
       const entry = byTag.get(tag) ?? {
         bucket: { key: tag, label: tag, total: 0, answered: 0, correct: 0 },
         indices: [],
@@ -194,16 +194,16 @@ export interface RepeatedError {
 }
 
 /**
- * Repeated-error summary: only topics missed at least twice in this
- * session. A single miss is noise; the same topic twice is a pattern
- * worth naming before the student leaves the results screen.
+ * Repeated-error summary: only topics missed at least twice AND at a rate
+ * of at least one in three answered. Two misses out of forty is a strong
+ * topic with noise, not a pattern; 2/2 outranks 10/50.
  */
 export function repeatedErrors(session: SessionData, max = 5): RepeatedError[] {
   const byTag = new Map<string, RepeatedError>();
   session.questions.forEach((q, i) => {
     if (!questionIsAnswered(session, q, i)) return;
     const missed = !questionIsCorrect(session, q, i);
-    for (const tag of q.tags ?? []) {
+    for (const tag of new Set(q.tags ?? [])) {
       const row = byTag.get(tag) ?? { label: tag, misses: 0, answered: 0, firstIndex: i };
       row.answered++;
       if (missed) {
@@ -214,7 +214,24 @@ export function repeatedErrors(session: SessionData, max = 5): RepeatedError[] {
     }
   });
   return [...byTag.values()]
-    .filter((row) => row.misses >= 2)
-    .sort((a, b) => b.misses - a.misses || a.answered - b.answered)
+    .filter((row) => row.misses >= 2 && row.misses * 3 >= row.answered)
+    .sort((a, b) => b.misses / b.answered - a.misses / a.answered || b.misses - a.misses)
     .slice(0, max);
+}
+
+/** Why the repeated-error list is empty, so the card never claims every
+ *  miss was a one-off when there were no misses, or the misses carried no
+ *  topic tags to form a pattern from. */
+export type RepeatedErrorEmpty = "clean" | "untagged" | "isolated";
+export function repeatedErrorEmpty(session: SessionData): RepeatedErrorEmpty {
+  let missed = 0;
+  let missedTagged = 0;
+  session.questions.forEach((q, i) => {
+    if (!questionIsAnswered(session, q, i) || questionIsCorrect(session, q, i)) return;
+    missed++;
+    if ((q.tags ?? []).length > 0) missedTagged++;
+  });
+  if (missed === 0) return "clean";
+  if (missedTagged === 0) return "untagged";
+  return "isolated";
 }
