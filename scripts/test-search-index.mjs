@@ -246,7 +246,8 @@ ok(/const sets = visibleSets\(published, access\.blockedPacks/.test(workerSearch
 ok((workerSearch.match(/\$\{filter\.sql\}/g) || []).length >= 2, "the published-pack filter is applied to the count AND the page, so a total cannot count withdrawn rows");
 ok(/raw\.status === "missing"[\s\S]{0,2600}deletePackDocs\(db, cohort, semester, category, row\.pack_uid/.test(workerSearch), "a missing manifest clears its rows instead of leaving them behind a zero count");
 ok(/previous\?\.indexed_at \?\? null, Math\.max\(0, Number\(previous\?\.doc_count \?\? 0\) \+ docDelta\), "partial"/.test(workerSearch), "a partial refresh keeps the last complete index time, tracks the doc delta without recounting the slice, and says it was partial");
-ok(/catch \(error\) \{[\s\S]{0,1600}previous\?\.indexed_at \?\? null, Number\(previous\?\.doc_count \?\? 0\), message, true/.test(workerSearch), "a failed refresh keeps the last complete time and count without recounting the slice, and stays dirty");
+ok(/catch \(error\) \{[\s\S]{0,1600}previous\?\.indexed_at \?\? null, Math\.max\(0, Number\(previous\?\.doc_count \?\? 0\) \+ docDelta\), message, true/.test(workerSearch), "a failed refresh keeps the last complete time and the landed delta without recounting the slice, and stays dirty");
+ok(/docDelta -= deleted\.deleted/.test(workerSearch), "orphan-pack deletions leave the partial doc count, so a deferred reconcile does not over-count");
 ok(/if \(!synced\.complete\) \{[\s\S]{0,600}result\.complete = false/.test(workerSearch), "a pack stopped halfway stays dirty and resumes from the delta, not half-indexed as complete");
 
 // A manifest written as raw bytes never passes through the publish flow, so it
