@@ -599,8 +599,12 @@ export async function runScheduled(event: ScheduledEvent, env: Env, ctx: Executi
     // search/cleanup/apkg/exams meant whichever job reached the wall
     // second lost nondeterministically.
     if (event.cron === "5 * * * *") {
-      ctx.waitUntil(runPushCron(env, { cleanupDue: shouldRunSlowSweep(event.scheduledTime) })
-        .catch((error) => console.error("push cron failed", error)));
+      ctx.waitUntil((async () => {
+        await env.DB.prepare(
+          "INSERT INTO analytics_job_state (name, value, updated_at) VALUES ('push_cron_seen', ?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        ).bind(String(event.scheduledTime), event.scheduledTime).run().catch(() => undefined);
+        await runPushCron(env, { cleanupDue: shouldRunSlowSweep(event.scheduledTime) });
+      })().catch((error) => console.error("push cron failed", error)));
       return;
     }
     const isDailyRollup = event.cron === DAILY_ROLLUP_CRON;
@@ -654,7 +658,20 @@ export async function runScheduled(event: ScheduledEvent, env: Env, ctx: Executi
     // Exam mode: grade in-progress attempts whose deadline passed without
     // an explicit submit (their last autosaved answers become the verdict).
     ctx.waitUntil(sweepExpiredExamAttempts(env));
-    // Web Push fan-out runs on its own trigger (minute 5, above).
+    // Web Push fan-out runs on its own trigger (minute 5, above). An
+    // instance whose triggers were never updated would lose push
+    // silently, so the hourly run falls back when no minute-5 run has
+    // been seen in over 70 minutes (marker above).
+    ctx.waitUntil((async () => {
+      const seen = await env.DB.prepare(
+        "SELECT value FROM analytics_job_state WHERE name = 'push_cron_seen'",
+      ).first<{ value: string }>().catch(() => null);
+      const last = Number(seen?.value ?? 0);
+      if (!Number.isFinite(last) || event.scheduledTime - last > 70 * 60 * 1000) {
+        console.warn("push minute-5 trigger not seen; running fan-out on the hourly trigger");
+        await runPushCron(env, { cleanupDue: slowSweep });
+      }
+    })().catch((error) => console.error("push cron fallback failed", error)));
     // Precompute student-facing answer stats on the daily rollup as well: the
     // twice-daily window is still honoured on the hourly trigger for instances
     // that deploy only one cron expression (older instances).

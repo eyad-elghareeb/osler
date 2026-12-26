@@ -130,8 +130,10 @@ describe("slow sweeps run 6-hourly, not hourly", () => {
     // push statements at all, and the push trigger's cleanup (three
     // statements: 48h drop, 6h review drop, 30d delete) rides the
     // slow sweep while the gate is closed.
+    // No minute-5 marker in the probe DB, so the hourly fallback runs
+    // the cleanup itself (old-trigger instances must not lose push).
     const hourly = await runCron(6);
-    expect(hourly.some((sql) => /push_events/.test(sql))).toBe(false);
+    expect(hourly.filter((sql) => /push_events/.test(sql))).toHaveLength(3);
     const off = await runCron(5, ["default"], "5 * * * *");
     expect(off.some((sql) => /push_events/.test(sql))).toBe(false);
     const on = await runCron(6, ["default"], "5 * * * *");
