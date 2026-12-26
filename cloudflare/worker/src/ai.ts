@@ -18,6 +18,7 @@
 // worker is told who is calling and who is paying; it never decides either.
 
 import { UsageRelay, parseUsageHeader, type ParsedUsage, type UsageEvent } from "./ai-usage";
+import { parseBooleanFlag } from "./core";
 import { coalesce } from "./caching";
 import { voiceCounters } from "./voice-protocol";
 import {
@@ -634,7 +635,10 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
   }
 
   // ── The call ──
-  const stream = body.stream !== false;
+  // stream: "false" used to stream anyway; only a real boolean
+  // chooses the shape, absent keeps streaming.
+  const stream = parseBooleanFlag(body.stream, true);
+  if (stream === null) return json({ error: "stream must be a boolean" }, 400, origin, log);
   const requestBody = {
     contract: 1,
     userId,
@@ -1550,7 +1554,9 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
 
     // The panel asks for the stream so it can name the tool that is running;
     // every other caller keeps the single JSON answer.
-    if (body?.stream === true) return assistantTurnStream(origin, turn, ctx.waitUntil);
+    const streamTurn = parseBooleanFlag(body?.stream, false);
+    if (streamTurn === null) return json({ error: "stream must be a boolean" }, 400, origin, log);
+    if (streamTurn) return assistantTurnStream(origin, turn, ctx.waitUntil);
     try {
       const result = await turn();
       return json(result, 200, origin, log);

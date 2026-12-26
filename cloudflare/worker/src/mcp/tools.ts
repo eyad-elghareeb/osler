@@ -695,11 +695,16 @@ function assetOutcome(res: {
 }
 
 async function approvePack(ctx: McpCtx, id: unknown, targetPathInput: unknown, allowMoveInput?: unknown, forceInput?: unknown) {
+  // allowMove/force spelled "true" used to publish unmoved/unforced
+  // while answering ok; refuse before any read or write.
+  const allowMove = parseBooleanFlag(allowMoveInput, false);
+  const force = parseBooleanFlag(forceInput, false);
+  if (allowMove === null || force === null) throw new ToolError("allowMove and force must be booleans");
   const obj = await loadOwnedObject(ctx, id, true);
   if (obj.status !== "pending") throw new ToolError(`Object status is '${obj.status}', expected 'pending'`);
   if (!ctx.publishObject) throw new ToolError("Host publishObject not wired");
   const targetPath = sanitizeTargetPath(targetPathInput) ?? obj.target_path ?? null;
-  const res = await ctx.publishObject(obj.id, targetPath, { allowMove: allowMoveInput === true, force: forceInput === true });
+  const res = await ctx.publishObject(obj.id, targetPath, { allowMove, force });
   const assets = assetOutcome(res);
   await ctx.audit("mcp_approve_content", obj.id, { title: obj.title, hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, ...assets, via: "mcp" });
   return { ok: true as const, id: obj.id, status: "published", hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, publishedKey: res.publishedKey, ...assets };
@@ -1468,6 +1473,9 @@ async function validateStoredPack(ctx: McpCtx, id: unknown) {
  * not appear.
  */
 async function applyPublishedBodyEdits(ctx: McpCtx, args: any, auditAction: string) {
+  // silent: "true" used to tell students the questions changed anyway.
+  const silent = parseBooleanFlag(args?.silent, false);
+  if (silent === null) throw new ToolError("silent must be a boolean");
   const key = checkPublishedKey(args?.key);
   const ops: unknown[] = Array.isArray(args?.ops) ? args.ops : [];
   if (!ops.length || ops.length > 50) throw new ToolError("ops must be an array of 1-50 edits");
@@ -1495,8 +1503,8 @@ async function applyPublishedBodyEdits(ctx: McpCtx, args: any, auditAction: stri
   await ctx.r2Put(key, finalBody, ct);
   const healed = await healPublishedOwner(ctx, key, finalBody);
   await manifestTouch(ctx, key);
-  const editEvent = await hotfixEditEvent(ctx, key, current, finalBody, args?.silent === true);
-  await ctx.audit(auditAction, null, { key, ops: details.length, size: finalBody.length, ownerId: healed.ownerId, objectSynced: healed.objectSynced, silent: args?.silent === true, via: "mcp" });
+  const editEvent = await hotfixEditEvent(ctx, key, current, finalBody, silent);
+  await ctx.audit(auditAction, null, { key, ops: details.length, size: finalBody.length, ownerId: healed.ownerId, objectSynced: healed.objectSynced, silent, via: "mcp" });
   const warning = [healed.warning, editEvent.warning].filter(Boolean).join(" ");
   return {
     ok: true,
@@ -2600,11 +2608,15 @@ export const TOOLS: ToolDef[] = [
     async run(ctx, args) {
       requirePublish(ctx, "publish_content");
       if (!ctx.publishObject) throw new ToolError("Host publishObject not wired");
+      const allowMove = parseBooleanFlag(args?.allowMove, false);
+      const force = parseBooleanFlag(args?.force, false);
+      const silent = parseBooleanFlag(args?.silent, false);
+      if (allowMove === null || force === null || silent === null) throw new ToolError("allowMove, force and silent must be booleans");
       const obj = await loadOwnedObject(ctx, args?.id, true);
       const targetPath = sanitizeTargetPath(args?.targetPath) ?? obj.target_path ?? null;
-      const res = await ctx.publishObject(obj.id, targetPath, { allowMove: args?.allowMove === true, force: args?.force === true, silent: args?.silent === true });
+      const res = await ctx.publishObject(obj.id, targetPath, { allowMove, force, silent });
       const assets = assetOutcome(res);
-      await ctx.audit("mcp_publish_content", obj.id, { title: obj.title, hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, forced: args?.force === true, silent: args?.silent === true, ...assets, via: "mcp" });
+      await ctx.audit("mcp_publish_content", obj.id, { title: obj.title, hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, forced: force, silent, ...assets, via: "mcp" });
       return { ok: true, status: "published", hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, publishedKey: res.publishedKey, ...assets };
     },
   },
@@ -2876,14 +2888,16 @@ export const TOOLS: ToolDef[] = [
       // else edited it since, applying the stale-based diff would silently
       // revert their work. The sha is required because without it this write
       // has no way to notice such a revert — refusing forces the fresh read.
+      const silent = parseBooleanFlag(args?.silent, false);
+      if (silent === null) throw new ToolError("silent must be a boolean");
       const before = await ctx.r2Get(key);
       await assertPublishFresh(ctx, key, args?.expectedCurrentBody, before);
 
       await ctx.r2Put(key, args.body, extContentType(key, "application/json"));
       const healed = await healPublishedOwner(ctx, key, args.body);
       await manifestTouch(ctx, key);
-      const editEvent = await hotfixEditEvent(ctx, key, before ?? "", args.body, args?.silent === true);
-      await ctx.audit("mcp_update_published_file", null, { key, size: args.body.length, ownerId: healed.ownerId, objectSynced: healed.objectSynced, silent: args?.silent === true, via: "mcp" });
+      const editEvent = await hotfixEditEvent(ctx, key, before ?? "", args.body, silent);
+      await ctx.audit("mcp_update_published_file", null, { key, size: args.body.length, ownerId: healed.ownerId, objectSynced: healed.objectSynced, silent, via: "mcp" });
       const warning = [healed.warning, editEvent.warning].filter(Boolean).join(" ");
       return { ok: true, key, size: args.body.length, objectSynced: healed.objectSynced, ownerId: healed.ownerId, changeAlert: editEvent.recorded, ...(warning ? { warning } : {}) };
     },

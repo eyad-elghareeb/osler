@@ -2337,13 +2337,17 @@ function parseAuditDetail(raw: unknown): unknown {
       const body = await readJson(request);
       const keys = Array.isArray(body.keys) ? body.keys.filter(isStagedKey) : [];
       if (!keys.length) return json({ error: "keys required" }, 400, origin, log);
+      // deferManifest: "true" used to rebuild the whole category
+      // manifest after every head-batch — the cost deferring avoids.
+      const deferManifest = parseBooleanFlag(body.deferManifest, false);
+      if (deferManifest === null) return json({ error: "deferManifest must be a boolean" }, 400, origin, log);
       // Head-batch sized from the invocation ledger (3 R2 ops per key):
       // free-safe runs move a few keys and converge via pending-only
       // re-sends; the manifest regen below shares the same ledger.
       const pubLedger: OpLedger = ledgerFrom(env);
       const pubReserve = opReserve(pubLedger.cap);
       const outcome = await publishStagedBatch(env.CONTENT, keys, {
-        maxPerRun: Math.min(MAX_PUBLISH_PER_RUN, Math.max(1, Math.floor((pubLedger.cap - pubReserve - (body.deferManifest === true ? 0 : 12)) / 3))),
+        maxPerRun: Math.min(MAX_PUBLISH_PER_RUN, Math.max(1, Math.floor((pubLedger.cap - pubReserve - (deferManifest ? 0 : 12)) / 3))),
         isCategory: (cat) => Object.hasOwn(CATEGORY_TYPE_MAP, cat),
         contentTypeFor: (rel) => guessImageContentType(rel),
         onError: (key, e) => console.error("publish-staged copy failed:", key, e),
@@ -2354,7 +2358,7 @@ function parseAuditDetail(raw: unknown): unknown {
       // whole category manifest after every batch made a 1,000-file publish
       // pay ~72 full rebuilds. The looping client defers and rebuilds once
       // at the end; a caller that does not defer keeps the old behaviour.
-      if (body.deferManifest !== true) {
+      if (!deferManifest) {
         for (const cat of outcome.categories) {
           try { await regenerateManifestForCategory(env, cat, pubLedger); } catch (e) { console.error("manifest regen failed:", e); manifestStale = true; }
         }
@@ -3971,7 +3975,25 @@ function parseAuditDetail(raw: unknown): unknown {
         const draft = await r2Get(env, r2Draft(obj.r2_key_base));
         if (!draft) return json({ error: "Draft is empty" }, 400, origin, log);
         let targetPath: string | null = null; let doHybrid = true; let allowMove = false; let force = false; let silent = false;
-        try { const b: any = await readJson(request.clone()); if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, ""); if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log); if (b.hybrid === false) doHybrid = false; if (b.allowMove === true) allowMove = true; if (b.force === true) force = true; if (b.silent === true) silent = true; } catch {}
+        // Only real booleans move these switches: hybrid: "false" used to
+        // write the student-facing copy anyway, silent: "true" still
+        // queued the notification, allowMove/force: "true" silently did
+        // neither. Absent (or an empty body) keeps each default.
+        let publishBody: any = {};
+        try { publishBody = await readJson(request.clone()); } catch {}
+        {
+          const b: any = publishBody ?? {};
+          if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, "");
+          if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log);
+          const hybrid = parseBooleanFlag(b.hybrid, true);
+          const move = parseBooleanFlag(b.allowMove, false);
+          const forced = parseBooleanFlag(b.force, false);
+          const quiet = parseBooleanFlag(b.silent, false);
+          if (hybrid === null || move === null || forced === null || quiet === null) {
+            return json({ error: "hybrid, allowMove, force and silent must be booleans" }, 400, origin, log);
+          }
+          doHybrid = hybrid; allowMove = move; force = forced; silent = quiet;
+        }
         if (targetPath && (obj as any).target_path !== targetPath) { try { await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(targetPath, objectId).run(); (obj as any).target_path = targetPath; } catch {} }
         let pub = { hybridKeys: [] as string[], moved: false, previousKey: obj.published_r2_key ?? null, publishedKey: obj.published_r2_key ?? "" };
         if (doHybrid) {
@@ -4010,7 +4032,22 @@ function parseAuditDetail(raw: unknown): unknown {
         const pending = await r2Get(env, r2Pending(obj.r2_key_base));
         if (!pending) return json({ error: "No pending snapshot found" }, 400, origin, log);
         let targetPath: string | null = null; let allowMove = false; let force = false; let silent = false;
-        try { const b: any = await readJson(request.clone()); if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, ""); if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log); if (b.allowMove === true) allowMove = true; if (b.force === true) force = true; if (b.silent === true) silent = true; } catch {}
+        // Same real-boolean rule as publish above: silent: "true" used
+        // to queue the notification anyway.
+        let approveBody: any = {};
+        try { approveBody = await readJson(request.clone()); } catch {}
+        {
+          const b: any = approveBody ?? {};
+          if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, "");
+          if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log);
+          const move = parseBooleanFlag(b.allowMove, false);
+          const forced = parseBooleanFlag(b.force, false);
+          const quiet = parseBooleanFlag(b.silent, false);
+          if (move === null || forced === null || quiet === null) {
+            return json({ error: "allowMove, force and silent must be booleans" }, 400, origin, log);
+          }
+          allowMove = move; force = forced; silent = quiet;
+        }
         if (targetPath && (obj as any).target_path !== targetPath) { try { await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(targetPath, objectId).run(); (obj as any).target_path = targetPath; } catch {} }
         let hybridKeys: string[] = []; let moved = false; let previousKey: string | null = obj.published_r2_key ?? null; let publishedKey = obj.published_r2_key ?? "";
         try {
