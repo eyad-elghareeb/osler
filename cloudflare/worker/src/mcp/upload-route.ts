@@ -89,9 +89,36 @@ async function readUploadBody(request: Request, url: URL): Promise<{ filename: s
     } catch {
       throw new Error("Malformed multipart body");
     }
-    const entry = form.get("file") ?? form.get("upload");
-    if (!entry || typeof entry === "string") throw new Error("multipart body needs a 'file' field");
-    const file = entry as File;
+    // Exactly one file part, under its exact name. `form.get` reads
+    // first-value-wins, so two `file` parts staged the first and
+    // silently dropped the second, `file` beside its `upload` alias
+    // dropped the alias, and a `File` part beside `file` vanished —
+    // the caller believed the dropped bytes were staged. Extra text
+    // fields stay ignored; an extra file part never does.
+    let file: File | null = null;
+    let fileField = "";
+    for (const [name, entry] of form.entries()) {
+      const lower = name.toLowerCase();
+      if (lower === "file" || lower === "upload") {
+        if (name !== lower) {
+          throw new Error(`multipart field must use its exact spelling '${lower}'`);
+        }
+        if (typeof entry === "string") throw new Error("multipart body needs a 'file' field");
+        if (file) {
+          throw new Error(
+            name === fileField
+              ? `multipart '${name}' must appear once — send exactly one file part`
+              : "multipart body must carry exactly one file part ('file' or 'upload', not both)",
+          );
+        }
+        file = entry as File;
+        fileField = name;
+      } else if (typeof entry !== "string") {
+        const named = /^[A-Za-z0-9_-]{1,64}$/.test(name) ? ` '${name}'` : "";
+        throw new Error(`multipart body must carry exactly one file part, in the 'file' field — unexpected file field${named}`);
+      }
+    }
+    if (!file) throw new Error("multipart body needs a 'file' field");
     const bytes = new Uint8Array(await file.arrayBuffer());
     const filename = file.name || url.searchParams.get("filename") || "upload.json";
     return { filename, bytes, contentType: file.type || contentType };
