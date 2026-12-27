@@ -575,34 +575,38 @@ export async function listSemesterRequests(
   const cohortClause = input.cohortId ? " AND sr.cohort_id = ?" : "";
   const cohortParams = input.cohortId ? [input.cohortId] : [];
   try {
-    const [rows, pending] = await db.batch([
-      db
-        .prepare(
-          `SELECT sr.id, sr.user_id, sr.cohort_id, sr.semester_id, sr.status,
-                  sr.created_at, sr.decided_at, sr.decided_by,
-                  u.username, u.display_name, u.email,
-                  c.label AS cohort_label,
-                  s.slug AS semester_slug, s.label AS semester_label
-             FROM semester_requests sr
-             LEFT JOIN users u ON u.id = sr.user_id
-             LEFT JOIN cohorts c ON c.id = sr.cohort_id
-             LEFT JOIN semesters s ON s.id = sr.semester_id
-            WHERE 1 = 1${input.status === "pending" ? " AND sr.status = 'pending'" : ""}${scope.sql}${cohortClause}
-            ORDER BY sr.created_at ASC, sr.id ASC
-            LIMIT ?`,
-        )
-        .bind(...scope.params, ...cohortParams, SEMESTER_REQUEST_QUEUE_LIMIT),
-      db
-        .prepare(
-          `SELECT COUNT(*) AS n FROM semester_requests sr
-            WHERE sr.status = 'pending'${scope.sql}${cohortClause}`,
-        )
-        .bind(...scope.params, ...cohortParams),
-    ]);
-    const pendingRow = (pending.results ?? [])[0] as { n?: number } | undefined;
+    // One statement, not a two-statement batch: the pending count is
+    // a one-row CTE riding on every listed row. An empty list needs
+    // no count row of its own — the count shares the list's scope,
+    // so no listed row under either status filter means no pending
+    // row in scope either, and the count reads as zero.
+    const rows = await db
+      .prepare(
+        `WITH pending AS (
+           SELECT COUNT(*) AS n FROM semester_requests sr
+            WHERE sr.status = 'pending'${scope.sql}${cohortClause}
+         )
+         SELECT sr.id, sr.user_id, sr.cohort_id, sr.semester_id, sr.status,
+                sr.created_at, sr.decided_at, sr.decided_by,
+                u.username, u.display_name, u.email,
+                c.label AS cohort_label,
+                s.slug AS semester_slug, s.label AS semester_label,
+                pending.n AS pending_count
+           FROM semester_requests sr
+           CROSS JOIN pending
+           LEFT JOIN users u ON u.id = sr.user_id
+           LEFT JOIN cohorts c ON c.id = sr.cohort_id
+           LEFT JOIN semesters s ON s.id = sr.semester_id
+          WHERE 1 = 1${input.status === "pending" ? " AND sr.status = 'pending'" : ""}${scope.sql}${cohortClause}
+          ORDER BY sr.created_at ASC, sr.id ASC
+          LIMIT ?`,
+      )
+      .bind(...scope.params, ...cohortParams, ...scope.params, ...cohortParams, SEMESTER_REQUEST_QUEUE_LIMIT)
+      .all<Record<string, unknown>>();
+    const resultRows = (rows.results ?? []) as Record<string, unknown>[];
     return {
-      requests: ((rows.results ?? []) as Record<string, unknown>[]).map(requestView),
-      pendingCount: Number(pendingRow?.n ?? 0),
+      requests: resultRows.map(requestView),
+      pendingCount: Number(resultRows[0]?.pending_count ?? 0),
     };
   } catch (error) {
     // Pre-0061 database: no queue yet, and the panel reads that as an

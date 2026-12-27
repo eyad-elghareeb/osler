@@ -7,8 +7,8 @@
  * same compute. Five memos still had that shape, all on paths a whole
  * cohort hits at once:
  *
- * 1. Student announcements: every poll in the burst ran the 2-statement
- *    batch (list + boundary scan).
+ * 1. Student announcements: every poll in the burst ran the list +
+ *    boundary read.
  * 2. Exam pack load: every student starting together paid an R2 GET +
  *    JSON.parse of the whole pack draft.
  * 3. AI key presence: instance/student provider lists each paid a
@@ -35,19 +35,21 @@ const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const BURST = 10;
 
 describe("announcements memo coalesces a cold burst", () => {
-  it("ten concurrent polls run one batch, not ten", async () => {
+  it("ten concurrent polls run one read, not ten", async () => {
     clearAnnouncementsRouteMemo();
-    let batches = 0;
+    let reads = 0;
     const db = {
-      prepare: (sql: string) => ({ bind: (..._args: unknown[]) => ({ sql }) }),
-      batch: async (_stmts: unknown[]) => {
-        batches += 1;
-        await delay(20);
-        return [
-          { results: [{ id: "a1", cohort_id: "b1", semester_id: null, title: "T", body_md: "B", level: "info", pinned: 0, publish_at: null, expires_at: null }] },
-          { results: [{ next_boundary: null }] },
-        ];
-      },
+      prepare: (_sql: string) => ({
+        bind: (..._args: unknown[]) => ({
+          all: async () => {
+            reads += 1;
+            await delay(20);
+            return {
+              results: [{ id: "a1", cohort_id: "b1", semester_id: null, title: "T", body_md: "B", level: "info", pinned: 0, publish_at: null, expires_at: null, next_boundary: null }],
+            };
+          },
+        }),
+      }),
     } as unknown as D1Database;
     const cohortId = `eff6-${suffix}`;
     const answers = await Promise.all(
@@ -55,7 +57,7 @@ describe("announcements memo coalesces a cold burst", () => {
         readAnnouncementsMemoised({ db, cohortId, semesterId: null, nowMs: 1_700_000_000_000 })),
     );
     for (const items of answers) expect(items.map((a) => a.id)).toEqual(["a1"]);
-    expect(batches).toBe(1);
+    expect(reads).toBe(1);
   });
 });
 

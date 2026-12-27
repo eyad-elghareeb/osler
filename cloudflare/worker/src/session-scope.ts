@@ -39,23 +39,23 @@ export class SessionScopeRefused extends Error {
   }
 }
 
-interface Rows {
-  results?: Record<string, unknown>[];
-}
-
 export async function resolveSessionCohort(db: D1Database, userId: string): Promise<SessionCohort> {
-  const [membership, global] = await db.batch([
-    db
-      .prepare(
-        "SELECT cohort_id FROM user_cohorts WHERE user_id = ? AND left_at IS NULL ORDER BY is_primary DESC, joined_at, cohort_id LIMIT 1",
-      )
-      .bind(userId),
-    db
-      .prepare("SELECT 1 AS ok FROM staff_grants WHERE user_id = ? AND cohort_id IS NULL AND revoked_at IS NULL LIMIT 1")
-      .bind(userId),
-  ]);
-  const cohortId = (membership as Rows)?.results?.[0]?.cohort_id;
-  if (cohortId) return { cohortId: String(cohortId), why: "membership" };
-  if ((global as Rows)?.results?.[0]) return { cohortId: null, why: "global" };
+  // One statement, not a two-statement batch: the primary membership
+  // and the global-grant probe are two scalar answers about the same
+  // account, and this runs on every session mint. Precedence is
+  // unchanged — a live membership wins over a global grant, exactly
+  // as reading the batch in order did.
+  const row = await db
+    .prepare(
+      `SELECT (SELECT cohort_id FROM user_cohorts
+                WHERE user_id = ? AND left_at IS NULL
+                ORDER BY is_primary DESC, joined_at, cohort_id LIMIT 1) AS cohort_id,
+              EXISTS (SELECT 1 FROM staff_grants
+                       WHERE user_id = ? AND cohort_id IS NULL AND revoked_at IS NULL) AS is_global`,
+    )
+    .bind(userId, userId)
+    .first<{ cohort_id: string | null; is_global: number }>();
+  if (row?.cohort_id) return { cohortId: String(row.cohort_id), why: "membership" };
+  if (Number(row?.is_global ?? 0) === 1) return { cohortId: null, why: "global" };
   return { cohortId: null, why: "none" };
 }
