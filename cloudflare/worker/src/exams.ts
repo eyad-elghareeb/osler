@@ -2080,29 +2080,30 @@ async function sweepScheduledReleases(env: ExamEnv): Promise<void> {
   try {
     const t = Date.now();
     const db = examDb(env);
-    // Open first, then close: until>from is validated at create/PATCH, so
-    // the two updates can never fight over the same row in one pass. A
+    // One UPDATE for both flips: until>from is validated at create/PATCH,
+    // so the two arms can never fight over the same row in one pass. A
     // draft whose window is live (or still open) goes live; a draft whose
     // whole window already passed stays draft — the sweep must never
-    // resurrect an exam the admin deliberately parked.
-    const opened = await db.prepare(
-      "UPDATE exams SET status = 'active', updated_at = ? WHERE status = 'draft' AND available_from IS NOT NULL AND available_from <= ? AND (available_until IS NULL OR available_until > ?)"
-    ).bind(t, t, t).run();
-    // RETURNING rides the same statement (idle cost unchanged: still
-    // one close UPDATE, zero push statements) and names exactly the
-    // exams this pass closed, so their pending announcements can be
-    // dropped like a manual close drops its own — otherwise an exam
-    // that opened and closed while PUSH_CRON was off (or inside one
-    // fan-out interval) is announced after it already closed. The
-    // drop is one core-DB statement for the whole batch, and only
-    // when something actually closed.
-    const closed = await db.prepare(
-      "UPDATE exams SET status = 'closed', updated_at = ? WHERE status = 'active' AND available_until IS NOT NULL AND available_until < ? RETURNING id"
-    ).bind(t, t).all<any>();
-    const closedIds = (closed.results ?? []).map((row: any) => String(row.id));
+    // resurrect an exam the admin deliberately parked. The boundary is
+    // unchanged: available_until == t neither opens nor closes.
+    // RETURNING names exactly the exams this pass flipped, so the closed
+    // ones' pending announcements can be dropped like a manual close
+    // drops its own — otherwise an exam that opened and closed while
+    // PUSH_CRON was off (or inside one fan-out interval) is announced
+    // after it already closed. The drop is one core-DB statement for the
+    // whole batch, and only when something actually closed.
+    const flipped = await db.prepare(
+      `UPDATE exams SET status = CASE status WHEN 'draft' THEN 'active' ELSE 'closed' END, updated_at = ?
+       WHERE (status = 'draft' AND available_from IS NOT NULL AND available_from <= ? AND (available_until IS NULL OR available_until > ?))
+          OR (status = 'active' AND available_until IS NOT NULL AND available_until < ?)
+       RETURNING id, status`
+    ).bind(t, t, t, t).all<any>();
+    const flippedRows = flipped.results ?? [];
+    const closedIds = flippedRows.filter((row: any) => row.status === "closed").map((row: any) => String(row.id));
+    const openedCount = flippedRows.length - closedIds.length;
     if (closedIds.length > 0) await dropExamsPublished(env, closedIds);
-    if ((opened.meta.changes ?? 0) + closedIds.length > 0) {
-      console.log(`exam window sweep: opened ${opened.meta.changes ?? 0}, closed ${closedIds.length}`);
+    if (flippedRows.length > 0) {
+      console.log(`exam window sweep: opened ${openedCount}, closed ${closedIds.length}`);
     }
     const rows = await db.prepare(
       `SELECT * FROM exams

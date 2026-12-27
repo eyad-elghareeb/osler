@@ -451,9 +451,22 @@ export async function publishContentObject(env: Env, objectId: string, reviewerI
 }
 
 /** Helper for unpublishing a content object from MCP or API. */
-export async function unpublishContentObject(env: Env, objectId: string, actorId: string): Promise<{ ok: boolean }> {
+export async function unpublishContentObject(
+  env: Env,
+  objectId: string,
+  actorId: string,
+  opts: { scheduledUnpublishAt?: number } = {},
+): Promise<{ ok: boolean }> {
   const obj = await env.DB.prepare("SELECT * FROM content_objects WHERE id = ?").bind(objectId).first<any>();
   if (!obj) throw new Error("Content object not found");
+  // Scheduled sweep only: the row was captured at the top of the sweep,
+  // before the publish batch ran. An admin who rescheduled (or cleared)
+  // the unpublish in between gave a newer instruction — the stamp on
+  // the row just re-read is the check, no extra statement. Manual
+  // unpublish passes no stamp and ignores the schedule, as before.
+  if (opts.scheduledUnpublishAt !== undefined && obj.scheduled_unpublish_at !== opts.scheduledUnpublishAt) {
+    return { ok: false };
+  }
   const staleKey = obj.published_r2_key;
   if (staleKey && env.CONTENT) {
     try { await env.CONTENT.delete(staleKey); } catch (e) { console.error("unpublish r2 cleanup failed:", e); }

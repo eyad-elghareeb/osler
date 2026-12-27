@@ -250,15 +250,21 @@ export const AI_AGGREGATE_COUNTERS: ReadonlyArray<{ name: string; prefix: string
 export async function reconcileAiAggregateCounters(
   env: Env,
   atMs: number = now(),
+  // The cron already reads this marker in the same statement as the
+  // rollup marker (cleanupStale); undefined means read it here, null
+  // means the caller read and there was no row.
+  knownMarker?: string | null,
 ): Promise<{ fromDay: string; toDay: string } | null> {
   try {
     const db = telemetryDb(env);
     const yesterday = utcDateString(atMs - 86_400_000);
     const floor = utcDateString(atMs - 40 * 86_400_000);
-    const markerRow = await db.prepare("SELECT value FROM analytics_job_state WHERE name = ?")
-      .bind("ai_agg_reconcile").first<{ value: string }>().catch(() => null);
-    const marker = markerRow?.value && /^\d{4}-\d{2}-\d{2}$/.test(markerRow.value) && markerRow.value <= yesterday
-      ? markerRow.value : null;
+    const markerValue = knownMarker !== undefined
+      ? knownMarker
+      : (await db.prepare("SELECT value FROM analytics_job_state WHERE name = ?")
+        .bind("ai_agg_reconcile").first<{ value: string }>().catch(() => null))?.value;
+    const marker = markerValue && /^\d{4}-\d{2}-\d{2}$/.test(markerValue) && markerValue <= yesterday
+      ? markerValue : null;
     let fromDay = floor;
     if (marker) {
       const next = utcDateString(Date.parse(`${marker}T00:00:00Z`) + 86_400_000);

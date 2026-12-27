@@ -94,6 +94,9 @@ function fakeDb(changes = 1) {
         async first() { return null; },
       };
     },
+    async batch(statements: unknown[]) {
+      return statements.map(() => ({ meta: { changes } }));
+    },
   };
   return { db: db as never, calls };
 }
@@ -509,7 +512,14 @@ describe("runPushCron fan-out pagination and resume", () => {
       all: () => stmt.all(),
       first: () => stmt.first(),
     });
-    env.DB = { prepare: (sql: string) => wrap(db().prepare(sql), sql) };
+    env.DB = {
+      prepare: (sql: string) => wrap(db().prepare(sql), sql),
+      batch: async (stmts: any[]) => {
+        const out = [];
+        for (const stmt of stmts) out.push(await stmt.run());
+        return out;
+      },
+    };
     const mock = mockFetch();
     try {
       const result = await runPushCron(env);
@@ -629,13 +639,13 @@ describe("runPushCron fan-out pagination and resume", () => {
     expect(statuses.results.map((r: any) => `${r.id}:${r.status}`))
       .toEqual(["e-still-open:active", "e-swept-1:closed", "e-swept-2:closed"]);
     // Idle: nothing left to close, so no push statement at all, and
-    // the whole exam sweep is its usual four statements (open UPDATE,
-    // close UPDATE, release SELECT, expired-attempts SELECT) — the
-    // RETURNING drop adds nothing when nothing closes.
+    // the whole exam sweep is its usual three statements (the folded
+    // open/close UPDATE, release SELECT, expired-attempts SELECT) —
+    // the RETURNING drop adds nothing when nothing closes.
     pushStatements = 0;
     totalStatements = 0;
     await sweepExpiredExamAttempts(sweepEnv);
     expect(pushStatements).toBe(0);
-    expect(totalStatements).toBe(4);
+    expect(totalStatements).toBe(3);
   }, 30_000);
 });

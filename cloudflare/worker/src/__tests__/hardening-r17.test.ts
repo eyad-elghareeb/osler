@@ -128,10 +128,10 @@ describe("cron bounds", () => {
     } as any;
     await processScheduledContent(env);
     const scheduled = seen.filter((sql) => /FROM content_objects/.test(sql) && /scheduled_(publish|unpublish)_at/.test(sql));
-    // Two statements since the publish side folded into one UNION ALL
-    // (each branch keeps its own LIMIT, asserted below); unpublish is
-    // the second. A third would be a due-row select creeping back.
-    expect(scheduled.length).toBe(2);
+    // One statement since elapsed, publish and unpublish folded into
+    // one UNION ALL (each branch keeps its own LIMIT, asserted below).
+    // A second would be a due-row select creeping back.
+    expect(scheduled.length).toBe(1);
     for (const sql of scheduled) expect(sql).toMatch(/LIMIT \?/);
   });
 

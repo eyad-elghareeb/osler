@@ -26,7 +26,7 @@ import { UPLOAD_EXPIRY_MS } from "./upload-multipart";
 import { LOGIN_LOCKOUT_MS } from "./rate-limit";
 import { reportExamsSchemaDrift } from "./exams-schema";
 import { cleanupExpiredApkgExports, processApkgExports } from "./apkg/builder";
-import { runPushCron } from "./push";
+import { pushCronGateOpen, runPushCron } from "./push";
 const AUDIT_RETENTION_MS = 365 * 24 * 60 * 60 * 1000;
 // Contributor dedup: each (contributor, question) pair increments the
 // aggregate counters exactly once, ever. Respondent rows are pruned after
@@ -343,10 +343,34 @@ export async function cleanupStale(env: Env, scheduledTime: number, _log?: Logge
     // persisted marker, not from wall-clock recency.
     const t = now();
     const finalizableBeforeIso = utcDateString(t - 3_600_000); // strictly older days only
-    const state = await tdb
-      .prepare("SELECT last_day FROM analytics_rollup_state WHERE id = 1")
-      .first<{ last_day: string }>()
-      .catch(() => null);
+    // Both telemetry markers in one statement: the rollup's last_day and
+    // the AI-aggregate reconcile marker (handed to
+    // reconcileAiAggregateCounters below) used to be two point reads an
+    // hour apart in the same invocation. On failure both fall back to
+    // their old separate reads, so a missing job-state table cannot
+    // cost the rollup its marker.
+    let aiAggMarker: string | null | undefined;
+    const state = await (async (): Promise<{ last_day: string } | null> => {
+      try {
+        const rows = await tdb.prepare(
+          "SELECT 'rollup' AS k, last_day AS v FROM analytics_rollup_state WHERE id = 1 " +
+          "UNION ALL SELECT name AS k, value AS v FROM analytics_job_state WHERE name = 'ai_agg_reconcile'",
+        ).all<{ k: string; v: string }>();
+        let rollup: { last_day: string } | null = null;
+        aiAggMarker = null;
+        for (const row of rows.results ?? []) {
+          if (row.k === "rollup") rollup = { last_day: row.v };
+          else if (row.k === "ai_agg_reconcile") aiAggMarker = row.v;
+        }
+        return rollup;
+      } catch {
+        aiAggMarker = undefined;
+        return tdb
+          .prepare("SELECT last_day FROM analytics_rollup_state WHERE id = 1")
+          .first<{ last_day: string }>()
+          .catch(() => null);
+      }
+    })();
     // Every day <= last_day is already final; scanning resumes at the next
     // day. No marker yet (fresh install) ⇒ re-verify the last 3 closed days.
     const sinceDay = state?.last_day && Number.isFinite(Date.parse(state.last_day))
@@ -462,7 +486,7 @@ export async function cleanupStale(env: Env, scheduledTime: number, _log?: Logge
     ).bind(now() - 90 * 24 * 60 * 60 * 1000, planLimits().pruneRowsPerRun).run().catch(() => undefined);
     // Aggregate AI counters: reconcile closed days (phase B1; reads still
     // prefix-scan until B2 deploys after this has run).
-    await reconcileAiAggregateCounters(env, scheduledTime);
+    await reconcileAiAggregateCounters(env, scheduledTime, aiAggMarker);
     log.info("cleanupStale completed");
   } catch (error: any) {
     log.error("cleanupStale failed", { error: error.message });
@@ -509,26 +533,35 @@ export async function processScheduledContent(env: Env, _log?: Logger): Promise<
     // lands under another batch's prefix and its row is stamped published, so
     // the cohort it was scheduled for never gets it and the wrong students do.
     const cohort = cohortOf(env);
-    // One statement for both publish-side sets, as a UNION ALL of the two
-    // capped index ranges it used to send separately (elapsed windows and
-    // publishable rows): each branch keeps its own ORDER BY + LIMIT, so
-    // neither cap can starve the other, and an idle cohort pays one
-    // statement instead of two, every hour. `elapsed_window` says which
-    // branch a row came from.
+    // One statement for all three sets, as a UNION ALL of the three
+    // capped index ranges it used to send separately (elapsed windows,
+    // publishable rows, unpublishable rows): each branch keeps its own
+    // ORDER BY + LIMIT, so no cap can starve another, and an idle cohort
+    // pays one statement instead of two, every hour. `elapsed_window` /
+    // `unpublish` say which branch a row came from. Capturing the
+    // unpublish set before the publish batch (it used to be queried
+    // after) is safe because unpublishContentObject re-reads the row
+    // and refuses when the stamp moved in between.
     // Both stamps elapsed: clear them without publishing, otherwise the
     // unpublish pass would flip a manual publish immediately afterwards.
     // A window already fully elapsed must not be published at all — the
     // unpublish pass below would immediately revert it, flapping every hour.
     // Only the columns the sweep acts on: publishContentObject re-reads
-    // the row by id, so SELECT * billed every column of up to 50 rows
+    // the row by id, so SELECT * billed every column of up to 75 rows
     // per cohort per hour for an id, a title and two stamps.
     const cols = "id, created_by, title, scheduled_publish_at, scheduled_unpublish_at";
     const due = await env.DB.prepare(
-      `SELECT * FROM (SELECT ${cols}, 1 AS elapsed_window FROM content_objects INDEXED BY content_objects_scheduled_publish WHERE status = 'draft' AND cohort_id = ? AND scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? ` +
+      `SELECT * FROM (SELECT ${cols}, 1 AS elapsed_window, 0 AS unpublish FROM content_objects INDEXED BY content_objects_scheduled_publish WHERE status = 'draft' AND cohort_id = ? AND scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? ` +
       "AND scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ? ORDER BY scheduled_publish_at ASC LIMIT ?) " +
-      `UNION ALL SELECT * FROM (SELECT ${cols}, 0 AS elapsed_window FROM content_objects INDEXED BY content_objects_scheduled_publish WHERE cohort_id = ? AND scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? ` +
-      "AND (scheduled_unpublish_at IS NULL OR scheduled_unpublish_at > ?) AND status = 'draft' ORDER BY scheduled_publish_at ASC LIMIT ?)"
-    ).bind(cohort, t, t, SCHEDULED_CONTENT_PER_RUN, cohort, t, t, SCHEDULED_CONTENT_PER_RUN).all<any>();
+      `UNION ALL SELECT * FROM (SELECT ${cols}, 0 AS elapsed_window, 0 AS unpublish FROM content_objects INDEXED BY content_objects_scheduled_publish WHERE cohort_id = ? AND scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? ` +
+      "AND (scheduled_unpublish_at IS NULL OR scheduled_unpublish_at > ?) AND status = 'draft' ORDER BY scheduled_publish_at ASC LIMIT ?) " +
+      `UNION ALL SELECT * FROM (SELECT ${cols}, 0 AS elapsed_window, 1 AS unpublish FROM content_objects INDEXED BY content_objects_scheduled_unpublish WHERE cohort_id = ? AND scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ? ` +
+      "AND status = 'published' ORDER BY scheduled_unpublish_at ASC LIMIT ?)"
+    ).bind(
+      cohort, t, t, SCHEDULED_CONTENT_PER_RUN,
+      cohort, t, t, SCHEDULED_CONTENT_PER_RUN,
+      cohort, t, SCHEDULED_CONTENT_PER_RUN,
+    ).all<any>();
     const dueRows = due.results || [];
     // Per-item isolation like the publish/unpublish batches below: one
     // failed stamp-clear must not abort the rest of the sweep (it used
@@ -540,7 +573,7 @@ export async function processScheduledContent(env: Env, _log?: Logger): Promise<
         "UPDATE content_objects SET scheduled_publish_at = NULL, scheduled_unpublish_at = NULL WHERE id = ? AND scheduled_publish_at = ? AND scheduled_unpublish_at = ?",
       ).bind(row.id, row.scheduled_publish_at, row.scheduled_unpublish_at).run();
     }, log);
-    await runScheduledBatch(dueRows.filter((r: any) => !r.elapsed_window), "publish", async (obj) => {
+    await runScheduledBatch(dueRows.filter((r: any) => !r.elapsed_window && !r.unpublish), "publish", async (obj) => {
       // Bare status updates never reached R2 or the manifest, so students
       // could not see scheduled content. Use the real publish path.
       // A scheduled publish is a real publish at the chosen time:
@@ -556,11 +589,14 @@ export async function processScheduledContent(env: Env, _log?: Logger): Promise<
       await auditLog(env, obj.created_by, "scheduled_publish", obj.id, { title: obj.title }, log);
       log.info("scheduled publish", { contentId: obj.id, title: obj.title });
     }, log);
-    const toUnpublish = await env.DB.prepare(
-      `SELECT ${cols} FROM content_objects INDEXED BY content_objects_scheduled_unpublish WHERE cohort_id = ? AND scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ? AND status = 'published' ORDER BY scheduled_unpublish_at ASC LIMIT ?`
-    ).bind(cohort, t, SCHEDULED_CONTENT_PER_RUN).all<any>();
-    await runScheduledBatch(toUnpublish.results || [], "unpublish", async (obj) => {
-      await unpublishContentObject(env, obj.id, obj.created_by || "system");
+    await runScheduledBatch(dueRows.filter((r: any) => r.unpublish), "unpublish", async (obj) => {
+      // Stamp-guarded inside: a reschedule landing during the publish
+      // batch keeps the pack up and its new stamp; nothing to clear,
+      // nothing to audit.
+      const result = await unpublishContentObject(env, obj.id, obj.created_by || "system", {
+        scheduledUnpublishAt: obj.scheduled_unpublish_at,
+      });
+      if (!result.ok) return;
       await env.DB.prepare(
         "UPDATE content_objects SET scheduled_unpublish_at = NULL WHERE id = ? AND scheduled_unpublish_at = ?",
       ).bind(obj.id, obj.scheduled_unpublish_at).run();
@@ -716,8 +752,13 @@ export async function runScheduled(event: ScheduledEvent, env: Env, ctx: Executi
     // Web Push fan-out runs on its own trigger (minute 5, above). An
     // instance whose triggers were never updated would lose push
     // silently, so the hourly run falls back when no minute-5 run has
-    // been seen in over 70 minutes (marker above).
-    ctx.waitUntil((async () => {
+    // been seen in over 70 minutes (marker above). While the gate is
+    // closed off the slow sweep, the fallback could only no-op
+    // (runPushCron returns before any statement), so the marker read
+    // itself is skipped those 18 hours a day; the slow-sweep hours
+    // still check, because there the fallback owns the cleanup when
+    // the minute-5 trigger is missing.
+    if (pushCronGateOpen(env) || slowSweep) ctx.waitUntil((async () => {
       // Fail open: the marker lives on the telemetry shard, push on
       // core — a telemetry failure must not lose the hour's fan-out.
       // An unreadable marker reads as not-seen and the fallback runs;

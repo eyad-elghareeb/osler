@@ -896,11 +896,13 @@ async function refreshSession(request: Request, env: Env): Promise<{ token: stri
   let claims: any;
   try { claims = JSON.parse(decoder.decode(unb64url(payload))); } catch { return null; }
   if (!claims?.sub || !claims?.sid) return null;
-  const row = await env.DB.prepare(
-    "SELECT id FROM sessions WHERE id = ? AND user_id = ? AND token_hash = ? AND revoked_at IS NULL AND expires_at > ?"
-  ).bind(claims.sid, claims.sub, await sha256(token), now() - SESSION_REFRESH_GRACE_MS).first<{ id: string }>();
-  if (!row) return null;
-  const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(claims.sub).first<UserRow>();
+  // One joined read, like requireUser: the session check and the user
+  // row it was always followed by were two statements (and two serial
+  // round-trips) on every refresh. A deleted user joins to nothing,
+  // exactly the old second read's null.
+  const user = await env.DB.prepare(
+    "SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.user_id = ? AND s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?"
+  ).bind(claims.sid, claims.sub, await sha256(token), now() - SESSION_REFRESH_GRACE_MS).first<UserRow>();
   if (!user) return null;
   // Spend the access session exactly once. Two tabs racing with the same
   // bearer must not both mint live sessions.
