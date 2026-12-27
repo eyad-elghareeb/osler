@@ -183,7 +183,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
   // Ten tools plus undo/colour/more cannot fit a phone or an iPad in
   // portrait at full size (843px with colour dots), so compact keeps the
   // full 44px height at 40px wide, collapses colours to one button, and
-  // the bar scrolls for presets beyond that.
+  // the tools scroll inside the pill (More pinned) for the rest.
   const barButton = compact && !vertical ? cn(BAR_BUTTON, "h-11 w-10") : BAR_BUTTON;
 
   React.useEffect(() => {
@@ -668,12 +668,24 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
                 BAR_MATERIAL,
                 "pointer-events-auto relative z-10 flex items-center gap-0.5 rounded-[20px]",
                 vertical
-                  ? "max-h-[calc(100dvh-7rem)] flex-col overflow-y-auto overscroll-contain px-1 py-1.5"
+                  ? "max-h-[calc(100dvh-7rem)] flex-col px-1 py-1.5"
                   : compact
-                    ? "max-w-[calc(100vw-1rem)] gap-0 overflow-x-auto overscroll-contain px-1 py-1"
-                    : "max-w-[calc(100vw-1rem)] overflow-x-auto overscroll-contain px-1.5 py-1",
+                    ? "max-w-[calc(100vw-1rem)] gap-0 px-1 py-1"
+                    : "max-w-[calc(100vw-1rem)] px-1.5 py-1",
               )}
             >
+              {/* The tools scroll inside the pill; More stays pinned at
+                  the end. On a phone the ten tools cannot fit, and when
+                  the whole pill scrolled, More — input mode, marks,
+                  clear page, minimise — sat off-screen past the last
+                  tool with nothing naming the scroll that reached it. */}
+              <div
+                className={cn(
+                  "flex min-h-0 min-w-0 flex-1 items-center gap-0.5 overscroll-contain",
+                  vertical ? "flex-col overflow-y-auto" : "overflow-x-auto",
+                  compact && !vertical && "gap-0",
+                )}
+              >
               <button
                 type="button"
                 {...dragProps}
@@ -732,6 +744,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
               ) : (
                 colourDots(false)
               )}
+              </div>
               <button
                 ref={moreRef}
                 type="button"

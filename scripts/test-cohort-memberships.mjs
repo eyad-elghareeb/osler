@@ -204,6 +204,16 @@ if (!shell.includes('className="w-72 max-w-[calc(100vw-1rem)]"')) {
 if (!switcher.includes('className="block break-words font-medium leading-snug">{cohort.label}')) {
   failures.push("cohort label must wrap, not truncate, in the profile menu");
 }
+// Same rule one level down: a long bilingual semester name truncated to
+// "...mology" at 390px, hiding which semester was active/requestable.
+if (switcher.includes("truncate")) {
+  failures.push("semester and request labels must wrap, not truncate, in the profile menu");
+}
+// The logo buttons hide their visible name below lg/sm, so without an
+// aria-label they were unnamed 24px targets on phones and tablets.
+if ((shell.match(/aria-label=\{t\("app\.name"\)\}/g) || []).length !== 2) {
+  failures.push("both logo buttons must carry the app name as their accessible name");
+}
 
 if (failures.length) {
   console.error(`test-cohort-memberships: ${failures.length} failure(s)\n${failures.join("\n")}`);

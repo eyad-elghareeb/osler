@@ -176,6 +176,9 @@ ok(/pointerEvents: "auto"/.test(inkLayer),
   "a placed text box takes the pointer, so it can be typed into");
 ok(/role="toolbar"/.test(bar) && /labels\.toolbar/.test(bar),
   "the toolbar is named as a toolbar, not as the pen");
+ok(/overflow-x-auto/.test(bar) && bar.indexOf("overflow-x-auto") < bar.indexOf("ref={moreRef}") &&
+   /<\/div>\s*<button\s+ref=\{moreRef\}/.test(bar),
+  "the tools scroll inside the pill and More stays pinned visible on a phone");
 for (const key of ["toolbar", "customColour", "colour.ink", "search", "scrollHint", "scrollHintPencilOnly", "inputMode", "inputMode.pencilOnly", "inputMode.touch", "clearPage", "clearPageConfirm", "clearPageAction", "cancel", "moveBar"]) {
   for (const lang of ["en", "ar"]) {
     ok(read(`src/lib/osler/i18n/${lang}.ts`).includes(`"pdf.reader.${key}"`),
