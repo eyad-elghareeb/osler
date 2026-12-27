@@ -89,13 +89,13 @@ describe("GET /v1/admin/ai/usage/daily", () => {
     expect(body.capUsdPerDay).toBe(8);
   });
 
-  it("clamps the window instead of trusting the query", async () => {
-    const wide = (await (await handleAiRoutes(ctxFor({ query: "?days=365" }).ctx))!.json()) as any;
-    expect(wide.days).toHaveLength(30);
-    const narrow = (await (await handleAiRoutes(ctxFor({ query: "?days=1" }).ctx))!.json()) as any;
-    expect(narrow.days).toHaveLength(7);
-    const junk = (await (await handleAiRoutes(ctxFor({ query: "?days=abc" }).ctx))!.json()) as any;
-    expect(junk.days).toHaveLength(14);
+  it("refuses a window outside 7-30 instead of clamping it (round 75)", async () => {
+    for (const query of ["?days=365", "?days=1", "?days=abc", "?days=14.5", "?days="]) {
+      const response = await handleAiRoutes(ctxFor({ query }).ctx);
+      expect(response!.status).toBe(400);
+    }
+    const ok = (await (await handleAiRoutes(ctxFor({ query: "?days=30" }).ctx))!.json()) as any;
+    expect(ok.days).toHaveLength(30);
   });
 
   it("is closed to anyone who is not an admin", async () => {
