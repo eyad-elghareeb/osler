@@ -3279,16 +3279,41 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       }
       // Guarded update, as create above: the sibling check rides in the
       // statement (excluding this folder), so two renames racing to one
-      // name answer one 200 and one 409, never a unique-index 500. A
-      // refused update re-reads only to tell the clash apart from the
-      // folder being deleted under the rename.
+      // name answer one 200 and one 409, never a unique-index 500. The
+      // snapshot read above rides along too: absent fields were filled
+      // from that row, so without it a rename-only edit racing a move
+      // moved the folder back, and a move-only edit racing a rename
+      // restored the old name. The snapshot fields (not updated_at
+      // alone) are the guard, so a race inside the same millisecond is
+      // still caught; IS keeps a NULL parent/cohort comparable. A
+      // refused update re-reads to tell the three refusals apart: gone
+      // is the 404 it always was, a changed snapshot is folder_changed,
+      // and an unchanged snapshot means the sibling clash refused it.
       const renamed = await db.prepare(
         `UPDATE exam_folders SET parent_id = ?, name = ?, updated_at = ? WHERE id = ?
+           AND name IS ? AND parent_id IS ? AND cohort_id IS ? AND updated_at IS ?
            AND NOT EXISTS (SELECT 1 FROM exam_folders WHERE COALESCE(NULLIF(trim(cohort_id), ''), 'default') = ? AND COALESCE(parent_id, '') = ? AND lower(name) = lower(?) AND id != ?)`,
-      ).bind(parentId, name, ctx.now(), folderId, folderCohortId(folder), parentId ?? "", name, folderId).run();
+      ).bind(
+        parentId, name, ctx.now(), folderId,
+        folder.name ?? null, folder.parent_id ?? null, folder.cohort_id ?? null, folder.updated_at ?? null,
+        folderCohortId(folder), parentId ?? "", name, folderId,
+      ).run();
       if (Number((renamed as any)?.meta?.changes ?? 0) === 0) {
-        const stillThere = await db.prepare("SELECT 1 FROM exam_folders WHERE id = ?").bind(folderId).first();
-        if (!stillThere) return json({ error: "Folder not found" }, 404, origin, log);
+        const current = await db.prepare(
+          "SELECT name, parent_id, cohort_id, updated_at FROM exam_folders WHERE id = ?",
+        ).bind(folderId).first<any>();
+        if (!current) return json({ error: "Folder not found" }, 404, origin, log);
+        if (
+          (current.name ?? null) !== (folder.name ?? null) ||
+          (current.parent_id ?? null) !== (folder.parent_id ?? null) ||
+          (current.cohort_id ?? null) !== (folder.cohort_id ?? null) ||
+          (current.updated_at ?? null) !== (folder.updated_at ?? null)
+        ) {
+          return json(
+            { error: "This folder changed since you read it. Reload it and re-apply your edit.", code: "folder_changed" },
+            409, origin, log,
+          );
+        }
         return json({ error: "A sibling folder with that name already exists" }, 409, origin, log);
       }
       await ctx.auditLog(env, session.user.id, "exam_folder_update", folderId, { name, parentId, previous: { name: folder.name, parentId: folder.parent_id } }, log);
