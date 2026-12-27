@@ -92,6 +92,38 @@ export function parseEngineSettings(raw: unknown): EngineSettings {
   return out;
 }
 
+/**
+ * The write-side twin of parseEngineSettings, for the config doors. The
+ * reader keeps the default for anything it cannot use, so
+ * `quiz: { enabled: "false" }` — or a typo'd engine id — saved cleanly and
+ * the engine kept serving. Absent keeps each default; label/singular are
+ * the client-side display overrides the same entry carries.
+ */
+export function validateEngineSettings(raw: unknown): { ok: true } | { ok: false; errors: string[] } {
+  if (raw === undefined || raw === null) return { ok: true };
+  if (!isRecord(raw)) return { ok: false, errors: ["engines must be an object keyed by engine id"] };
+  const errors: string[] = [];
+  for (const [id, entry] of Object.entries(raw)) {
+    if (!(ENGINE_IDS as readonly string[]).includes(id)) {
+      errors.push(`engines.${id}: unknown engine (known: ${ENGINE_IDS.join(", ")})`);
+      continue;
+    }
+    if (!isRecord(entry)) {
+      errors.push(`engines.${id} must be an object like { enabled: false }`);
+      continue;
+    }
+    if (entry.enabled !== undefined && typeof entry.enabled !== "boolean") {
+      errors.push(`engines.${id}.enabled must be true or false`);
+    }
+    for (const field of ["label", "singular"] as const) {
+      if (entry[field] !== undefined && typeof entry[field] !== "string") {
+        errors.push(`engines.${id}.${field} must be a string`);
+      }
+    }
+  }
+  return errors.length ? { ok: false, errors } : { ok: true };
+}
+
 export function engineEnabledIn(settings: EngineSettings, id: EngineId): boolean {
   return settings[id] ?? DEFAULT_ENABLED[id];
 }

@@ -92,6 +92,44 @@ export function parseCohortSettings(raw: unknown): CohortSettings {
   return { defaultCohort, hosts, ids };
 }
 
+/**
+ * The write-side twin of parseCohortSettings, for the config doors. The
+ * reader drops a mapping it cannot use, so a typo'd host or cohort id saved
+ * cleanly and that host served the default cohort instead. Absent/null
+ * keeps the single-cohort default.
+ */
+export function validateCohortSettings(raw: unknown): { ok: true } | { ok: false; errors: string[] } {
+  if (raw === undefined || raw === null) return { ok: true };
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, errors: ["worker.cohorts must be an object"] };
+  }
+  const cohorts = raw as Record<string, unknown>;
+  const errors: string[] = [];
+  for (const key of Object.keys(cohorts)) {
+    if (!["default", "hosts"].includes(key)) {
+      errors.push(`worker.cohorts.${key}: unknown field (known: default, hosts)`);
+    }
+  }
+  if (cohorts.default !== undefined && normalizeCohort(cohorts.default) !== cohorts.default) {
+    errors.push("worker.cohorts.default must be a cohort id (lowercase letters, digits and dashes)");
+  }
+  if (cohorts.hosts !== undefined) {
+    if (!cohorts.hosts || typeof cohorts.hosts !== "object" || Array.isArray(cohorts.hosts)) {
+      errors.push("worker.cohorts.hosts must be an object keyed by hostname");
+    } else {
+      for (const [host, id] of Object.entries(cohorts.hosts as Record<string, unknown>)) {
+        if (normalizeHost(host) !== host || !HOSTNAME.test(host)) {
+          errors.push(`worker.cohorts.hosts: ${JSON.stringify(host)} is not a bare lowercase hostname`);
+        }
+        if (normalizeCohort(id) !== id) {
+          errors.push(`worker.cohorts.hosts[${JSON.stringify(host)}] must be a cohort id (lowercase letters, digits and dashes)`);
+        }
+      }
+    }
+  }
+  return errors.length ? { ok: false, errors } : { ok: true };
+}
+
 /** The cohort a request host belongs to. An unmapped host is the default
  *  cohort — never an error, never an empty site. */
 export function cohortForHost(host: string, settings: CohortSettings = EMPTY_COHORTS): string {
@@ -378,6 +416,25 @@ export function allowedOriginSet(primary: unknown, extra: unknown = []): Set<str
     }
   }
   return set;
+}
+
+/**
+ * The write-side twin of allowedOriginSet's extra list, for the config
+ * doors: an entry that is not an origin dropped out of the CORS set at
+ * read time, so the cohort host it named was refused with no error at save.
+ */
+export function validateWorkerOrigins(raw: unknown): { ok: true } | { ok: false; errors: string[] } {
+  if (raw === undefined || raw === null) return { ok: true };
+  if (!Array.isArray(raw)) return { ok: false, errors: ["worker.origins must be a list of origins"] };
+  const errors: string[] = [];
+  for (const entry of raw) {
+    // A trailing slash is a documented spelling the reader normalizes
+    // deterministically; only an entry it drops outright refuses.
+    if (normalizeOrigin(entry) === null) {
+      errors.push(`worker.origins: ${JSON.stringify(entry)} is not an origin like "https://2027.example.com"`);
+    }
+  }
+  return errors.length ? { ok: false, errors } : { ok: true };
 }
 
 /** Exact membership. An empty set admits nothing: fail closed. */

@@ -27,6 +27,7 @@ import { imageDimensions, imageTooLargeMessage, imageDisplayAdvisory } from "../
 import { DEFAULT_COHORT } from "../tenant";
 import { validateAiConfig } from "../ai-policy";
 import { validateAccessConfig } from "../access";
+import { validateInstanceConfig } from "../worker-plan";
 import { validGatewayBaseUrl } from "../webhook-url";
 
 /** The cohort the calling request belongs to, bound by the scope seam from
@@ -3900,6 +3901,11 @@ export const TOOLS: ToolDef[] = [
       // is refused at save time whoever is saving.
       const accessVerdict = validateAccessConfig((args.config as Record<string, any>)?.worker?.access);
       if (!accessVerdict.ok) throw new ToolError(`Invalid access config: ${accessVerdict.errors.join("; ")}`);
+      // Same worker/engines validation as the admin config route: a
+      // paidPlan/guestEpoch/billing/cohort/origin/engine spelling the
+      // lenient readers would reinterpret is refused whoever is saving.
+      const instanceVerdict = validateInstanceConfig(args.config);
+      if (!instanceVerdict.ok) throw new ToolError(`Invalid worker config: ${instanceVerdict.errors.join("; ")}`);
       const emailSection = (args.config as Record<string, any>)?.worker?.email;
       if (emailSection !== undefined) {
         const provider = emailSection && typeof emailSection === "object" && !Array.isArray(emailSection)
