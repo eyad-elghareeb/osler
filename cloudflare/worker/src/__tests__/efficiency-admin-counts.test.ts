@@ -107,9 +107,9 @@ describe("admin count folds", () => {
     expect(resolved.json.total).toBe(2);
     expect(resolved.json.openCount).toBe(2);
     expect(resolved.json.items).toHaveLength(2);
-    // Page read + one counts scan; before the fold a second COUNT
-    // statement over the same table rode along.
-    expect(resolved.sql.filter((sql) => sql.includes("FROM support_tickets"))).toHaveLength(2);
+    // Page and counts ride one statement (efficiency-119); before
+    // that the page read and the counts scan were two statements.
+    expect(resolved.sql.filter((sql) => sql.includes("FROM support_tickets"))).toHaveLength(1);
 
     const active = await admin("/v1/admin/tickets?status=active");
     expect(active.json.total).toBe(3);

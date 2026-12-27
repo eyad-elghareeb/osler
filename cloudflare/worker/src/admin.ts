@@ -14,7 +14,7 @@ import { setMemberships, syncMembership, syncStaffGrant } from "./scope-sync";
 import { adminCohortScope, cohortParamHonoured, cohortParamValid } from "./admin-cohort";
 import { parseCohortPatch, parseCreateCohort, parseCreateSemester, planMembershipChecklist, readCohortRegistry, readUserMemberships, type CohortPatch } from "./cohort-admin";
 import { normalizeCohortId, normalizeSemesterId, SHARED_COHORT } from "./cohort-context";
-import { ADMIN_STATS_CONTENT_SQL, ADMIN_STATS_PEOPLE_SQL, ADMIN_STATS_TICKETS_SQL, adminAuditCountQuery, adminAuditTotalCache, adminAuditTotalKey, ADMIN_ACCESS_PREVIEW_SQL, adminBadgesSql, adminContentCountSql, adminTicketCountsSql, adminStatsCache, shouldCountContent } from "./admin-reads";
+import { ADMIN_STATS_CONTENT_SQL, ADMIN_STATS_PEOPLE_SQL, ADMIN_STATS_TICKETS_SQL, adminAuditCountQuery, adminAuditTotalCache, adminAuditTotalKey, ADMIN_ACCESS_PREVIEW_SQL, adminBadgesSql, adminContentCountSql, adminStatsCache, readAdminEmailLog, readAdminGuestPage, readAdminTicketPage, shouldCountContent } from "./admin-reads";
 import { closeRealtimeSockets } from "./realtime-close";
 import { beginAccountDeletion, completePersistedAccountDeletion, findAccountDeletionIntent } from "./account-deletion-complete";
 import { buildAdminUsersListQuery, validateAdminUsersListParams } from "./admin-users";
@@ -1006,10 +1006,10 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     // and the recent delivery log (no bodies/links are stored).
     if (request.method === "GET" && path === "/v1/admin/email") {
       const todayMs = Date.parse(utcDateString(now()));
-      const [statsRow, logRows, relayHealth] = await Promise.all([
-        env.DB.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS today, SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed, MAX(created_at) AS last_at FROM email_log")
-          .bind(todayMs).first<{ total: number; today: number | null; failed: number | null; last_at: number | null }>().catch(() => null),
-        env.DB.prepare("SELECT to_address, subject, provider, status, error, created_at FROM email_log ORDER BY created_at DESC LIMIT 50").all().catch(() => ({ results: [] })),
+      // Stats and log ride one statement (admin-reads.ts); the relay
+      // health probe is the only parallel read left.
+      const [{ stats: statsRow, log: logRows }, relayHealth] = await Promise.all([
+        readAdminEmailLog(env.DB, todayMs).catch(() => ({ stats: null, log: [] })),
         (async () => {
           try {
             if (env.EMAIL) {
@@ -1041,7 +1041,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
           failed: Number(statsRow?.failed) || 0,
           lastSentAt: statsRow?.last_at ? Number(statsRow.last_at) : null,
         },
-        log: (logRows.results || []).map((r: any) => ({
+        log: logRows.map((r: any) => ({
           to: r.to_address,
           subject: r.subject,
           provider: r.provider,
@@ -1331,18 +1331,13 @@ function parseAuditDetail(raw: unknown): unknown {
       const countsFilter = activeOnly
         ? " AND status IN ('open', 'in_progress')"
         : TICKET_STATUSES.has(statusParam) ? " AND status = ?" : "";
-      const [rows, counts] = await Promise.all([
-        env.DB.prepare(
-          `SELECT t.*, u.username AS acct_username, u.display_name AS acct_display_name, u.email AS acct_email, u.role AS acct_role, u.created_at AS acct_created_at
-           FROM support_tickets t LEFT JOIN users u ON u.id = t.user_id ${where} ORDER BY t.created_at DESC LIMIT ? OFFSET ?`
-        ).bind(...binds, limit, offset).all(),
-        env.DB.prepare(adminTicketCountsSql(countsFilter)).bind(...binds)
-          .first<{ total: number; open_count: number }>(),
-      ]);
+      // Page and counts ride one statement (admin-reads.ts), empty
+      // pages past the end included.
+      const ticketPage = await readAdminTicketPage(env.DB, { where, countsFilter, binds, limit, offset });
       return json({
-        items: (rows.results || []).map(mapTicketRow),
-        total: Number(counts?.total ?? 0),
-        openCount: Number(counts?.open_count ?? 0),
+        items: ticketPage.rows.map(mapTicketRow),
+        total: ticketPage.total,
+        openCount: ticketPage.openCount,
         page,
         limit,
       }, 200, origin, log);
@@ -1458,12 +1453,10 @@ function parseAuditDetail(raw: unknown): unknown {
         const like = guestQ ? `%${escapeLike(guestQ)}%` : null;
         const where = like ? "WHERE display_name LIKE ? ESCAPE '\\' " : "";
         const binds: unknown[] = like ? [like] : [];
-        const [grows, gtotal] = await Promise.all([
-          env.DB.prepare(`SELECT aid, display_name, first_seen_at, last_seen_at FROM guest_presence ${where}ORDER BY last_seen_at DESC, aid LIMIT ? OFFSET ?`).bind(...binds, guestLimit, guestOffset).all(),
-          env.DB.prepare(`SELECT COUNT(*) as n FROM guest_presence ${where}`).bind(...binds).first<{ n: number }>(),
-        ]);
-        const growsResults = ((grows as any).results || []) as Array<{ aid: string; display_name: string; first_seen_at: number; last_seen_at: number }>;
-        guestTotal = (gtotal as { n: number } | null)?.n ?? 0;
+        // Page and total ride one statement (admin-reads.ts).
+        const guestPageRead = await readAdminGuestPage(env.DB, { where, binds, limit: guestLimit, offset: guestOffset });
+        const growsResults = guestPageRead.rows as Array<{ aid: string; display_name: string; first_seen_at: number; last_seen_at: number }>;
+        guestTotal = guestPageRead.total;
         const answerCounts = new Map<string, number>();
         if (growsResults.length > 0) {
           const placeholders = growsResults.map(() => "?").join(",");

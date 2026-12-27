@@ -258,3 +258,127 @@ export const adminAuditTotalCache = new BindingTtlCache<number>();
 export function adminAuditTotalKey(filters: { action: string; q: string; from: number; to: number }): string {
   return `${filters.action}\n${filters.q}\n${filters.from}\n${filters.to}`;
 }
+
+/* ── Paged lists with their counts ──
+ *
+ * Three admin lists each paid two statements: the page and its count
+ * (or stats) as parallel reads. The count now rides the page in one
+ * statement — a one-row counts CTE LEFT JOINed to the paged rows, so
+ * an empty page past the end still answers the honest total instead
+ * of losing it with the missing rows. `__present` marks real page
+ * rows; the marker and count columns are stripped before returning.
+ */
+
+function splitCountedPage<T extends Record<string, unknown>>(
+  results: T[] | undefined,
+  countKeys: string[],
+): { rows: T[]; counts: Record<string, unknown> } {
+  const all = results ?? [];
+  const counts: Record<string, unknown> = {};
+  for (const key of countKeys) counts[key] = all[0]?.[key];
+  const rows = all
+    .filter((r) => r.__present !== null && r.__present !== undefined)
+    .map((r) => {
+      const row = { ...r };
+      delete row.__present;
+      for (const key of countKeys) delete row[key];
+      return row;
+    });
+  return { rows, counts };
+}
+
+/**
+ * The ticket queue page with its filtered total and open count in one
+ * statement (was the page plus `adminTicketCountsSql` in parallel).
+ * `where` is the list's own predicate (alias `t`), `countsFilter` the
+ * counts' status predicate, and `binds` serves both clauses (the
+ * status bind, when present, is each clause's only bind).
+ */
+export async function readAdminTicketPage(
+  db: D1Database,
+  page: { where: string; countsFilter: string; binds: unknown[]; limit: number; offset: number },
+): Promise<{ rows: Array<Record<string, unknown>>; total: number; openCount: number }> {
+  const { results } = await db
+    .prepare(
+      `WITH counts AS (${adminTicketCountsSql(page.countsFilter)}),
+            page AS (SELECT t.*, u.username AS acct_username, u.display_name AS acct_display_name,
+                            u.email AS acct_email, u.role AS acct_role, u.created_at AS acct_created_at,
+                            1 AS __present
+                       FROM support_tickets t LEFT JOIN users u ON u.id = t.user_id
+                      ${page.where} ORDER BY t.created_at DESC LIMIT ? OFFSET ?)
+       SELECT page.*, counts.total AS __total, counts.open_count AS __open_count
+         FROM counts LEFT JOIN page ON 1 = 1
+        ORDER BY page.created_at DESC`,
+    )
+    .bind(...page.binds, ...page.binds, page.limit, page.offset)
+    .all<Record<string, unknown>>();
+  const { rows, counts } = splitCountedPage(results, ["__total", "__open_count"]);
+  return { rows, total: Number(counts.__total ?? 0), openCount: Number(counts.__open_count ?? 0) };
+}
+
+/**
+ * The guest-presence page with its filtered total in one statement
+ * (was the page plus a COUNT in parallel). `where` is the list's own
+ * predicate ("" or a display-name LIKE with its bind in `binds`).
+ */
+export async function readAdminGuestPage(
+  db: D1Database,
+  page: { where: string; binds: unknown[]; limit: number; offset: number },
+): Promise<{ rows: Array<Record<string, unknown>>; total: number }> {
+  const { results } = await db
+    .prepare(
+      `WITH total AS (SELECT COUNT(*) AS n FROM guest_presence ${page.where}),
+            page AS (SELECT aid, display_name, first_seen_at, last_seen_at, 1 AS __present
+                       FROM guest_presence ${page.where}
+                      ORDER BY last_seen_at DESC, aid LIMIT ? OFFSET ?)
+       SELECT page.*, total.n AS __total
+         FROM total LEFT JOIN page ON 1 = 1
+        ORDER BY page.last_seen_at DESC, page.aid`,
+    )
+    .bind(...page.binds, ...page.binds, page.limit, page.offset)
+    .all<Record<string, unknown>>();
+  const { rows, counts } = splitCountedPage(results, ["__total"]);
+  return { rows, total: Number(counts.__total ?? 0) };
+}
+
+/**
+ * The email delivery stats with the recent log in one statement (was
+ * the aggregate plus the 50-row log in parallel). Bind: today's start
+ * in ms. A missing table fails the one statement, which the caller
+ * reads as no stats and an empty log — the two parallel reads failed
+ * on the same table the same way.
+ */
+export async function readAdminEmailLog(
+  db: D1Database,
+  todayMs: number,
+): Promise<{
+  stats: { total: number; today: number | null; failed: number | null; last_at: number | null } | null;
+  log: Array<Record<string, unknown>>;
+}> {
+  const { results } = await db
+    .prepare(
+      `WITH stats AS (SELECT COUNT(*) AS total,
+                             SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS today,
+                             SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,
+                             MAX(created_at) AS last_at
+                        FROM email_log),
+            page AS (SELECT to_address, subject, provider, status, error, created_at, 1 AS __present
+                       FROM email_log ORDER BY created_at DESC LIMIT 50)
+       SELECT page.*, stats.total AS __total, stats.today AS __today,
+              stats.failed AS __failed, stats.last_at AS __last_at
+         FROM stats LEFT JOIN page ON 1 = 1
+        ORDER BY page.created_at DESC`,
+    )
+    .bind(todayMs)
+    .all<Record<string, unknown>>();
+  const { rows, counts } = splitCountedPage(results, ["__total", "__today", "__failed", "__last_at"]);
+  return {
+    stats: {
+      total: Number(counts.__total ?? 0),
+      today: (counts.__today as number | null) ?? null,
+      failed: (counts.__failed as number | null) ?? null,
+      last_at: (counts.__last_at as number | null) ?? null,
+    },
+    log: rows,
+  };
+}

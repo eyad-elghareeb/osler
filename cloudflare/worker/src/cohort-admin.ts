@@ -293,18 +293,55 @@ export function semesterView(row: SemesterRow) {
  */
 export async function readCohortRegistry(db: D1Database) {
   try {
-    const [cohorts, semesters, members] = await db.batch([
-      db.prepare("SELECT * FROM cohorts ORDER BY sort_order, id"),
-      db.prepare("SELECT * FROM semesters ORDER BY cohort_id, sort_order, id"),
-      db.prepare("SELECT cohort_id, COUNT(*) AS n FROM user_cohorts WHERE left_at IS NULL GROUP BY cohort_id"),
-    ]);
-    const semesterRows = (semesters.results ?? []) as unknown as SemesterRow[];
-    const counts = new Map(
-      ((members.results ?? []) as Array<{ cohort_id: string; n: number }>).map((r) => [r.cohort_id, Number(r.n)]),
-    );
-    return ((cohorts.results ?? []) as unknown as CohortRow[]).map((row) =>
-      cohortView(row, semesterRows.filter((s) => s.cohort_id === row.id), counts.get(row.id) ?? 0),
-    );
+    // One statement, not three: the semesters nest under their cohort
+    // through the LEFT JOIN (a cohort with none still answers, with an
+    // empty list) and the live member count rides the aggregated join,
+    // so the registry read every admin cohort screen pays is a single
+    // round trip. Ordering is the three reads' ordering composed:
+    // cohorts by sort_order/id, semesters within by sort_order/id.
+    const { results } = await db
+      .prepare(
+        `SELECT c.id, c.label, c.kind, c.parent_id, c.status, c.listed, c.guest_open,
+                c.starts_on, c.ends_on, c.sort_order,
+                s.id AS s_id, s.cohort_id AS s_cohort_id, s.slug AS s_slug, s.label AS s_label,
+                s.status AS s_status, s.listed AS s_listed, s.guest_open AS s_guest_open,
+                s.starts_on AS s_starts_on, s.ends_on AS s_ends_on, s.sort_order AS s_sort_order,
+                COALESCE(m.n, 0) AS member_count
+           FROM cohorts c
+           LEFT JOIN semesters s ON s.cohort_id = c.id
+           LEFT JOIN (SELECT cohort_id, COUNT(*) AS n FROM user_cohorts
+                       WHERE left_at IS NULL GROUP BY cohort_id) m
+             ON m.cohort_id = c.id
+          ORDER BY c.sort_order, c.id, s.sort_order, s.id`,
+      )
+      .all<Record<string, unknown>>();
+    const byCohort = new Map<string, { row: CohortRow; semesters: SemesterRow[]; memberCount: number }>();
+    for (const r of results ?? []) {
+      let entry = byCohort.get(String(r.id));
+      if (!entry) {
+        entry = {
+          row: r as unknown as CohortRow,
+          semesters: [],
+          memberCount: Number(r.member_count ?? 0),
+        };
+        byCohort.set(String(r.id), entry);
+      }
+      if (r.s_id !== null && r.s_id !== undefined) {
+        entry.semesters.push({
+          id: r.s_id,
+          cohort_id: r.s_cohort_id,
+          slug: r.s_slug,
+          label: r.s_label,
+          status: r.s_status,
+          listed: r.s_listed,
+          guest_open: r.s_guest_open,
+          starts_on: r.s_starts_on,
+          ends_on: r.s_ends_on,
+          sort_order: r.s_sort_order,
+        } as SemesterRow);
+      }
+    }
+    return [...byCohort.values()].map((e) => cohortView(e.row, e.semesters, e.memberCount));
   } catch {
     return [];
   }
