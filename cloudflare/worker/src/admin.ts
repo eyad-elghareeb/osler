@@ -4262,6 +4262,11 @@ function parseAuditDetail(raw: unknown): unknown {
       }
       if (request.method === "POST" && action === "reject") {
         if (!canPublishObject) return forbidden();
+        // Only a pending pack can be rejected (the MCP twin's contract).
+        // Rejecting a published pack flipped the row while the student
+        // file and manifest stayed live; a draft/rejected pack has no
+        // submission to refuse. Unpublish is the published door.
+        if (obj.status !== "pending") return json({ error: `Object status is '${obj.status}', expected 'pending' — only a pending pack can be rejected` }, 409, origin, log);
         const body = await readJson(request);
         // The author reads this reason to fix the pack: a clipped or
         // dropped one rejects without saying why, answering ok.
@@ -4269,7 +4274,12 @@ function parseAuditDetail(raw: unknown): unknown {
           return json({ error: "reason must be a string of at most 1000 characters" }, 400, origin, log);
         }
         const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
-        await env.DB.prepare("UPDATE content_objects SET status = 'rejected', reviewed_by = ?, reviewed_at = ?, rejection_reason = ?, updated_at = ? WHERE id = ?").bind(session.user.id, now(), reason || null, now(), objectId).run();
+        // Guarded on pending: a decision that landed first (approve,
+        // another reject) wins; this one loses honestly instead of
+        // overwriting it — an approve's student file must not end up
+        // live under a 'rejected' row.
+        const decided = await env.DB.prepare("UPDATE content_objects SET status = 'rejected', reviewed_by = ?, reviewed_at = ?, rejection_reason = ?, updated_at = ? WHERE id = ? AND status = 'pending'").bind(session.user.id, now(), reason || null, now(), objectId).run();
+        if ((decided.meta?.changes ?? 0) === 0) return json({ error: "This pack was already decided — reload the review queue" }, 409, origin, log);
         await auditLog(env, session.user.id, "reject", objectId, { title: obj.title, reason }, log);
         return json({ ok: true, status: "rejected" }, 200, origin, log);
       }
@@ -4337,6 +4347,10 @@ function parseAuditDetail(raw: unknown): unknown {
       }
       if (request.method === "POST" && action === "approve") {
         if (!canPublishObject) return forbidden();
+        // Same pending contract MCP approve_content has always had. A
+        // stale pending snapshot survives rejection/unpublish, and
+        // approving it put refused bytes back in front of students.
+        if (obj.status !== "pending") return json({ error: `Object status is '${obj.status}', expected 'pending' — only a pending pack can be approved` }, 409, origin, log);
         // Same answer-key guard as direct publish — see the publish branch.
         if (obj.content_type === "exam") return json({ error: "Exam packs are served through the Exams panel, not the public content routes. Convert the exam to a quiz/bank first." }, 400, origin, log);
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
@@ -4375,7 +4389,8 @@ function parseAuditDetail(raw: unknown): unknown {
         // Mirror into the published slot only now that the student file
         // landed — see publishContentObject.
         await r2Put(env, r2Published(obj.r2_key_base), pending);
-        await env.DB.prepare("UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ?").bind(session.user.id, now(), now(), objectId).run();
+        const decided = await env.DB.prepare("UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ? AND status = 'pending'").bind(session.user.id, now(), now(), objectId).run();
+        if ((decided.meta?.changes ?? 0) === 0) return json({ error: "This pack was already decided while it was publishing — check its current status before retrying" }, 409, origin, log);
         const assetReport = lastAssetCopyReports.get(objectId);
         const assetsTruncated = assetReport?.truncated === true;
         const assetsFailed = assetReport?.failed.length ?? 0;
