@@ -6,9 +6,36 @@ import { XIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { useI18n } from "@/components/osler/i18n-provider"
+import {
+  ReturnFocusProvider,
+  useReturnFocusHandler,
+} from "@/components/ui/return-focus"
 
-function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
-  return <SheetPrimitive.Root data-slot="sheet" {...props} />
+function Sheet({
+  open,
+  defaultOpen,
+  onOpenChange,
+  ...props
+}: React.ComponentProps<typeof SheetPrimitive.Root>) {
+  // Mirror the open state (controlled or not) so the return-focus capture
+  // sees the same closed→open flip the dialog primitive does.
+  const [uncontrolled, setUncontrolled] = React.useState<boolean>(
+    defaultOpen ?? false,
+  )
+  const shown = open ?? uncontrolled
+  return (
+    <ReturnFocusProvider open={shown}>
+      <SheetPrimitive.Root
+        data-slot="sheet"
+        open={shown}
+        onOpenChange={(next) => {
+          setUncontrolled(next)
+          onOpenChange?.(next)
+        }}
+        {...props}
+      />
+    </ReturnFocusProvider>
+  )
 }
 
 function SheetTrigger({
@@ -55,6 +82,7 @@ function SheetContent({
   overlayClassName,
   children,
   side = "right",
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   side?: "top" | "right" | "bottom" | "left"
@@ -62,11 +90,13 @@ function SheetContent({
   overlayClassName?: string
 }) {
   const { t } = useI18n()
+  const handleCloseAutoFocus = useReturnFocusHandler(onCloseAutoFocus)
   return (
     <SheetPortal>
       <SheetOverlay className={overlayClassName} />
       <SheetPrimitive.Content
         data-slot="sheet-content"
+        onCloseAutoFocus={handleCloseAutoFocus}
         aria-modal="true"
         data-side={side}
         className={cn(

@@ -727,19 +727,10 @@ export function AppShell({ children }: AppShellProps) {
           so the keyboard has room and the result list is comfortably
           reachable with one thumb. */}
       <Sheet open={searchOpen && isMobile} onOpenChange={setSearchOpen}>
-        {/* Controlled sheet with no Radix Trigger: without this, closing
-            (Escape, the X, a swipe) dropped focus to <body> and a keyboard
-            or switch user lost their place. Return it to the mobile search
-            button that opened the sheet, when that button is on screen. */}
+        {/* Focus returns to the mobile search button on close via the
+            sheet primitive's return-focus capture (ui/return-focus). */}
         <SwipeableSheetContent
           onClose={() => setSearchOpen(false)}
-          onCloseAutoFocus={(e) => {
-            const btn = document.querySelector<HTMLElement>("[data-osler-mobile-search]");
-            if (btn && btn.offsetParent !== null) {
-              e.preventDefault();
-              btn.focus();
-            }
-          }}
           className="h-[min(85dvh,calc(100dvh-var(--osler-keyboard-height,0px)))] p-0"
         >
           <SheetHeader className="sr-only">

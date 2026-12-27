@@ -73,5 +73,66 @@ function flow(lang) {
 export const adminDashboardSpec = {
   name: "admin-dashboard",
   role: "admin",
-  flows: [flow("en"), flow("ar")],
+  flows: [
+    flow("en"),
+    flow("ar"),
+    {
+      // On a phone the header menu button opens the nav drawer. It must
+      // say so (haspopup/expanded, like the tab bar's More button always
+      // did), the drawer must be named for what it is, and closing it
+      // must hand focus back to the button — it used to drop to <body>.
+      name: "mobile nav drawer is announced and returns focus (ar)",
+      covers: ["/admin/dashboard"],
+      route: "/admin/dashboard",
+      viewport: { width: 390, height: 844 },
+      async run({ page, visit }) {
+        await page.context().addInitScript(() => {
+          try {
+            localStorage.setItem("osler-ui-lang", "ar");
+          } catch {}
+        });
+        await visit(page, "/admin/dashboard", { timeout: 180_000 });
+        const menu = page.getByRole("button", { name: "القائمة" }).first();
+        await menu.waitFor({ timeout: 60_000 });
+        const before = await menu.evaluate((el) => [
+          el.getAttribute("aria-haspopup"),
+          el.getAttribute("aria-expanded"),
+        ]);
+        if (before[0] !== "dialog" || before[1] !== "false") {
+          throw new Error(
+            `menu button announces haspopup=${before[0]} expanded=${before[1]}, expected dialog/false`,
+          );
+        }
+        await menu.focus();
+        // Through the handle, not the locator: Radix aria-hides the page
+        // behind the drawer, so re-resolving the role query afterwards
+        // no longer sees the button at all.
+        const menuHandle = await menu.elementHandle();
+        await menu.click();
+        const drawer = page.getByRole("dialog", { name: "القائمة" }).first();
+        await drawer.waitFor({ timeout: 15_000 });
+        const expanded = await menuHandle.evaluate((el) =>
+          el.getAttribute("aria-expanded"),
+        );
+        if (expanded !== "true") {
+          throw new Error("menu button still reports expanded=false with the drawer open");
+        }
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(
+          () => !document.querySelector("[role=dialog]"),
+          null,
+          { timeout: 15_000 },
+        );
+        const active = await page.evaluate(
+          () => document.activeElement?.getAttribute("aria-label") ?? "",
+        );
+        if (active !== "القائمة") {
+          throw new Error(
+            `focus landed on "${active.slice(0, 60)}" after Escape, not back on the menu button`,
+          );
+        }
+        return "drawer announced as dialog, focus returned to the menu button";
+      },
+    },
+  ],
 };

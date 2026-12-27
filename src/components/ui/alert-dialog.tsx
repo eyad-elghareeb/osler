@@ -8,11 +8,34 @@ import { useCoveredMotionPause } from "@/hooks/use-covered-motion-pause"
 import { isConstrainedDevice } from "@/lib/osler/performance"
 import { cn } from "@/lib/utils"
 import { buttonVariants } from "@/components/ui/button"
+import {
+  ReturnFocusProvider,
+  useReturnFocusHandler,
+} from "@/components/ui/return-focus"
 
 function AlertDialog({
+  open,
+  defaultOpen,
+  onOpenChange,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Root>) {
-  return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />
+  const [uncontrolled, setUncontrolled] = React.useState<boolean>(
+    defaultOpen ?? false,
+  )
+  const shown = open ?? uncontrolled
+  return (
+    <ReturnFocusProvider open={shown}>
+      <AlertDialogPrimitive.Root
+        data-slot="alert-dialog"
+        open={shown}
+        onOpenChange={(next) => {
+          setUncontrolled(next)
+          onOpenChange?.(next)
+        }}
+        {...props}
+      />
+    </ReturnFocusProvider>
+  )
 }
 
 function AlertDialogTrigger({
@@ -54,6 +77,7 @@ function AlertDialogOverlay({
 function AlertDialogContent({
   className,
   anchorRef,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Content> & {
   /** The element that opened this confirm. When given, the surface grows from
@@ -68,6 +92,7 @@ function AlertDialogContent({
   // vocabulary across every modal.
   // The content mounts only while the confirm is open, so mount == covered.
   useCoveredMotionPause(true)
+  const handleCloseAutoFocus = useReturnFocusHandler(onCloseAutoFocus)
   const [node, setNode] = React.useState<HTMLDivElement | null>(null)
   const setContentNode = React.useCallback(
     (el: HTMLDivElement | null) => setNode(el),
@@ -106,6 +131,7 @@ function AlertDialogContent({
       <AlertDialogPrimitive.Content
         ref={setContentNode}
         data-slot="alert-dialog-content"
+        onCloseAutoFocus={handleCloseAutoFocus}
         aria-modal="true"
         className={cn(
           // The materialise animation lives in globals.css (a CSS keyframe is

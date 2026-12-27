@@ -14,6 +14,7 @@ import * as React from "react";
 import { X as XIcon } from "lucide-react";
 import * as SheetPrimitive from "@radix-ui/react-dialog";
 import { SheetOverlay, SheetPortal } from "@/components/ui/sheet";
+import { useReturnFocusHandler } from "@/components/ui/return-focus";
 import { m as Motion, animate, useMotionValue, useReducedMotion } from "framer-motion";
 import { MOTION_SPRING, MOTION_TRANSITION, useAnimationsEnabled } from "@/lib/osler/motion";
 import { cn } from "@/lib/utils";
@@ -100,8 +101,9 @@ type SwipeableSheetContentProps = SheetContentProps & {
   onClose: () => void;
 };
 
-export function SwipeableSheetContent({ onClose, className, children, ...props }: SwipeableSheetContentProps) {
+export function SwipeableSheetContent({ onClose, className, children, onCloseAutoFocus, ...props }: SwipeableSheetContentProps) {
   const { t } = useI18n();
+  const handleCloseAutoFocus = useReturnFocusHandler(onCloseAutoFocus);
   const contentRef = React.useRef<HTMLDivElement>(null);
   // Direct motion value, written 1:1 from pointermove — no framer drag
   // machinery (dragConstraints/dragElastic/dragControls) in the hot path,
@@ -417,6 +419,7 @@ export function SwipeableSheetContent({ onClose, className, children, ...props }
         // Motion promotes the layer while the drag/spring actually runs.
         style={{ y }}
         className={cn(SWIPEABLE_SHEET_CLASSES, className)}
+        onCloseAutoFocus={handleCloseAutoFocus}
         {...props}
         aria-modal="true"
       >
@@ -613,9 +616,11 @@ export function SwipeableSideSheetContent({
   reopenSignal,
   className,
   children,
+  onCloseAutoFocus,
   ...props
 }: SwipeableSideSheetContentProps) {
   const { t } = useI18n();
+  const handleCloseAutoFocus = useReturnFocusHandler(onCloseAutoFocus);
   // Standalone animate() on the motion value bypasses MotionConfig's
   // skipAnimations, so the in-app animations toggle is folded in here
   // alongside the OS preference: either one makes enter/exit instant.
@@ -967,6 +972,7 @@ export function SwipeableSideSheetContent({
       <SheetOverlay style={exiting ? { pointerEvents: "none" } : undefined} />
       <MotionSideSheetContent
         {...props}
+        onCloseAutoFocus={handleCloseAutoFocus}
         ref={sheetRef}
         data-slot="sheet-content"
         aria-modal="true"

@@ -232,5 +232,60 @@ export const shellSpec = {
         return `dim clear at ${checked} sampled point(s) of ${rects.length} strip(s), profile menu opened with ${items} item(s)`;
       },
     },
+    {
+      // A controlled dialog has no Radix Trigger, so Radix alone returns
+      // focus to <body> on close and a keyboard user restarts tabbing from
+      // the top of the page. The primitives capture the opener instead.
+      name: "closing a dialog returns focus to the button that opened it",
+      covers: ["/"],
+      route: "/",
+      async run({ page }) {
+        await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        const opener = page.getByRole("button", { name: /change goal/i }).first();
+        await opener.waitFor({ timeout: 60_000 });
+        await opener.focus();
+        await opener.click();
+        await page.getByRole("dialog").first().waitFor({ timeout: 15_000 });
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(
+          () => !document.querySelector("[role=dialog]"),
+          null,
+          { timeout: 15_000 },
+        );
+        const active = await page.evaluate(
+          () => document.activeElement?.textContent?.trim() ?? "",
+        );
+        if (!/change goal/i.test(active)) {
+          throw new Error(
+            `focus landed on "${active.slice(0, 60)}" after Escape, not back on Change Goal`,
+          );
+        }
+        return "focus returned to Change Goal after Escape";
+      },
+    },
+    {
+      // The result count is a sentence in the UI language (not "1
+      // result(s)") and a live region, so it is announced as it changes.
+      name: "global search announces a grammatical result count",
+      covers: ["/"],
+      route: "/",
+      async run({ page }) {
+        await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        const trigger = page.getByRole("button", { name: /search everything/i }).first();
+        await trigger.waitFor({ timeout: 60_000 });
+        await trigger.click();
+        const input = page.getByRole("combobox").first();
+        await input.waitFor({ timeout: 15_000 });
+        await input.fill("cardio");
+        const status = page.getByRole("status").filter({ hasText: /results?/i }).first();
+        await status.waitFor({ timeout: 30_000 });
+        const text = (await status.innerText()).trim();
+        if (!/^\d+ results?$/.test(text)) {
+          throw new Error(`search count reads "${text}", not a grammatical count`);
+        }
+        await page.keyboard.press("Escape");
+        return `count announced as "${text}"`;
+      },
+    },
   ],
 };
