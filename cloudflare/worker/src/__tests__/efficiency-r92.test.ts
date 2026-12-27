@@ -14,7 +14,8 @@ import { applyBaselineSchema, seedScope } from "./helpers/schema";
  *   100-review flush  204 statements, 700 rows_written
  * After:
  *   40-item session    51 statements, 163 rows_written, 81 rows_read
- *   100-review flush  121 statements, 500 rows_written
+ *   100-review flush   34 statements, 500 rows_written (121 until the
+ *   card updates folded into UPDATE ... FROM (VALUES ...) chunks)
  *
  * Where it came from:
  * - attempt_items inserts are multi-row (5 rows a statement under the
@@ -145,7 +146,7 @@ describe("efficiency round 92 (local D1, real schema)", () => {
     expect(JSON.parse(row.time_json)[0]).toBe(3);
   });
 
-  it("a 100-review flush costs 121 statements and 500 rows written", async () => {
+  it("a 100-review flush costs 34 statements and 500 rows written", async () => {
     const reviews = Array.from({ length: 100 }, (_, i) => ({
       cardId: `r92-card-${i}`, rating: 3, reviewedAt: 10_000 + i,
       clientReviewId: `r92-client-${i}`, durationMs: 100,
@@ -156,7 +157,7 @@ describe("efficiency round 92 (local D1, real schema)", () => {
       db: wrapped, userId: "u1", readableCohorts: ["b1"], reviews: reviews as never, nowMs: 20_000,
     });
     expect(result.accepted).toBe(100);
-    expect(stats.statements).toBe(121);
+    expect(stats.statements).toBe(34);
     expect(stats.rowsWritten).toBe(500);
 
     // The same flush replayed is all duplicates and writes nothing.

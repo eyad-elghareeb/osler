@@ -192,19 +192,39 @@ export async function refreshQuestionStatsCache(env: Env): Promise<void> {
         .all<{ uid: string; max_updated: number; cached_min_sample: number }>();
     const candidates = sources.results ?? [];
     const computedAt = now();
-    for (const source of candidates.slice(0, QSTATS_REFRESH_PER_RUN)) {
+    // Chunked, not per pack: a SELECT and an upsert per candidate was
+    // 2 statements x up to QSTATS_REFRESH_PER_RUN packs, sequentially —
+    // 1,000 subrequests at the cap, past the free-plan invocation wall,
+    // so a busy pass died mid-way and (watermark unadvanced) re-did the
+    // same head next run. 16 packs per chunk keeps the multi-row upsert
+    // under the 100-bind ceiling (16 x 6); same rows read and written,
+    // and a chunk that fails still leaves earlier chunks landed with
+    // the watermark unadvanced, exactly the old resume shape.
+    const due = candidates.slice(0, QSTATS_REFRESH_PER_RUN);
+    for (let i = 0; i < due.length; i += 16) {
+      const chunk = due.slice(i, i + 16);
       const rows = await db.prepare(
-        "SELECT qid, choice, options_count, count FROM question_choice_stats WHERE uid = ?"
-      ).bind(source.uid).all<ChoiceCountRow>();
-      const stats = groupChoiceRows(rows.results ?? [], minSample);
+        `SELECT uid, qid, choice, options_count, count FROM question_choice_stats WHERE uid IN (${chunk.map(() => "?").join(", ")})`,
+      ).bind(...chunk.map((source) => source.uid)).all<ChoiceCountRow & { uid: string }>();
+      const byUid = new Map<string, ChoiceCountRow[]>();
+      for (const row of rows.results ?? []) {
+        const list = byUid.get(row.uid);
+        if (list) list.push(row);
+        else byUid.set(row.uid, [row]);
+      }
+      const binds: unknown[] = [];
+      for (const source of chunk) {
+        const stats = groupChoiceRows(byUid.get(source.uid) ?? [], minSample);
+        binds.push(source.uid, JSON.stringify(stats), JSON.stringify(toPercentages(stats)), computedAt, source.max_updated, minSample);
+      }
       await db.prepare(
         `INSERT INTO question_choice_stats_cache (uid, stats, percentages, computed_at, source_max_updated, min_sample)
-         VALUES (?, ?, ?, ?, ?, ?)
+         VALUES ${chunk.map(() => "(?, ?, ?, ?, ?, ?)").join(", ")}
          ON CONFLICT(uid) DO UPDATE SET
            stats = excluded.stats, percentages = excluded.percentages,
            computed_at = excluded.computed_at, source_max_updated = excluded.source_max_updated,
-            min_sample = excluded.min_sample`
-      ).bind(source.uid, JSON.stringify(stats), JSON.stringify(toPercentages(stats)), computedAt, source.max_updated, minSample).run();
+           min_sample = excluded.min_sample`,
+      ).bind(...binds).run();
     }
     // Advance only on a complete pass. A windowed pass never moves the
     // watermark backwards (an idle table's ceiling can sit inside the

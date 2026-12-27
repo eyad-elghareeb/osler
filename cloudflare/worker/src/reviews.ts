@@ -362,7 +362,7 @@ async function applyReviewBatchOnce(input: {
   // card's current last_review_at), so earlier updates in the batch
   // are overwritten by the last one before anything reads them - each
   // was a billed row plus its due-index entries for nothing.
-  const cardUpdates = new Map<string, D1PreparedStatement>();
+  const cardUpdates = new Map<string, unknown[]>();
   const reviewRows: unknown[][] = [];
   for (const review of reviews) {
     const plan = planReview({
@@ -397,16 +397,11 @@ async function applyReviewBatchOnce(input: {
       review.state.elapsedDays, review.state.scheduledDays, review.durationMs, review.reviewedAt, review.clientReviewId ?? null,
     ]);
     if (!plan.appliesToCard) continue;
-    cardUpdates.set(card.id, db.prepare(
-      `UPDATE cards SET state = ?, due_at = ?, stability = ?, difficulty = ?, elapsed_days = ?, scheduled_days = ?,
-         learning_step = ?, reps = ?, lapses = ?, last_review_at = ?, updated_at = ?
-       WHERE id = ? AND user_id = ? AND (last_review_at IS NULL OR last_review_at <= ?)`,
-    ).bind(
-      review.state.state, review.state.dueAt, review.state.stability, review.state.difficulty,
+    cardUpdates.set(card.id, [
+      card.id, review.state.state, review.state.dueAt, review.state.stability, review.state.difficulty,
       review.state.elapsedDays, review.state.scheduledDays, review.state.learningStep,
-      review.state.reps, review.state.lapses, review.reviewedAt, nowMs,
-      card.id, userId, review.reviewedAt,
-    ));
+      review.state.reps, review.state.lapses, review.reviewedAt,
+    ]);
     // The in-memory copy moves with the write, so a second review of the same
     // card in this batch is ordered against the first rather than against the
     // state the batch started with — in state as well as in time, or the
@@ -427,7 +422,29 @@ async function applyReviewBatchOnce(input: {
        VALUES ${chunk.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)").join(", ")}`,
     ).bind(...chunk.flat()));
   }
-  statements.push(...cardUpdates.values());
+  // Card updates fold the same way: one UPDATE ... FROM (VALUES ...)
+  // per 8 cards (11 binds a row, plus the shared user/now binds, under
+  // the 100-bind ceiling) instead of one UPDATE per card — a 100-review
+  // flush sent 100 card UPDATEs in its batch. The per-row guard rides
+  // the join: a card a concurrent flush already moved past this review
+  // is skipped, exactly as the single-row WHERE skipped it. Same rows
+  // written; only statement count drops.
+  const updateRows = [...cardUpdates.values()];
+  for (let i = 0; i < updateRows.length; i += 8) {
+    const chunk = updateRows.slice(i, i + 8);
+    statements.push(db.prepare(
+      `WITH v(id, state, due_at, stability, difficulty, elapsed_days, scheduled_days, learning_step, reps, lapses, reviewed_at) AS (
+         VALUES ${chunk.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ")}
+       )
+       UPDATE cards SET state = v.state, due_at = v.due_at, stability = v.stability,
+         difficulty = v.difficulty, elapsed_days = v.elapsed_days, scheduled_days = v.scheduled_days,
+         learning_step = v.learning_step, reps = v.reps, lapses = v.lapses,
+         last_review_at = v.reviewed_at, updated_at = ?
+       FROM v
+       WHERE cards.id = v.id AND cards.user_id = ?
+         AND (cards.last_review_at IS NULL OR cards.last_review_at <= v.reviewed_at)`,
+    ).bind(...chunk.flat(), nowMs, userId));
+  }
   if (statements.length) await db.batch(statements);
   return result;
 }
