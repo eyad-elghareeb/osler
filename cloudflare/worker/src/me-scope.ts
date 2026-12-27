@@ -79,10 +79,49 @@ export function planCohortSwitch(input: {
   requested: string;
 }): CohortSwitchPlan {
   const member = input.memberships.some((m) => m.cohortId === input.requested);
+  // A member may always point the session at their own batch — including
+  // a single-membership student, whose switch is the SEMESTER inside it.
+  // Refusing that as `single_membership` is what left semester switching
+  // URL-only, so any navigation dropped it (see planActiveSemesterSwitch).
   if (member) return { ok: true, cohortId: input.requested };
-  // A student an admin checked into one cohort has nothing to switch
-  // between. Saying so gives a client something to hide a control with,
-  // instead of a button that always refuses.
   if (input.memberships.length <= 1) return { ok: false, code: "single_membership" };
   return { ok: false, code: "not_a_member" };
+}
+
+export type ActiveSemesterPlan =
+  | { ok: true; semesterId: string | null }
+  | { ok: false; code: "semester_not_yours" | "semester_unknown" };
+
+/**
+ * May this student switch their session into `semesterId` of `cohortId`?
+ *
+ * This is the student's own pointer (`sessions.active_semester_id`), not
+ * the enrolment pointer staff move (`planSemesterSet`): switching grants
+ * nothing, it only selects among semesters already open to them — the
+ * enrolled one, or one an admin approved a request for (the history row
+ * approval writes). A closed semester refuses here exactly as the seam
+ * refuses its URL, so the switcher can never become a way around the
+ * request-and-approve door. `null` is batch-wide and always allowed.
+ */
+export function planActiveSemesterSwitch(input: {
+  cohortId: string;
+  semesterId: string | null;
+  /** The membership's own semester pointer inside this cohort. */
+  membershipSemesterId: string | null;
+  /** users.semester_id, when it belongs to this cohort. */
+  homeSemesterId: string | null;
+  /** user_semesters rows: every semester opened to this student. */
+  semesterHistory: readonly string[];
+  /** Which cohort each history semester belongs to, when read. */
+  semesterCohorts?: Record<string, string>;
+}): ActiveSemesterPlan {
+  const { semesterId } = input;
+  if (semesterId === null) return { ok: true, semesterId: null };
+  const owner = input.semesterCohorts?.[semesterId];
+  if (owner && owner !== input.cohortId) return { ok: false, code: "semester_not_yours" };
+  const open =
+    semesterId === input.membershipSemesterId ||
+    semesterId === input.homeSemesterId ||
+    input.semesterHistory.includes(semesterId);
+  return open ? { ok: true, semesterId } : { ok: false, code: "semester_not_yours" };
 }

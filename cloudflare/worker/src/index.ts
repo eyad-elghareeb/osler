@@ -264,7 +264,7 @@ import { planViewFor } from "./me-plan";
 import { TOKENS_PER_ANSWER, allowanceForPlan, billingEnabled, grantEntitlement, isPaidPack, listEntitlements, packAllowed, parseBillingSettings, parseGrant, protectionHeaderValue, readEntitlementsForUser, resolveAccess, revokeEntitlement, storageLimitFor } from "./entitlements";
 import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortOf, hostSetOf, mayMintForCohort, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
 import { normalizeCohortId, normalizeSemesterId, pathWithoutCohort, scopeFromPath, staffScope } from "./cohort-context";
-import { planCohortSwitch, planSemesterSet } from "./me-scope";
+import { planActiveSemesterSwitch, planCohortSwitch, planSemesterSet } from "./me-scope";
 import { createSemesterRequest, readMySemesterChoices } from "./semester-requests";
 import { REVIEW_BATCH_MAX, applyReviewBatch, parseReviewItem, type ReviewRequestItem } from "./reviews";
 import { ATTEMPT_BATCH_MAX, MIN_PEER_SET, applyAttemptBatch, parseAttemptItem, percentileFor, readScoreBuckets, type AttemptItemInput } from "./attempts";
@@ -4892,7 +4892,7 @@ export default {
         if (!resolution) return json({ error: "Authentication required" }, 401, origin, log);
         const parsed = parseAnnouncementInput(await readJson(request).catch(bodyFallback(null)));
         if (!parsed.ok) return json({ error: parsed.code, code: parsed.code }, 400, origin, log);
-        const actorRows = await loadAccountScope(env, session.user.id, session.sessionId, { request, known: { semesterId: session.user.semester_id ? session.user.semester_id : null, emailVerified: session.user.email_verified_at != null, activeCohortId: session.activeCohortId ?? null } });
+        const actorRows = await loadAccountScope(env, session.user.id, session.sessionId, { request, known: { semesterId: session.user.semester_id ? session.user.semester_id : null, emailVerified: session.user.email_verified_at != null, activeCohortId: session.activeCohortId ?? null, activeSemesterId: session.activeSemesterId ?? null } });
         const actorScope = staffScope({ kind: "account", userId: session.user.id, memberships: actorRows.memberships, grants: actorRows.grants, emailVerified: actorRows.emailVerified });
         const placement = planAnnouncementPlacement({
           scopeCohort: resolution.cohortId,
@@ -5230,11 +5230,16 @@ export default {
         // the active cohort (a `/c/<cohort>/s/<semester>/` read); else
         // the active membership's own pointer, then the home pointer
         // when it belongs to the active cohort.
+        const sessionSemesterId = session.activeSemesterId ?? null;
+        const sessionSemesterOpen = sessionSemesterId !== null &&
+          (choices.get(active ?? "") ?? []).some((c: any) => c.id === sessionSemesterId && c.access === "open");
         const activeSemesterId =
-          scope.ok && scope.kind === "scoped" && scope.cohortId === active
+          scope.ok && scope.kind === "scoped" && scope.cohortId === active && scope.semesterId
             ? scope.semesterId
-            : activeMembership?.semesterId ??
-              (activeMembership?.isPrimary ? homeSemesterId : null);
+            : sessionSemesterOpen
+              ? sessionSemesterId
+              : activeMembership?.semesterId ??
+                (activeMembership?.isPrimary ? homeSemesterId : null);
         return json({
           memberships: memberships.map((m) => ({ ...m, semesters: choices.get(m.cohortId) ?? [] })),
           activeCohortId: active,
@@ -5297,7 +5302,19 @@ export default {
         const body = await readJson(request).catch(bodyFallback(null));
         const requested = normalizeCohortId(body?.cohort);
         if (!requested) return json({ error: "Invalid batch", code: "cohort_unknown" }, 400, origin, log);
-        const rows = await loadAccountScope(env, session.user.id, session.sessionId, { request, known: { semesterId: session.user.semester_id ? session.user.semester_id : null, emailVerified: session.user.email_verified_at != null, activeCohortId: session.activeCohortId ?? null } });
+        // The semester half of the switch. Absent = keep the enrolled
+        // semester of the target cohort; null = batch-wide; a named one
+        // must already be open to this student (planActiveSemesterSwitch).
+        // A present-but-malformed name refuses rather than widening to
+        // batch-wide, the same rule every scope selector follows.
+        const semesterNamed = body && typeof body === "object" && "semesterId" in body;
+        const requestedSemester = semesterNamed && body.semesterId !== null
+          ? normalizeSemesterId(body.semesterId)
+          : null;
+        if (semesterNamed && body.semesterId !== null && !requestedSemester) {
+          return json({ error: "Invalid semester", code: "semester_unknown" }, 400, origin, log);
+        }
+        const rows = await loadAccountScope(env, session.user.id, session.sessionId, { request, known: { semesterId: session.user.semester_id ? session.user.semester_id : null, emailVerified: session.user.email_verified_at != null, activeCohortId: session.activeCohortId ?? null, activeSemesterId: session.activeSemesterId ?? null } });
         const plan = planCohortSwitch({ memberships: rows.memberships, requested });
         if (!plan.ok) {
           // `single_membership` is the ordinary answer for a student checked
@@ -5310,18 +5327,42 @@ export default {
             : "You are not a member of that batch";
           return json({ error: message, code: plan.code }, 403, origin, log);
         }
-        // The trigger refuses a batch that is not a live membership, so a write
-        // that reports no change means the membership vanished between the read
-        // and the write. Report that instead of claiming success.
-        const applied = await env.DB.prepare(
-          "UPDATE sessions SET active_cohort_id = ? WHERE id = ? AND revoked_at IS NULL AND active_cohort_id <> ?",
-        ).bind(plan.cohortId, session.sessionId, plan.cohortId).run();
+        const membership = rows.memberships.find((m) => m.cohortId === plan.cohortId);
+        const homeSemesterId = session.user.semester_id ? session.user.semester_id : null;
+        const semesterPlan = planActiveSemesterSwitch({
+          cohortId: plan.cohortId,
+          semesterId: semesterNamed ? requestedSemester : membership?.semesterId ?? null,
+          membershipSemesterId: membership?.semesterId ?? null,
+          homeSemesterId: rows.semesterCohorts[homeSemesterId ?? ""] === plan.cohortId || membership?.isPrimary ? homeSemesterId : null,
+          semesterHistory: rows.semesterHistory,
+          semesterCohorts: rows.semesterCohorts,
+        });
+        if (!semesterPlan.ok) {
+          return json({ error: "That semester is not open to you in that batch", code: semesterPlan.code }, 403, origin, log);
+        }
+        // Both pointers move in one statement, so no request can resolve
+        // the new cohort with the old cohort's semester. The trigger
+        // refuses a batch that is not a live membership, so a write that
+        // reports no change means the membership vanished between the
+        // read and the write. Report that instead of claiming success.
+        // A pre-0070 database has no semester column: the cohort pointer
+        // still moves and the scoped URL carries the semester, as before.
+        let applied: { meta?: { changes?: number } };
+        try {
+          applied = await env.DB.prepare(
+            "UPDATE sessions SET active_cohort_id = ?, active_semester_id = ? WHERE id = ? AND revoked_at IS NULL AND (active_cohort_id <> ? OR active_semester_id IS NOT ?)",
+          ).bind(plan.cohortId, semesterPlan.semesterId, session.sessionId, plan.cohortId, semesterPlan.semesterId).run();
+        } catch (error) {
+          if (!/no such column: active_semester_id/i.test(error instanceof Error ? error.message : String(error))) throw error;
+          applied = await env.DB.prepare(
+            "UPDATE sessions SET active_cohort_id = ? WHERE id = ? AND revoked_at IS NULL AND active_cohort_id <> ?",
+          ).bind(plan.cohortId, session.sessionId, plan.cohortId).run();
+        }
         if ((applied.meta?.changes ?? 0) < 1) {
           const current = await env.DB.prepare("SELECT active_cohort_id FROM sessions WHERE id = ?").bind(session.sessionId).first<{ active_cohort_id: string }>();
           if (current?.active_cohort_id !== plan.cohortId) return json({ error: "You are not a member of that batch", code: "not_a_member" }, 403, origin, log);
         }
-        const membership = rows.memberships.find((m) => m.cohortId === plan.cohortId);
-        return json({ ok: true, cohort: plan.cohortId, semesterId: membership?.semesterId ?? null }, 200, origin, log);
+        return json({ ok: true, cohort: plan.cohortId, semesterId: semesterPlan.semesterId }, 200, origin, log);
       }
 
       if (request.method === "PUT" && url.pathname === "/v1/me/semester") {
@@ -5333,7 +5374,7 @@ export default {
         if (!targetUserId) return json({ error: "Name the student to move", code: "user_required" }, 400, origin, log);
         const requested = normalizeSemesterId(body?.semester);
         if (!requested) return json({ error: "Invalid semester", code: "semester_unknown" }, 400, origin, log);
-        const rows = await loadAccountScope(env, session.user.id, session.sessionId, { request, known: { semesterId: session.user.semester_id ? session.user.semester_id : null, emailVerified: session.user.email_verified_at != null, activeCohortId: session.activeCohortId ?? null } });
+        const rows = await loadAccountScope(env, session.user.id, session.sessionId, { request, known: { semesterId: session.user.semester_id ? session.user.semester_id : null, emailVerified: session.user.email_verified_at != null, activeCohortId: session.activeCohortId ?? null, activeSemesterId: session.activeSemesterId ?? null } });
         const actorScope = staffScope({ kind: "account", userId: session.user.id, memberships: rows.memberships, grants: rows.grants, emailVerified: rows.emailVerified });
         const holdsPeople = actorScope.global || actorScope.batches.some((c) => actorScope.holds("batch_admin", c));
         // Nobody moves their own semester: the invite sets it at enrolment and

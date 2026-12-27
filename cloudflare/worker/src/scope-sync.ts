@@ -169,6 +169,20 @@ export async function setMemberships(
     .catch((error) => {
       if (!/no such column/i.test(error instanceof Error ? error.message : String(error))) throw error;
     });
+  // Sessions repointed out of a removed cohort must not keep that
+  // cohort's switched-to semester (the seam would fall back anyway;
+  // clearing keeps the stored pointer truthful). Pre-0070: no column.
+  await db
+    .prepare(
+      `UPDATE sessions SET active_semester_id = NULL
+        WHERE user_id = ? AND revoked_at IS NULL AND active_semester_id IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM semesters s WHERE s.id = sessions.active_semester_id AND s.cohort_id = sessions.active_cohort_id)`,
+    )
+    .bind(userId)
+    .run()
+    .catch((error) => {
+      if (!/no such column/i.test(error instanceof Error ? error.message : String(error))) throw error;
+    });
   // The semester pointer, after the memberships land. Best-effort on the
   // per-membership column: a pre-0059 legacy database has nowhere to read
   // the primary's semester from, so the pointer is simply cleared when it

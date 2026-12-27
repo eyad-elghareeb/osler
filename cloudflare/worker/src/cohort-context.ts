@@ -221,6 +221,12 @@ export interface ReaderIdentity {
   grants?: StaffGrant[];
   /** sessions.active_cohort_id — the batch this session is acting in. */
   activeCohortId?: string | null;
+  /** sessions.active_semester_id — the semester this session switched to
+   *  inside its active cohort (an open one: enrolled or approved). Distinct
+   *  from the enrolment pointer below, which staff alone move; this one is
+   *  the student's own switch, persisted so navigating away from the
+   *  scoped URL does not silently fall back to the enrolled semester. */
+  activeSemesterId?: string | null;
   /** users.semester_id — the semester the student is in now. */
   semesterId?: string | null;
   /** user_semesters — every semester they have been in, for looking back. */
@@ -461,7 +467,17 @@ export function resolveCohortContext(input: {
   }
   if (scope.global || (requested && scope.covers(requested))) {
     const chosen = requested ?? activeMembership?.cohortId ?? memberships[0]?.cohortId ?? scope.batches[0] ?? SHARED_COHORT;
-    const semesterId = requestedSemester ?? identity.semesterId ?? null;
+    // A semester pointer only travels inside its own cohort: the home
+    // semester of batch 61 must not scope a staff read of MRCP (it did —
+    // every write there was tagged with a foreign semester).
+    const semesterInChosen = (sem: string | null | undefined): string | null => {
+      const id = normalizeSemesterId(sem);
+      if (!id) return null;
+      const owner = identity.semesterCohorts?.[id];
+      if (owner) return owner === chosen ? id : null;
+      return memberships.find((m) => m.cohortId === chosen && normalizeSemesterId(m.semesterId) === id) ? id : null;
+    };
+    const semesterId = requestedSemester ?? semesterInChosen(identity.activeSemesterId) ?? semesterInChosen(identity.semesterId);
     return {
       ok: true,
       cohortId: chosen,
@@ -496,7 +512,18 @@ export function resolveCohortContext(input: {
   const membershipSemester = normalizeSemesterId(membership.semesterId);
   const globalBelongsElsewhere = current !== null
     && memberships.some((m) => m.cohortId !== membership.cohortId && normalizeSemesterId(m.semesterId) === current);
-  const semesterId = requestedSemester ?? membershipSemester ?? (globalBelongsElsewhere ? null : current);
+  // The session's switched-to semester, honoured only while it is still
+  // open to this student in THIS cohort (history row + owner check). A
+  // stale pointer — approval revoked, membership removed and rejoined —
+  // falls back to the enrolled semester, never to a foreign scope and
+  // never to a refusal that bricks every unscoped route.
+  const switched = normalizeSemesterId(identity.activeSemesterId);
+  const switchedOpen = switched !== null
+    && (history.includes(switched) || switched === membershipSemester || switched === current)
+    && (!identity.semesterCohorts?.[switched] || identity.semesterCohorts[switched] === membership.cohortId)
+    ? switched
+    : null;
+  const semesterId = requestedSemester ?? switchedOpen ?? membershipSemester ?? (globalBelongsElsewhere ? null : current);
   if (requestedSemester && !history.includes(requestedSemester)) return { ok: false, code: "semester_forbidden" };
   const requestedCohort = requestedSemester ? identity.semesterCohorts?.[requestedSemester] : undefined;
   if (requestedSemester && requestedCohort && requestedCohort !== membership.cohortId) {

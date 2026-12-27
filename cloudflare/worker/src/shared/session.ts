@@ -20,6 +20,11 @@ function isMissingActiveCohort(error: unknown): boolean {
   return /no such column: s\.active_cohort_id|no such column: active_cohort_id/i.test(String((error as { message?: string })?.message ?? error));
 }
 
+/** Same, for the switched-to semester pointer (migration 0070). */
+function isMissingActiveSemester(error: unknown): boolean {
+  return /no such column: s\.active_semester_id|no such column: active_semester_id/i.test(String((error as { message?: string })?.message ?? error));
+}
+
 export function writeSessionHeartbeat(db: D1Database, sessionId: string, at: number): Promise<D1Result> {
   return db.prepare(
     `UPDATE sessions SET last_seen_at = ? WHERE id = ? AND revoked_at IS NULL AND expires_at > ?
@@ -75,9 +80,10 @@ async function resolveUser(request: Request, env: Env, ctx?: ExecutionContext): 
   // separately for that reason — dropping both because one is missing would
   // demote a content admin (no `_scopes`) or send a reader to the wrong batch
   // (no active cohort), and either would be debugged in the wrong file.
-  const sessionSql = (withScopes: boolean, withActiveCohort: boolean, withDeletionGuard = true) =>
+  const sessionSql = (withScopes: boolean, withActiveCohort: boolean, withDeletionGuard = true, withActiveSemester = true) =>
     "SELECT s.id as _sid, s.last_seen_at as _last_seen, " +
     (withActiveCohort ? "s.active_cohort_id AS active_cohort_id, " : "") +
+    (withActiveSemester ? "s.active_semester_id AS active_semester_id, " : "") +
     (withScopes ? "(SELECT group_concat(scope) FROM user_scopes WHERE user_id = u.id) AS _scopes, " : "") +
     "u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?" +
     // Deletion fence: an intent (any state) kills auth immediately, even
@@ -87,10 +93,11 @@ async function resolveUser(request: Request, env: Env, ctx?: ExecutionContext): 
   let row: Record<string, unknown> | null = null;
   let withScopes = true;
   let withActiveCohort = true;
+  let withActiveSemester = true;
   let withDeletionGuard = true;
   for (;;) {
     try {
-      row = await env.DB.prepare(sessionSql(withScopes, withActiveCohort, withDeletionGuard)).bind(claims.sid, tokenHash, now()).first<Record<string, unknown>>();
+      row = await env.DB.prepare(sessionSql(withScopes, withActiveCohort, withDeletionGuard, withActiveSemester)).bind(claims.sid, tokenHash, now()).first<Record<string, unknown>>();
       break;
     } catch (error) {
       // Only a missing column or table is expected here (the migration has not
@@ -98,6 +105,7 @@ async function resolveUser(request: Request, env: Env, ctx?: ExecutionContext): 
       // database failure and must not be read as "this account has no scopes":
       // that would demote a content admin for one request.
       if (withScopes && isMissingScopeTable(error)) { withScopes = false; continue; }
+      if (withActiveSemester && isMissingActiveSemester(error)) { withActiveSemester = false; continue; }
       if (withActiveCohort && isMissingActiveCohort(error)) { withActiveCohort = false; continue; }
       if (withDeletionGuard && /no such table: account_deletion_intents/i.test(String((error as any)?.message ?? error))) { withDeletionGuard = false; continue; }
       throw error;
@@ -128,7 +136,7 @@ async function resolveUser(request: Request, env: Env, ctx?: ExecutionContext): 
     if (ctx) ctx.waitUntil(beat.catch(() => undefined));
     else await beat;
   }
-  const { _sid, _last_seen, _scopes, active_cohort_id, ...userFields } = row as Record<string, unknown> & { _scopes?: unknown };
+  const { _sid, _last_seen, _scopes, active_cohort_id, active_semester_id, ...userFields } = row as Record<string, unknown> & { _scopes?: unknown };
   const role = effectiveRole(userFields.role as string | undefined, parseScopes(_scopes));
   return {
     sessionId: claims.sid,
@@ -136,6 +144,7 @@ async function resolveUser(request: Request, env: Env, ctx?: ExecutionContext): 
     // home batch and does not move when a reader switches; this does, which is
     // why every per-batch decision reads this one.
     activeCohortId: typeof active_cohort_id === "string" && active_cohort_id ? active_cohort_id : null,
+    activeSemesterId: typeof active_semester_id === "string" && active_semester_id ? active_semester_id : null,
     user: { ...userFields, role } as unknown as UserRow,
   };
 }

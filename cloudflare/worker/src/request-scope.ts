@@ -164,6 +164,7 @@ interface AccountScopeRows {
   memberships: { cohortId: string; role: "student" | "teacher"; isPrimary: boolean; semesterId: string | null }[];
   grants: { cohortId: string | null; role: "instance_admin" | "batch_admin" | "content_admin" }[];
   activeCohortId: string | null;
+  activeSemesterId: string | null;
   semesterId: string | null;
   semesterHistory: string[];
   semesterCohorts: Record<string, string>;
@@ -181,6 +182,7 @@ export interface KnownAccountFields {
   semesterId: string | null;
   emailVerified: boolean;
   activeCohortId: string | null;
+  activeSemesterId?: string | null;
 }
 
 export interface LoadAccountScopeOptions {
@@ -234,13 +236,13 @@ async function readAccountScope(
   // membership order the batch guaranteed (primary, then joined, then id).
   // Nothing is cached across requests: a revoked grant or a left batch
   // still takes effect on the very next request.
-  const build = (level: "full" | "pre-0059" | "legacy") => {
+  const build = (level: "full" | "pre-0070" | "pre-0059" | "legacy") => {
     const branches = [
       level === "legacy"
         ? `SELECT 'm' AS tag, cohort_id, role, 0 AS flag, NULL AS semester_id, 0 AS joined_at
              FROM user_cohorts WHERE user_id = ? AND left_at IS NULL`
         : `SELECT 'm' AS tag, cohort_id, role, is_primary AS flag,
-                  ${level === "full" ? "semester_id" : "NULL AS semester_id"}, joined_at
+                  ${level === "full" || level === "pre-0070" ? "semester_id" : "NULL AS semester_id"}, joined_at
              FROM user_cohorts WHERE user_id = ? AND left_at IS NULL`,
       `SELECT 'g', cohort_id, role, 0, NULL, 0
          FROM staff_grants WHERE user_id = ? AND revoked_at IS NULL`,
@@ -255,7 +257,9 @@ async function readAccountScope(
         `SELECT 'u', NULL, NULL, (email_verified_at IS NOT NULL), semester_id, 0
            FROM users WHERE id = ?`,
         sessionId
-          ? `SELECT 'x', active_cohort_id, NULL, 0, NULL, 0 FROM sessions WHERE id = ?`
+          ? level === "full"
+            ? `SELECT 'x', active_cohort_id, NULL, 0, active_semester_id, 0 FROM sessions WHERE id = ?`
+            : `SELECT 'x', active_cohort_id, NULL, 0, NULL, 0 FROM sessions WHERE id = ?`
           : `SELECT 'x', NULL, NULL, 0, NULL, 0`,
       );
       binds.push(userId);
@@ -276,10 +280,17 @@ async function readAccountScope(
     // than refusing every scoped request until migrations land.
     if (!/no such (column|table)/i.test(error instanceof Error ? error.message : String(error))) throw error;
     try {
-      rows = (await build("pre-0059").all<Record<string, unknown>>()).results ?? [];
+      // Pre-0070: no sessions.active_semester_id yet. The switched-to
+      // semester then lives only in the scoped URL, as before.
+      rows = (await build("pre-0070").all<Record<string, unknown>>()).results ?? [];
     } catch (retryError) {
       if (!/no such (column|table)/i.test(retryError instanceof Error ? retryError.message : String(retryError))) throw retryError;
-      rows = (await build("legacy").all<Record<string, unknown>>()).results ?? [];
+      try {
+        rows = (await build("pre-0059").all<Record<string, unknown>>()).results ?? [];
+      } catch (legacyError) {
+        if (!/no such (column|table)/i.test(legacyError instanceof Error ? legacyError.message : String(legacyError))) throw legacyError;
+        rows = (await build("legacy").all<Record<string, unknown>>()).results ?? [];
+      }
     }
   }
   const byTag = (tag: string) => rows.filter((r) => r.tag === tag);
@@ -301,6 +312,7 @@ async function readAccountScope(
       role: (r.role === "instance_admin" || r.role === "batch_admin" ? r.role : "content_admin") as AccountScopeRows["grants"][number]["role"],
     })),
     activeCohortId: known ? known.activeCohortId : sessionRow.cohort_id ? String(sessionRow.cohort_id) : null,
+    activeSemesterId: known ? known.activeSemesterId ?? null : sessionRow.semester_id ? String(sessionRow.semester_id) : null,
     semesterId: known ? known.semesterId : userRow.semester_id ? String(userRow.semester_id) : null,
     semesterHistory: byTag("s").map((r) => String(r.semester_id)),
     semesterCohorts,
@@ -394,6 +406,7 @@ interface ScopeSession {
   user: { id: string; role: string; cohort_id?: string | null; semester_id?: string | null; email_verified_at?: number | null };
   sessionId: string;
   activeCohortId?: string | null;
+  activeSemesterId?: string | null;
 }
 
 /** Memoized per Request: the scope is one answer, and a second caller gets the
@@ -443,6 +456,7 @@ async function accountIdentity(
           semesterId: session.user.semester_id ? session.user.semester_id : null,
           emailVerified: session.user.email_verified_at != null,
           activeCohortId: session.activeCohortId ?? null,
+          activeSemesterId: session.activeSemesterId ?? null,
         }
       : undefined,
   });
@@ -452,6 +466,7 @@ async function accountIdentity(
     memberships: rows.memberships,
     grants: rows.grants,
     activeCohortId: rows.activeCohortId,
+    activeSemesterId: rows.activeSemesterId,
     semesterId: rows.semesterId,
     semesterHistory: rows.semesterHistory,
     semesterCohorts: rows.semesterCohorts,
