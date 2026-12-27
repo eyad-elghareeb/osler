@@ -161,7 +161,7 @@ function validateAiForm(
     errors.apiKey = t("settings.ai.keyLengthError");
   }
   const mw = Number(state.maxWait);
-  if (!Number.isFinite(mw) || mw < 5 || mw > 300) {
+  if (!Number.isFinite(mw) || mw < 5 || mw > 120) {
     errors.maxWait = t("settings.ai.maxWaitError");
   }
   return errors;

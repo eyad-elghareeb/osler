@@ -113,6 +113,29 @@ export function parseAttemptItem(raw: unknown): { ok: true; item: AttemptItemInp
   const int = (v: unknown, max: number) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= max ? Math.round(v) : null);
   const itemIndex = int(r.itemIndex, 100_000);
   const ms = int(r.ms, 7 * 24 * 3600_000);
+  // The outcome flags are the record, not telemetry: read as
+  // `=== true || === 1`, correct: "true" recorded a wrong answer in
+  // the student's stats and the pack counters, answering ok. Absent
+  // is false and 0/1 stay (the stored column's spelling, as pinned);
+  // every other present spelling refuses the item.
+  const flag = (v: unknown): boolean | null =>
+    v === undefined || v === false || v === 0 ? false : v === true || v === 1 ? true : null;
+  const correct = flag(r.correct);
+  const skipped = flag(r.skipped);
+  const flagged = flag(r.flagged);
+  const revealed = flag(r.revealed);
+  if (correct === null || skipped === null || flagged === null || revealed === null) {
+    return { ok: false, code: "invalid_item_flags" };
+  }
+  // chosen/examId name what was picked / which exam: a present
+  // non-string or over-long value used to vanish to null, so the
+  // option matrix lost the pick while the attempt still counted.
+  if (r.chosen !== undefined && r.chosen !== null && !str(r.chosen, 16)) {
+    return { ok: false, code: "invalid_chosen" };
+  }
+  if (r.examId !== undefined && r.examId !== null && !str(r.examId)) {
+    return { ok: false, code: "invalid_exam_id" };
+  }
   return {
     ok: true,
     item: {
@@ -122,12 +145,12 @@ export function parseAttemptItem(raw: unknown): { ok: true; item: AttemptItemInp
       itemId,
       examId: str(r.examId) ?? null,
       itemIndex,
-      correct: r.correct === true || r.correct === 1,
-      skipped: r.skipped === true || r.skipped === 1,
+      correct,
+      skipped,
       chosen: str(r.chosen, 16) ?? null,
       ms,
-      flagged: r.flagged === true || r.flagged === 1,
-      revealed: r.revealed === true || r.revealed === 1,
+      flagged,
+      revealed,
     },
   };
 }

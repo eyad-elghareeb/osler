@@ -4403,9 +4403,21 @@ export default {
       if (request.method === "PUT" && url.pathname === "/v1/account/gemini-key") {
         const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
-        const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim().slice(0, 200) : "";
-        const model = typeof body.model === "string" ? body.model.trim().slice(0, 80) : null;
-        const maxWait = Number.isFinite(body.maxWait) ? Math.min(120, Math.max(5, body.maxWait)) : null;
+        // Present-but-invalid refuses before the write: an over-long key
+        // used to be clipped at 200 chars and stored as a credential
+        // that could never work (hasKey still true), a non-string key
+        // read as "keep the stored one", and maxWait was clamped, so
+        // 300 stored 120 answering ok. Absent/null/empty key keeps the
+        // stored one (the model-only save below); absent/null model and
+        // maxWait keep theirs.
+        if (body.apiKey !== undefined && body.apiKey !== null && typeof body.apiKey !== "string") return json({ error: "apiKey must be a string" }, 400, origin, log);
+        if (typeof body.apiKey === "string" && body.apiKey.trim().length > 200) return json({ error: "apiKey must be at most 200 characters" }, 400, origin, log);
+        if (body.model !== undefined && body.model !== null && typeof body.model !== "string") return json({ error: "model must be a string" }, 400, origin, log);
+        if (typeof body.model === "string" && body.model.trim().length > 80) return json({ error: "model must be at most 80 characters" }, 400, origin, log);
+        if (body.maxWait !== undefined && body.maxWait !== null && (!Number.isFinite(body.maxWait) || body.maxWait < 5 || body.maxWait > 120)) return json({ error: "maxWait must be a number between 5 and 120" }, 400, origin, log);
+        const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
+        const model = typeof body.model === "string" ? body.model.trim() || null : null;
+        const maxWait = Number.isFinite(body.maxWait) ? body.maxWait : null;
         // A model / max-wait-only save sends no key. That must NOT wipe an
         // existing saved key — clearing is explicit via the DELETE endpoint.
         // COALESCE(?, gemini_api_key) keeps the stored key when the bound
@@ -4489,10 +4501,19 @@ export default {
         const flags = parsePushPreferenceFlags(body, reminderTime, hasReminder);
         if (!flags.ok) return json({ error: `${flags.field} must be a boolean` }, 400, origin, log);
         const { contentEnabled, reviewEnabled } = flags;
-        const timezone = typeof body.timezone === "string" ? body.timezone.slice(0, 64) : null;
+        // Present-but-invalid refuses: an unlisted language, a non-string
+        // timezone and a non-number dueCount all used to read as "keep
+        // the stored value" (COALESCE below) answering ok, so the
+        // student's reminder stayed in the old language/timezone while
+        // the save reported success. Absent/null still keeps stored.
+        if (body.timezone !== undefined && body.timezone !== null && typeof body.timezone !== "string") return json({ error: "timezone must be a string" }, 400, origin, log);
+        if (typeof body.timezone === "string" && body.timezone.length > 64) return json({ error: "Invalid timezone" }, 400, origin, log);
+        const timezone = typeof body.timezone === "string" && body.timezone ? body.timezone : null;
         try { if (timezone) new Intl.DateTimeFormat("en", { timeZone: timezone }); } catch { return json({ error: "Invalid timezone" }, 400, origin, log); }
+        if (body.language !== undefined && body.language !== null && body.language !== "ar" && body.language !== "en") return json({ error: "language must be en or ar" }, 400, origin, log);
         const language = body.language === "ar" || body.language === "en" ? body.language : null;
-        const dueCount = Number.isFinite(body.dueCount) ? Math.max(0, Math.min(100000, Math.floor(body.dueCount))) : null;
+        if (body.dueCount !== undefined && body.dueCount !== null && (!Number.isFinite(body.dueCount) || body.dueCount < 0 || body.dueCount > 100000)) return json({ error: "dueCount must be a number between 0 and 100000" }, 400, origin, log);
+        const dueCount = Number.isFinite(body.dueCount) ? Math.floor(body.dueCount) : null;
         // No VAPID keys, no write: the flashcard due report fires for
         // every student who opens the deck, and on an instance without
         // push that was an hourly D1 write per student for a reminder
@@ -4948,6 +4969,17 @@ export default {
         // its percentile below) for a pack they cannot open.
         const attemptsRefusal = await packUidRefusal(packUid);
         if (attemptsRefusal) return attemptsRefusal;
+        // A present percent/examId must mean what it says: percent was
+        // clamped in applyAttemptBatch (150 stored as a perfect 100 in
+        // the score and histogram, -5 as 0) and a non-string examId
+        // dropped to null, both answering ok. Absent/null is the one
+        // "not reported" spelling.
+        if (body?.percent !== undefined && body?.percent !== null && (!Number.isFinite(body.percent) || body.percent < 0 || body.percent > 100)) {
+          return json({ error: "percent must be a number between 0 and 100", code: "invalid_percent" }, 400, origin, log);
+        }
+        if (body?.examId !== undefined && body?.examId !== null && (typeof body.examId !== "string" || !body.examId || body.examId.length > 128)) {
+          return json({ error: "examId must be a string of 1-128 characters", code: "invalid_exam_id" }, 400, origin, log);
+        }
         const items: AttemptItemInput[] = [];
         const refused: { itemId: string; code: string }[] = [];
         for (const raw of rawItems) {
@@ -4964,7 +4996,7 @@ export default {
           sessionId,
           packUid,
           examId: typeof body?.examId === "string" ? body.examId : null,
-          percent: typeof body?.percent === "number" ? body.percent : null,
+          percent: Number.isFinite(body?.percent) ? body.percent : null,
           items,
           nowMs: now(),
         });

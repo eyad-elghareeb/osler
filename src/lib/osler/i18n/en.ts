@@ -2432,7 +2432,7 @@ export const en = {
     "settings.ai.connectionFailed": "✗ Connection failed. Check key or network.",
     "settings.ai.keyLengthError":
       "API keys are usually 30+ characters of letters, digits, hyphens, underscores, or periods.",
-    "settings.ai.maxWaitError": "Max wait must be between 5 and 300 seconds.",
+    "settings.ai.maxWaitError": "Max wait must be between 5 and 120 seconds.",
     "settings.ai.cloudSaveFailed":
       "Saved on this device, but the copy in your account was not updated. Other devices will keep the previous key until it syncs.",
     "settings.ai.saveRefused": "This browser refused to save your settings, so the AI features will not use them.",

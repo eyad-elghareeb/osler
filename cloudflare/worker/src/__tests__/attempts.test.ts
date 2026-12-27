@@ -92,9 +92,15 @@ describe("parseAttemptItem", () => {
     expect(parseAttemptItem({ ...valid, packUid: undefined })).toEqual({ ok: false, code: "invalid_item" });
   });
 
-  it("treats anything but true/1 as false, rather than trusting a truthy string", () => {
-    const parsed = parseAttemptItem({ ...valid, correct: "yes", skipped: 1 });
-    expect(parsed).toMatchObject({ ok: true, item: { correct: false, skipped: true } });
+  it("refuses a truthy-string flag rather than recording the opposite (rounds-69)", () => {
+    expect(parseAttemptItem({ ...valid, correct: "yes", skipped: 1 })).toEqual({
+      ok: false,
+      code: "invalid_item_flags",
+    });
+    expect(parseAttemptItem({ ...valid, correct: 1, skipped: 0 })).toMatchObject({
+      ok: true,
+      item: { correct: true, skipped: false },
+    });
   });
 });
 

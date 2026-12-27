@@ -246,7 +246,18 @@ export function parseReviewItem(raw: unknown): { ok: true; item: ReviewRequestIt
   if (r.reviewedAt > Date.now() + 7 * 86400_000) return { ok: false, code: "invalid_reviewed_at" };
   const state = parseReviewState(r.state);
   if (!state) return { ok: false, code: "invalid_state" };
-  const clientReviewId = typeof r.clientReviewId === "string" && r.clientReviewId ? r.clientReviewId.slice(0, 64) : null;
+  // The dedupe identity, never clipped: slice(0, 64) made two reviews
+  // sharing a 64-char prefix read as one duplicate (the second dropped,
+  // answering success-shaped), and a non-string id dropped dedupe so a
+  // replay double-counted. Absent/null is the one "no id" spelling.
+  if (
+    r.clientReviewId !== undefined && r.clientReviewId !== null &&
+    (typeof r.clientReviewId !== "string" || !r.clientReviewId ||
+      r.clientReviewId.length > 64 || /[\u0000-\u001f\u007f]/.test(r.clientReviewId))
+  ) {
+    return { ok: false, code: "invalid_client_review_id" };
+  }
+  const clientReviewId = typeof r.clientReviewId === "string" ? r.clientReviewId : null;
   const durationMs = typeof r.durationMs === "number" && Number.isFinite(r.durationMs) && r.durationMs >= 0 && r.durationMs <= 7 * 24 * 3600_000 ? Math.round(r.durationMs) : null;
   return { ok: true, item: { cardId: r.cardId, rating: r.rating as number, reviewedAt: Math.round(r.reviewedAt as number), clientReviewId, durationMs, state } };
 }
