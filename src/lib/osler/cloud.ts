@@ -2951,10 +2951,13 @@ export function startCloudSync(session: CloudSession): () => void {
 /* ── D1 question banks (student) ───────────────────────────────────────────
  *
  * The student side of a bank: which banks are open, the published questions in
- * one, and grading. Nothing here decides anything - the server grades, returns
- * the verdict, the source's published pass rate (labelled as the source's) and
- * this student's own tally for the bank in hand. Per-bank stats are the
- * product decision, so no call here asks for a cross-bank figure.
+ * one, and grading. Answer isolation is an exam rule only: a tutor-mode list
+ * carries each question's key and explanation for instant feedback, an
+ * exam-mode (or modeless) list never does. Either way the server grades and
+ * records every submitted answer, returns the verdict, the source's
+ * published pass rate (labelled as the source's) and this student's own
+ * tally for the bank in hand. Per-bank stats are the product decision, so
+ * no call here asks for a cross-bank figure.
  */
 
 export interface D1Bank {
@@ -2982,6 +2985,11 @@ export interface D1Question {
   parentQId: string | null;
   questionType: number;
   itemIndex: number;
+  /** Tutor mode only: the key and explanation ride with the question so
+   *  feedback needs no grading round-trip. Absent — never null — in exam
+   *  mode and when no mode was named. */
+  correctAnswers?: number[];
+  explanation?: string | null;
 }
 
 /** The Custom tab's topic tree for one bank: chapter is the topic, its
@@ -3037,8 +3045,11 @@ export async function listD1Questions(
     tags?: string[];
     difficulty?: string;
     order?: "sequential" | "random";
+    /** "tutor" asks for the key with each question; "exam" (and omitting
+     *  it) is the exam-safe payload with no answer fields at all. */
+    mode?: "tutor" | "exam";
   } = {},
-): Promise<{ bank: { id: string; name: string; slug: string }; questions: D1Question[]; total: number; page: number; limit: number }> {
+): Promise<{ bank: { id: string; name: string; slug: string }; questions: D1Question[]; mode: "tutor" | "exam"; total: number; page: number; limit: number }> {
   const params = new URLSearchParams();
   if (opts.page) params.set("page", String(opts.page));
   if (opts.limit) params.set("limit", String(opts.limit));
@@ -3046,6 +3057,7 @@ export async function listD1Questions(
   for (const tag of opts.tags ?? []) params.append("tag", tag);
   if (opts.difficulty) params.set("difficulty", opts.difficulty);
   if (opts.order) params.set("order", opts.order);
+  if (opts.mode) params.set("mode", opts.mode);
   const qs = params.toString();
   return requestBank(`/v1/question-banks/${encodeURIComponent(bankId)}/questions${qs ? `?${qs}` : ""}`);
 }

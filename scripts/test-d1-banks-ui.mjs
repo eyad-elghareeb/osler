@@ -4,9 +4,11 @@
  * `npm run test:d1-banks-ui`.
  *
  * The contract that must not drift: banks are picked with a topic selector
- * in Custom (not a separate runner on Content), questions enter the session
- * key-stripped, the server grades, and the source's pass rate is labelled
- * as the source's and shown only after answering.
+ * in Custom (not a separate runner on Content), a tutor sitting's questions
+ * enter with their key for instant feedback while a timed sitting's enter
+ * key-stripped, the server grades and records every answer either way, and
+ * the source's pass rate is labelled as the source's and shown only after
+ * answering.
  */
 const CLAIM = "source: the D1 Custom builder, studio grading and explanation labels in both dictionaries, checked against the server-graded contract";
 import { readFileSync, existsSync } from "node:fs";
@@ -31,10 +33,13 @@ check(/subtopics/.test(builder) && /Checkbox/.test(builder), "the selector is a 
 check(/onSelectionChange/.test(builder) && !/startTest/.test(builder), "banks report selection to the page instead of starting separately");
 check(/d1Summary\.available/.test(createTab) && /onStartCustomSession\(finalPool,/.test(createTab), "the shared summary and Start launch banks with packs in one test");
 
-// ── key-stripped in, server-graded out ─────────────────────────────────────
-check(/correct: -1/.test(builder) && /d1BankId: bank\.id/.test(builder), "bank questions enter the session without the answer key");
+// ── tutor keyed in, timed key-stripped in, server-graded out ───────────────
+check(/testMode === "tutor" \? "tutor" : "exam"/.test(createTab), "the sitting's mode decides whether the key is fetched");
+check(/mode,/.test(builder) && /q\.correctAnswers\?\.\[0\] \?\? -1/.test(builder), "tutor questions carry the key, exam questions stay key-stripped");
+check(/d1BankId: bank\.id/.test(builder), "bank questions keep their bank origin in the session");
+check(/questions\[idx\]\?\.correct >= 0\) revealed\[idx\] = true/.test(studio), "a keyed bank answer reveals instantly, before the recording round-trip");
 check(/answerD1Question\(q\.d1BankId!, q\.id, chosen\)/.test(studio), "an answer must be sent to the server to grade");
-check(/correct: result\.correctAnswers\[0\]/.test(studio), "the verdict patches in from the response, never computed locally");
+check(/correct: result\.correctAnswers\[0\]/.test(studio), "the server verdict still patches in from the response");
 check(!/sourcePassRate/.test(builder), "the list payload has no source rate to show before answering");
 
 // ── the source's rate is the source's, and only after answering ────────────
@@ -72,4 +77,4 @@ if (failures.length) {
   for (const f of failures) console.error(`  - ${f}`);
   process.exit(1);
 }
-console.log("OK  - Custom-tab launch, topic selector, key-stripped, server-graded, source rate labelled");
+console.log("OK  - Custom-tab launch, topic selector, tutor-keyed/timed-stripped, server-graded, source rate labelled");

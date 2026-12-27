@@ -475,7 +475,7 @@ export function CreateTestTab({
         : Math.max(1, Math.min(effectiveCount - 1, Math.round((effectiveCount * d1Summary.available) / totalAvailable)));
       setStarting(true);
       try {
-        d1Pool = await d1FetchRef.current(d1Share, order);
+        d1Pool = await d1FetchRef.current(d1Share, order, testMode === "tutor" ? "tutor" : "exam");
       } catch {
         toast({ title: t("qbank.banks.runnerFailed"), description: t("qbank.banks.loadFailedBody"), variant: "destructive" });
         return;

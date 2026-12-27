@@ -377,8 +377,10 @@ export interface SessionQuestion {
   /** Exam-only marker: a sanitized written item (no rubric/model answer is
    *  ever sent to the browser during an attempt). */
   examWritten?: boolean;
-  /** D1 bank origin: key-stripped like an exam item, graded by the server
-   *  answer endpoint; `correct` is patched in only after grading. */
+  /** D1 bank origin: graded and recorded by the server answer endpoint.
+   *  Tutor sittings carry the key from the start for instant feedback;
+   *  timed sittings are key-stripped like an exam item and `correct` is
+   *  patched in only after grading. */
   d1BankId?: string;
   /** Source bank's published pass rate, revealed with the verdict. */
   d1SourceRate?: { passRate: number; sample: number | null } | null;

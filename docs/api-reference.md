@@ -3514,7 +3514,7 @@ in a list payload.
 | --- | --- | --- |
 | `GET` | `/v1/question-banks` | Open banks this student may sit, with published counts |
 | `GET` | `/v1/question-banks/:id/topics` | Topic tree for the selector: chapter topics, tag subtopics, difficulty counts (published only, cached five minutes per isolate) |
-| `GET` | `/v1/question-banks/:id/questions` | Published questions without answers; `?page=`, `?limit=` (max 50), repeated `?chapter=` (empty = uncategorized), repeated `?tag=`, `?difficulty=`, `?order=random` |
+| `GET` | `/v1/question-banks/:id/questions` | Published questions; `?page=`, `?limit=` (max 50), repeated `?chapter=` (empty = uncategorized), repeated `?tag=`, `?difficulty=`, `?order=random`, `?mode=tutor\|exam`. Answer isolation is an exam rule only: `mode=tutor` carries each question's `correctAnswers` and `explanation` for instant feedback, while `mode=exam` and a missing mode return no answer fields at all; any other or duplicated `mode` is `400 invalid_mode`. Cohort, semester and paid gates apply identically in both modes, and `POST …/answer` still grades and records every answer server-side |
 | `POST` | `/v1/question-banks/:id/answer` | Grade `{ questionId, chosen[] }` server-side; returns the verdict, explanation, the source bank's labelled pass rate, and this student's per-bank tally |
 
 #### QBank analysis — `/v1/admin/qbank-analysis`
