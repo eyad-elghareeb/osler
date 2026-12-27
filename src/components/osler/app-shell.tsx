@@ -54,6 +54,7 @@ import { CohortMenuSection } from "./cohort-switcher";
 import { useImmersiveMode } from "./immersive-mode";
 import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
 import { useScrollMemory } from "@/hooks/use-scroll-memory";
+import { useDocumentTitle } from "@/hooks/use-document-title";
 import { PwaInstallButton } from "./pwa-install-button";
 import { LightboxProvider } from "./lightbox-provider";
 import { ContentContextMenu } from "./content-context-menu";
@@ -192,9 +193,7 @@ export function AppShell({ children }: AppShellProps) {
   // Name the screen in the tab/history (see VIEW_TITLE_KEY). `t` changes
   // identity when the language or its dictionary lands, so the title
   // follows a language switch without a reload.
-  React.useEffect(() => {
-    document.title = `${t(VIEW_TITLE_KEY[view])} · ${t("app.name")}`;
-  }, [t, view]);
+  useDocumentTitle(`${t(VIEW_TITLE_KEY[view])} · ${t("app.name")}`);
   // Window Controls Overlay: publishes the data-wco flag on <html> so the
   // WCO-capable top bars can absorb the OS title area (see globals.css).
   useWindowControlsOverlay();

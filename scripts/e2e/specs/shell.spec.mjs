@@ -339,11 +339,15 @@ export const shellSpec = {
         const seen = [];
         for (const [route, pattern] of expected) {
           await visit(page, route, { timeout: 180_000 });
-          await page.waitForFunction(
-            (src) => new RegExp(src, "i").test(document.title),
-            pattern.source,
-            { timeout: 30_000 },
-          );
+          await page
+            .waitForFunction(
+              (src) => new RegExp(src, "i").test(document.title),
+              pattern.source,
+              { timeout: 30_000 },
+            )
+            .catch(async () => {
+              throw new Error(`${route} title stayed "${await page.title()}"`);
+            });
           seen.push(`${route}="${await page.title()}"`);
         }
         return seen.join(" ");
