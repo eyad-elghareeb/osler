@@ -13,7 +13,13 @@
  * packs (the library shape) stays.
  *
  * Run: npm run test:empty-pack-manifest
+ *
+ * CLAIM: runs: loadManifestTree and flattenTree from
+ * src/lib/osler/content.ts, bundled and executed against a stubbed
+ * manifest carrying image-only leaves.
  */
+const CLAIM = "runs: loadManifestTree and flattenTree from src/lib/osler/content.ts, bundled and executed against a stubbed manifest carrying image-only leaves";
+void CLAIM;
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
