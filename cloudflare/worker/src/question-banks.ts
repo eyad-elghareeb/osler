@@ -356,8 +356,11 @@ export function questionTableStatements(tableName: string): string[] {
  *  published-only count for a minute. Same cache, separate key (`:all`, this
  *  count includes drafts): 20 banks of 5,000 questions cost ~100k rows read
  *  per admin open before, 0 on a repeat open inside the window. Failures are
- *  not cached, so a bank that comes back is counted on the next open. */
-async function questionCount(db: D1Database, dbBinding: string, tableName: string, nowMs: number): Promise<number> {
+ *  not cached, so a bank that comes back is counted on the next open. The
+ *  qbank-analysis bank list reads through here too (efficiency-109): it was
+ *  the last list still running the raw count per bank, sequentially, on
+ *  every open. */
+export async function questionCount(db: D1Database, dbBinding: string, tableName: string, nowMs: number): Promise<number> {
   if (!QUESTION_BANK_TABLE_PATTERN.test(tableName)) return 0;
   const cacheKey = `${dbBinding}:${tableName}:all`;
   const cached = bankCountCache.get(cacheKey);
