@@ -170,15 +170,31 @@ describe("parseItemStats", () => {
   });
 });
 
-/** A D1 stub: batch() reports `changes` per statement, which is what the
+/** A D1 stub: batch() reports `changes` per statement, and for the
+ *  attempt_items insert it echoes the bound item_ids as RETURNING rows
+ *  when the inserts are meant to land — that returned set is what the
  *  idempotency check reads. */
 function fakeDb(changesPerInsert: number) {
   const batches: number[] = [];
   const db = {
-    prepare: () => ({ bind: () => ({ all: async () => ({ results: [] }), run: async () => ({ meta: { changes: 0 } }) }) }),
-    async batch(list: unknown[]) {
+    prepare: (sql: string) => ({
+      bind: (...binds: unknown[]) => ({
+        __sql: sql, __binds: binds,
+        all: async () => ({ results: [] }), run: async () => ({ meta: { changes: 0 } }),
+      }),
+    }),
+    async batch(list: Array<{ __sql?: string; __binds?: unknown[] }>) {
       batches.push(list.length);
-      return list.map(() => ({ meta: { changes: changesPerInsert } }));
+      return list.map((stmt) => {
+        if (changesPerInsert > 0 && stmt.__sql?.includes("INSERT OR IGNORE INTO attempt_items")) {
+          // item_id is bind 9 of every 17-bind row.
+          const binds = stmt.__binds ?? [];
+          const results = [];
+          for (let i = 8; i < binds.length; i += 17) results.push({ item_id: binds[i] });
+          return { meta: { changes: results.length }, results };
+        }
+        return { meta: { changes: changesPerInsert }, results: [] };
+      });
     },
   };
   return { db: db as any, batches };
@@ -204,9 +220,9 @@ describe("applyAttemptBatch", () => {
     const { db, batches } = fakeDb(1);
     const result = await applyAttemptBatch({ ...base, db, items: [item] });
     expect(result).toMatchObject({ inserted: 1, duplicates: 0 });
-    // marker+inserts, then score+bucket+counter seed+counter increment in
-    // one atomic batch — no counter read round-trip any more.
-    expect(batches).toEqual([2, 4]);
+    // marker+inserts, then score+bucket+one counter upsert in one
+    // atomic batch — no counter read round-trip any more.
+    expect(batches).toEqual([2, 3]);
   });
 
   it("still records the items when the client reported no percentage", async () => {
@@ -214,7 +230,7 @@ describe("applyAttemptBatch", () => {
     const result = await applyAttemptBatch({ ...base, db, percent: null, items: [item] });
     expect(result.inserted).toBe(1);
     // No histogram bucket without a percentage: a bucket would be invented.
-    expect(batches).toEqual([2, 3]);
+    expect(batches).toEqual([2, 2]);
   });
 
   it("caps a batch at the write budget", () => {
