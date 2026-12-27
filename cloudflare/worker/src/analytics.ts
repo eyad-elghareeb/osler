@@ -14,7 +14,7 @@
  * cap so a guest flood cannot exhaust a student's allowance.
  */
 import type { Env, Logger, Session, UserRow } from "./env";
-import { now } from "./core";
+import { now, parseIntParam } from "./core";
 import { json, cors, SECURITY_HEADERS, stampServerTiming } from "./http";
 import { cohortOf } from "./tenant";
 import { requireUser } from "./shared/session";
@@ -37,7 +37,6 @@ import { AE_SAMPLE_AT_RATIO, LearningPoint, aeAnswersSince, aeItemTiming, instan
 import { ItemStatsDeps, QUESTION_QUALITY_SESSIONS_PER_PACK_PER_DAY, QUESTION_QUALITY_SESSIONS_PER_USER_PER_DAY, backfillQuestionItemStats, ingestSessionItemStats, loadPackAnswerKey } from "./question-quality-ingest";
 import { ChoiceCounts, groupChoiceRows, qstatsMinSample, readLiveChoiceRows, toPercentages } from "./question-stats-aggregate";
 import { QBANK_STATS_MAX_BATCH, sanitizeStatsId, scopedStatsUid, writeQuestionStats } from "./question-stats-write";
-import { clampInt } from "./r2-keys";
 import { base64ToBytes, gunzipBytes } from "./sync-docs";
 import { baseKindOfRow, kindRowPredicate, kindRowsPredicate, splitSegmentKind } from "./sync-orchestrator";
 import { AeEvent, telemetryAnalyticsEnabled, writeAeEvents } from "./telemetry-ae";
@@ -687,6 +686,17 @@ function analyticsRangeLabel(url: URL): string {
   return parseAnalyticsRange(url) ?? ANALYTICS_DEFAULT_RANGE;
 }
 
+/** The limit a panel asked for, same contract as the range: absent
+ *  keeps the panel default and a canonical in-range integer is
+ *  honoured. A present-but-unusable limit is refused in
+ *  handleAnalytics' preflight before any cache or scan, so the null
+ *  arm here is unreachable through the route; clampInt used to read
+ *  limit=garbage as the default and limit=9999 as the cap, answering
+ *  ok with a different window than the one asked for. */
+function analyticsLimit(url: URL, def: number, max: number): number {
+  return parseIntParam(url.searchParams.get("limit"), 1, max) ?? def;
+}
+
 export interface AnalyticsLiveRow {
   total_events: number; total_sessions: number; page_views: number;
   js_errors: number; web_vitals: number; api_calls: number;
@@ -761,7 +771,7 @@ const ANALYTICS_PROGRESS_KINDS = ["qbank", "flashcards"] as const;
  *  broke, and a rollup only reachable through an admin route is a rollup whose
  *  silence nobody notices. */
 export async function contentAnalytics(env: Env, url: URL): Promise<unknown> {
-  const limit = clampInt(url.searchParams.get("limit"), 20, 100);
+  const limit = analyticsLimit(url, 20, 100);
   // Optional activity window for "top monthly learners" cards. 0 (default)
   // keeps the historical all-time panel unchanged.
   // clampInt floors at 1, which would silently turn the default window=0
@@ -1300,6 +1310,16 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
         return json({ error: "window must be an integer from 0 to 365" }, 400, origin, log);
       }
     }
+    // Same refusal for the list limit, before the edge cache: a
+    // clamped limit still paid the panel scan (the content panel's
+    // is the full-pool one) for a window nobody asked for.
+    const limitMax = path === "/v1/admin/analytics/question-quality" ? 500
+      : ["/v1/admin/analytics/top-pages", "/v1/admin/analytics/errors",
+         "/v1/admin/analytics/api-performance", "/v1/admin/analytics/content"].includes(path) ? 100
+      : null;
+    if (limitMax !== null && parseIntParam(url.searchParams.get("limit"), 1, limitMax) === null) {
+      return json({ error: `limit must be an integer from 1 to ${limitMax}` }, 400, origin, log);
+    }
   }
 
   /* ── Overview ── */
@@ -1618,12 +1638,12 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
     if (pagesHit) return pagesHit;
     await ensureShardSchema(env, "telemetry");
     if (await aeAnalyticsEnabled(env)) {
-      const limitAe = clampInt(url.searchParams.get("limit"), 20, 100);
+      const limitAe = analyticsLimit(url, 20, 100);
       const itemsAe = await aeTopPages(env, now() - analyticsRangeMs(url), limitAe);
       if (itemsAe) return putCachedAdminJson(request, ctx, origin, log, ANALYTICS_SERIES_EDGE_TTL_S, { range: analyticsRangeLabel(url), items: itemsAe });
     }
     const since = now() - analyticsRangeMs(url);
-    const limit = clampInt(url.searchParams.get("limit"), 20, 100);
+    const limit = analyticsLimit(url, 20, 100);
     const rows = await telemetryDb(env).prepare(
       `SELECT path, COUNT(*) AS views, COUNT(DISTINCT session_id) AS unique_sessions, MAX(created_at) AS last_seen
        FROM analytics_events
@@ -1644,7 +1664,7 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
     if (errorsHit) return errorsHit;
     await ensureShardSchema(env, "telemetry");
     if (await aeAnalyticsEnabled(env)) {
-      const limitAe = clampInt(url.searchParams.get("limit"), 20, 100);
+      const limitAe = analyticsLimit(url, 20, 100);
       const rowsAe = await aeErrors(env, now() - analyticsRangeMs(url), limitAe);
       if (rowsAe) {
         const itemsAe = rowsAe.map((r) => {
@@ -1657,7 +1677,7 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
       }
     }
     const since = now() - analyticsRangeMs(url);
-    const limit = clampInt(url.searchParams.get("limit"), 20, 100);
+    const limit = analyticsLimit(url, 20, 100);
     // Group by the error message (extracted from JSON detail). Falls back
     // to the raw detail text if json_extract returns null. json_extract
     // THROWS on malformed JSON (rather than returning null), so guard with
@@ -1699,12 +1719,12 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
       if (rowsAe) {
         const itemsAe = rowsAe.map((r) => ({ endpoint: String(r.endpoint ?? "(unknown)"), count: Number(r.n) || 0, p50: Number(r.p50) || null, p95: Number(r.p95) || null, max: Number(r.max) || null }))
           .sort((a, b) => b.count - a.count)
-          .slice(0, clampInt(url.searchParams.get("limit"), 20, 100));
+          .slice(0, analyticsLimit(url, 20, 100));
         return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { range: analyticsRangeLabel(url), items: itemsAe });
       }
     }
     const since = now() - analyticsRangeMs(url);
-    const limit = clampInt(url.searchParams.get("limit"), 20, 100);
+    const limit = analyticsLimit(url, 20, 100);
     // Fetch raw (endpoint, value) pairs and aggregate in JS so we can compute
     // p50/p95 without N+1 queries. ORDER BY keeps the 10k cap a fresh sample
     // (newest first) instead of an arbitrary storage-order prefix.
@@ -1802,7 +1822,7 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
         })),
       });
     }
-    const limit = clampInt(url.searchParams.get("limit"), 200, 500);
+    const limit = analyticsLimit(url, 200, 500);
     const rows = await telemetryDb(env).prepare(
       "SELECT * FROM question_item_stats WHERE pack_uid = ? ORDER BY attempts DESC LIMIT ?"
     ).bind(pack, limit).all<ItemStatsRow>();

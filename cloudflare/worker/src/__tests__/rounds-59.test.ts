@@ -101,7 +101,7 @@ describe("round 59", () => {
     await ensureExamSchema(testEnv as any);
   });
 
-  it("fractional or infinite page/limit read as whole pages, not an empty bank", async () => {
+  it("fractional or infinite page/limit refuse, not an empty bank (round 99)", async () => {
     const tableName = `bank_page_${suffix}`;
     const created = await bankRoute("POST", "/v1/admin/question-banks", { slug: `page-${suffix}`, name: "Page", tableName });
     expect(created.status).toBe(201);
@@ -114,24 +114,25 @@ describe("round 59", () => {
     }
     await testEnv.DB.prepare("UPDATE question_banks SET status = 'open' WHERE id = ?").bind(bankId).run();
 
+    // Round 59 floored these into a whole window so they could not
+    // read as an empty bank; round 99 refuses them outright, the
+    // same contract as every other window door. Canonical spellings
+    // keep reading exactly the window asked for.
     const admin = await bankRoute("GET", `/v1/admin/question-banks/${bankId}/questions?page=1.9&limit=2.9`);
-    expect(admin.status).toBe(200);
-    expect(admin.json.total).toBe(5);
-    expect(admin.json.page).toBe(1);
-    expect(admin.json.limit).toBe(2);
-    expect(admin.json.questions).toHaveLength(2);
+    expect(admin.status).toBe(400);
 
     const student = await studentBankRoute(`/v1/question-banks/${bankId}/questions?page=2.9&limit=2.9`);
-    expect(student.status).toBe(200);
-    expect(student.json.total).toBe(5);
-    expect(student.json.page).toBe(2);
-    expect(student.json.limit).toBe(2);
-    expect(student.json.questions).toHaveLength(2);
+    expect(student.status).toBe(400);
 
     const infinite = await bankRoute("GET", `/v1/admin/question-banks/${bankId}/questions?page=1e999&limit=1e999`);
-    expect(infinite.status).toBe(200);
-    expect(infinite.json.total).toBe(5);
-    expect(infinite.json.questions).toHaveLength(5);
+    expect(infinite.status).toBe(400);
+
+    const canonical = await bankRoute("GET", `/v1/admin/question-banks/${bankId}/questions?page=1&limit=2`);
+    expect(canonical.status).toBe(200);
+    expect(canonical.json.total).toBe(5);
+    expect(canonical.json.page).toBe(1);
+    expect(canonical.json.limit).toBe(2);
+    expect(canonical.json.questions).toHaveLength(2);
   });
 
   it("moving a folder tree cannot nest past the depth cap", async () => {
