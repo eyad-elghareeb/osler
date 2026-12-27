@@ -161,6 +161,45 @@ export function adminAuditCountQuery(filters: {
   return { sql: `SELECT COUNT(*) AS n FROM admin_audit a${where}`, args };
 }
 
+/**
+ * One page of the audit trail with its total, in one statement. The
+ * MCP host and the admin assistant each carried a copy that ran the
+ * page and a COUNT as two parallel statements; the count now rides
+ * the same statement as a one-row LEFT JOIN against the paged
+ * subquery, so an empty page (offset past the end) still answers the
+ * honest total instead of losing it with the missing rows. Items are
+ * the audit rows with the actor's username/display name, newest
+ * first, exactly as the two-statement read answered them.
+ */
+export async function readAuditTrail(
+  db: D1Database,
+  opts: { action?: string | null; limit: number; offset: number },
+): Promise<{ items: any[]; total: number }> {
+  const action = opts.action || null;
+  const where = action ? " WHERE a.action = ?" : "";
+  const countWhere = action ? " WHERE action = ?" : "";
+  const binds: unknown[] = [];
+  if (action) binds.push(action);
+  if (action) binds.push(action);
+  binds.push(opts.limit, opts.offset);
+  const rows = await db.prepare(
+    `SELECT p.*, c.n AS __total
+       FROM (SELECT COUNT(*) AS n FROM admin_audit${countWhere}) c
+       LEFT JOIN (
+         SELECT a.*, u.username AS actor_username, u.display_name AS actor_display_name
+           FROM admin_audit a LEFT JOIN users u ON u.id = a.actor_id${where}
+          ORDER BY a.created_at DESC LIMIT ? OFFSET ?
+       ) p ON 1 = 1
+      ORDER BY p.created_at DESC`,
+  ).bind(...binds).all<any>();
+  const results = rows.results ?? [];
+  const total = Number(results[0]?.__total ?? 0);
+  const items = results
+    .filter((row) => row.id != null)
+    .map(({ __total, ...row }) => row);
+  return { items, total };
+}
+
 /* ── 60s per-binding caches ── */
 
 interface CacheEntry<T> {

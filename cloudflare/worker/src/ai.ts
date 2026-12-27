@@ -109,6 +109,12 @@ export interface AiRouteCtx {
   rateLimit: (ip: string, bucket: RateLimitBucket) => boolean | Promise<boolean>;
   rateLimitUser: (userId: string, bucket: RateLimitBucket) => boolean | Promise<boolean>;
   readDailyCounter: (env: any, name: string) => Promise<number>;
+  /** Several of today's counters in one statement, in the order asked.
+   *  Optional so hand-built ctxs in tests keep working; the readers
+   *  below fall back to single reads. */
+  readDailyCounters?: (env: any, names: readonly string[]) => Promise<number[]>;
+  /** The strict (throwing) plural, for the allowance checks. */
+  readDailyCountersStrict?: (env: any, names: readonly string[]) => Promise<number[]>;
   /** Sum every `prefix*` counter over a closed range of UTC days: the caps'
    *  read path over the same ledger the usage counting writes. */
   sumDailyCounters: (env: any, namePrefix: string, fromDay: string, toDay: string) => Promise<number>;
@@ -297,6 +303,27 @@ function costCounter(userId: string): string {
   return `ai_cost_micros_inst:${userId}`;
 }
 
+/** Several of today's counters, one statement where the wiring offers
+ *  the plural read (the real worker does), single reads otherwise. */
+export async function readDailyCountersFor(
+  ctx: Pick<AiRouteCtx, "readDailyCounter" | "readDailyCounters">,
+  env: any, names: readonly string[],
+): Promise<number[]> {
+  if (ctx.readDailyCounters) return ctx.readDailyCounters(env, names);
+  return Promise.all(names.map((name) => ctx.readDailyCounter(env, name)));
+}
+
+/** The strict twin, for the instance-funded allowance checks: tokens
+ *  and cost are one IN read instead of two parallel point reads on
+ *  every call the instance pays for. */
+export async function readDailyCountersStrictFor(
+  ctx: Pick<AiRouteCtx, "readDailyCounterStrict" | "readDailyCountersStrict">,
+  env: any, names: readonly string[],
+): Promise<number[]> {
+  if (ctx.readDailyCountersStrict) return ctx.readDailyCountersStrict(env, names);
+  return Promise.all(names.map((name) => ctx.readDailyCounterStrict(env, name)));
+}
+
 function utcDay(): string {
   return new Date().toISOString().slice(0, 10);
 }
@@ -344,9 +371,17 @@ export async function handleAiRoutes(ctx: AiRouteCtx): Promise<Response | null> 
 
   if (request.method === "GET" && url.pathname === "/v1/ai/usage") {
     if (!(await ctx.rateLimitUser(userId, "student_read_user"))) return ctx.json({ error: "Too many requests" }, 429, origin, log);
-    const instanceTokens = await ctx.readDailyCounter(env, tokenCounter("instance", userId));
-    const ownTokens = await ctx.readDailyCounter(env, tokenCounter("student", userId));
-    const instanceMicros = await ctx.readDailyCounter(env, costCounter(userId));
+    // Five of today's counters, one statement: this screen used to
+    // point-read them sequentially, three before the plan resolution
+    // and the two call counts inside the payload below.
+    const [instanceTokens, ownTokens, instanceMicros, instanceCalls, ownCalls] =
+      await readDailyCountersFor(ctx, env, [
+        tokenCounter("instance", userId),
+        tokenCounter("student", userId),
+        costCounter(userId),
+        `ai_calls_inst:${userId}`,
+        `ai_calls_own:${userId}`,
+      ]);
     const access = await planAccessFor(env, userId);
     const baseAllowance = allowanceFor("instance", null, settings);
     const allowance = access?.plan && baseAllowance ? allowanceForPlan(baseAllowance, access) : baseAllowance;
@@ -358,8 +393,8 @@ export async function handleAiRoutes(ctx: AiRouteCtx): Promise<Response | null> 
           ownTokens,
           tokens: instanceTokens + ownTokens,
           instanceCostUsd: fromMicroUsd(instanceMicros),
-          instanceCalls: await ctx.readDailyCounter(env, `ai_calls_inst:${userId}`),
-          ownCalls: await ctx.readDailyCounter(env, `ai_calls_own:${userId}`),
+          instanceCalls,
+          ownCalls,
         },
         allowance,
         plan: access?.plan ? { id: access.plan.id, name: access.plan.name, expiresAt: access.planExpiresAt } : null,
@@ -612,9 +647,9 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
   if (allowance) {
     let tokensToday: number, microsToday: number;
     try {
-      [tokensToday, microsToday] = await Promise.all([
-        ctx.readDailyCounterStrict(env, tokenCounter("instance", userId)),
-        ctx.readDailyCounterStrict(env, costCounter(userId)),
+      [tokensToday, microsToday] = await readDailyCountersStrictFor(ctx, env, [
+        tokenCounter("instance", userId),
+        costCounter(userId),
       ]);
     } catch {
       return json({ error: "AI budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true }, 503, origin, log);
@@ -1304,9 +1339,9 @@ async function callAssistantModel(
     const allowance = allowanceFor(funding, feature, settings);
     let tokensToday: number, microsToday: number;
     try {
-      [tokensToday, microsToday] = await Promise.all([
-        ctx.readDailyCounterStrict(env, tokenCounter("instance", userId)),
-        ctx.readDailyCounterStrict(env, costCounter(userId)),
+      [tokensToday, microsToday] = await readDailyCountersStrictFor(ctx, env, [
+        tokenCounter("instance", userId),
+        costCounter(userId),
       ]);
     } catch {
       throw new AssistantRefusal(503, { error: "AI budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true });

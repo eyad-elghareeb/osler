@@ -33,6 +33,7 @@ import {
   callAiWorker,
   instanceProviders,
   planAccessFor,
+  readDailyCountersStrictFor,
   readSpend,
   recordUsage,
   studentProviders,
@@ -69,6 +70,8 @@ export interface DecisionsCtx {
   log: any;
   json: AiRouteCtx["json"];
   readDailyCounter: AiRouteCtx["readDailyCounter"];
+  readDailyCounters?: AiRouteCtx["readDailyCounters"];
+  readDailyCountersStrict?: AiRouteCtx["readDailyCountersStrict"];
   sumDailyCounters: AiRouteCtx["sumDailyCounters"];
   sumDailyCountersByDay: AiRouteCtx["sumDailyCountersByDay"];
   readDailyCounterStrict: AiRouteCtx["readDailyCounterStrict"];
@@ -149,9 +152,9 @@ export async function handleDecisionsGrading(ctx: DecisionsCtx): Promise<Respons
     if (allowance) {
       let tokensToday: number, microsToday: number;
       try {
-        [tokensToday, microsToday] = await Promise.all([
-          ctx.readDailyCounterStrict(env, `ai_tokens_inst:${userId}`),
-          ctx.readDailyCounterStrict(env, `ai_cost_micros_inst:${userId}`),
+        [tokensToday, microsToday] = await readDailyCountersStrictFor(ctx, env, [
+          `ai_tokens_inst:${userId}`,
+          `ai_cost_micros_inst:${userId}`,
         ]);
       } catch {
         return unavailable(ctx, "AI budget is temporarily unavailable");
