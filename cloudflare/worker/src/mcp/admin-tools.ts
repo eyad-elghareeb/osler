@@ -542,7 +542,12 @@ export const ADMIN_TOOLS: ToolDef[] = [
       const approveSemester = namedSemester ?? null;
       const stamp = Date.now();
       if (decision === "deny") {
-        await ctx.env.DB.prepare("UPDATE access_requests SET status = 'denied', decided_at = ?, decided_by = ? WHERE id = ? AND status = 'pending'").bind(stamp, ctx.userId, id).run();
+        // The pending guard is the claim, as on the HTTP door: a racing
+        // decision that landed first makes this update change nothing, and
+        // reporting success (plus an audit row) for a denial that never
+        // happened would leave the queue believing two opposite answers.
+        const denied = await ctx.env.DB.prepare("UPDATE access_requests SET status = 'denied', decided_at = ?, decided_by = ? WHERE id = ? AND status = 'pending'").bind(stamp, ctx.userId, id).run();
+        if (((denied as any).meta?.changes ?? 0) === 0) throw new ToolError("That request was already decided");
         await ctx.audit("mcp_deny_access_request", id, { via: "mcp" });
         return { ok: true, decision: "deny", id };
       }
@@ -556,7 +561,17 @@ export const ADMIN_TOOLS: ToolDef[] = [
         ? [inviteId, approveHash, code.slice(-4), approveCohort, approveSemester, approveNote, ctx.userId, stamp, ctx.userId]
         : [inviteId, approveHash, code.slice(-4), approveCohort, approveSemester, approveNote, ctx.userId, stamp])).run());
       if (!minted) throw new ToolError("This account is being deleted.");
-      await ctx.env.DB.prepare("UPDATE access_requests SET status = 'approved', decided_at = ?, decided_by = ?, invite_id = ? WHERE id = ? AND status = 'pending'").bind(stamp, ctx.userId, inviteId, id).run();
+      // Claim the request with the invite attached, as on the HTTP door. A
+      // racing decision that landed first makes this update change
+      // nothing: the minted invite is then deleted before its code was
+      // ever returned to anyone, so a denied (or already-approved)
+      // applicant never holds a working code and no orphan invite
+      // outlives the queue row that should name it.
+      const claimed = await ctx.env.DB.prepare("UPDATE access_requests SET status = 'approved', decided_at = ?, decided_by = ?, invite_id = ? WHERE id = ? AND status = 'pending'").bind(stamp, ctx.userId, inviteId, id).run();
+      if (((claimed as any).meta?.changes ?? 0) === 0) {
+        await ctx.env.DB.prepare("DELETE FROM invites WHERE id = ? AND uses = 0").bind(inviteId).run().catch(() => null);
+        throw new ToolError("That request was already decided");
+      }
       await ctx.audit("mcp_approve_access_request", id, { inviteId, via: "mcp" });
       return { ok: true, decision: "approve", id, inviteId, code, cohortId: approveCohort, semesterId: approveSemester, note: "Single use. This is the only time the code is readable." };
     },
