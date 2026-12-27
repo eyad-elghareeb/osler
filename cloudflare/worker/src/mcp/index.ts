@@ -11,6 +11,7 @@ import { AccountDeletionRefused, deletionGuardSql, generateApiToken, insertUnles
 import { isStaffRole, paidGuardBucket } from "../pack-access";
 import { DEFAULT_COHORT, studentCohortAllowed } from "../tenant";
 import { ledgerFrom, type OpLedger } from "../backfill-scope";
+import { safeParseJSON } from "../http";
 import { SERVER_NAME, SERVER_VERSION } from "./instructions";
 import { ERR_PARSE, handleRpc, MAX_BODY_BYTES } from "./rpc";
 import type { McpCtx } from "./tools";
@@ -285,10 +286,18 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
 
   let body: unknown;
   try {
-    body = bodyRead.text ? JSON.parse(bodyRead.text) : {};
-  } catch {
+    // The same gate every HTTP body reader uses: a duplicate key
+    // (`{"confirm":false,"confirm":true}`) or a case-variant known
+    // field (`{"DryRun":true}`) refuses naming the field instead of
+    // answering for the spelling the tool never reads.
+    body = bodyRead.text ? safeParseJSON(bodyRead.text) : {};
+  } catch (e) {
     // Unparseable input can't be a known batch — answer a single error object.
-    return rpcResponse({ jsonrpc: "2.0", id: null, error: { code: ERR_PARSE, message: "Invalid JSON body" } }, origin);
+    const named = e instanceof Error &&
+      (e.message.startsWith("Duplicate JSON key") || e.message.startsWith("JSON key "))
+      ? e.message
+      : "Invalid JSON body";
+    return rpcResponse({ jsonrpc: "2.0", id: null, error: { code: ERR_PARSE, message: named } }, origin);
   }
 
   // The same bucket guard the HTTP routes get, built here because this is the
