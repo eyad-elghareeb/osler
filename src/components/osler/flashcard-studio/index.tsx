@@ -1738,6 +1738,7 @@ function FlashcardStudioInner({
             other. One card now, and every number has exactly one home. */}
         <ChartCard
           className="mb-4"
+          titleAs="h2"
           data-walkthrough="flash-stats"
           title={
             <span className="flex items-center gap-1.5">

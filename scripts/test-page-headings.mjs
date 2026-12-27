@@ -125,6 +125,11 @@ for (const [file, needle] of [
 }
 check("folder browser pack titles are not h4",
   !read("src/components/osler/content-folder-browser.tsx").includes("<h4"));
+// ChartCard titles default to h3 under a section heading (admin
+// analytics); the flashcards hub card is a page section itself, so it
+// asks for h2 instead of skipping from the h1.
+check("flashcards ChartCard titles at h2",
+  read("src/components/osler/flashcard-studio/index.tsx").includes('titleAs="h2"'));
 
 if (failures) {
   console.log(`test:page-headings — ${failures} failure(s)`);
