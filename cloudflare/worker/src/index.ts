@@ -160,6 +160,7 @@ import {
 } from "./question-quality-ae";
 import { sendEmail, sendEmailBatch, passwordResetEmail, verifyEmail, loginCodeEmail, addressChangedEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
 import { LOGIN_CODE_TTL_MS, addressProofRefusal, issueLoginCode, normalizeLoginCode, releaseLoginCode, spendLoginCode } from "./login-codes";
+import { googleAccountExists, markEmailVerified, readHandoffUser, spendOauthState } from "./auth-lookups";
 import { AccountDeletionRefused, deletionGuardSql, handleMcpRequest, insertUnlessDeleting, listApiTokens, mintApiToken, parseTokenExpiresInDays, revokeApiToken, revokeApiTokens, revokePendingCredentials, touchToken, verifyApiToken, type McpHost } from "./mcp";
 import { handleAuthorizeGet, handleAuthorizePost, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
 import { handleMcpUploadRequest } from "./mcp/upload-route";
@@ -1128,16 +1129,6 @@ async function availableGoogleUsername(env: Env, email: string): Promise<string>
     if (!existing) return candidate;
   }
   return `google-${id().slice(0, 8)}`;
-}
-
-/** Whether a Google sign-in for these claims lands on an existing account.
- *  The invite gate only applies to the creation case: someone already inside
- *  the instance signs in as they always did. */
-async function googleAccountExists(env: Env, claims: any): Promise<boolean> {
-  const identity = await env.DB.prepare("SELECT 1 AS one FROM auth_identities WHERE provider = 'google' AND provider_subject = ?").bind(claims.sub).first<{ one: number }>();
-  if (identity) return true;
-  const byEmail = await env.DB.prepare("SELECT 1 AS one FROM users WHERE email = ? COLLATE NOCASE").bind(String(claims.email || "").toLowerCase()).first<{ one: number }>();
-  return Boolean(byEmail);
 }
 
 async function googleUser(env: Env, claims: any, cohortId: string = "default", semesterId: string | null = null): Promise<UserRow | null> {
@@ -2442,8 +2433,9 @@ export default {
       if (request.method === "GET" && url.pathname === "/v1/auth/google/callback") {
         const stateValue = url.searchParams.get("state") || "";
         const code = url.searchParams.get("code");
-        const authState = await env.DB.prepare("SELECT * FROM oauth_states WHERE state = ? AND expires_at > ?").bind(stateValue, now()).first<any>();
-        if (authState) await env.DB.prepare("DELETE FROM oauth_states WHERE state = ?").bind(stateValue).run();
+        // One statement spends the state and answers with it: a replayed
+        // callback racing this one gets nothing (auth-lookups.ts).
+        const authState = await spendOauthState(env.DB, stateValue, now());
         // Every failure below redirects back to the app's login screen with a
         // machine-readable error — never a bare 500/JSON on the Worker origin,
         // which would strand the user mid-sign-in with no way back. Prefer the
@@ -2490,7 +2482,7 @@ export default {
             const parkedInvite = parked ? await env.DB.prepare("SELECT * FROM invites WHERE id = ?").bind(parked).first<InviteRow>() : null;
             const gate = googleSignInGate({
               settings: signInSettings,
-              accountExists: await googleAccountExists(env, claims),
+              accountExists: await googleAccountExists(env.DB, claims),
               parkedInvite,
               nowMs: now(),
             });
@@ -2534,16 +2526,15 @@ export default {
         const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         const ticket = typeof body.ticket === "string" ? body.ticket : "";
-        const handoff = ticket && await env.DB.prepare("SELECT * FROM auth_handoffs WHERE ticket_hash = ? AND used_at IS NULL AND expires_at > ?").bind(await sha256(ticket), now()).first<any>();
+        const handoff = ticket ? await readHandoffUser(env.DB, await sha256(ticket), now()) : null;
         if (!handoff) return json({ error: "This sign-in link is invalid or expired" }, 400, origin, log);
-        const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(handoff.user_id).first<any>();
-        if (!user) return json({ error: "This sign-in link is invalid or expired" }, 400, origin, log);
+        const user = handoff.user;
         // Mint the session BEFORE burning the ticket: a transient D1 failure
         // during issuance must leave the ticket retryable instead of forcing
         // the user back through Google. The conditional update keeps replay
         // protection — a raced duplicate spends zero rows and gets a 400.
         const session = await issueSessionWithRefresh(user, env, request.headers.get("user-agent"));
-        const spent = await env.DB.prepare("UPDATE auth_handoffs SET used_at = ? WHERE id = ? AND used_at IS NULL").bind(now(), handoff.id).run();
+        const spent = await env.DB.prepare("UPDATE auth_handoffs SET used_at = ? WHERE id = ? AND used_at IS NULL").bind(now(), handoff.handoffId).run();
         if ((spent.meta?.changes ?? 0) === 0) return json({ error: "This sign-in link is invalid or expired" }, 400, origin, log);
         return json(session, 200, origin, log);
       }
@@ -2749,8 +2740,7 @@ export default {
         // Google link proves — so an address that was never verified is
         // verified now. That is what lets a student whose first verification
         // mail went to spam get in without an operator resetting anything.
-        await env.DB.prepare("UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?").bind(now(), user.id).run().catch(() => {});
-        const fresh = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(user.id).first<any>() ?? user;
+        const fresh = await markEmailVerified(env.DB, user, now());
         return json(await issueSessionWithRefresh(fresh, env, request.headers.get("user-agent")), 200, origin, log);
       }
 
