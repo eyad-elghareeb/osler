@@ -1,15 +1,17 @@
-// JSON body refusal, shared by the main worker and the AI worker.
+// JSON body refusal, shared by the main, AI and email workers.
 //
-// One implementation for both ends of the service binding, like
+// One implementation for every end of a service binding, like
 // ai-usage.ts: the main worker refuses a duplicate key or a
 // case-variant known field at its own edge (rounds 82/84), but the AI
 // worker read its bodies with bare request.json() — last-value-wins,
 // unbounded, no depth cap — so the seam that actually holds the
 // provider keys was the one place the refusal did not reach
-// (round 86). This module stands alone (no env, no tenant, no sync
-// imports) so the AI worker can import it without pulling the main
-// worker's HTTP plumbing into its bundle; http.ts re-exports these
-// names so existing call sites do not move.
+// (round 86), and the email relay behind it did the same with the
+// recipient and the idempotency key (round 87). This module stands
+// alone (no env, no tenant, no sync imports) so the side workers can
+// import it without pulling the main worker's HTTP plumbing into
+// their bundles; http.ts re-exports these names so existing call
+// sites do not move.
 
 /** A body the reader refused on purpose — duplicate key, case-variant
  *  known field, too large, too deep — as opposed to a body that merely
@@ -62,12 +64,13 @@ export function duplicateJsonKey(text: string): string | null {
   return scanJson(text)?.duplicate ?? null;
 }
 /** The known-field table plus a caller's own consequential fields.
- *  The AI worker's envelope fields (funding, provider, …) are not in
- *  the main table on purpose: a content pack or sync document may
- *  legitimately carry a "Model" or "Provider" key as data, and only
- *  the seam that reads those fields by exact spelling may refuse
- *  their variants. Names over 18 chars would skip the scan's length
- *  gate, so keep extras short. */
+ *  A side worker's envelope fields (the AI worker's funding/provider,
+ *  the email relay's to/idempotencyKey, …) are not in the main table
+ *  on purpose: a content pack or sync document may legitimately
+ *  carry a "Model" or "Text" key as data, and only the seam that
+ *  reads those fields by exact spelling may refuse their variants.
+ *  Names over 18 chars would skip the scan's length gate, so keep
+ *  extras short. */
 function knownFields(extra?: readonly string[]): ReadonlyMap<string, string> {
   if (!extra?.length) return KNOWN_FIELD_BY_LOWER;
   return new Map([
@@ -188,9 +191,10 @@ export function safeParseJSON(text: string, maxDepth = 32, extraKnownFields?: re
 /** Read and parse a JSON request body under a byte cap, streaming so
  *  an oversized body is refused (413) without first being buffered
  *  whole. The main worker's reader also decompresses gzip, which its
- *  sync client sends; the AI worker's only caller is the main worker
- *  over the service binding and never gzips, so this reader is the
- *  plain half. A refusal throws BodyRefusalError; a merely malformed
+ *  sync client sends; the side workers' only caller is the main
+ *  worker over a service binding (or the relay URL) and never
+ *  gzips, so this reader is the plain half. A refusal throws
+ *  BodyRefusalError; a merely malformed
  *  body throws the SyntaxError JSON.parse raised, and the caller
  *  decides which of those is a fallback and which is an answer. */
 export async function readBoundedJson(
