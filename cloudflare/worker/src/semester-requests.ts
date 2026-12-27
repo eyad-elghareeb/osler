@@ -287,6 +287,53 @@ export type CreateSemesterRequestResult =
   | { kind: "too_many_pending" };
 
 /**
+ * The two gate facts a request needs after membership: is this semester
+ * requestable at all, and is it already open to this student through
+ * their history? One statement answers both; they were two sequential
+ * reads on every ask. A database missing one of the tables keeps the
+ * old per-table answers (a missing `semesters` is unknown, a missing
+ * history opens nothing) through the fallback below.
+ */
+export async function readSemesterRequestGate(
+  db: D1Database,
+  input: { userId: string; cohortId: string; semesterId: string },
+): Promise<{ semesterKnown: boolean; alreadyOpened: boolean }> {
+  try {
+    const row = await db
+      .prepare(
+        `SELECT EXISTS (SELECT 1 FROM semesters WHERE id = ? AND cohort_id = ? AND status = 'active' AND listed = 1) AS semester_known,
+                EXISTS (SELECT 1 FROM user_semesters WHERE user_id = ? AND semester_id = ?) AS already_opened`,
+      )
+      .bind(input.semesterId, input.cohortId, input.userId, input.semesterId)
+      .first<{ semester_known: number; already_opened: number }>();
+    return {
+      semesterKnown: Number(row?.semester_known ?? 0) === 1,
+      alreadyOpened: Number(row?.already_opened ?? 0) === 1,
+    };
+  } catch (error) {
+    if (!isMissingTable(error, "semesters") && !isMissingTable(error, "user_semesters")) throw error;
+    const semester = await db
+      .prepare("SELECT id FROM semesters WHERE id = ? AND cohort_id = ? AND status = 'active' AND listed = 1")
+      .bind(input.semesterId, input.cohortId)
+      .first<{ id: string }>()
+      .catch((fallbackError) => {
+        if (isMissingTable(fallbackError, "semesters")) return null;
+        throw fallbackError;
+      });
+    if (!semester) return { semesterKnown: false, alreadyOpened: false };
+    const history = await db
+      .prepare("SELECT semester_id FROM user_semesters WHERE user_id = ? AND semester_id = ?")
+      .bind(input.userId, input.semesterId)
+      .first<{ semester_id: string }>()
+      .catch((fallbackError) => {
+        if (isMissingTable(fallbackError, "user_semesters")) return null;
+        throw fallbackError;
+      });
+    return { semesterKnown: true, alreadyOpened: history !== null && history !== undefined };
+  }
+}
+
+/**
  * File (or re-find) a pending request. Idempotent while pending: the
  * partial unique index plus `ON CONFLICT … DO NOTHING` means a double
  * press, a retry, and two racing requests all land on the one row.
@@ -329,29 +376,13 @@ export async function createSemesterRequest(
   if (!membership) return { kind: "not_a_member" };
   if (membership.cohort_status !== "active") return { kind: "cohort_archived" };
 
-  const semester = await db
-    .prepare("SELECT id FROM semesters WHERE id = ? AND cohort_id = ? AND status = 'active' AND listed = 1")
-    .bind(input.semesterId, input.cohortId)
-    .first<{ id: string }>()
-    .catch((error) => {
-      if (isMissingTable(error, "semesters")) return null;
-      throw error;
-    });
-  if (!semester) return { kind: "semester_unknown" };
+  const gate = await readSemesterRequestGate(db, input);
+  if (!gate.semesterKnown) return { kind: "semester_unknown" };
 
   const isHome =
     membership.membership_semester_id === input.semesterId ||
     (Number(membership.is_primary) === 1 && input.homeSemesterId === input.semesterId);
-  if (isHome) return { kind: "already_open" };
-  const history = await db
-    .prepare("SELECT semester_id FROM user_semesters WHERE user_id = ? AND semester_id = ?")
-    .bind(input.userId, input.semesterId)
-    .first<{ semester_id: string }>()
-    .catch((error) => {
-      if (isMissingTable(error, "user_semesters")) return null;
-      throw error;
-    });
-  if (history) return { kind: "already_open" };
+  if (isHome || gate.alreadyOpened) return { kind: "already_open" };
 
   await ensureSemesterRequestsSchema(db);
 
