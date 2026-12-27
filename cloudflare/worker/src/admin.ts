@@ -11,7 +11,7 @@ import { accessPreview, generateInviteCode, inviteCodeHash, parseMintInvite, val
 import { deletionGuardSql, insertUnlessDeleting } from "./mcp/auth";
 import { effectiveRole, isAdminRole, isMissingScopeTable, isRole, isStaffRole, parseScopes, roleWritePlan } from "./roles";
 import { setMemberships, syncMembership, syncStaffGrant } from "./scope-sync";
-import { adminCohortScope } from "./admin-cohort";
+import { adminCohortScope, cohortParamHonoured, cohortParamValid } from "./admin-cohort";
 import { parseCohortPatch, parseCreateCohort, parseCreateSemester, planMembershipChecklist, readCohortRegistry, readUserMemberships, type CohortPatch } from "./cohort-admin";
 import { normalizeCohortId, normalizeSemesterId, SHARED_COHORT } from "./cohort-context";
 import { ADMIN_STATS_CONTENT_SQL, ADMIN_STATS_PEOPLE_SQL, ADMIN_STATS_TICKETS_SQL, adminAuditCountQuery, adminAuditTotalCache, adminAuditTotalKey, adminBadgesSql, adminContentCountSql, adminStatsCache, shouldCountContent } from "./admin-reads";
@@ -236,6 +236,14 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
   // by-id reads, while a legacy admin/content_admin keeps global reach.
   const actor: ActorScope = await loadActorScope(env.DB, session.user.id, session.user.role);
   const forbidden = () => json({ error: "Forbidden", code: "cohort_forbidden" }, 403, origin, log);
+  // A present-but-blank/malformed ?cohort= on a read that honours it
+  // used to widen to every cohort / my batches / the home cohort, or
+  // silently answer for home under a typo. Refuse before any scan or
+  // write; absent and `all` keep each read's default, and reads that
+  // ignore the parameter are not refused for carrying it.
+  if (cohortParamHonoured(path) && !cohortParamValid(url.searchParams.get("cohort"))) {
+    return json({ error: "cohort must name a cohort, all, or be omitted" }, 400, origin, log);
+  }
 
   /* ── Instance health (admin only): /v1/admin/health ── */
   if (request.method === "GET" && path === "/v1/admin/health") {
@@ -2065,6 +2073,11 @@ function parseAuditDetail(raw: unknown): unknown {
       if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      // Absent lists the whole tree; prefix= used to do the same
+      // answering ok, a listing nobody asked to widen.
+      if (url.searchParams.get("prefix") !== null && !(url.searchParams.get("prefix") || "").trim()) {
+        return json({ error: "prefix must name a prefix or be omitted" }, 400, origin, log);
+      }
       const category = (url.searchParams.get("prefix") || "").trim();
       // "content" lists managed draft bases (content/<type>/<uuid>/…) for
       // the bundle export's image pass — read-only like the other scopes.

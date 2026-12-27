@@ -121,6 +121,13 @@ export function actorScopeFrom(input: {
     requestCohort: string,
     tier: "author" | "publish" | "manage" = "author",
   ): { ok: true; cohorts: string[] | null; cohort: string } | { ok: false } => {
+    // Absent keeps each actor's default; a present-but-blank/malformed
+    // name used to widen to every cohort / my batches, or fall back to
+    // the home cohort for a global actor. Refuse instead.
+    if (requested !== null && requested !== undefined) {
+      const named = requested.trim().toLowerCase();
+      if (named !== "all" && !normalizeCohortId(named)) return { ok: false };
+    }
     const raw = (requested ?? "").trim().toLowerCase();
     const globalForTier = tier === "author" ? scope.global : isInstance;
     const batchesForTier = tier === "author"
@@ -128,7 +135,8 @@ export function actorScopeFrom(input: {
       : scope.batches.filter((c) => scope.holds("instance_admin", c) || scope.holds("batch_admin", c));
     if (globalForTier) {
       if (!raw || raw === "all") return { ok: true, cohorts: null, cohort: "all" };
-      const cohort = normalizeCohortId(raw) ?? requestCohort;
+      const cohort = normalizeCohortId(raw);
+      if (!cohort) return { ok: false };
       return { ok: true, cohorts: [cohort], cohort };
     }
     if (raw && raw !== "all") {

@@ -127,9 +127,10 @@ export const QUESTION_BANK_STATUSES = ["draft", "open", "closed"] as const;
  * them (`?cohort=all`, the cross-cohort view staff work in), or names none and
  * gets the cohort the request arrived on.
  *
- * An unknown or malformed name is the request's own cohort rather than an
- * error: the fallback is the restrictive one, so a typo narrows a view instead
- * of widening it.
+ * A present-but-blank/malformed name matches nothing: the admin handler
+ * refuses it with a 400 first, and this selector fails closed for any
+ * caller that reaches it anyway, rather than answering for the home
+ * cohort under a name nobody asked for.
  */
 export interface CohortScope { all: boolean; cohort: string; clause: string; params: string[]; batches?: string[] | null; mine?: boolean }
 
@@ -150,6 +151,9 @@ export function bankCohortScope(ctx: { cohort: string; cohortDefault: string; ur
   const raw = typeof requested === "string" ? requested.trim().toLowerCase() : "";
   const fallback = normalizeCohort(ctx.cohort) ?? normalizeCohort(ctx.cohortDefault) ?? "default";
   const batches = ctx.actorBatches ?? null;
+  if (typeof requested === "string" && raw !== "all" && !normalizeCohort(raw)) {
+    return { all: false, cohort: fallback, clause: " AND 1 = 0", params: [], ...(batches ? { batches } : {}) };
+  }
   if (batches) {
     // Scoped actor: "all" means all of MY batches; another batch narrows to
     // nothing (by-id reads then 404, never leaking existence).

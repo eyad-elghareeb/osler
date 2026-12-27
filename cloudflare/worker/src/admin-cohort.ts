@@ -32,7 +32,7 @@ export const ALL_COHORTS = "all";
 /** No cohort dimension at all. */
 export const INSTANCE_WIDE = "instance";
 
-/** Reads that honour `?cohort=` (id or `all`), falling back to the host cohort. */
+/** Reads that honour `?cohort=` (id or `all`); absent keeps the host cohort. */
 export const SCOPED_ADMIN_READS = ["/v1/admin/question-banks", "/v1/admin/qbank-analysis"] as const;
 
 /** Reads that return every cohort's rows whatever the request asks for. */
@@ -115,24 +115,62 @@ function matches(path: string, prefix: string): boolean {
   return path === prefix || path.startsWith(`${prefix}/`);
 }
 
+type CohortReadKind = "scoped" | "cross" | "host" | "instance";
+
+/** The classification of one admin path: longest matching prefix wins, so
+ *  `/v1/admin/content/r2-keys` is not swallowed by `/v1/admin/content`. */
+function cohortReadKind(path: string): CohortReadKind | null {
+  const candidates: Array<{ prefix: string; kind: CohortReadKind }> = [
+    ...SCOPED_ADMIN_READS.map((prefix) => ({ prefix, kind: "scoped" as const })),
+    ...CROSS_COHORT_ADMIN_READS.map((prefix) => ({ prefix, kind: "cross" as const })),
+    ...HOST_COHORT_ADMIN_READS.map((prefix) => ({ prefix, kind: "host" as const })),
+    ...INSTANCE_ADMIN_READS.map((prefix) => ({ prefix, kind: "instance" as const })),
+  ];
+  let best: { prefix: string; kind: CohortReadKind } | null = null;
+  for (const candidate of candidates) {
+    if (!matches(path, candidate.prefix)) continue;
+    if (!best || candidate.prefix.length > best.prefix.length) best = candidate;
+  }
+  return best?.kind ?? null;
+}
+
+/** A present `?cohort=` must name a cohort or `all`: absent keeps each
+ *  read's default, but blank used to widen to every cohort (or the
+ *  actor's batches / home cohort) and a malformed name silently
+ *  answered for the home cohort — a list lying about its scope. */
+export function cohortParamValid(requested: string | null | undefined): boolean {
+  if (requested === null || requested === undefined) return true;
+  const raw = requested.trim().toLowerCase();
+  return raw === ALL_COHORTS || COHORT_ID.test(raw);
+}
+
+/** Whether this path's handler reads `?cohort=` at all. Host/instance
+ *  reads ignore it, so a stray parameter there is not refused. */
+export function cohortParamHonoured(path: string): boolean {
+  const kind = cohortReadKind(path);
+  return kind === "scoped" || kind === "cross";
+}
+
 /**
  * The cohort scope for a read that lists rows carrying `cohort_id`.
  *
  * Absent means today: every cohort's rows, because that is what these lists
  * returned before the parameter existed and what the Content Studio is for. The
  * parameter only ever narrows - a valid id narrows to it, `all` is the same
- * view spelled out, and a malformed name narrows to the request's own cohort
- * rather than widening (the same rule the bank routes use, so a typo cannot
- * show an admin another cohort's rows).
+ * view spelled out, and a present-but-blank/malformed name matches nothing:
+ * the handler refuses it with a 400 first (cohortParamValid), and this
+ * selector fails closed for any caller that reaches it anyway, rather
+ * than widening to every cohort or falling back to the home cohort.
  *
  * `column` is the qualified column name the predicate should use, so a joined
  * query can point at the right table.
  */
 export function adminCohortScope(host: string, requested: string | null | undefined, column: string): AdminCohortScope {
-  const raw = (requested ?? "").trim().toLowerCase();
-  if (!raw || raw === ALL_COHORTS) return { all: true, cohort: ALL_COHORTS, clause: "", params: [] };
-  const cohort = COHORT_ID.test(raw) ? raw : host;
-  return { all: false, cohort, clause: ` AND ${column} = ?`, params: [cohort] };
+  if (requested === null || requested === undefined) return { all: true, cohort: ALL_COHORTS, clause: "", params: [] };
+  const raw = requested.trim().toLowerCase();
+  if (raw === ALL_COHORTS) return { all: true, cohort: ALL_COHORTS, clause: "", params: [] };
+  if (!COHORT_ID.test(raw)) return { all: false, cohort: host, clause: " AND 1 = 0", params: [] };
+  return { all: false, cohort: raw, clause: ` AND ${column} = ?`, params: [raw] };
 }
 
 /**
@@ -142,26 +180,11 @@ export function adminCohortScope(host: string, requested: string | null | undefi
 export function cohortEchoFor(path: string, url: URL, env: { COHORT?: string }): string {
   const host = cohortOf(env as never);
   const requested = (url.searchParams.get("cohort") ?? "").trim().toLowerCase();
-
-  // Longest matching prefix wins, so `/v1/admin/content/r2-keys` is a storage
-  // read and not the content list that happens to be its prefix.
-  const candidates: Array<{ prefix: string; kind: "scoped" | "cross" | "host" | "instance" }> = [
-    ...SCOPED_ADMIN_READS.map((prefix) => ({ prefix, kind: "scoped" as const })),
-    ...CROSS_COHORT_ADMIN_READS.map((prefix) => ({ prefix, kind: "cross" as const })),
-    ...HOST_COHORT_ADMIN_READS.map((prefix) => ({ prefix, kind: "host" as const })),
-    ...INSTANCE_ADMIN_READS.map((prefix) => ({ prefix, kind: "instance" as const })),
-  ];
-  let best: { prefix: string; kind: string } | null = null;
-  for (const candidate of candidates) {
-    if (!matches(path, candidate.prefix)) continue;
-    if (!best || candidate.prefix.length > best.prefix.length) best = candidate;
-  }
-
-  switch (best?.kind) {
+  switch (cohortReadKind(path)) {
     case "scoped":
       if (requested === ALL_COHORTS) return ALL_COHORTS;
-      // A malformed name narrows to the request's own cohort rather than
-      // widening, which is what the routes themselves do (bankCohortScope).
+      // A blank/malformed name is refused by the handler before any
+      // read; the echo on that 400 still names the host, never `all`.
       return COHORT_ID.test(requested) ? requested : host;
     case "cross":
       // These read every cohort by default and narrow to one when asked, so
