@@ -57,7 +57,13 @@ beforeAll(async () => {
     await db.prepare(`DROP TABLE IF EXISTS ${t}`).run();
   }
   await db.prepare(
-    "CREATE TABLE exam_attempts (id TEXT PRIMARY KEY, exam_id TEXT, user_id TEXT, status TEXT, started_at INTEGER, deadline_at INTEGER)",
+    `CREATE TABLE exam_attempts (
+       id TEXT PRIMARY KEY, exam_id TEXT, user_id TEXT, attempt_number INTEGER,
+       status TEXT, started_at INTEGER, deadline_at INTEGER, submitted_at INTEGER,
+       time_spent_ms INTEGER, question_order TEXT, option_order TEXT,
+       answers BLOB, answers_compressed INTEGER, score_percent REAL,
+       correct_count REAL, total_questions INTEGER, auto_submitted INTEGER,
+       grading_status TEXT, graded_at INTEGER, answer_key TEXT)`,
   ).run();
   await db.prepare("CREATE TABLE exam_folders (id TEXT PRIMARY KEY, parent_id TEXT)").run();
   await db.prepare(

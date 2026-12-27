@@ -1340,8 +1340,15 @@ export async function readExamStartState(
   examId: string,
   userId: string,
 ): Promise<{ active: any | null; priorCount: number }> {
+  // Columns are named, not a.*: the results blob and the grader id
+  // never ride a start response, and the query-tax guard forbids the
+  // star here for exactly that haul.
   const row = await db.prepare(
-    `SELECT a.*,
+    `SELECT a.id, a.exam_id, a.user_id, a.attempt_number, a.status,
+            a.started_at, a.deadline_at, a.submitted_at, a.time_spent_ms,
+            a.question_order, a.option_order, a.answers, a.answers_compressed,
+            a.score_percent, a.correct_count, a.total_questions,
+            a.auto_submitted, a.grading_status, a.graded_at, a.answer_key,
             (SELECT COUNT(*) FROM exam_attempts
               WHERE exam_id = ? AND user_id = ? AND status != 'abandoned') AS prior_count
        FROM (SELECT 1 AS one)
