@@ -160,7 +160,7 @@ import {
 } from "./question-quality-ae";
 import { sendEmail, sendEmailBatch, passwordResetEmail, verifyEmail, loginCodeEmail, addressChangedEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
 import { LOGIN_CODE_TTL_MS, addressProofRefusal, issueLoginCode, normalizeLoginCode, releaseLoginCode, spendLoginCode } from "./login-codes";
-import { googleAccountExists, markEmailVerified, readHandoffUser, spendOauthState } from "./auth-lookups";
+import { availableGoogleUsername, googleAccountExists, markEmailVerified, readEmailVerifyToken, readHandoffUser, spendOauthState, updateAccountProfile } from "./auth-lookups";
 import { AccountDeletionRefused, deletionGuardSql, handleMcpRequest, insertUnlessDeleting, listApiTokens, mintApiToken, parseTokenExpiresInDays, revokeApiToken, revokeApiTokens, revokePendingCredentials, touchToken, verifyApiToken, type McpHost } from "./mcp";
 import { handleAuthorizeGet, handleAuthorizePost, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
 import { handleMcpUploadRequest } from "./mcp/upload-route";
@@ -1121,16 +1121,6 @@ async function verifyGoogleIdToken(token: string, env: Env, nonce: string): Prom
   return claims;
 }
 
-async function availableGoogleUsername(env: Env, email: string): Promise<string> {
-  const seed = (email.split("@")[0].toLowerCase().replace(/[^a-z0-9_.-]/g, "-").replace(/^-+|-+$/g, "") || "google-user").slice(0, 26);
-  for (let suffix = 0; suffix < 50; suffix += 1) {
-    const candidate = suffix ? `${seed.slice(0, 32 - String(suffix).length - 1)}-${suffix}` : seed;
-    const existing = await env.DB.prepare("SELECT id FROM users WHERE username = ? COLLATE NOCASE").bind(candidate).first();
-    if (!existing) return candidate;
-  }
-  return `google-${id().slice(0, 8)}`;
-}
-
 async function googleUser(env: Env, claims: any, cohortId: string = "default", semesterId: string | null = null): Promise<UserRow | null> {
   const existingIdentity = await env.DB.prepare("SELECT u.* FROM auth_identities i JOIN users u ON u.id = i.user_id WHERE i.provider = 'google' AND i.provider_subject = ?").bind(claims.sub).first<UserRow>();
   if (existingIdentity) return existingIdentity;
@@ -1153,7 +1143,7 @@ async function googleUser(env: Env, claims: any, cohortId: string = "default", s
       // Google proved ownership of this address — stamp it verified so a
       // later password login isn't gated by the anti-spam check.
       await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at, email_verified_at, cohort_id) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)")
-        .bind(userId, await availableGoogleUsername(env, claims.email), claims.email.toLowerCase(), String(claims.name || claims.email.split("@")[0]).slice(0, 80), generatedPassword.hash, generatedPassword.salt, syncShardForUserId(userId), now(), now(), now(), cohortId || "default").run();
+        .bind(userId, await availableGoogleUsername(env.DB, claims.email, () => `google-${id().slice(0, 8)}`), claims.email.toLowerCase(), String(claims.name || claims.email.split("@")[0]).slice(0, 80), generatedPassword.hash, generatedPassword.salt, syncShardForUserId(userId), now(), now(), now(), cohortId || "default").run();
     } catch {
       // Lost the race: a concurrent Google callback just created the
       // account for this email (email is UNIQUE). Re-read the winner and
@@ -2921,14 +2911,15 @@ export default {
         const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         if (typeof body.token !== "string" || !body.token) return json({ error: "Invalid verification request" }, 400, origin, log);
-        const row = await env.DB.prepare("SELECT * FROM email_verify_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?").bind(await sha256(body.token), now()).first<any>();
+        // Token and the account's current address ride one JOIN
+        // (auth-lookups.ts): the token proves ownership of row.email —
+        // not of whatever address the user has since switched to. If
+        // the account's current email no longer matches, the link is
+        // stale: reject instead of marking an address the user may
+        // not own as verified.
+        const row = await readEmailVerifyToken(env.DB, await sha256(body.token), now());
         if (!row) return json({ error: "This verification link is invalid or expired" }, 400, origin, log);
-        // The token proves ownership of row.email — not of whatever address
-        // the user has since switched to. If the account's current email no
-        // longer matches, the link is stale: reject instead of marking an
-        // address the user may not own as verified.
-        const user = await env.DB.prepare("SELECT email FROM users WHERE id = ?").bind(row.user_id).first<{ email: string | null }>();
-        const currentEmail = (user?.email ?? "").toLowerCase();
+        const currentEmail = (row.current_email ?? "").toLowerCase();
         const tokenEmail = String(row.email ?? "").toLowerCase();
         if (!currentEmail || !tokenEmail || currentEmail !== tokenEmail) {
           return json({ error: "This verification link was issued for a different email address" }, 400, origin, log);
@@ -4350,7 +4341,10 @@ export default {
         if (addressRefusal && !nameChanged) return json(addressRefusal, addressRefusalStatus, origin, log);
         const nextEmail = addressRefusal ? previousEmail : email;
         const nextVerifiedAt = emailChanged && !addressRefusal ? null : session.user.email_verified_at ?? null;
-        try { await env.DB.prepare("UPDATE users SET display_name = ?, email = ?, email_verified_at = ?, updated_at = ? WHERE id = ?").bind(displayName, nextEmail, nextVerifiedAt, now(), session.user.id).run(); } catch { return json({ error: "That email is already in use" }, 409, origin, log); }
+        // UPDATE … RETURNING answers with the fresh row for the payload
+        // below, so the save no longer pays a re-read (auth-lookups.ts).
+        let updatedUser: UserRow | null;
+        try { updatedUser = await updateAccountProfile(env.DB, { userId: session.user.id, displayName, email: nextEmail, emailVerifiedAt: nextVerifiedAt, nowMs: now() }); } catch { return json({ error: "That email is already in use" }, 409, origin, log); }
         if (emailChanged && !addressRefusal) {
           // The previous owner is told, and every other device is signed out:
           // moving the address moves who can recover the account. A failure to
@@ -4375,7 +4369,7 @@ export default {
           // login — send the link now so the user isn't locked out without one.
           if (email) await issueVerifyEmail(env, session.user.id, email, true);
         }
-        const payload = await accountPayload(env, await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(session.user.id).first<any>());
+        const payload = await accountPayload(env, updatedUser ?? session.user);
         // `addressChange` appears only when an address change was refused, so
         // every other caller sees the shape it has always seen. A 200 with this
         // field means exactly one thing: the rest was saved, the address was

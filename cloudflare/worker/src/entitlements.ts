@@ -667,6 +667,14 @@ export function parseGrant(body: unknown, billing: BillingSettings, nowMs: numbe
  * replayed payment webhook harmless: the second call moves the expiry, it does
  * not create a second source of access. A revoked row is history and is never
  * revived — a new grant gets a new row, so the audit trail shows both.
+ *
+ * The extension is attempted first, by identity, in one UPDATE …
+ * RETURNING (efficiency 114): the replay/extend path used to read the
+ * live row and then update it by id — two statements where the update
+ * alone carries the answer, guarded on the row still being live so a
+ * racing revoke is never extended. A miss (no live row, or it was
+ * revoked first) falls through to the guarded insert below, so a new
+ * grant still costs two statements, exactly as read-then-insert did.
  */
 export async function grantEntitlement(
   db: D1Database,
@@ -683,13 +691,12 @@ export async function grantEntitlement(
       )
       .bind(input.subjectType, input.subjectId, input.kind, input.itemKey, input.cohortId ?? "", input.semesterId ?? "")
       .first<{ id: string }>();
-  // Guarded on the row still being live, and null when it is not: a
-  // revoke landing between the read above and this write used to
-  // take the extension on the dead row — the caller answered ok and
-  // audited an extension, the student had no access, and the revoked
-  // history row was rewritten with the new expiry. Null sends the
-  // caller to its guarded insert, which lands a fresh live row (or
-  // extends whoever won instead).
+  // Extend-by-id, for the guarded insert's loser below. Guarded on
+  // the row still being live, and null when it is not: extending a
+  // row a revoke just killed would answer ok and audit an extension
+  // while the student has no access, and rewrite the revoked history
+  // row with the new expiry. Null sends the caller to its guarded
+  // insert, which lands a fresh live row (or extends whoever won).
   const extend = async (id: string): Promise<{ id: string; extended: true } | null> => {
     const result = await db
       .prepare("UPDATE entitlements SET expires_at = ?, granted_by = ?, granted_at = ?, note = ? WHERE id = ? AND revoked_at IS NULL")
@@ -697,9 +704,25 @@ export async function grantEntitlement(
       .run();
     return (result.meta?.changes ?? 0) > 0 ? { id, extended: true } : null;
   };
-  let existing: { id: string } | null;
+  // Extend-first, by live-row identity: one statement on the replay
+  // path. The live-row unique index means at most one row can match.
+  const extendLive = async (withScope: boolean): Promise<{ id: string; extended: true } | null> => {
+    const row = await db
+      .prepare(
+        "UPDATE entitlements SET expires_at = ?, granted_by = ?, granted_at = ?, note = ?" +
+          " WHERE subject_type = ? AND subject_id = ? AND kind = ? AND item_key = ?" +
+          (withScope ? " AND COALESCE(cohort_id, '') = ? AND COALESCE(semester_id, '') = ?" : "") +
+          " AND revoked_at IS NULL RETURNING id",
+      )
+      .bind(input.expiresAt, meta.actorId, meta.nowMs, input.note,
+        input.subjectType, input.subjectId, input.kind, input.itemKey,
+        ...(withScope ? [input.cohortId ?? "", input.semesterId ?? ""] : []))
+      .first<{ id: string }>();
+    return row ? { id: row.id, extended: true } : null;
+  };
   try {
-    existing = await scoped();
+    const extended = await extendLive(true);
+    if (extended) return extended;
   } catch (error) {
     if (!/no such column/i.test(error instanceof Error ? error.message : String(error))) throw error;
     // Pre-0060 database: no scope columns, and a scoped grant cannot be
@@ -713,13 +736,10 @@ export async function grantEntitlement(
         .prepare("SELECT id FROM entitlements WHERE subject_type = ? AND subject_id = ? AND kind = ? AND item_key = ? AND revoked_at IS NULL")
         .bind(input.subjectType, input.subjectId, input.kind, input.itemKey)
         .first<{ id: string }>();
-    existing = await unscoped();
-    if (existing) {
-      const extended = await extend(existing.id);
-      if (extended) return extended;
-    }
+    const extended = await extendLive(false);
+    if (extended) return extended;
     // Guarded insert: a concurrent grant for the same subject and item
-    // lands between the read above and this write, and the live-row
+    // lands between the extend attempt above and this write, and the live-row
     // unique index turned the loser into a 500 instead of an extension.
     // The guard makes the loser insert nothing, then extend the winner.
     const inserted = await db
@@ -738,10 +758,6 @@ export async function grantEntitlement(
       if (extended) return extended;
     }
     throw new Error("entitlement grant raced a revoke; retry");
-  }
-  if (existing) {
-    const extended = await extend(existing.id);
-    if (extended) return extended;
   }
   const inserted = await db
     .prepare(
