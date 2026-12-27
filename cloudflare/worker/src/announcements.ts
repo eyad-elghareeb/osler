@@ -158,7 +158,7 @@ export function announcementVisibilityClause(input: {
  * `GET /v1/announcements` was deliberately left uncached in the cache audit
  * (#555): the answer is a function of the clock, so a plain TTL memo would
  * serve a scheduled announcement late and an expired one past its expiry.
- * The fix is to bound the memo by the schedule itself. One batched read
+ * The fix is to bound the memo by the schedule itself. One read
  * fetches the visible rows AND the next instant at which the visible set
  * can change on its own — the earliest future `publish_at` or `expires_at`
  * among published rows in the scope — and the memo lives until the earlier
@@ -238,28 +238,38 @@ async function readAnnouncementsUncached(
   // lengthen) this batch's memo, and a draft never appears on its own.
   const semesterSql = semesterId ? "(semester_id IS NULL OR semester_id = ?)" : "semester_id IS NULL";
   const semesterBinds = semesterId ? [semesterId] : [];
-  const [rows, boundary] = await db.batch([
-    db.prepare(
-      `SELECT id, cohort_id, semester_id, title, body_md, level, pinned, publish_at, expires_at
+  // One statement, not a two-statement batch: the visible rows and
+  // the next boundary ride together, the boundary as a one-row CTE
+  // LEFT JOINed to the rows so an empty scope still answers with its
+  // boundary (the scheduled first publish must wake the memo).
+  const rows = await db.prepare(
+    `WITH visible AS (
+       SELECT id, cohort_id, semester_id, title, body_md, level, pinned, publish_at, expires_at, created_at
          FROM announcements WHERE ${clause.sql}
-        ORDER BY pinned DESC, COALESCE(publish_at, created_at) DESC LIMIT 50`,
-    ).bind(...clause.params),
-    db.prepare(
-      `SELECT MIN(boundary) AS next_boundary FROM (
+        ORDER BY pinned DESC, COALESCE(publish_at, created_at) DESC LIMIT 50
+     ),
+     boundary AS (
+       SELECT MIN(boundary) AS next_boundary FROM (
          SELECT publish_at AS boundary FROM announcements
           WHERE cohort_id = ? AND ${semesterSql} AND status = 'published' AND publish_at > ?
          UNION ALL
          SELECT expires_at AS boundary FROM announcements
           WHERE cohort_id = ? AND ${semesterSql} AND status = 'published' AND expires_at > ?
-       )`,
-    ).bind(cohortId, ...semesterBinds, nowMs, cohortId, ...semesterBinds, nowMs),
-  ]);
-  const items = ((rows.results ?? []) as Record<string, unknown>[]).map((r) => ({
+       )
+     )
+     SELECT v.id, v.cohort_id, v.semester_id, v.title, v.body_md, v.level, v.pinned,
+            v.publish_at, v.expires_at, b.next_boundary
+       FROM boundary b LEFT JOIN visible v ON 1 = 1
+      ORDER BY v.pinned DESC, COALESCE(v.publish_at, v.created_at) DESC`,
+  ).bind(...clause.params, cohortId, ...semesterBinds, nowMs, cohortId, ...semesterBinds, nowMs)
+    .all<Record<string, unknown>>();
+  const resultRows = (rows.results ?? []) as Record<string, unknown>[];
+  const items = resultRows.filter((r) => r.id !== null && r.id !== undefined).map((r) => ({
     id: String(r.id), cohort: String(r.cohort_id), semester: r.semester_id === null ? null : String(r.semester_id),
     title: String(r.title), body: String(r.body_md), level: String(r.level), pinned: Number(r.pinned) === 1,
     publishAt: r.publish_at === null ? null : Number(r.publish_at), expiresAt: r.expires_at === null ? null : Number(r.expires_at),
   }));
-  const nextBoundary = Number((boundary.results?.[0] as { next_boundary?: unknown } | undefined)?.next_boundary ?? NaN);
+  const nextBoundary = Number(resultRows[0]?.next_boundary ?? NaN);
   const expires = Number.isFinite(nextBoundary) && nextBoundary > nowMs
     ? Math.min(nowMs + ANNOUNCEMENTS_ROUTE_MEMO_TTL_MS, nextBoundary)
     : nowMs + ANNOUNCEMENTS_ROUTE_MEMO_TTL_MS;
