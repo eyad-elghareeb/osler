@@ -1146,9 +1146,21 @@ async function questions(ctx: QuestionBankCtx, id: string, questionId: string | 
     const invalid = validateQuestion(candidate);
     if (invalid) return ctx.json({ error: "This question cannot be saved as it stands", code: invalid }, 400, ctx.origin, ctx.log);
     // A source's numbers belong to the source: an edit never rewrites them.
-    await bankDb
+    // Guarded on the snapshot read above: the editor's copy replaces
+    // every editable column, so a bare WHERE id = ? let a stale save
+    // overwrite an edit that landed in between — a stem-typo fix racing
+    // an answer-key correction restored the wrong key, and one racing a
+    // withdrawal republished the question, both answering ok. The
+    // snapshot fields (not updated_at alone) are the guard, so a race
+    // inside the same millisecond is still caught; IS keeps NULL text
+    // fields comparable. Columns the edit never rewrites — the source's
+    // numbers — are not guarded, so refreshing them lands beside it.
+    const updated = await bankDb
       .prepare(
-        `UPDATE ${table} SET stem = ?, options = ?, correct = ?, multiple = ?, explanation = ?, tags = ?, difficulty = ?, chapter = ?, parent_q_id = ?, question_type = ?, item_index = ?, status = ?, updated_at = ?, updated_by = ? WHERE id = ?`,
+        `UPDATE ${table} SET stem = ?, options = ?, correct = ?, multiple = ?, explanation = ?, tags = ?, difficulty = ?, chapter = ?, parent_q_id = ?, question_type = ?, item_index = ?, status = ?, updated_at = ?, updated_by = ?
+         WHERE id = ? AND stem IS ? AND options IS ? AND correct IS ? AND multiple IS ? AND explanation IS ? AND tags IS ?
+           AND difficulty IS ? AND chapter IS ? AND parent_q_id IS ? AND question_type IS ? AND item_index IS ?
+           AND status IS ? AND updated_at IS ? AND updated_by IS ?`,
       )
       .bind(
         candidate.stem,
@@ -1166,8 +1178,36 @@ async function questions(ctx: QuestionBankCtx, id: string, questionId: string | 
         ctx.now(),
         ctx.userId,
         questionId,
+        existing.stem,
+        existing.options,
+        existing.correct,
+        existing.multiple ?? null,
+        existing.explanation ?? null,
+        existing.tags ?? null,
+        existing.difficulty ?? null,
+        existing.chapter ?? null,
+        existing.parent_q_id ?? null,
+        existing.question_type ?? null,
+        existing.item_index ?? null,
+        existing.status,
+        existing.updated_at,
+        existing.updated_by ?? null,
       )
       .run();
+    if (((updated as any)?.meta?.changes ?? 0) === 0) {
+      // Zero rows: the question moved under the edit, or it is gone.
+      // Re-read to tell the two apart — gone keeps the 404 the initial
+      // read would have answered; changed refuses with nothing written
+      // and no audit, so the editor reloads and re-applies.
+      const still = await bankDb.prepare(`SELECT id FROM ${table} WHERE id = ?`).bind(questionId).first<any>();
+      if (!still) return ctx.json({ error: "Question not found" }, 404, ctx.origin, ctx.log);
+      return ctx.json(
+        { error: "This question changed since you read it. Reload it and re-apply your edit.", code: "question_changed" },
+        409,
+        ctx.origin,
+        ctx.log,
+      );
+    }
     invalidateBankCount(bank.db_binding, table);
     await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_question_update", questionId, { bankId: bank.id }, ctx.log);
     return ctx.json({ question: { ...candidate, id: questionId } }, 200, ctx.origin, ctx.log);
