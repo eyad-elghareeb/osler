@@ -194,7 +194,7 @@ import {
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
 import { diffPublishedBodies, recordContentEditEvent, listContentEditEvents } from "./content-edit-events";
 import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
-import { validGatewayBaseUrl, validWebhookUrl } from "./webhook-url";
+import { validGatewayBaseUrl, validWebhookUrl, webhookSubscribes } from "./webhook-url";
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex, syncDraftFromLive } from "./publish-guard";
 import { fanOut, isPushEndpoint, parsePushPreferenceFlags, pushConfigured, pushCopy } from "./push";
@@ -1210,13 +1210,6 @@ async function accountPayload(env: Env, user: UserRow): Promise<{ user: any; pro
 
 // ─── M7: Webhook dispatcher ──────────────────────────────────────────────────
 
-const WEBHOOK_EVENTS = {
-  USER_REGISTERED: "user.registered",
-  CONTENT_PUBLISHED: "content.published",
-  CONTENT_APPROVED: "content.approved",
-  ACCOUNT_DELETED: "account.deleted",
-} as const;
-
 /** Webhook delivery URLs are fetched by the Worker, so a stored hook pointing
  *  at a loopback/private address becomes an SSRF primitive. The vetting lives
  *  in webhook-url.ts and runs twice: when an admin saves a hook, and again
@@ -1225,8 +1218,14 @@ const WEBHOOK_EVENTS = {
 
 async function dispatchWebhook(env: Env, event: string, payload: Record<string, unknown>, _log?: Logger): Promise<void> {
   try {
-    const hooks = await env.DB.prepare("SELECT * FROM webhooks WHERE enabled = 1 AND events LIKE ?").bind(`%${event}%`).all<any>();
+    // Exact subscription, not `events LIKE '%<event>%'`: the substring
+    // match fired hooks subscribed to "xuser.registered" /
+    // "user.registered.extra" with every user.registered payload. The
+    // registry is admin-sized, so reading the enabled rows and comparing
+    // whole event names costs nothing and cannot widen.
+    const hooks = await env.DB.prepare("SELECT url, events, secret FROM webhooks WHERE enabled = 1").all<any>();
     for (const hook of (hooks.results || [])) {
+      if (!webhookSubscribes(hook.events, event)) continue;
       if (!validWebhookUrl(String(hook.url ?? "")).ok) continue;
       const wBody = JSON.stringify({ event, payload, deliveredAt: now() });
       const signature = hook.secret ? await hmac(wBody, hook.secret) : "";

@@ -21,6 +21,46 @@
 
 type Verdict = { ok: true } | { ok: false; reason: string };
 
+/** The events a hook may subscribe to — one registry for the admin save
+ *  path and the dispatcher, so a name the save path accepts is a name the
+ *  dispatcher can fire (and vice versa). */
+export const WEBHOOK_EVENTS = {
+  USER_REGISTERED: "user.registered",
+  CONTENT_PUBLISHED: "content.published",
+  CONTENT_APPROVED: "content.approved",
+  ACCOUNT_DELETED: "account.deleted",
+} as const;
+export const WEBHOOK_EVENT_NAMES: readonly string[] = Object.values(WEBHOOK_EVENTS);
+
+/** A registration's `events` field: a JSON array string naming at least
+ *  one known event, each once. Anything else is null — the caller
+ *  refuses. An empty list used to save cleanly and never fire, an unknown
+ *  name saved cleanly and never fired, and a duplicate was stored as
+ *  asked; all three answered 201 for a hook that could not do what its
+ *  registration said. */
+export function parseWebhookEvents(raw: unknown): string[] | null {
+  if (typeof raw !== "string") return null;
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { return null; }
+  if (!Array.isArray(parsed) || parsed.length === 0) return null;
+  if (!parsed.every((e) => typeof e === "string" && WEBHOOK_EVENT_NAMES.includes(e))) return null;
+  if (new Set(parsed).size !== parsed.length) return null;
+  return parsed as string[];
+}
+
+/** Exact subscription test for a stored row. The dispatcher's old
+ *  `events LIKE '%<event>%'` was a substring match: a hook subscribed to
+ *  "xuser.registered" or "user.registered.extra" received every
+ *  user.registered payload. Parse and compare whole names; a malformed
+ *  stored list subscribes to nothing. */
+export function webhookSubscribes(storedEvents: unknown, event: string): boolean {
+  if (typeof storedEvents !== "string") return false;
+  try {
+    const parsed: unknown = JSON.parse(storedEvents);
+    return Array.isArray(parsed) && parsed.includes(event);
+  } catch { return false; }
+}
+
 const PRIVATE: Verdict = { ok: false, reason: "Private or reserved webhook addresses are not allowed" };
 
 /** True for an IPv4 address that is not a public unicast destination. */

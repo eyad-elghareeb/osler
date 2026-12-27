@@ -654,17 +654,25 @@ const ANALYTICS_RANGES: Record<string, number> = {
 };
 const ANALYTICS_DEFAULT_RANGE = "24h";
 
+/** The range a panel asked for: absent keeps the 24h default, a listed
+ *  value is honoured, and every other present spelling is null — the
+ *  handler refuses. Reading range=30 (or 90d, or garbage) as 24h showed
+ *  a day of data under a window the admin did not ask for. */
+export function parseAnalyticsRange(url: URL): string | null {
+  const r = url.searchParams.get("range");
+  if (r === null) return ANALYTICS_DEFAULT_RANGE;
+  return Object.hasOwn(ANALYTICS_RANGES, r) ? r : null;
+}
+
 function analyticsRangeMs(url: URL): number {
-  const r = url.searchParams.get("range") || ANALYTICS_DEFAULT_RANGE;
-  return ANALYTICS_RANGES[r] ?? ANALYTICS_RANGES[ANALYTICS_DEFAULT_RANGE];
+  return ANALYTICS_RANGES[parseAnalyticsRange(url) ?? ANALYTICS_DEFAULT_RANGE];
 }
 
 /** Returns the normalized range label ("24h" | "7d" | "30d") actually used
  *  for the query — never the raw user input. Use this in the response body
  *  so the client never sees a echoed-back invalid value like "foo". */
 function analyticsRangeLabel(url: URL): string {
-  const r = url.searchParams.get("range") || ANALYTICS_DEFAULT_RANGE;
-  return ANALYTICS_RANGES[r] ? r : ANALYTICS_DEFAULT_RANGE;
+  return parseAnalyticsRange(url) ?? ANALYTICS_DEFAULT_RANGE;
 }
 
 export interface AnalyticsLiveRow {
@@ -1260,6 +1268,27 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
   // branch bootstraps sync inside contentAnalytics; cloudflare-limits is
   // the one branch that reads both pools.
   const path = url.pathname;
+
+  // Refuse a present-but-unknown range/live/window before any cache or
+  // scan: each used to fall back (24h, the heavy bucket scan, the
+  // all-time full-pool scan) answering ok with a different — and for
+  // window, far more expensive — result than the one asked for.
+  if (request.method === "GET") {
+    const ranged = ["/v1/admin/analytics/overview", "/v1/admin/analytics/ai", "/v1/admin/analytics/timeseries", "/v1/admin/analytics/web-vitals", "/v1/admin/analytics/top-pages", "/v1/admin/analytics/errors", "/v1/admin/analytics/api-performance"];
+    if (ranged.includes(path) && parseAnalyticsRange(url) === null) {
+      return json({ error: "range must be 24h, 7d or 30d" }, 400, origin, log);
+    }
+    if (path === "/v1/admin/analytics/timeseries") {
+      const live = url.searchParams.get("live");
+      if (live !== null && live !== "0" && live !== "1") return json({ error: "live must be 0 or 1" }, 400, origin, log);
+    }
+    if (path === "/v1/admin/analytics/content") {
+      const rawWindow = url.searchParams.get("window");
+      if (rawWindow !== null && (!/^\d+$/.test(rawWindow) || Number(rawWindow) > 365)) {
+        return json({ error: "window must be an integer from 0 to 365" }, 400, origin, log);
+      }
+    }
+  }
 
   /* ── Overview ── */
   if (request.method === "GET" && path === "/v1/admin/analytics/overview") {
