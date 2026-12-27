@@ -20,6 +20,7 @@ import {
   callAiWorker,
   instanceProviders,
   planAccessFor,
+  readDailyCountersFor,
   recordVoiceUsage,
   studentProviders,
   type AiRouteCtx,
@@ -204,13 +205,29 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
   // not read zero and silently remove the voice caps.
   let studentMicros: number, instanceMicros: number, voiceMsToday: number;
   try {
-    [studentMicros, instanceMicros, voiceMsToday] = await Promise.all([
-      funding === "instance" ? ctx.readDailyCounterStrict(env, counters.micros) : ctx.readDailyCounter(env, counters.micros),
-      funding === "instance"
-        ? ctx.sumDailyCountersStrict(env, `ai_voice_micros_${side}:`, windows.day, windows.day)
-        : Promise.resolve(0),
-      ctx.readDailyCounter(env, counters.ms),
-    ]);
+    if (funding === "instance" && ctx.sumDailyCountersByDayWithNameStrict) {
+      // The student's micros row sits under the instance prefix, so
+      // it rides that strict scan: two statements (scan + minutes)
+      // where three ran. The minutes read stays non-strict, as it was.
+      const [folded, ms] = await Promise.all([
+        ctx.sumDailyCountersByDayWithNameStrict(env, `ai_voice_micros_${side}:`, windows.day, windows.day, counters.micros, windows.day),
+        ctx.readDailyCounter(env, counters.ms),
+      ]);
+      studentMicros = folded.named;
+      instanceMicros = folded.byDay.get(windows.day) ?? 0;
+      voiceMsToday = ms;
+    } else if (funding === "instance") {
+      [studentMicros, instanceMicros, voiceMsToday] = await Promise.all([
+        ctx.readDailyCounterStrict(env, counters.micros),
+        ctx.sumDailyCountersStrict(env, `ai_voice_micros_${side}:`, windows.day, windows.day),
+        ctx.readDailyCounter(env, counters.ms),
+      ]);
+    } else {
+      // Own-funded: both counters are plain point reads, so they ride
+      // one IN statement where the wiring offers the plural.
+      [studentMicros, voiceMsToday] = await readDailyCountersFor(ctx, env, [counters.micros, counters.ms]);
+      instanceMicros = 0;
+    }
   } catch {
     return ctx.json(
       { error: "Voice budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true },
