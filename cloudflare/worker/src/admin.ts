@@ -330,6 +330,12 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     }
     if (request.method === "POST" && path === "/v1/admin/search/reindex") {
       const body = await readJson(request).catch(bodyFallback({} as any));
+      // Absent is every category; a present-but-unusable category used
+      // to widen to that same all-categories rebuild (the D1-write burn
+      // naming one category exists to avoid) answering ok.
+      if (body?.category !== undefined && (typeof body.category !== "string" || !body.category.trim())) {
+        return json({ error: "category must name a search category or be omitted" }, 400, origin, log);
+      }
       const requested = typeof body?.category === "string" ? body.category.trim() : "";
       const categories = requested ? [requested] : [...SEARCH_CATEGORIES];
       const results: Array<Record<string, unknown>> = [];
@@ -948,14 +954,26 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       let to: string | null = session.user.email;
       try {
         const body = (await readBodyOrNull(request)) as { to?: unknown } | null;
-        if (typeof body?.to === "string" && body.to.trim() !== "") {
+        // Absent is the admin's own address; a present-but-unusable
+        // recipient used to fall back to that same address and send
+        // answering ok — a send nobody addressed.
+        if (body !== null && (typeof body !== "object" || Array.isArray(body))) {
+          return json({ error: "Invalid email address" }, 400, origin, log);
+        }
+        if (body?.to !== undefined) {
+          if (typeof body.to !== "string" || body.to.trim() === "") {
+            return json({ error: "Invalid email address" }, 400, origin, log);
+          }
           const candidate = body.to.trim().toLowerCase();
           if (!/^[^\s@<>,;:"']+@[^\s@<>,;:"']+\.[^\s@<>,;:"']+$/.test(candidate) || candidate.length > 254) {
             return json({ error: "Invalid email address" }, 400, origin, log);
           }
           to = candidate;
         }
-      } catch {
+      } catch (error) {
+        // A body refusal (duplicate/case-variant key) names a recipient
+        // the caller sent; swallowing it sent to the admin instead.
+        rethrowBodyRefusal(error);
         /* empty or non-JSON body → the admin's own address */
       }
       if (!to) return json({ error: "Your account has no email address to send to" }, 400, origin, log);

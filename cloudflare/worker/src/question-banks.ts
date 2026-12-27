@@ -113,6 +113,9 @@ export const QUESTION_BANK_TABLE_PATTERN = /^bank_[a-z0-9_]{1,40}$/;
 /** Slugs are the stable, human-typed handle for a bank. */
 export const QUESTION_BANK_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,40}$/;
 export const QUESTION_BANK_STATUSES = ["draft", "open", "closed"] as const;
+/** A question's own lifecycle, distinct from its bank's: the editor
+ *  mints draft/published and the student routes read published only. */
+export const QUESTION_STATUSES = ["draft", "published"] as const;
 
 /**
  * The D1 bindings this Worker actually has, read from the environment rather
@@ -969,9 +972,12 @@ async function questions(ctx: QuestionBankCtx, id: string, questionId: string | 
     const q = (ctx.url.searchParams.get("q") ?? "").trim();
     const status = (ctx.url.searchParams.get("status") ?? "").trim();
     // Absent is every status; status= used to drop the filter and list
-    // every question answering ok.
+    // every question answering ok. The enum is the QUESTION lifecycle:
+    // validating against the bank statuses refused status=published —
+    // the filter an admin actually wants — while status=open listed
+    // nothing answering ok.
     if (ctx.url.searchParams.get("status") !== null && !status) {
-      return ctx.json({ error: `status must be ${QUESTION_BANK_STATUSES.join(", ")}` }, 400, ctx.origin, ctx.log);
+      return ctx.json({ error: `status must be ${QUESTION_STATUSES.join(", ")}` }, 400, ctx.origin, ctx.log);
     }
     // Absent is every question; q= used to drop the search likewise.
     if (ctx.url.searchParams.get("q") !== null && !q) {
@@ -989,8 +995,8 @@ async function questions(ctx: QuestionBankCtx, id: string, questionId: string | 
     }
     // An unknown status used to drop the filter and list every question
     // answering ok — the wider result, not the queue asked for.
-    if (status && !QUESTION_BANK_STATUSES.includes(status as any)) {
-      return ctx.json({ error: `status must be ${QUESTION_BANK_STATUSES.join(", ")}` }, 400, ctx.origin, ctx.log);
+    if (status && !QUESTION_STATUSES.includes(status as any)) {
+      return ctx.json({ error: `status must be ${QUESTION_STATUSES.join(", ")}` }, 400, ctx.origin, ctx.log);
     }
     if (status) {
       where.push("status = ?");
@@ -1017,19 +1023,52 @@ async function questions(ctx: QuestionBankCtx, id: string, questionId: string | 
   }
 
   const body = ((await ctx.readJson(ctx.request).catch(bodyFallback({}))) ?? {}) as any;
+  // Present-but-unusable refuses, never coerces: String()/Number() read
+  // stem:["x"] as "x", options:[1,true] as ["1","true"] and
+  // correct:[true] as answer 1, stored any status word verbatim
+  // ("garbage" — invisible to students, unfilterable above), and bound
+  // non-string text fields straight at D1, all answering ok. Absent
+  // keeps each default; null still clears the text fields, as the
+  // editor sends it.
+  const status = parseOptionalEnum(body.status, QUESTION_STATUSES);
+  if (status === null) {
+    return ctx.json({ error: `status must be ${QUESTION_STATUSES.join(", ")}`, code: "invalid_status" }, 400, ctx.origin, ctx.log);
+  }
+  if (body.stem !== undefined && typeof body.stem !== "string") {
+    return ctx.json({ error: "stem must be a string", code: "invalid_stem" }, 400, ctx.origin, ctx.log);
+  }
+  if (body.options !== undefined && (!Array.isArray(body.options) || body.options.some((o: unknown) => typeof o !== "string"))) {
+    return ctx.json({ error: "options must be an array of strings", code: "invalid_options" }, 400, ctx.origin, ctx.log);
+  }
+  if (body.correct !== undefined && (!Array.isArray(body.correct) || body.correct.some((c: unknown) => !Number.isInteger(c)))) {
+    return ctx.json({ error: "correct must be an array of option indices", code: "invalid_correct" }, 400, ctx.origin, ctx.log);
+  }
+  if (body.tags !== undefined && body.tags !== null && (!Array.isArray(body.tags) || body.tags.some((t: unknown) => typeof t !== "string"))) {
+    return ctx.json({ error: "tags must be an array of strings", code: "invalid_tags" }, 400, ctx.origin, ctx.log);
+  }
+  for (const field of ["explanation", "difficulty", "chapter", "parentQId"] as const) {
+    if (body[field] !== undefined && body[field] !== null && typeof body[field] !== "string") {
+      return ctx.json({ error: `${field} must be a string or null`, code: `invalid_${field}` }, 400, ctx.origin, ctx.log);
+    }
+  }
+  for (const field of ["questionType", "itemIndex"] as const) {
+    if (body[field] !== undefined && (!Number.isInteger(body[field]) || body[field] < 0)) {
+      return ctx.json({ error: `${field} must be a non-negative integer`, code: `invalid_${field}` }, 400, ctx.origin, ctx.log);
+    }
+  }
   const candidate: SourceQuestion = {
     id: questionId ?? null,
-    stem: String(body.stem ?? ""),
-    options: Array.isArray(body.options) ? body.options.map(String) : [],
-    correct: Array.isArray(body.correct) ? body.correct.map(Number) : [],
+    stem: body.stem ?? "",
+    options: body.options ?? [],
+    correct: body.correct ?? [],
     explanation: body.explanation ?? null,
-    tags: Array.isArray(body.tags) ? body.tags.map(String) : null,
+    tags: body.tags ?? null,
     difficulty: body.difficulty ?? null,
     chapter: body.chapter ?? null,
     parentQId: body.parentQId ?? null,
     questionType: body.questionType ?? 0,
     itemIndex: body.itemIndex ?? 0,
-    status: body.status ?? "draft",
+    status: status ?? "draft",
   };
 
   if (ctx.request.method === "POST") {
