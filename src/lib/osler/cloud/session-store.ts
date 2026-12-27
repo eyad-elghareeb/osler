@@ -9,6 +9,7 @@
 import { readLocal, writeLocal, removeLocal, readSession, writeSession, removeSession } from "@/lib/osler/local";
 import { setActiveAccountScope } from "@/lib/osler/storage";
 import { setSessionBearerReader } from "../guest-credential";
+import { clearRememberedScope } from "../scope-path";
 import { clearAllBaselines } from "../sync-baseline";
 import type { AuthResponse, CloudSession } from "../cloud";
 
@@ -251,6 +252,9 @@ export function clearCloudSession(opts?: { notify?: "logout" | "expired" | "none
   // session. The next sign-in re-establishes them from a pull or a full
   // push — the safe direction, never a delta against a stale claim.
   void clearAllBaselines();
+  // The remembered cohort/semester selector was this account's; the
+  // next reader on this tab starts from their own scope, not a refusal.
+  clearRememberedScope();
   setActiveAccountScope(null);
   const kind = opts?.notify ?? "logout";
   if (kind === "none") return;

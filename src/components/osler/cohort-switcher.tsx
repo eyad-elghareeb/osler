@@ -170,9 +170,11 @@ export function CohortMenuSection() {
     haptic("selection");
     setSwitching(true);
     try {
-      if (choice.cohort.cohortId !== answer.activeCohortId) {
-        await switchMyCohort(choice.cohort.cohortId);
-      }
+      // Always move both pointers server-side, semester included: a
+      // same-cohort semester pick used to be URL-only, and the first
+      // internal link (which names a view, not a scope) dropped it and
+      // silently resolved back to the enrolled semester.
+      await switchMyCohort(choice.cohort.cohortId, semesterId);
       toast({
         title: choice.semester
           ? t("cohort.switcher.switchedSemester", {

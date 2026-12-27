@@ -1,7 +1,7 @@
 import { normalizeMyCohorts, type MyCohorts } from "./cohort-memberships";
 import { swapLocalWithCloud } from "./cloud-swap";
 import { capturedIdentityMayProceed, syncBlockedByAccountConflict } from "./account-conflict";
-import { scopedPath } from "./scope-path";
+import { clearRememberedScope, rememberedScope, rememberScope, scopedPath } from "./scope-path";
 import { syncDelayMs } from "./sync-schedule";
 import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import { annotationsStore } from "./annotations-store";
@@ -417,6 +417,24 @@ export async function fetchMyCohorts(): Promise<MyCohorts | null> {
     try {
       const result = normalizeMyCohorts(await request<unknown>("/v1/me/cohorts", {}, token));
       if (!result) return null;
+      // A remembered scope the account no longer covers (an admin
+      // unchecked that cohort, or another account signed in on this
+      // tab) must not keep scoping requests into a refusal.
+      const remembered = rememberedScope();
+      if (remembered) {
+        const membership = result.memberships.find((m) => m.cohortId === remembered.cohortId);
+        const semesterOpen = !remembered.semesterId ||
+          membership?.semesters.length === 0 ||
+          membership?.semesters.some((sem) => sem.id === remembered.semesterId && sem.open);
+        if (!membership || !semesterOpen) clearRememberedScope();
+      }
+      // Legacy unscoped progress belongs to the home batch; stamp it
+      // there once so it cannot surface in a group cohort's same-uid
+      // pack after a switch. Fire-and-forget: chrome must not wait.
+      const primary = result.memberships.find((m) => m.isPrimary) ?? result.memberships[0];
+      if (primary) {
+        void storage.adoptLegacyProgress(primary.cohortId, primary.semesterId).catch(() => {});
+      }
       myCohortsMemo = { token, at: Date.now(), value: result };
       return result;
     } catch {
@@ -434,14 +452,23 @@ export async function fetchMyCohorts(): Promise<MyCohorts | null> {
  * cohort the student is not a member of — switching is a pointer, never
  * a permission, and only an admin changes the checked set.
  */
-export async function switchMyCohort(cohortId: string): Promise<{ cohort: string; semesterId: string | null }> {
+export async function switchMyCohort(
+  cohortId: string,
+  semesterId?: string | null,
+): Promise<{ cohort: string; semesterId: string | null }> {
   const session = readCloudSession();
   if (!session?.token) throw new CloudApiError(401, "Authentication required");
   const result = await request<{ ok: boolean; cohort: string; semesterId: string | null }>(
     "/v1/me/cohort",
-    { method: "PUT", body: JSON.stringify({ cohort: cohortId }) },
+    {
+      method: "PUT",
+      body: JSON.stringify(
+        semesterId === undefined ? { cohort: cohortId } : { cohort: cohortId, semesterId },
+      ),
+    },
     session.token,
   );
+  rememberScope({ cohortId: result.cohort, semesterId: result.semesterId });
   // Keep the memo truthful across the switch: the hard navigation that
   // follows drops module state anyway, but a caller that stays on the
   // page must not read the pre-switch active cohort back.
