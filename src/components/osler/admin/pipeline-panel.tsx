@@ -268,7 +268,7 @@ export function PipelinePanel() {
 
       {/* Batches */}
       <section className="space-y-3">
-        <h3 className="text-sm font-semibold">{t("admin.pipeline.batches.title")}</h3>
+        <h2 className="text-sm font-semibold">{t("admin.pipeline.batches.title")}</h2>
         {batches.length === 0 ? (
           batchesFailed ? (
             <EmptyState icon={RotateCcw} title={t("admin.pipeline.batches.loadFailed")} description={t("admin.pipeline.batches.loadFailedHint")} />

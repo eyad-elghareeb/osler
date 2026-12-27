@@ -1520,9 +1520,9 @@ function OsceStudioInner({
           {/* Title/description carry their own direction so an English
               description in the Arabic UI (or Arabic in English) reads in
               its own order while the card chrome follows the UI. */}
-          <h3 dir="auto" lang={lang ?? undefined} className={cn("font-semibold text-sm mb-1 group-hover:text-primary transition-colors leading-snug text-start", lang === "ar" && "osler-ar-text")}>
+          <h2 dir="auto" lang={lang ?? undefined} className={cn("font-semibold text-sm mb-1 group-hover:text-primary transition-colors leading-snug text-start", lang === "ar" && "osler-ar-text")}>
             {node.title}
-          </h3>
+          </h2>
           {description && (
             <p dir="auto" lang={lang ?? undefined} className={cn("text-xs text-muted-foreground line-clamp-2 mb-3 leading-relaxed text-start", lang === "ar" && "osler-ar-text")}>
               {description}
@@ -1572,7 +1572,7 @@ function OsceStudioInner({
             <Folder className="size-5 text-primary" />
           </div>
           <div className="min-w-0 flex-1">
-            <h3 className="font-semibold text-sm truncate">{node.title}</h3>
+            <h2 className="font-semibold text-sm truncate">{node.title}</h2>
             <p className="text-xs text-muted-foreground mt-0.5">
               {t("osce.folder.stats", { packs: fs.packs, stations: fs.stations })}
             </p>
