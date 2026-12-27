@@ -1734,10 +1734,14 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
    * No uid → pack rollup. With uid → raw per-question breakdown WITHOUT the
    * student-facing minimum-sample gate (admins may inspect small cohorts). */
   if (request.method === "GET" && path === "/v1/admin/analytics/question-stats") {
+    // Absent is the pack rollup; a present-but-blank/control/over-long
+    // uid used to widen to that rollup (or clip to a different pack).
+    const rawUidParam = url.searchParams.get("uid");
+    const uid = sanitizeStatsId(rawUidParam);
+    if (rawUidParam !== null && uid !== rawUidParam) return json({ error: "uid must name a pack or be omitted" }, 400, origin, log);
     const qstatsHit = await matchCachedAdminJson(request, origin, log);
     if (qstatsHit) return qstatsHit;
     await ensureShardSchema(env, "telemetry");
-    const uid = sanitizeStatsId(url.searchParams.get("uid"));
     if (!uid) {
       const packs = await telemetryDb(env).prepare(
         "SELECT uid, SUM(count) AS responses, COUNT(DISTINCT qid) AS questions FROM question_choice_stats GROUP BY uid ORDER BY responses DESC LIMIT 50"
@@ -1763,10 +1767,14 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
    * it returns one row per item with every metric and the problem rule
    * already applied, so the panel never recomputes a threshold client-side. */
   if (request.method === "GET" && path === "/v1/admin/analytics/question-quality") {
+    // Absent lists the packs; pack= (or a clipped/control spelling)
+    // used to widen to that same list answering ok.
+    const rawPackParam = url.searchParams.get("pack");
+    const pack = sanitizeStatsId(rawPackParam);
+    if (rawPackParam !== null && pack !== rawPackParam) return json({ error: "pack must name a pack or be omitted" }, 400, origin, log);
     const qqHit = await matchCachedAdminJson(request, origin, log);
     if (qqHit) return qqHit;
     await ensureShardSchema(env, "telemetry");
-    const pack = sanitizeStatsId(url.searchParams.get("pack"));
     if (!pack) {
       const rows = await telemetryDb(env).prepare(
         "SELECT pack_uid, COUNT(*) AS items, SUM(attempts) AS attempts, SUM(correct) AS correct, SUM(skipped) AS skipped, MAX(updated_at) AS updated_at FROM question_item_stats GROUP BY pack_uid ORDER BY attempts DESC LIMIT 50"

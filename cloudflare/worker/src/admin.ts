@@ -515,6 +515,9 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     if (!actor.isStaff) return forbidden();
     if (request.method === "GET" && path === "/v1/admin/staff-grants") {
       const userId = url.searchParams.get("userId");
+      // Absent is every grant in scope; userId= used to drop the filter
+      // and list the whole staff roster answering ok.
+      if (userId !== null && !userId.trim()) return json({ error: "userId must name a user or be omitted" }, 400, origin, log);
       const cohort = actor.filterFor("g.cohort_id", url.searchParams.get("cohort"), cohortOf(env), "manage");
       if (!cohort.ok) return forbidden();
       // A global grant has no cohort: only an instance admin lists those.
@@ -1051,9 +1054,16 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     // and a garbage/negative/fractional bound read as "no bound" — the
     // whole log answering ok under a filter the admin believed was on.
     if (q.length > 100) return json({ error: "q must be at most 100 characters" }, 400, origin, log);
+    // Absent is the whole log; a present-but-blank action/q/from/to
+    // used to drop its constraint and answer that same whole log.
+    const blankFilter = ["action", "q", "from", "to"].find((name) => {
+      const raw = url.searchParams.get(name);
+      return raw !== null && !raw.trim();
+    });
+    if (blankFilter) return json({ error: `${blankFilter} must name a value or be omitted` }, 400, origin, log);
     const bound = (name: string): number | null => {
       const raw = url.searchParams.get(name);
-      if (raw === null || raw === "") return 0;
+      if (raw === null) return 0;
       const n = Number(raw);
       return Number.isSafeInteger(n) && n >= 0 ? n : null;
     };
@@ -3320,6 +3330,9 @@ function parseAuditDetail(raw: unknown): unknown {
       const semesterParam = (semesterRaw || "").trim().toLowerCase();
       if (semesterParam === "batch") where.push("co.semester_id IS NULL");
       else if (semesterParam) { where.push("co.semester_id = ?"); params.push(semesterParam); }
+      // Absent is the whole shelf; q= used to drop the search and list
+      // it answering ok. Checked here, still before the scan.
+      if (url.searchParams.get("q") !== null && !q) return json({ error: "q must name a search or be omitted" }, 400, origin, log);
       const whereSql = where.length ? " WHERE " + where.join(" AND ") : "";
       // The total is counted without the creator JOIN, and only when a
       // caller can use it: page 1 (where the studio walk reads it) or an
@@ -4541,6 +4554,9 @@ function parseAuditDetail(raw: unknown): unknown {
     const batches = semesterRequestBatches(actor);
     if (batches !== null && batches.length === 0) return forbidden();
     const cohortParam = url.searchParams.get("cohort");
+    // Absent (or "all") is every batch in scope; cohort= used to widen
+    // to that same list instead of naming the batch asked for.
+    if (cohortParam !== null && !cohortParam.trim()) return json({ error: "cohort must name a cohort or be omitted" }, 400, origin, log);
     const cohortId = cohortParam && cohortParam !== "all" ? normalizeCohortId(cohortParam) : null;
     if (cohortParam && cohortParam !== "all" && (!cohortId || (batches !== null && !batches.includes(cohortId)))) {
       return forbidden();
@@ -4689,6 +4705,14 @@ function parseAuditDetail(raw: unknown): unknown {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     // An admin knows a username, not a row id, so both are accepted: the id the
     // panel got from a previous lookup, or the username typed into the box.
+    // A present-but-blank identity/scope used to fall through: userId=
+    // silently resolved by username, cohortId= viewed the student's
+    // home cohort and semesterId= every semester, all answering ok.
+    const blankAccess = ["userId", "username", "cohortId", "semesterId"].find((name) => {
+      const raw = url.searchParams.get(name);
+      return raw !== null && !raw.trim();
+    });
+    if (blankAccess) return json({ error: `${blankAccess} must name a value or be omitted` }, 400, origin, log);
     const userId = (url.searchParams.get("userId") ?? "").trim();
     const username = (url.searchParams.get("username") ?? "").trim();
     if (!userId && !username) return json({ error: "userId or username is required" }, 400, origin, log);
