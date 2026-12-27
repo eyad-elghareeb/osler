@@ -285,8 +285,11 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
         style={ink ? ({ "--osler-ink": ink } as React.CSSProperties) : undefined}
         className={cn(
           barButton,
-          isArmed &&
-            "bg-primary/12 text-foreground shadow-[inset_0_0_0_1px_var(--border-strong,rgba(0,0,0,.12))] hover:bg-primary/15",
+          // Filled coloured tools: the armed one is at full strength on
+          // its tint, the rest sit a step back so the hand finds it.
+          isArmed
+            ? "bg-primary/12 text-foreground shadow-[inset_0_0_0_1px_var(--border-strong,rgba(0,0,0,.12))] hover:bg-primary/15"
+            : "[[&_svg]:opacity-75 [&_svg]:saturate-[.82]_svg]:opacity-90 [&_svg]:saturate-[.92]",
         )}
       >
         <ToolArt name={id} size={23} />
@@ -715,7 +718,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
                   aria-label={`${labels.tools[preset.tool]} — ${preset.colour}`}
                   title={`${labels.tools[preset.tool]} — ${preset.colour}`}
                   style={{ "--osler-ink": preset.colour } as React.CSSProperties}
-                  className={cn(barButton, activePresetId === preset.id && "bg-primary/12 text-foreground shadow-[inset_0_0_0_1px_var(--border-strong,rgba(0,0,0,.12))]")}
+                  className={cn(barButton, activePresetId === preset.id ? "bg-primary/12 text-foreground shadow-[inset_0_0_0_1px_var(--border-strong,rgba(0,0,0,.12))]" : "[[&_svg]:opacity-75 [&_svg]:saturate-[.82]_svg]:opacity-90 [&_svg]:saturate-[.92]")}
                 >
                   <ToolArt name={preset.tool} size={23} />
                   <span aria-hidden className="absolute bottom-1 size-1.5 rounded-full" style={{ background: preset.colour }} />
@@ -860,8 +863,9 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
                   <button
                     type="button"
                     onClick={() => { haptic("selection"); onAddPreset(); }}
-                    className="min-h-11 rounded-[10px] bg-foreground/[0.06] px-3 text-[13px] font-medium text-foreground/85 outline-none transition-colors hover:bg-foreground/[0.1] focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex min-h-11 items-center justify-center gap-1.5 rounded-[10px] bg-foreground/[0.06] px-3 text-[13px] font-medium text-foreground/85 outline-none transition-colors hover:bg-foreground/[0.1] focus-visible:ring-2 focus-visible:ring-ring"
                   >
+                    <ReaderIcon name="add-pen" size={19} />
                     {labels.addPen}
                   </button>
                 )}
