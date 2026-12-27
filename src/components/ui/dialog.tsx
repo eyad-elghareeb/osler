@@ -11,6 +11,10 @@ import { useCoveredMotionPause } from "@/hooks/use-covered-motion-pause"
 import { isConstrainedDevice } from "@/lib/osler/performance"
 import { cn } from "@/lib/utils"
 import { useI18n } from "@/components/osler/i18n-provider"
+import {
+  ReturnFocusProvider,
+  useReturnFocusHandler,
+} from "@/components/ui/return-focus"
 
 /**
  * The dialog's open state is mirrored into a context so the content can run its
@@ -43,15 +47,17 @@ function Dialog({
   const shown = open ?? uncontrolled
   return (
     <DialogStateCtx.Provider value={{ open: shown }}>
-      <DialogPrimitive.Root
-        data-slot="dialog"
-        open={shown}
-        onOpenChange={(next) => {
-          setUncontrolled(next)
-          onOpenChange?.(next)
-        }}
-        {...props}
-      />
+      <ReturnFocusProvider open={shown}>
+        <DialogPrimitive.Root
+          data-slot="dialog"
+          open={shown}
+          onOpenChange={(next) => {
+            setUncontrolled(next)
+            onOpenChange?.(next)
+          }}
+          {...props}
+        />
+      </ReturnFocusProvider>
     </DialogStateCtx.Provider>
   )
 }
@@ -95,6 +101,7 @@ function DialogContent({
   children,
   showCloseButton = true,
   anchorRef,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
@@ -106,6 +113,7 @@ function DialogContent({
 }) {
   const { t } = useI18n()
   const { open } = React.useContext(DialogStateCtx)
+  const handleCloseAutoFocus = useReturnFocusHandler(onCloseAutoFocus)
   const reduceMotion = useReducedMotion()
   // The page under the modal stops moving while it is up (see the hook).
   useCoveredMotionPause(open)
@@ -227,7 +235,7 @@ function DialogContent({
       </AnimatePresence>
       <AnimatePresence>
         {open && (
-          <DialogPrimitive.Content asChild forceMount key="osler-dialog-content" {...props}>
+          <DialogPrimitive.Content asChild forceMount key="osler-dialog-content" onCloseAutoFocus={handleCloseAutoFocus} {...props}>
             <Motion.div
               ref={contentRef}
               data-slot="dialog-content"
