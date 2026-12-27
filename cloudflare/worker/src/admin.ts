@@ -78,9 +78,21 @@ export function isAdmin(session: SessionRow | null): boolean { return isAdminRol
  *  null — the caller refuses. These doors used to clamp or default
  *  (limit:999 ran 40, limit:"20"/1.5/null ran the default), answering
  *  ok for a run the caller never asked for, on routes that write. */
-function parseBulkLimit(value: unknown, fallback: number): number | null {
+function parseBulkLimit(value: unknown, fallback: number, max = 40): number | null {
   if (value === undefined) return fallback;
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= 40 ? value : null;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= max ? value : null;
+}
+
+/** A content-backup walk's resume cursor, same contract with one
+ *  difference: null is page one here, because that is what the panel,
+ *  the CLI and the trial all send for the first page. Absent is page
+ *  one too, a non-empty string resumes, and every other present
+ *  spelling is null — the caller refuses instead of silently
+ *  restarting a chunk, a verify, or a restore that re-writes the
+ *  bucket from the top. */
+function parseBackupCursor(value: unknown): string | null | undefined {
+  if (value === undefined || value === null) return null;
+  return typeof value === "string" && value.trim() ? value : undefined;
 }
 
 /** A bulk walk's resume cursor, same contract: absent starts from
@@ -800,14 +812,13 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       return json({ ok: true, runId, cohort, cursor: null, done: false, objects: 0, bytes: 0, ...(warning ? { warning } : {}) }, 200, origin, log);
     }
     if (action === "chunk") {
-      const runId = typeof body?.runId === "string" ? body.runId : "";
+      const runId = typeof body?.runId === "string" ? body.runId.trim() : "";
       if (!runId) return json({ error: "runId is required" }, 400, origin, log);
-      const chunk = await backupChunk(env, {
-        runId,
-        cursor: typeof body?.cursor === "string" ? body.cursor : null,
-        limit: typeof body?.limit === "number" ? body.limit : undefined,
-        now: now(),
-      });
+      const cursor = parseBackupCursor(body?.cursor);
+      if (cursor === undefined) return json({ error: "cursor must be a non-empty string or null" }, 400, origin, log);
+      const limit = parseBulkLimit(body?.limit, 20);
+      if (limit === null) return json({ error: "limit must be an integer from 1 to 40" }, 400, origin, log);
+      const chunk = await backupChunk(env, { runId, cursor, limit, now: now() });
       if (!chunk.ok) return json({ error: chunk.message, reason: chunk.reason }, 409, origin, log);
       if (chunk.done) {
         await auditLog(env, String(session.user.id), "content_backup_finished", null, {
@@ -828,12 +839,17 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       }, 200, origin, log);
     }
     if (action === "verify") {
-      const runId = typeof body?.runId === "string" ? body.runId : "";
+      const runId = typeof body?.runId === "string" ? body.runId.trim() : "";
       if (!runId) return json({ error: "runId is required" }, 400, origin, log);
-      const page = Object.hasOwn(body, "cursor") ? {
-        cursor: body.cursor === null || typeof body.cursor === "string" ? body.cursor : "invalid",
-        limit: typeof body.limit === "number" ? body.limit : undefined,
-      } : undefined;
+      const cursor = parseBackupCursor(body?.cursor);
+      if (cursor === undefined) return json({ error: "cursor must be a non-empty string or null" }, 400, origin, log);
+      const limit = parseBulkLimit(body?.limit, 128, 128);
+      if (limit === null) return json({ error: "limit must be an integer from 1 to 128" }, 400, origin, log);
+      // A page is asked for by naming a cursor OR a limit: limit alone
+      // used to be ignored and the full read-back ran. Neither named
+      // keeps the legacy whole-run verify (which still refuses past
+      // one page inside verifyContentBackup).
+      const page = body?.cursor !== undefined || body?.limit !== undefined ? { cursor, limit } : undefined;
       const verified = await verifyContentBackup(env, runId, page);
       if (!verified.ok) return json({ error: verified.message, reason: verified.reason }, 409, origin, log);
       await auditLog(env, String(session.user.id), verified.done && !page?.cursor ? "content_backup_verified" : "content_backup_verify_page", null, {
@@ -864,15 +880,14 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       return json({ ok: true, abandoned: abandoned.abandoned }, 200, origin, log);
     }
     if (action === "restore" || action === "restore-dry-run") {
-      const runId = typeof body?.runId === "string" ? body.runId : "";
+      const runId = typeof body?.runId === "string" ? body.runId.trim() : "";
       if (!runId) return json({ error: "runId is required" }, 400, origin, log);
+      const cursor = parseBackupCursor(body?.cursor);
+      if (cursor === undefined) return json({ error: "cursor must be a non-empty string or null" }, 400, origin, log);
+      const limit = parseBulkLimit(body?.limit, 20);
+      if (limit === null) return json({ error: "limit must be an integer from 1 to 40" }, 400, origin, log);
       const dryRun = action === "restore-dry-run";
-      const restored = await restoreContentBackup(env, {
-        runId,
-        dryRun,
-        cursor: typeof body?.cursor === "string" ? body.cursor : null,
-        limit: typeof body?.limit === "number" ? body.limit : undefined,
-      });
+      const restored = await restoreContentBackup(env, { runId, dryRun, cursor, limit });
       if (!restored.ok) {
         return json({
           error: restored.message,
