@@ -756,10 +756,32 @@ interface PackSpec {
   validateFirst?: unknown;
   submit?: unknown;
   publishImmediately?: unknown;
+  allowMove?: unknown;
   semesterId?: unknown;
 }
 
+/** The per-pack create flags, strictly. They used to be read by
+ *  truthiness, so publishImmediately: "false" published the pack to
+ *  students and submit: "false" submitted it — while the assistant
+ *  preview, which reads them as `=== true`, showed a plain draft.
+ *  Absent defaults off; a present non-boolean refuses the pack. */
+export function parsePackSpecFlags(spec: PackSpec): {
+  validateFirst: boolean;
+  submit: boolean;
+  publishImmediately: boolean;
+  allowMove: boolean;
+} | null {
+  const validateFirst = parseBooleanFlag(spec?.validateFirst, false);
+  const submit = parseBooleanFlag(spec?.submit, false);
+  const publishImmediately = parseBooleanFlag(spec?.publishImmediately, false);
+  const allowMove = parseBooleanFlag(spec?.allowMove, false);
+  if (validateFirst === null || submit === null || publishImmediately === null || allowMove === null) return null;
+  return { validateFirst, submit, publishImmediately, allowMove };
+}
+
 async function createPack(ctx: McpCtx, spec: PackSpec) {
+  const flags = parsePackSpecFlags(spec);
+  if (!flags) throw new ToolError("validateFirst, submit, publishImmediately and allowMove must be booleans");
   const bucket = requireEnv(ctx);
   const contentType = checkType(spec?.contentType);
   const title = typeof spec?.title === "string" ? spec.title.trim().slice(0, 200) : "";
@@ -768,7 +790,7 @@ async function createPack(ctx: McpCtx, spec: PackSpec) {
   const assets: any[] = Array.isArray(spec?.assets) ? spec.assets : [];
   if (assets.length > 50) throw new ToolError("At most 50 assets per batch pack");
 
-  if (spec?.validateFirst && contentType !== "library") {
+  if (flags.validateFirst && contentType !== "library") {
     let errors: string[] = [];
     try {
       errors = ctx.validateContent(contentType, JSON.parse(body));
@@ -819,10 +841,10 @@ async function createPack(ctx: McpCtx, spec: PackSpec) {
   let previousKey: string | null = null;
   let publishedKey = "";
   let pubAssets: Record<string, unknown> = {};
-  if (spec?.publishImmediately) {
+  if (flags.publishImmediately) {
     requirePublish(ctx, "publishImmediately");
     if (ctx.publishObject) {
-      const pub = await ctx.publishObject(objectId, targetPath, { allowMove: (spec as any)?.allowMove === true });
+      const pub = await ctx.publishObject(objectId, targetPath, { allowMove: flags.allowMove });
       finalStatus = "published";
       hybridKeys = pub.hybridKeys;
       moved = pub.moved;
@@ -830,7 +852,7 @@ async function createPack(ctx: McpCtx, spec: PackSpec) {
       publishedKey = pub.publishedKey;
       pubAssets = assetOutcome(pub);
     }
-  } else if (spec?.submit && failed.length === 0) {
+  } else if (flags.submit && failed.length === 0) {
     await ctx.r2Put(ctx.pendingKey(r2Base), body);
     await ctx.env.DB.prepare("UPDATE content_objects SET status = 'pending', submitted_at = ?, updated_at = ? WHERE id = ?").bind(now(), now(), objectId).run();
     finalStatus = "pending";
@@ -1082,7 +1104,10 @@ function applyBodyOps(
   } else {
     for (const op of replaceOps) {
       if (typeof op.find !== "string" || typeof op.replace !== "string") throw new ToolError('replace op needs "find" and "replace" strings');
-      const result = textReplace(finalBody, op.find, op.replace, op.all === true);
+      // all: "true" used to replace only the first occurrence, ok.
+      const all = parseBooleanFlag(op.all, false);
+      if (all === null) throw new ToolError('replace op "all" must be a boolean');
+      const result = textReplace(finalBody, op.find, op.replace, all);
       finalBody = result.text;
       details.push(`replace ×${result.occurrences} “${truncateTo120(op.find)}”`);
     }
@@ -1540,6 +1565,9 @@ export const TOOLS: ToolDef[] = [
       },
     },
     async run(ctx, args) {
+      // mineOnly: "false" used to narrow the list to the caller's own.
+      const mineOnly = parseBooleanFlag(args?.mineOnly, false);
+      if (mineOnly === null) throw new ToolError("mineOnly must be a boolean");
       const status = ["draft", "pending", "rejected", "published"].includes(args?.status) ? args.status : null;
       const like = typeof args?.q === "string" && args.q.trim() ? `%${escapeLike(args.q.trim())}%` : null;
       const limit = clampInt(args?.limit, 50, 100);
@@ -1547,7 +1575,7 @@ export const TOOLS: ToolDef[] = [
       const where: string[] = [];
       const params: unknown[] = [];
 
-      if (args?.mineOnly) {
+      if (mineOnly) {
         where.push("co.created_by = ?");
         params.push(ctx.userId);
       }
@@ -1557,7 +1585,7 @@ export const TOOLS: ToolDef[] = [
       // already a map of the answer key the publish path refuses to hand out.
       // Same created_by rule the HTTP list applies. Full admin scope still sees
       // everything.
-      if (ctx.scope !== "admin" && !args?.mineOnly) {
+      if (ctx.scope !== "admin" && !mineOnly) {
         const publishBatches = ctx.publishBatches ?? [];
         if (publishBatches.length === 0) { where.push("co.created_by = ?"); params.push(ctx.userId); }
         else {

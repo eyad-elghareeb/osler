@@ -934,8 +934,16 @@ export const STUDENT_TOOLS: ToolDef[] = [
       }
 
       for (const op of asArray(args?.setDone)) {
+        // done: "true" used to mark the card not_started and untick
+        // every checklist row; a non-boolean skips, like every other
+        // malformed tracker op.
+        const done = parseBooleanFlag(op?.done, false);
+        if (done === null || op?.done === undefined) {
+          patch(op?.id, () => null);
+          skip(String(op?.id ?? ""), "setDone needs done: true or false");
+          continue;
+        }
         patch(op?.id, (row) => {
-          const done = op?.done === true;
           const status = done ? "done" : "not_started";
           const todos = Array.isArray(row.todos) ? row.todos : [];
           return {
@@ -948,6 +956,14 @@ export const STUDENT_TOOLS: ToolDef[] = [
       }
 
       for (const op of asArray(args?.toggleTodo)) {
+        // A present non-boolean done used to mean "toggle", so
+        // done: "false" could tick the row it was asked to untick.
+        // Absent still toggles.
+        if (op?.done !== undefined && typeof op.done !== "boolean") {
+          patch(op?.id, () => null);
+          skip(String(op?.id ?? ""), "toggleTodo done must be true or false when present");
+          continue;
+        }
         patch(op?.id, (row) => {
           const todos = Array.isArray(row.todos) ? row.todos : [];
           const todoId = String(op?.todoId ?? "");
