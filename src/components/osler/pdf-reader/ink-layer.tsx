@@ -342,9 +342,12 @@ function smoothPath(outline: Array<[number, number]>): string {
   return `${d}Z`;
 }
 
-/** One path per winding group: a round nib is a single outline, a flat nib
- *  is two (see sweptNibQuads). Callers paint them inside one opacity group
- *  so overlaps never darken or cancel. */
+/** Paths for one mark: a round nib is a single outline; a flat nib is its
+ *  swept quads in winding groups (see sweptNibQuads), chunked so no single
+ *  path element carries hundreds of subpaths. Callers paint them inside
+ *  one opacity group with an explicit nonzero fill rule, so overlaps never
+ *  darken (translucent) or cancel into white holes (opaque). */
+const QUADS_PER_PATH = 64;
 function pathsFor(
   mark: InkMark,
   box: { width: number; height: number },
@@ -394,19 +397,31 @@ function pathsFor(
   // The highlighter has a real flat tip too, held at the same nib angle
   // the student set for the chisel: pulling along the edge draws the thin
   // line, across it the broad band — not a round pen made wide.
-  // Only strokes recorded with a nib get the flat edge: a highlight drawn
-  // before the real tip existed has no nib and must keep the round shape
-  // it was drawn with, whatever the slider says now.
+  // A flat tool ALWAYS sweeps, even a mark recorded before the nib angle
+  // was stored (or with a corrupt one): those used to fall back to the
+  // round outline, which is the one construction whose fill can cancel
+  // where the stroke crosses itself — the white checkerboard inside an
+  // overlapping chisel scribble. The default 45° is the angle every flat
+  // tool starts at, so a legacy mark keeps a flat edge, solid over itself.
   // Tilt is already inside pressuresOut (tiltAt above); the old outline
   // applied it a second time, so a leaning chisel widened by the square of
   // its lean. It is applied once now, like every other tool.
-  if ((mark.tool === "chisel" || mark.tool === "marker") && mark.nib !== undefined && pointsOut.length > 0) {
-    const swept = sweptNibQuads(pointsOut, pressuresOut, size, mark.nib, mark.tapered !== false);
-    const serialise = (quads: Point[][]) =>
-      quads
-        .map((quad) => `M ${quad.map((point) => `${point.x.toFixed(2)} ${point.y.toFixed(2)}`).join(" L ")} Z`)
-        .join(" ");
-    return [serialise(swept.positive), serialise(swept.negative)].filter(Boolean);
+  if ((mark.tool === "chisel" || mark.tool === "marker") && pointsOut.length > 0) {
+    const nib = typeof mark.nib === "number" && Number.isFinite(mark.nib) ? mark.nib : Math.PI / 4;
+    const swept = sweptNibQuads(pointsOut, pressuresOut, size, nib, mark.tapered !== false);
+    const serialise = (quads: Point[][]) => {
+      const out: string[] = [];
+      for (let i = 0; i < quads.length; i += QUADS_PER_PATH) {
+        out.push(
+          quads
+            .slice(i, i + QUADS_PER_PATH)
+            .map((quad) => `M ${quad.map((point) => `${point.x.toFixed(2)} ${point.y.toFixed(2)}`).join(" L ")} Z`)
+            .join(" "),
+        );
+      }
+      return out;
+    };
+    return [...serialise(swept.positive), ...serialise(swept.negative)];
   }
   const taper = mark.tool === "pen" || mark.tool === "marker" || !mark.tool
     ? { start: TAPER_START_NIBS, end: TAPER_END_NIBS }
@@ -475,7 +490,7 @@ export function InkStrokePreview({
       {marks.map((mark) => (
         <g key={mark.id} opacity={mark.opacity}>
           {pathsFor(mark, { width, height }, mark.nib ?? 0).map((d, index) => (
-            <path key={index} d={d} fill={mark.colour} stroke="none" />
+            <path key={index} d={d} fill={mark.colour} fillRule="nonzero" stroke="none" />
           ))}
         </g>
       ))}
@@ -511,7 +526,7 @@ const MarkPath = React.memo(function MarkPath({
   return (
     <g opacity={mark.opacity} className={selected ? "osler-ink-selected" : undefined}>
       {paths.map((d, index) => (
-        <path key={index} d={d} fill={mark.colour} stroke="none" />
+        <path key={index} d={d} fill={mark.colour} fillRule="nonzero" stroke="none" />
       ))}
     </g>
   );
@@ -647,15 +662,21 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
       };
     }
     // The wet stroke is the committed mark's own paths - one outline for a
-    // round nib, the two winding groups for a flat one - inside one opacity
-    // group, so a chisel crossing itself mid-stroke already looks like the
-    // mark it will become instead of changing shape at lift.
+    // round nib, the chunked winding groups for a flat one - inside one
+    // opacity group, so a chisel crossing itself mid-stroke already looks
+    // like the mark it will become instead of changing shape at lift. The
+    // group grows path children as a long flat stroke crosses chunk
+    // boundaries; that is direct DOM work, still no React render per sample.
     const paths = pathsFor(preview, box, nibAngleRef.current, true);
     group.setAttribute("opacity", String(current.opacity));
+    while (group.children.length < paths.length) {
+      group.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "path"));
+    }
     for (let index = 0; index < group.children.length; index += 1) {
       const path = group.children[index];
       path.setAttribute("d", paths[index] ?? "");
       path.setAttribute("fill", current.colour);
+      path.setAttribute("fill-rule", "nonzero");
       // No stroke: the committed mark is a filled shape with no outline of
       // its own, and a 0.75px stroke on the wet path made a stroke look
       // heavier while it was being drawn than it did the moment the pencil
@@ -1447,16 +1468,15 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
             ))}
             {/* The wet stroke is written straight to these paths, once per
                 frame, so no React render happens while the pencil is moving.
-                Two paths: a flat nib's two winding groups; a round nib uses
-                the first and leaves the second empty. */}
+                It starts as one path; paintWet appends more as a flat
+                stroke's chunked winding groups need them. */}
             <g
               ref={(node) => {
                 if (node) wetRefs.current.set(box.page, node);
                 else wetRefs.current.delete(box.page);
               }}
             >
-              <path fill="none" stroke="none" strokeLinejoin="round" />
-              <path fill="none" stroke="none" strokeLinejoin="round" />
+              <path fill="none" fillRule="nonzero" stroke="none" strokeLinejoin="round" />
             </g>
             {/* The guide sits above the stroke: it is the straight edge being
                 drawn along, not part of the mark. Grey with a light halo so it
@@ -1532,6 +1552,13 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
                           resize: "none",
                           pointerEvents: "auto",
                           touchAction: "auto",
+                          // The page itself is not selectable (see the
+                          // reader's page CSS), but a box being typed in
+                          // is an editor: its text selects and callouts
+                          // work exactly as in any other field.
+                          userSelect: "text",
+                          WebkitUserSelect: "text",
+                          WebkitTouchCallout: "default",
                           outline: "none",
                           textAlign: mark.dir === "rtl" ? "right" : "start",
                         }}
