@@ -51,6 +51,7 @@ import {
   id,
   parseIntParam,
   conflictingQueryParam,
+  caseVariantQueryParam,
 } from "./core";
 import type { Env, UserRow, SessionRow, Session, Logger } from "./env";
 import { syncDbProgressTotals, SYNC_SHARD_COUNT, allSyncDbs, boundSyncDbs, d1ShardCount, D1_FREE_TIER_DB_BYTES, ensureShardSchema, syncDb, syncShardForUserId, telemetryDb, userSyncShard } from "./d1";
@@ -1409,6 +1410,13 @@ export default {
       if (conflict !== null) {
         const named = /^[A-Za-z0-9_-]{1,64}$/.test(conflict) ? conflict : "query parameter";
         return json({ error: `${named} must appear once or with one value` }, 400, origin, { requestId: "ambiguous-query" });
+      }
+      // Same ambiguity, other spelling: ?Cohort=2026 or ?LIMIT=1 names a
+      // known parameter in a case no reader looks up, so it answered
+      // unfiltered while the caller believed the filter was on.
+      const variant = caseVariantQueryParam(url.searchParams);
+      if (variant !== null) {
+        return json({ error: `${variant} must use its exact spelling` }, 400, origin, { requestId: "ambiguous-query" });
       }
     }
     // Paid packs are guarded at the binding, not at each route: a key under a

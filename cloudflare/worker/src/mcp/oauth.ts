@@ -39,6 +39,7 @@
 
 import type { RateLimitBucket } from "../rate-buckets";
 import { readJsonBody, requestBodyText } from "../http";
+import { caseVariantQueryParam, conflictingQueryParam } from "../core";
 import { deletionGuardSql, insertUnlessDeleting, type McpEnv } from "./auth";
 import { effectiveRole, parseScopes } from "../roles";
 import { loadActorScope } from "../staff-scope";
@@ -140,21 +141,39 @@ export function isValidRedirectUri(raw: string): boolean {
  *  old unbounded reads buffered whatever a caller sent before the rate
  *  limiter's verdict could matter. An oversized body reads as empty,
  *  which every caller already answers as a 400. */
-async function readBody(request: Request): Promise<URLSearchParams> {
+type OAuthBody = { params: URLSearchParams } | { ambiguous: string };
+
+async function readBody(request: Request): Promise<OAuthBody> {
   const type = request.headers.get("content-type") ?? "";
+  let params: URLSearchParams;
   if (type.includes("application/json")) {
     try {
       const body = await readJsonBody(request, 1_000_000);
-      return new URLSearchParams(Object.entries(body ?? {}).map(([k, v]) => [k, v == null ? "" : String(v)]));
+      params = new URLSearchParams(Object.entries(body ?? {}).map(([k, v]) => [k, v == null ? "" : String(v)]));
     } catch {
-      return new URLSearchParams();
+      params = new URLSearchParams();
+    }
+  } else {
+    try {
+      params = new URLSearchParams(await requestBodyText(request, 1_000_000));
+    } catch {
+      params = new URLSearchParams();
     }
   }
-  try {
-    return new URLSearchParams(await requestBodyText(request, 1_000_000));
-  } catch {
-    return new URLSearchParams();
-  }
+  // A field repeated with conflicting values (scope=student&scope=admin,
+  // two redirect_uri/code values) read first-value-wins through .get,
+  // while the consent page or client believed the other value was the
+  // grant — the query-string ambiguity the fetch entry refuses, in the
+  // one body no entry guard can see. A case variant (Scope=admin) was
+  // ignored outright and the default scope granted instead. An
+  // identical repeat is unambiguous and keeps answering.
+  const ambiguous = conflictingQueryParam(params) ?? caseVariantQueryParam(params);
+  return ambiguous === null ? { params } : { ambiguous };
+}
+
+/** The ambiguous field's name for the refusal, when it is safe to echo. */
+function ambiguousName(name: string): string {
+  return /^[A-Za-z0-9_-]{1,64}$/.test(name) ? name : "parameter";
 }
 
 // ─── Metadata documents ──────────────────────────────────────────────────────
@@ -398,7 +417,11 @@ export async function handleAuthorizePost(request: Request, env: McpOAuthEnv, or
   const session = await host.requireWebSession(request);
   if (!session) return oauthError(401, "access_denied", "Sign in to the Osler site first", origin);
 
-  const body = await readBody(request);
+  const read = await readBody(request);
+  if ("ambiguous" in read) {
+    return oauthError(400, "invalid_request", `${ambiguousName(read.ambiguous)} must appear once, with one value, in its exact spelling`, origin);
+  }
+  const body = read.params;
   const params = paramsFromSearch(body);
   const check = await validateAuthorize(env, params, resourceUrl(request));
   if ("error" in check) return oauthError(400, check.error, check.description, origin);
@@ -478,7 +501,11 @@ export async function handleToken(request: Request, env: McpOAuthEnv, origin: st
     console.warn(JSON.stringify({ level: "warn", msg: "mcp_token_denied", reason, client_id: clientId || undefined }));
     return oauthError(status, error, description, origin);
   };
-  const body = await readBody(request);
+  const read = await readBody(request);
+  if ("ambiguous" in read) {
+    return deny(400, "invalid_request", `${ambiguousName(read.ambiguous)} must appear once, with one value, in its exact spelling`, "ambiguous_param");
+  }
+  const body = read.params;
   if (body.get("grant_type") !== "authorization_code") {
     return deny(400, "unsupported_grant_type", "Only authorization_code is supported", "bad_grant_type");
   }

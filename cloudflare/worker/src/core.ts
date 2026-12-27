@@ -104,6 +104,43 @@ export function conflictingQueryParam(
   }
   return null;
 }
+/** Every query/form parameter name a worker reader looks up by exact
+ *  spelling (searchParams.get / OAuth body fields), by lowercase. Add a
+ *  new reader's name here: a name missing from the table only loses the
+ *  case-variant refusal below, it never breaks the exact spelling. */
+const KNOWN_PARAM_BY_LOWER = new Map(
+  [
+    "action", "cascade", "chapter", "class", "client_id", "code",
+    "code_challenge", "code_challenge_method", "code_verifier", "cohort",
+    "cohortId", "confirm_host", "conn", "conversation", "count", "cursor",
+    "days", "difficulty", "error", "examId", "expectedUpdatedAt",
+    "filename", "format", "from", "g", "grant_type", "guestLimit",
+    "guestPage", "guestsOnly", "hasEmail", "hasGoogle", "hasKey",
+    "hasPassword", "head", "invite", "key", "kinds", "limit", "live", "m",
+    "maxPages", "offset", "order", "pack", "page", "partNumber", "path",
+    "prefix", "provider", "q", "range", "raw", "redirect_uri", "resource",
+    "returnTo", "role", "scope", "semester", "semesterId", "sid", "since",
+    "site", "skipBinaryArtifactBody", "slot", "sort", "state", "status",
+    "sub", "subjectId", "subjectType", "t", "tag", "ticket", "title", "to",
+    "type", "uid", "uploadId", "userId", "username", "v", "verified",
+    "window",
+  ].map((name) => [name.toLowerCase(), name] as const),
+);
+/** A known parameter sent under a case variant (`?Cohort=2026`,
+ *  `?LIMIT=1`, a form field `Scope=admin`): every reader looks the name
+ *  up by exact spelling, so the variant was silently ignored and the
+ *  request answered unfiltered/unscoped while the caller believed the
+ *  filter was on — the widening family of conflictingQueryParam in a
+ *  spelling that guard cannot see. Returns the canonical spelling to
+ *  name in the refusal, or null when every known name is exact.
+ *  Unknown names (tracking params and the like) stay ignored. */
+export function caseVariantQueryParam(params: URLSearchParams): string | null {
+  for (const [name] of params) {
+    const canonical = KNOWN_PARAM_BY_LOWER.get(name.toLowerCase());
+    if (canonical !== undefined && canonical !== name) return canonical;
+  }
+  return null;
+}
 export function parseContentLanguage(value: unknown): "en" | "ar" | null {
   if (value === undefined) return "en";
   return value === "en" || value === "ar" ? value : null;
