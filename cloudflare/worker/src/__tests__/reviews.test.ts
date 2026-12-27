@@ -205,8 +205,9 @@ describe("applyReviewBatch", () => {
       ],
     });
     expect(result.accepted).toBe(3);
-    // Three history inserts, one card update instead of three.
-    expect(statements).toHaveLength(4);
+    // One multi-row history insert carrying all three rows, one card
+    // update instead of three.
+    expect(statements).toHaveLength(2);
   });
 
   it("refuses an unknown card without failing the batch", async () => {

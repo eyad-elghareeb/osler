@@ -212,8 +212,11 @@ describe("review batch history", () => {
         { cardId: "card-1", rating: 3, reviewedAt: 3000, clientReviewId: "r2", state: state("review") },
       ],
     });
-    // card_reviews inserts: state_before is bind index 6.
-    const inserts = binds.filter((b) => b.length === 16);
-    expect(inserts.map((b) => b[6])).toEqual(["new", "learning"]);
+    // card_reviews inserts ride one multi-row statement: 16 binds a
+    // row, state_before is bind index 6 within each row.
+    const insert = binds.find((b) => b.length % 16 === 0 && b.length >= 32);
+    const stateBefores = [];
+    for (let i = 6; i < (insert?.length ?? 0); i += 16) stateBefores.push(insert[i]);
+    expect(stateBefores).toEqual(["new", "learning"]);
   });
 });

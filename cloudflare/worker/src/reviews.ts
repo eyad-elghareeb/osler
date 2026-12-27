@@ -363,6 +363,7 @@ async function applyReviewBatchOnce(input: {
   // are overwritten by the last one before anything reads them - each
   // was a billed row plus its due-index entries for nothing.
   const cardUpdates = new Map<string, D1PreparedStatement>();
+  const reviewRows: unknown[][] = [];
   for (const review of reviews) {
     const plan = planReview({
       review,
@@ -385,17 +386,16 @@ async function applyReviewBatchOnce(input: {
     if (review.clientReviewId) seen.add(review.clientReviewId);
     if (!plan.appliesToCard) result.stale += 1;
     const card = cards.get(review.cardId)!;
-    statements.push(db.prepare(
-      `INSERT INTO card_reviews (id, card_id, user_id, cohort_id, semester_id, rating, state_before, state_after,
-         due_at, stability, difficulty, elapsed_days, scheduled_days, duration_ms, params_id, reviewed_at, client_review_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
-    ).bind(
+    // Collected, then inserted multi-row below: one statement per
+    // review sent 100 INSERTs for a 100-review outbox flush. The rows
+    // and their indexes are unchanged; only statement count drops.
+    reviewRows.push([
       crypto.randomUUID(), card.id, userId, card.cohortId, card.semesterId, review.rating,
       // The card's state BEFORE this review is the row we just read — the device
       // never has to send it, and sending it would let a client rewrite history.
       card.state, review.state.state, review.state.dueAt, review.state.stability, review.state.difficulty,
       review.state.elapsedDays, review.state.scheduledDays, review.durationMs, review.reviewedAt, review.clientReviewId ?? null,
-    ));
+    ]);
     if (!plan.appliesToCard) continue;
     cardUpdates.set(card.id, db.prepare(
       `UPDATE cards SET state = ?, due_at = ?, stability = ?, difficulty = ?, elapsed_days = ?, scheduled_days = ?,
@@ -414,6 +414,18 @@ async function applyReviewBatchOnce(input: {
     // state instead of the state the first review left the card in.
     card.lastReviewedAt = review.reviewedAt;
     card.state = review.state.state;
+  }
+  // 16 binds a row, six rows a statement stays under D1's 100-bind
+  // ceiling. A unique violation aborts the whole batch exactly as the
+  // per-row inserts did, so the retry-once wrapper above still sees
+  // the same failure and re-plans the duplicate.
+  for (let i = 0; i < reviewRows.length; i += 6) {
+    const chunk = reviewRows.slice(i, i + 6);
+    statements.push(db.prepare(
+      `INSERT INTO card_reviews (id, card_id, user_id, cohort_id, semester_id, rating, state_before, state_after,
+         due_at, stability, difficulty, elapsed_days, scheduled_days, duration_ms, params_id, reviewed_at, client_review_id)
+       VALUES ${chunk.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)").join(", ")}`,
+    ).bind(...chunk.flat()));
   }
   statements.push(...cardUpdates.values());
   if (statements.length) await db.batch(statements);

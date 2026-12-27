@@ -309,17 +309,38 @@ export async function applyAttemptBatch(input: {
   const result: AttemptBatchResult = { inserted: 0, duplicates: 0, refused: [] };
   if (!input.items.length) return result;
 
-  const inserts = input.items.map((item) => db.prepare(
-    `INSERT OR IGNORE INTO attempt_items
-       (id, user_id, cohort_id, semester_id, source, session_id, exam_id, pack_uid, item_id, item_index,
-        correct, skipped, chosen, ms, flagged, revealed, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(
-    crypto.randomUUID(), userId, cohortId, semesterId, input.source, input.sessionId, input.examId ?? null,
-    input.packUid, item.itemId, item.itemIndex ?? null,
-    item.correct ? 1 : 0, item.skipped ? 1 : 0, item.chosen ?? null, item.ms ?? null,
-    item.flagged ? 1 : 0, item.revealed ? 1 : 0, input.nowMs,
-  ));
+  // Multi-row inserts, chunked under D1's 100-bind ceiling (17 binds a
+  // row, so five rows a statement): a 40-item session sent 40 INSERT
+  // statements for 40 rows, and statement count is CPU the isolate pays
+  // parsing and dispatching each one. RETURNING item_id is how the
+  // landed set is known now that one statement carries several rows —
+  // INSERT OR IGNORE returns only the rows it actually wrote, so a
+  // replayed item is absent and a repeated item in the same batch
+  // returns once, for its first occurrence. Rows written are unchanged:
+  // the same rows land, with the same indexes.
+  const buildInserts = () => {
+    const stmts: D1PreparedStatement[] = [];
+    for (let i = 0; i < input.items.length; i += 5) {
+      const chunk = input.items.slice(i, i + 5);
+      const binds: unknown[] = [];
+      for (const item of chunk) {
+        binds.push(
+          crypto.randomUUID(), userId, cohortId, semesterId, input.source, input.sessionId, input.examId ?? null,
+          input.packUid, item.itemId, item.itemIndex ?? null,
+          item.correct ? 1 : 0, item.skipped ? 1 : 0, item.chosen ?? null, item.ms ?? null,
+          item.flagged ? 1 : 0, item.revealed ? 1 : 0, input.nowMs,
+        );
+      }
+      stmts.push(db.prepare(
+        `INSERT OR IGNORE INTO attempt_items
+           (id, user_id, cohort_id, semester_id, source, session_id, exam_id, pack_uid, item_id, item_index,
+            correct, skipped, chosen, ms, flagged, revealed, created_at)
+         VALUES ${chunk.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ")}
+         RETURNING item_id`,
+      ).bind(...binds));
+    }
+    return stmts;
+  };
   // The marker rides in the same batch: D1 batches are atomic, so the
   // marker and the items it vouches for land together or not at all, and
   // two concurrent partial submissions cannot both claim the count.
@@ -331,7 +352,7 @@ export async function applyAttemptBatch(input: {
   let applied: D1Result[];
   let sessionCounted: boolean;
   try {
-    applied = await db.batch([marker, ...inserts]);
+    applied = await db.batch([marker, ...buildInserts()]);
     sessionCounted = (applied[0]?.meta?.changes ?? 0) > 0;
     applied = applied.slice(1);
   } catch (error) {
@@ -340,14 +361,26 @@ export async function applyAttemptBatch(input: {
     // falls back to the pre-marker behaviour until the migration lands
     // instead of failing every student's ingest.
     if (!/no such table: attempt_session_markers/i.test(error instanceof Error ? error.message : String(error))) throw error;
-    applied = await db.batch(inserts);
+    applied = await db.batch(buildInserts());
     sessionCounted = true;
   }
+  // The landed multiset, consumed in input order: an itemId returned
+  // once lands its first occurrence in the batch and no later repeat,
+  // which is exactly what the UNIQUE key did row by row.
+  const landedIds = new Map<string, number>();
+  for (const stmtResult of applied) {
+    for (const row of (stmtResult as { results?: Array<{ item_id?: unknown }> })?.results ?? []) {
+      const itemId = String(row?.item_id ?? "");
+      landedIds.set(itemId, (landedIds.get(itemId) ?? 0) + 1);
+    }
+  }
   const landed: AttemptItemInput[] = [];
-  for (let i = 0; i < applied.length; i += 1) {
-    if ((applied[i]?.meta?.changes ?? 0) > 0) {
+  for (const item of input.items) {
+    const available = landedIds.get(item.itemId) ?? 0;
+    if (available > 0) {
+      landedIds.set(item.itemId, available - 1);
       result.inserted += 1;
-      landed.push(input.items[i]);
+      landed.push(item);
     } else result.duplicates += 1;
   }
   // Nothing new: this is a replay, and counting it again in the histogram would
@@ -415,23 +448,29 @@ export async function applyAttemptBatch(input: {
   // rows (one json_insert appending the whole grid, guarded so a full
   // matrix is left alone) before incrementing its cells.
   const zeroRow = JSON.stringify(new Array(10).fill(0));
-  const zeroMatrix = JSON.stringify(Array.from({ length: 12 }, () => new Array(10).fill(0)));
-  const zeroTimes = JSON.stringify(new Array(5).fill(0));
   const padOptions = `(CASE WHEN json_valid(options_json) AND json_type(options_json) = 'array' AND json_array_length(options_json) >= 12 THEN options_json ELSE json_insert(CASE WHEN json_valid(options_json) AND json_type(options_json) = 'array' THEN options_json ELSE '[]' END${", '$[#]', json(?)".repeat(12)}) END)`;
   const padTimes = `(CASE WHEN json_valid(time_json) AND json_type(time_json) = 'array' AND json_array_length(time_json) >= 5 THEN time_json ELSE json_insert(CASE WHEN json_valid(time_json) AND json_type(time_json) = 'array' THEN time_json ELSE '[]' END${", '$[#]', 0".repeat(5)}) END)`;
   for (const [itemId, list] of byItem) {
     let delta = EMPTY_ITEM_STATS;
     for (const item of list) delta = bumpItemStats(delta, item, decile);
-    // Create the row if this item is new; a conflict writes nothing, so
-    // the steady state stays one billed row per item per session.
-    statements.push(db.prepare(
-      `INSERT INTO question_item_stats
-         (cohort_id, semester_id, pack_uid, item_id, attempts, correct, wrong, skipped, ms_sum, ms_count,
-          flag_count, revealed_count, options_json, time_json, updated_at)
-       VALUES (?, ?, ?, ?, 0, 0, 0, 0, 0, 0, 0, 0, ?, ?, ?)
-       ON CONFLICT(cohort_id, semester_id, pack_uid, item_id) DO NOTHING`,
-    ).bind(cohortId, semesterId, input.packUid, itemId, zeroMatrix, zeroTimes, input.nowMs));
+    // One upsert per item, not insert-or-ignore plus UPDATE: the pair
+    // sent two statements per question (80 for a 40-item session) to
+    // write one billed row. The INSERT side carries the delta itself,
+    // padded to the full grid, so a new row is born counted; the
+    // conflict side increments in place exactly as the UPDATE did,
+    // legacy short matrices padded first. Billed rows are unchanged —
+    // one row written per item either way.
+    const initialOptions = JSON.stringify(
+      Array.from({ length: 12 }, (_, option) =>
+        Array.from({ length: 10 }, (_, d) => delta.options[option]?.[d] ?? 0)),
+    );
+    const initialTimes = JSON.stringify(
+      Array.from({ length: 5 }, (_, bucket) => delta.times[bucket] ?? 0),
+    );
     const binds: unknown[] = [
+      cohortId, semesterId, input.packUid, itemId,
+      delta.attempts, delta.correct, delta.wrong, delta.skipped, delta.msSum, delta.msCount,
+      delta.flagCount, delta.revealedCount, initialOptions, initialTimes, input.nowMs,
       delta.attempts, delta.correct, delta.wrong, delta.skipped, delta.msSum, delta.msCount,
       delta.flagCount, delta.revealedCount,
     ];
@@ -459,14 +498,17 @@ export async function applyAttemptBatch(input: {
       timesExpr = `json_set(${timesExpr}, ${path}, COALESCE(json_extract(time_json, ${path}), 0) + ?)`;
       binds.push(cell);
     }
-    binds.push(input.nowMs, cohortId, semesterId, input.packUid, itemId);
+    binds.push(input.nowMs);
     statements.push(db.prepare(
-      `UPDATE question_item_stats SET
+      `INSERT INTO question_item_stats
+         (cohort_id, semester_id, pack_uid, item_id, attempts, correct, wrong, skipped, ms_sum, ms_count,
+          flag_count, revealed_count, options_json, time_json, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(cohort_id, semester_id, pack_uid, item_id) DO UPDATE SET
          attempts = attempts + ?, correct = correct + ?, wrong = wrong + ?, skipped = skipped + ?,
          ms_sum = ms_sum + ?, ms_count = ms_count + ?, flag_count = flag_count + ?,
          revealed_count = revealed_count + ?, options_json = ${optionsExpr}, time_json = ${timesExpr},
-         updated_at = ?
-       WHERE cohort_id = ? AND semester_id = ? AND pack_uid = ? AND item_id = ?`,
+         updated_at = ?`,
     ).bind(...binds));
   }
   // One batch: the score, the histogram and the counters are the same fact

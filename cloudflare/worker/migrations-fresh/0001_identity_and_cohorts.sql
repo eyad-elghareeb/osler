@@ -641,7 +641,6 @@ CREATE TABLE guest_presence (
   report_count   INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX guest_presence_last_seen ON guest_presence(last_seen_at DESC);
-CREATE INDEX guest_presence_cohort ON guest_presence(cohort_id, last_seen_at DESC);
 
 -- ── Seed ─────────────────────────────────────────────────────────────────
 --

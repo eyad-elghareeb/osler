@@ -75,11 +75,11 @@ CREATE TABLE cards (
   UNIQUE (user_id, cohort_id, semester_id, source, source_ref),
   FOREIGN KEY (cohort_id, semester_id) REFERENCES semesters(cohort_id, id) ON DELETE RESTRICT
 );
--- The review queue spans semesters on purpose: a student in 8 revising for
--- finals still needs 7's cards. The semester filter is a narrowing, never a
--- widening.
-CREATE INDEX cards_due ON cards(user_id, due_at) WHERE suspended = 0;
-CREATE INDEX cards_semester_due ON cards(user_id, cohort_id, semester_id, due_at) WHERE suspended = 0;
+-- No due indexes: the due queue is built on the client from sync and the
+-- worker only reads cards by id, so a (user, due_at) index would pay a
+-- billed write on every review while answering no query (migration 0069
+-- drops the pair from the legacy chain). The review queue spanning
+-- semesters is a client concern for the same reason.
 CREATE INDEX cards_cohort_source ON cards(cohort_id, pack_uid, item_id);
 
 -- The review log. Append-only: a card's current state is in `cards`, and this
@@ -171,7 +171,6 @@ CREATE TABLE attempt_items (
   UNIQUE (user_id, source, session_id, item_id),
   FOREIGN KEY (cohort_id, semester_id) REFERENCES semesters(cohort_id, id) ON DELETE RESTRICT
 );
-CREATE INDEX attempt_items_scope_item ON attempt_items(cohort_id, semester_id, pack_uid, item_id);
 
 -- ── Percentiles that are percentiles ─────────────────────────────────────
 --
@@ -201,7 +200,6 @@ CREATE TABLE pack_scores (
   PRIMARY KEY (user_id, cohort_id, semester_id, pack_uid),
   FOREIGN KEY (cohort_id, semester_id) REFERENCES semesters(cohort_id, id) ON DELETE RESTRICT
 );
-CREATE INDEX pack_scores_scope_pack ON pack_scores(cohort_id, semester_id, pack_uid);
 
 -- One row per counted attempt session (migration 0057 on the old chain):
 -- the marker lands in the same atomic batch as the session's items, and
@@ -389,7 +387,6 @@ CREATE TABLE exam_attempts (
 );
 CREATE INDEX exam_attempts_user ON exam_attempts(user_id, started_at DESC);
 CREATE INDEX exam_attempts_exam_status ON exam_attempts(exam_id, status);
-CREATE INDEX exam_attempts_cohort ON exam_attempts(cohort_id, submitted_at DESC);
 CREATE INDEX exam_attempts_grading ON exam_attempts(grading_status, submitted_at)
   WHERE grading_status = 'pending';
 CREATE INDEX exam_attempts_sweep ON exam_attempts(deadline_at) WHERE status = 'in_progress';

@@ -194,7 +194,6 @@ CREATE TABLE question_bank_attempts (
   answered_at INTEGER NOT NULL
 );
 CREATE INDEX question_bank_attempts_user_bank ON question_bank_attempts(user_id, bank_id, answered_at DESC);
-CREATE INDEX question_bank_attempts_question ON question_bank_attempts(bank_id, question_id);
 CREATE TABLE question_bank_attempt_stats (
   user_id TEXT NOT NULL,
   bank_id TEXT NOT NULL,

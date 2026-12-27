@@ -1,0 +1,42 @@
+-- 0069_drop_unserved_learning_indexes.sql
+--
+-- Drops only, like 0047/0048/0055/0056. DROP INDEX is metadata-only in
+-- SQLite (no table scan, no per-row rewrite), so this stays cheap on a
+-- live database however many rows the tables below hold. All statements
+-- are IF EXISTS: an instance whose schema never carried one of these
+-- has nothing to drop. No runtime bootstrap recreates any of them (grep
+-- finds these names in no src/ DDL), so the drops stick. The fresh
+-- chain (migrations-fresh/) stops creating the same indexes in the
+-- same commit; it never runs this file.
+--
+-- D1 bills index maintenance as rows written, so every index below cost
+-- ~1 billed write on every insert/update of its table while answering
+-- no query in the worker (verified by grepping every FROM/UPDATE/DELETE
+-- against each table):
+--
+-- 1. attempt_items is insert-only in the worker — nothing reads it.
+--    0055 dropped its two time indexes and kept scope_item as "the
+--    cohort/semester foreign-key check and the plausible per-item
+--    aggregate". The aggregate never arrived (question_item_stats is
+--    that table), and no code path deletes a cohort or semester, so
+--    the RESTRICT check the index would speed up is a manual-SQL-only
+--    operation that can afford one scan. A 40-item session drops from
+--    ~120 to ~80 billed rows for the item inserts alone.
+DROP INDEX IF EXISTS attempt_items_scope_item;
+--
+-- 2. pack_scores is only ever read by its full primary key
+--    (user, cohort, semester, pack) for the percentile route, and
+--    upserted by the same key. The scope/pack index answered no query
+--    and paid a billed write on every pack's first session per student.
+DROP INDEX IF EXISTS pack_scores_scope_pack;
+--
+-- 3. cards_due and cards_semester_due served a server-side due queue
+--    that does not exist: the worker reads cards by id (review ingest)
+--    and updates them in place; the due list is built on the client
+--    from sync, and push due counts come from the sync documents.
+--    due_at changes on every review, so both indexes paid on every
+--    card update — a 100-review flush drops ~200 billed rows.
+--    cards_cohort_source stays (the cohort foreign-key check, per
+--    0055), and card_reviews_card stays (the card cascade).
+DROP INDEX IF EXISTS cards_due;
+DROP INDEX IF EXISTS cards_semester_due;
