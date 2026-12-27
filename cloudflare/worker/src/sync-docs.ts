@@ -33,6 +33,21 @@ export const SYNC_KINDS = [
 
 export type SyncKind = (typeof SYNC_KINDS)[number];
 
+/** The kinds a sync pull named: absent is undefined (every kind, the
+ *  pull this route has always run), a comma list of known kinds is
+ *  honoured in order, and every other present spelling is null — the
+ *  caller refuses. Filtering unknowns out answered kinds=notez with
+ *  an empty document set (read as "no notes anywhere"), and an empty
+ *  kinds= widened to the full pull it asked to narrow. */
+export function parseRequestedSyncKinds(raw: string | null): SyncKind[] | null | undefined {
+  if (raw === null) return undefined;
+  const parts = raw.split(",").map((part) => part.trim());
+  const known = new Set<string>(SYNC_KINDS);
+  if (parts.some((part) => !known.has(part))) return null;
+  if (new Set(parts).size !== parts.length) return null;
+  return parts as SyncKind[];
+}
+
 /** Kinds retired from the sync protocol. Session-bound data (written drafts,
  *  qbank highlights) now rides inside the `sessions` records. Legacy per-kind
  *  rows are lazily deleted by the sync PUT handler so they stop counting

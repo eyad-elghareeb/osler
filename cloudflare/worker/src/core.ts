@@ -59,6 +59,18 @@ export function parseOptionalEnum<T extends string>(value: unknown, allowed: rea
  *  null — the caller refuses before writing. `=== "ar" ? "ar" : "en"`
  *  filed an Arabic pack as English answering ok, and the admin route
  *  stored the raw word, which no en/ar filter could ever find again. */
+/** A bounded integer query param, same contract: absent is undefined
+ *  (the caller keeps its default), a canonical in-range integer is
+ *  honoured, and every other present spelling is null — the caller
+ *  refuses. `parseInt(x) || 0` read since=garbage as a full replay,
+ *  and clamping read maxPages=9999 as the 400-page full parse; both
+ *  answered ok with a different (dearer) window than asked. */
+export function parseIntParam(value: string | null, min: number, max: number): number | null | undefined {
+  if (value === null) return undefined;
+  if (!/^(0|[1-9]\d*)$/.test(value)) return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed >= min && parsed <= max ? parsed : null;
+}
 export function parseContentLanguage(value: unknown): "en" | "ar" | null {
   if (value === undefined) return "en";
   return value === "en" || value === "ar" ? value : null;

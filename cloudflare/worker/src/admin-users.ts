@@ -43,6 +43,28 @@ const GOOGLE_EXISTS =
 const GOOGLE_NOT_EXISTS =
   "NOT EXISTS (SELECT 1 FROM auth_identities WHERE auth_identities.user_id = users.id AND provider = 'google')";
 
+const TRI_STATE_FIELDS = ["hasPassword", "hasGoogle", "hasEmail", "hasKey", "verified"] as const;
+
+/** Present-but-invalid list params, named for the 400: absent keeps
+ *  the unfiltered/newest default, but role=superadmin, hasPassword=yes
+ *  or sort=garbage used to drop their constraint and list everybody
+ *  answering ok — a triage list silently wider than asked. The
+ *  builder below stays total (it only ever receives validated
+ *  params from the route); this is the refusal half. */
+export function validateAdminUsersListParams(params: AdminUsersListParams): string | null {
+  if (params.role != null && !isRole(params.role.trim())) {
+    return "role must be student, content_admin or admin";
+  }
+  for (const field of TRI_STATE_FIELDS) {
+    const value = params[field];
+    if (value != null && value !== "1" && value !== "0") return `${field} must be 1 or 0`;
+  }
+  if (params.sort != null && !Object.hasOwn(SORT_ORDER, params.sort.trim())) {
+    return "sort must be newest, oldest, username, name or updated";
+  }
+  return null;
+}
+
 export function buildAdminUsersListQuery(params: AdminUsersListParams): AdminUsersListQuery {
   const conds: string[] = [];
   const binds: unknown[] = [];
