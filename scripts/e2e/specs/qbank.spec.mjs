@@ -1073,5 +1073,65 @@ export const qbankSpec = {
         throw new Error("the mid-exit reopen could not be measured");
       },
     },
+    {
+      // Engine colours are fills, not text: the pack-type badge labelled
+      // itself in the engine colour on its own tint — Written measured
+      // 2.03:1, Quiz 3.65:1. The label is foreground now; the tint and the
+      // icon chip keep the colour.
+      name: "pack type badges label in foreground, not engine colour",
+      covers: ["/qbank"],
+      route: "/qbank",
+      async run({ page, visit }) {
+        await visit(page, "/qbank", { timeout: 180_000 });
+        await page.waitForFunction(
+          () => [...document.querySelectorAll("span")].some((el) => /^(Quiz|Written|Mixed QBank|Question Bank)$/.test(el.textContent.trim())),
+          null,
+          { timeout: 60_000 },
+        );
+        const badges = await page.evaluate(() => {
+          const cv = document.createElement("canvas");
+          cv.width = cv.height = 1;
+          const cx = cv.getContext("2d", { willReadFrequently: true });
+          const rgb = (c) => {
+            cx.clearRect(0, 0, 1, 1);
+            cx.fillStyle = c;
+            cx.fillRect(0, 0, 1, 1);
+            const d = cx.getImageData(0, 0, 1, 1).data;
+            return [d[0], d[1], d[2], d[3] / 255];
+          };
+          const lum = ([r, g, b]) => {
+            const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+            return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+          };
+          return [...document.querySelectorAll("span")]
+            .filter((el) => /^(Quiz|Written|Mixed QBank|Question Bank)$/.test(el.textContent.trim()))
+            .map((el) => {
+              const style = getComputedStyle(el);
+              const fg = rgb(style.color);
+              // Composite the badge tint over the card behind it.
+              let bg = [255, 255, 255, 1];
+              let node = el;
+              const layers = [];
+              while (node && node !== document.documentElement) {
+                const c = rgb(getComputedStyle(node).backgroundColor);
+                if (c[3] > 0) layers.push(c);
+                if (c[3] >= 0.95) break;
+                node = node.parentElement;
+              }
+              for (const c of layers.reverse()) {
+                bg = [0, 1, 2].map((i) => c[i] * c[3] + bg[i] * (1 - c[3])).concat(1);
+              }
+              const ratio = (Math.max(lum(fg), lum(bg)) + 0.05) / (Math.min(lum(fg), lum(bg)) + 0.05);
+              return { text: el.textContent.trim(), ratio: Math.round(ratio * 100) / 100 };
+            });
+        });
+        if (!badges.length) throw new Error("no pack type badges on the hub");
+        const failing = badges.filter((b) => b.ratio < 4.5);
+        if (failing.length) {
+          throw new Error(`badge contrast below 4.5:1 — ${failing.map((b) => `${b.text} ${b.ratio}`).join(", ")}`);
+        }
+        return badges.map((b) => `${b.text} ${b.ratio}:1`).join(", ");
+      },
+    },
   ],
 };

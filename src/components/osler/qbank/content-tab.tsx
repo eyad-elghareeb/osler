@@ -240,9 +240,12 @@ export const PackCard = React.memo(function PackCard({
           <Icon className="size-5" />
         </div>
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          {/* The engine colour tints the badge and paints the icon chip; the
+              label itself stays foreground. Engine colours are fills, not
+              text: Written measured 2.03:1 on its own tint, Quiz 3.65:1. */}
           <span
-            className="text-2xs px-1.5 py-0.5 rounded font-semibold whitespace-nowrap"
-            style={{ backgroundColor: `color-mix(in oklch, ${meta.color} 12%, transparent)`, color: meta.color }}
+            className="text-2xs px-1.5 py-0.5 rounded font-semibold whitespace-nowrap text-foreground"
+            style={{ backgroundColor: `color-mix(in oklch, ${meta.color} 12%, transparent)` }}
           >
             {t(`engine.${node.type}` as any)}
           </span>
@@ -553,7 +556,7 @@ export function ContentTab({
           </button>
           <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
             <FolderGlyph name={folder.icon} className="size-3.5" style={{ color: meta.color }} />
-            <span style={{ color: meta.color }}>{t(`engine.${nodeType}` as any)}</span>
+            <span>{t(`engine.${nodeType}` as any)}</span>
           </div>
           <h2 className="text-2xl md:text-3xl font-bold tracking-tight mb-1">
             {folder.title}

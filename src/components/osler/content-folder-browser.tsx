@@ -384,33 +384,18 @@ function BrowserRow({
     );
   }
 
-  // role=button div, not <button>: Radix's Checkbox renders its own
-  // <button role=checkbox>, and a button nested in a button is invalid HTML
-  // — the hydration pass re-parents it (React #7419).
+  // Stretched title button, not a role=button row: Radix's Checkbox renders
+  // its own <button role=checkbox>, so a pressable row around it is nested
+  // interactive however it is spelled. The title button stretches over the
+  // row (the PackCard pattern) and the checkbox sits above it.
   return (
     <div
       ref={rowRef}
-      role="button"
-      tabIndex={0}
-      aria-pressed={selectable ? checked : undefined}
-      aria-disabled={!selectable || disabled}
-      onClick={() => !disabled && selectable && onToggle(node.uid)}
-      onKeyDown={(e) => {
-        // The Radix Checkbox owns Space/Enter when it has focus. Without this
-        // guard, keyboard activation bubbles here and toggles the same pack
-        // twice (onCheckedChange + this handler).
-        if (!selectable || disabled || e.target !== e.currentTarget) return;
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onToggle(node.uid);
-        }
-      }}
       className={cn(
-        "flex items-center gap-3 p-3 rounded-xl border transition-colors text-start",
+        "relative flex items-center gap-3 p-3 rounded-xl border transition-colors text-start",
         (!selectable || disabled) && "opacity-50 cursor-not-allowed",
         selectable && !disabled && "cursor-pointer active:bg-muted/60 active:border-primary/40",
         checked ? "border-primary bg-primary/5" : "border-border hover:border-primary/30",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         isRevealTarget && "ring-2 ring-primary/40",
       )}
     >
@@ -421,7 +406,17 @@ function BrowserRow({
         <NodeIcon className="size-4" />
       </div>
       <div className="min-w-0 flex-1">
-        <h3 className="break-words text-sm font-medium" title={node.title}>{node.title}</h3>
+        <h3 className="break-words text-sm font-medium" title={node.title}>
+          <button
+            type="button"
+            disabled={!selectable || disabled}
+            aria-pressed={selectable ? checked : undefined}
+            onClick={() => onToggle(node.uid)}
+            className="w-full break-words text-start after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring disabled:cursor-not-allowed"
+          >
+            {node.title}
+          </button>
+        </h3>
         <p className="text-2xs text-muted-foreground">{countLabel}</p>
         {leafNote}
       </div>
@@ -431,7 +426,7 @@ function BrowserRow({
           disabled={disabled}
           onCheckedChange={() => onToggle(node.uid)}
           onClick={(e) => e.stopPropagation()}
-          className="size-4 shrink-0"
+          className="relative z-10 size-4 shrink-0"
           aria-label={node.title}
         />
       )}
