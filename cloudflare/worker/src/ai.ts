@@ -207,6 +207,25 @@ async function readLegacyGeminiKey(env: any, userId: string): Promise<boolean> {
   return has;
 }
 
+/**
+ * Save the account Gemini settings in ONE statement and answer whether
+ * a key is stored afterwards. The route used to read the stored key
+ * first only to compute that boolean; the UPDATE now RETURNs it.
+ * A null storedKey keeps the existing key (COALESCE) — clearing is the
+ * DELETE endpoint's job — and an empty stored string still reads as
+ * no key, exactly as the old truthiness check did.
+ */
+export async function saveAccountGeminiSettings(
+  db: D1Database,
+  userId: string,
+  settings: { storedKey: string | null; model: string | null; maxWait: number | null; nowMs: number },
+): Promise<boolean> {
+  const row = await db.prepare(
+    "UPDATE users SET gemini_api_key = COALESCE(?, gemini_api_key), gemini_model = ?, gemini_max_wait = ?, updated_at = ? WHERE id = ? RETURNING (gemini_api_key IS NOT NULL AND gemini_api_key <> '') AS has_key",
+  ).bind(settings.storedKey, settings.model, settings.maxWait, settings.nowMs, userId).first<{ has_key: number }>();
+  return settings.storedKey != null || !!row?.has_key;
+}
+
 function aiBinding(env: any): Fetcher | null {
   // Named AI_SERVICE, not AI: `AI` is Cloudflare's own Workers AI binding
   // name, and an instance may legitimately want both.

@@ -80,6 +80,59 @@ export function pushCronGateOpen(env: PushEnv): boolean {
   return pushConfigured(env) && env.PUSH_CRON_ENABLED === "true";
 }
 
+export interface PushConfigState {
+  subscriptions: number;
+  preferences: {
+    contentEnabled: boolean;
+    reviewEnabled: boolean;
+    reminderTime: string | null;
+    timezone: string | null;
+  } | null;
+}
+
+/**
+ * The student's push state for GET /v1/push/config: preferences and the
+ * subscribed-device count in ONE statement (they were two sequential
+ * reads). A database missing one of the tables (pre-push migration)
+ * falls back to the two reads, each answering its own empty value, so
+ * a half-migrated instance keeps the half it has.
+ */
+export async function readPushConfigState(db: D1Database, userId: string): Promise<PushConfigState> {
+  try {
+    const row = await db.prepare(
+      `SELECT p.content_enabled, p.review_enabled, p.reminder_time, p.timezone,
+              (p.user_id IS NOT NULL) AS has_prefs,
+              (SELECT COUNT(*) FROM push_subscriptions WHERE user_id = ?) AS subscriptions
+         FROM (SELECT 1 AS one) LEFT JOIN push_preferences p ON p.user_id = ?`,
+    ).bind(userId, userId).first<any>();
+    return {
+      subscriptions: Number(row?.subscriptions ?? 0),
+      preferences: row?.has_prefs
+        ? {
+            contentEnabled: !!row.content_enabled,
+            reviewEnabled: !!row.review_enabled,
+            reminderTime: row.reminder_time ?? null,
+            timezone: row.timezone ?? null,
+          }
+        : null,
+    };
+  } catch {
+    const prefs = await db.prepare("SELECT content_enabled, review_enabled, reminder_time, timezone FROM push_preferences WHERE user_id = ?").bind(userId).first<any>().catch(() => null);
+    const subs = await db.prepare("SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ?").bind(userId).first<any>().catch(() => null);
+    return {
+      subscriptions: Number(subs?.n ?? 0),
+      preferences: prefs
+        ? {
+            contentEnabled: !!prefs.content_enabled,
+            reviewEnabled: !!prefs.review_enabled,
+            reminderTime: prefs.reminder_time ?? null,
+            timezone: prefs.timezone ?? null,
+          }
+        : null,
+    };
+  }
+}
+
 /**
  * The two preference flags off the wire, as stored 0/1 (null = absent,
  * keep the stored value — partial updates are the contract). A present
