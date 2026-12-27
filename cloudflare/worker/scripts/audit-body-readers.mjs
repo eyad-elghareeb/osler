@@ -329,11 +329,22 @@ for (const file of files) {
 // entry dispatches.
 {
   const rpc = readFileSync(new URL("../src/mcp/rpc.ts", import.meta.url), "utf8");
-  if (!/batchRefusals\(entries\)/.test(rpc)) {
+  if (!/batchRefusals\(ctx, entries\)/.test(rpc)) {
     failures.push("mcp/rpc.ts must validate the whole batch through batchRefusals before dispatch");
   }
   if (!/duplicate id/.test(rpc)) {
     failures.push("mcp/rpc.ts must refuse a batch whose entries repeat an id");
+  }
+  // Round 92: the preflight must also cover the refusals dispatch
+  // raises deterministically (unknown/out-of-scope tool or prompt,
+  // non-object arguments, unknown method), through the same helpers
+  // dispatch throws from — otherwise a batch ending in a typo still
+  // executes its earlier entries before the refusal is discovered.
+  if (!/dispatchRefusal\(ctx, entry/.test(rpc)) {
+    failures.push("mcp/rpc.ts batch preflight must include dispatchRefusal, not just the envelope");
+  }
+  if (!/checkToolCall\(ctx, req\.params\)/.test(rpc) || !/checkPromptGet\(ctx, req\.params\)/.test(rpc)) {
+    failures.push("mcp/rpc.ts dispatch must throw from the same checkToolCall/checkPromptGet the preflight reads");
   }
 }
 
