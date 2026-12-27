@@ -13,9 +13,12 @@
  * Arabic labels are shorter, so Arabic never showed it.
  *
  * `min-w-0` on both grid columns is what lets the column shrink to the
- * viewport and the segmented row scroll internally, as ScrollSegment was
- * designed to do. A source-level test is the right shape here: there is
- * no DOM harness in this repo, and the invariant is two class names.
+ * viewport. The segmented row itself used to scroll internally
+ * (ScrollSegment); a later UX/QC round found the scrolled-off options
+ * invisible behind a cut edge with no affordance, so the row wraps now
+ * (WrapSegment) and every option stays on screen. A source-level test is
+ * the right shape here: there is no DOM harness in this repo, and the
+ * invariant is two class names.
  */
 import { readFileSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
@@ -64,12 +67,13 @@ if (!/\bfixed inset-x-0 bottom-\[calc\(min\(env\(safe-area-inset-bottom/.test(sr
   );
 }
 
-// ScrollSegment stretches to the card when its labels fit and scrolls
-// only when they do not; without fullWidth the short controls (contents
-// detail, numbering) huddle at the inline start of a wide card.
-if (!/fullWidth\s*\n\s*className="min-w-max"/.test(src)) {
+// WrapSegment stretches to the card when its labels fit and wraps when
+// they do not; without fullWidth the short controls (contents detail,
+// numbering) huddle at the inline start of a wide card, and without
+// flex-wrap the long ones (grouping, answer key) overflow the card.
+if (!/fullWidth\s*\n\s*className="flex-wrap"/.test(src)) {
   failures.push(
-    "advanced-export.tsx ScrollSegment lost fullWidth — short segmented controls no longer fill their card",
+    "advanced-export.tsx WrapSegment lost fullWidth/flex-wrap — short segmented controls no longer fill their card, or long ones overflow it",
   );
 }
 

@@ -66,15 +66,17 @@ const STYLE_MODES = ["standard", "compact", "mcqnotes"] as const;
 const CHAPTER_SIZES = [10, 20, 50] as const;
 
 /**
- * A segmented control that scrolls horizontally instead of squeezing its
- * labels.
+ * A segmented control that wraps instead of squeezing or hiding its labels.
  *
  * `fullWidth` splits the row evenly between the options, which is right for
  * short labels ("A4", "Serif") and wrong for long ones: "Keep the pack's
- * own chapters" in half a phone's width overflows its own pill. This
- * variant sizes the control to its content and lets the row scroll.
+ * own chapters" in half a phone's width overflows its own pill. Sizing the
+ * control to its content and scrolling the row hid the last options behind
+ * a cut edge with no scroll affordance — on a phone the Grouping and
+ * Answer key rows showed one and a half options and nothing said the rest
+ * existed. Wrapping keeps every option visible at its natural width.
  */
-function ScrollSegment<T extends string>({
+function WrapSegment<T extends string>({
   label,
   value,
   onChange,
@@ -86,16 +88,14 @@ function ScrollSegment<T extends string>({
   options: Array<{ value: T; label: string }>;
 }) {
   return (
-    <div className="max-w-full overflow-x-auto pb-0.5 osler-scroll">
-      <SegmentedControl<T>
-        label={label}
-        value={value}
-        onChange={onChange}
-        options={options}
-        fullWidth
-        className="min-w-max"
-      />
-    </div>
+    <SegmentedControl<T>
+      label={label}
+      value={value}
+      onChange={onChange}
+      options={options}
+      fullWidth
+      className="flex-wrap"
+    />
   );
 }
 
@@ -506,7 +506,7 @@ export function AdvancedExport() {
               {includeToc && (
                 <div className="space-y-1">
                   <Label className="min-w-0 text-xs">{t("admin.export.options.tocDepth")}</Label>
-                  <ScrollSegment
+                  <WrapSegment
                     label={t("admin.export.options.tocDepth")}
                     value={tocDepth}
                     onChange={(v) => { haptic("selection"); setTocDepth(v); }}
@@ -520,7 +520,7 @@ export function AdvancedExport() {
 
               <div className="space-y-1">
                 <Label className="min-w-0 text-xs">{t("admin.export.options.chapters")}</Label>
-                <ScrollSegment
+                <WrapSegment
                   label={t("admin.export.options.chapters")}
                   value={chapterMode}
                   onChange={(v) => { haptic("selection"); setChapterMode(v); }}
@@ -551,7 +551,7 @@ export function AdvancedExport() {
 
               <div className="space-y-1">
                 <Label className="min-w-0 text-xs">{t("admin.export.options.numbering")}</Label>
-                <ScrollSegment
+                <WrapSegment
                   label={t("admin.export.options.numbering")}
                   value={numbering}
                   onChange={(v) => { haptic("selection"); setNumbering(v); }}
@@ -571,7 +571,7 @@ export function AdvancedExport() {
               <div className="space-y-3">
                 <div className="space-y-1">
                   <Label className="min-w-0 text-xs">{t("admin.export.options.answerPlacement")}</Label>
-                  <ScrollSegment
+                  <WrapSegment
                     label={t("pdf.answersMode")}
                     value={answersMode}
                     onChange={(v) => { haptic("selection"); setAnswersMode(v); }}
