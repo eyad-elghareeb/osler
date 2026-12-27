@@ -41,7 +41,7 @@ import { base64ToBytes, gunzipBytes } from "./sync-docs";
 import { baseKindOfRow, kindRowPredicate, kindRowsPredicate, splitSegmentKind } from "./sync-orchestrator";
 import { AeEvent, telemetryAnalyticsEnabled, writeAeEvents } from "./telemetry-ae";
 import { VitalRow, aggregateClsRoutes, aggregateMetrics, aggregateShiftSources } from "./web-vitals";
-import { readAdminAiKeyStats, readAdminAnalyticsDailyRollup, readQuestionChoiceStatsTotals } from "./admin-reads";
+import { readAdminAiKeyStats, readAdminAiTelemetry, readAdminAnalyticsDailyRollup, readCloudflareLimitsCore, readCloudflareLimitsTelemetry, readQuestionChoiceStatsTotals } from "./admin-reads";
 
 export const ANALYTICS_MAX_BATCH = 50;
 export const ANALYTICS_MAX_PATH_LEN = 255;
@@ -1416,26 +1416,23 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
         },
       });
     }
-    const [{ totalUsers, usersWithKey, models }, usageRow, sessionsRow, todayRow] = await Promise.all([
+    const [{ totalUsers, usersWithKey, models }, telemetry] = await Promise.all([
       // Key presence and model mix in one statement (efficiency 122).
       readAdminAiKeyStats(env.DB),
-      telemetryDb(env).prepare(
-        `SELECT COUNT(*) AS calls, COUNT(DISTINCT session_id) AS sessions
-         FROM analytics_events
-         WHERE event_type = 'api_call' AND metric_name = 'POST /v1/account/gemini/proxy' AND created_at >= ?`
-      ).bind(since).first<any>(),
-      // Range sessions: sum of per-day distinct tabs (analytics_day_stats,
-      // closed days) + today's live distinct - no raw range scan. Tolerates a
-      // pre-bootstrap isolate where the table does not exist yet.
-      telemetryDb(env).prepare(
-        "SELECT COALESCE(SUM(sessions), 0) AS n FROM analytics_day_stats WHERE day >= ? AND day < ?"
-      ).bind(utcDateString(since), utcDateString(now())).first<{ n: number }>().catch(() => ({ n: 0 })),
-      telemetryDb(env).prepare(
-        "SELECT COUNT(DISTINCT session_id) AS n FROM analytics_events WHERE created_at >= ?"
-      ).bind(Math.max(since, Date.parse(utcDateString(now())))).first<any>(),
+      // Proxy usage, closed-day sessions and today's live distinct
+      // sessions in one telemetry statement (efficiency 124); range
+      // sessions stay per-day distinct tabs + today's live distinct,
+      // no raw range scan, and a pre-bootstrap isolate without
+      // analytics_day_stats still degrades that half to zero.
+      readAdminAiTelemetry(telemetryDb(env), {
+        since,
+        sinceDay: utcDateString(since),
+        todayDay: utcDateString(now()),
+        todayStart: Math.max(since, Date.parse(utcDateString(now()))),
+      }),
     ]);
-    const activeSessions = (Number(sessionsRow?.n) || 0) + (Number(todayRow?.n) || 0);
-    const aiSessions = Number(usageRow?.sessions) || 0;
+    const activeSessions = telemetry.closedDaySessions + telemetry.todaySessions;
+    const aiSessions = telemetry.sessions;
     const payload = {
       range,
       keys: {
@@ -1445,7 +1442,7 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
       },
       models,
       usage: {
-        proxyCalls: Number(usageRow?.calls) || 0,
+        proxyCalls: telemetry.calls,
         aiSessions,
         activeSessions,
         aiSessionPct: activeSessions > 0 ? Math.round((aiSessions / activeSessions) * 1000) / 10 : 0,
@@ -1849,7 +1846,7 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
 
 /* ── Cloudflare Free Tier Analytics & Quota Limits ── */
   if (request.method === "GET" && path === "/v1/admin/analytics/cloudflare-limits") {
-    // 15 parallel COUNTs + a 5000-row scan + an R2 bucket walk per load, and
+    // Folded COUNTs + a 5000-row scan + an R2 bucket walk per load, and
     // the admin dashboard polls on a timer — share one compute per POP for
     // 60s. "Today" counters stay fresh enough at that cadence.
     const limitsHit = await matchCachedAdminJson(request, origin, log);
@@ -1865,58 +1862,47 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
     const timeToResetMs = Math.max(0, startOfTomorrow - t);
     const startOfMonth = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
 
-    // Run parallel queries across D1 tables
-    const [
-      dailyRollupRow,
-      analyticsTodayRow,
-      qstatsRow,
-      progressRow,
-      contentRow,
-      auditRow,
-      usersRow,
-      sessionsRow,
-      ticketsRow,
-      webhooksRow,
-      identitiesRow,
-      resetsRow,
-      verifiesRow,
-      apiPerfRows,
-    ] = await Promise.all([
-      // Telemetry counters without the old unbounded scan (COUNT(*) over the
-      // whole analytics_events table read ~750k rows per dashboard load).
-      // All-time / month-to-date / trailing-30d come from the tiny
-      // analytics_daily rollup (cron-finalized closed days); today is a
-      // 1-row point read of the ingest write-counter, which counts exactly
-      // the events accepted today. Bounded drift, self-correcting: the
-      // not-yet-finalized yesterday is missing from the rollup only between
-      // 00:00 and ~01:00 UTC, and the counter is keyed by ingest day rather
-      // than clamped-event day (identical except for events ingested just
-      // past midnight with a clamped-into-yesterday ts). All event types
-      // (incl. `ping` heartbeats) are counted, matching the old semantics.
-      // `day` is an ISO date string — bind ISO strings, not epoch ms.
-      telemetryDb(env).prepare(`SELECT
-          COALESCE(SUM(CASE WHEN day >= ? THEN events ELSE 0 END), 0) AS month_to_date,
-          COALESCE(SUM(CASE WHEN day >= ? THEN events ELSE 0 END), 0) AS last30
-        FROM analytics_daily WHERE day < ?`)
-        .bind(utcDateString(startOfMonth), utcDateString(startOfToday - 30 * 86_400_000), utcDateString(startOfToday))
-        .first<{ month_to_date: number; last30: number }>()
-        .catch(() => ({ month_to_date: 0, last30: 0 })),
-      telemetryDb(env).prepare("SELECT n FROM daily_counters WHERE name = 'analytics' AND day = ?").bind(utcDateString(startOfToday)).first<{ n: number }>().catch(() => ({ n: 0 })),
+    // The nine core counts are one statement and the telemetry
+    // rollup + today counter another (efficiency 124), beside the
+    // qstats totals, the sync progress totals and the api-latency
+    // sample on their own databases. Telemetry counters without the
+    // old unbounded scan (COUNT(*) over the whole analytics_events
+    // table read ~750k rows per dashboard load): all-time /
+    // month-to-date / trailing-30d come from the tiny
+    // analytics_daily rollup (cron-finalized closed days); today is
+    // a 1-row point read of the ingest write-counter, which counts
+    // exactly the events accepted today. Bounded drift,
+    // self-correcting: the not-yet-finalized yesterday is missing
+    // from the rollup only between 00:00 and ~01:00 UTC, and the
+    // counter is keyed by ingest day rather than clamped-event day
+    // (identical except for events ingested just past midnight with
+    // a clamped-into-yesterday ts). All event types (incl. `ping`
+    // heartbeats) are counted, matching the old semantics. `day` is
+    // an ISO date string — bind ISO strings, not epoch ms.
+    const [telemetryRow, qstatsRow, progressRow, core, apiPerfRows] = await Promise.all([
+      readCloudflareLimitsTelemetry(telemetryDb(env), {
+        monthStartDay: utcDateString(startOfMonth),
+        last30Day: utcDateString(startOfToday - 30 * 86_400_000),
+        todayDay: utcDateString(startOfToday),
+      }),
       // All-time and today in one statement (efficiency 122); the
       // zero fallback answers for both halves, as the two catches did.
       readQuestionChoiceStatsTotals(telemetryDb(env), startOfToday).catch(() => ({ total: 0, total_responses: 0, today: 0 })),
       syncDbProgressTotals(env),
-      env.DB.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'published' THEN 1 ELSE 0 END) AS published, SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) AS drafts FROM content_objects").first<{ total: number; published: number; drafts: number }>().catch(() => ({ total: 0, published: 0, drafts: 0 })),
-      env.DB.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS today FROM admin_audit").bind(startOfToday).first<{ total: number; today: number }>().catch(() => ({ total: 0, today: 0 })),
-      env.DB.prepare("SELECT COUNT(*) AS total FROM users").first<{ total: number }>().catch(() => ({ total: 0 })),
-      env.DB.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS today, SUM(CASE WHEN revoked_at IS NULL AND expires_at > ? THEN 1 ELSE 0 END) AS active FROM sessions").bind(startOfToday, t).first<{ total: number; today: number; active: number }>().catch(() => ({ total: 0, today: 0, active: 0 })),
-      env.DB.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open FROM support_tickets").first<{ total: number; open: number }>().catch(() => ({ total: 0, open: 0 })),
-      env.DB.prepare("SELECT COUNT(*) AS total FROM webhooks").first<{ total: number }>().catch(() => ({ total: 0 })),
-      env.DB.prepare("SELECT COUNT(*) AS total FROM auth_identities").first<{ total: number }>().catch(() => ({ total: 0 })),
-      env.DB.prepare("SELECT COUNT(*) AS total FROM password_reset_tokens").first<{ total: number }>().catch(() => ({ total: 0 })),
-      env.DB.prepare("SELECT COUNT(*) AS total FROM email_verify_tokens").first<{ total: number }>().catch(() => ({ total: 0 })),
+      readCloudflareLimitsCore(env.DB, startOfToday, t),
       telemetryDb(env).prepare("SELECT value FROM analytics_events WHERE event_type = 'api_call' AND value IS NOT NULL AND created_at >= ? ORDER BY value ASC LIMIT 5000").bind(startOfToday).all<{ value: number }>().catch(() => ({ results: [] })),
     ]);
+    const dailyRollupRow = telemetryRow;
+    const analyticsTodayRow = { n: telemetryRow.today };
+    const contentRow = core.content;
+    const auditRow = core.audit;
+    const usersRow = core.users;
+    const sessionsRow = core.sessions;
+    const ticketsRow = core.tickets;
+    const webhooksRow = core.webhooks;
+    const identitiesRow = core.identities;
+    const resetsRow = core.resets;
+    const verifiesRow = core.verifies;
 
     const analyticsToday = Number(analyticsTodayRow?.n) || 0;
     const analyticsThisMonth = (Number(dailyRollupRow?.month_to_date) || 0) + analyticsToday;

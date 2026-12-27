@@ -723,3 +723,211 @@ export async function readQuestionChoiceStatsTotals(
     today: Number(row?.today) || 0,
   };
 }
+
+export interface CloudflareLimitsCore {
+  content: { total: number; published: number; drafts: number };
+  audit: { total: number; today: number };
+  users: { total: number };
+  sessions: { total: number; today: number; active: number };
+  tickets: { total: number; open: number };
+  webhooks: { total: number };
+  identities: { total: number };
+  resets: { total: number };
+  verifies: { total: number };
+}
+
+/**
+ * The cloudflare-limits panel's nine core counts in one statement
+ * (was nine parallel COUNTs behind the 60s edge cache, on a panel
+ * the admin dashboard polls). Each table still scans once, as its
+ * own CTE built from the same aggregate SQL the separate reads
+ * used, so the rows read do not move — only the statements do
+ * (nine to one). A database missing one of the tables (an older
+ * instance without webhooks, say) falls back to the nine separate
+ * reads, each degrading to zero on its own exactly as before, so
+ * the counts that can answer still stand.
+ */
+export async function readCloudflareLimitsCore(
+  db: D1Database,
+  startOfToday: number,
+  t: number,
+): Promise<CloudflareLimitsCore> {
+  try {
+    const row = await db
+      .prepare(
+        `WITH content AS (
+           SELECT COUNT(*) AS total,
+                  SUM(CASE WHEN status = 'published' THEN 1 ELSE 0 END) AS published,
+                  SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) AS drafts
+             FROM content_objects),
+         audit AS (
+           SELECT COUNT(*) AS total,
+                  SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS today
+             FROM admin_audit),
+         people AS (SELECT COUNT(*) AS total FROM users),
+         sess AS (
+           SELECT COUNT(*) AS total,
+                  SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS today,
+                  SUM(CASE WHEN revoked_at IS NULL AND expires_at > ? THEN 1 ELSE 0 END) AS active
+             FROM sessions),
+         tickets AS (
+           SELECT COUNT(*) AS total,
+                  SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open
+             FROM support_tickets),
+         hooks AS (SELECT COUNT(*) AS total FROM webhooks),
+         identities AS (SELECT COUNT(*) AS total FROM auth_identities),
+         resets AS (SELECT COUNT(*) AS total FROM password_reset_tokens),
+         verifies AS (SELECT COUNT(*) AS total FROM email_verify_tokens)
+         SELECT content.total AS content_total, content.published, content.drafts,
+                audit.total AS audit_total, audit.today AS audit_today,
+                people.total AS users_total,
+                sess.total AS sessions_total, sess.today AS sessions_today,
+                sess.active AS sessions_active,
+                tickets.total AS tickets_total, tickets.open AS tickets_open,
+                hooks.total AS webhooks_total,
+                identities.total AS identities_total,
+                resets.total AS resets_total,
+                verifies.total AS verifies_total
+           FROM content, audit, people, sess, tickets, hooks, identities, resets, verifies`,
+      )
+      .bind(startOfToday, startOfToday, t)
+      .first<Record<string, number | null>>();
+    const n = (v: number | null | undefined) => Number(v) || 0;
+    return {
+      content: { total: n(row?.content_total), published: n(row?.published), drafts: n(row?.drafts) },
+      audit: { total: n(row?.audit_total), today: n(row?.audit_today) },
+      users: { total: n(row?.users_total) },
+      sessions: { total: n(row?.sessions_total), today: n(row?.sessions_today), active: n(row?.sessions_active) },
+      tickets: { total: n(row?.tickets_total), open: n(row?.tickets_open) },
+      webhooks: { total: n(row?.webhooks_total) },
+      identities: { total: n(row?.identities_total) },
+      resets: { total: n(row?.resets_total) },
+      verifies: { total: n(row?.verifies_total) },
+    };
+  } catch {
+    const [content, audit, users, sessions, tickets, webhooks, identities, resets, verifies] =
+      await Promise.all([
+        db.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'published' THEN 1 ELSE 0 END) AS published, SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) AS drafts FROM content_objects").first<{ total: number; published: number; drafts: number }>().catch(() => ({ total: 0, published: 0, drafts: 0 })),
+        db.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS today FROM admin_audit").bind(startOfToday).first<{ total: number; today: number }>().catch(() => ({ total: 0, today: 0 })),
+        db.prepare("SELECT COUNT(*) AS total FROM users").first<{ total: number }>().catch(() => ({ total: 0 })),
+        db.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS today, SUM(CASE WHEN revoked_at IS NULL AND expires_at > ? THEN 1 ELSE 0 END) AS active FROM sessions").bind(startOfToday, t).first<{ total: number; today: number; active: number }>().catch(() => ({ total: 0, today: 0, active: 0 })),
+        db.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open FROM support_tickets").first<{ total: number; open: number }>().catch(() => ({ total: 0, open: 0 })),
+        db.prepare("SELECT COUNT(*) AS total FROM webhooks").first<{ total: number }>().catch(() => ({ total: 0 })),
+        db.prepare("SELECT COUNT(*) AS total FROM auth_identities").first<{ total: number }>().catch(() => ({ total: 0 })),
+        db.prepare("SELECT COUNT(*) AS total FROM password_reset_tokens").first<{ total: number }>().catch(() => ({ total: 0 })),
+        db.prepare("SELECT COUNT(*) AS total FROM email_verify_tokens").first<{ total: number }>().catch(() => ({ total: 0 })),
+      ]);
+    const n = (v: number | null | undefined) => Number(v) || 0;
+    return {
+      content: { total: n(content?.total), published: n(content?.published), drafts: n(content?.drafts) },
+      audit: { total: n(audit?.total), today: n(audit?.today) },
+      users: { total: n(users?.total) },
+      sessions: { total: n(sessions?.total), today: n(sessions?.today), active: n(sessions?.active) },
+      tickets: { total: n(tickets?.total), open: n(tickets?.open) },
+      webhooks: { total: n(webhooks?.total) },
+      identities: { total: n(identities?.total) },
+      resets: { total: n(resets?.total) },
+      verifies: { total: n(verifies?.total) },
+    };
+  }
+}
+
+/**
+ * The cloudflare-limits panel's telemetry counters in one statement
+ * (was the analytics_daily rollup plus today's ingest counter in
+ * parallel). The rollup aggregate always answers one row, so
+ * today's counter rides a LEFT JOIN and a day with no counter row
+ * still reads zero. Either table missing falls back to the two
+ * separate reads, each degrading to zero on its own as before.
+ * Days are ISO date strings.
+ */
+export async function readCloudflareLimitsTelemetry(
+  db: D1Database,
+  days: { monthStartDay: string; last30Day: string; todayDay: string },
+): Promise<{ month_to_date: number; last30: number; today: number }> {
+  const rollupSql = `SELECT
+          COALESCE(SUM(CASE WHEN day >= ? THEN events ELSE 0 END), 0) AS month_to_date,
+          COALESCE(SUM(CASE WHEN day >= ? THEN events ELSE 0 END), 0) AS last30
+        FROM analytics_daily WHERE day < ?`;
+  try {
+    const row = await db
+      .prepare(
+        `WITH rollup AS (${rollupSql}),
+              today AS (SELECT n FROM daily_counters WHERE name = 'analytics' AND day = ?)
+         SELECT rollup.month_to_date, rollup.last30, today.n AS today
+           FROM rollup LEFT JOIN today ON 1 = 1`,
+      )
+      .bind(days.monthStartDay, days.last30Day, days.todayDay, days.todayDay)
+      .first<{ month_to_date: number; last30: number; today: number | null }>();
+    return {
+      month_to_date: Number(row?.month_to_date) || 0,
+      last30: Number(row?.last30) || 0,
+      today: Number(row?.today) || 0,
+    };
+  } catch {
+    const [rollup, today] = await Promise.all([
+      db.prepare(rollupSql)
+        .bind(days.monthStartDay, days.last30Day, days.todayDay)
+        .first<{ month_to_date: number; last30: number }>()
+        .catch(() => ({ month_to_date: 0, last30: 0 })),
+      db.prepare("SELECT n FROM daily_counters WHERE name = 'analytics' AND day = ?")
+        .bind(days.todayDay).first<{ n: number }>().catch(() => ({ n: 0 })),
+    ]);
+    return {
+      month_to_date: Number(rollup?.month_to_date) || 0,
+      last30: Number(rollup?.last30) || 0,
+      today: Number(today?.n) || 0,
+    };
+  }
+}
+
+/**
+ * The AI-adoption panel's telemetry half in one statement (was the
+ * proxy usage, the closed-day session sum and today's live distinct
+ * sessions as three parallel reads). Each aggregate still scans
+ * once, as its own CTE. A missing analytics_day_stats (pre-bootstrap
+ * isolate) falls back to the three separate reads, where only the
+ * session sum degrades to zero and a usage/today failure still
+ * throws, exactly as the separate reads behaved.
+ */
+export async function readAdminAiTelemetry(
+  db: D1Database,
+  opts: { since: number; sinceDay: string; todayDay: string; todayStart: number },
+): Promise<{ calls: number; sessions: number; closedDaySessions: number; todaySessions: number }> {
+  const usageSql = `SELECT COUNT(*) AS calls, COUNT(DISTINCT session_id) AS sessions
+         FROM analytics_events
+         WHERE event_type = 'api_call' AND metric_name = 'POST /v1/account/gemini/proxy' AND created_at >= ?`;
+  const closedSql = "SELECT COALESCE(SUM(sessions), 0) AS n FROM analytics_day_stats WHERE day >= ? AND day < ?";
+  const todaySql = "SELECT COUNT(DISTINCT session_id) AS n FROM analytics_events WHERE created_at >= ?";
+  try {
+    const row = await db
+      .prepare(
+        `WITH usage AS (${usageSql}),
+              closed AS (${closedSql}),
+              today AS (${todaySql})
+         SELECT usage.calls, usage.sessions,
+                closed.n AS closed_sessions, today.n AS today_sessions
+           FROM usage, closed, today`,
+      )
+      .bind(opts.since, opts.sinceDay, opts.todayDay, opts.todayStart)
+      .first<{ calls: number; sessions: number; closed_sessions: number; today_sessions: number }>();
+    return {
+      calls: Number(row?.calls) || 0,
+      sessions: Number(row?.sessions) || 0,
+      closedDaySessions: Number(row?.closed_sessions) || 0,
+      todaySessions: Number(row?.today_sessions) || 0,
+    };
+  } catch {
+    const [usage, closed, today] = await Promise.all([
+      db.prepare(usageSql).bind(opts.since).first<{ calls: number; sessions: number }>(),
+      db.prepare(closedSql).bind(opts.sinceDay, opts.todayDay).first<{ n: number }>().catch(() => ({ n: 0 })),
+      db.prepare(todaySql).bind(opts.todayStart).first<{ n: number }>(),
+    ]);
+    return {
+      calls: Number(usage?.calls) || 0,
+      sessions: Number(usage?.sessions) || 0,
+      closedDaySessions: Number(closed?.n) || 0,
+      todaySessions: Number(today?.n) || 0,
+    };
+  }
+}
