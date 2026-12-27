@@ -482,6 +482,53 @@ async function loadStems(db: D1Database, table: string): Promise<AnalysisQuestio
  * `remaining` is 0; a closed tab costs nothing because every question the run
  * looked at is already recorded.
  */
+/**
+ * Record one question's findings and its check row in a single batch.
+ *
+ * The per-finding form sent one sequential INSERT per flag plus the check
+ * insert, so a 20-question step with a few findings each spent 60-100
+ * statements between model calls. Findings now ride multi-row upserts
+ * (11 rows x 9 binds under D1's 100-bind ceiling) in one batch with the
+ * check row: two statements for a typical question, and the question is
+ * recorded whole or not at all — a failure mid-question no longer leaves
+ * flags landed with no check row, so the resume point and the flags can
+ * never disagree about whether the question was paid for.
+ *
+ * Duplicate codes within one question (two duplicate-option pairs, an
+ * empty explanation beside no options) collapse last-wins before the
+ * upsert: that is the row the sequential form ended with, and a multi-row
+ * ON CONFLICT cannot affect the same row twice in one statement.
+ *
+ * Exported for the statement-count test.
+ */
+export async function persistAnalysisFindings(
+  db: D1Database,
+  runId: string,
+  questionId: string,
+  findings: CheckFinding[],
+  checkedAt: number,
+): Promise<void> {
+  const byCode = new Map<string, CheckFinding>();
+  for (const f of findings) byCode.set(f.code, f);
+  const rows = [...byCode.values()];
+  const statements: D1PreparedStatement[] = [];
+  for (let i = 0; i < rows.length; i += 11) {
+    const chunk = rows.slice(i, i + 11);
+    const binds: unknown[] = [];
+    for (const f of chunk) {
+      binds.push(runId, questionId, f.code, f.probability ?? null, f.margin ?? null, f.reason, f.payload ? JSON.stringify(f.payload) : null, checkedAt, checkedAt);
+    }
+    statements.push(db.prepare(
+      `INSERT INTO qbank_analysis_flags (run_id, question_id, code, probability, margin, reason, payload, status, created_at, updated_at)
+       VALUES ${chunk.map(() => "(?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)").join(", ")}
+       ON CONFLICT(run_id, question_id, code) DO UPDATE SET probability = excluded.probability, margin = excluded.margin, reason = excluded.reason, payload = excluded.payload, updated_at = excluded.updated_at`,
+    ).bind(...binds));
+  }
+  statements.push(db.prepare("INSERT OR IGNORE INTO qbank_analysis_checks (run_id, question_id, tokens, created_at) VALUES (?, ?, ?, ?)")
+    .bind(runId, questionId, Math.round(TOKENS_PER_ITEM), checkedAt));
+  await db.batch(statements);
+}
+
 async function step(ctx: AnalysisCtx, runId: string): Promise<Response> {
   const { env, json, origin, log, now } = ctx;
   // Scoped like every other run route: this one spends the admin's own model
@@ -608,19 +655,8 @@ async function step(ctx: AnalysisCtx, runId: string): Promise<Response> {
     }
 
     const findings = [...deterministicChecks(q, stems.filter((s) => filingGroup(s) === filingGroup(q))), ...judgeAnswers(answers, q)];
-    for (const f of findings) {
-      await env.DB.prepare(
-        `INSERT INTO qbank_analysis_flags (run_id, question_id, code, probability, margin, reason, payload, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)
-         ON CONFLICT(run_id, question_id, code) DO UPDATE SET probability = excluded.probability, margin = excluded.margin, reason = excluded.reason, payload = excluded.payload, updated_at = excluded.updated_at`,
-      )
-        .bind(runId, q.id, f.code, f.probability ?? null, f.margin ?? null, f.reason, f.payload ? JSON.stringify(f.payload) : null, checkedAt, checkedAt)
-        .run();
-      added++;
-    }
-    await env.DB.prepare("INSERT OR IGNORE INTO qbank_analysis_checks (run_id, question_id, tokens, created_at) VALUES (?, ?, ?, ?)")
-      .bind(runId, q.id, Math.round(TOKENS_PER_ITEM), checkedAt)
-      .run();
+    await persistAnalysisFindings(env.DB, runId, q.id, findings, checkedAt);
+    added += findings.length;
     processed += 1;
   }
 
