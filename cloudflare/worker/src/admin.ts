@@ -1198,7 +1198,8 @@ function parseAuditDetail(raw: unknown): unknown {
     if (request.method === "GET" && path === "/v1/admin/tickets") {
       const page = clampInt(url.searchParams.get("page"), 1, 100000);
       const statusParam = url.searchParams.get("status") || "";
-      if (statusParam && statusParam !== "active" && statusParam !== "all" && !TICKET_STATUSES.has(statusParam)) {
+      // Absent is every ticket; status= used to widen to that same list.
+      if (url.searchParams.get("status") !== null && statusParam !== "active" && statusParam !== "all" && !TICKET_STATUSES.has(statusParam)) {
         return json({ error: "status must be active, open, in_progress, resolved or all" }, 400, origin, log);
       }
       const limit = clampPageSize(url.searchParams.get("limit"), 25);
@@ -2062,7 +2063,11 @@ function parseAuditDetail(raw: unknown): unknown {
       const scope = parseOptionalEnum(url.searchParams.get("scope") ?? undefined, ["content-files", "content-staging", "content"] as const);
       if (scope === null) return json({ error: 'scope must be "content-files", "content-staging" or "content"' }, 400, origin, log);
       if (category.includes("..") || category.includes("\\")) return json({ error: "Invalid prefix" }, 400, origin, log);
-      const listed = await env.CONTENT.list({ prefix: (scope ?? "content-files") + "/" + category, limit: 1000, cursor: url.searchParams.get("cursor") || undefined });
+      // A present-but-blank cursor used to restart at the first page
+      // answering ok, so a walk that lost its cursor looped silently.
+      const r2Cursor = url.searchParams.get("cursor");
+      if (r2Cursor !== null && !r2Cursor) return json({ error: "cursor must be a listing cursor or be omitted" }, 400, origin, log);
+      const listed = await env.CONTENT.list({ prefix: (scope ?? "content-files") + "/" + category, limit: 1000, cursor: r2Cursor || undefined });
       return json({ items: (listed.objects || []).map((o: any) => ({ key: o.key, size: o.size, uploaded: o.uploaded?.toISOString?.() ?? null })), cursor: listed.truncated ? listed.cursor : null }, 200, origin, log);
     }
     if (request.method === "DELETE" && path === "/v1/admin/content/r2-key") {
@@ -3276,7 +3281,9 @@ function parseAuditDetail(raw: unknown): unknown {
       return json({ items: rows.results || [] }, 200, origin, log);
     }
     if (request.method === "GET" && path === "/v1/admin/content") {
-      const status = url.searchParams.get("status") || "published";
+      // Absent is published; status= refuses in the enum check below
+      // instead of listing published answering ok.
+      const status = url.searchParams.get("status") ?? "published";
       const q = (url.searchParams.get("q") || "").trim();
       const page = clampInt(url.searchParams.get("page"), 1, 100000);
       const limit = clampInt(url.searchParams.get("limit"), 50, 100);
@@ -3307,7 +3314,10 @@ function parseAuditDetail(raw: unknown): unknown {
       const cohort = actor.filterFor("co.cohort_id", url.searchParams.get("cohort"), cohortOf(env));
       if (!cohort.ok) return forbidden();
       if (cohort.clause) { where.push(cohort.clause.replace(/^ AND /, "")); params.push(...cohort.params); }
-      const semesterParam = (url.searchParams.get("semester") || "").trim().toLowerCase();
+      // Absent is every semester; semester= must not widen to it.
+      const semesterRaw = url.searchParams.get("semester");
+      if (semesterRaw !== null && !semesterRaw.trim()) return json({ error: "semester must name a semester or be omitted" }, 400, origin, log);
+      const semesterParam = (semesterRaw || "").trim().toLowerCase();
       if (semesterParam === "batch") where.push("co.semester_id IS NULL");
       else if (semesterParam) { where.push("co.semester_id = ?"); params.push(semesterParam); }
       const whereSql = where.length ? " WHERE " + where.join(" AND ") : "";

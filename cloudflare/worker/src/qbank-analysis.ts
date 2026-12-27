@@ -764,6 +764,12 @@ export async function handleQbankAnalysisRoutes(ctx: AnalysisCtx): Promise<Respo
     if (status === null) return json({ error: "status must be open, agreed or ignored" }, 400, origin, log);
     const limit = clampInt(ctx.url.searchParams.get("limit"), 50, 200);
     const cursor = ctx.url.searchParams.get("cursor");
+    // Absent is the first page; a present-but-blank cursor used to
+    // restart there answering ok, and "qid:" widened past the named
+    // flag to every code on that question.
+    if (cursor !== null && (!cursor || cursor.startsWith(":") || cursor.endsWith(":"))) {
+      return json({ error: "cursor must be a flags cursor or be omitted" }, 400, origin, log);
+    }
     const where: string[] = ["run_id = ?"];
     const binds: unknown[] = [run.id];
     if (cls) {

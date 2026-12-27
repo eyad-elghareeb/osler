@@ -959,6 +959,11 @@ async function questions(ctx: QuestionBankCtx, id: string, questionId: string | 
     const limit = clampInt(ctx.url.searchParams.get("limit"), 25, 100);
     const q = (ctx.url.searchParams.get("q") ?? "").trim();
     const status = (ctx.url.searchParams.get("status") ?? "").trim();
+    // Absent is every status; status= used to drop the filter and list
+    // every question answering ok.
+    if (ctx.url.searchParams.get("status") !== null && !status) {
+      return ctx.json({ error: `status must be ${QUESTION_BANK_STATUSES.join(", ")}` }, 400, ctx.origin, ctx.log);
+    }
     const where: string[] = [];
     const binds: unknown[] = [];
     if (q) {
@@ -1359,6 +1364,11 @@ async function studentQuestions(ctx: QuestionBankCtx, id: string): Promise<Respo
     return ctx.json({ error: "Too many filters — at most 100 chapter and 100 tag filters", code: "too_many_filters" }, 400, ctx.origin, ctx.log);
   }
   const difficulty = ctx.url.searchParams.get("difficulty");
+  // Absent is every difficulty; difficulty= used to drop the filter and
+  // build the custom test from all difficulties answering ok.
+  if (difficulty !== null && !difficulty.trim()) {
+    return ctx.json({ error: "difficulty must name a difficulty or be omitted", code: "invalid_difficulty" }, 400, ctx.origin, ctx.log);
+  }
   // Absent is sequential; order=randm used to serve sequential
   // questions answering ok, a custom test in an order nobody picked.
   const order = parseOptionalEnum(ctx.url.searchParams.get("order") ?? undefined, ["sequential", "random"] as const);
