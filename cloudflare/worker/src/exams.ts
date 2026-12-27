@@ -896,18 +896,29 @@ function folderNameOf(body: any): string | null {
   return name.length === 0 || name.length > EXAM_FOLDER_NAME_MAX ? null : name;
 }
 
-/** 1-based nesting depth of a folder (0 when no id given). Parents are
- *  walked id-by-id; folder levels are single digits, so this stays O(depth). */
-async function folderDepth(db: D1Database, id: string | null): Promise<number> {
-  let depth = 0;
-  let cursor: string | null = id;
-  while (cursor != null) {
-    depth += 1;
-    if (depth > EXAM_FOLDER_MAX_DEPTH + 1) return depth; // bail out: cycle in data
-    const row = await db.prepare("SELECT parent_id FROM exam_folders WHERE id = ?").bind(cursor).first<any>();
-    cursor = row?.parent_id == null ? null : String(row.parent_id);
-  }
-  return depth;
+/** 1-based nesting depth of a folder (0 when no id given).
+ *
+ *  One recursive statement, not a parent-by-parent walk: a folder at
+ *  the depth cap cost five sequential point reads on every create and
+ *  move. The walk's answers are kept exactly, including the odd ones:
+ *  a missing folder counts as one level, a missing parent counts as
+ *  the level above its child, and a cycle (or a legacy chain past the
+ *  cap) bails at EXAM_FOLDER_MAX_DEPTH + 2 instead of recursing.
+ *
+ *  Exported for the statement-count test. */
+export async function folderDepth(db: D1Database, id: string | null): Promise<number> {
+  if (id == null) return 0;
+  const row = await db.prepare(
+    `WITH RECURSIVE walk(id, depth) AS (
+       SELECT ?, 1
+       UNION ALL
+       SELECT f.parent_id, w.depth + 1
+         FROM walk w JOIN exam_folders f ON f.id = w.id
+        WHERE f.parent_id IS NOT NULL AND w.depth <= ?
+     )
+     SELECT MAX(depth) AS depth FROM walk`,
+  ).bind(id, EXAM_FOLDER_MAX_DEPTH + 1).first<any>();
+  return Number(row?.depth ?? 1);
 }
 
 /** Ids of a folder + every descendant (folder tables are tiny; walk in JS). */
@@ -1310,6 +1321,41 @@ async function getExam(ctx: ExamRouteCtx, examId: string): Promise<any | null> {
     .prepare("SELECT e.*, f.name AS folder_name FROM exams e LEFT JOIN exam_folders f ON f.id = e.folder_id WHERE e.id = ?")
     .bind(examId)
     .first<any>();
+}
+
+/**
+ * The start route's two reads in one statement: the running attempt to
+ * resume (if any) and how many attempts already count against the cap.
+ * They were two sequential reads on the hall-full path — every student
+ * in the room pressing Start at once paid both — and the count is a
+ * scalar over the same (exam, user) rows the active lookup indexes.
+ * Abandoned attempts never counted and still do not; a second
+ * in-progress row (the unique index normally forbids it) still resumes
+ * the latest, as the ORDER BY ... LIMIT 1 read did.
+ *
+ * Exported for the statement-count test.
+ */
+export async function readExamStartState(
+  db: D1Database,
+  examId: string,
+  userId: string,
+): Promise<{ active: any | null; priorCount: number }> {
+  const row = await db.prepare(
+    `SELECT a.*,
+            (SELECT COUNT(*) FROM exam_attempts
+              WHERE exam_id = ? AND user_id = ? AND status != 'abandoned') AS prior_count
+       FROM (SELECT 1 AS one)
+       LEFT JOIN exam_attempts a
+         ON a.exam_id = ? AND a.user_id = ? AND a.status = 'in_progress'
+      ORDER BY a.started_at DESC
+      LIMIT 1`,
+  ).bind(examId, userId, examId, userId).first<any>();
+  if (!row) return { active: null, priorCount: 0 };
+  const { prior_count, ...active } = row;
+  return {
+    active: active.id == null ? null : active,
+    priorCount: Number(prior_count ?? 0),
+  };
 }
 
 async function getContentObject(ctx: ExamRouteCtx, contentId: string): Promise<any | null> {
@@ -1744,14 +1790,20 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     // RESUME first: closing the exam (or the window) must never strand an
     // attempt that is already in flight — the deadline still governs it, and
     // the sweep grades whatever was autosaved when it passes.
-    const active = await examDb(env).prepare(
-      "SELECT * FROM exam_attempts WHERE exam_id = ? AND user_id = ? AND status = 'in_progress' ORDER BY started_at DESC LIMIT 1"
-    ).bind(exam.id, session.user.id).first<any>();
+    const startState = await readExamStartState(examDb(env), exam.id, session.user.id);
+    const active = startState.active;
+    let priorCount = startState.priorCount;
     if (active) {
       // A stale in-progress attempt past its deadline is graded by the sweep;
       // starting again must not strand it.
       if (Number(active.deadline_at) + SUBMIT_GRACE_MS < t) {
         await finalizeAttemptFromProgress(ctx, exam, active, true);
+        // The folded count predates the finalize; on this rare path the
+        // cap below still decides on a count read after it settled, as
+        // the separate count query used to.
+        priorCount = Number((await examDb(env).prepare(
+          "SELECT COUNT(*) AS n FROM exam_attempts WHERE exam_id = ? AND user_id = ? AND status != 'abandoned'"
+        ).bind(exam.id, session.user.id).first<any>())?.n ?? 0);
       } else {
         return json(await attemptStartPayload(ctx, exam, obj, pack, active), 200, origin, log);
       }
@@ -1762,10 +1814,6 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     if (exam.available_from != null && t < Number(exam.available_from)) return json({ error: "This exam has not opened yet", code: "exam_not_open" }, 403, origin, log);
     if (exam.available_until != null && t > Number(exam.available_until)) return json({ error: "This exam window has closed", code: "exam_window_closed" }, 403, origin, log);
 
-    const prior = await examDb(env).prepare(
-      "SELECT COUNT(*) AS n FROM exam_attempts WHERE exam_id = ? AND user_id = ? AND status != 'abandoned'"
-    ).bind(exam.id, session.user.id).first<any>();
-    const priorCount = Number(prior?.n ?? 0);
     if (exam.attempts_policy === "single" && priorCount > 0) {
       return json({ error: "This exam allows only one attempt", code: "single_attempt_used" }, 403, origin, log);
     }
@@ -1821,14 +1869,10 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
         // The guard refused: the world changed between the checks above and
         // this write. Answer with whichever refusal is now true — a running
         // attempt to resume, else the precise 403.
-        const raced = await examDb(env).prepare(
-          "SELECT * FROM exam_attempts WHERE exam_id = ? AND user_id = ? AND status = 'in_progress' ORDER BY started_at DESC LIMIT 1"
-        ).bind(exam.id, session.user.id).first<any>();
-        if (raced) return json(await attemptStartPayload(ctx, exam, obj, pack, raced), 200, origin, log);
+        const racedState = await readExamStartState(examDb(env), exam.id, session.user.id);
+        if (racedState.active) return json(await attemptStartPayload(ctx, exam, obj, pack, racedState.active), 200, origin, log);
         const fresh = await getExam(ctx, exam.id);
-        const nowCount = Number((await examDb(env).prepare(
-          "SELECT COUNT(*) AS n FROM exam_attempts WHERE exam_id = ? AND user_id = ? AND status != 'abandoned'"
-        ).bind(exam.id, session.user.id).first<any>())?.n ?? 0);
+        const nowCount = racedState.priorCount;
         if (fresh?.attempts_policy === "single" && nowCount > 0) {
           return json({ error: "This exam allows only one attempt", code: "single_attempt_used" }, 403, origin, log);
         }
