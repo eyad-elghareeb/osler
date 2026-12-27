@@ -400,6 +400,13 @@ function bodyDiff(
   }
 }
 
+/** Segments the tool itself refuses (see parsePointer in mcp/tools.ts): they
+ *  reach a prototype, not the document. The simulation mirrors that refusal —
+ *  previewing a proposal must never be the write that pollutes
+ *  Object.prototype for the isolate, and an inherited name must read as
+ *  absent, not as the prototype's own member. */
+const FORBIDDEN_POINTER_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
+
 /** RFC 6901 pointer lookup that reports absence instead of throwing. */
 function pointerValue(root: unknown, pointer: string): { found: boolean; value?: unknown } {
   if (pointer === "") return { found: true, value: root };
@@ -407,12 +414,13 @@ function pointerValue(root: unknown, pointer: string): { found: boolean; value?:
   let current: unknown = root;
   for (const raw of pointer.slice(1).split("/")) {
     const segment = raw.replace(/~1/g, "/").replace(/~0/g, "~");
+    if (FORBIDDEN_POINTER_SEGMENTS.has(segment)) return { found: false };
     if (Array.isArray(current)) {
       if (segment === "-") return { found: false };
       const index = Number(segment);
       if (!Number.isInteger(index) || index < 0 || index >= current.length) return { found: false };
       current = current[index];
-    } else if (isRecord(current) && segment in current) {
+    } else if (isRecord(current) && Object.hasOwn(current, segment)) {
       current = current[segment];
     } else {
       return { found: false };
@@ -432,13 +440,14 @@ function applyPointerOp(root: unknown, op: Record<string, unknown>): void {
     .slice(1)
     .split("/")
     .map((segment) => segment.replace(/~1/g, "/").replace(/~0/g, "~"));
+  if (segments.some((segment) => FORBIDDEN_POINTER_SEGMENTS.has(segment))) return;
   let parent: unknown = root;
   for (const segment of segments.slice(0, -1)) {
     if (Array.isArray(parent)) {
       const index = Number(segment);
       if (!Number.isInteger(index) || index < 0 || index >= parent.length) return;
       parent = parent[index];
-    } else if (isRecord(parent) && segment in parent) {
+    } else if (isRecord(parent) && Object.hasOwn(parent, segment)) {
       parent = parent[segment];
     } else {
       return;
@@ -456,7 +465,7 @@ function applyPointerOp(root: unknown, op: Record<string, unknown>): void {
     else if (op.op === "remove" && index < parent.length) parent.splice(index, 1);
   } else if (isRecord(parent)) {
     if (op.op === "set") parent[last] = op.value;
-    else if (op.op === "remove") delete parent[last];
+    else if (op.op === "remove" && Object.hasOwn(parent, last)) delete parent[last];
   }
 }
 

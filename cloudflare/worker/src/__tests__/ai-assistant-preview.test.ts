@@ -609,6 +609,44 @@ describe("review fixes: the preview must not mislead", () => {
     expect(removes[1]).toMatchObject({ before: "First title", after: null });
   });
 
+  it("a polluting patch pointer cannot reach Object.prototype through the simulation", async () => {
+    try {
+      const { preview: built } = await preview(
+        "patch_draft_body",
+        {
+          id: "pack-1",
+          expectedUpdatedAt: 1,
+          ops: [
+            { op: "set", pointer: "/__proto__/oslerPreviewPolluted", value: "yes" },
+            { op: "set", pointer: "/constructor/prototype/oslerPreviewPolluted", value: "yes" },
+            { op: "set", pointer: "/__proto__", value: { oslerPreviewPolluted: "yes" } },
+            { op: "remove", pointer: "/__proto__" },
+            // The simulation must still be usable for the honest op after.
+            { op: "set", pointer: "/title", value: "New title" },
+            { op: "set", pointer: "/toString", value: "own field now" },
+          ],
+        },
+        {
+          get_object_diff: {
+            title: "Cardiology",
+            status: "draft",
+            draft: JSON.stringify({ title: "Old title", questions: [] }),
+            truncated: { draft: false },
+          },
+        },
+      );
+      expect(({} as any).oslerPreviewPolluted).toBeUndefined();
+      expect(Object.hasOwn(Object.prototype, "oslerPreviewPolluted")).toBe(false);
+      // Inherited names read as absent on the before side, never as the
+      // prototype's own members.
+      expect(change(built, "draftBody/__proto__")?.before).toBeNull();
+      expect(change(built, "draftBody/toString")).toMatchObject({ before: null, after: "own field now" });
+      expect(change(built, "draftBody/title")).toMatchObject({ before: "Old title", after: "New title" });
+    } finally {
+      delete (Object.prototype as any).oslerPreviewPolluted;
+    }
+  });
+
   it("hides the wider credential shapes, at any depth, without hiding identities", async () => {
     let deep: Record<string, unknown> = { apiKey: "deep-secret-value" };
     for (let level = 0; level < 10; level += 1) deep = { [`level${level}`]: deep };

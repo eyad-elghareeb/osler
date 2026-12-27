@@ -1145,6 +1145,18 @@ function applyBodyOps(
   return { finalBody, details };
 }
 
+/** Segments that can reach a prototype instead of the document. A pointer is
+ *  caller-controlled and the body it walks is a plain JSON.parse result, so
+ *  `/__proto__/x` or `/constructor/prototype/x` would otherwise write onto
+ *  Object.prototype for the whole isolate — and even a bare set of
+ *  `/__proto__` silently swaps the parsed object's prototype instead of
+ *  storing a field, so the edit would vanish from the serialization. The
+ *  names are refused outright, own field or not: content that truly carries
+ *  one is edited with replace ops or a whole-body write. Every other
+ *  inherited name (`toString`, `hasOwnProperty`, …) stays usable as the
+ *  file's own field — the walk below resolves own properties only. */
+const FORBIDDEN_POINTER_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
+
 function parsePointer(pointer: unknown): string[] {
   if (typeof pointer !== "string" || !pointer.startsWith("/") || pointer.length > 4096) {
     throw new ToolError("pointer must be a '/'-separated path like /questions/3/explanation");
@@ -1155,6 +1167,8 @@ function parsePointer(pointer: unknown): string[] {
     .map((s) => s.replace(/~1/g, "/").replace(/~0/g, "~"));
   if (segments.length > MAX_POINTER_DEPTH) throw new ToolError("pointer is too deep");
   if (segments.some((s) => s === "")) throw new ToolError("pointer contains an empty segment");
+  const forbidden = segments.find((s) => FORBIDDEN_POINTER_SEGMENTS.has(s));
+  if (forbidden !== undefined) throw new ToolError(`pointer segment "${forbidden}" is not allowed`);
   return segments;
 }
 
@@ -1171,7 +1185,7 @@ function walkToParent(root: unknown, segments: string[]): unknown {
   for (let i = 0; i < segments.length - 1; i++) {
     const segment = segments[i];
     if (Array.isArray(current)) current = current[indexSegment(segment, current.length)];
-    else if (current !== null && typeof current === "object" && segment in (current as Record<string, unknown>)) {
+    else if (current !== null && typeof current === "object" && Object.hasOwn(current, segment)) {
       current = (current as Record<string, unknown>)[segment];
     } else {
       throw new ToolError(`pointer does not resolve — no "${segment}" in the file`);
@@ -1185,7 +1199,7 @@ function pointerGet(root: unknown, pointer: string): unknown {
   const parent = walkToParent(root, segments);
   const last = segments[segments.length - 1];
   if (Array.isArray(parent)) return parent[indexSegment(last, parent.length)];
-  if (parent !== null && typeof parent === "object" && last in (parent as Record<string, unknown>)) {
+  if (parent !== null && typeof parent === "object" && Object.hasOwn(parent, last)) {
     return (parent as Record<string, unknown>)[last];
   }
   throw new ToolError(`pointer does not resolve — no "${last}" in the file`);
@@ -1212,7 +1226,10 @@ function childWrite(container: unknown, target: string, value: unknown, isDelete
   }
   if (container !== null && typeof container === "object") {
     const record = container as Record<string, unknown>;
-    if (isDelete && !(target in record)) throw new ToolError(`no "${target}" to remove`);
+    // parsePointer already refuses these; the write refuses again so no
+    // future caller can reach a prototype through this door either.
+    if (FORBIDDEN_POINTER_SEGMENTS.has(target)) throw new ToolError(`pointer segment "${target}" is not allowed`);
+    if (isDelete && !Object.hasOwn(record, target)) throw new ToolError(`no "${target}" to remove`);
     if (isDelete) delete record[target];
     else record[target] = value;
     return;
