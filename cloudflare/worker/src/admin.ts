@@ -14,7 +14,7 @@ import { setMemberships, syncMembership, syncStaffGrant } from "./scope-sync";
 import { adminCohortScope, cohortParamHonoured, cohortParamValid } from "./admin-cohort";
 import { parseCohortPatch, parseCreateCohort, parseCreateSemester, planMembershipChecklist, readCohortRegistry, readUserMemberships, type CohortPatch } from "./cohort-admin";
 import { normalizeCohortId, normalizeSemesterId, SHARED_COHORT } from "./cohort-context";
-import { ADMIN_STATS_CONTENT_SQL, ADMIN_STATS_PEOPLE_SQL, ADMIN_STATS_TICKETS_SQL, adminAuditCountQuery, adminAuditTotalCache, adminAuditTotalKey, adminBadgesSql, adminContentCountSql, adminStatsCache, shouldCountContent } from "./admin-reads";
+import { ADMIN_STATS_CONTENT_SQL, ADMIN_STATS_PEOPLE_SQL, ADMIN_STATS_TICKETS_SQL, adminAuditCountQuery, adminAuditTotalCache, adminAuditTotalKey, ADMIN_ACCESS_PREVIEW_SQL, adminBadgesSql, adminContentCountSql, adminTicketCountsSql, adminStatsCache, shouldCountContent } from "./admin-reads";
 import { closeRealtimeSockets } from "./realtime-close";
 import { beginAccountDeletion, completePersistedAccountDeletion, findAccountDeletionIntent } from "./account-deletion-complete";
 import { buildAdminUsersListQuery, validateAdminUsersListParams } from "./admin-users";
@@ -66,7 +66,7 @@ import { claimUploadSlot, findUploadForAdmin } from "./upload-slots";
 import { billingSettings, cohortSettings, invalidateWorkerPlan, isPaidPlan, validateInstanceConfig } from "./worker-plan";
 import { loadAccessSettings } from "./request-scope";
 import { grantView, GRANT_TARGET_NOT_MEMBER, isMissingUserCohortsTable, loadActorScope, parseGrantInput, targetIsCohortMember, type ActorScope } from "./staff-scope";
-import { countPendingSemesterRequests, decideSemesterRequest, listSemesterRequests, semesterRequestBatches } from "./semester-requests";
+import { decideSemesterRequest, isMissingSemesterRequestsTable, listSemesterRequests, pendingSemesterRequestsScope, semesterRequestBatches } from "./semester-requests";
 import { parseWebhookEvents, validGatewayBaseUrl, validWebhookUrl, WEBHOOK_EVENT_NAMES } from "./webhook-url";
 // ─── Admin helpers ───────────────────────────────────────────────────────────
 
@@ -1064,13 +1064,27 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     if (!actor.isStaff) return forbidden();
     const cohort = actor.filterFor("co.cohort_id", url.searchParams.get("cohort"), cohortOf(env), "publish");
     if (!cohort.ok) return forbidden();
-    const row = await env.DB.prepare(adminBadgesSql(cohort.clause)).bind(...cohort.params)
-      .first<{ pending_count: number; open_ticket_count: number }>();
     // Semester requests are a people queue: the count is scoped to the
     // batches this actor holds people in (semester-requests.ts), so a
     // scoped admin's badge never counts another batch's asks and a
-    // content_admin — who cannot decide them — sees zero.
-    const semesterRequestCount = await countPendingSemesterRequests(env.DB, semesterRequestBatches(actor));
+    // content_admin — who cannot decide them — sees zero. It rides the
+    // badges statement as a third scalar subquery instead of a second
+    // sequential read; an actor holding no batch spends no clause.
+    const semesterScope = pendingSemesterRequestsScope(semesterRequestBatches(actor));
+    type BadgeRow = { pending_count: number; open_ticket_count: number; semester_request_count?: number };
+    let row: BadgeRow | null;
+    try {
+      row = await env.DB.prepare(adminBadgesSql(cohort.clause, semesterScope?.sql))
+        .bind(...cohort.params, ...(semesterScope?.params ?? []))
+        .first<BadgeRow>();
+    } catch (error) {
+      // Pre-0061 database: no semester queue yet, so its count is zero
+      // and the other two badges still answer, exactly as the separate
+      // count read behaved.
+      if (!semesterScope || !isMissingSemesterRequestsTable(error)) throw error;
+      row = await env.DB.prepare(adminBadgesSql(cohort.clause)).bind(...cohort.params).first<BadgeRow>();
+    }
+    const semesterRequestCount = Number(row?.semester_request_count ?? 0);
     // Tickets are an instance surface: a scoped admin's badge must not count
     // another batch's support queue.
     return json({ pendingCount: Number(row?.pending_count ?? 0), openTicketCount: actor.isInstance ? Number(row?.open_ticket_count ?? 0) : 0, semesterRequestCount, semesterRequests: semesterRequestCount }, 200, origin, log);
@@ -1311,18 +1325,24 @@ function parseAuditDetail(raw: unknown): unknown {
         ? "WHERE t.status IN ('open', 'in_progress') AND t.deleted_at IS NULL"
         : TICKET_STATUSES.has(statusParam) ? "WHERE t.status = ? AND t.deleted_at IS NULL" : "WHERE t.deleted_at IS NULL";
       const binds: unknown[] = !activeOnly && TICKET_STATUSES.has(statusParam) ? [statusParam] : [];
-      const [rows, total, openCount] = await Promise.all([
+      // The filtered total and the open count are conditional
+      // aggregates over one scan (admin-reads.ts), not two COUNT
+      // statements over the same table.
+      const countsFilter = activeOnly
+        ? " AND status IN ('open', 'in_progress')"
+        : TICKET_STATUSES.has(statusParam) ? " AND status = ?" : "";
+      const [rows, counts] = await Promise.all([
         env.DB.prepare(
           `SELECT t.*, u.username AS acct_username, u.display_name AS acct_display_name, u.email AS acct_email, u.role AS acct_role, u.created_at AS acct_created_at
            FROM support_tickets t LEFT JOIN users u ON u.id = t.user_id ${where} ORDER BY t.created_at DESC LIMIT ? OFFSET ?`
         ).bind(...binds, limit, offset).all(),
-        env.DB.prepare(`SELECT COUNT(*) as n FROM support_tickets WHERE deleted_at IS NULL ${activeOnly ? "AND status IN ('open', 'in_progress')" : TICKET_STATUSES.has(statusParam) ? "AND status = ?" : ""}`).bind(...binds).first(),
-        env.DB.prepare("SELECT COUNT(*) as n FROM support_tickets WHERE status = 'open' AND deleted_at IS NULL").first(),
+        env.DB.prepare(adminTicketCountsSql(countsFilter)).bind(...binds)
+          .first<{ total: number; open_count: number }>(),
       ]);
       return json({
         items: (rows.results || []).map(mapTicketRow),
-        total: (total as any)?.n ?? 0,
-        openCount: (openCount as any)?.n ?? 0,
+        total: Number(counts?.total ?? 0),
+        openCount: Number(counts?.open_count ?? 0),
         page,
         limit,
       }, 200, origin, log);
@@ -4564,19 +4584,20 @@ function parseAuditDetail(raw: unknown): unknown {
   // mean for this instance before it is switched on.
   if (path === "/v1/admin/access/preview" && request.method === "GET") {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
-    const [activeInvites, pendingRequests, registeredUsers] = await Promise.all([
-      env.DB.prepare("SELECT COUNT(*) AS n FROM invites WHERE revoked_at IS NULL AND uses < max_uses AND (expires_at IS NULL OR expires_at > ?)").bind(now()).first<{ n: number }>(),
-      env.DB.prepare("SELECT COUNT(*) AS n FROM access_requests WHERE status = 'pending'").first<{ n: number }>(),
-      env.DB.prepare("SELECT COUNT(*) AS n FROM users").first<{ n: number }>(),
+    // Three counts, one statement of scalar subqueries, read beside
+    // the settings instead of before them.
+    const [counts, access] = await Promise.all([
+      env.DB.prepare(ADMIN_ACCESS_PREVIEW_SQL).bind(now())
+        .first<{ active_invites: number; pending_requests: number; registered_users: number }>(),
+      loadAccessSettings(env),
     ]);
-    const access = await loadAccessSettings(env);
     return json({
       settings: access,
       ...accessPreview({
         settings: access,
-        activeInvites: Number(activeInvites?.n ?? 0),
-        pendingRequests: Number(pendingRequests?.n ?? 0),
-        registeredUsers: Number(registeredUsers?.n ?? 0),
+        activeInvites: Number(counts?.active_invites ?? 0),
+        pendingRequests: Number(counts?.pending_requests ?? 0),
+        registeredUsers: Number(counts?.registered_users ?? 0),
       }),
     }, 200, origin, log);
   }
