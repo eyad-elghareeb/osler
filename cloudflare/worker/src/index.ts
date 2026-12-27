@@ -122,13 +122,16 @@ import {
   dailyWriteCountOk,
   dailyWriteCountsOk,
   readDailyCounter,
+  readDailyCounters,
   readDailyCounterStrict,
+  readDailyCountersStrict,
   sumDailyCounters,
   sumDailyCountersByDay,
   sumDailyCountersByDayStrict,
   sumDailyCountersStrict,
   utcDateString,
 } from "./shared/daily";
+import { readAuditTrail } from "./admin-reads";
 import {
   SEGMENTED_KINDS,
   splitSegmentKind,
@@ -3618,18 +3621,7 @@ export default {
           getAuditTrail: async (e, opts) => {
             const limit = clampInt(opts.limit, 50, 100);
             const offset = (Math.max(1, opts.page || 1) - 1) * limit;
-            if (opts.action) {
-              const [rows, total] = await Promise.all([
-                e.DB.prepare("SELECT a.*, u.username as actor_username, u.display_name as actor_display_name FROM admin_audit a LEFT JOIN users u ON u.id = a.actor_id WHERE a.action = ? ORDER BY a.created_at DESC LIMIT ? OFFSET ?").bind(opts.action, limit, offset).all(),
-                e.DB.prepare("SELECT COUNT(*) as n FROM admin_audit WHERE action = ?").bind(opts.action).first(),
-              ]);
-              return { items: rows.results || [], total: (total as any)?.n ?? 0 };
-            }
-            const [rows, total] = await Promise.all([
-              e.DB.prepare("SELECT a.*, u.username as actor_username, u.display_name as actor_display_name FROM admin_audit a LEFT JOIN users u ON u.id = a.actor_id ORDER BY a.created_at DESC LIMIT ? OFFSET ?").bind(limit, offset).all(),
-              e.DB.prepare("SELECT COUNT(*) as n FROM admin_audit").first(),
-            ]);
-            return { items: rows.results || [], total: (total as any)?.n ?? 0 };
+            return readAuditTrail(e.DB, { action: opts.action, limit, offset });
           },
           getAnalyticsOverview: async (e, days) => {
             const since = Date.now() - days * 86_400_000;
@@ -3756,18 +3748,7 @@ export default {
           getAuditTrail: async (e, opts) => {
             const limit = clampInt(opts.limit, 50, 100);
             const offset = (Math.max(1, opts.page || 1) - 1) * limit;
-            if (opts.action) {
-              const [rows, total] = await Promise.all([
-                e.DB.prepare("SELECT a.*, u.username as actor_username, u.display_name as actor_display_name FROM admin_audit a LEFT JOIN users u ON u.id = a.actor_id WHERE a.action = ? ORDER BY a.created_at DESC LIMIT ? OFFSET ?").bind(opts.action, limit, offset).all(),
-                e.DB.prepare("SELECT COUNT(*) as n FROM admin_audit WHERE action = ?").bind(opts.action).first(),
-              ]);
-              return { items: rows.results || [], total: (total as any)?.n ?? 0 };
-            }
-            const [rows, total] = await Promise.all([
-              e.DB.prepare("SELECT a.*, u.username as actor_username, u.display_name as actor_display_name FROM admin_audit a LEFT JOIN users u ON u.id = a.actor_id ORDER BY a.created_at DESC LIMIT ? OFFSET ?").bind(limit, offset).all(),
-              e.DB.prepare("SELECT COUNT(*) as n FROM admin_audit").first(),
-            ]);
-            return { items: rows.results || [], total: (total as any)?.n ?? 0 };
+            return readAuditTrail(e.DB, { action: opts.action, limit, offset });
           },
           getAnalyticsOverview: async (e, days) => {
             const since = Date.now() - days * 86_400_000;
@@ -4113,7 +4094,7 @@ export default {
           json, readJson,
           rateLimit: (callerIp: string, bucket) => allowWithAppeal(env, callerIp, bucket),
           rateLimitUser: (userId: string, bucket) => allowWithAppeal(env, userId, bucket, { user: true }),
-          readDailyCounter, readDailyCounterStrict, bumpDailyCounter, bumpDailyCounters, sumDailyCounters, sumDailyCountersByDay, sumDailyCountersByDayStrict, sumDailyCountersStrict, auditLog,
+          readDailyCounter, readDailyCounters, readDailyCounterStrict, readDailyCountersStrict, bumpDailyCounter, bumpDailyCounters, sumDailyCounters, sumDailyCountersByDay, sumDailyCountersByDayStrict, sumDailyCountersStrict, auditLog,
           waitUntil: (p) => ctx.waitUntil(p),
           readConfig: () => readConfigForRequest<Record<string, unknown>>(env),
           // Built above for the MCP endpoint: the assistant's tools get the
@@ -4675,7 +4656,9 @@ export default {
             log,
             json,
             readDailyCounter,
+            readDailyCounters,
             readDailyCounterStrict,
+            readDailyCountersStrict,
             sumDailyCounters,
             sumDailyCountersByDay,
             sumDailyCountersByDayStrict,

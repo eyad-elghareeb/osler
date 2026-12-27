@@ -131,6 +131,27 @@ export async function readDailyCounter(env: Env, name: string, atMs?: number): P
   }
 }
 
+/** Several of today's counters in one statement, in the order asked.
+ *  The AI usage screen read five counters sequentially and every
+ *  instance-funded allowance check read its two in parallel — five and
+ *  two statements for rows that share one table and one day key. The
+ *  misses ride a single `name IN (...)` read, like dailyWriteCountsOk;
+ *  billed rows are the same one row per counter either way. A failed
+ *  read is all zeros, exactly like readDailyCounter per counter. */
+export async function readDailyCounters(env: Env, names: readonly string[], atMs?: number): Promise<number[]> {
+  if (!names.length) return [];
+  try {
+    const rows = await telemetryDb(env)
+      .prepare(`SELECT name, n FROM daily_counters WHERE day = ? AND name IN (${names.map(() => "?").join(", ")})`)
+      .bind(utcDateString(atMs ?? now()), ...names)
+      .all<{ name: string; n: number }>();
+    const found = new Map((rows.results ?? []).map((row) => [row.name, row.n]));
+    return names.map((name) => Number(found.get(name) ?? 0));
+  } catch {
+    return names.map(() => 0);
+  }
+}
+
 /** Sum every daily counter whose name starts with `prefix`, over a closed
  *  range of UTC days. This is how the spending caps read the ledger the usage
  *  counting already writes: one source of truth, summed at read time, so the
@@ -188,6 +209,26 @@ export async function readDailyCounterStrict(env: Env, name: string, atMs?: numb
   const n = Number(row?.n ?? 0);
   if (!Number.isFinite(n) || n < 0) throw new Error(`daily counter ${name} is corrupt`);
   return n;
+}
+
+/** readDailyCounters for money enforcement: one statement, and a
+ *  corrupt row among them throws naming its counter, exactly as the
+ *  per-counter strict read did — a failed or corrupt read must never
+ *  read as zero allowance spent. */
+export async function readDailyCountersStrict(env: Env, names: readonly string[], atMs?: number): Promise<number[]> {
+  if (!names.length) return [];
+  const rows = await telemetryDb(env)
+    .prepare(`SELECT name, n FROM daily_counters WHERE day = ? AND name IN (${names.map(() => "?").join(", ")})`)
+    .bind(utcDateString(atMs ?? now()), ...names)
+    .all<{ name: string; n: number }>();
+  const found = new Map((rows.results ?? []).map((row) => [row.name, row.n]));
+  return names.map((name) => {
+    const raw = found.get(name);
+    if (raw !== undefined && typeof raw !== "number") throw new Error(`daily counter ${name} is corrupt`);
+    const n = Number(raw ?? 0);
+    if (!Number.isFinite(n) || n < 0) throw new Error(`daily counter ${name} is corrupt`);
+    return n;
+  });
 }
 
 export async function sumDailyCountersByDayStrict(
