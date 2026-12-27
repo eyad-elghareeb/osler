@@ -52,6 +52,8 @@ const TRI_STATE_FIELDS = ["hasPassword", "hasGoogle", "hasEmail", "hasKey", "ver
  *  builder below stays total (it only ever receives validated
  *  params from the route); this is the refusal half. */
 export function validateAdminUsersListParams(params: AdminUsersListParams): string | null {
+  // Absent is everybody; q= used to drop the search and list them.
+  if (params.q != null && !params.q.trim()) return "q must name a search or be omitted";
   if (params.role != null && !isRole(params.role.trim())) {
     return "role must be student, content_admin or admin";
   }

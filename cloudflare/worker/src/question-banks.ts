@@ -964,6 +964,10 @@ async function questions(ctx: QuestionBankCtx, id: string, questionId: string | 
     if (ctx.url.searchParams.get("status") !== null && !status) {
       return ctx.json({ error: `status must be ${QUESTION_BANK_STATUSES.join(", ")}` }, 400, ctx.origin, ctx.log);
     }
+    // Absent is every question; q= used to drop the search likewise.
+    if (ctx.url.searchParams.get("q") !== null && !q) {
+      return ctx.json({ error: "q must name a search or be omitted" }, 400, ctx.origin, ctx.log);
+    }
     const where: string[] = [];
     const binds: unknown[] = [];
     if (q) {
